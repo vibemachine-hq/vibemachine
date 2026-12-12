@@ -2151,12 +2151,12 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
   });
 });
 
-describe('warnBefore (task VM-169)', () => {
-  it('the setting, at most a quarter of the limit; 0 = none', () => {
-    expect(warnBefore({ max_run_minutes: 120, warn_before_minutes: 15 })).toBe(15);
-    expect(warnBefore({ max_run_minutes: 30, warn_before_minutes: 15 })).toBe(7);
-    expect(warnBefore({ max_run_minutes: 120, warn_before_minutes: 0 })).toBe(0);
-    expect(warnBefore({ max_run_minutes: 2, warn_before_minutes: 15 })).toBe(0);
+describe('warnBefore (task VM-169, derived since VM-1601)', () => {
+  it('min(15, a quarter of the limit); 0 = none', () => {
+    expect(warnBefore({ max_run_minutes: 120 })).toBe(15);
+    expect(warnBefore({ max_run_minutes: 60 })).toBe(15);
+    expect(warnBefore({ max_run_minutes: 30 })).toBe(7);
+    expect(warnBefore({ max_run_minutes: 2 })).toBe(0);
   });
 });
 

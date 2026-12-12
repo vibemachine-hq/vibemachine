@@ -32,7 +32,7 @@ beforeEach(async () => {
     now: () => clock,
   });
   // The review-queue gate would answer 409 review_queue_full to starts and hide the rights behind it.
-  await call('PATCH', `/projects/${project.id}/config`, { alternation: { review_gate: false } });
+  await call('PATCH', `/projects/${project.id}/config`, { alternation: { test_review_threshold: 10_000 } });
 });
 afterEach(async () => {
   await app.close();

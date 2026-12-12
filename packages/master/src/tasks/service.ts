@@ -1,4 +1,5 @@
 import {
+  DUPLICATES_WINDOW_MINUTES,
   DEFAULT_MAX_ATTEMPTS,
   isSideMode,
   type CrossProjectRequest,
@@ -903,7 +904,7 @@ export class TaskService {
     const config = this.repos.config;
     if (!config) return DEFAULT_DUPLICATE_SETTINGS;
     const d = projectConfigOf({ config, projects: this.repos.projects }, projectId).duplicates;
-    return { enabled: d.enabled, threshold: d.threshold, window_seconds: d.window_minutes * 60 };
+    return { enabled: d.enabled, threshold: d.threshold, window_seconds: DUPLICATES_WINDOW_MINUTES * 60 };
   }
 
   /**

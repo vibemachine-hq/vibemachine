@@ -318,29 +318,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
         'minutes) and the run counts as completed; the next run picks up where it left off. Controller and chat ' +
-        'sessions have no time limit: they go idle and resume instead.',
+        'sessions have no time limit: they go idle and resume instead. Derived from it: in its last ' +
+        'min(30, a quarter) minutes the run takes no new task and hands over the ones it has; min(15, a quarter) ' +
+        'minutes before the end the agent is told how much time is left (120 → 30/15, 60 → 15/15, 30 → 7/7).',
       control: minutes,
       unit: 'min',
-    },
-    'modes.*.min_minutes_for_new_task': {
-      label: 'No new task in the last … ({1} runs)',
-      description:
-        'A {1} run with fewer minutes than this left before its run length takes no new task: it finishes and hands ' +
-        'over the ones it has, so a time-out never cuts off a task without its handoff. At most a quarter of the run ' +
-        'length applies; 0 = no such rule.',
-      control: minutes,
-      unit: 'min',
-      related: ['modes.{1}.max_run_minutes'],
-    },
-    'modes.*.warn_before_minutes': {
-      label: 'Time-left warning ({1} runs)',
-      description:
-        'This many minutes before a {1} run reaches its run length, the agent gets "N minutes left: update the ' +
-        'handoffs, start no long steps, finish or hand over" in its live session (Claude; a Codex session cannot take ' +
-        'live input, the transcript notes it). At most a quarter of the run length applies; 0 = no warning.',
-      control: minutes,
-      unit: 'min',
-      related: ['modes.{1}.max_run_minutes', 'modes.{1}.min_minutes_for_new_task'],
     },
     'modes.*.enabled': {
       label: 'Run {1} beside the work',
@@ -593,15 +575,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('cadence', {
-    'alternation.test_every_runs': {
-      label: 'Test run every N dev runs',
-      description:
-        'Count trigger: start a test run after this many dev runs even while dev work waits. Empty (the default) = ' +
-        'off; test runs then follow the review queue size and the time limit below.',
-      control: num(1),
-      nullLabel: 'off',
-      related: ['alternation.test_review_threshold', 'alternation.test_max_hours'],
-    },
     'alternation.test_max_hours': {
       label: 'Test at least every',
       description:
@@ -618,17 +591,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'slider', min: 1, max: 50, step: 1 },
       basic: true,
       unit: 'tasks',
-      related: ['alternation.review_gate'],
-    },
-    'alternation.review_gate': {
-      label: 'Stop dev runs at a full review queue',
-      description:
-        'On = once that many tasks wait in review, a dev run finishes its current task and ends instead of taking ' +
-        'the next one, so the test run comes sooner. Off = dev runs (main stream and lanes) keep taking tasks; the ' +
-        'threshold still makes the next work run a test run.',
-      control: sw,
-      basic: true,
-      related: ['alternation.test_review_threshold'],
     },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',
@@ -665,7 +627,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'title, or similar title and description; plain text comparison, no AI). A run gets "duplicate of <key>" ' +
         'and no new task; you and controllers get the candidates and confirm with --allow-duplicate.',
       control: sw,
-      related: ['duplicates.threshold', 'duplicates.window_minutes'],
+      related: ['duplicates.threshold'],
     },
     'duplicates.threshold': {
       label: 'Similarity that counts as a duplicate',
@@ -677,15 +639,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'exact title only',
       related: ['duplicates.enabled'],
     },
-    'duplicates.window_minutes': {
-      label: 'Repeated creates from one run return the first task within',
-      description:
-        'A run creating a task with the same title again within this time (e.g. a retried command) gets the task it ' +
-        'already created instead of an error. 0 = off.',
-      control: minutes,
-      unit: 'min',
-      related: ['duplicates.enabled'],
-    },
     'review.complete_parent_on': {
       label: 'Complete a parent task when its subtasks are',
       description:
@@ -693,27 +646,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'every subtask is done (or goes to review when it has acceptance criteria of its own); review = it goes to ' +
         'review as soon as every subtask waits in review, so one test run verifies them together.',
       control: sel(['done', 'review']),
-    },
-    'runs.leftover_grace_minutes': {
-      label: 'Stop leftover background commands after',
-      description:
-        'A work run whose agent finished (its final result, nothing left to wait for) but whose session does not exit ' +
-        'because background commands it started still run (a polling loop, a server) is stopped this long after its ' +
-        'final result: the leftovers are killed, the kill is noted in the run log and the run ends normally (push, ' +
-        'merge).',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
-    },
-    'runs.background_hold_minutes': {
-      label: 'Wait for background jobs',
-      description:
-        'When a work run ends its turn while a background job it started (a gate in the background, Monitor) is still ' +
-        'running, the session stays open at most this long for the job to finish and the agent to look at it. A job ' +
-        'that already finished, or a run that wrote its summary, ends the run at once. 0 = never wait.',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
     },
     'sessions.auto_sleep_minutes.controller': {
       label: 'Controller sleeps after',
@@ -759,15 +691,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'notify = you get the facts as a notice, no controller turn; off = nothing (the morning digest still counts ' +
         'them). Repeats of the same cause within a day are grouped.',
       control: sel(AUTO_DIAGNOSE_MODES),
-      effect: 'immediate',
-    },
-    'failures.diagnoses_per_hour': {
-      label: 'Diagnoses per hour',
-      description:
-        'At most this many new failure causes per project go to the controller in an hour; further ones reach you ' +
-        'as notices only, so a broken setup does not flood the controller.',
-      control: { kind: 'slider', min: 1, max: 30, step: 1 },
-      unit: 'per hour',
       effect: 'immediate',
     },
   }),
@@ -1714,18 +1637,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       effect: 'immediate',
       example: '22:00-07:00',
-      related: ['schedule.mode_windows.*'],
-    },
-    'schedule.mode_windows.*': {
-      label: 'Work windows ({1} runs)',
-      description:
-        'Times of day {1} runs may start, inside the work windows above, e.g. 22:00-06:00. Outside them the ' +
-        'scheduler skips {1} and starts the next mode with work. Empty = any time; a start with a chosen mode is ' +
-        'not held.',
-      control: { kind: 'time_range', multiple: true },
-      effect: 'immediate',
-      example: '22:00-06:00',
-      related: ['schedule.work_windows'],
     },
     'schedule.quiet_hours': {
       label: 'Quiet hours',

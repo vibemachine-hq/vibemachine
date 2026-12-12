@@ -32,24 +32,18 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
-      min_minutes_for_new_task: 30,
-      warn_before_minutes: 15,
     });
     expect(c.modes.test).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
-      min_minutes_for_new_task: 15,
-      warn_before_minutes: 15,
     });
     expect(c.modes.merge).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
-      min_minutes_for_new_task: 0,
-      warn_before_minutes: 15,
     });
     expect(c.modes.research).toEqual({
       enabled: true,
@@ -57,8 +51,6 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
-      min_minutes_for_new_task: 20,
-      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -79,10 +71,8 @@ describe('defaults', () => {
       refresh_after_tokens: null,
     });
     expect(c.alternation).toEqual({
-      test_every_runs: null,
       test_max_hours: 4,
       test_review_threshold: 10,
-      review_gate: true,
     });
     expect(c.require_test_verification).toBe(true);
     expect(c.stall).toEqual({ limit: 3, cooldown_minutes: 60 });
@@ -153,7 +143,6 @@ describe('defaults', () => {
       timezone: null,
       work_windows: [],
       quiet_hours: '23:00-08:00',
-      mode_windows: { dev: [], test: [], merge: [] },
     });
     expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
     expect(c.inbox.auto_resolve_minutes.assumption).toBe(2880);
@@ -252,8 +241,6 @@ describe('resolveConfig layering and provenance', () => {
       model: 'claude-sonnet-5-5',
       effort: 'max',
       max_run_minutes: 120,
-      min_minutes_for_new_task: 30,
-      warn_before_minutes: 15,
     });
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 4096, disk_gb: 20, gpu: null },

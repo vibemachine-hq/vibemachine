@@ -125,8 +125,6 @@ export interface HarnessInput {
   testRole?: 'gate' | 'tasks' | null;
   /** The pass's gate session, named to a `tasks` session (task VM-657). */
   gateRunId?: string | null;
-  /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
-  reviewGate?: boolean;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -187,7 +185,7 @@ function step(n: number, text: string): string {
 const REVIEW_GATE =
   ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
 
-function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
+function devSteps(o: Builder['dev']): HarnessBlock {
   const options: string[] = [];
   const d = DEFAULT_CONFIG.prompt_builder.dev;
   const keys = ['targeted_tests', 'verification', 'allow_e2e', 'full_gate'] as const;
@@ -222,8 +220,8 @@ function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
     parts.push('In the handoff list what you ran.');
   }
   const step3 = step(3, parts.join(' '));
-  const gate = reviewGate ? REVIEW_GATE : '';
-  if (!reviewGate) options.push('alternation.review_gate');
+  // The review-queue gate is always on (VM-1601).
+  const gate = REVIEW_GATE;
   // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
   let step6 = step(
     6,
@@ -433,7 +431,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       { id: 'protocol', text: PROTOCOL, options: [] },
     ];
     if (mode === 'dev') {
-      blocks.push(devSteps(o.dev, input.reviewGate ?? true));
+      blocks.push(devSteps(o.dev));
       if (o.dev.ui_checks === 'changed_pages') {
         blocks.push({
           id: 'ui_checks',

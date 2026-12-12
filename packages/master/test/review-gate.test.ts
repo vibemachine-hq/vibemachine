@@ -120,8 +120,8 @@ describe('review queue gate for dev runs (task VM-88)', () => {
   });
 });
 
-describe('review queue gate switch (VM-305)', () => {
-  it('review_gate false: a dev run with a claimed task keeps taking tasks at the threshold; tests still run next', async () => {
+describe('the review queue gate is always on (VM-1601; switch VM-305 removed)', () => {
+  it('a stored review_gate false is dropped: a dev run with a claimed task gets 409 at the threshold', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: { alternation: { test_review_threshold: 2, review_gate: false } },
     } as never);
@@ -132,28 +132,17 @@ describe('review queue gate switch (VM-305)', () => {
     mdb.repos.runs.update(dev.id, { task_ids: [a.id] });
     mdb.repos.tasks.update(a.id, { status: 'review' });
     const next = await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token);
-    expect(next.status).toBe(200);
-    expect(next.body.task?.id).toBe(b.id);
-    expect((await call('POST', `/tasks/${b.id}/start`, {}, dev.token)).status).toBe(200);
-    // The threshold still picks the next work run.
+    expect(next.status).toBe(409);
+    expect((await call('POST', `/tasks/${b.id}/start`, {}, dev.token)).status).toBe(409);
     const mode = await call<NextModeView>('GET', '/projects/gate/next-mode');
     expect(mode.body).toMatchObject({ mode: 'test' });
-  });
-
-  it('the dev prompt has no "end the run" line when the gate is off; the preview names the key', async () => {
-    const rule = 'If it answers that the review queue is full';
-    const flat = (t: string) => t.replace(/\s+/g, ' ');
-    expect(
-      flat(renderHarness('dev', { options: DEFAULT_CONFIG.prompt_builder, reviewGate: false }).text),
-    ).not.toContain(rule);
-    mdb.repos.projects.update(project.id, { config_overrides: { alternation: { review_gate: false } } } as never);
-    const preview = await call<{ text: string; blocks: { id: string; sources: { path: string }[] }[] }>(
+    // The dev prompt always has the "end the run" line; the preview names no switch.
+    const preview = await call<{ text: string; blocks: { sources: { path: string }[] }[] }>(
       'GET',
       `/projects/${project.id}/harness?mode=dev`,
     );
-    expect(preview.status).toBe(200);
-    expect(flat(preview.body.text)).not.toContain(rule);
-    expect(preview.body.blocks.flatMap((b) => b.sources.map((s) => s.path))).toContain('alternation.review_gate');
+    expect(preview.body.text.replace(/\s+/g, ' ')).toContain('If it answers that the review queue is full');
+    expect(preview.body.blocks.flatMap((b) => b.sources.map((s) => s.path))).not.toContain('alternation.review_gate');
   });
 });
 

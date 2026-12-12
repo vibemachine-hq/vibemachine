@@ -998,7 +998,6 @@ export const NextModeView = named(
         untested_since: Timestamp.nullable().optional(),
         ever_tested: z.boolean().optional(),
         alternation: z.object({
-          test_every_runs: z.int().nullable(),
           test_max_hours: z.number(),
           test_review_threshold: z.int(),
         }),

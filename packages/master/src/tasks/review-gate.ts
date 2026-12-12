@@ -5,6 +5,7 @@
  * new one answer 409 `review_queue_full`, and its prompt tells it to finish and end the run.
  * A task the run filed itself (`created_by` `run:<id>`, VM-881) counts as its own: a flaky test it found and fixed is
  * started and reviewed by that run instead of sitting in ready for another run to redo.
+ * Always on since workflow v2 (VM-1601): the switch `alternation.review_gate` (VM-305) is gone.
  */
 import { resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -16,10 +17,7 @@ export interface ReviewQueue {
   threshold: number;
 }
 
-/**
- * The project's review count and threshold when the queue is full and the gate is on (`alternation.review_gate`,
- * VM-305), else null.
- */
+/** The project's review count and threshold when the queue is full, else null. */
 export function fullReviewQueue(
   repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox'>>,
   project: Project,
@@ -30,7 +28,6 @@ export function fullReviewQueue(
       global: (repos.config?.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
     }).config;
-    if (!alternation.review_gate) return null; // switched off: dev runs keep taking tasks (VM-305)
     threshold = alternation.test_review_threshold;
   } catch {
     return null; // an invalid config never blocks work

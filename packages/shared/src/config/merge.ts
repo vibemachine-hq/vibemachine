@@ -1,4 +1,11 @@
 import type { z } from 'zod';
+import {
+  DIAGNOSES_PER_HOUR,
+  DUPLICATES_WINDOW_MINUTES,
+  RUN_BACKGROUND_HOLD_MINUTES,
+  RUN_LEFTOVER_GRACE_MINUTES,
+  runTimings,
+} from '../constants.js';
 import { isExplicitNull } from './path.js';
 import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG, type Config, type ConfigOverrides } from './schema.js';
 
@@ -60,55 +67,175 @@ function toIssues(error: z.ZodError): ConfigIssue[] {
 const LEGACY_RESOURCE_KEYS = { mem_limit_mb: 'memory_mb', cpus: 'cpus', pids: 'pids' } as const;
 
 /**
- * Reads the legacy values of an override layer as their current form: the pre-task-212 keys
- * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in the
- * same layer wins), `updates.channel: main` as `prerelease` (VM-1360); retired settings (`registry.prebuild_node_images`,
- * VM-1581; `updates.auto_apply`, VM-1582) are dropped. Other input is returned as it is; the input is not modified.
+ * One change {@link migrateConfigLayer} made to a stored or patched layer (VM-1601): the old key, its value, the key
+ * that holds it now (null = nothing replaces it) and the line the owner's notice and a patch answer show.
  */
-export function normalizeConfigLayer(doc: unknown): unknown {
-  return normalizeResources(normalizeUpdateChannel(dropRetired(doc)));
+export interface ConfigLayerChange {
+  key: string;
+  value: unknown;
+  use: string | null;
+  note: string;
+}
+
+/** A value as the notice shows it: strings bare, lists joined, the rest as JSON. */
+function shown(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every((v) => typeof v === 'string')) return `[${value.join(', ')}]`;
+  if (isExplicitNull(value)) return 'null';
+  return JSON.stringify(value);
+}
+
+/** The work and side modes whose run timings are derived from `max_run_minutes` (VM-1601). */
+const TIMED_MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
+
+/**
+ * Settings retired by workflow v2 (VM-1601, proposal VM-1592 §4.4): dropped from a layer with a note saying why and
+ * what holds it now. `why` gets the layer (a derived value is computed from the layer's own run length, else the
+ * default's).
+ */
+const DROPPED: readonly {
+  path: readonly string[];
+  use: string | null;
+  why: (layer: Record<string, unknown>) => string;
+}[] = [
+  {
+    path: ['alternation', 'test_every_runs'],
+    use: 'alternation.test_review_threshold',
+    why: () => 'the count trigger is gone; test runs follow the review queue and `alternation.test_max_hours`',
+  },
+  {
+    path: ['alternation', 'review_gate'],
+    use: null,
+    why: () => 'dev runs always stop at a full review queue',
+  },
+  ...(['dev', 'test', 'merge'] as const).map((m) => ({
+    path: ['schedule', 'mode_windows', m],
+    use: 'schedule.work_windows',
+    why: () => 'mode windows are gone; `schedule.work_windows` still applies',
+  })),
+  ...TIMED_MODES.flatMap((m) =>
+    (['min_minutes_for_new_task', 'warn_before_minutes'] as const).map((key) => ({
+      path: ['modes', m, key],
+      use: `modes.${m}.max_run_minutes`,
+      why: (layer: Record<string, unknown>) => {
+        const own = getConfigPath(layer, `modes.${m}.max_run_minutes`);
+        const limit = typeof own === 'number' ? own : DEFAULT_CONFIG.modes[m].max_run_minutes;
+        return `derived from the run length (now ${runTimings(limit)[key]})`;
+      },
+    })),
+  ),
+  { path: ['duplicates', 'window_minutes'], use: null, why: () => `now fixed at ${DUPLICATES_WINDOW_MINUTES}` },
+  { path: ['runs', 'background_hold_minutes'], use: null, why: () => `now fixed at ${RUN_BACKGROUND_HOLD_MINUTES}` },
+  { path: ['runs', 'leftover_grace_minutes'], use: null, why: () => `now fixed at ${RUN_LEFTOVER_GRACE_MINUTES}` },
+  { path: ['failures', 'diagnoses_per_hour'], use: null, why: () => `now fixed at ${DIAGNOSES_PER_HOUR}` },
+  // Retired before (dropped silently until VM-1601): `registry.prebuild_node_images` went with the node image builds
+  // (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
+  { path: ['registry', 'prebuild_node_images'], use: null, why: () => 'nodes no longer build images (VM-1581)' },
+  { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone (VM-1582)' },
+];
+
+/** Objects whose keys all went: removed with the key (`schedule.mode_windows` with its three modes). */
+const DROPPED_PARENTS: readonly (readonly string[])[] = [['schedule', 'mode_windows'], ['runs']];
+
+/** `doc` without `path`; the removed value, or undefined when the path is not there. */
+function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
+  const [head, ...rest] = path as [string, ...string[]];
+  if (!(head in doc)) return [doc, undefined];
+  if (rest.length === 0) {
+    const { [head]: value, ...out } = doc;
+    return [out, value];
+  }
+  const sub = doc[head];
+  if (!isPlainObject(sub)) return [doc, undefined];
+  const [next, value] = without(sub, rest);
+  return [{ ...doc, [head]: next }, value];
 }
 
 /**
- * Retired settings stored layers may still hold: `registry.prebuild_node_images` went with the node image builds
- * (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
+ * Reads a layer's retired settings as their current form and names every change (VM-1601): the pre-task-212 keys
+ * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in
+ * the same layer wins), `updates.channel: main` as `prerelease` (VM-1360); the settings workflow v2 retired and older
+ * retired ones are dropped. Each layer (global, project, mode and task overrides) is read on its own, so inheritance
+ * keeps its meaning. The input is not modified.
  */
-const RETIRED: readonly (readonly [string, string])[] = [
-  ['registry', 'prebuild_node_images'],
-  ['updates', 'auto_apply'],
-];
-
-function dropRetired(doc: unknown): unknown {
-  if (!isPlainObject(doc)) return doc;
-  let out = doc;
-  for (const [section, key] of RETIRED) {
-    const sub = out[section];
-    if (!isPlainObject(sub) || !(key in sub)) continue;
-    const { [key]: _retired, ...rest } = sub;
-    out = { ...out, [section]: rest };
+export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: ConfigLayerChange[] } {
+  if (!isPlainObject(doc)) return { doc, changes: [] };
+  const changes: ConfigLayerChange[] = [];
+  let out: Record<string, unknown> = doc;
+  for (const d of DROPPED) {
+    const [next, value] = without(out, d.path);
+    if (value === undefined) continue;
+    const key = d.path.join('.');
+    changes.push({ key, value, use: d.use, note: `\`${key}\` ${shown(value)} dropped: ${d.why(doc)}` });
+    out = next;
   }
-  return out;
+  for (const parent of DROPPED_PARENTS) {
+    const [next, value] = without(out, parent);
+    if (value === undefined) continue;
+    // Emptied by the drops above, or a value that was never an object of known keys (an explicit null): gone too.
+    if (!isPlainObject(value) || Object.keys(value).length > 0) {
+      const key = parent.join('.');
+      changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: the setting is gone` });
+    }
+    out = next;
+  }
+  out = withoutEmptied(out, doc);
+  if (isPlainObject(out.updates) && out.updates.channel === 'main') {
+    changes.push({
+      key: 'updates.channel',
+      value: 'main',
+      use: 'updates.channel',
+      note: '`updates.channel` main → prerelease (renamed, VM-1360)',
+    });
+    out = { ...out, updates: { ...out.updates, channel: 'prerelease' } };
+  }
+  if (isPlainObject(out.resources)) {
+    const resources: Record<string, unknown> = { ...out.resources };
+    const legacy = (Object.keys(LEGACY_RESOURCE_KEYS) as (keyof typeof LEGACY_RESOURCE_KEYS)[]).filter(
+      (k) => k in resources,
+    );
+    if (legacy.length > 0) {
+      const limits: Record<string, unknown> = isPlainObject(resources.limits) ? { ...resources.limits } : {};
+      for (const k of legacy) {
+        const target = LEGACY_RESOURCE_KEYS[k];
+        const kept = !(target in limits);
+        if (kept) limits[target] = resources[k];
+        changes.push({
+          key: `resources.${k}`,
+          value: resources[k],
+          use: `resources.limits.${target}`,
+          note: kept
+            ? `\`resources.${k}\` ${shown(resources[k])} → \`resources.limits.${target}\``
+            : `\`resources.${k}\` ${shown(resources[k])} dropped: \`resources.limits.${target}\` is set in the same layer`,
+        });
+        delete resources[k];
+      }
+      resources.limits = limits;
+      out = { ...out, resources };
+    }
+  }
+  return { doc: changes.length ? out : doc, changes };
 }
 
-/** `updates.channel: main` is the old name of `prerelease` (task VM-1360): read and written as it. */
-function normalizeUpdateChannel(doc: unknown): unknown {
-  if (!isPlainObject(doc) || !isPlainObject(doc.updates) || doc.updates.channel !== 'main') return doc;
-  return { ...doc, updates: { ...doc.updates, channel: 'prerelease' } };
+/** Objects the drops emptied (`alternation: {}` after its only key went) are removed; ones stored empty stay. */
+function withoutEmptied(out: Record<string, unknown>, before: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(out)) {
+    const was = before[k];
+    if (isPlainObject(v) && isPlainObject(was) && v !== was) {
+      const pruned = withoutEmptied(v, was);
+      if (Object.keys(pruned).length === 0 && Object.keys(was).length > 0) continue;
+      result[k] = pruned;
+    } else {
+      result[k] = v;
+    }
+  }
+  return result;
 }
 
-function normalizeResources(doc: unknown): unknown {
-  if (!isPlainObject(doc) || !isPlainObject(doc.resources)) return doc;
-  const resources: Record<string, unknown> = { ...doc.resources };
-  const legacy = Object.keys(LEGACY_RESOURCE_KEYS).filter((k) => k in resources);
-  if (legacy.length === 0) return doc;
-  const limits: Record<string, unknown> = isPlainObject(resources.limits) ? { ...resources.limits } : {};
-  for (const k of legacy as (keyof typeof LEGACY_RESOURCE_KEYS)[]) {
-    const target = LEGACY_RESOURCE_KEYS[k];
-    if (!(target in limits)) limits[target] = resources[k];
-    delete resources[k];
-  }
-  resources.limits = limits;
-  return { ...doc, resources };
+/** {@link migrateConfigLayer} without the list of changes: how every layer is read. */
+export function normalizeConfigLayer(doc: unknown): unknown {
+  return migrateConfigLayer(doc).doc;
 }
 
 /** Validates one override layer (on write: global config, project overrides, mode or task overrides). */

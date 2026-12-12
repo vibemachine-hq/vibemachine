@@ -1,10 +1,10 @@
 /**
- * No new task near the deadline (task VM-84): a work run (dev/test/merge) with fewer than
- * `modes.<mode>.min_minutes_for_new_task` minutes left before its time limit takes no new task — `task next` and
+ * No new task near the deadline (task VM-84): a work run (dev/test/merge) with fewer than `min_minutes_for_new_task`
+ * minutes left (derived from the run's limit, `min(30, ⌊limit / 4⌋)`, VM-1601) before its time limit takes no new task — `task next` and
  * `task start` of one it has not claimed answer 409 `too_late_in_run` with the minutes left; its own tasks stay
  * allowed, so it finishes and hands them over instead of being cut off mid-task by the time-out.
  */
-import { resolveConfig, WORK_MODES, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
+import { resolveConfig, runTimings, WORK_MODES, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 
@@ -20,8 +20,8 @@ export interface RunDeadline {
    */
   limit_minutes: number;
   /**
-   * No new task with fewer minutes left (0 = never): `modes.<mode>.min_minutes_for_new_task`, at most a quarter of the
-   * limit, so a short run length never blocks a run's first tasks.
+   * No new task with fewer minutes left (0 = never): derived from the limit, `min(30, ⌊limit / 4⌋)` (VM-1601), so a
+   * short run length never blocks a run's first tasks.
    */
   min_minutes_for_new_task: number;
 }
@@ -47,7 +47,7 @@ export function runDeadline(
   return {
     at: Date.parse(run.started_at) + limit * 60_000,
     limit_minutes: limit,
-    min_minutes_for_new_task: Math.min(mode.min_minutes_for_new_task, Math.floor(limit / 4)),
+    min_minutes_for_new_task: runTimings(limit).min_minutes_for_new_task,
   };
 }
 

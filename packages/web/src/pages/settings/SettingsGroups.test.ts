@@ -24,7 +24,6 @@ describe('groupRows', () => {
     expect(all.some((p) => /^(mcp|skills|prompt_builder|vibem_mcp)\./.test(p))).toBe(false);
     expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual([
       'alternation.test_review_threshold',
-      'alternation.review_gate',
     ]);
   });
 });

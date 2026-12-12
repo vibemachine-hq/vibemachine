@@ -337,7 +337,7 @@ export const runCommands: Command[] = [
             ? [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
                   `  review: ${i.review}/${i.alternation.test_review_threshold}` +
-                  `  dev runs since test: ${i.dev_runs_since_test}/${i.alternation.test_every_runs ?? 'off'}` +
+                  `  dev runs since test: ${i.dev_runs_since_test}` +
                   `  last test: ${lastTest(i.last_test_at, i.ever_tested)}` +
                   `  oldest untested: ${i.untested_since ?? 'none'} (max ${i.alternation.test_max_hours} h)`,
               ]

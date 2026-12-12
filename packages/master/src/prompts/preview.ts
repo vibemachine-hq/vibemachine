@@ -7,6 +7,7 @@ import {
   effectivePermissions,
   permissionRoleOf,
   resolveConfig,
+  runTimings,
   withFullAccess,
   type ConfigOverrides,
   type Project,
@@ -61,7 +62,6 @@ export function effectiveHarness(
     concurrentTest: resolved.config.parallel.concurrent_test,
     parallelTests: resolved.config.parallel.max_test_sessions > 1,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
-    reviewGate: resolved.config.alternation.review_gate,
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     ...(mode === 'research' || mode === 'design'
@@ -90,10 +90,13 @@ export function effectiveHarness(
         return { role, text, tokens: estimateTokens(text) };
       })()
     : undefined;
+  // Derived from the run length (VM-1601): when a run stops taking tasks and when it is warned.
+  const maxRun = resolved.config.modes[mode].max_run_minutes;
   return {
     mode,
     project_id: project?.id ?? null,
     ...(permissions ? { permissions } : {}),
+    timings: { max_run_minutes: maxRun, ...runTimings(maxRun) },
     context: [
       provider('dynamic', 'dynamic_budget_tokens'),
       provider('repo_map', 'repo_map_tokens'),

@@ -92,3 +92,25 @@ export const SEARCH_MARK_END = '\uE001';
  * done --outcome`).
  */
 export const DIAGNOSIS_OUTCOMES = ['retry', 'bug', 'reopen', 'fix', 'none'] as const;
+
+/**
+ * Former settings that are fixed values now (workflow v2, VM-1601, proposal VM-1592 §4.4; their old defaults):
+ * a run repeating a create of the same title within this many minutes gets its first task back (`duplicates`).
+ */
+export const DUPLICATES_WINDOW_MINUTES = 10;
+/** A work run's stdin stays open this long for a pending background job's notification turn (task VM-338). */
+export const RUN_BACKGROUND_HOLD_MINUTES = 10;
+/** After a work run's final result its leftover background commands get this long before the node stops it (VM-966). */
+export const RUN_LEFTOVER_GRACE_MINUTES = 5;
+/** At most this many new failure causes per project an hour reach the controller (task VM-1022). */
+export const DIAGNOSES_PER_HOUR = 6;
+
+/**
+ * Run timings derived from a mode's `max_run_minutes` (VM-1601, proposal VM-1592 §4.4): with fewer minutes than
+ * `min_minutes_for_new_task` left a run takes no new task (`too_late_in_run`, VM-84); `warn_before_minutes` before its
+ * limit the node writes "N minutes left" into the session (VM-169). Dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7.
+ */
+export function runTimings(maxRunMinutes: number): { min_minutes_for_new_task: number; warn_before_minutes: number } {
+  const quarter = Math.floor(Math.max(0, maxRunMinutes) / 4);
+  return { min_minutes_for_new_task: Math.min(30, quarter), warn_before_minutes: Math.min(15, quarter) };
+}

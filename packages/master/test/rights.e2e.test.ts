@@ -130,7 +130,7 @@ beforeAll(async () => {
   await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { max_test_sessions: 2 } });
   // The review-queue gate would answer 409 review_queue_full to dev starts and hide the rights behind it.
   for (const p of [project, par]) {
-    await ownerCall('PATCH', `/projects/${p.id}/config`, { alternation: { review_gate: false } });
+    await ownerCall('PATCH', `/projects/${p.id}/config`, { alternation: { test_review_threshold: 10_000 } });
   }
   foreignRun = devRun(other).id;
   const targets = { [project.id]: devRun(project).id, [par.id]: devRun(par).id };

@@ -35,33 +35,25 @@ export const CONFIG_SHAPE: ConfigShape = {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true
+      "max_run_minutes": true
     },
     "test": {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true
+      "max_run_minutes": true
     },
     "merge": {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true
+      "max_run_minutes": true
     },
     "research": {
       "provider": true,
       "model": true,
       "effort": true,
       "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true,
       "enabled": true,
       "concurrency": true,
       "max_tasks": true,
@@ -73,8 +65,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "model": true,
       "effort": true,
       "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true,
       "enabled": true,
       "concurrency": true,
       "max_tasks": true,
@@ -92,10 +82,8 @@ export const CONFIG_SHAPE: ConfigShape = {
     "refresh_after_tokens": true
   },
   "alternation": {
-    "test_every_runs": true,
     "test_max_hours": true,
-    "test_review_threshold": true,
-    "review_gate": true
+    "test_review_threshold": true
   },
   "require_test_verification": true,
   "retrospective": {
@@ -107,16 +95,14 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "duplicates": {
     "enabled": true,
-    "threshold": true,
-    "window_minutes": true
+    "threshold": true
   },
   "stall": {
     "limit": true,
     "cooldown_minutes": true
   },
   "failures": {
-    "auto_diagnose": true,
-    "diagnoses_per_hour": true
+    "auto_diagnose": true
   },
   "limits": {
     "on_limit": true,
@@ -426,12 +412,7 @@ export const CONFIG_SHAPE: ConfigShape = {
   "schedule": {
     "timezone": true,
     "work_windows": true,
-    "quiet_hours": true,
-    "mode_windows": {
-      "dev": true,
-      "test": true,
-      "merge": true
-    }
+    "quiet_hours": true
   },
   "inbox": {
     "auto_resolve_minutes": {
@@ -601,10 +582,6 @@ export const CONFIG_SHAPE: ConfigShape = {
   "workshop": {
     "sleep_after_days": true,
     "archive_after_days": true
-  },
-  "runs": {
-    "background_hold_minutes": true,
-    "leftover_grace_minutes": true
   },
   "sessions": {
     "auto_sleep_minutes": {

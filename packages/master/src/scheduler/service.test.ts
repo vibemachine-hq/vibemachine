@@ -140,28 +140,6 @@ describe('Scheduler (task 48)', () => {
     expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['day']);
   });
 
-  it('mode windows (VM-188): dev outside its window starts a test run; every mode closed starts nothing', async () => {
-    node('pi', 5);
-    const p = project('modes');
-    mdb.repos.tasks.create({ project_id: p.id, title: 'to verify', status: 'review' } as never);
-    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
-    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
-    const closed = [`${hh}:00-${hh2}:00`];
-    const windows = (mode_windows: object) =>
-      mdb.repos.projects.update(p.id, {
-        config_overrides: { schedule: { timezone: 'UTC', mode_windows } },
-      } as never);
-    windows({ dev: closed, test: closed });
-    const s = scheduler();
-    expect((await s.tick()).started).toEqual([]);
-    expect(s.status().projects.find((x) => x.slug === 'modes')?.reason).toMatch(
-      new RegExp(`test outside its work windows \\(${hh}:00-${hh2}:00\\); dev outside its work windows`),
-    );
-    windows({ dev: closed });
-    expect((await s.tick()).started).toMatchObject([{ project: 'modes', mode: 'test' }]);
-    expect(mdb.repos.runs.list({ project_id: p.id }).map((r) => r.mode)).toEqual(['test']);
-  });
-
   it('review tasks behind a held merge (VM-1540): no test run starts, the status says why; after the merge it does', async () => {
     node('pi', 5);
     const p = project('held', { work: false });
@@ -200,23 +178,6 @@ describe('Scheduler (task 48)', () => {
     // The owner merges: the hold task is done and the next pass starts the test session.
     mdb.repos.tasks.update(hold.id, { status: 'done' });
     expect((await scheduler().tick()).started).toMatchObject([{ project: 'held', mode: 'test' }]);
-  });
-
-  it('mode windows (VM-188): concurrent testing starts no explicit dev run while dev is closed', async () => {
-    node('pi', 5);
-    const p = project('conc');
-    mdb.repos.tasks.create({ project_id: p.id, title: 'to verify', status: 'review' } as never);
-    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
-    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
-    const config_overrides = {
-      parallel: { concurrent_test: true },
-      schedule: { timezone: 'UTC', mode_windows: { dev: [`${hh}:00-${hh2}:00`] } },
-    };
-    mdb.repos.projects.update(p.id, { config_overrides } as never);
-    expect((await scheduler().tick()).started.map((x) => x.mode)).toEqual(['test']);
-    // Dev open again: the dev stream starts beside the running test session.
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { concurrent_test: true } } } as never);
-    expect((await scheduler().tick()).started.map((x) => x.mode)).toEqual(['dev']);
   });
 
   it('orders by priority, then least recently run; respects per-node max_runs', async () => {
@@ -879,15 +840,17 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
   });
 
   it('a due test session waits until the dev lanes are done, then runs alone', async () => {
-    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 2, test_review_threshold: 99 } });
+    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 2 } });
     expect((await laneScheduler().tick()).started).toHaveLength(3);
     // The runs started (only started runs count for the alternation).
     for (const r of active())
       mdb.repos.runs.update(r.id, { status: 'running', started_at: new Date(now).toISOString() });
-    // Two dev runs end: a test is due (test_every_runs 2) — the third dev run still works, so nothing starts.
+    // Two dev runs end with two tasks in review: a test is due (threshold 2) — the third dev run still works, so
+    // nothing starts.
     const [first, second] = active();
     runs.end(first!, 'succeeded', 'done', 'test');
     runs.end(second!, 'succeeded', 'done', 'test');
+    for (const title of ['r1', 'r2']) mdb.repos.tasks.create({ project_id: p.id, title, status: 'review' } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(0);
     runs.end(active()[0]!, 'succeeded', 'done', 'test');
     const pass = await laneScheduler().tick();

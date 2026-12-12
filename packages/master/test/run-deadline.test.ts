@@ -1,4 +1,4 @@
-// No new task near the deadline (task VM-84): a work run with fewer than `modes.<mode>.min_minutes_for_new_task`
+// No new task near the deadline (task VM-84): a work run with fewer than `min(30, ⌊limit/4⌋)` (VM-1601)
 // minutes left gets 409 too_late_in_run for new tasks from `task next` and `task start`, keeps its own; the owner's
 // live time limit (`control.max_run_minutes`) counts; 0 turns the rule off; the owner is unaffected.
 import type { Project, Task, TaskNext } from '@vibem/shared';
@@ -87,7 +87,7 @@ describe('no new task near the run deadline (task VM-84)', () => {
     expect((await call('POST', `/tasks/${b.id}/start`, {}, owner)).status).toBe(200);
   });
 
-  it("the owner's live time limit extends the deadline; min_minutes_for_new_task 0 turns the rule off", async () => {
+  it("the owner's live time limit extends the deadline; a stored min_minutes_for_new_task is ignored (VM-1601)", async () => {
     const c = await create('C');
     const late = devRun(100);
     expect((await call('GET', '/projects/late/tasks/next', undefined, late.token)).status).toBe(409);
@@ -96,10 +96,11 @@ describe('no new task near the run deadline (task VM-84)', () => {
     });
     expect((await call<TaskNext>('GET', '/projects/late/tasks/next', undefined, late.token)).body.task?.id).toBe(c.id);
     mdb.repos.runs.update(late.id, { control: null });
+    // The old setting is dropped on read: the derived 30 min of a 120 min run still apply.
     mdb.repos.projects.update(project.id, {
       config_overrides: { modes: { dev: { min_minutes_for_new_task: 0 } } },
     } as never);
-    expect((await call('POST', `/tasks/${c.id}/start`, {}, late.token)).status).toBe(200);
+    expect((await call('POST', `/tasks/${c.id}/start`, {}, late.token)).status).toBe(409);
   });
 
   it('the margin is at most a quarter of a short run length', async () => {

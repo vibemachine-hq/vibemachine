@@ -3,7 +3,7 @@ import type { WorkMode } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { TaskService } from '../tasks/service.js';
-import { chooseMode, closedModes, runCounters, selectMode, type ModeInput } from './mode.js';
+import { chooseMode, runCounters, selectMode, type ModeInput } from './mode.js';
 import { taskMode } from './service.js';
 
 const NOW = Date.parse('2026-11-26T12:00:00.000Z');
@@ -18,7 +18,7 @@ const base: ModeInput = {
   lastTestAt: null,
   untestedSince: null,
   now: NOW,
-  alternation: { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 5, review_gate: true },
+  alternation: { test_max_hours: 4, test_review_threshold: 5 },
 };
 
 describe('chooseMode (SPEC §6.2)', () => {
@@ -31,7 +31,12 @@ describe('chooseMode (SPEC §6.2)', () => {
     ['forced dev although test is due', { forced: 'dev', test: true, review: 7 }, 'dev', /forced dev/],
     ['review threshold reached', { test: true, review: 5 }, 'test', /5 tasks in review \(threshold 5\)/],
     ['review below threshold', { test: true, review: 4 }, 'dev', /dev task/],
-    ['every 2 dev runs', { devRunsSinceTest: 2, lastTestAt: hoursAgo(1) }, 'test', /2 dev runs since the last test/],
+    [
+      'no count trigger (VM-1601): dev runs since a test alone',
+      { devRunsSinceTest: 9, lastTestAt: hoursAgo(1) },
+      'dev',
+      /dev task ready/,
+    ],
     ['1 dev run, recent test', { devRunsSinceTest: 1, lastTestAt: hoursAgo(1) }, 'dev', /dev task/],
     [
       'max hours since the oldest untested run ended',
@@ -55,11 +60,15 @@ describe('chooseMode (SPEC §6.2)', () => {
     ],
     ['only test work', { dev: false, test: true, review: 1 }, 'test', /no dev task, tasks to verify/],
     ['no work at all', { dev: false }, null, /no work/],
-    ['dev runs since test but no dev task', { dev: false, devRunsSinceTest: 3 }, 'test', /3 dev runs/],
+    [
+      'dev runs since test, no dev task, nothing in review',
+      { dev: false, devRunsSinceTest: 3 },
+      null,
+      /no work in any mode/,
+    ],
   ];
-  it('count trigger off (the default, task 532): dev work goes on until the threshold, no work or max hours', () => {
-    const off = { ...base.alternation, test_every_runs: null };
-    const at = (input: Partial<ModeInput>) => chooseMode({ ...base, alternation: off, ...input }).mode;
+  it('no count trigger (VM-1601): dev work goes on until the threshold, no work or max hours', () => {
+    const at = (input: Partial<ModeInput>) => chooseMode({ ...base, ...input }).mode;
     expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 3 })).toBe('dev');
     expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 5 })).toBe('test');
     expect(at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(1), test: true, review: 1, dev: false })).toBe('test');
@@ -71,43 +80,6 @@ describe('chooseMode (SPEC §6.2)', () => {
     const c = chooseMode({ ...base, ...input });
     expect(c.mode).toBe(mode);
     expect(c.reason).toMatch(reason);
-  });
-
-  it('mode windows (VM-188): a closed mode is skipped, the next mode with work runs; forced is not held', () => {
-    const closed = (modes: WorkMode[]) => Object.fromEntries(modes.map((m) => [m, ['22:00-06:00']]));
-    const at = (input: Partial<ModeInput>) => chooseMode({ ...base, ...input });
-    // A waiting merge task does not hold dev work while merge is closed.
-    expect(at({ merge: true, closed: closed(['merge']) })).toMatchObject({ mode: 'dev' });
-    // A due test waits for its window; dev runs meanwhile.
-    expect(at({ test: true, review: 9, closed: closed(['test']) })).toMatchObject({ mode: 'dev' });
-    // Dev closed: tasks to verify run a test session instead.
-    expect(at({ test: true, review: 1, closed: closed(['dev']) })).toMatchObject({
-      mode: 'test',
-      reason: 'dev outside its work windows, tasks to verify',
-    });
-    // Every mode with work closed: nothing, and the reason names the windows.
-    expect(at({ merge: true, test: true, closed: closed(['merge', 'test', 'dev']) })).toEqual({
-      mode: null,
-      reason:
-        'merge outside its work windows (22:00-06:00); test outside its work windows (22:00-06:00); ' +
-        'dev outside its work windows (22:00-06:00)',
-    });
-    // Closed modes without work are not named.
-    expect(at({ closed: closed(['test']), dev: true })).toMatchObject({ mode: 'dev' });
-    expect(at({ dev: false, closed: closed(['test']) })).toMatchObject({ mode: null, reason: 'no work in any mode' });
-    // The owner's forced mode is not held; a waiting merge task preempts it only while merge is open.
-    expect(at({ forced: 'dev', closed: closed(['dev']) })).toMatchObject({ mode: 'dev', reason: 'forced dev' });
-    expect(at({ forced: 'test', merge: true, closed: closed(['merge']) })).toMatchObject({ mode: 'test' });
-  });
-
-  it('closedModes reads schedule.mode_windows in the owner time zone (VM-188)', () => {
-    // NOW is 12:00 UTC: 13:00 in Berlin (UTC+1 in November).
-    const schedule = (dev: string[], timezone = 'UTC') => ({ timezone, mode_windows: { dev, test: [], merge: [] } });
-    expect(closedModes(schedule([]), NOW)).toEqual({});
-    expect(closedModes(schedule(['09:00-17:00']), NOW)).toEqual({});
-    expect(closedModes(schedule(['22:00-06:00']), NOW)).toEqual({ dev: ['22:00-06:00'] });
-    expect(closedModes(schedule(['12:30-14:00'], 'Europe/Berlin'), NOW)).toEqual({});
-    expect(closedModes(schedule(['12:30-14:00']), NOW)).toEqual({ dev: ['12:30-14:00'] });
   });
 
   it('a run for one task takes the task’s mode', () => {
@@ -124,7 +96,7 @@ describe('chooseMode (SPEC §6.2)', () => {
 describe('test due by time after an idle gap (VM-771)', () => {
   const T = Date.parse('2026-12-05T10:00:00.000Z');
   const at = (h: number) => new Date(T + h * 3_600_000).toISOString();
-  const alternation = { test_every_runs: null, test_max_hours: 2, test_review_threshold: 5, review_gate: true };
+  const alternation = { test_max_hours: 2, test_review_threshold: 5 };
   function setup() {
     const db = memoryDb();
     const project = db.repos.projects.create({ slug: 'p', name: 'P' });
@@ -229,7 +201,7 @@ describe('selectMode over tasks and runs', () => {
     });
 
     const tasks = new TaskService({ db });
-    const alternation = { test_every_runs: 2, test_max_hours: 4, test_review_threshold: 2, review_gate: true };
+    const alternation = { test_max_hours: 4, test_review_threshold: 2 };
     const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
     expect(pick()).toMatchObject({ mode: null, reason: /no work/ });
     // A lone ready mode=test task is dev work, not "no work" (VM-495).
@@ -260,7 +232,7 @@ describe('tasks in review no test run can take (VM-1540)', () => {
   it('make no test due on the counters, and the reason says why test waits', () => {
     const held = "review tasks wait for the owner's merge review P-9";
     const pick = (over: Partial<ModeInput>) => chooseMode({ ...base, testHeld: held, ...over });
-    // The review threshold, the count trigger and the max hours would each make a test due.
+    // The review threshold and the max hours would each make a test due.
     expect(pick({ review: 7, devRunsSinceTest: 3, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(5) })).toEqual({
       mode: 'dev',
       reason: `dev task ready; test waits: ${held}`,
@@ -297,7 +269,7 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     }
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     const tasks = new TaskService({ db });
-    const alternation = { test_every_runs: 1, test_max_hours: 4, test_review_threshold: 2, review_gate: true };
+    const alternation = { test_max_hours: 4, test_review_threshold: 2 };
     const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
     const why = `review tasks wait for the owner's merge review ${hold.key}`;
     expect(pick()).toMatchObject({
@@ -327,7 +299,7 @@ describe('tasks in review no test run can take (VM-1540)', () => {
       depends_on: [dep.id],
     } as never);
     const tasks = new TaskService({ db });
-    const alternation = { test_every_runs: null, test_max_hours: 4, test_review_threshold: 1, review_gate: true };
+    const alternation = { test_max_hours: 4, test_review_threshold: 1 };
     expect(selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW)).toMatchObject({
       mode: 'dev',
       inputs: { test_held: `no task in review can be verified now: ${t.key} waits for ${dep.key} (ready)` },

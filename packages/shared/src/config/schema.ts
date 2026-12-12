@@ -245,17 +245,11 @@ function build() {
     provider,
     model: z.string().min(1),
     effort: z.enum(EFFORTS),
+    /**
+     * The run's limit. Derived from it (VM-1601, `runTimings`): no new task in the last `min(30, ⌊limit / 4⌋)` minutes
+     * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
+     */
     max_run_minutes: z.number().int().positive(),
-    /**
-     * Task VM-84: with fewer minutes than this left before the run's limit, `task next`/`task start` of a new task
-     * answer 409 `too_late_in_run` (the run finishes and hands over its own tasks instead); 0 = never.
-     */
-    min_minutes_for_new_task: z.number().int().min(0).max(1440),
-    /**
-     * Task VM-169: this many minutes before the run's limit the node writes "N minutes left: …" into the live session
-     * (at most a quarter of the limit); 0 = no warning.
-     */
-    warn_before_minutes: z.number().int().min(0).max(240),
   });
   const labels = z.record(z.string(), z.string());
   const count = z.number().int().positive();
@@ -339,15 +333,12 @@ function build() {
       refresh_after_tokens: z.number().int().positive().nullable(),
     }),
     alternation: obj({
-      /** Count trigger (null = off, the default): a test run every N dev runs even while dev work waits (task 532). */
-      test_every_runs: z.number().int().positive().nullable(),
       test_max_hours: z.number().positive(),
-      test_review_threshold: z.number().int().positive(),
       /**
-       * Review-queue gate (VM-88, switch VM-305): at the threshold a dev run that already claimed a task takes no new
-       * one and ends. false = the threshold only picks the next work run (a test run); running dev runs keep going.
+       * At this many tasks in review the next work run is a test run, and a dev run that already claimed a task takes
+       * no new one and ends (the review-queue gate, VM-88; always on since VM-1601).
        */
-      review_gate: z.boolean(),
+      test_review_threshold: z.number().int().positive(),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -373,23 +364,21 @@ function build() {
      * Duplicate tasks (task VM-1021): a create through the API is compared with the project's open tasks — a normalised
      * exact title, or a lexical similarity (title trigrams, description words; no LLM) from `threshold` on (null = exact
      * titles only). Runs are refused (`duplicate_task`), the owner and controllers warned (`possible_duplicate`,
-     * `allow_duplicate` proceeds); a run repeating a create of the same title within `window_minutes` gets its first
-     * task back (0 = off).
+     * `allow_duplicate` proceeds); a run repeating a create of the same title within `DUPLICATES_WINDOW_MINUTES` (10)
+     * gets its first task back.
      */
     duplicates: obj({
       enabled: z.boolean(),
       threshold: z.number().min(0.5).max(1).nullable(),
-      window_minutes: z.number().int().min(0).max(1440),
     }),
     stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
     /**
      * Automatic failure diagnosis (task VM-1022): a failed run or merge problem goes to the controller (`act`), only
-     * to the owner as a notice (`notify`), or nowhere (`off`); at most `diagnoses_per_hour` new causes per project
+     * to the owner as a notice (`notify`), or nowhere (`off`); at most `DIAGNOSES_PER_HOUR` (6) new causes per project
      * reach the controller, the rest go to the owner.
      */
     failures: obj({
       auto_diagnose: z.enum(AUTO_DIAGNOSE_MODES),
-      diagnoses_per_hour: z.number().int().min(1).max(100),
     }),
     limits: obj({
       on_limit: z.enum(ON_LIMIT_POLICIES),
@@ -831,15 +820,6 @@ function build() {
       /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
       work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
       quiet_hours: z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM').nullable(),
-      /**
-       * Work windows per work mode (`HH:MM-HH:MM`, task VM-188), inside the project's `work_windows`; empty = any time.
-       * The mode choice skips a mode outside its windows, so the next mode with work may run.
-       */
-      mode_windows: obj({
-        dev: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
-        test: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
-        merge: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
-      }),
     }),
     /**
      * Inbox auto-resolve (SPEC §17.24): minutes until the default option applies, per type and urgency; null = never.
@@ -1224,20 +1204,6 @@ function build() {
       /** Days a workshop stays dormant before it is archived; null = never. */
       archive_after_days: z.number().int().positive().nullable(),
     }),
-    /** Work runs (dev/test/merge/research) on the node (task VM-338). */
-    runs: obj({
-      /**
-       * After a work run's result with a background job still pending (Claude `run_in_background`, `Monitor`), the
-       * session's stdin stays open at most this long for the job's notification turn; 0 = never hold for jobs.
-       */
-      background_hold_minutes: z.number().int().min(0).max(240),
-      /**
-       * After a work run's final result (stdin closed, nothing held) the session should exit; leftover background
-       * commands keep it alive. After this long the node stops it with what it left and ends the run normally (task
-       * VM-966).
-       */
-      leftover_grace_minutes: z.number().int().min(1).max(240),
-    }),
     /** Controller and chat sessions (task VM-957). */
     sessions: obj({
       /**
@@ -1498,24 +1464,18 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
-      min_minutes_for_new_task: 30,
-      warn_before_minutes: 15,
     },
     test: {
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
-      min_minutes_for_new_task: 15,
-      warn_before_minutes: 15,
     },
     merge: {
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
-      min_minutes_for_new_task: 0,
-      warn_before_minutes: 15,
     },
     research: {
       enabled: true,
@@ -1523,8 +1483,6 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
-      min_minutes_for_new_task: 20,
-      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -1537,8 +1495,6 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
-      min_minutes_for_new_task: 20,
-      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['design'],
@@ -1554,13 +1510,13 @@ export const DEFAULT_CONFIG: Config = {
     refresh_after: 0.8,
     refresh_after_tokens: null,
   },
-  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true },
+  alternation: { test_max_hours: 4, test_review_threshold: 10 },
   require_test_verification: true,
   retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
-  duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 },
+  duplicates: { enabled: true, threshold: 0.85 },
   stall: { limit: 3, cooldown_minutes: 60 },
-  failures: { auto_diagnose: 'act', diagnoses_per_hour: 6 },
+  failures: { auto_diagnose: 'act' },
   limits: {
     on_limit: 'wait',
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
@@ -1801,7 +1757,6 @@ export const DEFAULT_CONFIG: Config = {
     timezone: null,
     work_windows: [],
     quiet_hours: '23:00-08:00',
-    mode_windows: { dev: [], test: [], merge: [] },
   },
   inbox: {
     auto_resolve_minutes: {
@@ -1911,7 +1866,6 @@ export const DEFAULT_CONFIG: Config = {
   },
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
-  runs: { background_hold_minutes: 10, leftover_grace_minutes: 5 },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   activity: { retention_days: 180 },
   trash: { retention_days: 7 },

@@ -31,6 +31,9 @@ import {
   PUSH_REFUSED,
   openrouterHarness,
   openrouterRouting,
+  runTimings,
+  RUN_BACKGROUND_HOLD_MINUTES,
+  RUN_LEFTOVER_GRACE_MINUTES,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -1412,14 +1415,14 @@ export class NodeRunDispatcher implements RunDispatcher {
       branch,
       // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
       max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,
-      // Time-left warning (task VM-169): at most a quarter of the limit; 0 = none.
+      // Time-left warning (task VM-169): derived from the limit (VM-1601); 0 = none.
       ...(INTERACTIVE_MODES.has(run.mode) || !warnBefore(config.modes[mode])
         ? {}
         : { warn_before_minutes: warnBefore(config.modes[mode]) }),
       // Work runs wait for a pending background job at most this long after a result (task VM-338).
-      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { background_hold_minutes: config.runs.background_hold_minutes }),
+      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { background_hold_minutes: RUN_BACKGROUND_HOLD_MINUTES }),
       // A finished session that does not exit is stopped with its leftovers this long after its result (task VM-966).
-      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { leftover_grace_minutes: config.runs.leftover_grace_minutes }),
+      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { leftover_grace_minutes: RUN_LEFTOVER_GRACE_MINUTES }),
       // Docker limits of the run (task 212), resolved for its node at placement (VM-130); runs from before carry none
       // and use the current config (automatic limits as the fixed defaults of that time).
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(
@@ -1589,7 +1592,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     budget: number,
     /** Most tasks of a test run's review queue (task 532) or of a merge run's batch (VM-327). */
     queueMaxTasks = 10,
-    limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
+    limits: { max_run_minutes: number } | null = null,
     /** Appended to the harness: the danger session's "Host admin" block (task VM-474). */
     hostAdmin: string | null = null,
   ): AssembledContext & { task: Task | null } {
@@ -1713,10 +1716,7 @@ export class NodeRunDispatcher implements RunDispatcher {
             deadline: {
               at: new Date(this.now() + limits.max_run_minutes * 60_000).toISOString(),
               limit_minutes: limits.max_run_minutes,
-              min_minutes_for_new_task: Math.min(
-                limits.min_minutes_for_new_task,
-                Math.floor(limits.max_run_minutes / 4),
-              ),
+              min_minutes_for_new_task: runTimings(limits.max_run_minutes).min_minutes_for_new_task,
             },
           }
         : {}),
@@ -1867,9 +1867,9 @@ export function taskFilesNote(key: string, { files, skipped }: TaskFiles): strin
   return lines.join('\n');
 }
 
-/** The time-left warning of a work run (task VM-169): the setting, at most a quarter of the limit; 0 = none. */
-export function warnBefore(mode: { max_run_minutes: number; warn_before_minutes: number }): number {
-  return Math.min(mode.warn_before_minutes, Math.floor(mode.max_run_minutes / 4));
+/** The time-left warning of a work run (task VM-169): `min(15, ⌊limit / 4⌋)` (VM-1601); 0 = none. */
+export function warnBefore(mode: { max_run_minutes: number }): number {
+  return runTimings(mode.max_run_minutes).warn_before_minutes;
 }
 
 /** The session branch of a run (a manual chat works on its own branch, task 80; else the workspace repo's pattern). */
