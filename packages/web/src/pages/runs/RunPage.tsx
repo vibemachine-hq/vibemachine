@@ -10,7 +10,7 @@ import type { MessageAttachment, Node, PermissionsView, Project, Run, RunGitStat
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
-import { ChevronLeft, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
@@ -57,7 +57,7 @@ import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
 import { usePageStatus, useStatusStripOn } from '../../ui/StatusStrip.js';
 import { STATUS_ORDER } from '../../ui/status.js';
-import { useMediaQuery } from '../../ui/media.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 
@@ -113,6 +113,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   // Wide screens (the side column shows, lg) put the read-only banner beside the transcript, not above it (VM-1235):
   // the transcript column keeps its height at 1280×800.
   const wide = useMediaQuery(SIDE_QUERY);
+  const phone = useMediaQuery(PHONE_QUERY);
   const artifacts = useRunArtifacts(runId);
   const retry = useOomRetry(q.data);
   const laneId = q.data?.lane_id ?? null;
@@ -158,8 +159,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
     );
   };
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <header className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-3 max-md:gap-2">
+      <header className="flex flex-col gap-1.5 max-md:gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to={back}
@@ -220,18 +221,21 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             </span>
           ) : null}
         </div>
-        <RunMeta run={run} names={names} />
+        <PhoneFacts on={phone} run={run} project={project} names={names}>
+          <RunMeta run={run} names={names} />
+          {run.started_at ? <TimeBar run={run} project={project} /> : null}
+        </PhoneFacts>
         {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
         {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
             {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
           </p>
         ) : null}
-        {run.started_at ? <TimeBar run={run} project={project} /> : null}
         {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{runReasonText(run)}</p> : null}
         <RunActivityBlock run={run} />
       </header>
-      <div>
+      {/* Phones (VM-1632): 40 px tabs that stay on screen while the page scrolls. */}
+      <div className="max-md:sticky max-md:top-[calc(var(--vm-head,0px)-12px)] max-md:z-[5] max-md:bg-bg max-md:[&_button]:min-h-10">
         <Segmented<RunTab>
           fill
           label="Run view"
@@ -378,6 +382,58 @@ function SteerBox({ run, down }: { run: Run; down: Node | null }) {
 }
 
 /** Labelled run facts under the title (task 382): node, account, model · effort, image, tokens, cost, time, commits. */
+/**
+ * Phones (VM-1632): the run's facts and time bar fold into one 36 px line — node · model · minutes — so the transcript
+ * starts high on the screen; elsewhere they show as they are.
+ */
+function PhoneFacts({
+  on,
+  run,
+  project,
+  names,
+  children,
+}: {
+  on: boolean;
+  run: Run;
+  project: Project;
+  names: ReturnType<typeof useRunNames>;
+  children: ReactNode;
+}) {
+  const { limit } = useRunLimit(run, project);
+  if (!on) return <>{children}</>;
+  return (
+    <details data-testid="run-facts" className="group min-w-0">
+      <summary className="flex h-9 cursor-pointer list-none items-center gap-1.5 text-[12px] text-tx2 select-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={14}
+          className="shrink-0 text-tx3 transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1 truncate font-mono">{factsLine(run, names.node(run.node_id), limit)}</span>
+      </summary>
+      <div className="flex flex-col gap-1.5 pb-1">{children}</div>
+    </details>
+  );
+}
+
+/** The folded facts line of a run on phones (VM-1632): node · model · used / limit min (or the duration). */
+export function factsLine(
+  run: Pick<Run, 'model' | 'started_at' | 'ended_at' | 'status'>,
+  node: string,
+  limit: number | null | undefined,
+  now = Date.now(),
+): string {
+  const parts: string[] = [];
+  if (node) parts.push(node);
+  if (run.model) parts.push(run.model);
+  if (run.started_at) {
+    const end = run.ended_at && !LIVE_STATUSES.has(run.status) ? Date.parse(run.ended_at) : now;
+    const used = Math.max(0, Math.floor((end - Date.parse(run.started_at)) / 60_000));
+    parts.push(limit && LIVE_STATUSES.has(run.status) ? `${used} / ${limit} min` : `${used} min`);
+  }
+  return parts.join(' · ');
+}
+
 function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunNames> }) {
   const dur = runDuration(run);
   const image = run.stamps?.image ?? null;

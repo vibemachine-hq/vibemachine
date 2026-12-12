@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { emptyFailedText, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
+import { emptyFailedText, factsLine, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
@@ -374,5 +374,20 @@ describe('Details › Usage of a run that never started (VM-1238)', () => {
     const u = usage(details(ended));
     expect(u).toContain('>48k<');
     expect(u).toContain('0 / 0');
+  });
+});
+
+describe('factsLine (VM-1632)', () => {
+  const start = '2026-12-01T10:00:00Z';
+  const now = Date.parse('2026-12-01T10:42:30Z');
+  it('a live run: node · model · used / limit min', () => {
+    const run = { model: 'claude-sonnet-5-5', started_at: start, ended_at: null, status: 'running' } as const;
+    expect(factsLine(run, 'pi5', 60, now)).toBe('pi5 · claude-sonnet-5-5 · 42 / 60 min');
+    expect(factsLine(run, '', null, now)).toBe('claude-sonnet-5-5 · 42 min');
+  });
+  it('an ended run: its duration, no limit', () => {
+    const run = { model: 'm', started_at: start, ended_at: '2026-12-01T10:05:00Z', status: 'succeeded' } as const;
+    expect(factsLine(run, 'pi5', 60, now)).toBe('pi5 · m · 5 min');
+    expect(factsLine({ ...run, started_at: null }, 'pi5', 60, now)).toBe('pi5 · m');
   });
 });

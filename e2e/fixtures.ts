@@ -14,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { freeTestPort } from '../packages/master/test/ports.js';
 
 export { expect } from '@playwright/test';
-export type { Page, Route, TestInfo, WebSocketRoute, WorkerInfo } from '@playwright/test';
+export type { Locator, Page, Route, TestInfo, WebSocketRoute, WorkerInfo } from '@playwright/test';
 
 const root = resolve(import.meta.dirname, '..');
 const PASSWORD = 'e2e-owner-password';

@@ -127,7 +127,7 @@ export function EarlierSessions({
   return (
     <div className="flex flex-col">
       {more > 0 ? (
-        <div className="flex justify-center px-4 pt-3">
+        <div className="flex justify-center px-4 pt-3 max-md:pt-1">
           <button
             type="button"
             onClick={() => setShown((n) => n + 1)}

@@ -13,6 +13,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
+import { usePhoneFrame } from '../../ui/media.js';
 import { ago } from '../../ui/format.js';
 import { Card, EmptyState, Note, RunStatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
@@ -21,6 +22,8 @@ import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } fr
 import { Button, Dialog, Segmented } from '../controls.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
 import { WorkshopSide } from '../workshop/WorkshopSide.js';
+import { useSectionExtra } from '../sectionExtra.js';
+import { SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 
 const EFFORT_CHOICES = ['default', 'low', 'medium', 'high'] as const;
 type EffortChoice = (typeof EFFORT_CHOICES)[number];
@@ -205,6 +208,7 @@ export function ControllerChats({
 }) {
   const { rows, loading, error } = useChats(project);
   const navigate = useNavigate();
+  const phone = usePhoneFrame();
   const [creating, setCreating] = useState(false);
   const selected = rows.find((r) => r.run.id === chatId);
   const controllerHas = useHasDraft(`controller:${project.id}`);
@@ -212,6 +216,57 @@ export function ControllerChats({
     <Button onClick={() => setCreating(true)} label="New chat" square className="md:hidden">
       <Plus size={16} aria-hidden="true" />
     </Button>
+  );
+  // Phones (VM-1632): the conversations live in the title's Section sheet, the bar names the open one.
+  const inSheet = useSectionExtra(
+    {
+      label: 'Conversations',
+      subtitle: selected
+        ? `Chat · ${switcherLabel(selected.title)}`
+        : rows.length
+          ? `Controller · ${rows.length} chat${rows.length === 1 ? '' : 's'}`
+          : 'Controller',
+      body: (close) => (
+        <>
+          <Link
+            to={chatHref(project)}
+            onClick={close}
+            aria-current={chatId ? undefined : 'page'}
+            className={`${SHEET_ROW} ${chatId ? '' : SHEET_ROW_ON}`}
+          >
+            <Bot size={18} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-tx2" />
+            <span className="min-w-0 truncate">Controller</span>
+            {controllerHas ? (
+              <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" />
+            ) : null}
+          </Link>
+          {rows.map(({ run, title }) => (
+            <Link
+              key={run.id}
+              to={chatHref(project, run.id)}
+              onClick={close}
+              aria-current={run.id === chatId ? 'page' : undefined}
+              className={`${SHEET_ROW} ${run.id === chatId ? SHEET_ROW_ON : ''}`}
+            >
+              <span className="w-[18px] shrink-0" aria-hidden="true" />
+              <span className="min-w-0 truncate">{switcherLabel(title)}</span>
+            </Link>
+          ))}
+          <button
+            type="button"
+            className={SHEET_ROW}
+            onClick={() => {
+              close();
+              setCreating(true);
+            }}
+          >
+            <Plus size={18} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-tx2" />
+            New chat
+          </button>
+        </>
+      ),
+    },
+    `${chatId ?? ''}|${controllerHas}|${rows.map((r) => `${r.run.id}:${r.title}`).join(',')}`,
   );
   return (
     <div className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
@@ -253,7 +308,7 @@ export function ControllerChats({
       </nav>
       <div className="flex min-w-0 flex-col gap-2">
         {/* Phones: the list as a switcher; the open conversation below (DESIGN `Controller`). */}
-        <div className="flex min-w-0 items-center gap-2 md:hidden">
+        <div className={`flex min-w-0 items-center gap-2 md:hidden ${inSheet && phone ? 'hidden' : ''}`}>
           <select
             aria-label="Conversation"
             value={chatId ?? ''}

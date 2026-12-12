@@ -1,5 +1,5 @@
 /** The chat area (VM-1428 split, VM-1431 flows): controller chat, send and queue, composer, session actions and request windows. */
-import { expect, loadMs, test, type Page, type WebSocketRoute } from './fixtures.js';
+import { expect, loadMs, test, type Locator, type Page, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
@@ -131,6 +131,8 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       const hint = bar.locator('span.text-tx3', { hasText: 'Your first message starts the session.' });
       await expect(hint).toBeVisible();
       expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'hint cut').toBe(true);
+      // Phones show the model chip once the composer is in use (VM-1632: one line until then).
+      if (info.project.name === 'phone') await page.getByRole('textbox', { name: 'Message' }).click();
       await expect(page.getByTestId('composer-box')).toContainText(/claude-|gpt-/);
       const code = page.locator('#main code').filter({ hasText: 'vibem controller say' });
       expect(await code.evaluate((el) => el.getClientRects().length), 'inline code breaks').toBe(1);
@@ -354,7 +356,9 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
     const box = page.locator('textarea').filter({ visible: true }).first();
     await expect(box).toBeVisible();
     const hint = page.getByText(phone ? /Enter adds a new line · tap Send to send/ : /Enter sends · Shift\+Enter/);
-    await expect(hint.first()).toBeVisible();
+    // Phones show no hint line (VM-1632): the composer is one line until used.
+    if (phone) await expect(hint.first()).toBeHidden();
+    else await expect(hint.first()).toBeVisible();
     if (phone) {
       await expect(page.getByText(/Enter sends/)).toHaveCount(0);
       // And it is true: Enter inserts a new line, nothing is sent.
@@ -365,6 +369,76 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
     }
     await check(page, w, info, 'vm403-hint');
   });
+  await part(
+    page,
+    'phones: a one-line composer, the conversations in the title sheet, a fitted run transcript (VM-1632)',
+    async () => {
+      if (info.project.name !== 'phone') return;
+      const w = watch(page);
+      await page.setViewportSize({ width: 448, height: 998 });
+      await page.goto(`${base()}/projects/shop/controller`);
+      await settle(page);
+      // The conversation takes 70 % of the screen (measured 70–71 %): a one-line composer, no hint line.
+      const composer = page.getByRole('textbox', { name: 'Message' });
+      const form = page.locator('form').filter({ has: composer });
+      await expect(form).toHaveAttribute('data-compact', '');
+      const share = async (top: Locator) => {
+        const [t, c] = await Promise.all([top.boundingBox(), composer.boundingBox()]);
+        return (c!.y - Math.max(0, t!.y)) / 998;
+      };
+      expect(await share(page.getByRole('region', { name: 'Transcript' }).last())).toBeGreaterThan(0.68);
+      // + opens the full composer: the pickers and the model chip.
+      await page.getByRole('button', { name: 'Attach or more' }).tap();
+      await expect(composer).toBeFocused();
+      await expect(form).not.toHaveAttribute('data-compact', '');
+      await expect(page.getByRole('button', { name: 'Attach files' })).toBeVisible();
+      await expect(page.getByTestId('composer-box')).toContainText(/claude-|gpt-/);
+      // The chats live in the title's Section sheet; the top bar names the open one.
+      const shop = await api<Item>(page, '/projects/shop');
+      const idle = (
+        await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+      ).items.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+      await page.getByRole('button', { name: /Switch section or project$/ }).click();
+      const sheet = page.getByRole('dialog', { name: 'Sections' });
+      const chats = sheet.getByRole('navigation', { name: 'Conversations' });
+      await expect(chats.getByRole('link', { name: 'Controller' })).toHaveAttribute('aria-current', 'page');
+      await expect(chats.getByRole('button', { name: 'New chat' })).toBeVisible();
+      await chats.locator(`a[href*="${idle.id}"]`).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(idle.id));
+      await expect(page.getByTestId('project-head')).toContainText('Chat ·');
+      // Attaching still works from the chat: a file in the tray keeps the full composer.
+      await page.getByRole('textbox', { name: 'Message' }).click();
+      await page.getByTestId('attach-files').setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('attached'),
+      });
+      await expect(page.getByLabel('Attachments').getByText('notes.txt')).toBeVisible();
+      await page.locator('#main').click({ position: { x: 5, y: 5 } });
+      await expect(page.locator('form[data-compact]')).toHaveCount(0);
+      await check(page, w, info, 'vm1632-chat');
+      // A live run: the facts fold into one line and the transcript box reaches the composer (≥ 60 %).
+      const kv = await api<Item>(page, '/projects/kvartyrna-bukhhalteriia');
+      const run = (
+        await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${kv.id}&limit=50`)
+      ).items.find((r) => r.status === 'running' && r.mode === 'test')!;
+      await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${run.id}`);
+      await settle(page);
+      const facts = page.getByTestId('run-facts');
+      await expect(facts.locator('summary')).toHaveCSS('height', '36px');
+      await expect(page.getByLabel('Run facts')).toBeHidden();
+      const steer = page.getByRole('textbox', { name: 'Steer' });
+      const [box, note] = await Promise.all([page.getByTestId('transcript-box').boundingBox(), steer.boundingBox()]);
+      expect(note!.y - box!.y, 'the box reaches the composer').toBeGreaterThan(0.5 * 998);
+      const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+      const t = await transcript.boundingBox();
+      expect((note!.y - t!.y) / 998, 'transcript share').toBeGreaterThanOrEqual(0.59);
+      await facts.locator('summary').click();
+      await expect(page.getByLabel('Run facts')).toBeVisible();
+      await check(page, w, info, 'vm1632-run');
+    },
+  );
   // VM-114: a slow upward swipe in a long chat stays where the owner left it, also while content keeps growing (rows
   // measured, text streamed); at the end new content follows again. Touch via CDP at 390 px (phone project).
   await part(page, 'chat: slow upward swipe is not snapped back to the end', async () => {

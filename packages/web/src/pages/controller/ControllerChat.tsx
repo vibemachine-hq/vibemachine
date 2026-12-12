@@ -592,7 +592,7 @@ export function ControllerChat({
             ) : null}
             <div
               data-testid="chat-status-bar"
-              className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"
+              className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-0"
             >
               {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
@@ -895,7 +895,7 @@ export function ControllerChat({
             {loadPending ? <LimitStatus list={pending.data} /> : null}
             {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
             <Composer
-              className="px-4 pt-3 pb-2"
+              className="px-4 pt-3 pb-2 max-md:px-2 max-md:pt-1.5 max-md:pb-1.5"
               value={text}
               onChange={setText}
               onSend={submit}
@@ -1223,7 +1223,7 @@ function ChatTranscript({
   const commands = useMemo(() => sessionCommandsOf(blocks), [blocks]);
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
-    <div className="px-2 py-2">
+    <div className="px-2 py-2 max-md:pt-1">
       {blocks.length === 0 && !snap.loading ? (
         <p className="px-2 py-4 text-[13px] text-tx3">
           {live ? 'Waiting for the first reply…' : 'Nothing in this session yet.'}

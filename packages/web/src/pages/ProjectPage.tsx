@@ -42,6 +42,7 @@ import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSumma
 import { Button, Dialog, Segmented } from './controls.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
+import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
@@ -248,49 +249,54 @@ function ProjectView({
   const stats = useProjectStats(project);
   // The sidebar lists recently opened projects first (task 539).
   useEffect(() => recordRecentProject(project.id), [project.id]);
+  // Phones (VM-1632): a section's own rows in the Section sheet (the Controller's conversations).
+  const [sectionExtra, setSectionExtra] = useState<SectionExtra | null>(null);
   return (
-    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <ProjectHeader
-        project={project}
-        stats={stats}
-        current={current}
-        rest={rest}
-        // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
-        compact={tab.path === 'runs' && !!runId}
-        nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
-      />
-      <MovedToast />
-      {tab.path === 'board' ? (
-        taskPageRef(rest) ? (
-          <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+    <SectionExtraSlot.Provider value={setSectionExtra}>
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+        <ProjectHeader
+          project={project}
+          stats={stats}
+          current={current}
+          rest={rest}
+          sectionExtra={sectionExtra}
+          // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
+          compact={tab.path === 'runs' && !!runId}
+          nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
+        />
+        <MovedToast />
+        {tab.path === 'board' ? (
+          taskPageRef(rest) ? (
+            <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+          ) : (
+            <BoardTab project={project} />
+          )
+        ) : tab.path === 'memory' ? (
+          <MemoryPage project={project} />
+        ) : tab.path === 'workbench' ? (
+          <WorkbenchPage project={project} sub={rest.split('/')[1]} />
+        ) : tab.path === 'settings' ? (
+          <ProjectSettings project={project} />
+        ) : tab.path === 'automation' ? (
+          <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
+        ) : tab.path === 'runbooks' ? (
+          <RunbooksPage project={project} />
+        ) : tab.path === 'chats' ? (
+          <div className="flex min-w-0 flex-col gap-3">
+            {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
+            <ChatsPage project={project} chatId={runId} />
+          </div>
+        ) : tab.path === 'runs' ? (
+          runId ? (
+            <RunPage project={project} runId={runId} />
+          ) : (
+            <RunsPage project={project} />
+          )
         ) : (
-          <BoardTab project={project} />
-        )
-      ) : tab.path === 'memory' ? (
-        <MemoryPage project={project} />
-      ) : tab.path === 'workbench' ? (
-        <WorkbenchPage project={project} sub={rest.split('/')[1]} />
-      ) : tab.path === 'settings' ? (
-        <ProjectSettings project={project} />
-      ) : tab.path === 'automation' ? (
-        <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
-      ) : tab.path === 'runbooks' ? (
-        <RunbooksPage project={project} />
-      ) : tab.path === 'chats' ? (
-        <div className="flex min-w-0 flex-col gap-3">
-          {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
-          <ChatsPage project={project} chatId={runId} />
-        </div>
-      ) : tab.path === 'runs' ? (
-        runId ? (
-          <RunPage project={project} runId={runId} />
-        ) : (
-          <RunsPage project={project} />
-        )
-      ) : (
-        <ControllerTab project={project} />
-      )}
-    </div>
+          <ControllerTab project={project} />
+        )}
+      </div>
+    </SectionExtraSlot.Provider>
   );
 }
 
@@ -512,12 +518,14 @@ function ProjectHeader({
   rest,
   nav,
   compact = false,
+  sectionExtra = null,
 }: {
   project: Project;
   stats: ReturnType<typeof useProjectStats>;
   current: ProjectTabItem;
   rest: string;
   nav: ReactNode;
+  sectionExtra?: SectionExtra | null;
   /**
    * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
    * title) and the plain scheduler line ("Running: …") is left out — the run page says what runs. Blockers, draining
@@ -697,6 +705,7 @@ function ProjectHeader({
           project={project}
           current={current}
           rest={rest}
+          extra={sectionExtra}
           counts={stats}
           state={stateText}
           draft={(t) =>

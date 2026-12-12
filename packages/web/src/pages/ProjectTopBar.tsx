@@ -37,6 +37,7 @@ import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
 import type { StartMode } from './board/StartRun.js';
 import { projectTabs, type ProjectTabItem } from './ProjectPage.js';
+import type { SectionExtra } from './sectionExtra.js';
 
 /** The counts the bar and the Section sheet show (null = not loaded or nothing to say). */
 export interface SectionCounts {
@@ -105,11 +106,14 @@ export function ProjectPhoneBar({
   state,
   draft,
   menu,
+  extra = null,
 }: {
   project: Project;
   current: ProjectTabItem;
   rest: string;
   counts: SectionCounts;
+  /** The section's own rows in the sheet and its subtitle (the Controller's conversations, VM-1632). */
+  extra?: SectionExtra | null;
   /** The project's state when it is not the usual "active" (paused, draining, dormant), shown after the section. */
   state: string | null;
   /** A section's "unsent draft" dot (Controller, Chat). */
@@ -141,7 +145,7 @@ export function ProjectPhoneBar({
               {project.name}
             </span>
             <span className="flex min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-tx2">
-              <span className="truncate">{current.label}</span>
+              <span className="truncate">{extra?.subtitle ?? current.label}</span>
               {draft(current)}
               {count ? <span className="font-mono text-tx3">{count.short}</span> : null}
               {state ? <span className="truncate text-yellow">· {state}</span> : null}
@@ -175,7 +179,7 @@ export function ProjectPhoneBar({
         </div>
       </PhoneBar>
       {sheet === 'sections' ? (
-        <SectionSheet project={project} current={current} counts={counts} draft={draft} onClose={close} />
+        <SectionSheet project={project} current={current} counts={counts} draft={draft} extra={extra} onClose={close} />
       ) : null}
       {sheet === 'menu' ? (
         <Sheet
@@ -197,12 +201,14 @@ function SectionSheet({
   current,
   counts,
   draft,
+  extra,
   onClose,
 }: {
   project: Project;
   current: ProjectTabItem;
   counts: SectionCounts;
   draft: (item: ProjectTabItem) => ReactNode;
+  extra: SectionExtra | null;
   onClose: () => void;
 }) {
   const base = `/projects/${encodeURIComponent(project.slug)}`;
@@ -227,6 +233,13 @@ function SectionSheet({
       label="Sections"
       onClose={onClose}
     >
+      {extra ? (
+        <nav aria-label={extra.label}>
+          <div className={SHEET_LABEL}>{extra.label}</div>
+          {extra.body(onClose)}
+          <div className={SHEET_LABEL}>Sections</div>
+        </nav>
+      ) : null}
       <nav aria-label="Project sections">
         {projectTabs(project.kind).map((t) => {
           const Icon = t.key === 'workbench' && project.kind === 'workshop' ? FileText : (ICONS[t.key] ?? SquareKanban);
