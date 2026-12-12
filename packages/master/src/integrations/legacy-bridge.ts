@@ -26,8 +26,8 @@ import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
-import { gitlabRegistryNamespace, gitlabRegistryOrigin } from '../git/gitlab-registry.js';
 import type { GitProviderService } from '../git/providers.js';
+import { registryOfRow } from '../registry/of-row.js';
 import { roleMatchesLegacy, syncLegacyIntegrations } from './legacy.js';
 
 export interface LegacyBridge {
@@ -224,33 +224,9 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
       if (roleMatchesLegacy(db, 'registry', roles.registry)) want = undefined;
       else if (roles.registry === null) want = { kind: 'none' };
       else {
+        // The row the role names, as the setting it means (VM-1694); an unknown name or a row that is no registry: unchanged.
         const row = rowNamed(roles.registry);
-        if (row?.source === 'builtin' && row.provider === 'vibemachine') want = { kind: 'builtin' };
-        else if (row?.migrated_table === 'git_providers' && row.provider === 'gitea') {
-          want = { kind: 'gitea', provider: row.migrated_key };
-        } else if (row?.provider === 'gitlab' && row.kinds.includes('registry')) {
-          // GitLab's container registry (VM-837): its own address and the group's projects, the git token.
-          const url = gitlabRegistryOrigin(row);
-          if (url) {
-            want = {
-              kind: 'external',
-              url,
-              username: row.auth.username ?? 'vibemachine',
-              secret: row.auth.secret ?? null,
-              namespace: gitlabRegistryNamespace(row),
-              ...(row.auth.extra.pull_secret ? { pull_secret: row.auth.extra.pull_secret } : {}),
-            };
-          }
-        } else if (row && row.kinds.includes('registry') && row.url) {
-          want = {
-            kind: 'external',
-            url: row.url,
-            username: row.auth.username ?? null,
-            secret: row.auth.secret ?? null,
-            namespace: typeof row.settings.namespace === 'string' ? row.settings.namespace : null,
-            ...(row.auth.extra.pull_secret ? { pull_secret: row.auth.extra.pull_secret } : {}),
-          };
-        }
+        want = row ? registryOfRow(row) : undefined;
       }
       if (want && Object.entries(want).some(([k, v]) => reg[k] !== v)) patch.registry = want as JsonObject;
       if (Object.keys(patch).length) deps.patchGlobal(patch, actor);
