@@ -1,5 +1,7 @@
 import {
   DEFAULT_MAX_ATTEMPTS,
+  type MergedTask,
+  mergedTaskOf,
   type ModelOverride,
   type Task,
   type TaskMode,
@@ -329,6 +331,29 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     /** Direct subtasks of `id`. */
     children(id: string): Task[] {
       return db.select().from(tasks).where(eq(tasks.parent_id, id)).all().map(toTask);
+    },
+
+    /**
+     * The project's tasks merged per task (VM-1610: learned footprints and hot files), newest merge first, at most
+     * `limit` of the most recently updated ones with merge records. Light rows: no task text.
+     */
+    mergedTasks(projectId: string, limit = 1000): MergedTask[] {
+      return db
+        .select({
+          id: tasks.id,
+          parent_id: tasks.parent_id,
+          milestone_id: tasks.milestone_id,
+          labels: tasks.labels,
+          merged: tasks.merged,
+        })
+        .from(tasks)
+        .where(and(eq(tasks.project_id, projectId), isNotNull(tasks.merged)))
+        .orderBy(desc(tasks.updated_at))
+        .limit(limit)
+        .all()
+        .map(mergedTaskOf)
+        .filter((m): m is MergedTask => m !== null)
+        .sort((a, b) => (a.at === b.at ? 0 : a.at > b.at ? -1 : 1));
     },
 
     /** Tasks filed for `id` (VM-225: research tasks answering it). */

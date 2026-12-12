@@ -8,8 +8,19 @@
  * - tasks released after a failure are the `released` moves of a run that ended `failed` or `lost`.
  */
 import type { CYCLE_LENGTH_BUCKETS } from '@vibem/shared';
-import { type CycleStats, type RunMode } from '@vibem/shared';
+import {
+  type CycleStats,
+  footprintOverlap,
+  hotFiles,
+  isHotPath,
+  learnedGlobs,
+  type MergedTask,
+  mergedTaskOf,
+  type RunMode,
+  taskFootprint,
+} from '@vibem/shared';
 import type {
+  CycleMergedTaskRow,
   CycleMergeRow,
   CyclePerTaskRow,
   CycleRunRow,
@@ -169,6 +180,76 @@ function perTaskStats(
   };
 }
 
+/**
+ * Footprints (VM-1610, proposal §4.2): the hot files as of the window's end and, over the tasks merged per task in the
+ * window, the footprint sources and predicted vs actual overlap of the pairs in progress at the same time (first start
+ * → last merge) in different runs. A prediction uses what was known when the task started: learned from tasks merged
+ * before it. Actual = both changed one non-hot file of one repo.
+ */
+export function footprintStats(window: CycleWindow, rows: readonly CycleMergedTaskRow[]): CycleStats['footprints'] {
+  const all = rows.flatMap((row) => {
+    const m = mergedTaskOf(row);
+    return m ? [{ row, m }] : [];
+  });
+  const records: MergedTask[] = all.map((x) => x.m);
+  const hot = hotFiles(records, { before: window.until });
+  const inWindow = all.filter(({ m }) => m.at >= window.since && m.at < window.until);
+  if (!inWindow.length) return { hot_files: hot, parallel: null };
+  const sources = { paths: 0, text: 0, learned: 0, none: 0 };
+  const items = inWindow.map(({ row, m }) => {
+    const start = row.started_at && row.started_at < m.at ? row.started_at : m.at;
+    const learned = () => learnedGlobs(row, records, { hot, before: start });
+    const footprint = taskFootprint(row, { hot, learned });
+    sources[footprint.source === null || footprint.source === 'lane' ? 'none' : footprint.source]++;
+    const merges = Object.entries(row.merged);
+    return {
+      start,
+      end: m.at,
+      footprint,
+      runs: new Set(merges.map(([, r]) => r.run_id).filter((id): id is string => !!id)),
+      files: new Set(
+        merges.flatMap(([repo, r]) => r.paths.filter((p) => !isHotPath(p, hot)).map((p) => `${repo}:${p}`)),
+      ),
+    };
+  });
+  let pairs = 0;
+  let predicted = 0;
+  let actual = 0;
+  let both = 0;
+  let without = 0;
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i]!;
+      const b = items[j]!;
+      if (!(a.start < b.end && b.start < a.end)) continue;
+      if (!a.runs.size || !b.runs.size || [...a.runs].some((r) => b.runs.has(r))) continue;
+      pairs++;
+      if (!a.footprint.globs.length || !b.footprint.globs.length) without++;
+      const p = footprintOverlap(a.footprint, b.footprint).length > 0;
+      const x = [...a.files].some((f) => b.files.has(f));
+      if (p) predicted++;
+      if (x) actual++;
+      if (p && x) both++;
+    }
+  }
+  return {
+    hot_files: hot,
+    parallel: {
+      tasks: items.length,
+      sources,
+      pairs,
+      predicted,
+      actual,
+      both,
+      missed: actual - both,
+      false_alarms: predicted - both,
+      without_footprint: without,
+      precision: ratio(both, predicted),
+      recall: ratio(both, actual),
+    },
+  };
+}
+
 export interface CycleWindow {
   since: string;
   until: string;
@@ -191,6 +272,8 @@ export function cycleStats(
     perTask?: readonly CyclePerTaskRow[];
     /** Tasks done in the window with their first start (VM-1607). */
     done?: readonly { started_at: string; done_at: string }[];
+    /** Tasks with per-task merge records (VM-1610). */
+    mergedTasks?: readonly CycleMergedTaskRow[];
   },
 ): CycleStats {
   const { runs, merges, moves } = rows;
@@ -234,6 +317,7 @@ export function cycleStats(
       : null,
     // Recorded by a later workflow v2 task: null until then.
     dev_idle_minutes: null,
+    footprints: footprintStats(window, rows.mergedTasks ?? []),
   };
 }
 
@@ -251,5 +335,6 @@ export function projectCycleStats(
     moves: repo.taskMoves(projectId, lookback, window.until),
     perTask: repo.perTaskMerges(projectId, window.since, window.until),
     done: repo.doneTasks(projectId, window.since, window.until),
+    mergedTasks: repo.mergedTasks(projectId),
   });
 }

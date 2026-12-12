@@ -1,6 +1,18 @@
-// Task footprints (VM-1643, proposal VM-1592 §4.2): text paths, the two-level cut, hot files, sources and overlap.
+// Task footprints (VM-1643, proposal VM-1592 §4.2): text paths, the two-level cut, hot files, sources and overlap;
+// learned footprints and computed hot files (VM-1610).
 import { describe, expect, it } from 'vitest';
-import { cutPath, footprintOverlap, isHotPath, normTaskPaths, taskFootprint, textPaths } from './footprint.js';
+import {
+  cutPath,
+  footprintOverlap,
+  hotFiles,
+  isHotPath,
+  learnedGlobs,
+  type MergedTask,
+  mergedTaskOf,
+  normTaskPaths,
+  taskFootprint,
+  textPaths,
+} from './footprint.js';
 
 const task = (text: string, paths?: string[]) => ({ title: '', description: text, acceptance: [], paths });
 
@@ -102,5 +114,127 @@ describe('footprintOverlap and normTaskPaths', () => {
       'packages/web',
       'docs/SPEC.md',
     ]);
+  });
+});
+
+const merged = (
+  id: string,
+  paths: string[],
+  rel: Partial<MergedTask> = {},
+  at = `2026-12-10T10:${id.padStart(2, '0')}:00Z`,
+) => ({ id, parent_id: null, milestone_id: null, labels: [], at, paths, ...rel }) satisfies MergedTask;
+
+describe('mergedTaskOf (VM-1610)', () => {
+  it('joins the repos of a task: latest merge time, normalized unique paths; null without records', () => {
+    const base = { id: 't1', parent_id: null, milestone_id: 'm1', labels: ['x'] };
+    expect(mergedTaskOf({ ...base, merged: null })).toBeNull();
+    expect(mergedTaskOf({ ...base, merged: {} })).toBeNull();
+    expect(
+      mergedTaskOf({
+        ...base,
+        merged: {
+          workspace: { at: '2026-12-10T10:00:00Z', paths: ['docs/SPEC.md', './packages/web/src/a.ts'] },
+          internal: { at: '2026-12-10T11:00:00Z', paths: ['docs/SPEC.md', 'deploy/lib.sh'] },
+        },
+      }),
+    ).toEqual({
+      ...base,
+      at: '2026-12-10T11:00:00Z',
+      paths: ['docs/SPEC.md', 'packages/web/src/a.ts', 'deploy/lib.sh'],
+    });
+  });
+});
+
+describe('hotFiles (VM-1610)', () => {
+  it('adds files more than 30 % of the last 100 merged tasks changed; lockfiles stay implicit', () => {
+    // 20 tasks: SPEC in 7 (35 %), API in 6 (30 %, not more), the lockfile in all.
+    const tasks = Array.from({ length: 20 }, (_, i) =>
+      merged(String(i), [
+        `packages/web/src/f${i}.ts`,
+        'pnpm-lock.yaml',
+        ...(i < 7 ? ['docs/SPEC.md'] : []),
+        ...(i >= 14 ? ['docs/API.md'] : []),
+      ]),
+    );
+    expect(hotFiles(tasks)).toEqual(['docs/CONFIG.md', 'docs/SPEC.md']);
+  });
+
+  it('takes only the newest 100 and those merged before a time; under 10 tasks only the fixed list', () => {
+    const old = Array.from({ length: 100 }, (_, i) =>
+      merged(`o${i}`, ['docs/SPEC.md'], {}, `2026-11-01T00:00:${String(i % 60).padStart(2, '0')}Z`),
+    );
+    const fresh = Array.from({ length: 100 }, (_, i) => merged(`n${i}`, [`src/f${i}.ts`], {}, '2026-12-01T00:00:00Z'));
+    expect(hotFiles([...old, ...fresh])).toEqual(['docs/CONFIG.md']);
+    expect(hotFiles([...old, ...fresh], { before: '2026-11-30T00:00:00Z' })).toEqual([
+      'docs/CONFIG.md',
+      'docs/SPEC.md',
+    ]);
+    expect(hotFiles(old.slice(0, 9))).toEqual(['docs/CONFIG.md']);
+  });
+});
+
+describe('learnedGlobs (VM-1610)', () => {
+  const pool = [
+    merged('1', ['packages/web/src/pages/board/Lanes.tsx', 'docs/SPEC.md'], { parent_id: 'P' }),
+    merged('2', ['packages/master/src/scheduler/service.ts', 'README.md'], { labels: ['workflow-v2'] }),
+    merged('3', ['packages/cli/src/commands/cycle.ts'], { milestone_id: 'M27' }),
+    merged('P', ['packages/master/src/tasks/service.ts']),
+  ];
+  const t = (rel: Partial<MergedTask>) => ({ id: 'me', parent_id: null, milestone_id: null, labels: [], ...rel });
+
+  it('takes the directories of the closest relation: parent, then a label, then the milestone', () => {
+    const all = { parent_id: 'P', labels: ['workflow-v2'], milestone_id: 'M27' };
+    // Siblings and the parent itself; SPEC is hot here.
+    expect(learnedGlobs(t(all), pool, { hot: ['docs/SPEC.md'] })).toEqual([
+      'packages/master/src/tasks/**',
+      'packages/web/src/pages/**',
+    ]);
+    expect(learnedGlobs(t({ labels: ['workflow-v2'], milestone_id: 'M27' }), pool)).toEqual([
+      'README.md',
+      'packages/master/src/scheduler/**',
+    ]);
+    expect(learnedGlobs(t({ milestone_id: 'M27' }), pool)).toEqual(['packages/cli/src/commands/**']);
+    expect(learnedGlobs(t({ labels: ['other'] }), pool)).toEqual([]);
+    // A parent learns from its subtasks.
+    expect(learnedGlobs({ ...t({}), id: 'P' }, pool, { hot: ['docs/SPEC.md'] })).toEqual(['packages/web/src/pages/**']);
+  });
+
+  it('falls through a relation whose tasks changed only hot files; drops globs inside a learned dir/**', () => {
+    const p = [
+      merged('1', ['pnpm-lock.yaml', 'docs/CONFIG.md'], { parent_id: 'P' }),
+      merged('2', ['docs/a.md', 'docs/proposals/b.md'], { milestone_id: 'M' }),
+    ];
+    expect(learnedGlobs(t({ parent_id: 'P', milestone_id: 'M' }), p)).toEqual(['docs/**']);
+  });
+
+  it('counts only tasks merged before a time, never the task itself', () => {
+    const p = [
+      merged('me', ['src/a/x.ts'], { milestone_id: 'M' }),
+      merged('2', ['src/b/y.ts'], { milestone_id: 'M' }, '2026-12-11T00:00:00Z'),
+    ];
+    expect(learnedGlobs(t({ milestone_id: 'M' }), p)).toEqual(['src/b/**']);
+    expect(learnedGlobs(t({ milestone_id: 'M' }), p, { before: '2026-12-10T23:00:00Z' })).toEqual([]);
+  });
+});
+
+describe('taskFootprint learned source (VM-1610)', () => {
+  it('is the last source, read lazily, hot files left out of every source', () => {
+    let calls = 0;
+    const learned = () => (calls++, ['packages/web/src/pages/**']);
+    expect(taskFootprint(task('touch docs/API.md'), { learned }).source).toBe('text');
+    expect(calls).toBe(0);
+    expect(taskFootprint(task('Make the board faster'), { learned })).toEqual({
+      source: 'learned',
+      globs: ['packages/web/src/pages/**'],
+    });
+    expect(taskFootprint(task('x'), { learned: ['docs/SPEC.md'], hot: ['docs/SPEC.md'] }).source).toBeNull();
+    expect(taskFootprint(task('x'), { laneGlobs: ['docs/SPEC.md'], hot: ['docs/SPEC.md'] }).source).toBeNull();
+  });
+
+  it('a hot file never causes an overlap', () => {
+    const hot = hotFiles(Array.from({ length: 10 }, (_, i) => merged(String(i), ['docs/SPEC.md', `src/f${i}.ts`])));
+    const a = taskFootprint(task('', ['docs/SPEC.md', 'packages/web/src/a.ts']), { hot });
+    const b = taskFootprint(task('update docs/SPEC.md and packages/cli/src/x.ts'), { hot });
+    expect(footprintOverlap(a, b)).toEqual([]);
   });
 });

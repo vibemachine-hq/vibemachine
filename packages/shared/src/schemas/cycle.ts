@@ -100,6 +100,42 @@ export const CycleStats = named(
     cycle_time_hours: Spread.nullable(),
     /** Minutes dev work waited on a full cycle with no test pass running (workflow v2). Null until recorded. */
     dev_idle_minutes: z.number().nullable(),
+    /**
+     * Task footprints of automatic parallelism (VM-1610, proposal VM-1592 §4.2): the hot files as of the window's end
+     * and how well footprints predicted the overlap of tasks worked on in parallel.
+     */
+    footprints: z.object({
+      /** Never part of a footprint: the fixed list plus files more than 30 % of the last 100 merged tasks changed. */
+      hot_files: z.array(z.string()),
+      /**
+       * Tasks merged per task in the window: where their footprint came from (task paths, text, learned or none;
+       * lane globs are not kept per task and not counted) and, for each pair of them that were in progress at the
+       * same time in different runs (first start → last merge), predicted overlap (their footprints overlap; learned
+       * from tasks merged before each started) vs actual overlap (both changed one non-hot file of one repo). Null
+       * without per-task merges in the window.
+       */
+      parallel: z
+        .object({
+          tasks: z.int(),
+          sources: z.object({ paths: z.int(), text: z.int(), learned: z.int(), none: z.int() }),
+          pairs: z.int(),
+          predicted: z.int(),
+          actual: z.int(),
+          /** Predicted and actual. */
+          both: z.int(),
+          /** Actual, not predicted (the filter would have let them run together). */
+          missed: z.int(),
+          /** Predicted, not actual (the filter would have kept them apart for nothing). */
+          false_alarms: z.int(),
+          /** Pairs where at least one task had no footprint. */
+          without_footprint: z.int(),
+          /** both / predicted; null without predictions. */
+          precision: z.number().nullable(),
+          /** both / actual; null without actual overlaps. */
+          recall: z.number().nullable(),
+        })
+        .nullable(),
+    }),
   }),
   'Work cycle measures of a project over a window (task VM-1600)',
 );

@@ -2,6 +2,8 @@ import {
   DUPLICATES_WINDOW_MINUTES,
   DEFAULT_MAX_ATTEMPTS,
   footprintOverlap,
+  hotFiles,
+  learnedGlobs,
   isSideMode,
   normTaskPaths,
   taskFootprint,
@@ -829,7 +831,8 @@ export class TaskService {
    * The auto stream's filter (VM-1644, proposal VM-1592 §4.2): why a dev candidate may not run beside the tasks in
    * progress in the project's other active runs, or null. Blocked: linked to one of them by `depends_on` (transitively,
    * either way) or as parent/child, or a footprint ({@link taskFootprint}: its lane's owned paths, its `paths`, the
-   * paths in its text) overlapping one of theirs. A task without a footprint overlaps nothing.
+   * paths in its text, the directories related merged tasks changed — VM-1610) overlapping one of theirs, hot files
+   * ({@link hotFiles}) left out. A task without a footprint overlaps nothing.
    */
   private parallelGuard(projectId: string, runId: string | null): (t: Task) => string | null {
     const repos = this.repos;
@@ -846,10 +849,16 @@ export class TaskService {
     const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
     const laneGlobs = (t: Task) =>
       lanes.find((l) => this.opts.laneScope?.(projectId, l.id)?.only?.has(t.id))?.owned_paths ?? null;
+    // Merge records of the project's merged tasks: hot files and learned footprints (VM-1610).
+    const merged = repos.tasks.mergedTasks(projectId);
+    const hot = hotFiles(merged);
     const prints = new Map<string, Footprint>();
     const footprint = (t: Task) => {
       let f = prints.get(t.id);
-      if (!f) prints.set(t.id, (f = taskFootprint(t, { laneGlobs: laneGlobs(t) })));
+      if (!f) {
+        const learned = () => learnedGlobs(t, merged, { hot });
+        prints.set(t.id, (f = taskFootprint(t, { laneGlobs: laneGlobs(t), hot, learned })));
+      }
       return f;
     };
     // depends_on closure of a task (its prerequisites, transitively).
@@ -875,10 +884,12 @@ export class TaskService {
         if (t.parent_id === o.id || o.parent_id === t.id) {
           return `${t.key} is linked to ${o.key} in progress in another run (parent/subtask)`;
         }
-        const pair = footprintOverlap(footprint(t), footprint(o))[0];
+        const [ft, fo] = [footprint(t), footprint(o)];
+        const pair = footprintOverlap(ft, fo)[0];
         if (pair) {
           const where = pair[0] === pair[1] ? pair[0] : `${pair[0]} / ${pair[1]}`;
-          return `${t.key} overlaps ${o.key} in progress (${where})`;
+          const learned = ft.source === 'learned' || fo.source === 'learned' ? ', learned from merged tasks' : '';
+          return `${t.key} overlaps ${o.key} in progress (${where}${learned})`;
         }
       }
       return null;

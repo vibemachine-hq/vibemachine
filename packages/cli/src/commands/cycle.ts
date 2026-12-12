@@ -37,6 +37,26 @@ export function cycleLines(s: CycleStats): string[] {
     `fallback merge tasks: ${s.fallback_merge_tasks ? `${s.fallback_merge_tasks.count} (${s.fallback_merge_tasks.per_week} per week)` : LATER}`,
     `cycle time (start → done): ${s.cycle_time_hours ? spread(s.cycle_time_hours, ' h') : '-'}`,
     `dev idle on a full cycle: ${s.dev_idle_minutes === null ? LATER : `${s.dev_idle_minutes} min`}`,
+    ...footprintLines(s.footprints),
+  ];
+}
+
+/** Hot files and the footprint prediction quality (VM-1610). */
+function footprintLines(f: CycleStats['footprints']): string[] {
+  const p = f.parallel;
+  return [
+    `hot files (never in a footprint): ${f.hot_files.join(', ') || '-'} (and lockfiles)`,
+    p
+      ? `footprints of ${p.tasks} tasks merged per task: ${p.sources.paths} paths, ${p.sources.text} text, ` +
+        `${p.sources.learned} learned, ${p.sources.none} none`
+      : `footprints: ${LATER}`,
+    ...(p
+      ? [
+          `parallel pairs: ${p.pairs} (${p.without_footprint} without a footprint); overlap predicted ${p.predicted}, ` +
+            `actual ${p.actual}, both ${p.both}, missed ${p.missed}, false alarms ${p.false_alarms}; ` +
+            `precision ${pct(p.precision)}, recall ${pct(p.recall)}`,
+        ]
+      : []),
   ];
 }
 
@@ -67,7 +87,7 @@ export const cycleCommands: readonly Command[] = [
   {
     path: ['cycle', 'stats'],
     summary:
-      'work cycle measures of a project over the last days: merge runs, run-end merge conflicts by mode, lane and dev run length, review → verified, tasks and context per dev run, gate-session failures, tasks released after failed runs',
+      'work cycle measures of a project over the last days: merge runs, run-end merge conflicts by mode, lane and dev run length, review → verified, tasks and context per dev run, gate-session failures, tasks released after failed runs, hot files and footprint overlap predicted vs actual (VM-1610)',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
       days: { type: 'string', value: '<n>', description: 'days back (default 7, max 90)' },

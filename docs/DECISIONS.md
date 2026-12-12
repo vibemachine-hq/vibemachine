@@ -4867,4 +4867,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so the scheduler, the dispatch pick and a run's own `vibem next` agree; it only looks at tasks `in_progress` in other
   active runs, so a task in review whose work is merged per task no longer blocks overlapping work. The owner's
   unscoped `vibem next` stays unfiltered (it is a look, not a pick).
-
+- 2026-12-12 (task VM-1610, workflow v2, proposal VM-1592 §4.2): **learned footprints and computed hot files.**
+  Learned globs come from the closest relation that has merged tasks — same parent, else a shared label, else the
+  same milestone — not from all three at once: a milestone like M27 spans most of the tree, and a union would block
+  nearly everything beside a task with no other source. Only the newest 10 related tasks count, so old layouts fade.
+  Hot files need 10 merged tasks before the 30 % share applies (two of three tasks changing a file says little); the
+  fixed list (`docs/CONFIG.md`, lockfiles) holds from the start. Hot files are also dropped from lane globs that name
+  them exactly. Prediction quality in cycle stats judges each task by what was known when it started (learned only
+  from tasks merged before), counts a pair only across different runs and only with both tasks merged per task, and
+  leaves lane globs out (lane membership is not kept per task).

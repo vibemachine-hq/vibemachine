@@ -27,6 +27,7 @@ const empty: CycleStats = {
   fallback_merge_tasks: null,
   cycle_time_hours: null,
   dev_idle_minutes: null,
+  footprints: { hot_files: ['docs/CONFIG.md'], parallel: null },
 };
 
 describe('vibem cycle stats (task VM-1600)', () => {
@@ -76,6 +77,34 @@ describe('vibem cycle stats (task VM-1600)', () => {
     expect(out.join('\n')).toContain('hours median 1.02 h, p75 1.6 h, p90 2.47 h, max 18.12 h');
     expect(out.join('\n')).toContain('median 17 %, p90 31 %, max 37 %, median at 8+ tasks 24 %');
     expect(out).toContain('fallback merge tasks: 3 (3 per week)');
+  });
+
+  it('prints the hot files and footprint prediction quality (VM-1610)', () => {
+    expect(cycleLines(empty)).toContain('footprints: not recorded yet (workflow v2)');
+    const out = cycleLines({
+      ...empty,
+      footprints: {
+        hot_files: ['docs/CONFIG.md', 'docs/SPEC.md'],
+        parallel: {
+          tasks: 12,
+          sources: { paths: 3, text: 5, learned: 2, none: 2 },
+          pairs: 9,
+          predicted: 4,
+          actual: 3,
+          both: 2,
+          missed: 1,
+          false_alarms: 2,
+          without_footprint: 3,
+          precision: 0.5,
+          recall: 0.667,
+        },
+      },
+    });
+    expect(out).toContain('hot files (never in a footprint): docs/CONFIG.md, docs/SPEC.md (and lockfiles)');
+    expect(out).toContain('footprints of 12 tasks merged per task: 3 paths, 5 text, 2 learned, 2 none');
+    expect(out).toContain(
+      'parallel pairs: 9 (3 without a footprint); overlap predicted 4, actual 3, both 2, missed 1, false alarms 2; precision 50 %, recall 67 %',
+    );
   });
 });
 

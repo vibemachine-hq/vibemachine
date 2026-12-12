@@ -2481,7 +2481,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   at the end of dev runs (`context_tokens / context_window`). Percentiles are nearest rank. Per-task merges (VM-1605):
   `merges` = merged repos (`task.merged`) + conflicts (`task.merge_conflict`), `attempts_over_one` = tasks with a
   conflict, `latency_minutes` = the review's request → result (`waited_ms`, queue wait included); fallback merge tasks =
-  run-end conflicts of dev runs; both `null` in a window without per-task merges. The other workflow v2 measures
+  run-end conflicts of dev runs; both `null` in a window without per-task merges. Footprints (VM-1610, §17.35):
+  `hot_files` as of the window's end, and over the tasks whose latest per-task merge falls in the window their
+  footprint sources (paths, text, learned, none — lane globs are not kept per task) and, for every pair of them in
+  progress at the same time (first start → latest merge) in different runs, predicted overlap (footprints overlap,
+  learned only from tasks merged before the task started) vs actual overlap (both changed one non-hot file of one
+  repo): `missed` = actual not predicted, `false_alarms` = predicted not actual, precision and recall; `null` without
+  per-task merges in the window. The other workflow v2 measures
   (cycle time, minutes dev idled on a full cycle) are present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
   reproduces the proposal's baseline: 65 merge runs, 66 conflicts in 348 run-end merges (19 %), review → verified
   median 1.0 h, p90 2.5 h.
@@ -5675,9 +5681,16 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   name, it has a wildcard or ends with `/`, or it starts with a usual repo directory such as `packages/`, `docs/`,
   `scripts/`, `e2e/`; URLs, host names, absolute and `..` paths and `a/b` word pairs do not), cut to two directory
   levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
-  `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`. Hot files (lockfiles anywhere,
-  `docs/CONFIG.md`) are never part of one. Two footprints overlap by the lanes' segment-wise glob test (below); a task
-  without a footprint overlaps nothing. Learned footprints are VM-1610.
+  `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`; last, **learned** (VM-1610): the
+  directories (cut the same way; a repo-root file stays a file) that the newest 10 related tasks merged per task
+  changed (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent
+  (or the parent or a subtask itself), else a shared label, else the same milestone; a `dir/**` swallows globs inside
+  it. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
+  every file more than 30 % of the last 100 tasks merged per task changed (once 10 have merged; e.g. `docs/SPEC.md`),
+  so they never cause an overlap — per-task merges resolve them. Two footprints overlap by the lanes' segment-wise
+  glob test (below); a task without a footprint overlaps nothing. The filter reads the project's merge records
+  (`tasks.merged`, the 1000 most recently updated tasks with one) once per question. `vibem cycle stats` lists the
+  hot files and the prediction quality (§6.5 cycle measures).
 - **Auto stream** (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 the main stream holds up to that
   many dev runs (lanes count toward it, lanes start first, one run each). A pass adds at most one auto run, and only
   while no merge run is active and every active main-stream dev run already holds its task — a queued run picks and
@@ -5686,7 +5699,7 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   run's `tasks/next` (and the scheduler's question for the main stream) skips every task linked to a task in progress
   in another active run of the project — by `depends_on`, transitively in either direction, or as parent/subtask — or
   whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
-  (packages/web/src/pages/** / packages/web/**)"). With only such tasks left a run gets none and ends, and the
+  (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
   scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
   merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `dev_runs` 1 apply no such filter. The dev harness
   asks runs to give the tasks they file `--paths`. `GET /scheduler` shows the stream as `auto`.

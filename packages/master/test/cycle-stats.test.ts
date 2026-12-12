@@ -326,6 +326,72 @@ describe('cycle stats (task VM-1600)', () => {
   });
 });
 
+describe('footprints in cycle stats (VM-1610)', () => {
+  it('lists the hot files; null prediction quality without per-task merges in the window', () => {
+    const p = project();
+    expect(stats(p.id).footprints).toEqual({ hot_files: ['docs/CONFIG.md'], parallel: null });
+  });
+
+  it('predicted vs actual overlap of tasks in progress at once in different runs; hot files never overlap', () => {
+    const p = project();
+    const task = (
+      title: string,
+      s: { paths?: string[]; labels?: string[]; startedAgo?: number; mergedAgo: number; run: string | null },
+      changed: string[],
+    ) => {
+      const t = db.repos.tasks.create({
+        project_id: p.id,
+        title,
+        ...(s.paths ? { paths: s.paths } : {}),
+        ...(s.labels ? { labels: s.labels } : {}),
+      } as never);
+      const merged = { workspace: { sha: 'a', at: at(s.mergedAgo), run_id: s.run, base: 'b', paths: changed } };
+      db.repos.tasks.update(t.id, {
+        status: 'done',
+        merged,
+        ...(s.startedAgo === undefined ? {} : { started_at: at(s.startedAgo) }),
+      } as never);
+      return t;
+    };
+    // Before the window: 10 tasks that all changed docs/SPEC.md (hot), three `board` ones the board pages.
+    for (let i = 0; i < 10; i++) {
+      const board = i < 3;
+      task(`old ${i}`, { mergedAgo: 8 * 24 + i, run: null, labels: [board ? 'board' : 'misc'] }, [
+        'docs/SPEC.md',
+        board ? 'packages/web/src/pages/board/Lanes.tsx' : `scripts/s${i}.mjs`,
+      ]);
+    }
+    const [r1, r2, r3, r4] = [1, 2, 3, 4].map(() => seedRun(p.id));
+    // A (paths) and B (text) changed one file: predicted and actual.
+    task('A', { paths: ['packages/web/**'], startedAgo: 10, mergedAgo: 5, run: r1! }, [
+      'packages/web/src/a.ts',
+      'docs/SPEC.md',
+    ]);
+    task('Fix packages/web/src/b.ts', { startedAgo: 8, mergedAgo: 4, run: r2! }, ['packages/web/src/a.ts']);
+    // C (learned from the board tasks: packages/web/src/pages/**) shares only the hot SPEC with A: a false alarm.
+    task('C', { labels: ['board'], startedAgo: 9, mergedAgo: 3, run: r3! }, ['packages/cli/src/c.ts', 'docs/SPEC.md']);
+    // D has no footprint and changed C's file: missed.
+    task('D', { startedAgo: 7, mergedAgo: 2, run: r4! }, ['packages/cli/src/c.ts', 'pnpm-lock.yaml']);
+    // E overlaps A in time but ran in A's run: no pair.
+    task('E', { startedAgo: 30, mergedAgo: 9.5, run: r1! }, ['packages/web/src/a.ts']);
+    const f = stats(p.id).footprints;
+    expect(f.hot_files).toEqual(['docs/CONFIG.md', 'docs/SPEC.md']);
+    expect(f.parallel).toEqual({
+      tasks: 5,
+      sources: { paths: 1, text: 1, learned: 1, none: 2 },
+      pairs: 6,
+      predicted: 2,
+      actual: 2,
+      both: 1,
+      missed: 1,
+      false_alarms: 1,
+      without_footprint: 3,
+      precision: 0.5,
+      recall: 0.5,
+    });
+  });
+});
+
 describe('GET /projects/:id/cycle/stats (task VM-1600)', () => {
   const get = async <T>(url: string, token = owner) => {
     const res = await app.inject({

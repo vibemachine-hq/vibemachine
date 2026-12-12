@@ -3,7 +3,7 @@
  * window, read as light rows (`json_extract` on the event payloads, never the full task copy they carry). Aggregation
  * happens in `runs/cycle-stats.ts`.
  */
-import type { RunMode, RunStatus } from '@vibem/shared';
+import type { RunMode, RunStatus, TaskMerge } from '@vibem/shared';
 import { sql } from 'drizzle-orm';
 import type { RepoContext } from './context.js';
 
@@ -42,6 +42,20 @@ export interface CyclePerTaskRow {
   /** Repos merged (`task.merged`); 0 for a conflict. */
   repos: number;
   waited_ms: number | null;
+}
+
+/** A task with per-task merge records (VM-1610: footprint prediction quality), its text and merges. */
+export interface CycleMergedTaskRow {
+  id: string;
+  title: string;
+  description: string;
+  acceptance: string[];
+  paths: string[];
+  parent_id: string | null;
+  milestone_id: string | null;
+  labels: string[];
+  started_at: string | null;
+  merged: Record<string, TaskMerge>;
 }
 
 /** A `task.updated` that moved a task into review, back to ready or verified it. */
@@ -90,6 +104,31 @@ export function cycleStatsRepository({ db }: RepoContext) {
           AND ts >= ${since} AND ts < ${until} AND task_id IS NOT NULL
         ORDER BY seq`);
       return rows.map(({ type, ...r }) => ({ ...r, conflict: type === 'task.merge_conflict' }));
+    },
+
+    /**
+     * The project's tasks with per-task merge records (VM-1610), at most `limit` of the most recently updated: hot
+     * files, learned footprints and the prediction quality of footprints read them.
+     */
+    mergedTasks(projectId: string, limit = 2000): CycleMergedTaskRow[] {
+      const rows = db.all<Record<keyof CycleMergedTaskRow, string | null>>(sql`
+        SELECT id, title, description, acceptance, paths, parent_id, milestone_id, labels, started_at, merged
+        FROM tasks
+        WHERE project_id = ${projectId} AND merged IS NOT NULL AND merged <> 'null' AND merged <> '{}'
+        ORDER BY updated_at DESC LIMIT ${limit}`);
+      const arr = (v: string | null) => (v ? (JSON.parse(v) as string[]) : []);
+      return rows.map((r) => ({
+        id: r.id!,
+        title: r.title!,
+        description: r.description ?? '',
+        acceptance: arr(r.acceptance),
+        paths: arr(r.paths),
+        parent_id: r.parent_id,
+        milestone_id: r.milestone_id,
+        labels: arr(r.labels),
+        started_at: r.started_at,
+        merged: JSON.parse(r.merged!) as Record<string, TaskMerge>,
+      }));
     },
 
     /** First start and done time of the tasks done in `[since, until)` that were started (VM-1607: cycle time). */

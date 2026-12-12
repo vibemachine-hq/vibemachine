@@ -144,4 +144,47 @@ describe('the auto stream filter of tasks/next (VM-1644)', () => {
     mdb.repos.projects.update(auto.id, { config_overrides: { parallel: { dev_runs: 1 } } } as never);
     expect(svc().next(auto.id, 'dev', { runId: run.id }).task?.id).toBe(child.id);
   });
+
+  it('learns a footprint from related merged tasks and leaves hot files out (VM-1610)', () => {
+    const proj = mdb.repos.projects.create({ slug: 'learn', name: 'Learn' });
+    mdb.repos.projects.update(proj.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    const add = (title: string, priority: number, extra: object = {}) =>
+      mdb.repos.tasks.create({ project_id: proj.id, title, status: 'ready', priority, ...extra } as never);
+    const rec = (paths: string[], at: string) => ({ workspace: { sha: 'a', at, run_id: null, base: 'b', paths } });
+    // 12 merged tasks: every one changed docs/SPEC.md (hot), the `board` ones the board page.
+    for (let i = 0; i < 12; i++) {
+      const at = `2026-12-10T10:${String(i).padStart(2, '0')}:00.000Z`;
+      const paths = ['docs/SPEC.md', i < 3 ? 'packages/web/src/pages/board/Lanes.tsx' : `scripts/s${i}.mjs`];
+      const t = add(`old ${i}`, 5, { labels: i < 3 ? ['board'] : ['misc'] });
+      mdb.repos.tasks.update(t.id, { status: 'done', merged: rec(paths, at) } as never);
+    }
+    const held = add('Board lanes polish', 0, { labels: ['board'] });
+    const learned = add('More board work', 1, { labels: ['board'] });
+    const spec = add('Write the spec section', 2, { paths: ['docs/SPEC.md'] });
+    const run = mdb.repos.runs.create({
+      project_id: proj.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    const other = mdb.repos.runs.create({
+      project_id: proj.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    mdb.repos.tasks.update(held.id, { status: 'in_progress' } as never);
+    mdb.repos.runs.update(other.id, { task_ids: [held.id], status: 'running' } as never);
+    const why = svc().next(proj.id, 'dev', { runId: run.id, explain: true });
+    // The SPEC task's only path is hot: it runs beside the board task, the learned one waits.
+    expect(why.task?.id).toBe(spec.id);
+    mdb.repos.tasks.update(spec.id, { status: 'done' } as never);
+    const none = svc().next(proj.id, 'dev', { runId: run.id, explain: true });
+    expect(none.task).toBeNull();
+    expect(none.reason).toContain(
+      `${learned.key} overlaps ${held.key} in progress (packages/web/src/pages/**, learned from merged tasks)`,
+    );
+  });
 });
