@@ -3713,6 +3713,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
   lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
   installed version (task 257).
+- Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
+  host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
+  out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
+  agents" toggle, VM-821). A list the owner set is used as it is. `GET /projects/:id/mcp` says what happened in
+  `repo_host` (shown on the project's MCP card and by `vibem mcp ls --mode`), and its cost sum follows it.
 - Implemented (task 136): catalog entries carry `scope/project_id, install, headers, enabled, tool_allowlist,
   resources, notes`; CRUD + import as in API.md. `{{secret:NAME}}` references are resolved on the master into the
   **session env** of runs whose effective `mcp.<mode>` includes the server (delivered with the other session secrets

@@ -68,7 +68,9 @@ describe('MCP catalog (task 40)', () => {
     // Global defaults (SPEC §5): dev [context7, gitea], test [playwright, gitea], merge [].
     const dev = await get<ProjectMcp>('/projects/demo/mcp?mode=dev');
     expect(dev.status, JSON.stringify(dev.body)).toBe(200);
-    expect(dev.body.servers.map((s) => s.name)).toEqual(['context7', 'gitea']);
+    // No repo host: the default list's gitea server is left out (VM-1666).
+    expect(dev.body.servers.map((s) => s.name)).toEqual(['context7']);
+    expect(dev.body.repo_host).toBe('gitea left out of the default list: the project has no repo host');
     expect((await get<ProjectMcp>('/projects/demo/mcp?mode=merge')).body.servers).toEqual([]);
     // Project override: test gets fetch + a server that is not in the catalog.
     db.repos.projects.update(project.id, {

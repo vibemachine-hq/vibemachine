@@ -1620,7 +1620,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'MCP servers ({1})',
       description:
         'MCP servers from the catalog that {1} sessions get, e.g. context7, gitea or playwright; vibem is the ' +
-        'built-in VibeMachine server. Fewer servers keep prompts smaller.',
+        'built-in VibeMachine server. Fewer servers keep prompts smaller. While a list is the default one, its gitea ' +
+        'server follows the repo host: kept for a Gitea host, left out otherwise.',
       control: chips(),
     },
     'skills.*': {

@@ -71,7 +71,7 @@ import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
 import { outsideWritePaths, projectConfigOf } from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
-import { nodeInstallable, usableWithGit } from '../mcp/service.js';
+import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -1532,8 +1532,10 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Enabled MCP entries of the run's mode it may use (provider, project scope). */
   private mcpServers(run: Run, projectId: string, mcp: readonly string[]): McpServer[] {
+    // The default list's repo host server follows the project's repo host (VM-1666).
+    const names = repoHostMcp(run.mode, mcp, this.git(projectId)?.name).names;
     return (
-      [...new Set(mcp)]
+      [...new Set(names)]
         .map((name) => this.opts.repos.mcpCatalog?.get(name))
         .filter((e): e is McpServer => !!e && e.enabled && mcpServesProvider(e.providers, run.provider))
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)

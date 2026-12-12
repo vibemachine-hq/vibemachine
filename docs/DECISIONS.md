@@ -4961,3 +4961,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `auto` mode also serves development and test machines, and the settings file is where an owner reads and changes
   it. A `vibemachine` install has no host runtime at all (it needs root to start units), so without Docker the
   installer says that runs need Docker or `--user root --allow-root-runs`.
+- 2026-12-12 (task VM-1666): **the default MCP lists' `gitea` follows the repo host, resolved at read time.** The
+  defaults name `gitea` for every project, which put a server that cannot work into the cost and the project view of
+  GitHub, GitLab and built-in projects (runs already skipped it, task 327). Instead of per-host default lists in the
+  config schema (a new config shape, migrations for stored copies), the master resolves it where the list is used:
+  only while a mode's list equals the default one, so a list the owner set is never changed behind their back. A
+  GitHub or GitLab host gets no generic replacement: their servers come from the integration's MCP toggle (VM-821),
+  which already adds them per project and mode.

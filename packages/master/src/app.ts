@@ -2128,6 +2128,7 @@ export async function buildApp({
     ? new McpService({
         repos: db.repos,
         ...(integrationMcp ? { generated: integrationMcp } : {}),
+        repoHost: (projectId) => projectGit.forProject(projectId)?.name,
         allowInsecureSecrets: env.nodeSecretsInsecure === true,
         now,
         ...(secretVault ? { vault: secretVault } : {}),
