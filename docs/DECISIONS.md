@@ -4913,3 +4913,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   credits a verdict to both the judging test run and the judged run (dev, merge, …) so both modes get a rejection
   rate from the same events, without a table of its own. Findings only state what the numbers show (≥ 30 verdicts per
   side, cheaper by at least 20 %, rejecting at most one point more); they never change a rule, the owner does.
+- 2026-12-12 (task VM-1661, proposal VM-1597 §3.7, owner decision option a): **re-adopting run containers.** Docker
+  closes a container's stdin when the attach that opened it goes (`StdinOnce`), and that EOF is how a session ends
+  once its last message is answered (and how Codex reads its prompt); keeping stdin open across attaches would need
+  another way to send EOF, which Docker does not have. So a re-adopted session continues with stdin closed: it finishes
+  its turn and takes no steer; the exit timer of a closed stdin (VM-966) ends it. The master hands a re-adopted run its
+  env again without a new run token (`secrets.request.adopt`, protocol 47), because every ordinary request revokes the
+  run's tokens and would break the session's own `vibem` calls; that answer is also the check that the master still
+  lists the run as active. The output offset is a line count of what reached the transcript spool, saved every 2 s and
+  on a clean stop, and the container's whole log is read again and skipped up to it: Docker's attach has no timestamps,
+  and following the log instead of attaching for every run would split long lines (16 KB log entries). Runs whose
+  session needs the node process (Docker-in-run's socket proxy, a browser session, host units, interactive sessions)
+  are not adopted yet and are still drained before an update; the node says which runs it can adopt in its heartbeat
+  (`adoptable_runs`), so the master need not guess. The cluster test's replay runtime keeps its sessions on disk and
+  driven by the clock, so a restarted node container re-adopts them like containers.

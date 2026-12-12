@@ -34,7 +34,9 @@ docker exec vibem-master-1 vibem doctor
 ```
 
 Upgrade when no runs are active (or accept that active runs end as `lost`; their tasks go back to the queue and their
-work branches are salvaged by the node). Rebuild the run image with every upgrade: runs use the tools and helpers of the
+work branches are salvaged by the node). A restart of a node agent alone (an update, a crash) keeps its Docker runs:
+the new process re-adopts their containers and the runs finish normally, as long as the master still lists them
+(it gives a node's runs up after it was unreachable for the grace, `VIBEM_NODE_LOST_AFTER_S`). Rebuild the run image with every upgrade: runs use the tools and helpers of the
 version that built it. Nodes in containers are upgraded the same way on their machine
 (`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (on a master that runs published images the node pulls the
 same images and swaps its container; a master on a local build updates its nodes with the deploy scripts only). A master
@@ -43,7 +45,9 @@ updated.
 
 Nodes follow a master on published images by themselves (node setting `maintenance.auto_update: follow_master`, the
 default): after the master's version changes, each node is cordoned (no new runs), waits for its active runs, pulls the
-master's images, swaps its container and is smoke-tested; a failed smoke restores the old container and opens one
+master's images, swaps its container and is smoke-tested. Docker runs do not hold an update back: the restarted node
+re-adopts their containers and they continue (the run log marks the restart; such a session takes no steer afterwards).
+Only host runs, chat/controller sessions and runs with Docker-in-run are waited for; a failed smoke restores the old container and opens one
 inbox item ("Automatic update of <node> to <version> failed") with the job. That build is not tried again by itself:
 update the node by hand to retry, or it tries with the next master version. A node whose update waits more than 2 h
 for its runs shows "Behind the master". Set `maintenance.auto_update` to `off` on a node to update it only by hand

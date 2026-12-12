@@ -403,9 +403,10 @@ one project.
   shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
-  the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
-  containers, the session dirs of runs without a running container and treats spooled transcripts of earlier runs as
-  closed (replayed, then deleted once acknowledged; task 274). **Lost runs' work is salvaged first (task VM-155,
+  the runtime (task 36/39). Only Docker runs outlive their node process (re-adopted at the next start, VM-1661, §6.1
+  step 4): at start a node removes its other orphan run/job containers, the session dirs of runs without a running
+  container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
+  274). **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
   the run's repos and prepared checkout, never secrets). At the next start such a run's uncommitted changes become a
   `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
@@ -1153,7 +1154,8 @@ carries `in_progress {version, commit, since}` meanwhile; the node header shows 
 node set to `off`, `latest` or `stable` keeps its setting). Its target is the master's own build like `latest`, but
 the trigger is the manual update's job: as soon as the target differs, the master queues `node.update` (params `auto:
 true`, `target_commit`, created by `system`) at any time of day — no window. The job drains the node (cordoned
-`image_update`: no new runs; it waits up to 6 h for its active runs), pulls the master's published images, swaps the
+`image_update`: no new runs; it waits up to 6 h for its active runs, not for those the node re-adopts after its
+restart, VM-1661), pulls the master's published images, swaps the
 container, smoke-tests it and restores the old container on failure, exactly as by hand. A success is a line of the
 updates digest (no inbox item); a failure is one item per node and build ("Automatic update of <node> to <version>
 failed", the job and the reason). The build an automatic or manual job aimed at (`target_commit`) and failed is not
@@ -1170,7 +1172,7 @@ protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, f
 anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
 the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
 pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
-`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; host runs, interactive sessions and runs with Docker-in-run are still drained. A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
@@ -1842,6 +1844,28 @@ levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` a
    host network; output streamed from an attach made before start; exited containers are removed; on node start
    managed run containers of runs that are no longer active are removed (orphan reaper) — only those labelled
    `vibem.node=<this node>`, as several nodes/masters may share one Docker daemon (task 232).
+   **Re-adoption (VM-1661, owner 2026-12-12):** a Docker run outlives a restart of its node agent. While its container
+   runs the node keeps an adoption state next to the run's salvage bookkeeping (`<data>/terminals/runs/<id>.json`:
+   the container id, the `run.start` message without prompt and attachments, how many output lines it already sent
+   to the transcript, what they told — result, limit, error, the provider session — the account lease, a changed
+   time limit; never secrets), written every 2 s while something changed and on a clean stop. At start, before the
+   agent connects, the node re-adopts every run whose labelled container (`vibem.node=<this node>`, running or exited
+   while no node watched it) is still there: the run is active again, so `hello` lists it and the master keeps it
+   `running`; its transcript spool stays open (the seq continues). Once connected it asks `secrets.request` with
+   `adopt: true` (protocol 47): the master answers only while it still lists the run as `starting`/`running` on that
+   node, with the run's env **without** a new run token or MCP tokens (the session keeps the ones it holds; nothing is
+   revoked). The node then reads the container's log after the lines already sent — what the session wrote while the
+   agent was down follows at once; lines of the last 2 s before a crash may repeat — re-takes the account lease, the
+   time limit (still counted from the container's start), the time-left warning, the egress sidecar and project
+   network, and finishes the run as usual (exit report, post-run git). The run log gets a `session` warning naming
+   the restart, the line the transcript continues after and the gap. Docker closed the session's stdin with the old
+   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session takes no steer or live input; its turn's
+   result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
+   grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
+   gets the run stopped and finished normally (post-run git). Not adopted, and reaped + salvaged as before: host runs
+   (systemd units), interactive sessions (they resume from idle), runs with Docker-in-run (the socket proxy lives in
+   the node process) or an attached browser session, and runs whose container is gone. The heartbeat lists the
+   adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
