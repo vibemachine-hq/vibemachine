@@ -40,6 +40,7 @@ import {
   type BuilderVersion,
   type Draft,
   type OptionDef,
+  timingsLine,
 } from './model.js';
 
 // Inputs on --s1 like every form (VM-733, DESIGN §2).
@@ -311,6 +312,9 @@ export function PromptBuilder({
                     </pre>
                   </section>
                 ) : null}
+                {preview.data.timings ? (
+                  <p className="text-[12px] text-tx3">{timingsLine(preview.data.timings)}</p>
+                ) : null}
                 <p className="text-[12px] text-tx3">
                   {`Then per run: ${(preview.data.context ?? [])
                     .map((c) => `${c.name.replace('_', ' ')} ≤ ${c.budget_tokens} tokens`)
@@ -434,6 +438,7 @@ function OptionRow({
             ))}
           </select>,
         )}
+        {def.hint ? <p className="mt-1 text-[11px] text-tx3">{def.hint}</p> : null}
       </li>
     );
   }

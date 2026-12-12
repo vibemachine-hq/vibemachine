@@ -1,6 +1,7 @@
 // Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
 // "Global" → history).
 import type {
+  TaskPreGateAnswer,
   Artifact,
   HistoryEntity,
   HistoryEntry,
@@ -11,8 +12,22 @@ import type {
   TaskAction,
   TaskLane,
 } from '@vibem/shared';
-import { formatTaskNext, formatTaskNote, quoteUntrusted, TASK_ACTIONS, untrustedTitle } from '@vibem/shared/light';
+import {
+  ApiError,
+  codeChangeHint,
+  formatTaskNext,
+  formatTaskNote,
+  OWNER_CHECK_VERIFIED_IN,
+  type OwnerCheckVerifiedIn,
+  quoteUntrusted,
+  TASK_ACTIONS,
+  taskRoute,
+  taskRouteText,
+  untrustedTitle,
+  type SideModeRouting,
+} from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
+import { fileAttempts, hostGit, readPlan, reviewInRun, writableRepos } from '../review-sync.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
@@ -78,6 +93,29 @@ async function laneKeys(ctx: Context, project: string): Promise<Map<string, stri
 }
 /** ULID → key of the tasks/milestone a task refers to (resolved for the text output; unknown ids stay as they are). */
 type RefKeys = Map<string, string>;
+
+/**
+ * Which mode takes the task's type in its project (VM-1596/VM-1617), and for a side mode the hint when its text asks
+ * for code changes: `mode: research → research run: writes only …`. Read from the effective project config; never
+ * fails the command (no line when it cannot be read).
+ */
+async function routeLines(
+  ctx: Context,
+  t: Pick<Task, 'project_id' | 'type' | 'title' | 'description' | 'acceptance'>,
+): Promise<string[]> {
+  try {
+    const doc = await ctx.call('getProjectConfig', {
+      params: { id: t.project_id },
+      query: { effective: '1' },
+    } as never);
+    const modes = (doc.effective as { modes?: Record<string, Partial<SideModeRouting>> } | undefined)?.modes;
+    const route = taskRoute(t.type, modes);
+    const hint = codeChangeHint(t.type, [t.title, t.description ?? '', ...(t.acceptance ?? [])].join('\n'), route);
+    return [`mode: ${taskRouteText(t.type, route)}`, ...(hint ? [hint] : [])];
+  } catch {
+    return [];
+  }
+}
 const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 async function refKeys(ctx: Context, t: Task): Promise<RefKeys> {
@@ -111,6 +149,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['status', t.status],
     ['type', t.type],
     ['priority', t.priority],
+    ['size', t.size ?? 'M'],
     ['mode', t.mode],
     ['source', t.source],
     [
@@ -121,6 +160,8 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
         : '',
     ],
     ['labels', t.labels],
+    // Space-separated: a brace glob holds commas (`packages/{web,cli}/**`).
+    ['paths', t.paths?.length ? t.paths.join(' ') : undefined],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -247,7 +288,14 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   dep: { type: 'string', multiple: true, value: '<KEY,…>', description: 'depends on these tasks (repeatable)' },
   type: { type: 'string', value: `<${TYPES.join('|')}>`, description: 'task type' },
   priority: { type: 'string', value: '<0-3>', description: 'priority (0 = urgent)' },
+  size: { type: 'string', value: '<S|M|L>', description: 'size: S runs on the cheaper model, L with more effort' },
   label: { type: 'string', multiple: true, value: '<label,…>', description: 'labels (repeatable)' },
+  paths: {
+    type: 'string',
+    multiple: true,
+    value: '<glob,…>',
+    description: 'repo paths it will change, e.g. packages/web/src/pages/** (repeatable; none clears)',
+  },
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
   parent: { type: 'string', value: '<KEY>', description: 'parent task' },
@@ -280,7 +328,22 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   if (type) body.type = type;
   const priority = intOpt(ctx, 'priority', 0, 3);
   if (priority !== undefined) body.priority = priority;
+  const size = ctx.str('size');
+  if (size !== undefined) {
+    const s = size.toUpperCase();
+    if (!['S', 'M', 'L'].includes(s)) throw new UsageError(`--size must be one of S|M|L (got ${size})`, ctx.command);
+    body.size = s;
+  }
   if (ctx.strs('label').length) body.labels = listOpt(ctx, 'label');
+  if (ctx.strs('paths').length) {
+    // Commas inside braces belong to the glob (`packages/{web,cli}/**`).
+    const paths = ctx
+      .strs('paths')
+      .flatMap((v) => v.split(/,(?![^{]*\})/))
+      .map((v) => v.trim())
+      .filter(Boolean);
+    body.paths = paths.length === 1 && paths[0] === 'none' ? [] : paths;
+  }
   const mode = oneOf(ctx, 'mode', MODES);
   if (mode) body.mode = mode;
   const milestone = ctx.str('milestone');
@@ -344,6 +407,16 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           },
         }
       : {}),
+    ...(action === 'review'
+      ? {
+          'no-merge': {
+            type: 'boolean' as const,
+            description:
+              'dev runs: hand over without merging now; the work merges when the run ends (task VM-1604; default: ' +
+              'sync merge_to, push and merge the task first)',
+          },
+        }
+      : {}),
     ...(action === 'verify'
       ? {
           'no-browser': {
@@ -363,6 +436,11 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
     const noBrowser = action === 'verify' && ctx.flag('no-browser');
     if (noBrowser && !note?.trim()) throw new UsageError('--no-browser needs a reason: -m "<why>"', ctx.command);
     if (action === 'release' && !note?.trim()) throw new UsageError('release needs a reason: -m "<why>"', ctx.command);
+    // Inside a dev run, review merges the task first (VM-1604): sync merge_to, push, integrate.
+    if (action === 'review') {
+      const code = await reviewWithMerge(ctx, ctx.arg('key') as string, note);
+      if (code !== null) return code;
+    }
     // Every action op shares params, body and response; one member keeps the generic call cheap to type-check.
     const op = ACTION_OPS[action] as 'startTask';
     const t = await ctx.call(op, {
@@ -377,6 +455,57 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
   },
 }));
 
+/**
+ * `vibem task review` inside a dev run (task VM-1604): the per-task merge loop of `review-sync.ts`. Null = not a dev
+ * run session (no push branch, another mode, no clone plan): review as before.
+ */
+async function reviewWithMerge(ctx: Context, key: string, note: string | undefined): Promise<number | null> {
+  const env = ctx.io.env;
+  const branch = env.VIBEM_GIT_PUSH_BRANCH;
+  const runId = env.VIBEM_RUN_ID;
+  if (!branch || !runId) return null;
+  const run = await ctx.call('getRun', { params: { id: runId } });
+  if (run.mode !== 'dev') return null;
+  const plan = await readPlan(env, process.cwd());
+  if (!plan) return null;
+  const workspace = plan.repos.find((r) => r.role === 'workspace');
+  const attempts = fileAttempts(
+    workspace ? `${workspace.dir}/.git/vibem-review-attempts.json` : `/tmp/vibem-review-attempts-${runId}.json`,
+  );
+  let last: Task | null = null;
+  const code = await reviewInRun({
+    git: hostGit,
+    repos: writableRepos(plan),
+    branch,
+    key,
+    attempts,
+    noMerge: ctx.flag('no-merge'),
+    out: (l) => ctx.io.err(l),
+    err: (l) => ctx.io.err(l),
+    review: async (integrate) => {
+      try {
+        const t = await ctx.call('reviewTask', {
+          params: { id: key },
+          body: { ...(note !== undefined ? { note } : {}), ...(integrate ? { integrate } : {}) },
+        });
+        last = t;
+        return { conflict: null, ...(t.integration ? { integration: t.integration } : {}) };
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'merge_conflict') {
+          const d = (err.details ?? {}) as { repo?: string; files?: string[] };
+          return { conflict: { repo: d.repo ?? '?', files: d.files ?? [] } };
+        }
+        throw err;
+      }
+    },
+  });
+  if (last) {
+    const t: Task = last;
+    ctx.print(t, () => [taskLine(t)]);
+  }
+  return code;
+}
+
 /** `vibem handoff|assume <key> <text>` */
 const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
   path: [name],
@@ -385,13 +514,24 @@ const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
     { name: 'key', required: true },
     { name: 'text', required: true },
   ],
+  ...(name === 'assume'
+    ? {
+        options: {
+          risky: {
+            type: 'boolean' as const,
+            description: 'risky or hard to undo: the owner gets an inbox card (task VM-1621)',
+          },
+        },
+      }
+    : {}),
   write: true,
   async run(ctx) {
     const text = (await textArg(ctx, ctx.arg('text'))) as string;
     if (!text.trim()) throw new UsageError('empty text', ctx.command);
+    const risky = name === 'assume' && ctx.flag('risky');
     const t = await ctx.call(name === 'handoff' ? 'writeHandoff' : 'addAssumption', {
       params: { id: ctx.arg('key') as string },
-      body: { text },
+      body: { text, ...(risky ? { risky: true } : {}) },
     });
     ctx.print(t, () => [
       name === 'handoff'
@@ -602,10 +742,13 @@ export const taskCommands: Command[] = [
       // Neither given nor inherited (VM-340: parent, asking task, the run's task): say so, unless `--milestone none`.
       // A subtask is in its parent's lane on its own (VM-1046): say where, so nobody asks a controller to place it.
       const joined = t.lane ? [`lane: ${laneText(t.lane)}${t.parent_id ? " — joined its parent's lane" : ''}`] : [];
-      const hint =
-        t.milestone_id === null && !('milestone_id' in body)
+      const hint = [
+        ...(t.milestone_id === null && !('milestone_id' in body)
           ? ['hint: no milestone — pass --milestone <key> (see vibem milestone ls) or set one with vibem task set']
-          : [];
+          : []),
+        // The mode that takes a chosen type (VM-1617).
+        ...('type' in body ? await routeLines(ctx, t) : []),
+      ];
       if (attachments.length === 0) {
         ctx.print(t, () => [`created ${taskLine(t)}`, ...joined, ...hint]);
         return;
@@ -682,7 +825,8 @@ export const taskCommands: Command[] = [
       // A note with any edit (task VM-854), recorded in the task history.
       if (reason) body.reason = reason;
       const t = await ctx.call('updateTask', { params: { id: key }, body: body as never });
-      ctx.print(t, () => [taskLine(t)]);
+      const route = body.type !== undefined ? await routeLines(ctx, t) : [];
+      ctx.print(t, () => [taskLine(t), ...route]);
     },
   },
   {
@@ -800,17 +944,139 @@ export const taskCommands: Command[] = [
         value: '<text>',
         description: 'what the run verified already and what it tried (with the error)',
       },
+      'verified-in': {
+        type: 'string',
+        value: '<docker|test_machine|fixtures|none>',
+        description: 'required (VM-1662): where you checked it first; none needs --reason',
+      },
+      evidence: {
+        type: 'string',
+        value: '<ref>',
+        description: 'required unless --verified-in none: an artifact id or run-log reference of that check',
+      },
+      reason: {
+        type: 'string',
+        value: '<text>',
+        description: 'with --verified-in none: why Docker, a test machine and fixtures could not check it',
+      },
+      left: {
+        type: 'string',
+        value: '<text>',
+        description: 'required: what is left for the owner (real hardware, devices, credentials), e.g. "real Pi"',
+      },
     },
     write: true,
     async run(ctx) {
       const steps = await textArg(ctx, ctx.str('message'));
       if (!steps?.trim()) throw new UsageError('-m "<steps for the owner>" is required', ctx.command);
+      const where = ctx.str('verified-in');
+      if (!where || !(OWNER_CHECK_VERIFIED_IN as readonly string[]).includes(where)) {
+        throw new UsageError(
+          `--verified-in ${OWNER_CHECK_VERIFIED_IN.join('|')} is required: check it in the run first (Docker, a test machine, fixtures)`,
+          ctx.command,
+        );
+      }
+      const evidence = ctx.str('evidence')?.trim();
+      const reason = ctx.str('reason')?.trim();
+      if (where === 'none' && !reason) {
+        throw new UsageError(
+          '--verified-in none needs --reason "<why nothing in the run could check it>"',
+          ctx.command,
+        );
+      }
+      if (where !== 'none' && !evidence) {
+        throw new UsageError(
+          `--verified-in ${where} needs --evidence "<artifact id or run-log reference>"`,
+          ctx.command,
+        );
+      }
+      const left = ctx.str('left')?.trim();
+      if (!left) throw new UsageError('--left "<what only the owner can check>" is required', ctx.command);
       const verified = await textArg(ctx, ctx.str('verified'));
       const t = await ctx.call('waitOwner', {
         params: { id: ctx.arg('key') as string },
-        body: { steps, ...(verified?.trim() ? { verified } : {}) },
+        body: {
+          steps,
+          ...(verified?.trim() ? { verified } : {}),
+          verified_in: where as OwnerCheckVerifiedIn,
+          ...(evidence ? { evidence } : {}),
+          ...(reason ? { reason } : {}),
+          left_for_owner: left,
+        },
       });
       ctx.print(t, () => [`waiting for the owner's check (inbox ${t.waiting_on})  ${taskLine(t)}`]);
+    },
+  },
+  {
+    path: ['task', 'pre-gate'],
+    summary:
+      'the pre-merge gate result on a gate hold task (test runs, owner; VM-1704): passed merges the held branches, failed sends the run’s review tasks back with the failures',
+    args: [
+      { name: 'key', required: true },
+      { name: 'result', required: true },
+    ],
+    options: {
+      failure: {
+        type: 'string',
+        multiple: true,
+        value: '<test[ :: KEY][ :: message]>',
+        description: 'a failing test, optionally the task it belongs to and the first error line (repeatable)',
+      },
+      passed: { type: 'string', value: '<n>', description: 'tests passed' },
+      failed: { type: 'string', value: '<n>', description: 'tests failed' },
+      message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note (the commands run, logs)' },
+      and: {
+        type: 'string',
+        multiple: true,
+        value: '<KEY,…>',
+        description:
+          'more holds checked in the same batch (merged together, the commands once): the same report for each (VM-1707)',
+      },
+    },
+    write: true,
+    async run(ctx) {
+      const result = ctx.arg('result');
+      if (result !== 'passed' && result !== 'failed') {
+        throw new UsageError('result is passed or failed', ctx.command);
+      }
+      const failures = ctx.strs('failure').map((f) => {
+        const [test = '', task, ...rest] = f.split(' :: ').map((x) => x.trim());
+        if (!test) throw new UsageError(`--failure "${f}": the test name comes first`, ctx.command);
+        const key = task && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? task : undefined;
+        const message = [...(key || !task ? [] : [task]), ...rest].join(' :: ');
+        return { test, ...(key ? { task: key } : {}), ...(message ? { message } : {}) };
+      });
+      const passed = intOpt(ctx, 'passed', 0);
+      const failed = intOpt(ctx, 'failed', 0);
+      if ((passed === undefined) !== (failed === undefined)) {
+        throw new UsageError('--passed and --failed go together', ctx.command);
+      }
+      const note = await textArg(ctx, ctx.str('message'));
+      const keys = [ctx.arg('key') as string, ...listOpt(ctx, 'and')];
+      const batch = keys.length > 1 ? `Checked together with ${keys.join(', ')} (one batch).` : '';
+      const text = [note?.trim(), batch].filter(Boolean).join('\n\n');
+      const out: TaskPreGateAnswer[] = [];
+      // One report per hold, in order; a refused one stops the batch (the earlier ones stay settled).
+      for (const key of keys) {
+        out.push(
+          await ctx.call('reportPreGate', {
+            params: { id: key },
+            body: {
+              result,
+              ...(passed !== undefined && failed !== undefined ? { tests: { passed, failed } } : {}),
+              ...(failures.length ? { failures } : {}),
+              ...(text ? { note: text } : {}),
+            },
+          }),
+        );
+      }
+      ctx.print(out.length === 1 ? out[0]! : out, () =>
+        out.flatMap((r) => [
+          `pre-merge gate ${result}: ${taskLine(r.task)}`,
+          ...r.merges.map((m) => `  ${m.repo} → ${m.base}: ${m.status}${m.message ? ` (${m.message})` : ''}`),
+          ...(r.rejected.length ? [`  sent back: ${r.rejected.join(', ')}`] : []),
+        ]),
+      );
     },
   },
   {
@@ -829,7 +1095,7 @@ export const taskCommands: Command[] = [
       ctx.print(r, () => [`summary saved for run ${run}`, ...(r.continue ? ['', r.continue.message] : [])]);
     },
   },
-  textCommand('assume', 'record an assumption for the owner to review (runs; text, - or @file)'),
+  textCommand('assume', 'record an assumption on the task, a card for the owner with --risky (runs; text, - or @file)'),
   {
     path: ['verdict'],
     summary: "a pipeline agent step's result (its run only): pass|fail, with the evidence in one line",

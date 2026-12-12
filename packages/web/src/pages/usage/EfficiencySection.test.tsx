@@ -57,6 +57,11 @@ const E: UsageEfficiency = {
       },
     ],
   },
+  ends: [
+    { status: 'succeeded', reason: 'other', runs: 3, cost_usd: 4.5 },
+    { status: 'succeeded', reason: 'context limit', runs: 1, cost_usd: 1 },
+    { status: 'failed', reason: 'other', runs: 1, cost_usd: 1 },
+  ],
   finished_tasks: {
     count: 2,
     total_usd: 8.5,
@@ -122,6 +127,10 @@ describe('EfficiencySection (VM-1010)', () => {
     expect(html).toContain('Tasks done per day: 3 in total, at most 2 a day');
     expect(html).toContain('data-testid="usage-cost-trend"');
     expect(html).toContain('data-testid="usage-finished-by-type"');
+    // Run ends (VM-1681): "context limit" its own row.
+    expect(html).toContain('data-testid="usage-run-ends"');
+    expect(html).toMatch(/>succeeded<\/td><td[^>]*>context limit<\/td><td[^>]*>1<\/td>/);
+    expect(html).toMatch(/>succeeded<\/td><td[^>]*>—<\/td><td[^>]*>3<\/td>/);
     expect(html).not.toMatch(/undefined|NaN/);
   });
 
@@ -154,11 +163,13 @@ describe('EfficiencySection (VM-1010)', () => {
         reasons: E.wasted.reasons.map((r) => ({ ...r, runs: 0, cost_usd: 0 })),
         runs: [],
       },
+      ends: [],
       finished_tasks: { count: 0, total_usd: 0, mean_usd: 0, median_usd: 0, by_type: [] },
       throughput: [day('2026-11-24')],
     };
     const html = render(empty);
     expect(html).toContain('No wasted spend in this range.');
+    expect(html).toContain('No work run ended in this range.');
     expect(html).toContain('No task finished in this range.');
     expect(html).toContain('no task finished');
     expect(render(undefined)).toContain('…');

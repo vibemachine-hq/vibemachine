@@ -10,6 +10,7 @@ import {
   parseRunGroupBy,
   resolveConfig,
   withFullAccess,
+  type Account,
   type ChatStart,
   type ControllerPendingList,
   type ControllerPendingMessage,
@@ -46,11 +47,16 @@ import {
   type Task,
   type RunRuntime,
   type ScheduledMode,
-  refreshThreshold,
+  contextKind,
+  contextThresholds,
   ownerTimeZone,
   dangerActive,
   serviceAmounts,
   type ServiceReservation,
+  accountLimitedUntil,
+  providerNearLimit,
+  SOFT_STOP_MS,
+  type SoftStopKind,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -156,7 +162,13 @@ export interface RunDispatcher {
   /** A user message into a running interactive session (task 360), with attachments (task 537). */
   input?(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void>;
   /** Resumes an idle interactive session with a user message (task 360), with attachments (task 537). */
-  resume?(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void>;
+  resume?(
+    run: Run,
+    text: string,
+    attachments?: NodeAttachment[],
+    /** A kept limited session moved from this node-login account to `run.account_id` (VM-1677). */
+    fromAccount?: { id: string; name: string },
+  ): Promise<void>;
   /** Merges what an ended run pushed into `merge_to` (task 52), in the background; no-op without pushed branches. */
   mergeEnded?(run: Run): void;
   /** Takeover (task 81): interrupts the run on its node, keeping the session resumable (`idle`). */
@@ -351,12 +363,12 @@ export function harnessRefusal(provider: string, protocol: number | undefined): 
 }
 
 /**
- * Who stopped a run, for people (VM-1424): `owner`, `controller` (a project's), `global controller`, `run <id>`,
+ * Who stopped a run, for people (VM-1424): `owner`, `project controller`, `Controller` (the global one, VM-1599), `run <id>`,
  * `the master` (system); anything else as it is.
  */
 export function stopActorText(actor: string): string {
-  if (actor === 'controller:global') return 'global controller';
-  if (actor.startsWith('controller:')) return 'controller';
+  if (actor === 'controller:global') return 'Controller';
+  if (actor.startsWith('controller:')) return 'project controller';
   if (actor.startsWith('run:')) return `run ${actor.slice(4)}`;
   if (actor === 'system') return 'the master';
   return actor;
@@ -901,9 +913,21 @@ export class RunService {
     // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
     project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
     const run = this.atomic(() => {
+      // The account's limit is checked again where the run is reserved (VM-1655): a limit reported between the choice
+      // and here (another run's transcript) refuses the start instead of a run that ends limited at once.
+      const held = account ? this.opts.repos.accounts?.get(account.id) : undefined;
+      const limitedUntil = held
+        ? (accountLimitedUntil(held, this.now()) ?? providerNearLimit(held.provider_limits, this.now())?.until ?? null)
+        : null;
+      if (held && limitedUntil) {
+        throw new HttpError(409, 'conflict', `no node can take the run: ${held.name} limited until ${limitedUntil}`, {
+          reason: 'no_placement',
+          nodes: [`${node.name}: ${held.name} limited until ${limitedUntil}`],
+        });
+      }
       // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
       const testRole =
-        runMode === 'test' && !opts.pipelineStep && config.parallel.max_test_sessions > 1
+        runMode === 'test' && !opts.pipelineStep && config.parallel.test_sessions > 1
           ? testRoleFor(this.opts.repos.runs.list({ project_id: project.id, mode: 'test' }) as Run[])
           : null;
       const created = this.opts.repos.runs.create({
@@ -931,6 +955,7 @@ export class RunService {
           ...(this.opts.buildStamps?.(node) ?? { vibem_version: VERSION, node_version: node.vibem_version || null }),
           config_hash: stampHash(config),
           model_reason: profile.reason,
+          ...(profile.rule ? { model_rule: profile.rule } : {}),
           ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
@@ -1105,6 +1130,169 @@ export class RunService {
     // Stored on the run (VM-1456): a master restart before the exit keeps who stopped it.
     this.opts.repos.runs.setStopRequest(run.id, reason);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
+  }
+
+  /**
+   * A soft stop (VM-1656, SPEC §17.19): every stop that is not the owner's (guards, budgets, controllers, the system)
+   * first steers "stop now: commit, write the handoff, end" into the running session and stamps `stamps.soft_stop`;
+   * {@link finishSoftStops} stops it hard {@link SOFT_STOP_MS} later unless it ended before. The hard stop goes through
+   * the node, which pushes what was committed and reports the exit (merged as usual). A run that is not running, cannot
+   * be steered or refuses the steer is stopped at once; a second soft stop while one is pending changes nothing.
+   */
+  async softStop(run: Run, kind: SoftStopKind, actor: string, why: string): Promise<Run> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (ENDED_RUN_STATUSES.has(fresh.status)) return fresh;
+    if (fresh.stamps?.soft_stop) return fresh;
+    if (fresh.status !== 'running' || !fresh.node_id || !this.dispatcher?.steer) {
+      return this.stop(fresh, actor, why);
+    }
+    try {
+      await this.dispatcher.steer(fresh, softStopMessage(why), 'system');
+    } catch (err) {
+      this.opts.log?.('soft stop: the steer message failed, stopping at once', {
+        run_id: fresh.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return this.stop(fresh, actor, why);
+    }
+    const at = this.now();
+    const latest = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+    if (ENDED_RUN_STATUSES.has(latest.status)) return latest;
+    const updated = this.opts.repos.runs.update(run.id, {
+      stamps: {
+        ...latest.stamps,
+        soft_stop: {
+          kind,
+          reason: why,
+          actor,
+          at: new Date(at).toISOString(),
+          until: new Date(at + SOFT_STOP_MS).toISOString(),
+        },
+      },
+    }) as Run;
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: stopping in ${SOFT_STOP_MS / 60_000} min (${why}); asked to commit and hand off`,
+      data: { text: softStopMessage(why), soft_stop: { kind, reason: why } } as unknown as JsonObject,
+    });
+    return updated;
+  }
+
+  /**
+   * Context thresholds of unattended runs (VM-1679, `context_limits.<mode>`), checked as the transcript reports the
+   * session's context: past `warn` the run is steered once to finish its step, commit, push, hand over and end
+   * (`stamps.context_warn`; no new task, a succeeded end says "context limit"); past `critical` it gets a soft stop
+   * (kind `context`, not a failure). Controllers and chats are refreshed instead (`controllerSayNow`). Returns what it
+   * did.
+   */
+  async checkContext(run: Run): Promise<'warn' | 'critical' | null> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (fresh.status !== 'running' || fresh.takeover || !fresh.node_id) return null;
+    if (fresh.mode === 'controller' || fresh.mode === 'chat') return null;
+    if (typeof fresh.context_tokens !== 'number' || fresh.stamps?.soft_stop) return null;
+    let project: Project;
+    try {
+      project = this.projectOf(fresh);
+    } catch {
+      return null;
+    }
+    let limits;
+    try {
+      limits = this.config(project).context_limits[contextKind(fresh.mode, project.internal)];
+    } catch {
+      return null; // an invalid config never stops work
+    }
+    const window = sessionContextWindow(fresh);
+    const t = contextThresholds(limits, window);
+    const used = fresh.context_tokens;
+    const of = window ? ` of ${window}` : '';
+    if (t.critical !== null && used >= t.critical) {
+      const stopped = await this.softStop(
+        fresh,
+        'context',
+        'system',
+        `context critical: ~${used}${of} tokens ≥ ${t.critical}`,
+      );
+      // Past the warning too: no new task, and a succeeded end says "context limit".
+      if (!ENDED_RUN_STATUSES.has(stopped.status) && !stopped.stamps?.context_warn) {
+        this.opts.repos.runs.update(run.id, {
+          stamps: {
+            ...stopped.stamps,
+            context_warn: { tokens: used, threshold: t.warn, window, at: new Date(this.now()).toISOString() },
+          },
+        });
+      }
+      return 'critical';
+    }
+    if (used < t.warn || fresh.stamps?.context_warn) return null;
+    const text = contextWarnMessage(used, window, t.warn);
+    // A session without live input (Codex exec, VM-1681) cannot take the steer: it is stamped all the same — it gets
+    // no new task (409 `context_limit` tells it to hand over and end) — and the run's log says so.
+    let undelivered: string | null = null;
+    try {
+      if (!this.dispatcher?.steer) throw new Error('this master cannot reach the run on its node');
+      await this.dispatcher.steer(fresh, text, 'system');
+    } catch (err) {
+      undelivered = err instanceof Error ? err.message : String(err);
+    }
+    const latest = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+    if (ENDED_RUN_STATUSES.has(latest.status)) return null;
+    this.opts.repos.runs.update(run.id, {
+      stamps: {
+        ...latest.stamps,
+        context_warn: {
+          tokens: used,
+          threshold: t.warn,
+          window,
+          at: new Date(this.now()).toISOString(),
+          ...(undelivered ? { delivered: false } : {}),
+        },
+      },
+    });
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary:
+        `${runLabel(run)}: context ~${used}${of} tokens ≥ ${t.warn}; ` +
+        (undelivered
+          ? `the steer was not delivered (${undelivered}): no new task from now on, its next \`vibem next\` tells it to hand over and end`
+          : 'asked to hand over and end'),
+      data: {
+        text,
+        context_warn: { tokens: used, threshold: t.warn },
+        ...(undelivered ? { delivered: false, error: undelivered } : {}),
+      } as unknown as JsonObject,
+    });
+    return 'warn';
+  }
+
+  /**
+   * Hard-stops the soft-stopped runs whose window is over (VM-1656); called every wake-up tick (30 s), so a master
+   * restart keeps the deadline. Returns the runs it stopped.
+   */
+  async finishSoftStops(): Promise<Run[]> {
+    const now = this.now();
+    const out: Run[] = [];
+    for (const run of this.opts.repos.runs.list({ status: 'running' }) as Run[]) {
+      const soft = run.stamps?.soft_stop;
+      if (!soft || Date.parse(soft.until) > now || this.opts.repos.runs.stopRequest(run.id)) continue;
+      try {
+        out.push(await this.stop(run, soft.actor, soft.reason));
+      } catch (err) {
+        this.opts.log?.('finishing a soft stop failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
   }
 
   /**
@@ -2272,10 +2460,14 @@ export class RunService {
       await this.dangerChanged(project);
       current = null;
     }
-    // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
-    // the message starts a fresh one. A running session is never cut off mid-turn; it is refreshed once idle.
+    // Automatic refresh (task 78): an idle session past its context warning (`context_limits.controller.warn`,
+    // `global_controller` for the internal project, VM-1679) is ended with a summary and the message starts a fresh
+    // one. A running session is never cut off mid-turn; it is refreshed once idle.
     if (current?.status === 'idle') {
-      const limit = refreshThreshold(this.config(project).controller, sessionContextWindow(current)).tokens;
+      const limit = contextThresholds(
+        this.config(project).context_limits[contextKind('controller', project.internal)],
+        sessionContextWindow(current),
+      ).warn;
       const used = sessionContextTokens(current);
       const why =
         used >= limit
@@ -2545,7 +2737,110 @@ export class RunService {
     // Let go after its turn (task VM-172): no turn runs; held messages resume it.
     this.busy.delete(run.id);
     if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
+    else this.refreshPastCritical(updated);
     return updated;
+  }
+
+  /**
+   * A controller whose turn ended past its critical context threshold (VM-1681, `context_limits.controller.critical`,
+   * `global_controller` for the internal project) is refreshed at once, not when the next message comes; the fresh
+   * session starts with the next message.
+   */
+  private refreshPastCritical(run: Run): void {
+    if (run.mode !== 'controller' || run.status !== 'idle' || typeof run.context_tokens !== 'number') return;
+    let project: Project;
+    let critical: number | null;
+    try {
+      project = this.projectOf(run);
+      critical = contextThresholds(
+        this.config(project).context_limits[contextKind('controller', project.internal)],
+        sessionContextWindow(run),
+      ).critical;
+    } catch {
+      return;
+    }
+    if (critical === null || run.context_tokens < critical) return;
+    if (this.controllerOf(project)?.id !== run.id) return;
+    void this.refreshSession(
+      run,
+      'system',
+      `automatic: context critical, ~${run.context_tokens} tokens ≥ ${critical}`,
+    ).catch((err: unknown) =>
+      this.opts.log?.('refreshing a controller past its critical context failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
+  }
+
+  /**
+   * Resumes a work run kept on a usage limit (VM-1677; LimitedSessions): the same provider session on its node with
+   * `text` as the next prompt — on its own account after the reset, or moved to `moveTo` (another account of the
+   * provider; a node login's session files are copied over by the node, never shared, SPEC §17.30). The run is
+   * `starting` until the node reports it running; a refused resume leaves it idle (and on its old account).
+   */
+  async resumeLimited(
+    run: Run,
+    text: string,
+    actor: string,
+    moveTo?: Pick<Account, 'id' | 'name'> | null,
+  ): Promise<Run> {
+    const dispatcher = this.dispatcher;
+    if (!dispatcher?.resume || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
+    }
+    const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
+    if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    const from = now.account_id ? this.opts.repos.accounts?.get(now.account_id) : undefined;
+    const moving = !!moveTo && moveTo.id !== now.account_id;
+    const starting = this.opts.repos.runs.update(now.id, {
+      status: 'starting',
+      reason: null,
+      ...(moving ? { account_id: moveTo!.id } : {}),
+    }) as Run;
+    try {
+      await dispatcher.resume(
+        starting,
+        text,
+        undefined,
+        moving && from && from.secret === null ? { id: from.id, name: from.name } : undefined,
+      );
+    } catch (err) {
+      if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
+        this.opts.repos.runs.update(now.id, { status: 'idle', reason: now.reason, account_id: now.account_id });
+      }
+      throw err;
+    }
+    const summary = moving
+      ? `${runLabel(now)}: kept session resumed on account ${moveTo!.name} (${from?.name ?? 'its account'} still limited)`
+      : `${runLabel(now)}: kept session resumed after the usage limit`;
+    this.opts.events?.publish({
+      type: 'run.limit_resumed',
+      actor,
+      project_id: now.project_id,
+      run_id: now.id,
+      ...(now.node_id ? { node_id: now.node_id } : {}),
+      summary,
+      data: {
+        account_id: moving ? moveTo!.id : now.account_id,
+        ...(moving ? { from_account_id: now.account_id, moved: true } : { moved: false }),
+      } as unknown as JsonObject,
+    });
+    return (this.opts.repos.runs.get(now.id) as Run | undefined) ?? starting;
+  }
+
+  /**
+   * Ends a work run kept on a usage limit for good (VM-1677: no account could resume it in time): `limited` like a run
+   * whose session was not kept — its tasks go back to the queue, what it pushed is merged, its node drops the worktree.
+   */
+  async endLimitKept(run: Run, reason: string, actor: string): Promise<Run> {
+    const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (now.status !== 'idle') return now;
+    const ended = this.end(now, 'limited', reason, actor);
+    this.dispatcher?.mergeEnded?.(ended);
+    if (now.node_id) await this.dispatcher?.stop(now, reason).catch(() => false);
+    return ended;
   }
 
   /** Takes the messages held for a session out of its queue (they are delivered or put back by the caller). */
@@ -3202,4 +3497,22 @@ function describeControl(a: RunControlAction): string {
     case 'sleep':
       return 'put to sleep';
   }
+}
+
+/** The steer message of a soft stop (VM-1656). */
+/** The steer of a work run past its context warning (VM-1679). */
+export function contextWarnMessage(used: number, window: number | null, warn: number): string {
+  const k = (n: number) => `${Math.round(n / 1000)}k`;
+  return (
+    `[VibeMachine] Context ${k(used)}${window ? ` of ${k(window)}` : ''} tokens (past the warning at ${k(warn)}): ` +
+    'finish the current step, commit, push, update the handoffs of your tasks and end the run. Take no new task ' +
+    '(`vibem next` answers `context_limit`); a fresh run continues from your handoff.'
+  );
+}
+
+export function softStopMessage(why: string): string {
+  return (
+    `[VibeMachine] Stop now (${why}): commit your work, write the handoffs of your tasks and the run summary, then ` +
+    `end. The run is stopped hard in ${SOFT_STOP_MS / 60_000} minutes; what is committed by then is pushed.`
+  );
 }

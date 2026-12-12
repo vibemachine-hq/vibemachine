@@ -18,7 +18,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - pnpm via corepack (on PATH in the `vibemachine-run` image since task VM-89; elsewhere `corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed). Node 22. Package caches persist per project in `/vibem/cache` inside runs.
 - Quality gate: `scripts/gate.sh` = install (frozen lockfile) + prettier check + lint + typecheck + unit tests +
   licence check + secret scan + public-tree deny-list check + tree files check (no core dumps, Python bytecode or files > 5 MiB, VM-678/VM-636) + migration journal order (`scripts/migrations-check.mjs`,
-  `--fix` re-stamps after a merge) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
+  `--fix` re-stamps after a merge) + docs UI paths (`scripts/docs-ui-paths.mjs`: every `A › B` path in README, INSTALL*,
+  OPERATIONS names a navigation entry / settings section, VM-1667) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
   regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged. `VIBEM_GATE_CI=1` is the
   CI mode of GitHub Actions (`.github/workflows/ci.yml`, VM-60): same steps without e2e and perf unless asked for.
@@ -54,7 +55,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   CPUs; task VM-560); an explicit `{ timeout }` is written `loadMs(ms)` (lint refuses a bare number in `e2e/`, VM-1215); `settle()` waits for a quiet page (`quiet()` in `e2e/fixtures.ts`: no fetch in flight, no
   transition running), never a fixed sleep. Suites run once and only failures rerun once (`pnpm test` reruns
   failed files, Playwright `retries: 1`): passing on the rerun = **flaky**, shown in the output and the gate summary —
-  file or update a flaky-test task, never ignore it; failing again = a real failure.
+  file or update a flaky-test task, never ignore it; failing again = a real failure. Inside runs the gate reports
+  flaky tests to the registry itself (`vibem test flaky`, VM-1669/1670: the 2nd occurrence files one `flaky` task);
+  a test the owner quarantined (`vibem test quarantine`) still runs and prints `quarantined: failed` without failing
+  the step (CI: `VIBEM_QUARANTINE_FILE`; `VIBEM_FLAKY_REGISTRY=0` turns the registry off).
 - Single steps: `pnpm build` · `pnpm test` (vitest via `scripts/test-rerun.mjs`, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
 - Image build (task VM-920): `scripts/image-build.sh [-t <tag>]` builds `vibemachine:dev` from this tree with its build
@@ -100,8 +104,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - GitHub/GitLab/Bitbucket adapters (VM-830/831/1160): contracts replay `fixtures/integrations/github-*.json` /
   `gitlab-*.json` / `bitbucket-*.json` (synthetic until re-recorded). Live: `VIBEM_IT_GITHUB_TOKEN`/`_SCOPED_TOKEN`/`_OWNER`
   for GitHub; `VIBEM_IT_BITBUCKET_USER`/`_TOKEN`/`_SCOPED_TOKEN`/`_WORKSPACE` for Bitbucket Cloud; GitLab CE only
-  heavy (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run packages/master/test/gitlab.contract.test.ts`,
-  nightly runbook VM-1149); `VIBEM_FIXTURES_RECORD=1` re-records.
+  heavy, on demand (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run packages/master/test/gitlab.contract.test.ts`
+  on a machine or from a runbook that fits it); `VIBEM_FIXTURES_RECORD=1` re-records.
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts`, `packages/master/test/ssh-bridge.it.test.ts` and the pipeline ssh steps
   (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it; in runs also the ssh/http steps
@@ -139,19 +143,14 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `scripts/native-install-it.sh` installs it in plain Debian containers (`vibem-test-native-a/b`, 768 MB): master
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
-  needs a systemd machine.
+  needs a systemd machine. `scripts/native-user-it.sh` (VM-1665, ~30 s) checks the service user paths of `install.sh`
+  (default `vibemachine`, docker group, `--user root` / `--allow-root-runs`, moving a root install) from a stub bundle
+  in Debian and Alpine containers (128 MB).
 - Clean OS install check (task VM-1336): `VIBEM_IT_INSTALL_IMAGE=<master image> VIBEM_IT_INSTALL_RUN_IMAGE=<run image>
-  scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` and `self-update-it.sh` inside fresh
+  scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` inside fresh
   OS containers (512 MB, Docker's CLI + Compose from download.docker.com) against this Docker engine (in runs through a
   TCP forwarder to the run's socket; no privileged containers, ~7 min); `VIBEM_IT_CLEAN_PLATFORM=linux/arm64` for the
   OS under QEMU. Without the image variables it installs the GHCR images of v<package version>.
-- Self-update of install.sh installs (task VM-1345): `VIBEM_IT_TEST_MACHINE=<id> scripts/self-update-install-it.sh`
-  (after a build) runs the `self` target's helper (`docker:27-cli` + the release's install.sh) in a docker:27-dind
-  (1.5 GB) on a test machine: a real install of a stand-in release, an update, a failed update rolled back with the
-  backup restored (~3 min); `--local` on a host whose Docker allows `--privileged`.
-- Self-update (task VM-1025): `scripts/self-update-it.sh` runs `scripts/self-update.sh` (the self-update pipeline's
-  host script) against a throwaway compose project `vibem-test-selfupdate` (alpine images with a real HEALTHCHECK,
-  32 MB): healthy update, unhealthy image (backup restore + previous tag), rollback. Runs inside runs too.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
   tree's build copied in (no image build, no bind mounts; a base image whose node_modules lack a dependency of the tree
@@ -163,8 +162,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   cloned workspaces (`replay-dev`: commit, push through the git proxy, `vibem task review`; `replay-test`: `vibem task
   verify`; `VIBEM_TEST_SCRIPTED_<MODE>` overrides): dev run → merge → test run on a joined node without a provider.
   Scenarios: join with the CA pin (a wrong pin → `ca_mismatch`), join tokens ls/rm, placement on a chosen and on a
-  free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node), the image
-  prebuild for a joined arch (VM-553, `vibem node image build --all-arches`).
+  free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node), a node
+  update of an old-protocol node to the stand-in published image the master claims (`VIBEM_IMAGE`, VM-1581: VibeMachine
+  images come only from GHCR, nodes never build them).
   **Node tasks are verified with it, and it runs only for node work** (owner decision 2026-11-30): tasks labelled
   `nodes` or in a nodes lane, or changes under `packages/node/**`, `packages/master/src/nodes/**`,
   `packages/master/src/runs/placement*`, `packages/master/src/runs/resources*`, `packages/cli/src/commands/nodes.ts`
@@ -183,8 +183,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `packages/master/test/integration-contract.ts` on fixtures recorded with `test/http-fixtures.ts`
   (`VIBEM_FIXTURES_RECORD=1` re-records, scrubbed at record time). Light services (≤ 512 MB) may run in any run that
   needs them; the gate starts none. Heavy ones (GitLab CE; `--heavy`) never run in the gate or an ordinary test run:
-  only from a runbook that reserves them (`vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`, nightly via
-  a `runbook` schedule; task VM-860); in a run the script refuses what does not fit the node-set budget
+  on demand from a runbook that reserves them (`vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`; task
+  VM-860); in a run the script refuses what does not fit the node-set budget
   (`VIBEM_DOCKER_MEM_MB`/`VIBEM_DOCKER_MAX_PIDS`). Live smoke of cloud providers runs on the master:
   `vibem integration smoke` (test-account tokens `SMOKE_*` in the vault; never in the gate).
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run

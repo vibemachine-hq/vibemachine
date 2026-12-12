@@ -169,8 +169,8 @@ export function splitHighlights(snippet: string): SnippetPart[] {
 
 /**
  * Where a hit opens: task → its project board with the task drawer, inbox → the item's detail, memory → the entry in
- * the project's memory tab, run → the run's transcript (the global controller's runs: its page). `slugOf` maps project
- * ids to slugs (the id is used while projects load); `internal` tells the global controller's project.
+ * the project's memory tab, run → the run's transcript (the Controller's runs: its page). `slugOf` maps project
+ * ids to slugs (the id is used while projects load); `internal` tells the Controller's project.
  */
 export function hitHref(
   hit: Pick<SearchHit, 'type' | 'id' | 'project_id'>,
@@ -357,11 +357,11 @@ export function SearchPage() {
     staleTime: 15_000,
   });
   const projects = useProjects();
-  // With the internal project: run hits of the global controller (task VM-9).
+  // With the internal project: run hits of the Controller (task VM-9).
   const projectMap = useProjectMap();
   const projectName = (id: string | null) => {
     const p = id ? projectMap.get(id) : undefined;
-    return id ? (p?.internal ? 'Global controller' : (p?.name ?? 'project')) : 'Global';
+    return id ? (p?.internal ? 'Controller' : (p?.name ?? 'project')) : 'Global';
   };
   const slugOf = (id: string) => projectMap.get(id)?.slug;
   const internalOf = (id: string) => projectMap.get(id)?.internal === true;

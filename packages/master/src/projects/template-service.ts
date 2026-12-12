@@ -61,6 +61,8 @@ export interface TemplateAppliers {
   automations: { create(body: never, actor: string): unknown };
   skills?: { create(body: never, grant: null, actor: string): unknown };
   prompts?: { put(projectId: string, name: string, input: never, who: never): unknown };
+  /** Files a template's sample task (VM-1657). */
+  tasks?: { create(projectId: string, input: never, who: never): unknown };
 }
 
 const isBuiltin = (name: string): boolean => (BUILTIN_TEMPLATES as readonly string[]).includes(name);
@@ -111,6 +113,7 @@ export class TemplateService {
       title: b.title,
       description: b.description,
       builtin: true,
+      sample_task: b.sample_task ?? null,
       bundle: ProjectTemplateBundle.parse(b.bundle),
       created_by: null,
       created_at: null,
@@ -265,6 +268,29 @@ export class TemplateService {
   }
 
   // ── Apply ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Files the template's sample task in a new project (VM-1657), `ready`, as the owner's; false when the template has
+   * none or tasks cannot be created here.
+   */
+  applySample(project: Project, template: ProjectTemplate, actor: string): boolean {
+    const sample = template.sample_task;
+    const tasks = this.appliers?.tasks;
+    if (!sample || !tasks) return false;
+    tasks.create(
+      project.id,
+      {
+        title: sample.title,
+        description: sample.description,
+        acceptance: sample.acceptance,
+        type: 'chore',
+        status: 'ready',
+        labels: ['sample'],
+      } as never,
+      { kind: 'owner', actor } as never,
+    );
+    return true;
+  }
 
   /** Creates the template's entities in a new project; returns notes about skipped parts. */
   apply(project: Project, template: ProjectTemplate, actor: string): string[] {

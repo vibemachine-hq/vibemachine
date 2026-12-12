@@ -10,11 +10,11 @@ const ID = '01M9841QFTFPR8PNW6DTQHQ0VP';
 const spec = {
   title: 'Inbox: 2 decisions',
   questions: [
-    { id: 'nightly_heavy', question: 'Nightly heavy suite?', options: ['Not yet', 'Now'], multi: false },
+    { id: 'heavy_suite', question: 'Heavy suite now?', options: ['Not yet', 'Now'], multi: false },
     { id: 'smoke_accounts', question: 'Smoke accounts?', options: ['Later', 'Now'], multi: false },
   ],
 };
-const answer = { answers: { nightly_heavy: { selected: ['Not yet'] }, smoke_accounts: { selected: ['Later'] } } };
+const answer = { answers: { heavy_suite: { selected: ['Not yet'] }, smoke_accounts: { selected: ['Later'] } } };
 const text = chatRequestMessage({ id: ID, kind: 'questions', spec }, answer);
 const event = (data: Record<string, unknown>, id = 'E1') => ({
   id,
@@ -39,7 +39,7 @@ describe('chat request answers in the transcript (VM-1150)', () => {
     expect(html).toContain('owner · answered · ');
     expect(html).toContain('Inbox: 2 decisions');
     // Without the stored request: question ids label the lines.
-    expect(html).toMatch(/nightly_heavy(<!-- -->)? → <\/span><span[^>]*>Not yet/);
+    expect(html).toMatch(/heavy_suite(<!-- -->)? → <\/span><span[^>]*>Not yet/);
     // The agent's text is still there, one tap away.
     expect(html).toContain('Message sent to the agent');
     expect(html).toContain('&quot;request_id&quot;');
@@ -52,7 +52,7 @@ describe('chat request answers in the transcript (VM-1150)', () => {
     const linked = linkAnswers(blocks, [request]);
     expect(linked[0]).toMatchObject({ answer: { request } });
     const html = render(linked);
-    expect(html).toMatch(/Nightly heavy suite\?(<!-- -->)? → <\/span><span[^>]*>Not yet/);
+    expect(html).toMatch(/Heavy suite now\?(<!-- -->)? → <\/span><span[^>]*>Not yet/);
     expect(html).toMatch(/Smoke accounts\?(<!-- -->)? → <\/span><span[^>]*>Later/);
   });
 

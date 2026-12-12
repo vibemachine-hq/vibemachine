@@ -181,7 +181,7 @@ export function SkillsPanel({
                             modes.length
                               ? modes.join(', ')
                               : GLOBAL_CONTROLLER_SKILLS.includes(s.name)
-                                ? 'global controller'
+                                ? 'Controller'
                                 : 'not enabled',
                             `~${tokens} tok`,
                           ]

@@ -19,8 +19,10 @@ import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
 import { TaskService } from '../tasks/service.js';
+import { isLimitKept } from './limit-resume.js';
 import {
   dockerInRunBudget,
+  LIMIT_KEEP_AFTER_S,
   NodeRunDispatcher,
   runGitTokenNames,
   SECRET_RETIRE_MS,
@@ -522,15 +524,50 @@ describe('NodeRunDispatcher', () => {
     expect(sent[1]!.run.mcp_installs).toBeUndefined();
   });
 
-  it('dev runs get the e2e guard in their session env unless the owner allows e2e (VM-1031)', () => {
+  it('dev runs get the e2e guard below verification full (VM-1031, VM-1602)', () => {
     const env = (r: Run) => dispatcher.sessionEnv({ id: r.id, project_id: project.id, node_id: nodeId });
-    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    const level = (verification: string | undefined) =>
+      mdb.repos.projects.update(project.id, {
+        config_overrides: verification ? { prompt_builder: { dev: { verification } } } : {},
+      } as never);
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1'); // default: targeted
     expect(env(mkRun({ mode: 'test' } as never)).VIBEM_E2E_GUARD).toBeUndefined();
     expect(env(mkRun({ mode: 'merge' } as never)).VIBEM_E2E_GUARD).toBeUndefined();
+    level('minimal');
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    level('targeted');
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    level('full');
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBeUndefined();
+    // A stored pre-v2 `allow_e2e: true` reads as `full` (the strongest setting of the layer).
     mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { dev: { allow_e2e: true } } },
     } as never);
     expect(env(mkRun()).VIBEM_E2E_GUARD).toBeUndefined();
+    level(undefined);
+  });
+
+  it('a work run that ends itself after its context warning ends succeeded "context limit" (VM-1679)', () => {
+    const exit = { type: 'run.exit' as const, exit_code: 0, oom: false, killed: false, at: '2026-11-25T18:05:00.000Z' };
+    const warned = mkRun({ status: 'running' } as never);
+    mdb.repos.runs.update(warned.id, {
+      stamps: {
+        ...warned.stamps,
+        context_warn: { tokens: 310_000, threshold: 300_000, window: 1_000_000, at: '2026-11-25T18:04:00.000Z' },
+      },
+    });
+    dispatcher.onExit(nodeId, { ...exit, run_id: warned.id, outcome: 'succeeded', reason: 'agent finished' });
+    expect(mdb.repos.runs.get(warned.id)).toMatchObject({ status: 'succeeded', reason: 'context limit' });
+    // A failure keeps its own reason; a run without the warning too.
+    const failed = mkRun({ status: 'running' } as never);
+    mdb.repos.runs.update(failed.id, {
+      stamps: { ...failed.stamps, context_warn: { tokens: 1, threshold: 1, window: null, at: exit.at } },
+    });
+    dispatcher.onExit(nodeId, { ...exit, run_id: failed.id, outcome: 'failed', reason: 'exit 1' });
+    expect(mdb.repos.runs.get(failed.id)).toMatchObject({ status: 'failed', reason: 'exit 1' });
+    const plain = mkRun({ status: 'running' } as never);
+    dispatcher.onExit(nodeId, { ...exit, run_id: plain.id, outcome: 'succeeded', reason: 'agent finished' });
+    expect(mdb.repos.runs.get(plain.id)?.reason).toBe('agent finished');
   });
 
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
@@ -557,6 +594,11 @@ describe('NodeRunDispatcher', () => {
     expect(env).toMatchObject({ VIBEM_RUN_ID: run.id, VIBEM_NODE: nodeId, VIBEM_PROJECT: 'alpha' });
     expect(tokens.resolve(env.VIBEM_TOKEN)?.grant).toEqual({ kind: 'run', run: run.id, project: project.id });
     expect(redactor.redactString(`t=${env.VIBEM_TOKEN}`)).not.toContain(env.VIBEM_TOKEN);
+    // A restarted node re-adopting the session (VM-1661): no new token, and the session's own stays valid.
+    const adopted = dispatcher.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId, adopt: true });
+    expect(adopted).toMatchObject({ VIBEM_RUN_ID: run.id, VIBEM_NODE: nodeId, VIBEM_PROJECT: 'alpha' });
+    expect(adopted.VIBEM_TOKEN).toBeUndefined();
+    expect(tokens.resolve(env.VIBEM_TOKEN)?.grant).toEqual({ kind: 'run', run: run.id, project: project.id });
 
     const exit = {
       type: 'run.exit' as const,
@@ -889,10 +931,23 @@ describe('NodeRunDispatcher', () => {
     expect(tasks.next(project.id, 'merge', { runId: mergeRun.id }).task?.id).toBe(merge.id);
     const who = { kind: 'run', actor: `run:${mergeRun.id}`, runId: mergeRun.id, mode: 'merge' } as const;
     expect(tasks.act(mdb.repos.tasks.get(merge.id)!, 'review', who).status).toBe('review');
-    // Dev runs are not touched: their task stays ready until the agent starts it.
+    // A dev run's first task is started at dispatch too while the work cycle has room (VM-1606): the queued run holds
+    // its slot. Without room it stays ready (the run's `vibem next` answers cycle_full).
     const devTask = tasks.create(project.id, { title: 'dev work' } as never, { kind: 'controller', actor: 'system' });
+    const devRun = mkRun();
+    await d.start(devRun);
+    expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('in_progress');
+    expect(mdb.repos.runs.get(devRun.id)!.task_ids).toEqual([devTask.id]);
+    // The agent's own `task start` of it is a no-op for the run that holds it.
+    const devWho = { kind: 'run', actor: `run:${devRun.id}`, runId: devRun.id, mode: 'dev' } as const;
+    expect(tasks.act(mdb.repos.tasks.get(devTask.id)!, 'start', devWho).status).toBe('in_progress');
+    mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 1 } } } as never);
+    const later = tasks.create(project.id, { title: 'more dev work' } as never, {
+      kind: 'controller',
+      actor: 'system',
+    });
     await d.start(mkRun());
-    expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('ready');
+    expect(mdb.repos.tasks.get(later.id)!.status).toBe('ready');
   });
 
   it('a dev run on a task whose design was approved gets the design in its prompt (VM-218)', async () => {
@@ -1080,8 +1135,8 @@ describe('NodeRunDispatcher', () => {
       return mdb.repos.runs.get(run.id)!.reason;
     };
     expect(await byWhom('owner')).toBe('stopped by owner');
-    expect(await byWhom(`controller:${project.id}`)).toBe('stopped by controller');
-    expect(await byWhom('controller:global')).toBe('stopped by global controller');
+    expect(await byWhom(`controller:${project.id}`)).toBe('stopped by project controller');
+    expect(await byWhom('controller:global')).toBe('stopped by Controller');
   });
 
   it('a pending stop survives a master restart; a stop without request or node reason is named (VM-1456)', async () => {
@@ -1128,6 +1183,143 @@ describe('NodeRunDispatcher', () => {
     const bare = mkRun({ status: 'running', mode: 'chat', reason: 'idle for 30m' } as never);
     exit(bare, '');
     expect(mdb.repos.runs.get(bare.id)).toMatchObject({ status: 'stopped', reason: 'stopped on its node' });
+  });
+});
+
+describe('work runs kept on a usage limit (VM-1677)', () => {
+  const exit = (runId: string, extra: Record<string, unknown> = {}) =>
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: runId,
+      outcome: 'limited',
+      reason: 'usage limit reached (five_hour)',
+      exit_code: 1,
+      oom: false,
+      killed: false,
+      at: '2026-12-12T10:00:00.000Z',
+      ...extra,
+    } as never);
+
+  it('work runs ask the node to keep the session on a limit; controller and chat sessions do not', async () => {
+    await dispatcher.start(mkRun());
+    expect(sent.at(-1)!.run.limit_keep).toEqual({ after_s: LIMIT_KEEP_AFTER_S });
+    await dispatcher.start(mkRun({ mode: 'test' } as never));
+    expect(sent.at(-1)!.run.limit_keep).toEqual({ after_s: LIMIT_KEEP_AFTER_S });
+    await dispatcher.start(mkRun({ mode: 'chat' } as never), { message: 'hi' });
+    expect(sent.at(-1)!.run.limit_keep).toBeUndefined();
+  });
+
+  it('a kept limited run goes idle (tasks held, no end, no merge); without session_kept it ends limited', () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Long work' } as never);
+    const kept = mdb.repos.runs.update(mkRun({ task_ids: [task.id] } as never).id, {
+      status: 'running',
+      session_ref: 'S9',
+    } as never) as Run;
+    exit(kept.id, { session_kept: true, branches: { workspace: `vibem/run-${kept.id}` } });
+    const now = mdb.repos.runs.get(kept.id)!;
+    expect(now).toMatchObject({ status: 'idle', ended_at: null });
+    expect(now.reason).toMatch(/^usage limit \(usage limit reached \(five_hour\)\) — the session is kept and resumes/);
+    expect(isLimitKept(now as Run)).toBe(true);
+    expect(mdb.repos.events.list({ type: 'run.idle' })).toHaveLength(1);
+    expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(0);
+
+    const quick = mdb.repos.runs.update(mkRun().id, { status: 'running', session_ref: 'S10' } as never) as Run;
+    exit(quick.id);
+    expect(mdb.repos.runs.get(quick.id)).toMatchObject({ status: 'limited' });
+    // A run without a provider session cannot be resumed: it ends limited even when the node kept it.
+    const blind = mdb.repos.runs.update(mkRun().id, { status: 'running' } as never) as Run;
+    exit(blind.id, { session_kept: true });
+    expect(mdb.repos.runs.get(blind.id)).toMatchObject({ status: 'limited' });
+  });
+
+  it('RunService.resumeLimited: the same session on its account, or moved with the old node login named', async () => {
+    runs.setDispatcher(dispatcher);
+    const a = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const b = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' });
+    const run = mdb.repos.runs.update(mkRun({ account_id: a.id } as never).id, {
+      status: 'running',
+      session_ref: 'S11',
+    } as never) as Run;
+    exit(run.id, { session_kept: true });
+    await runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'The usage limit reset; continue.', 'system');
+    expect(sent.at(-1)!.run).toMatchObject({
+      id: run.id,
+      resume_session: 'S11',
+      prompt: 'The usage limit reset; continue.',
+      account: { id: a.id },
+      limit_keep: { after_s: LIMIT_KEEP_AFTER_S },
+    });
+    expect(sent.at(-1)!.run.resume_from_account).toBeUndefined();
+    expect(sent.at(-1)!.run.context).toBeUndefined();
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'starting', account_id: a.id });
+    // Limited again: kept again, then moved to claude-b — the node copies the session from claude-a's login.
+    exit(run.id, { session_kept: true });
+    await runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'Moved.', 'system', b);
+    expect(sent.at(-1)!.run).toMatchObject({
+      resume_session: 'S11',
+      account: { id: b.id, name: 'claude-b', node_login: true },
+      resume_from_account: { id: a.id, name: 'claude-a' },
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'starting', account_id: b.id });
+    const resumed = mdb.repos.events.list({ type: 'run.limit_resumed', order: 'asc' });
+    expect(resumed.map((e) => e.data)).toEqual([
+      expect.objectContaining({ moved: false, account_id: a.id }),
+      expect.objectContaining({ moved: true, account_id: b.id, from_account_id: a.id }),
+    ]);
+    // Only kept (idle) sessions resume.
+    await expect(runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'x', 'system')).rejects.toThrow(/only kept/);
+  });
+
+  it('a kept session on a node that went unreachable ends lost (tasks back to the queue); idle chats stay', () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Kept work' } as never);
+    mdb.repos.tasks.update(task.id, { status: 'in_progress' } as never);
+    const run = mdb.repos.runs.update(mkRun({ task_ids: [task.id] } as never).id, {
+      status: 'running',
+      session_ref: 'S13',
+    } as never) as Run;
+    exit(run.id, { session_kept: true });
+    const chat = mkRun({ mode: 'chat', status: 'idle', session_ref: 'C1' } as never);
+    dispatcher.onNodeUnreachable({ id: nodeId, name: 'pi' }, 10);
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'lost',
+      reason: 'node pi unreachable for 10 min; the session kept on its usage limit is gone',
+    });
+    expect(mdb.repos.tasks.get(task.id)?.status).toBe('ready');
+    expect(mdb.repos.runs.get(chat.id)?.status).toBe('idle');
+  });
+
+  it('a refused resume leaves the run idle on its old account; endLimitKept ends it limited and drops the worktree', async () => {
+    const a = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const b = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' });
+    const failing = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: () => Promise.reject(new Error('node busy')),
+        stopRun: (_node, runId, reason) => {
+          stops.push(`${runId}:${reason}`);
+          return Promise.resolve(true);
+        },
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+    });
+    runs.setDispatcher(failing);
+    const run = mdb.repos.runs.update(mkRun({ account_id: a.id } as never).id, {
+      status: 'running',
+      session_ref: 'S12',
+    } as never) as Run;
+    exit(run.id, { session_kept: true });
+    const reason = mdb.repos.runs.get(run.id)!.reason;
+    await expect(runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'x', 'system', b)).rejects.toThrow(/node busy/);
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'idle', account_id: a.id, reason });
+    await runs.endLimitKept(mdb.repos.runs.get(run.id)!, 'usage limit: nobody could resume it', 'system');
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'limited',
+      reason: 'usage limit: nobody could resume it',
+    });
+    expect(stops).toContain(`${run.id}:usage limit: nobody could resume it`);
   });
 });
 
@@ -2151,12 +2343,12 @@ describe('NodeRunDispatcher task files (task VM-150)', () => {
   });
 });
 
-describe('warnBefore (task VM-169)', () => {
-  it('the setting, at most a quarter of the limit; 0 = none', () => {
-    expect(warnBefore({ max_run_minutes: 120, warn_before_minutes: 15 })).toBe(15);
-    expect(warnBefore({ max_run_minutes: 30, warn_before_minutes: 15 })).toBe(7);
-    expect(warnBefore({ max_run_minutes: 120, warn_before_minutes: 0 })).toBe(0);
-    expect(warnBefore({ max_run_minutes: 2, warn_before_minutes: 15 })).toBe(0);
+describe('warnBefore (task VM-169, derived since VM-1601)', () => {
+  it('min(15, a quarter of the limit); 0 = none', () => {
+    expect(warnBefore({ max_run_minutes: 120 })).toBe(15);
+    expect(warnBefore({ max_run_minutes: 60 })).toBe(15);
+    expect(warnBefore({ max_run_minutes: 30 })).toBe(7);
+    expect(warnBefore({ max_run_minutes: 2 })).toBe(0);
   });
 });
 

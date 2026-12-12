@@ -216,7 +216,7 @@ describe('containers panel (task 182)', () => {
     });
     expect(html).toContain('No containers, images or volumes');
     // The body says what will appear, not the title again (VM-412).
-    expect(html).toContain('Runs, test stacks and environments of this project create them on its nodes');
+    expect(html).toContain('Runs, test stacks and browser sessions of this project create them on its nodes');
   });
 
   it('project with no node / only silent nodes / some silent nodes (VM-412)', () => {

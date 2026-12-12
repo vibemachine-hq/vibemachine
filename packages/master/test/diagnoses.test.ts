@@ -1,6 +1,6 @@
 // Automatic failure diagnosis (task VM-1022): a failed run or merge problem becomes a diagnosis request for the
 // controller with the facts; the controller's outcome reaches the owner as one notice; repeats of a cause are grouped;
-// failures.auto_diagnose off|notify|act and failures.diagnoses_per_hour control it.
+// failures.auto_diagnose off|notify|act and DIAGNOSES_PER_HOUR (fixed since VM-1601) control it.
 import type { Diagnosis, InboxItem, Project, Run, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -158,7 +158,7 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
     const [d] = await list();
     expect(d).toMatchObject({ target: 'global', status: 'held' });
     expect(sent).toEqual([]);
-    expect(notices()[0]!.context).toContain('the global controller itself failed');
+    expect(notices()[0]!.context).toContain('the Controller itself failed');
   });
 
   it('stopped, limited, chat and OOM-retried runs are not failures to diagnose', async () => {
@@ -290,19 +290,16 @@ describe('failures.auto_diagnose and the hourly limit', () => {
     expect(d!.notice_id).toBe(n!.id);
   });
 
-  it('act: at most diagnoses_per_hour causes go to the controller, the rest reach the owner', async () => {
-    await setConfig({ diagnoses_per_hour: 2 });
-    endRun('cause one');
-    endRun('cause two');
-    endRun('cause three');
+  it('act: at most DIAGNOSES_PER_HOUR (6) causes go to the controller, the rest reach the owner', async () => {
+    for (const w of ['one', 'two', 'three', 'four', 'five', 'six', 'seven']) endRun(`cause ${w}`);
     const items = await list();
-    expect(items.map((d) => d.status).sort()).toEqual(['held', 'sent', 'sent']);
-    expect(sent).toHaveLength(2);
-    expect(notices()[0]!.context).toContain('failures.diagnoses_per_hour');
+    expect(items.filter((d) => d.status === 'held')).toHaveLength(1);
+    expect(sent).toHaveLength(6);
+    expect(notices()[0]!.context).toContain('at most 6');
     // An hour later the controller is asked again.
     clock += 61 * 60_000;
-    endRun('cause four');
-    expect(sent).toHaveLength(3);
+    endRun('cause eight');
+    expect(sent).toHaveLength(7);
   });
 });
 

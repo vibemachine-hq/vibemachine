@@ -18,14 +18,28 @@
 // Markers on stderr (one line each): `vibem: clone: started <n> repo(s)`, `vibem: clone: repo <json>`,
 // `vibem: clone: warning <text>`, `vibem: clone: ok <ms>`, `vibem: clone: failed <ms> <json {repo, error, hint}>`.
 // Exit 0, or CLONE_FAILED_EXIT when a clone failed (the entrypoint then ends the container without the command).
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { promisify } from 'node:util';
 
 const MARK = 'vibem: clone: ';
 const CLONE_FAILED_EXIT = 86;
-const exec = promisify(execFile);
+/**
+ * No-progress timeout of one git command (VM-1560): git prints progress (`--progress`) while it receives a pack or
+ * checks out files, so `VIBEM_CLONE_STALL_S` seconds (default 120) without a byte from git means the transfer stalled
+ * (a dead connection never times out by itself: clones hung until the run was killed). git is then killed and the
+ * clone fails with the stage it was in.
+ */
+const STALL_MS = Math.max(1, Number(process.env.VIBEM_CLONE_STALL_S) || 120) * 1000;
+/**
+ * Grace between a stall and the kill (VM-1569): the `stall` marker lets the node capture what the step is doing (git's
+ * remote helper, its sockets) while git still hangs. `VIBEM_CLONE_SNAPSHOT_S` (default 5, 0 = kill at once).
+ */
+const SNAPSHOT_MS = Math.max(0, Number(process.env.VIBEM_CLONE_SNAPSHOT_S ?? 5) || 0) * 1000;
+/** Hard cap of one git command, whatever its progress. */
+const GIT_MAX_MS = 30 * 60_000;
+/** At most one `progress` marker per this many ms while git moves (the node's own no-progress backstop reads them). */
+const BEAT_MS = 15_000;
 
 const say = (text) => process.stderr.write(`${MARK}${text}\n`);
 
@@ -36,23 +50,143 @@ class CloneError extends Error {
   }
 }
 
-async function git(repo, args, cwd) {
+/** Process groups of running git commands: killed with the script (a stop of the step must not leave git behind). */
+const running = new Set();
+for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) {
+  process.on(sig, () => {
+    for (const pid of running) killGroup(pid);
+    process.exit(128 + ({ SIGHUP: 1, SIGINT: 2, SIGTERM: 15 }[sig] ?? 0));
+  });
+}
+function killGroup(pid) {
   try {
-    const { stdout } = await exec('git', cwd ? ['-C', cwd, ...args] : args, {
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-      maxBuffer: 16 << 20,
-      timeout: 30 * 60_000,
-    });
-    return stdout.trim();
-  } catch (err) {
-    const stderr = String(err.stderr ?? err.message ?? err)
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-    // The whole message (git's reason often comes first, its generic advice last), capped.
-    const text = stderr.join(' | ');
-    throw new CloneError(repo, (text.length > 800 ? `${text.slice(0, 800)}…` : text) || `git ${args[0]} failed`);
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      /* gone */
+    }
   }
+}
+
+/**
+ * The stage a git command is in, from its progress output (VM-1560): `ref listing` until the server starts sending
+ * (the ref advertisement and the negotiation), `pack` while objects come in, `checkout` while files are written.
+ */
+function stageOf(current, text) {
+  if (/Updating files|Checking out files/.test(text)) return 'checkout';
+  if (/Resolving deltas/.test(text)) return 'pack (resolving deltas)';
+  if (/remote: (Enumerating|Counting|Compressing|Total)|Receiving objects/.test(text)) return 'pack';
+  return current;
+}
+
+const STAGE_TEXT = {
+  'ref listing':
+    'listing the remote refs (no answer from the git proxy: a dead connection, or a long wait in its queue)',
+  pack: 'receiving the pack',
+  'pack (resolving deltas)': 'resolving deltas of the pack',
+  checkout: 'checking out files',
+};
+
+/**
+ * Runs git with a no-progress watchdog. `stage`: the stage it starts in (`ref listing` for network commands,
+ * `checkout` for a checkout); network commands and checkouts get `--progress` so a moving transfer keeps printing.
+ */
+function git(repo, args, cwd, stage = 'local') {
+  return new Promise((resolve, reject) => {
+    const argv = cwd ? ['-C', cwd, ...args] : args;
+    const child = spawn('git', argv, {
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // Its own process group: a stall kills git with its remote helper and index-pack.
+      detached: true,
+    });
+    running.add(child.pid);
+    let stdout = '';
+    let stderr = '';
+    let current = stage;
+    let stalled = false;
+    let lastBeat = 0;
+    const started = Date.now();
+    let timer;
+    const arm = () => {
+      // Stalled: git is killed after the snapshot grace, whatever it prints meanwhile.
+      if (stalled) return;
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          stalled = true;
+          if (!SNAPSHOT_MS) return killGroup(child.pid);
+          say(`stall ${JSON.stringify({ repo, stage: current })}`);
+          timer = setTimeout(() => killGroup(child.pid), SNAPSHOT_MS);
+        },
+        Math.min(STALL_MS, Math.max(0, GIT_MAX_MS - (Date.now() - started))),
+      );
+    };
+    arm();
+    const beat = () => {
+      if (stage === 'local') return;
+      const now = Date.now();
+      if (now - lastBeat < BEAT_MS) return;
+      lastBeat = now;
+      say(`progress ${JSON.stringify({ repo, stage: current })}`);
+    };
+    child.stdout.on('data', (c) => {
+      if (stdout.length < 16 << 20) stdout += c;
+      arm();
+    });
+    child.stderr.on('data', (c) => {
+      const text = String(c);
+      // Progress lines end with \r and repeat: keep only the last state of each, capped.
+      stderr = (stderr + text).slice(-64 << 10);
+      const next = stageOf(current, text);
+      if (next !== current) {
+        current = next;
+        lastBeat = 0;
+      }
+      arm();
+      beat();
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      running.delete(child.pid);
+      reject(new CloneError(repo, `git ${args[0]} could not start: ${err.message}`));
+    });
+    child.on('close', (code, signal) => {
+      clearTimeout(timer);
+      running.delete(child.pid);
+      if (stalled) {
+        const s = Math.round(Math.min(STALL_MS, GIT_MAX_MS) / 1000);
+        const over = Date.now() - started >= GIT_MAX_MS;
+        return reject(
+          new CloneError(
+            repo,
+            over
+              ? `git ${args[0]} timed out after ${Math.round(GIT_MAX_MS / 60_000)} min (stage: ${current})`
+              : `git ${args[0]} stalled: no progress for ${s} s while ${STAGE_TEXT[current] ?? current} (stage: ${current}); killed`,
+          ),
+        );
+      }
+      if (code === 0) return resolve(stdout.trim());
+      const lines = stderr
+        .split(/[\r\n]+/)
+        .map((l) => l.trim())
+        // Progress lines say nothing about the failure.
+        .filter(
+          (l) => l && !/^(remote: )?(Enumerating|Counting|Compressing|Receiving|Resolving|Updating|Total)\b/.test(l),
+        );
+      // The whole message (git's reason often comes first, its generic advice last), capped.
+      const text = lines.join(' | ');
+      reject(
+        new CloneError(
+          repo,
+          (text.length > 800 ? `${text.slice(0, 800)}…` : text) ||
+            `git ${args[0]} failed${signal ? ` (${signal})` : ` (exit ${code})`}`,
+        ),
+      );
+    });
+  });
 }
 
 /** The commit a ref names in `dir`, or '' when it does not exist. */
@@ -62,6 +196,8 @@ const revParse = (repo, dir, ref) =>
 /** What to tell the owner next to a failed clone. */
 function hintFor(error) {
   const e = error.toLowerCase();
+  if (/stalled: no progress|timed out after \d+ min \(stage/.test(e))
+    return "git stopped making progress on the way to the master's git proxy (a dead connection, a stuck proxy or a stalled sidecar); the run can be retried. If clones stall on one node only, check that node's network to the master; VIBEM_CLONE_STALL_S sets the timeout.";
   if (/busy/.test(e))
     return "The master's git proxy is busy; the run can be retried. If it happens often, raise git.proxy_max_active or git.proxy_queue_wait_s.";
   if (/could not read username|authentication failed|\b401\b|\b403\b|forbidden|permission denied/.test(e))
@@ -84,7 +220,12 @@ async function cloneRepo(plan, repo) {
   mkdirSync(dir, { recursive: true });
   if (readdirSync(dir).length > 0) throw new CloneError(repo.name, `${dir} is not empty`);
   const started = Date.now();
-  await git(repo.name, ['clone', '--quiet', '--no-checkout', '--origin', 'origin', repo.remote, dir]);
+  await git(
+    repo.name,
+    ['clone', '--progress', '--no-checkout', '--origin', 'origin', repo.remote, dir],
+    undefined,
+    'ref listing',
+  );
   const reference = repo.role === 'reference';
   let at = '';
   const warnings = [];
@@ -93,7 +234,9 @@ async function cloneRepo(plan, repo) {
       at = await revParse(repo.name, dir, repo.start.commit);
       // Not on any branch the remote advertises (a deleted branch): servers that allow it hand it out by id.
       if (!at) {
-        await git(repo.name, ['fetch', '--quiet', 'origin', repo.start.commit], dir).catch(() => undefined);
+        await git(repo.name, ['fetch', '--progress', 'origin', repo.start.commit], dir, 'ref listing').catch((err) => {
+          if (/stalled|timed out/.test(err.message)) throw err;
+        });
         at = await revParse(repo.name, dir, repo.start.commit);
       }
       if (!at) throw new CloneError(repo.name, `commit ${repo.start.commit} was not found`);
@@ -102,9 +245,12 @@ async function cloneRepo(plan, repo) {
     } else if (repo.start.tag) {
       await git(
         repo.name,
-        ['fetch', '--quiet', 'origin', `+refs/tags/${repo.start.tag}:refs/tags/${repo.start.tag}`],
+        ['fetch', '--progress', 'origin', `+refs/tags/${repo.start.tag}:refs/tags/${repo.start.tag}`],
         dir,
-      ).catch(() => undefined);
+        'ref listing',
+      ).catch((err) => {
+        if (/stalled|timed out/.test(err.message)) throw err;
+      });
       at = await revParse(repo.name, dir, `refs/tags/${repo.start.tag}`);
     }
     if (!at && !repo.start.commit) {
@@ -119,7 +265,7 @@ async function cloneRepo(plan, repo) {
   if (reference) {
     base = await revParse(repo.name, dir, `refs/remotes/origin/${repo.track}`);
     if (base) {
-      await git(repo.name, ['checkout', '--quiet', '--detach', base], dir);
+      await git(repo.name, ['checkout', '--quiet', '--progress', '--detach', base], dir, 'checkout');
     } else {
       missing = true;
       warnings.push(
@@ -131,7 +277,12 @@ async function cloneRepo(plan, repo) {
     const existing = at ? '' : await revParse(repo.name, dir, `refs/remotes/origin/${plan.branch}`);
     base = at || existing || (await revParse(repo.name, dir, `refs/remotes/origin/${repo.track}`));
     if (base) {
-      await git(repo.name, ['checkout', '--quiet', '--no-track', '-B', plan.branch, base], dir);
+      await git(
+        repo.name,
+        ['checkout', '--quiet', '--progress', '--no-track', '-B', plan.branch, base],
+        dir,
+        'checkout',
+      );
     } else {
       await git(repo.name, ['symbolic-ref', 'HEAD', `refs/heads/${plan.branch}`], dir);
       warnings.push(

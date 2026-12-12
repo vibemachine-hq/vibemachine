@@ -20,7 +20,7 @@ export interface BuiltinState {
   compact: boolean;
   canCompact: boolean;
   provider: string | null;
-  /** Project whose config holds the controller's model/effort (the global controller's internal project too). */
+  /** Project whose config holds the controller's model/effort (the Controller's internal project too). */
   configProject: string | null;
   /** The composer takes files. */
   attach: boolean;

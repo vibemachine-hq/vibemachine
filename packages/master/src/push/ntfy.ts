@@ -11,6 +11,7 @@ import type { IntegrationAdapter, IntegrationConfig, InboxAnswerRequest, InboxIt
 import type { Repositories } from '../db/index.js';
 import { NtfyIntegrationAdapter } from '../integrations/notify-ntfy.js';
 import { AnswerLinks, answerable, notificationSettings } from './answer-links.js';
+import { channelSettings } from './channel-rows.js';
 import type { PushUrgency } from './webpush.js';
 
 export { ANSWER_KEY_SECRET, ANSWER_TTL_MS } from './answer-links.js';
@@ -39,7 +40,7 @@ export const fetchNtfy: NtfyTransport = {
 };
 
 export interface NtfyDeps {
-  repos: Pick<Repositories, 'config' | 'inbox'>;
+  repos: Pick<Repositories, 'config' | 'inbox' | 'integrations'>;
   vault?: {
     get(name: string): unknown;
     reveal(name: string): string;
@@ -94,17 +95,18 @@ export class NtfyChannel {
   /** Server, topic and token when the channel is on (`ntfy` in channels and a topic set), else null. */
   configured(): { server: string; topic: string; token: string | null; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
-    if (!n.channels.includes('ntfy') || !n.ntfy.topic) return null;
+    const ntfy = channelSettings(this.deps.repos, 'ntfy');
+    if (!n.channels.includes('ntfy') || !ntfy.topic) return null;
     let token: string | null = null;
-    if (n.ntfy.token_secret) {
-      if (!this.deps.vault?.get(n.ntfy.token_secret)) return null;
+    if (ntfy.token_secret) {
+      if (!this.deps.vault?.get(ntfy.token_secret)) return null;
       try {
-        token = this.deps.vault.reveal(n.ntfy.token_secret);
+        token = this.deps.vault.reveal(ntfy.token_secret);
       } catch {
         return null;
       }
     }
-    return { server: n.ntfy.server, topic: n.ntfy.topic, token, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null };
+    return { server: ntfy.server, topic: ntfy.topic, token, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null };
   }
 
   /** A signed answer token for an ntfy button. */
@@ -146,7 +148,7 @@ export class NtfyChannel {
     });
   }
 
-  /** The ntfy integration config of the `notifications.ntfy` setting (the source of truth until roles take over). */
+  /** The ntfy integration config of the channel's row (VM-1693). */
   private config(c: { server: string; topic: string; token: string | null }): IntegrationConfig {
     return {
       id: 'notifications.ntfy',

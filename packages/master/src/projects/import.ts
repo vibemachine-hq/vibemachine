@@ -742,7 +742,14 @@ export class ProjectImporter {
       }),
       memories: e.memories.map((r) => {
         const m = map(r);
-        return { ...m, project_id: project.id, superseded_by: known(m.superseded_by) };
+        return {
+          ...m,
+          project_id: project.id,
+          superseded_by: known(m.superseded_by),
+          // VM-1595 links (older archives have none).
+          lane_id: known(m.lane_id),
+          until_task_id: known(m.until_task_id),
+        };
       }),
       prompts: e.prompts.map((r) => ({ ...map(r), scope: 'project', project_id: project.id })),
       prompt_versions: e.prompt_versions.map((r) => map(r)),
@@ -1043,7 +1050,7 @@ export function deepMerge(base: Record<string, unknown>, over: Record<string, un
 export function configChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
   const out: string[] = [];
   const walk = (a: unknown, b: unknown, path: string) => {
-    // An unset side of an object is walked as empty: one line per leaf key (`parallel.max_lanes: (unset) → 3`).
+    // An unset side of an object is walked as empty: one line per leaf key (`parallel.dev_runs: (unset) → 3`).
     const ao = a === undefined && isPlain(b) ? {} : a;
     const bo = b === undefined && isPlain(a) ? {} : b;
     if (isPlain(ao) && isPlain(bo)) {

@@ -54,10 +54,10 @@ describe('harness draft preview routes (task 143)', () => {
 
     const bad = await post('/projects/shop/harness/preview', {
       mode: 'dev',
-      prompt_builder: { dev: { full_gate: 'x' } },
+      prompt_builder: { dev: { verification: 'x' } },
     });
     expect(bad.status).toBe(400);
-    expect(JSON.stringify(bad.body)).toContain('prompt_builder.dev.full_gate');
+    expect(JSON.stringify(bad.body)).toContain('prompt_builder.dev.verification');
 
     const global = await post('/harness/preview', { mode: 'merge', prompt_builder: { merge: { ask_owner: 'never' } } });
     expect(global.status).toBe(200);
@@ -90,7 +90,7 @@ describe('harness draft preview routes (task 143)', () => {
     expect(harness.json().text).not.toContain('Your permissions');
     expect(harness.json().permissions.role).toBe('dev');
     // A test run among parallel test sessions has its own role.
-    mdb.repos.projects.update(shop.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+    mdb.repos.projects.update(shop.id, { config_overrides: { parallel: { test_sessions: 2 } } } as never);
     const test = (await post('/projects/shop/harness/preview', { mode: 'test', prompt_builder: null })).body
       .permissions as Perm;
     expect(test.role).toBe('parallel_test');

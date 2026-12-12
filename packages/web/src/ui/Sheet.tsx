@@ -1,0 +1,78 @@
+/**
+ * Phone bottom sheet (design VM-1598 `01-frame`, task VM-1625): a scrim and a panel that rises from the bottom edge
+ * over the tab bar, 16 px top radius, a grab handle, a title row and 48 px rows. Escape, the scrim and a navigation
+ * close it. Rendered into `document.body`, so no scroll container or sticky block of the page clips it.
+ */
+import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+
+/** One 48 px row of a sheet (DESIGN §2 touch size): icon, label, a count or hint at the end. */
+export const SHEET_ROW =
+  'flex min-h-12 w-full items-center gap-3 px-4 text-left text-[14px] text-tx hover:bg-s2 focus-visible:bg-s2';
+/** The current row: a filled background and a bold label (the artboard's `.opt.on`). */
+export const SHEET_ROW_ON = 'bg-s3 font-semibold hover:bg-s3';
+/** A group label between rows ("Other projects"). */
+export const SHEET_LABEL = 'px-4 pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
+
+export function Sheet({
+  title,
+  aside,
+  label,
+  onClose,
+  children,
+}: {
+  /** The bold title row (the project's name, cut to one line). */
+  title: ReactNode;
+  /** The title row's right end (a link like "All projects", the slug). */
+  aside?: ReactNode;
+  /** The dialog's accessible name. */
+  label: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close.current();
+    window.addEventListener('keydown', onKey);
+    // Focus moves into the sheet and comes back to the opener when it closes.
+    const opener = document.activeElement as HTMLElement | null;
+    panel.current?.focus({ preventScroll: true });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+  if (typeof document === 'undefined') return null;
+  return createPortal(
+    <div className="fixed inset-0 z-50" data-testid="sheet">
+      <button
+        type="button"
+        aria-label="Close"
+        tabIndex={-1}
+        className="absolute inset-0 cursor-default"
+        style={{ background: 'var(--scrim)' }}
+        onClick={onClose}
+      />
+      <div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        aria-describedby={id}
+        tabIndex={-1}
+        className="absolute inset-x-0 bottom-0 flex max-h-[88dvh] flex-col rounded-t-2xl border-t border-bd bg-s1 pt-1.5 pb-[calc(12px+env(safe-area-inset-bottom))] text-tx shadow-[0_-8px_24px_rgba(0,0,0,0.35)] outline-none"
+      >
+        <div className="mx-auto mt-1 mb-2 h-1 w-9 shrink-0 rounded-sm bg-s3" aria-hidden="true" />
+        <div id={id} className="flex min-w-0 shrink-0 items-center gap-2 px-4 pt-1 pb-2">
+          <span className="min-w-0 flex-1 truncate text-[15px] font-[650]">{title}</span>
+          {aside ? <span className="shrink-0 text-[13px]">{aside}</span> : null}
+        </div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain">{children}</div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

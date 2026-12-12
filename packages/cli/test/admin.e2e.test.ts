@@ -217,6 +217,19 @@ describe('vibem repo', () => {
       'bk  https://git.example.com/b.git  anonymous  auto',
     );
     expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--private', '--public'])).code).toBe(2);
+    // A one-way mirror (VM-1561) overwrites a diverged branch; --no-force asks again.
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--force'])).out).toContain(
+      'bk  https://git.example.com/b.git  anonymous  auto  one-way (force)',
+    );
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--no-force'])).out).toContain(
+      'bk  https://git.example.com/b.git  anonymous  auto',
+    );
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--force', '--no-force'])).code).toBe(2);
+    const sha = 'c'.repeat(40);
+    const reset = await vibem(['repo', 'push-mirror', 'workspace', 'bk', ...p, '--reset', sha, '--json']);
+    expect(reset.code).toBe(0);
+    expect(JSON.parse(reset.out.join('\n'))).toMatchObject({ job: { params: { mirror: 'bk', reset_from: sha } } });
+    expect((await vibem(['repo', 'push-mirror', 'workspace', 'bk', ...p, '--reset', 'abc'])).code).toBe(2);
     expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p])).code).toBe(2);
     const missing = await vibem(['repo', 'mirror', 'set', 'workspace', 'nope', ...p, '--auto']);
     expect(missing.code).toBe(2);
@@ -304,15 +317,24 @@ describe('vibem config', () => {
     const refused = await vibem(['config', 'set', 'mcp.dev', '["context7","no-such-mcp"]', '--global']);
     expect(refused.code).not.toBe(0);
     expect(refused.err.join('\n')).toContain('mcp.dev: unknown mcp no-such-mcp');
-    expect((await vibem(['config', 'set', 'notifications.ntfy.token_secret', 'NTFY_LATER', '--global'])).code).toBe(0);
+    expect(
+      (await vibem(['config', 'set', 'controllers.danger_companion_credential', 'COMPANION_LATER', '--global'])).code,
+    ).toBe(0);
     expect((await vibem(['config', 'check'])).out).toEqual([
-      'global  notifications.ntfy.token_secret  missing secret: NTFY_LATER',
+      'global  controllers.danger_companion_credential  missing secret: COMPANION_LATER',
     ]);
     const json = await vibem(['config', 'check', '--json']);
     expect(JSON.parse(json.out.join('\n'))).toMatchObject({
-      dangling: [{ layer: 'global', path: 'notifications.ntfy.token_secret', kind: 'secret', names: ['NTFY_LATER'] }],
+      dangling: [
+        {
+          layer: 'global',
+          path: 'controllers.danger_companion_credential',
+          kind: 'secret',
+          names: ['COMPANION_LATER'],
+        },
+      ],
     });
-    expect((await vibem(['config', 'unset', 'notifications.ntfy.token_secret', '--global'])).code).toBe(0);
+    expect((await vibem(['config', 'unset', 'controllers.danger_companion_credential', '--global'])).code).toBe(0);
   });
 });
 

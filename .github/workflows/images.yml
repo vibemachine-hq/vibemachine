@@ -4,25 +4,27 @@
 # per-arch image is pulled back by its digest and smoke-tested on its own architecture (scripts/image-smoke.sh: labels,
 # /api/v1/health and /version of the master; scripts/run-image-smoke.sh for the run image); only then the merge job
 # tags the multi-arch manifest:
-#   sha-<short>       every push to main and every release tag (8 hex digits, as in the build identity); a release
-#                     commit's is the release build (below)
+#   sha-<short>       every push to main (8 hex digits, as in the build identity); a release is this build (below)
 #   main, nightly, X.Y.Z-nightly.YYYYMMDD
 #                     a push to main = the pre-release (VM-1386: develop reaches main only after its nightly gate,
 #                     through the nightly-promote pipeline, VM-1388); stamped with that nightly version. Once both
 #                     images are published the commit gets the git tag `X.Y.Z-nightly.YYYYMMDD` (install.sh and the
 #                     install.sh self-update fetch a version's files by its tag name) and a GitHub pre-release with
 #                     the notes since the previous pre-release and the release files (VM-1476/VM-1477, job
-#                     prerelease); the newest 14 nightlies are kept.
-#   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version)
+#                     prerelease); the newest 14 nightlies are kept. Nightly tags are immutable (VM-1588): a second
+#                     main push on the same day gets sha-<short>, main and nightly only, no dated tag and no
+#                     pre-release (the meta job's notice says so).
+#   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version): nothing is
+#                     built (VM-1589, release flow of 2026-12-10: a release is a tag on the tested main commit). The
+#                     job retag copies the commit's main build sha-<short> of both images to these tags byte for byte
+#                     (scripts/image-retag.mjs: same digest, same attestations) and fails when the commit is not on
+#                     main or has no such build. The images keep their nightly stamp; a master on vX.Y.Z reports the
+#                     release (packages/master/src/build-info.ts), the native bundles are stamped with it.
 # scripts/image-release.mjs computes the tags and the build stamp (labels revision/version via scripts/build-info.mjs).
 # Every pushed image carries SBOM and provenance attestations (BuildKit, provenance mode=max). Pull requests that touch
 # the images build and smoke-test both arches without pushing. Forks never push.
-# One commit, one publisher (VM-1474): the release pipeline pushes main and the tag vX.Y.Z of the same commit, which
-# starts two runs that would both write `sha-<short>`. Pushes share one concurrency group per commit (images-<sha>), so
-# the runs of one commit never overlap; and a main push whose commit already carries the tag v<package version>
-# (git ls-remote in the meta job) publishes nothing — no nightly of a release commit; the tag's run publishes its
-# images. A main run that started before the tag was pushed finishes first, then the tag run moves `sha-<short>` to the
-# release build. Per-arch digests travel as artifacts `digests_<image>_<arch>` ('_' is never part of an image name), so
+# Pushes share one concurrency group per commit (images-<sha>, VM-1474), so a tag run waits for a main run of the same
+# commit still publishing `sha-<short>`. Per-arch digests travel as artifacts `digests_<image>_<arch>` ('_' is never part of an image name), so
 # each publish job downloads exactly its own two (`digests_<image>_*`).
 # Actions are pinned by commit SHA (tag in the comment). Keep the build args and labels of both build steps equal.
 name: Images
@@ -68,7 +70,8 @@ jobs:
       ident: ${{ steps.release.outputs.ident }}
       built_at: ${{ steps.release.outputs.built_at }}
       nightly: ${{ steps.release.outputs.nightly }}
-      skip: ${{ steps.release.outputs.skip }}
+      retag: ${{ steps.release.outputs.retag }}
+      source: ${{ steps.release.outputs.source }}
       push: ${{ steps.release.outputs.push == 'true' && github.repository == 'vibemachine-hq/vibemachine' }}
     steps:
       - name: Checkout
@@ -82,7 +85,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # A main push of a release commit (the tag v<package version> is on it) skips: its tag's run publishes it.
+      # Main pushes look up v<package version> (VM-1479) and the day's nightly tag (VM-1588) on origin.
       - name: Tags and build stamp
         id: release
         run: node scripts/image-release.mjs ${{ github.ref == 'refs/heads/main' && '--release-tags-from origin' || '' }}
@@ -93,7 +96,7 @@ jobs:
   build:
     name: ${{ matrix.image }} (${{ matrix.platform.arch }})
     needs: meta
-    if: needs.meta.outputs.skip != 'true'
+    if: needs.meta.outputs.retag != 'true'
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 90
     permissions:
@@ -219,7 +222,7 @@ jobs:
   merge:
     name: Publish ${{ matrix.image }}
     needs: [meta, build]
-    if: needs.meta.outputs.push == 'true'
+    if: needs.meta.outputs.push == 'true' && needs.meta.outputs.retag != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -312,14 +315,65 @@ jobs:
             echo "- \`${IMAGE}\` is **not public** (anonymous pull: HTTP ${code})" >>"$GITHUB_STEP_SUMMARY"
           fi
 
+  # A release tag (VM-1589): the tested main build of the commit becomes the release, nothing is built.
+  retag:
+    name: Release ${{ matrix.image }}
+    needs: meta
+    if: needs.meta.outputs.push == 'true' && needs.meta.outputs.retag == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [vibemachine, vibemachine-run]
+    env:
+      IMAGE: ghcr.io/vibemachine-hq/${{ matrix.image }}
+      TAGS: ${{ needs.meta.outputs.tags }}
+      SOURCE: ${{ needs.meta.outputs.source }}
+      COMMIT: ${{ needs.meta.outputs.commit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+          # main's history: a release is a commit main has.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: The commit is on main
+        run: |
+          git merge-base --is-ancestor "$COMMIT" origin/main ||
+            { echo "::error::${COMMIT} is not on main: a release tags a commit main has (nightly-promote)"; exit 1; }
+
+      - name: Copy ${{ needs.meta.outputs.source }} to the release tags
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # TAGS is a space-separated list
+          node scripts/image-retag.mjs "$IMAGE" "$SOURCE" $TAGS --commit "$COMMIT" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          VIBEM_RETAG_USER: ${{ github.actor }}
+          VIBEM_RETAG_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   # Native bundles (VM-1484): vibemachine-<version>-linux-{amd64,arm64}.tar.gz + .sha256 cut from the published image of
   # a release or a nightly (scripts/release-bundles.sh: both arches pulled by platform, nothing runs, so one runner
   # makes both); the artifact `native-bundles` goes into the GitHub (pre-)release (release.yml through
-  # github-release.sh, the prerelease job below).
+  # github-release.sh, the prerelease job below). A release's bundles carry its version in their build stamps (VM-1589).
+  # After merge (a nightly) or retag (a release): the other one is skipped, hence !failure().
   bundles:
     name: Native bundles
-    needs: [meta, merge]
-    if: needs.meta.outputs.push == 'true' && (needs.meta.outputs.release == 'true' || needs.meta.outputs.nightly != '')
+    needs: [meta, merge, retag]
+    if: >-
+      !cancelled() && !failure() && needs.meta.outputs.push == 'true' &&
+      (needs.meta.outputs.release == 'true' || needs.meta.outputs.nightly != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -356,8 +410,9 @@ jobs:
 
   # The pre-release of a main push (VM-1386, VM-1476): once both images are published, the commit gets its git tag
   # X.Y.Z-nightly.YYYYMMDD and a GitHub pre-release (never latest) with the notes since the previous pre-release
-  # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. A second
-  # main push on the same day moves that day's tag and replaces its pre-release.
+  # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. The tag is
+  # never moved (VM-1588): the meta job leaves `nightly` empty for a second main push on the same day, so this job only
+  # runs for the commit that owns the tag (a re-run finds it in place and pushes nothing new).
   prerelease:
     name: Nightly pre-release
     needs: [meta, merge, bundles]
@@ -385,11 +440,12 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # The moving git tag `nightly` of earlier builds is removed: masters find the newest nightly by its pre-release.
+      # Never forced (VM-1588): an existing tag must already be on this commit. The moving git tag `nightly` of earlier
+      # builds is removed: masters find the newest nightly by its pre-release.
       - name: Tag X.Y.Z-nightly.YYYYMMDD
         run: |
-          git tag -f "$TAG" "$SHA"
-          git push -f origin "refs/tags/$TAG"
+          git tag "$TAG" "$SHA" 2>/dev/null || test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
+          git push origin "refs/tags/$TAG"
           if git ls-remote --exit-code --tags origin refs/tags/nightly >/dev/null; then git push origin :refs/tags/nightly; fi
 
       - name: Notes and release files

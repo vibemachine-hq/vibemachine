@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { Timestamp } from './common.js';
 import { ToolCatalog } from './node.js';
 import { named } from './registry.js';
+import { isValidTimeZone } from '../config/schedule.js';
 import { SetupGitChoice } from './repo.js';
 
 /** Owner password limits (SPEC §12). Long passphrases are fine; the upper bound only caps hashing cost. */
@@ -41,8 +42,18 @@ export const AuthSetupBody = named(
      * provider (`VIBEM_GIT_PROVIDER`).
      */
     git: SetupGitChoice.optional(),
+    /** First-run defaults (VM-1658): the browser's time zone → `schedule.timezone` (quiet hours, digest). */
+    timezone: z.string().max(64).refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').optional(),
+    /** The address the owner opened the wizard at → `notifications.ui_url` (links in notifications). */
+    ui_url: z
+      .url()
+      .max(500)
+      .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+      .optional(),
+    /** Whether the scheduler starts runs on its own (`cluster.scheduler`); absent = keep the default (on). */
+    scheduler: z.enum(['on', 'off']).optional(),
   }),
-  'Owner password, the one-time setup code from the master log, the tools nodes preinstall and the git provider',
+  'Owner password, the one-time setup code from the master log, the tools nodes preinstall, the git provider and the first-run defaults',
 );
 export type AuthSetupBody = z.input<typeof AuthSetupBody>;
 
@@ -62,6 +73,8 @@ export const AuthSetupInfo = named(
       /** What the wizard may choose on this master (task VM-44); `gitea` = a Gitea instance can be added. */
       choices: z.array(z.enum(['builtin', 'gitea', 'none'])),
     }),
+    /** The scheduler switch now (`cluster.scheduler`, seeded by `VIBEM_SCHEDULER`; VM-1658); absent = on. */
+    scheduler: z.enum(['on', 'off']).optional(),
   }),
   'What the first-run setup wizard offers: tool catalog, default preinstall list, git provider',
 );
@@ -105,6 +118,18 @@ export const AuthMe = named(
      * right now — the stdio vibem-mcp lists the tools they open, as the HTTP endpoint does. Absent for other callers.
      */
     opens: z.object({ allow_all: z.boolean(), danger_mode: z.boolean() }).optional(),
+    /**
+     * The owner only (VM-1657, guided first run): when setup finished and the install's first succeeded run, recorded
+     * once and kept local (no telemetry); `seconds` = setup → that run's end. Null fields until it happened.
+     */
+    first_run: z
+      .object({
+        setup_at: Timestamp,
+        run_id: z.string().nullable(),
+        run_at: Timestamp.nullable(),
+        seconds: z.int().nullable(),
+      })
+      .optional(),
   }),
   'Current caller (SPEC §12)',
 );

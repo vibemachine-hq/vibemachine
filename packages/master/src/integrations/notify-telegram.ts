@@ -111,7 +111,11 @@ export class TelegramIntegrationAdapter implements IntegrationAdapter {
   readonly capabilities = { dryRun: true };
   readonly needsUrl = false;
   readonly settingsSchema = z
-    .object({ chat_id: z.union([z.string().max(64), z.number().int()]).optional() })
+    .object({
+      chat_id: z.union([z.string().max(64), z.number().int()]).optional(),
+      /** Two-way chat with the Controller (VM-842; the row's setting since VM-1692). */
+      controller_chat: z.boolean().optional(),
+    })
     .passthrough();
   readonly facets = {
     notify: (cfg: IntegrationConfig): NotificationChannel => telegramChannel(cfg, this.api),

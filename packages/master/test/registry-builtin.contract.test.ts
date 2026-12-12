@@ -28,7 +28,6 @@ beforeAll(async () => {
     store: new RegistryStore(join(dir, 'registry')),
     tokens,
     apiGrant: () => undefined,
-    nodeImageRepo: () => 'vibemachine/vibemachine',
   });
   await app.ready();
 });

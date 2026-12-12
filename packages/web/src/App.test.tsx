@@ -45,7 +45,7 @@ describe('shell (task 60)', () => {
       'Inbox',
       'Activity',
       'Projects',
-      'Global controller',
+      'Controller',
       'Nodes',
       'Integrations',
       'Activity · Jobs · History',
@@ -56,6 +56,20 @@ describe('shell (task 60)', () => {
     expect(html).toMatch(/aria-current="page"[^>]*href="\/inbox"|href="\/inbox"[^>]*aria-current="page"/);
     expect(html).toContain('3 open');
     expect(html).toContain('Ctrl K');
+  });
+
+  it('the Controller is the first menu entry on desktop and on the phone More page, not nested (VM-1599)', () => {
+    const labels = (html: string) => [...html.matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
+    // Desktop sidebar: right after the logo (a link to /) come the entries, the Controller first.
+    const inbox = render('/inbox');
+    const sidebar = labels(inbox.slice(0, inbox.indexOf('<main')));
+    expect(sidebar.slice(0, 5)).toEqual(['/', '/controller', '/', '/inbox', '/projects']);
+    expect(inbox).not.toMatch(/Global controller/i);
+    // Phone: More lists the entries that are not tabs, the Controller first, as a plain top-level row.
+    const more = render('/more');
+    const rows = labels(more.slice(more.indexOf('<main')));
+    expect(rows[0]).toBe('/controller');
+    expect(more).toMatch(/<a [^>]*href="\/controller"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Controller<\/a>/);
   });
 
   it('shows the red danger banner while a switch is on, nothing otherwise (task 319)', () => {
@@ -168,7 +182,7 @@ describe('shell (task 60)', () => {
     expect(defaultRail(1024)).toBe(true);
     expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);
     expect(titleOf('/projects/sync-music/board')).toBe('Projects');
-    expect(titleOf('/controller')).toBe('Global controller');
+    expect(titleOf('/controller')).toBe('Controller');
     expect(titleOf('/zzz')).toBe('Not found');
   });
 });
@@ -184,7 +198,9 @@ describe('auth screens (task 60, 225, 239)', () => {
     expect(login).toContain('48 h after your last visit');
     const setup = wrap(<SetupPage />);
     expect(setup).toContain('Setup code');
-    expect(setup).toContain('docker compose logs master');
+    // One log command per install kind (VM-1658): Docker Compose and native.
+    expect(setup).toContain('docker logs vibem-master-1');
+    expect(setup).toContain('journalctl -u vibemachine-master');
   });
 
   it('login errors say how many attempts are left and how long a lock-out lasts (task 387)', () => {

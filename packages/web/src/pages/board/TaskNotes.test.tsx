@@ -47,7 +47,7 @@ describe('task notes (VM-879)', () => {
     );
     expect(noteAuthor({ actor: 'owner', run_id: null })).toBe('owner');
     expect(noteAuthor({ actor: 'controller:01M96MZJW8WE08QHZ6N9KHSB10', run_id: null })).toBe('project controller');
-    expect(noteAuthor({ actor: 'controller:global', run_id: null })).toBe('global controller');
+    expect(noteAuthor({ actor: 'controller:global', run_id: null })).toBe('Controller');
   });
 
   it('lists the notes as given (newest first) with mode, run link and text; the composer is there', () => {

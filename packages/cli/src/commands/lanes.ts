@@ -1,5 +1,5 @@
 // Lane commands (SPEC §17.35, API.md "Lanes"; task 474): parallel lanes of a project — task set, owned path globs and
-// the justification of their independence. Opening one needs `parallel.max_lanes` > 1 (owner-set).
+// the justification of their independence. Opening one needs `parallel.dev_runs` > 1 (owner-set).
 import type { LaneOrderPolicy, LanePatch, LaneView } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
@@ -122,7 +122,7 @@ export const laneCommands: Command[] = [
   {
     path: ['lane', 'open'],
     summary:
-      'open a lane: --task/--milestone/--label for its tasks, --path for owned globs, --why for the independence (needs parallel.max_lanes > 1)',
+      'open a lane: --task/--milestone/--label for its tasks, --path for owned globs, --why for the independence (needs parallel.dev_runs > 1)',
     args: [{ name: 'name', required: true }],
     options: {
       project: projectOpt,
@@ -136,7 +136,7 @@ export const laneCommands: Command[] = [
     },
     async run(ctx) {
       const why = ctx.str('why');
-      if (!why) throw new UsageError('--why is required (the justification is recorded as a decision)', ctx.command);
+      if (!why) throw new UsageError('--why is required (the justification is kept in the lane history)', ctx.command);
       const paths = ctx.strs('path');
       if (paths.length === 0) throw new UsageError('give at least one --path glob the lane owns', ctx.command);
       const filter = filterOf(ctx);
@@ -170,6 +170,7 @@ export const laneCommands: Command[] = [
     options: {
       project: projectOpt,
       name: { type: 'string', value: '<name>', description: 'new name' },
+      why: { type: 'string', value: '<text>', description: 'new justification (kept in the lane history)' },
       ...SET_OPTIONS,
       'clear-filter': { type: 'boolean', description: 'remove the milestone/label filter' },
       ...ORDER_OPTIONS,
@@ -190,6 +191,7 @@ export const laneCommands: Command[] = [
       const body: LanePatch = {};
       const name = ctx.str('name');
       if (name !== undefined) body.name = name;
+      if (ctx.str('why') !== undefined) body.justification = ctx.str('why')!;
       if (ctx.strs('task').length) body.tasks = ctx.strs('task');
       if (ctx.strs('path').length) body.owned_paths = ctx.strs('path');
       const filter = filterOf(ctx);

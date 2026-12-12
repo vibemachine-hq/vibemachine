@@ -38,7 +38,7 @@ export const SYNC_TONE: Record<SyncState, Tone> = {
 /** What a state means when the master gave no problem text. */
 const SYNC_HINT: Partial<Record<SyncState, string>> = {
   conflict: 'the file and VibeMachine both changed since the last sync — pick a side in the inbox',
-  approval: 'an edit in git touches owner-only parts (automations, environments, security) and waits for you',
+  approval: 'an edit in git touches owner-only parts (automations, security settings) and waits for you',
   invalid: 'the file in git was refused — fix it there or answer the inbox item',
 };
 

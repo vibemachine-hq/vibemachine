@@ -1,6 +1,12 @@
-import { DEFAULT_CONFIG, NOTIFY_EVENTS } from '@vibem/shared';
+import { DEFAULT_CONFIG, NOTIFY_EVENTS, type Integration } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { keyBytes, NOTIFICATION_CARD_KEYS, NOTIFY_LABELS } from './NotificationsSettings.js';
+import {
+  BUILTIN_CHANNELS,
+  channelIntegration,
+  keyBytes,
+  NOTIFICATION_CARD_KEYS,
+  NOTIFY_LABELS,
+} from './NotificationsSettings.js';
 
 describe('notification settings (task 86)', () => {
   it('decodes the VAPID key and labels every routed event', () => {
@@ -11,12 +17,30 @@ describe('notification settings (task 86)', () => {
   });
 });
 
-describe('ntfy settings (task 289)', () => {
-  it('generates long random topics', async () => {
-    const { randomTopic } = await import('./NotificationsSettings.js');
-    const a = randomTopic();
-    expect(a).toMatch(/^vibem-[a-z0-9]{14}$/);
-    expect(randomTopic()).not.toBe(a);
+describe('built-in channels (VM-1693)', () => {
+  it("a channel sends through the enabled notify integration named like it, else the migration's renamed one", () => {
+    const r = (name: string, provider: string, over: object = {}) => ({
+      name,
+      provider,
+      kinds: ['notify'] as Integration['kinds'],
+      enabled: true,
+      source: 'owner' as Integration['source'],
+      ...over,
+    });
+    const rows = [r('webhook', 'ntfy'), r('webhook-2', 'webhook', { source: 'migrated' }), r('telegram', 'telegram')];
+    expect(channelIntegration(rows, 'webhook')?.name).toBe('webhook-2');
+    expect(channelIntegration(rows, 'telegram')?.name).toBe('telegram');
+    expect(channelIntegration([r('telegram', 'telegram', { enabled: false })], 'telegram')).toBeUndefined();
+    expect(channelIntegration([r('tg-team', 'telegram')], 'telegram')).toBeUndefined();
+    expect(BUILTIN_CHANNELS.map((c) => c.name)).toEqual([
+      'telegram',
+      'ntfy',
+      'discord',
+      'slack',
+      'matrix',
+      'smtp',
+      'webhook',
+    ]);
   });
 });
 

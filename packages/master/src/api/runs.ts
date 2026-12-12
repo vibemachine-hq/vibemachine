@@ -1,9 +1,11 @@
 import type { AccountHistory } from '../accounts/history.js';
+import { projectCycles } from '../tasks/cycles.js';
 import {
   API_PREFIX,
   filtersOf,
   resolveConfig,
   routes,
+  windowCapacity,
   type ConfigOverrides,
   type RunMonitor,
   type RunMonitorSnapshot,
@@ -20,6 +22,7 @@ import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/index.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
+import { stopActorText } from '../runs/service.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -27,6 +30,8 @@ import { runLogText, type RunLogService } from '../runs/run-log.js';
 import { assertReadsRun, auditTranscriptRead, inRunScope, runReadScope } from '../runs/read-scope.js';
 import { pauseState } from '../projects/pause-points.js';
 import { projectMemoryStats } from '../runs/memory-stats.js';
+import { projectCycleStats } from '../runs/cycle-stats.js';
+import { modelScorecard } from '../runs/model-scorecard.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 
@@ -96,7 +101,10 @@ export async function runMonitor(
 export function registerRunRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & {
-    repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events'>;
+    repos: Pick<
+      Repositories,
+      'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events' | 'cycleStats' | 'accounts'
+    >;
   },
   transcripts: TranscriptService,
   nodes?: NodeService,
@@ -156,6 +164,43 @@ export function registerRunRoutes(
       if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
       return projectMemoryStats(deps.repos.runs.list({ project_id: project.id }) as Run[], query.last);
     });
+    // Work cycle measures over a window (task VM-1600); project tokens: their own project only.
+    registerRoute(api, routes.getCycleStats, deps, ({ params, query, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      return projectCycleStats(deps.repos.cycleStats, project.id, {
+        days: query.days,
+        until: query.until,
+        now: Date.now(),
+      });
+    });
+    // Model scorecard (VM-1659): capacity is each account's measured 5 h window now.
+    registerRoute(api, routes.getModelScorecard, deps, ({ params, query, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      const now = Date.now();
+      return modelScorecard(deps.repos.cycleStats, project.id, {
+        days: query.days,
+        until: query.until,
+        now,
+        capacity: (id) => {
+          const a = deps.repos.accounts.get(id);
+          return a?.usage_windows ? windowCapacity(a, 'five_hour', now) : null;
+        },
+      });
+    });
+    // The filling and the testing work cycle (VM-1607).
+    registerRoute(api, routes.getProjectCycle, deps, ({ params, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      return projectCycles(deps.repos as never, project.id);
+    });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
       // A run token reads its own run and the runs its role may read (VM-883: related runs for dev/test/merge, the
       // project for research/design/chat; a config layer's `runs.read` widens or closes it, VM-898).
@@ -198,9 +243,18 @@ export function registerRunRoutes(
       const pause = pauseState(deps.repos, project);
       return { ...runs.nextMode(project), ...(pause ? { pause } : {}) };
     });
-    registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) =>
-      runs.stop(runs.load(params.id), actorOf(principal), undefined, body.kill === true),
-    );
+    registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) => {
+      const run = runs.load(params.id);
+      const actor = actorOf(principal);
+      // A controller's or another run's stop is a soft stop (VM-1656): the run gets 2 minutes to commit and hand off.
+      // The owner's (and a person's) stop and kill, and a run stopping itself, act at once.
+      const soft = actor.startsWith('controller:') || (actor.startsWith('run:') && actor !== `run:${run.id}`);
+      if (soft && run.status === 'running') {
+        const kind = actor.startsWith('controller:') ? 'controller' : 'system';
+        return runs.softStop(run, kind, actor, `stopped by ${stopActorText(actor)}`);
+      }
+      return runs.stop(run, actor, undefined, body.kill === true);
+    });
     registerRoute(api, routes.takeoverRun, deps, ({ params, principal }) =>
       runs.takeover(runs.load(params.id), actorOf(principal)),
     );

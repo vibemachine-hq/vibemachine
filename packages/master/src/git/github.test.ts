@@ -618,6 +618,44 @@ describe('GitHubProvider (VM-16)', () => {
       'license/cla',
     ]);
   });
+
+  it('commitChecks with history: every run of each check with its completion time (VM-1563)', async () => {
+    const sha = '4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c';
+    const run = (id: number, status: string, conclusion: string | null, completed_at: string | null) => ({
+      id,
+      name: 'Nightly gate',
+      status,
+      conclusion,
+      completed_at,
+      html_url: `https://github.com/octo/app/actions/runs/${id}/job/${id}`,
+    });
+    const s = scripted({
+      ...me,
+      [`GET /repos/octo/app/commits/${sha}`]: () => [200, { sha }],
+      [`GET /repos/octo/app/commits/${sha}/check-runs`]: () => [
+        200,
+        { check_runs: [run(2, 'in_progress', null, null), run(1, 'completed', 'success', '2026-12-11T08:50:39Z')] },
+      ],
+      [`GET /repos/octo/app/commits/${sha}/status`]: () => [200, { statuses: [] }],
+    });
+    const gh = provider(s.fetchFn);
+    const all = await gh.commitChecks('app', sha, { history: true });
+    expect(all?.checks).toEqual([
+      { name: 'Nightly gate', state: 'pending', url: expect.stringContaining('/runs/2/'), description: '' },
+      {
+        name: 'Nightly gate',
+        state: 'success',
+        url: expect.stringContaining('/runs/1/'),
+        description: '',
+        completed_at: '2026-12-11T08:50:39Z',
+      },
+    ]);
+    expect(s.calls.find((c) => c.path.includes('/check-runs'))?.path).toContain('filter=all');
+    // Without it: GitHub's newest run per name, no completion time.
+    const latest = await gh.commitChecks('app', sha);
+    expect(latest?.checks.every((c) => c.completed_at === undefined)).toBe(true);
+    expect(s.calls.filter((c) => c.path.includes('/check-runs')).at(-1)?.path).toContain('filter=latest');
+  });
   it('lists completed workflow runs since a time, failed ones with their failed jobs (VM-1421)', async () => {
     const s = scripted({
       ...me,

@@ -63,6 +63,7 @@ import { useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { AddAccountDialog } from './AccountAdd.js';
+import { FirstRunChecklist } from './FirstRunChecklist.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
 
@@ -268,6 +269,8 @@ export function DashboardPage() {
       </div>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
+          {/* Until the install's first run succeeded (VM-1657). */}
+          <FirstRunChecklist />
           <div className="lg:hidden">{needs}</div>
           <LiveRuns
             runs={active}
@@ -410,7 +413,7 @@ function RunCard({
           ) : run.mode === 'controller' ? (
             // Sessions work without a task (task 437).
             project?.internal ? (
-              'global controller session'
+              'Controller session'
             ) : (
               'controller session'
             )

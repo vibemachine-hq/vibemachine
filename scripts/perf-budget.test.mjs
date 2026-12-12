@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { freeTestPort } from '../packages/master/test/ports.js';
-import { compare, measureCli, memoryAfterGc, report, REGRESSION } from './perf-budget.mjs';
+import { busyNote, compare, measureCli, memoryAfterGc, report, REGRESSION } from './perf-budget.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'vibem-perf-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -40,6 +40,13 @@ describe('perf budget comparison', () => {
       { metrics: { api_health_p95_ms: 1.8, node_rss_idle_mb: 22 } },
     );
     expect(jitter.filter((r) => r.regressed)).toEqual([]);
+  });
+
+  it('names a busy node so a slow measurement is not read as a code regression (VM-1639)', () => {
+    expect(busyNote(0.2, 8)).toBeNull();
+    expect(busyNote(3.9, 8)).toBeNull();
+    expect(busyNote(6.4, 8)).toMatch(/^node busy at the start \(load 6\.4 on 8 CPUs\)/);
+    expect(busyNote(1, 0)).toBeNull();
   });
 
   it('info-only metrics (the load peak RSS, VM-761) show their change but never warn', () => {

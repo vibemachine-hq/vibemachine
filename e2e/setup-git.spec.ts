@@ -111,6 +111,12 @@ async function toGitStep(page: Page, info: TestInfo) {
 async function finish(page: Page, cont: ReturnType<Page['getByRole']>) {
   await expect(cont).toHaveText('Finish setup and sign in');
   await cont.click();
+  // Signed in, the guided first run follows (VM-1657): this flow is about git, so it skips the AI account and the
+  // first project (setup.spec.ts goes through them).
+  await expect(page.getByRole('heading', { name: 'Add an AI account' })).toBeVisible({ timeout: loadMs(20_000) });
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'First project' })).toBeVisible();
+  await page.getByRole('button', { name: 'Skip and finish' }).click();
   await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, { timeout: loadMs(10_000) });
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
 }

@@ -698,6 +698,41 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
   });
 });
 
+describe('notify channel settings in the dialog (VM-1692)', () => {
+  it('Telegram, Discord, Slack and email offer what the Notifications cards edit', () => {
+    const keys = (provider: string) => settingFieldsOf({ provider }).map((f) => f.key);
+    expect(keys('telegram')).toEqual(['chat_id', 'controller_chat']);
+    expect(keys('discord')).toEqual(['channel_id']);
+    expect(keys('smtp')).toEqual(['from', 'to', 'security', 'allow_self_signed']);
+    expect(extraSecretFieldsOf({ provider: 'slack' }).map((f) => f.key)).toEqual(['app_token']);
+  });
+
+  it('an on/off field reads and writes a boolean; a recipient list shows as text', () => {
+    const fields = settingFieldsOf({ provider: 'smtp' });
+    const values = settingValues(fields, { from: 'vm@example.com', to: ['a@example.com', 'b@example.com'] });
+    expect(values).toEqual({
+      from: 'vm@example.com',
+      to: 'a@example.com, b@example.com',
+      security: '',
+      allow_self_signed: '',
+    });
+    expect(settingValues(fields, { allow_self_signed: true }).allow_self_signed).toBe('true');
+    expect(withSettingFields({ allow_self_signed: true }, fields, { ...values, allow_self_signed: '' })).toEqual({
+      from: 'vm@example.com',
+      to: 'a@example.com, b@example.com',
+    });
+    expect(withSettingFields({}, fields, { ...values, allow_self_signed: 'true' })).toMatchObject({
+      allow_self_signed: true,
+    });
+    expect(
+      settingProblem(
+        fields.find((f) => f.key === 'allow_self_signed')!,
+        '',
+      ),
+    ).toBeNull();
+  });
+});
+
 describe('enum settings and refused saves in the dialog (VM-1340)', () => {
   const harness = {
     key: 'harness',

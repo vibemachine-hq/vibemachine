@@ -1,6 +1,9 @@
 /* VibeMachine "Graphite Signal" tokens (docs/DESIGN.md §2). Root class .vm-dark / .vm-light from lib/theme.ts. */
 @import 'tailwindcss';
 
+/* Phones in landscape (task VM-1634): wide but short touch screens; keep in step with LANDSCAPE_QUERY (ui/media.ts). */
+@custom-variant land (@media (min-width: 768px) and (pointer: coarse) and (max-height: 499px));
+
 :root,
 .vm-dark {
   color-scheme: dark;

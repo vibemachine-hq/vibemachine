@@ -33,9 +33,9 @@ const SWITCHES = [
   },
   {
     key: 'danger_mode',
-    label: 'Danger mode: the global controller acts as you',
-    hint: 'The global controller gets your rights on a host (full machine access) for at most 24 hours; it includes "Controllers may do everything" for it.',
-    warn: 'Danger mode hands the global controller your host: it can change system files, run as root and act as you. Stay in the chat while it is on.',
+    label: 'Danger mode: the Controller acts as you',
+    hint: 'The Controller gets your rights on a host (full machine access) for at most 24 hours; it includes "Controllers may do everything" for it.',
+    warn: 'Danger mode hands the Controller your host: it can change system files, run as root and act as you. Stay in the chat while it is on.',
     globalOnly: true,
   },
 ] as const satisfies readonly { key: string; label: string; hint: string; warn?: string; globalOnly?: boolean }[];

@@ -34,15 +34,27 @@ export const ERROR_CODES = [
   'confirmation_rejected',
   'confirmation_invalid',
   /**
-   * A dev run that already claimed a task asked for another while the review queue is at `test_review_threshold`
-   * (409, task VM-88): `details {review, threshold}`; finish the current task and end the run.
+   * A dev run asked for a task that is not its own while the work cycle has no room (409, task VM-1606):
+   * `details {size, room, in_progress, review, alias, threshold}`; finish the current task, hand it over and end the run.
    */
+  'cycle_full',
+  /**
+   * A dev run whose last reported context exceeds 60 % of its window asked for a task that is not its own (409, task
+   * VM-1607): `details {context_tokens, context_window, share}`; finish the current task, hand it over, end the run.
+   */
+  'context_full',
+  /** The name of `cycle_full` before VM-1606 (kept for one release; the master answers `cycle_full`). */
   'review_queue_full',
   /**
    * A work run with less than `modes.<mode>.min_minutes_for_new_task` left asked for a task it has not claimed (409,
    * task VM-84): `details {minutes_left, threshold}`; finish and hand over the tasks it has, then end the run.
    */
   'too_late_in_run',
+  /**
+   * A work run past its context warning (`context_limits.<mode>.warn`, 409, VM-1679) asked for a task it has not
+   * claimed: `details {context_tokens, threshold}`; finish and hand over the tasks it has, then end the run.
+   */
+  'context_limit',
   /** A run of a paused project asked for a task it has not claimed (409, task VM-95): finish and end the run. */
   'project_paused',
   /**
@@ -60,6 +72,17 @@ export const ERROR_CODES = [
    * (`ui` = why it is a UI task); check it in a browser and attach one, or verify with `no_browser` and a reason.
    */
   'browser_check_missing',
+  /**
+   * A dev run's review with `integrate` (409, task VM-1603): a named commit does not merge cleanly into its merge
+   * branch. `details {repo, files, conflicts[{repo, files}], integration[]}`; the task stays in progress: merge the
+   * merge branch into the run branch, resolve, test, commit, push and review again (merged repos are kept).
+   */
+  'merge_conflict',
+  /**
+   * The per-task merge of a review is still queued behind the project's other merges (503, task VM-1603): review
+   * again in a minute; what merged meanwhile is kept and answers `up_to_date`.
+   */
+  'merge_pending',
   /**
    * A run created a task that duplicates an open task of the project (409, task VM-1021): `details {duplicate_of,
    * task_id, candidates[{id, key, title, status, score, exact}]}`; work on (or hand over to) that task instead.

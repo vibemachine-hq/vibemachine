@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  TaskMerge,
   MasterBuildRef,
   MasterUpdateSmoke,
   MasterUpdateTask,
@@ -114,6 +115,7 @@ import type {
   RunStatus,
   TaskMode,
   TaskRequirements,
+  TaskSize,
   TaskStatus,
   TaskType,
   Urgency,
@@ -332,6 +334,8 @@ export const tasks = sqliteTable(
     external_url: text('external_url'),
     trust_approved_by: text('trust_approved_by'),
     priority: integer('priority').notNull(),
+    /** S/M/L (VM-1659): the model policy's `when.sizes`. */
+    size: text('size').$type<TaskSize>().notNull().default('M'),
     milestone_id: text('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
     parent_id: text('parent_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
     /** The task a research task answers (VM-225): its findings flow back there when it goes to review. */
@@ -354,6 +358,12 @@ export const tasks = sqliteTable(
     updated_at: text('updated_at').notNull(),
     started_at: text('started_at'),
     done_at: text('done_at'),
+    /** Repos merged per task on review (task VM-1603): repo name → {sha, at, run_id, base, paths}. */
+    merged: json<Record<string, TaskMerge>>('merged'),
+    /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
+    cycle_seq: integer('cycle_seq'),
+    /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
+    paths: json<string[]>('paths').notNull().default([]),
   },
   (t) => [
     uniqueIndex('tasks_project_seq_uq').on(t.project_id, t.seq),
@@ -700,6 +710,13 @@ export const memories = sqliteTable(
     superseded_by: text('superseded_by').references((): AnySQLiteColumn => memories.id, {
       onDelete: 'set null',
     }),
+    /** VM-1595: stale (out of prompts, still searchable), why, never auto-stale, expiry and the lane it is about. */
+    stale_at: text('stale_at'),
+    stale_reason: text('stale_reason'),
+    keep: integer('keep', { mode: 'boolean' }).notNull().default(false),
+    until: text('until'),
+    until_task_id: text('until_task_id'),
+    lane_id: text('lane_id'),
   },
   (t) => [index('memories_project_kind_idx').on(t.project_id, t.kind)],
 );
@@ -962,6 +979,60 @@ export const schedules = sqliteTable('schedules', {
   created_at: text('created_at').notNull().default(''),
 });
 
+/** Work cycles of a project (task VM-1607, proposal VM-1592 §4.5): filling → full → testing → done. */
+export const cycles = sqliteTable(
+  'cycles',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    state: text('state', { enum: ['filling', 'full', 'testing', 'done'] }).notNull(),
+    size: integer('size').notNull(),
+    opened_at: text('opened_at').notNull(),
+    full_at: text('full_at'),
+    test_started_at: text('test_started_at'),
+    done_at: text('done_at'),
+    closed_by: text('closed_by'),
+  },
+  (t) => [
+    uniqueIndex('cycles_project_seq_uq').on(t.project_id, t.seq),
+    index('cycles_state_idx').on(t.project_id, t.state),
+  ],
+);
+
+/** The flaky-test registry (task VM-1669, proposal VM-1597 §3.9): one row per test (project, file, name). */
+export const flakyTests = sqliteTable(
+  'flaky_tests',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    file: text('file').notNull(),
+    name: text('name').notNull(),
+    occurrences: integer('occurrences').notNull().default(0),
+    first_seen_at: text('first_seen_at').notNull(),
+    last_seen_at: text('last_seen_at').notNull(),
+    /** Runs that reported it, newest last (at most `FLAKY_RUNS_KEPT`). */
+    runs: json<string[]>('runs').notNull(),
+    /** When it was reported, oldest first (at most `FLAKY_SEEN_KEPT`; VM-1671: the trend per day). */
+    seen: json<string[]>('seen').notNull().default([]),
+    last_error: text('last_error'),
+    /** The one task of this test; a closed one is replaced by a fresh task at the next occurrence. */
+    task_id: text('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    quarantined: bool('quarantined').notNull().default(false),
+    quarantined_by: text('quarantined_by'),
+    quarantined_at: text('quarantined_at'),
+    quarantine_reason: text('quarantine_reason'),
+  },
+  (t) => [
+    uniqueIndex('flaky_tests_test_uq').on(t.project_id, t.file, t.name),
+    index('flaky_tests_seen_idx').on(t.project_id, t.last_seen_at),
+  ],
+);
+
 /** Pause points of a project (task VM-95): opt-in, one-shot unless recurring. */
 export const pausePoints = sqliteTable(
   'pause_points',
@@ -1072,6 +1143,9 @@ export const owner = sqliteTable(
     password_hash: text('password_hash').notNull(),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
+    /** The install's first succeeded run (VM-1657): recorded once, local only (no telemetry). */
+    first_run_id: text('first_run_id'),
+    first_run_at: text('first_run_at'),
   },
   () => [check('owner_single_row_ck', sql`id = 1`)],
 );

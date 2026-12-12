@@ -49,6 +49,11 @@ const COUNTED: Record<string, (body: unknown) => Partial<Record<GuardKind, numbe
 };
 
 const SAMPLES = 10;
+/**
+ * Calls a tripped run may still make in its soft-stop window (VM-1656): enough for the handoffs, the task reviews and
+ * the run summary. Creating calls stay refused.
+ */
+export const WIND_DOWN_CALLS = 30;
 
 interface RunCounters {
   counts: Record<GuardKind, number>;
@@ -60,6 +65,8 @@ interface RunCounters {
   notices: Partial<Record<CreatingGuard, string>>;
   /** Refused creating calls in a row (`guards.stop_after_refusals`). */
   streak: number;
+  /** Calls let through after a trip, while the run winds down in its soft-stop window (VM-1656). */
+  windDown: number;
 }
 
 interface Bucket {
@@ -84,9 +91,16 @@ export class GuardService {
   private readonly buckets = new Map<string, Bucket>();
   private swept = 0;
   private readonly now: () => number;
+  /** Soft-stops a tripped run (VM-1656; the run service is created after this one). Without it a trip ends the run. */
+  private stopper: ((run: Run, why: string) => Promise<unknown>) | undefined;
 
   constructor(private readonly opts: GuardServiceOptions) {
     this.now = opts.now ?? Date.now;
+  }
+
+  /** Wires the soft stop of a tripped run (VM-1656). */
+  setStopper(stopper: (run: Run, why: string) => Promise<unknown>): void {
+    this.stopper = stopper;
   }
 
   /**
@@ -188,6 +202,7 @@ export class GuardService {
         refused: {},
         notices: {},
         streak: 0,
+        windDown: 0,
       };
       this.runs.set(runId, c);
     }
@@ -197,6 +212,22 @@ export class GuardService {
     };
     c.samples.push(`${new Date(this.now()).toISOString()} ${sample}`);
     if (c.samples.length > SAMPLES) c.samples.shift();
+    if (c.tripped && this.stopper) {
+      // A tripped run winds down in its soft-stop window (VM-1656): a few plain calls for the handoff and summary pass,
+      // creating calls and anything past the allowance are refused.
+      const creating = GUARD_KINDS.some((k) => k !== 'api_calls' && (add[k] ?? 0) > 0);
+      if (!creating && c.windDown < WIND_DOWN_CALLS) {
+        c.windDown += 1;
+        c.counts.api_calls += 1;
+        return;
+      }
+      throw new HttpError(
+        429,
+        'guard_exceeded',
+        'a run guard stopped this run: commit, write the handoff and the run summary, then end',
+        { guard: 'api_calls', limit: limits.api_calls, count: c.counts.api_calls, stopped: true },
+      );
+    }
     const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);
     if (over === 'api_calls') {
       // A real runaway: the first excess stops the run.
@@ -415,13 +446,24 @@ export class GuardService {
       streak === undefined
         ? `${guard} guard exceeded (limit ${limit})`
         : `${streak} refused calls in a row past the ${guard} guard (limit ${limit}, guards.stop_after_refusals)`;
+    const stopper = this.stopper;
+    if (stopper) {
+      // A soft stop (VM-1656): the run gets its window to commit and hand off, then the node stops it and pushes
+      // what was committed. The health item is raised now; `run.ended` comes with the real exit.
+      const run = this.opts.repos.runs.get(runId);
+      // Only a session running on a node can be steered; anything else ends at once, as before.
+      if (run?.status === 'running' && run.node_id) {
+        this.guardItem(runId, projectId, guard, limit, c, why, streak, true);
+        void stopper(run, why).catch(() => undefined);
+        return;
+      }
+    }
     const work = () => {
       const run = this.opts.repos.runs.update(runId, {
         status: 'stopped',
         reason: 'guard',
         ended_at: new Date(this.now()).toISOString(),
       });
-      const counts = GUARD_KINDS.map((k) => `${k}: ${c.counts[k]}`).join(', ');
       this.opts.events?.publish({
         type: 'run.ended',
         project_id: projectId,
@@ -437,24 +479,41 @@ export class GuardService {
           ...(streak === undefined ? {} : { refused_in_a_row: streak }),
         } as unknown as JsonObject,
       });
-      // A health item (task VM-166): raised by code, one per stopped run.
-      new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: () => this.now() }).raise({
-        key: `guard:${runId}`,
-        project_id: projectId,
-        run_id: runId,
-        title:
-          streak === undefined
-            ? `Run stopped by the ${guard} guard (limit ${limit})`
-            : `Run stopped after ${streak} refused ${guard} calls in a row (limit ${limit})`,
-        context: `The run was stopped: ${why}.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
-        // Nothing ever "recovers" a stopped run (task VM-447): it expires after a week unless acknowledged sooner.
-        oneShot: true,
-      });
+      this.guardItem(runId, projectId, guard, limit, c, why, streak, false);
     };
     const tx = this.opts.transaction;
     const atomic = () => (tx ? tx(work) : work());
     if (this.opts.events) this.opts.events.atomic(atomic);
     else atomic();
+  }
+
+  /** The health item of a stopped run (task VM-166): raised by code, one per stopped run. */
+  private guardItem(
+    runId: string,
+    projectId: string,
+    guard: GuardKind,
+    limit: number,
+    c: RunCounters,
+    why: string,
+    streak: number | undefined,
+    soft: boolean,
+  ): void {
+    const counts = GUARD_KINDS.map((k) => `${k}: ${c.counts[k]}`).join(', ');
+    const window = soft
+      ? ' It was asked to commit and write its handoff first; what it committed in the next 2 minutes is pushed.'
+      : '';
+    new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: () => this.now() }).raise({
+      key: `guard:${runId}`,
+      project_id: projectId,
+      run_id: runId,
+      title:
+        streak === undefined
+          ? `Run stopped by the ${guard} guard (limit ${limit})`
+          : `Run stopped after ${streak} refused ${guard} calls in a row (limit ${limit})`,
+      context: `The run was stopped: ${why}.${window}\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
+      // Nothing ever "recovers" a stopped run (task VM-447): it expires after a week unless acknowledged sooner.
+      oneShot: true,
+    });
   }
 
   /** Current counts of a run (tests, run page). */

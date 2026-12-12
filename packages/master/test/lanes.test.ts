@@ -1,5 +1,6 @@
-// Parallel lanes (SPEC §17.35, task 474): owner-only parallel.max_lanes gate, independence checks (task sets, task
-// dependencies, owned paths), the justification as a decision, close by hand and on its own, run tokens read only.
+// Parallel lanes (SPEC §17.35, task 474): owner-only parallel.dev_runs gate, independence checks (task sets, task
+// dependencies, owned paths), the justification in the lane history (VM-1595: no decision memory), close by hand and
+// on its own, run tokens read only.
 import type { LaneView, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -55,21 +56,21 @@ async function call<T = LaneView>(
 const L = '/projects/demo/lanes';
 const task = async (body: object) => (await call<Task>('POST', '/projects/demo/tasks', body, owner)).body;
 const allowLanes = async (n: number) =>
-  expect((await call('PATCH', '/projects/demo/config', { parallel: { max_lanes: n } }, owner)).status).toBe(200);
+  expect((await call('PATCH', '/projects/demo/config', { parallel: { dev_runs: n } }, owner)).status).toBe(200);
 const why = 'web UI and node runtime share no files and no task dependencies';
 
 describe('lanes gate (decision 57)', () => {
-  it('default config: no lanes; controllers cannot raise parallel.max_lanes (also with the danger switch); the owner can', async () => {
+  it('default config: no lanes; controllers cannot raise parallel.dev_runs (also with the danger switch); the owner can', async () => {
     const t = await task({ title: 'UI' });
     const body = { name: 'Web', tasks: [t.key], owned_paths: ['packages/web/**'], justification: why };
     const off = await call('POST', L, body);
     expect(off.status).toBe(409);
-    expect(off.body.error?.details).toMatchObject({ reason: 'lanes_disabled', max_lanes: 1 });
-    const raise = await call('PATCH', '/projects/demo/config', { parallel: { max_lanes: 2 } });
+    expect(off.body.error?.details).toMatchObject({ reason: 'lanes_disabled', dev_runs: 1 });
+    const raise = await call('PATCH', '/projects/demo/config', { parallel: { dev_runs: 2 } });
     expect(raise.status).toBe(403);
     // allow_security_changes does not open parallel.* to controllers.
     mdb.repos.config.put({ controllers: { allow_security_changes: true } });
-    expect((await call('PATCH', '/projects/demo/config', { parallel: { max_lanes: 3 } })).status).toBe(403);
+    expect((await call('PATCH', '/projects/demo/config', { parallel: { dev_runs: 3 } })).status).toBe(403);
     await allowLanes(2);
     const opened = await call('POST', L, body);
     expect(opened.status, JSON.stringify(opened.body)).toBe(201);
@@ -102,7 +103,7 @@ describe('lanes gate (decision 57)', () => {
     ).toBe(201);
     const third = await call('POST', L, { name: 'C', tasks: [c.key], owned_paths: ['c/**'], justification: why });
     expect(third.status).toBe(409);
-    expect(third.body.error?.details).toMatchObject({ reason: 'lane_limit', max_lanes: 2 });
+    expect(third.body.error?.details).toMatchObject({ reason: 'lane_limit', dev_runs: 2 });
   });
 });
 
@@ -215,16 +216,23 @@ describe('independence checks', () => {
 describe('lifecycle', () => {
   beforeEach(() => allowLanes(2));
 
-  it('records the justification as a decision, closes by hand, closes on its own when the set is finished', async () => {
+  it('keeps the justification in history (no decision), closes by hand and on its own when the set is finished', async () => {
     const a = await task({ title: 'a' });
     const b = await task({ title: 'b' });
     const opened = (
       await call('POST', L, { name: 'A', tasks: [a.key, b.key], owned_paths: ['a/**'], justification: why })
     ).body;
-    const decision = mdb.repos.memory.list(project.id, { kind: 'decision' }).find((m) => m.id === opened.decision_id);
-    expect(decision).toMatchObject({ title: 'Lane A opened: A', source: 'controller', tags: ['lane'] });
-    expect(decision?.body).toContain(why);
-    expect(mdb.repos.events.list({ types: ['lane.opened'], limit: 5 })).toHaveLength(1);
+    // VM-1595: open, change and close write no memory; the justification is on the lane and in its events.
+    expect(opened.decision_id).toBeNull();
+    const openedEvents = mdb.repos.events.list({ types: ['lane.opened'], limit: 5 });
+    expect(openedEvents).toHaveLength(1);
+    expect(openedEvents[0]?.data).toMatchObject({ justification: why });
+    const why2 = 'the web UI moved to its own package, still no shared files';
+    expect((await call('PATCH', `${L}/A`, { justification: why2 })).body).toMatchObject({ justification: why2 });
+    expect(mdb.repos.events.list({ types: ['lane.updated'], limit: 5 })[0]?.data).toMatchObject({
+      fields: ['justification'],
+      justification: why2,
+    });
 
     await call('POST', `/tasks/${a.id}/done`, {}, owner);
     expect((await call('GET', `${L}/A`)).body).toMatchObject({
@@ -251,6 +259,7 @@ describe('lifecycle', () => {
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
     const list = listed.body.items;
     expect(list.map((l) => l.key)).toEqual(['A', 'B']);
+    expect(mdb.repos.memory.list(project.id)).toEqual([]);
   });
 
   it('workshops have no lanes', async () => {

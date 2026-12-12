@@ -139,7 +139,7 @@ describe('behind_master (VM-1333)', () => {
     expect(p!.message).toBe(
       'deck runs VibeMachine 0.4.0, the master 0.5.0, and does not update by itself: auto-update is off ' +
         '(maintenance.auto_update). Update it on its page (Update node, or vibem node update deck), or set its ' +
-        'auto-update channel (maintenance.auto_update) to stable or latest.',
+        'auto-update channel (maintenance.auto_update) to follow_master.',
     );
   });
 
@@ -152,5 +152,37 @@ describe('behind_master (VM-1333)', () => {
     expect(
       problems(node({ auto_update: { update_available: false, in_progress: { version: '0.5.0' } } } as Partial<Node>)),
     ).toEqual([]);
+  });
+  it('a nightly master (VM-1616): not for a node on its commit or, commits unknown, on its X.Y.Z', () => {
+    const C = 'c'.repeat(40);
+    const off = { channel: 'off', reason: 'off', current: { version: '0.4.0', commit: C } };
+    const onCommit = (commit: string) =>
+      nodeProblems(node({ auto_update: { ...off, current: { version: '0.4.0', commit } } } as Partial<Node>), {
+        now: NOW,
+        masterVersion: '0.4.0-nightly.20261211',
+        masterCommit: C,
+      }).filter((p) => p.code === 'behind_master');
+    expect(onCommit(C)).toEqual([]);
+    expect(onCommit('d'.repeat(40)).map((p) => p.title)).toEqual(['Behind the master — 0.4.0']);
+    expect(problems(node(), '0.4.0-nightly.20261211')).toEqual([]);
+    expect(problems(node(), '0.5.0-nightly.20261211')).toHaveLength(1);
+  });
+
+  it('follow_master (VM-1593): not while it is about to update itself; after a failure or 2 h of waiting for runs', () => {
+    const all = (n: Node) => nodeProblems(n, { now: NOW, masterVersion: '0.5.0' }).map((p) => p.code);
+    const follow = (over: object) =>
+      node({
+        auto_update: { channel: 'follow_master', update_available: true, reason: 'x', in_progress: null, ...over },
+      } as Partial<Node>);
+    // About to update (no job yet) or its job waiting for runs under 2 h: neither behind nor "update available".
+    expect(all(follow({}))).not.toContain('behind_master');
+    expect(all(follow({}))).not.toContain('node_image_outdated');
+    const since = (ms: number) => ({ version: '0.5.0', commit: 'c', since: new Date(NOW - ms).toISOString() });
+    expect(all(follow({ in_progress: since(3_600_000) }))).not.toContain('behind_master');
+    const [late] = problems(follow({ in_progress: since(3 * 3_600_000) }));
+    expect(late?.message).toMatch(/its automatic update has waited over 2 h for its active runs to end/);
+    // A failed automatic update leaves no update offered by itself: behind, with the reason.
+    const [failed] = problems(follow({ update_available: false, reason: 'the automatic update to 0.5.0 failed' }));
+    expect(failed?.message).toContain('does not update by itself: the automatic update to 0.5.0 failed');
   });
 });

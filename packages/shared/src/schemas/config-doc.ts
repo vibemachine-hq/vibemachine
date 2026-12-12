@@ -35,11 +35,25 @@ export const ConfigDocument = named(
     explain: z.array(ConfigExplainItem).optional(),
     /** Only in a patch answer saved with `?force=1` (task VM-117): e.g. run limits no online node fits. */
     warnings: z.array(z.string()).optional(),
+    /**
+     * Only in a patch answer that named retired keys (VM-1601): each was applied as its mapping (renamed, or dropped
+     * when the setting is gone); `use` = the key that holds it now, null when nothing replaces it. One release only;
+     * later such keys are refused.
+     */
+    deprecated: z.array(z.object({ key: z.string(), use: z.string().nullable(), note: z.string() })).optional(),
   }),
 );
 export type ConfigDocument = z.infer<typeof ConfigDocument>;
 
-export const ConfigGetQuery = z.object({ effective: QueryFlag.optional(), explain: QueryFlag.optional() });
+export const ConfigGetQuery = z.object({
+  effective: QueryFlag.optional(),
+  explain: QueryFlag.optional(),
+  /**
+   * `flat` (VM-1683, for one release after Settings v2): the stored layer (`data`) with every per-mode group's
+   * `default` expanded into its modes, for clients that read stored layers per mode. Default: as stored.
+   */
+  form: z.enum(['stored', 'flat']).optional(),
+});
 
 /** `PATCH …/config?force=1` (task VM-117): save run limits no online node fits (the answer carries a warning). */
 export const ConfigPatchQuery = z.object({

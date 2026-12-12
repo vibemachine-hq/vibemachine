@@ -6,7 +6,17 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { emptyFailedText, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
+import { taskKey } from '../board/model.js';
+import {
+  emptyFailedText,
+  factsLine,
+  FailedEmpty,
+  RunDetails,
+  runGpusText,
+  runKey,
+  runReasonText,
+  softStopText,
+} from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
@@ -229,6 +239,33 @@ describe('run reason (VM-623)', () => {
   });
 });
 
+describe('soft stops (VM-1656)', () => {
+  const soft = {
+    kind: 'guard' as const,
+    reason: 'api_calls guard exceeded (limit 500)',
+    actor: 'system',
+    at: '2026-12-12T10:00:00.000Z',
+    until: '2026-12-12T10:02:00.000Z',
+  };
+  const stamps = { soft_stop: soft } as unknown as Run['stamps'];
+  const commit = { repo: 'app', sha: 'a'.repeat(40), message: 'wip' } as unknown as Run['commits'][number];
+  it('an ended soft stop says how many commits it saved', () => {
+    expect(
+      runReasonText({ mode: 'research', status: 'stopped', reason: soft.reason, stamps, commits: [commit, commit] }),
+    ).toBe('stopped (guard): 2 commits saved — api_calls guard exceeded (limit 500)');
+    expect(softStopText({ status: 'stopped', stamps, commits: [] })).toBe('stopped (guard): 0 commits saved');
+    expect(softStopText({ status: 'succeeded', stamps, commits: [commit] })).toBe(
+      'ended during a guard stop: 1 commit saved',
+    );
+  });
+  it('a running soft stop says when the hard stop comes; none without a stamp', () => {
+    expect(softStopText({ status: 'running', stamps })).toMatch(
+      /^stopping \(guard\) at .+: asked to commit and hand off — api_calls guard exceeded/,
+    );
+    expect(softStopText({ status: 'stopped', stamps: {} as Run['stamps'] })).toBeNull();
+  });
+});
+
 describe('a live run on a node that stopped reporting (VM-1233)', () => {
   const N = '01JNODE0000000000000000001';
   const withNode = (status: string, seenMinAgo: number) => (c: QueryClient) => {
@@ -374,5 +411,82 @@ describe('Details › Usage of a run that never started (VM-1238)', () => {
     const u = usage(details(ended));
     expect(u).toContain('>48k<');
     expect(u).toContain('0 / 0');
+  });
+});
+
+describe('factsLine (VM-1632)', () => {
+  const start = '2026-12-01T10:00:00Z';
+  const now = Date.parse('2026-12-01T10:42:30Z');
+  it('a live run: node · model · used / limit min', () => {
+    const run = { model: 'claude-sonnet-5-5', started_at: start, ended_at: null, status: 'running' } as const;
+    expect(factsLine(run, 'pi5', 60, now)).toBe('pi5 · claude-sonnet-5-5 · 42 / 60 min');
+    expect(factsLine(run, '', null, now)).toBe('claude-sonnet-5-5 · 42 min');
+  });
+  it('an ended run: its duration, no limit', () => {
+    const run = { model: 'm', started_at: start, ended_at: '2026-12-01T10:05:00Z', status: 'succeeded' } as const;
+    expect(factsLine(run, 'pi5', 60, now)).toBe('pi5 · m · 5 min');
+    expect(factsLine({ ...run, started_at: null }, 'pi5', 60, now)).toBe('pi5 · m');
+  });
+});
+
+describe('per-task merges on the run page (VM-1648)', () => {
+  it('the Branches card lists the tasks this run merged on review; other runs’ merges are left out', () => {
+    const T = '01JTASK0000000000000000001';
+    const T2 = '01JTASK0000000000000000002';
+    const rec = (runId: string, sha: string, paths: string[]) => ({
+      sha,
+      at: new Date().toISOString(),
+      run_id: runId,
+      base: 'develop',
+      paths,
+    });
+    const html = render(`/projects/shop/runs/${R}`, (c) => {
+      c.setQueryData(runKey(R), { ...run, task_ids: [T, T2] });
+      c.setQueryData(taskKey(T), {
+        id: T,
+        key: 'SHO-7',
+        title: 'Cart',
+        status: 'review',
+        merged: { workspace: rec(R, 'abc1234def', ['a.ts', 'b.ts']), internal: rec('other', 'fff0000', []) },
+      });
+      c.setQueryData(taskKey(T2), { id: T2, key: 'SHO-8', title: 'Not merged', status: 'in_progress', merged: null });
+    });
+    expect(html).toContain('data-testid="run-task-merges"');
+    expect(html).toContain('Merged per task');
+    expect(html).toMatch(/SHO-7.*workspace.*develop.*abc1234.*2 files/s);
+    expect(html).not.toContain('fff0000');
+  });
+});
+
+describe('Details › Setup: why this model (VM-1674)', () => {
+  const details = (r: Run) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunDetails run={r} project={project} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  const withStamps = (stamps: Record<string, unknown>) =>
+    ({ ...ended, stamps: { ...(ended as Run).stamps, ...stamps } }) as unknown as Run;
+
+  it('shows the reason and the deciding rule with its conditions and change', () => {
+    const html = details(
+      withStamps({
+        model_reason: 'size S: cheaper model',
+        model_rule: 'rule 5: modes dev · sizes S · providers claude → model claude-sonnet-5-5',
+      }),
+    );
+    expect(html).toContain('Why this model');
+    expect(html).toContain('size S: cheaper model');
+    expect(html).toMatch(
+      /data-testid="model-rule">rule 5: modes dev · sizes S · providers claude → model claude-sonnet-5-5</,
+    );
+  });
+
+  it('the mode profile alone: the reason without a rule line', () => {
+    const html = details(withStamps({ model_reason: 'mode profile', model_rule: null }));
+    expect(html).toContain('Why this model');
+    expect(html).not.toContain('data-testid="model-rule"');
   });
 });

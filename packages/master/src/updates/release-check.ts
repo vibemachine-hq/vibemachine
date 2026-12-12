@@ -1,7 +1,7 @@
 /**
  * The master update check (task VM-1334, SPEC §17.45.9): every `updates.interval_hours` the master looks for a newer
  * release of itself and remembers what it found (a small JSON file in the data dir), so Settings › Updates & backups
- * and the Updates inbox item (the digest, VM-486) can show it and "Update now" can start the self-update pipeline.
+ * and the Updates inbox item (the digest, VM-486) can show it with the command that installs it (VM-1582).
  *
  * - Channel `stable`: the newest `vX.Y.Z` tag of the image on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, anonymous
  *   pull token, no GitHub token) and its GitHub release notes; newer = a higher version than the running build's.
@@ -9,12 +9,12 @@
  *   candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop (`.github/workflows/nightly.yml`),
  *   so never older than the newest stable. A release or rc has its GitHub release notes (since the previous release,
  *   VM-1477); a nightly published as a GitHub pre-release (VM-1476) has its notes too (since the previous
- *   pre-release); an older nightly without one: its commit is the git tag `nightly` (moved by the workflow once its
- *   images are out) and its notes are the commit subjects since the running build. Newer = a higher version than the
- *   running build's (build metadata `+<sha>` ignored).
+ *   pre-release); a nightly whose pre-release has no notes: its commit is its own immutable git tag
+ *   `X.Y.Z-nightly.YYYYMMDD` (VM-1588: no moving `nightly` tag) and its notes are the commit subjects since the running
+ *   build. Newer = a higher version than the running build's (build metadata `+<sha>` ignored).
  * - "Available" is recomputed against the running build on every read, so a master that was just updated stops
  *   offering its own version before the next check.
- * Nothing is installed by the check; `updates.auto_apply` (off by default) hands a new release to `onRelease`.
+ * Nothing is installed by the check, nor by anything else in the master (VM-1582: the owner runs the update command).
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { compareVersions } from '@vibem/node';
@@ -40,15 +40,14 @@ const MANIFEST_ACCEPT = [
 const STABLE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const RC_TAG = /^v(\d+\.\d+\.\d+-rc\.\d+)$/;
 const NIGHTLY_TAG = /^(\d+\.\d+\.\d+-nightly\.(\d{4})(\d{2})(\d{2}))$/;
-/** The git tag on the newest nightly's commit (`.github/workflows/nightly.yml`). */
-export const NIGHTLY_REF = 'nightly';
 
 export interface UpdatesConfig {
   check: boolean;
   /** `main` (the old name of `prerelease`) is read as `prerelease`. */
   channel: MasterUpdateChannel | 'main';
   interval_hours: number;
-  auto_apply: boolean;
+  /** The update command shown with an available release (`{tag}`), null: the install.sh line or none (VM-1582). */
+  command: string | null;
 }
 
 export interface RunningBuild {
@@ -73,7 +72,7 @@ export interface ReleaseSource {
     tag: string,
     signal?: AbortSignal,
   ): Promise<{ notes: string | null; url: string | null; published_at: string | null; commit: string | null } | null>;
-  /** The commit a ref (a branch or tag such as `nightly`) points at; null when there is no such ref. */
+  /** The commit a ref (a branch or a tag such as `0.5.1-nightly.20261209`) points at; null when there is no such ref. */
   commit(ref: string, signal?: AbortSignal): Promise<SourceCommit | null>;
   /** How `head` relates to `base` (null: unknown, e.g. `base` is no commit of the repo) and the commits in between. */
   compare(
@@ -270,10 +269,6 @@ export interface ReleaseCheckState {
   /** Unused since VM-1360 (versions decide); kept for state files of older builds. */
   ahead: boolean | null;
   error: string | null;
-  /** The tag `auto_apply` last started (once per tag). */
-  auto_applied: string | null;
-  /** The master created the self-update pipeline of an install.sh install once (VM-1345): not again after a delete. */
-  pipeline_created?: boolean;
 }
 
 const EMPTY: ReleaseCheckState = {
@@ -282,7 +277,6 @@ const EMPTY: ReleaseCheckState = {
   latest: null,
   ahead: null,
   error: null,
-  auto_applied: null,
 };
 
 export interface ReleaseStateStore {
@@ -370,8 +364,6 @@ export interface MasterReleaseCheckDeps {
   now?: () => number;
   /** The state changed (a check ended): the Updates digest follows. */
   onChange?: (state: ReleaseCheckState) => void;
-  /** `updates.auto_apply` and a new release: start the update (errors are logged by the caller). */
-  onRelease?: (release: MasterRelease) => Promise<void>;
   log?: (msg: string, err?: unknown) => void;
 }
 
@@ -393,11 +385,6 @@ export class MasterReleaseCheck {
 
   state(): ReleaseCheckState {
     return this.deps.store.read() ?? EMPTY;
-  }
-
-  /** Records that the self-update pipeline was created (VM-1345). */
-  markPipelineCreated(): void {
-    this.deps.store.write({ ...this.state(), pipeline_created: true });
   }
 
   /** The newest release of the configured channel when it is newer than the running build; else null. */
@@ -458,18 +445,12 @@ export class MasterReleaseCheck {
         error: message.slice(0, 500),
       };
     }
-    const release = isNewer(next.latest, next.ahead, this.deps.build) ? next.latest : null;
-    const autoApply = cfg.auto_apply && release && next.auto_applied !== release.tag && this.deps.onRelease;
-    if (autoApply) next = { ...next, auto_applied: release.tag };
     try {
       this.deps.store.write(next);
     } catch (err) {
       this.deps.log?.('update check: could not store the result', err);
     }
     this.deps.onChange?.(next);
-    if (autoApply) {
-      await this.deps.onRelease!(release).catch((err: unknown) => this.deps.log?.('update auto_apply', err));
-    }
     return next;
   }
 
@@ -524,8 +505,8 @@ export class MasterReleaseCheck {
         },
       };
     }
-    // Else its commit: the `nightly` git tag older workflows moved after publishing (best effort; gone since VM-1476).
-    const head = await source.commit(NIGHTLY_REF).catch(() => null);
+    // Else the commit of its own git tag (immutable, VM-1588) and the commits since the running build.
+    const head = await source.commit(newest.tag).catch(() => null);
     const base = this.deps.build.commit;
     const cmp = head && base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;
     return {

@@ -81,6 +81,17 @@ export const ProjectTemplateBundle = named(
 export type ProjectTemplateBundle = z.infer<typeof ProjectTemplateBundle>;
 export type ProjectTemplateBundleInput = z.input<typeof ProjectTemplateBundle>;
 
+/**
+ * A built-in template's sample task (VM-1657, guided first run): a small first task a new project may start with
+ * (`ProjectCreate.sample_task`), so the first run has something real to do.
+ */
+export const TemplateSampleTask = z.object({
+  title: TitleText,
+  description: BodyText,
+  acceptance: z.array(BodyText).max(10),
+});
+export type TemplateSampleTask = z.infer<typeof TemplateSampleTask>;
+
 export const ProjectTemplate = named(
   'ProjectTemplate',
   z.object({
@@ -89,6 +100,8 @@ export const ProjectTemplate = named(
     description: z.string(),
     /** Ships with the master (read-only); false = saved by the owner. */
     builtin: z.boolean(),
+    /** The built-in's sample task (VM-1657); null for custom templates. */
+    sample_task: TemplateSampleTask.nullable().optional(),
     bundle: ProjectTemplateBundle,
     created_by: z.string().nullable(),
     created_at: Timestamp.nullable(),

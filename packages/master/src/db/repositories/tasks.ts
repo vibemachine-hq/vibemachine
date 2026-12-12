@@ -1,9 +1,12 @@
 import {
   DEFAULT_MAX_ATTEMPTS,
+  type MergedTask,
+  mergedTaskOf,
   type ModelOverride,
   type Task,
   type TaskMode,
   type TaskRequirements,
+  type TaskSize,
   type TaskStatus,
   type TaskType,
 } from '@vibem/shared';
@@ -28,6 +31,8 @@ export interface TaskInput {
   external_url?: string | null;
   trust_approved_by?: string | null;
   priority?: number;
+  /** Default M (VM-1659). */
+  size?: TaskSize;
   milestone_id?: string | null;
   parent_id?: string | null;
   for_task_id?: string | null;
@@ -39,6 +44,8 @@ export interface TaskInput {
   model_override?: ModelOverride;
   owner_review?: boolean;
   max_attempts?: number;
+  /** Repo-relative globs the task will change (VM-1643). */
+  paths?: string[];
   /** Default: the source. */
   created_by?: string;
 }
@@ -127,6 +134,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             external_url: input.external_url ?? null,
             trust_approved_by: input.trust_approved_by ?? null,
             priority: input.priority ?? DEFAULT_TASK_PRIORITY,
+            size: input.size ?? 'M',
             milestone_id: input.milestone_id ?? null,
             parent_id: input.parent_id ?? null,
             for_task_id: input.for_task_id ?? null,
@@ -147,6 +155,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             updated_at: ts,
             started_at: null,
             done_at: null,
+            paths: input.paths ?? [],
           })
           .returning()
           .get();
@@ -326,6 +335,29 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
     /** Direct subtasks of `id`. */
     children(id: string): Task[] {
       return db.select().from(tasks).where(eq(tasks.parent_id, id)).all().map(toTask);
+    },
+
+    /**
+     * The project's tasks merged per task (VM-1610: learned footprints and hot files), newest merge first, at most
+     * `limit` of the most recently updated ones with merge records. Light rows: no task text.
+     */
+    mergedTasks(projectId: string, limit = 1000): MergedTask[] {
+      return db
+        .select({
+          id: tasks.id,
+          parent_id: tasks.parent_id,
+          milestone_id: tasks.milestone_id,
+          labels: tasks.labels,
+          merged: tasks.merged,
+        })
+        .from(tasks)
+        .where(and(eq(tasks.project_id, projectId), isNotNull(tasks.merged)))
+        .orderBy(desc(tasks.updated_at))
+        .limit(limit)
+        .all()
+        .map(mergedTaskOf)
+        .filter((m): m is MergedTask => m !== null)
+        .sort((a, b) => (a.at === b.at ? 0 : a.at > b.at ? -1 : 1));
     },
 
     /** Tasks filed for `id` (VM-225: research tasks answering it). */

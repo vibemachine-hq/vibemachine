@@ -15,6 +15,7 @@ import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
 import { memoryDb } from '../../master/test/db.js';
 import { freeTestPort } from '../../master/test/ports.js';
+import { putConfig } from '../../master/test/notify-rows.js';
 import { nodeMain, type NodeAgent } from '../src/index.js';
 import type { WatchdogHttp } from '../src/watchdog.js';
 
@@ -58,13 +59,14 @@ describe('master-down watchdog (task VM-144)', () => {
     const db = memoryDb();
     const tokens = new TokenService({ repos: db.repos });
     const owner = tokens.create({ scope: 'owner' }).secret;
-    db.repos.config.put({
+    // The ntfy channel's own settings live on its integration (VM-1693).
+    putConfig(db.repos, {
       notifications: {
         channels: ['ntfy'],
         ntfy: { server: 'https://ntfy.example.com', topic: 'vibem-alerts' },
         ui_url: 'http://10.0.1.5:3100',
       },
-    } as never);
+    });
     const port = await freeTestPort(3111);
     const url = `http://127.0.0.1:${port}`;
     let app: App | undefined = await startMaster(db, tokens, port);

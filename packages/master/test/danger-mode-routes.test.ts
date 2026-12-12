@@ -133,18 +133,18 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
 
   it('audits every write and every owner-only call with danger: true, failed ones too; plain reads are not', async () => {
     // Before the mode nothing is audited this way.
-    await call('PATCH', '/config', { parallel: { max_lanes: 2 } }, globalCtl);
+    await call('PATCH', '/config', { parallel: { dev_runs: 2 } }, globalCtl);
     expect(audits()).toEqual([]);
     await dangerOn();
     expect((await call('GET', '/projects', undefined, globalCtl)).status).toBe(200);
     expect(audits()).toEqual([]);
     expect((await call('GET', '/terminals', undefined, globalCtl)).status).toBe(200);
-    expect((await call('PATCH', '/config', { parallel: { max_lanes: 2 } }, globalCtl)).status).toBe(200);
+    expect((await call('PATCH', '/config', { parallel: { dev_runs: 2 } }, globalCtl)).status).toBe(200);
     expect((await call('POST', '/provisions/01M8WHATK07MTS7FWZH39G4K0X/approve', {}, globalCtl)).status).toBe(404);
     // Refused calls never reach the handler: not audited as calls made with the grant.
     expect((await call('GET', '/tokens', undefined, globalCtl)).status).toBe(403);
     // The owner's own calls are not danger calls.
-    await call('PATCH', '/config', { parallel: { max_lanes: 3 } });
+    await call('PATCH', '/config', { parallel: { dev_runs: 3 } });
     // Oldest first (the list is newest first).
     const events = audits().reverse();
     expect(events.map((e) => [e.data, e.actor])).toEqual([
@@ -165,7 +165,7 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
       ],
       [expect.objectContaining({ danger: true, operation: 'approveProvision', status: 404 }), 'controller:global'],
     ]);
-    expect(events[0]?.summary).toMatch(/\(global controller under danger mode\)$/);
+    expect(events[0]?.summary).toMatch(/\(Controller under danger mode\)$/);
     expect(events[2]?.summary).toMatch(/failed/);
     // Under danger mode the allow_all trail is not written twice.
     expect(mdb.repos.events.list({ type: 'controller.allow_all' } as never)).toEqual([]);

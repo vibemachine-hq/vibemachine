@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { HealthItems } from '../inbox/health.js';
-import { heldToolUpdates, notesExcerpt, renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
+import {
+  heldToolUpdates,
+  NODE_UPDATE_FAILED_HOLD_MS,
+  notesExcerpt,
+  renderDigest,
+  UpdateDigest,
+  UPDATES_KEY,
+} from './digest.js';
 
 let db: MasterDatabase;
 afterEach(() => db?.close());
@@ -108,6 +115,64 @@ describe('UpdateDigest (VM-486)', () => {
     expect(item.context).toContain(`update the node agent: node page → Update (\`/nodes/${pi.id}\`)`);
   });
 
+  it('no repeat agent offer while the last update to this build failed (VM-1620)', () => {
+    const t = setup();
+    let now = Date.parse('2026-12-11T09:00:00.000Z');
+    let commit = 'c0ffee1';
+    const digest = new UpdateDigest({
+      repos: db.repos,
+      now: () => now,
+      masterVersion: '0.5.1',
+      get masterCommit() {
+        return commit;
+      },
+    });
+    const deck = t.node('steamdeck', { vibem_version: '0.5.0' } as never);
+    const update = (status: 'failed' | 'queued', target: Record<string, string>) => {
+      const job = db.repos.jobs.create({
+        kind: 'node.update',
+        scope: 'node',
+        node_id: deck.id,
+        params: { node_id: deck.id, ...target },
+        created_by: 'owner',
+      });
+      db.repos.jobs.update(job.id, {
+        status,
+        ...(status === 'failed' ? { ended_at: new Date(now).toISOString() } : {}),
+      });
+      return job;
+    };
+    expect(digest.refresh()!.title).toBe('Updates available: node agent 0.5.0 (master 0.5.1) on steamdeck');
+    // The update to this build fails: the failed-update item covers it, the offer goes.
+    update('failed', { target_commit: 'c0ffee1', target_version: '0.5.1' });
+    expect(digest.failedUpdate(deck.id)).not.toBeNull();
+    expect(digest.refresh()!.status).toBe('resolved');
+    // Replay of 2026-12-11: three later checks (heartbeats, a restart) bring no item back.
+    for (let i = 0; i < 3; i++) {
+      now += 2 * 3_600_000;
+      expect(digest.refresh()).toBeNull();
+    }
+    expect(t.open()).toEqual([]);
+    // OS updates of the same node still show; only the agent part is held.
+    db.repos.nodes.update(deck.id, { last_heartbeat: { system: { updates: osUpdates(2) } } } as never);
+    expect(digest.refresh()!.title).toBe('Updates available: 2 OS updates on steamdeck');
+    db.repos.nodes.update(deck.id, { last_heartbeat: null } as never);
+    digest.refresh();
+    // A newer master build brings it back.
+    commit = 'beef002';
+    expect(digest.refresh()!.title).toMatch(/node agent 0\.5\.0/);
+    commit = 'c0ffee1';
+    expect(digest.refresh()).toMatchObject({ status: 'resolved' });
+    // So does a manual retry (a new job) …
+    const retry = update('queued', { target_commit: 'c0ffee1' });
+    expect(digest.refresh()!.title).toMatch(/node agent 0\.5\.0/);
+    // … that fails again holds it anew, until the end of the hold.
+    db.repos.jobs.update(retry.id, { status: 'failed', ended_at: new Date(now).toISOString() });
+    expect(digest.refresh()).toMatchObject({ status: 'resolved' });
+    now += NODE_UPDATE_FAILED_HOLD_MS;
+    expect(digest.refresh()!.title).toMatch(/node agent 0\.5\.0/);
+  });
+
   it('successful automatic updates: one resolved summary item per day, no announcement', () => {
     const t = setup();
     t.digest.applied({ name: 'pi' }, ['claude 2.1.333 → 2.1.334']);
@@ -198,9 +263,16 @@ describe('UpdateDigest: the master release (VM-1334)', () => {
     )!;
     expect(d.title).toBe('Updates available: VibeMachine v0.5.0 · claude 2.1.334 on pi');
     expect(d.context.split('\n')[0]).toBe('VibeMachine v0.4.0 → v0.5.0 (channel stable, published 2026-12-08).');
-    expect(d.context).toContain('Update now');
+    expect(d.context).not.toContain('Update now');
+    expect(d.context).toContain('Install it the way this master was deployed');
     expect(d.context).toContain('Release: https://github.com/vibemachine-hq/vibemachine/releases/tag/v0.5.0');
     expect(d.context).toContain('\n\nTools (policy');
+  });
+
+  it('with the command that installs it (VM-1582)', () => {
+    const d = renderDigest([], [], { current: '0.4.0', release, command: 'deploy.sh --tag v0.5.0' })!;
+    expect(d.context).toContain('Install it on the host with: `deploy.sh --tag v0.5.0`');
+    expect(d.context).toContain('never updates itself');
   });
 
   it('a nightly says its channel and date (VM-1360)', () => {

@@ -78,180 +78,6 @@ export const RegistryTestResult = named(
 );
 export type RegistryTestResult = z.infer<typeof RegistryTestResult>;
 
-/**
- * `POST /nodes/:id/image-build` (task VM-277): build the node image `images/vibemachine` natively on the node from the
- * master's own build context and push `<registry>/<ns>/vibemachine:<version>-<arch>` to the platform registry.
- */
-export const NodeImageBuildRequest = named(
-  'NodeImageBuildRequest',
-  z.strictObject({
-    /** Push the image (default true); false only builds and tags it on the node. */
-    push: z.boolean().optional(),
-    /**
-     * Also push the multi-arch manifest `<version>` when the images of every architecture in `arches` are in the
-     * registry (default true; skipped with a reason otherwise).
-     */
-    manifest: z.boolean().optional(),
-    /** Architectures the manifest needs (default `amd64`, `arm64`). */
-    arches: z
-      .array(z.string().regex(/^[a-z0-9]{1,20}$/))
-      .min(1)
-      .max(8)
-      .optional(),
-    /**
-     * `run` (task VM-298): build the master's run image instead (`images/vibemachine-run`, pushed as
-     * `<registry>/<ns>/vibemachine-run:<tag of the master's VIBEM_RUN_IMAGE>-<arch>`, manifest `<tag>`); default `node`.
-     */
-    target: z.enum(['node', 'run']).optional(),
-  }),
-);
-export type NodeImageBuildRequest = z.infer<typeof NodeImageBuildRequest>;
-
-/** What a node reports for `image.build` (protocol 30, task VM-277); also the job's result. */
-export const NodeImageBuildResult = z.object({
-  /** The full reference built, `<registry>/<ns>/vibemachine:<version>-<arch>`. */
-  image: z.string().max(500),
-  /** The node's architecture (`amd64`, `arm64`, …). */
-  arch: z.string().max(20),
-  pushed: z.boolean(),
-  /** The pushed digest (`sha256:…`), null when not pushed or not reported. */
-  digest: z.string().max(100).nullable(),
-  /** The multi-arch manifest: pushed, skipped (with the reason) or not asked. */
-  manifest: z.object({
-    status: z.enum(['pushed', 'skipped', 'not_requested', 'failed']),
-    image: z.string().max(500).nullable(),
-    reason: z.string().max(2000).nullable(),
-  }),
-  build_ms: z.int().min(0),
-  push_ms: z.int().min(0).nullable(),
-});
-export type NodeImageBuildResult = z.infer<typeof NodeImageBuildResult>;
-
-/** State of one node image tag in the registry (task VM-279). */
-export const NODE_IMAGE_STATES = ['current', 'older', 'missing', 'building', 'failed', 'unknown'] as const;
-export type NodeImageState = (typeof NODE_IMAGE_STATES)[number];
-
-/** The latest `node.image_build` job of an architecture (task VM-279). */
-export const NodeImageJobRef = z.object({
-  id: z.string(),
-  status: z.string(),
-  node_id: z.string().nullable(),
-  node_name: z.string().nullable(),
-  created_at: z.string(),
-  ended_at: z.string().nullable(),
-  error: z.string().nullable(),
-});
-export type NodeImageJobRef = z.infer<typeof NodeImageJobRef>;
-
-/**
- * `GET /registry/node-images` (task VM-279, part 3 of VM-269): the node image of every architecture (amd64, arm64 and
- * those of joined nodes) for this master's version, looked up in the platform registry, with the latest build job.
- * `configured: false` (with the 409 reason of the setting) when there is no usable registry setting.
- */
-export const NodeImagesStatus = named(
-  'NodeImagesStatus',
-  z.object({
-    configured: z.boolean(),
-    /** The platform registry's kind when configured (`builtin` offers the owner's build line, VM-292). */
-    kind: z.enum(REGISTRY_KINDS).nullable().optional(),
-    /** Why the setting is not usable (`not_configured`, `incomplete`, `no_gitea_provider`), null when configured. */
-    reason: z.string().nullable(),
-    message: z.string().nullable(),
-    /**
-     * The tag stem looked up (task VM-533): `<version>-<short sha>` of the master's build, the bare version when the
-     * master has no commit (built from sources: then nothing is `current`), `<instance>-<sha>` for the run image.
-     */
-    version: z.string(),
-    /** The master's build identity `<version>+<short sha>` (VM-533); absent from older masters. */
-    build: z.string().optional(),
-    /** `<registry>/<ns>/vibemachine`, null when not configured. */
-    repository: z.string().nullable(),
-    /**
-     * The multi-arch tag `<version>-<short sha>`: current, older (only the moving `<version>` alias is there, from
-     * another build), missing or unknown (lookup failed).
-     */
-    manifest: z.object({
-      image: z.string().nullable(),
-      state: z.enum(NODE_IMAGE_STATES),
-      error: z.string().nullable(),
-    }),
-    arches: z.array(
-      z.object({
-        arch: z.string(),
-        /**
-         * `<repository>:<version>-<short sha>-<arch>` (the master's build, VM-533); for `older` the moving alias
-         * `<repository>:<version>-<arch>` that was found; null when not configured.
-         */
-        image: z.string().nullable(),
-        /**
-         * current (the image of the master's own commit is in the registry) · older (only the moving alias
-         * `<version>-<arch>` is there, from another build: `commit`; never current, VM-533) · building (a build job of
-         * a node of this arch is queued or running) · failed (missing and the latest build failed) · missing · unknown
-         * (the lookup failed: `error`).
-         */
-        state: z.enum(NODE_IMAGE_STATES),
-        /**
-         * The commit (short) the found image was built from: the master's for `current`; for `older` from the build job
-         * that pushed the same digest, null when unknown. Absent from older masters.
-         */
-        commit: z.string().nullable().optional(),
-        digest: z.string().nullable(),
-        /** Compressed size (config + layers) from the manifest; null when unknown. */
-        size_bytes: z.number().nullable(),
-        error: z.string().nullable(),
-        /** Node name of the latest successful build of this tag, null when unknown. */
-        built_on: z.string().nullable(),
-        built_at: z.string().nullable(),
-        /** The latest build job of a node of this architecture (any version), null without one. */
-        job: NodeImageJobRef.nullable(),
-        /** Joined nodes of this architecture (normalised: aarch64 → arm64, x86_64 → amd64): build candidates. */
-        nodes: z.array(z.object({ id: z.string(), name: z.string() })),
-      }),
-    ),
-  }),
-);
-export type NodeImagesStatus = z.infer<typeof NodeImagesStatus>;
-
-/**
- * Prebuild of the master's node and run images for every joined architecture (task VM-553): what one pass found per
- * target and architecture. `queued` = a build job was queued now; `building` = one is active; `present` = the tag is in
- * the registry; `waiting` = every builder of the arch is busy (a later pass queues it); `no_builder` = no connected node
- * of the arch can build it; `failed` = the prebuild failed (retried once, 30 min later); `unknown` = the registry
- * lookup or the setting failed (`reason`).
- */
-export const NODE_IMAGE_PREBUILD_STATES = [
-  'queued',
-  'building',
-  'present',
-  'waiting',
-  'no_builder',
-  'failed',
-  'unknown',
-] as const;
-export const NodeImagePrebuildItem = z.object({
-  target: z.enum(['node', 'run']),
-  arch: z.string().max(20),
-  /** `vibemachine:<version>-<short sha>-<arch>` or `vibemachine-run:<tag>-<arch>` (without the registry). */
-  image: z.string().max(300),
-  state: z.enum(NODE_IMAGE_PREBUILD_STATES),
-  job_id: z.string().nullable(),
-  node_name: z.string().nullable(),
-  reason: z.string().max(2000).nullable(),
-});
-export type NodeImagePrebuildItem = z.infer<typeof NodeImagePrebuildItem>;
-
-export const NodeImagePrebuildResult = named(
-  'NodeImagePrebuildResult',
-  z.object({
-    /** `registry.prebuild_node_images`: the master also runs a pass after it starts and every 10 min. */
-    automatic: z.boolean(),
-    /** Why nothing was looked at (no build commit); null when the pass ran. */
-    skipped: z.string().nullable(),
-    items: z.array(NodeImagePrebuildItem),
-  }),
-);
-export type NodeImagePrebuildResult = z.infer<typeof NodeImagePrebuildResult>;
-
 /** First protocol whose nodes keep `VIBEM_REGISTRY_AUTH` node-only (task VM-208). */
 export const REGISTRY_IMAGES_PROTOCOL = 31;
 
@@ -307,6 +133,24 @@ export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, 
   const namespace = access.base_image.slice(0, access.base_image.lastIndexOf('/') + 1);
   const name = image.replace(/@.*$/, '').split('/').at(-1) ?? image;
   return `${namespace}${/:[^:]+$/.test(name) ? name : `${name}:latest`}`.toLowerCase();
+}
+
+/**
+ * Whether an image of a node's inventory is the image `ref` names (task VM-1578). A ref pinned by digest
+ * (`ghcr.io/x/vibemachine-run:v1.2.3@sha256:<hex>`, task VM-62) is never a Docker RepoTag: it matches an image whose
+ * RepoDigests carry that digest. A node older than VM-1578 reports no digests: then its tag part (`…:v1.2.3`) is
+ * matched. A plain ref (`vibemachine-run:prod-<sha>`, `reg:5000/vibemachine-run:dev`) matches a RepoTag.
+ */
+export function imageMatchesRef(
+  image: { tags: readonly string[]; digests?: readonly string[] | null },
+  ref: string,
+): boolean {
+  const trimmed = ref.trim();
+  const pin = /^(.*)@(sha256:[0-9a-f]{64})$/.exec(trimmed);
+  if (!pin) return image.tags.includes(trimmed);
+  const [, named, digest] = pin;
+  if (image.digests) return image.digests.some((d) => d.endsWith(`@${digest}`));
+  return !!named && image.tags.includes(named);
 }
 
 /** Where VibeMachine's release images are published (task VM-61). */
@@ -375,6 +219,8 @@ export const RegistryUsage = named(
     /** Why there is nothing to measure (`not_configured`, `incomplete`, `credentials_missing`, …), else null. */
     reason: z.string().nullable(),
     message: z.string().nullable(),
+    /** The platform registry's `host[:port]` (VM-1581: the built-in registry's address on Settings); null = none. */
+    address: z.string().nullable().optional(),
     /** Versions kept per image by the scheduled cleanup. */
     keep: z.int(),
     projects: z.array(
@@ -447,26 +293,3 @@ export const RegistryCleanupResult = z.object({
   gc_bytes: z.number().optional(),
 });
 export type RegistryCleanupResult = z.infer<typeof RegistryCleanupResult>;
-
-/**
- * `POST /registry/node-image-bootstrap` (task VM-292): an owner-run line that builds the node image natively on a
- * machine that is not a node (e.g. the first amd64 one) and pushes it into the built-in registry.
- */
-export const NodeImageBootstrapRequest = named('NodeImageBootstrapRequest', z.strictObject({}));
-export type NodeImageBootstrapRequest = z.infer<typeof NodeImageBootstrapRequest>;
-
-export const NodeImageBootstrap = named(
-  'NodeImageBootstrap',
-  z.object({
-    /** `curl -fsSL http://<master>/bootstrap/build-node-image/<token> | sudo sh`. */
-    command: z.string(),
-    url: z.string(),
-    /** The repository it pushes to; the tag is `<version>-<arch of the machine>`. */
-    image: z.string(),
-    version: z.string(),
-    expires_at: z.string(),
-    /** The CA fingerprint the script checks before it trusts the master. */
-    ca_fingerprint: z.string(),
-  }),
-);
-export type NodeImageBootstrap = z.infer<typeof NodeImageBootstrap>;

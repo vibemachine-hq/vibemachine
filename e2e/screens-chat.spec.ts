@@ -1,5 +1,5 @@
 /** The chat area (VM-1428 split, VM-1431 flows): controller chat, send and queue, composer, session actions and request windows. */
-import { expect, loadMs, test, type Page, type WebSocketRoute } from './fixtures.js';
+import { expect, loadMs, test, type Locator, type Page, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
@@ -131,6 +131,8 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, inf
       const hint = bar.locator('span.text-tx3', { hasText: 'Your first message starts the session.' });
       await expect(hint).toBeVisible();
       expect(await hint.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'hint cut').toBe(true);
+      // Phones show the model chip once the composer is in use (VM-1632: one line until then).
+      if (info.project.name === 'phone') await page.getByRole('textbox', { name: 'Message' }).click();
       await expect(page.getByTestId('composer-box')).toContainText(/claude-|gpt-/);
       const code = page.locator('#main code').filter({ hasText: 'vibem controller say' });
       expect(await code.evaluate((el) => el.getClientRects().length), 'inline code breaks').toBe(1);
@@ -184,14 +186,27 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
         }
         // Stuck right below the project header (or the top of main), no gap; one row (≤ 46 px desktop; phones keep 44 px touch targets).
         // A chat's title rides in the same sticky block, right above the bar (VM-399).
-        const b = (await bar.boundingBox())!;
         const titleRow = page.getByTestId('chat-title');
-        const stuckTop = (await titleRow.count()) ? (await titleRow.boundingBox())!.y : b.y;
+        // Phones (VM-1625): the project's bar is the shell's top bar, above #main; the bar sticks to #main's top.
         const head = page.getByTestId('project-head');
-        const top = (await head.count())
-          ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
-          : (await main.boundingBox())!.y;
-        expect(Math.abs(stuckTop - top), `${name}: bar right below the header`).toBeLessThan(3);
+        // Polled: on phones the scroll above collapses the chrome with a transition (VM-1627), which moves #main's
+        // top for a moment; one measurement during it was the Nightly flake (VM-1668).
+        await expect
+          .poll(
+            async () => {
+              const stuckTop = (await titleRow.count())
+                ? (await titleRow.boundingBox())!.y
+                : (await bar.boundingBox())!.y;
+              const top =
+                !phone && (await head.count())
+                  ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
+                  : (await main.boundingBox())!.y;
+              return Math.abs(stuckTop - top);
+            },
+            { message: `${name}: bar right below the header`, timeout: loadMs(5_000) },
+          )
+          .toBeLessThan(3);
+        const b = (await bar.boundingBox())!;
         expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
         // Exactly one scroller.
         expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
@@ -352,7 +367,9 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
     const box = page.locator('textarea').filter({ visible: true }).first();
     await expect(box).toBeVisible();
     const hint = page.getByText(phone ? /Enter adds a new line · tap Send to send/ : /Enter sends · Shift\+Enter/);
-    await expect(hint.first()).toBeVisible();
+    // Phones show no hint line (VM-1632): the composer is one line until used.
+    if (phone) await expect(hint.first()).toBeHidden();
+    else await expect(hint.first()).toBeVisible();
     if (phone) {
       await expect(page.getByText(/Enter sends/)).toHaveCount(0);
       // And it is true: Enter inserts a new line, nothing is sent.
@@ -363,6 +380,76 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
     }
     await check(page, w, info, 'vm403-hint');
   });
+  await part(
+    page,
+    'phones: a one-line composer, the conversations in the title sheet, a fitted run transcript (VM-1632)',
+    async () => {
+      if (info.project.name !== 'phone') return;
+      const w = watch(page);
+      await page.setViewportSize({ width: 448, height: 998 });
+      await page.goto(`${base()}/projects/shop/controller`);
+      await settle(page);
+      // The conversation takes 70 % of the screen (measured 70–71 %): a one-line composer, no hint line.
+      const composer = page.getByRole('textbox', { name: 'Message' });
+      const form = page.locator('form').filter({ has: composer });
+      await expect(form).toHaveAttribute('data-compact', '');
+      const share = async (top: Locator) => {
+        const [t, c] = await Promise.all([top.boundingBox(), composer.boundingBox()]);
+        return (c!.y - Math.max(0, t!.y)) / 998;
+      };
+      expect(await share(page.getByRole('region', { name: 'Transcript' }).last())).toBeGreaterThan(0.68);
+      // + opens the full composer: the pickers and the model chip.
+      await page.getByRole('button', { name: 'Attach or more' }).tap();
+      await expect(composer).toBeFocused();
+      await expect(form).not.toHaveAttribute('data-compact', '');
+      await expect(page.getByRole('button', { name: 'Attach files' })).toBeVisible();
+      await expect(page.getByTestId('composer-box')).toContainText(/claude-|gpt-/);
+      // The chats live in the title's Section sheet; the top bar names the open one.
+      const shop = await api<Item>(page, '/projects/shop');
+      const idle = (
+        await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+      ).items.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+      await page.getByRole('button', { name: /Switch section or project$/ }).click();
+      const sheet = page.getByRole('dialog', { name: 'Sections' });
+      const chats = sheet.getByRole('navigation', { name: 'Conversations' });
+      await expect(chats.getByRole('link', { name: 'Controller' })).toHaveAttribute('aria-current', 'page');
+      await expect(chats.getByRole('button', { name: 'New chat' })).toBeVisible();
+      await chats.locator(`a[href*="${idle.id}"]`).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(page).toHaveURL(new RegExp(idle.id));
+      await expect(page.getByTestId('project-head')).toContainText('Chat ·');
+      // Attaching still works from the chat: a file in the tray keeps the full composer.
+      await page.getByRole('textbox', { name: 'Message' }).click();
+      await page.getByTestId('attach-files').setInputFiles({
+        name: 'notes.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('attached'),
+      });
+      await expect(page.getByLabel('Attachments').getByText('notes.txt')).toBeVisible();
+      await page.locator('#main').click({ position: { x: 5, y: 5 } });
+      await expect(page.locator('form[data-compact]')).toHaveCount(0);
+      await check(page, w, info, 'vm1632-chat');
+      // A live run: the facts fold into one line and the transcript box reaches the composer (≥ 60 %).
+      const kv = await api<Item>(page, '/projects/kvartyrna-bukhhalteriia');
+      const run = (
+        await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${kv.id}&limit=50`)
+      ).items.find((r) => r.status === 'running' && r.mode === 'test')!;
+      await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${run.id}`);
+      await settle(page);
+      const facts = page.getByTestId('run-facts');
+      await expect(facts.locator('summary')).toHaveCSS('height', '36px');
+      await expect(page.getByLabel('Run facts')).toBeHidden();
+      const steer = page.getByRole('textbox', { name: 'Steer' });
+      const [box, note] = await Promise.all([page.getByTestId('transcript-box').boundingBox(), steer.boundingBox()]);
+      expect(note!.y - box!.y, 'the box reaches the composer').toBeGreaterThan(0.5 * 998);
+      const transcript = page.getByRole('region', { name: 'Transcript' }).last();
+      const t = await transcript.boundingBox();
+      expect((note!.y - t!.y) / 998, 'transcript share').toBeGreaterThanOrEqual(0.59);
+      await facts.locator('summary').click();
+      await expect(page.getByLabel('Run facts')).toBeVisible();
+      await check(page, w, info, 'vm1632-run');
+    },
+  );
   // VM-114: a slow upward swipe in a long chat stays where the owner left it, also while content keeps growing (rows
   // measured, text streamed); at the end new content follows again. Touch via CDP at 390 px (phone project).
   await part(page, 'chat: slow upward swipe is not snapped back to the end', async () => {
@@ -474,6 +561,11 @@ test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ p
       const block = page.getByRole('region', { name: 'Queued messages' });
       await expect(block).toBeVisible();
       await expect(block.getByText('queued', { exact: true })).toHaveCount(2);
+      // Phones show the composer's chips once it is in use (VM-1632: one line until then); the block lists them anyway.
+      const useComposer = async () => {
+        if (info.project.name === 'phone') await page.getByRole('textbox', { name: 'Message' }).click();
+      };
+      await useComposer();
       await expect(page.getByText('2 queued', { exact: true })).toBeVisible();
       await check(page, w, info, 'controller-queued');
       await block.screenshot({ path: join(SHOTS, info.project.name, 'controller-queued-block.png') });
@@ -485,6 +577,7 @@ test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ p
       expect(edits).toEqual(['Also check the README.']);
       await block.getByRole('button', { name: 'Remove queued message' }).nth(1).click();
       await expect(block.getByText('queued', { exact: true })).toHaveCount(1);
+      await useComposer();
       await expect(page.getByText('1 queued', { exact: true })).toBeVisible();
       await block.screenshot({ path: join(SHOTS, info.project.name, 'controller-queued-edited.png') });
       expect(w.problems, 'controller-queued: errors').toEqual([]);
@@ -609,9 +702,27 @@ test(
         await expect(bar).toContainText(info.project.name === 'phone' ? '170k' : '170k / 200k');
         await expect(bar.locator('[title*="refresh at 160k"]')).toHaveCount(1);
         const note = page.getByRole('note').filter({ hasText: 'Context past the refresh threshold (160k)' });
-        await expect(note).toBeVisible();
-        await expect(note).toContainText(/next message/);
-        await note.getByRole('button', { name: 'Fresh context now' }).click();
+        if (info.project.name === 'phone') {
+          // Phones (VM-1626): no line of its own; the status strip says "Context 170k" (one 28 px line, no buttons)
+          // and its Status sheet holds the full text and Fresh context now.
+          await expect(note).toHaveCount(0);
+          const strip = page.getByTestId('status-strip');
+          await expect(strip).toContainText('Context 170k');
+          expect((await strip.boundingBox())!.height).toBeLessThanOrEqual(28);
+          await expect(strip.getByRole('button')).toHaveCount(0);
+          await strip.click();
+          const sheet = page.getByRole('dialog', { name: 'Status' });
+          const item = sheet.locator('[data-status="chat-context"]');
+          await expect(item).toContainText('Context past the refresh threshold (160k)');
+          await expect(item).toContainText(/next message/);
+          await check(page, w, info, 'vm1626-status-sheet');
+          await item.getByRole('button', { name: 'Fresh context now' }).click();
+          await expect(sheet).toHaveCount(0);
+        } else {
+          await expect(note).toBeVisible();
+          await expect(note).toContainText(/next message/);
+          await note.getByRole('button', { name: 'Fresh context now' }).click();
+        }
         await expect(page.getByRole('dialog', { name: 'Start with fresh context?' })).toBeVisible();
         // The dialog's scrim covers the whole page, not just the chat card (the bar's query container must not contain it).
         const scrim = await page.locator('div.fixed.inset-0.z-50').boundingBox();
@@ -968,15 +1079,18 @@ test(
           buffer: Buffer.from('pending attachment'),
         });
         await expect(page.getByLabel('Attachments').getByText('notes.txt')).toBeVisible();
-        // Another tab of the project, then back: the text and the "draft" dot on the Controller tab.
-        await page
-          .getByRole('navigation', { name: 'Project sections' })
-          .getByRole('link', { name: /^Board/ })
-          .click();
+        // Another tab of the project, then back: the text and the "draft" dot on the Controller tab. Phones list
+        // the sections in the Section sheet of the top bar (VM-1625).
+        const sections = async () => {
+          if (info.project.name === 'phone') {
+            await page.getByRole('button', { name: /Switch section or project$/ }).click();
+            return page.getByRole('dialog', { name: 'Sections' }).getByRole('navigation', { name: 'Project sections' });
+          }
+          return page.getByRole('navigation', { name: 'Project sections' });
+        };
+        await (await sections()).getByRole('link', { name: /^Board/ }).click();
         await settle(page);
-        const controllerTab = page
-          .getByRole('navigation', { name: 'Project sections' })
-          .getByRole('link', { name: /^Controller/ });
+        const controllerTab = (await sections()).getByRole('link', { name: /^Controller/ });
         await expect(controllerTab.getByLabel('(unsent draft)')).toBeVisible();
         await controllerTab.click();
         await expect(composer).toHaveValue('A draft that must not be lost — чернетка');

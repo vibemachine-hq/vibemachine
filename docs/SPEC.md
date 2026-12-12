@@ -141,18 +141,27 @@ one project.
   the same published images. A node update (manual or auto-update) of such a master hands the node the master's own
   image and published run image (multi-arch, anonymous pull, no registry lookup or build); auto-update targets it at
   once. Runs pull a published master run image from where it is published first; the platform registry is the
-  fallback for nodes that cannot reach it. A node on another version than the master's that auto-update does not
-  move has the problem `behind_master` (why, and how to update). A master built from source keeps the registry path.
+  fallback for nodes that cannot reach it (only when the image was pushed there by hand, VM-1581). A node on another version than the
+  master's that auto-update does not move has the problem `behind_master` (why, and how to update); nodes follow the
+  master by default (`maintenance.auto_update: follow_master`, VM-1593). A master built
+  from source (a local build) updates no node: `POST /nodes/:id/image-update` answers 409 `local_build` and its nodes
+  are updated with the deploy scripts (VM-1581).
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
-  `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,
-  `vX.Y.Z` + `latest` on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by
-  `scripts/image-release.mjs`). Labels `org.opencontainers.image.{source,revision,version,created}` (version = the
+  `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main, `main` on main, `vX.Y.Z` + `latest`
+  on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by `scripts/image-release.mjs`).
+  A release tag builds nothing (VM-1589): the job *retag* copies the tagged commit's main build `sha-<8 hex>` of both
+  images to the release tags byte for byte (`scripts/image-retag.mjs`: the same digest and attestations; refused
+  when the commit is not on main or has no such build). Its images keep their nightly stamp
+  `X.Y.Z-nightly.YYYYMMDD+<sha>`; the master reports the release (version `X.Y.Z`, `release` true; `/version`, the
+  update check, node auto-update `stable`) when `VIBEM_IMAGE` names the tag `vX.Y.Z[-rc.N]` of that nightly's
+  `X.Y.Z` (`packages/master/src/build-info.ts`), and the release's native bundles are stamped with it
+  (`scripts/native-bundle.sh --release`, `build-info.mjs --restamp`). Labels `org.opencontainers.image.{source,revision,version,created}` (version = the
   build identity `<version>+<short sha>`), SBOM + provenance attestations. Every arch is smoke-tested by digest before
   a tag moves (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch] [--commit] [--version]`: labels,
   `GET /api/v1/health` and `/version` of a throwaway master container, git/docker/buildx/vibem in the image; the run
   image via `scripts/run-image-smoke.sh`, `VIBEM_SMOKE_IMAGE=<ref> … --no-build`). Local builds (`vibemachine:dev`,
-  deploy scripts, node image builds) stay as they are; deploying from GHCR is task VM-62.
+  deploy scripts) stay as they are; nodes and runs get VibeMachine's own images only from here (VM-1581); deploying from GHCR is task VM-62.
 - **Releases (task VM-1335, docs/RELEASING.md):** the version lives in the root and every package `package.json` and
   `VERSION` in @vibem/shared (equal; `scripts/build-info.mjs` reads the root's). Release notes (task VM-1477):
   `node scripts/release.mjs changes [--from <ref>] [--to <ref>]` lists what changed between two refs — the
@@ -191,10 +200,13 @@ one project.
   `previous` links (two releases kept), writes the settings files once (`vibemachine.env` with `VIBEM_DATA_DIR=
   /var/lib/vibemachine/master`, `VIBEM_NODE_DATA`, `VIBEM_WEB_DIR`, `VIBEM_PROBE_DIR`, `VIBEM_CLI_BUNDLE`;
   `vibemachine-node.env` with `VIBEM_NODE_CONFIG`, `VIBEM_NODE_DATA`, `VIBEM_NODE_SPOOL_DIR`), wrappers `vibem`,
-  `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` root or `--user`, created as a
-  system user; `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
+  `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` the system user `vibemachine` by
+  default, VM-1665, or `--user`, created as a system user — `useradd`, BusyBox `adduser` on Alpine — and put in the
+  `docker` group when there is one; `--user root` writes `VIBEM_HOST_RUNTIME=off` unless `--allow-root-runs`, so root
+  services start no host-runtime runs by accident; `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
   `node` joins on the first install (as the service user). Re-running a
-  newer bundle's `install.sh` upgrades (role and user from the installed settings/units) and restarts the units;
+  newer bundle's `install.sh` upgrades (role and user from the installed settings/units; `--user` moves the install
+  to another user, its data chowned) and restarts the units;
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
   (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670). Without a running
   systemd it installs and prints
@@ -326,7 +338,7 @@ one project.
 - Messages (JSON, versioned `proto: 4`; 4 adds `docker.action`/`docker.result`, task 233): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
   ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
   / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
-  `run.stop`, `run.input` (controller/chat/takeover input; `attachments` since proto 22, task 537), `image.build`, `node.update`.
+  `run.stop`, `run.input` (controller/chat/takeover input; `attachments` since proto 22, task 537), `node.update`.
 - **Resilience**: node buffers run events on disk while the master is unreachable and replays them on reconnect
   (idempotent by `run_id` + sequence number). Transcripts (task 39, proto 2): every provider output line is one entry
   `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
@@ -373,8 +385,8 @@ one project.
   (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
   The master side (VM-642): the sweep closes (4410, then drops the socket without the closing handshake) a node
   connection that sent nothing for longer than the unreachable limit (60 s), so a half-open node is no longer
-  "connected" and is ended as lost after the grace like any other; the master's in-process node and build-only
-  connections are exempt. A live node simply reconnects.
+  "connected" and is ended as lost after the grace like any other; the master's in-process node is
+  exempt. A live node simply reconnects.
   Overload (VM-1043): the node collects a heartbeat at most once at a time and waits for it 5 s
   (`HEARTBEAT_DEADLINE_MS`); a late collection (slow `df`/Docker/GPU probes on a saturated host) sends the last full
   heartbeat with fresh cheap numbers (CPU, load, RAM, memory PSI, running runs) and `slow_collect_s` instead of nothing.
@@ -394,9 +406,10 @@ one project.
   shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
-  the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
-  containers, the session dirs of runs without a running container and treats spooled transcripts of earlier runs as
-  closed (replayed, then deleted once acknowledged; task 274). **Lost runs' work is salvaged first (task VM-155,
+  the runtime (task 36/39). Only Docker runs outlive their node process (re-adopted at the next start, VM-1661, §6.1
+  step 4): at start a node removes its other orphan run/job containers, the session dirs of runs without a running
+  container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
+  274). **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
   the run's repos and prepared checkout, never secrets). At the next start such a run's uncommitted changes become a
   `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
@@ -706,8 +719,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
 id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|design|test|merge|request),
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
-ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement constraints, devices),
-model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
+ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
+parallelism — VM-1643, §17.35), mode (dev|test|any), requirements (placement constraints, devices),
+size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
 **Milestone of a new task (VM-340):** a task created without `milestone_id` inherits one — its parent's, else the
@@ -718,7 +732,7 @@ without a milestone (count + newest keys).
 **Duplicates (VM-1021):** the platform, not the agent, catches duplicate tasks. Every create through the API (single,
 bulk, so CLI and MCP too) is compared with the project's open tasks: a normalised exact title, or a lexical similarity
 (title trigrams, description words; no LLM) from `duplicates.threshold`. A run is refused with 409 `duplicate_task`
-naming the existing key; a run repeating the same title within `duplicates.window_minutes` gets its first task back.
+naming the existing key; a run repeating the same title within 10 minutes (`DUPLICATES_WINDOW_MINUTES`, a setting until VM-1601) gets its first task back.
 The owner and controllers get 409 `possible_duplicate` with the candidates and confirm with `allow_duplicate`
 (`--allow-duplicate`, the task form's "Create anyway"). Bulk create ops are checked against each other too. Internal
 creates (merge tasks, retrospectives, automations, webhooks) skip the check. `duplicates.enabled: false` turns it off.
@@ -805,13 +819,13 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
   `reopen_parent`, no attempt; its approval item is resolved; task VM-247), and returns through the rule above.
   Splitting a task therefore needs no `depends_on` from the parent to its subtasks.
-- **Browser check of UI tasks** (task VM-161): while the project's `prompt_builder.test.browser_checks` is `always`
-  (default), a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
+- **Browser check of UI tasks** (task VM-161): browser checks are part of every test verification level (VM-1602),
+  so a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
   task, else 409 `browser_check_missing` `{task, ui}`. A UI task is one with a label `ui`, `web`, `frontend` or
   `e2e`, or one named by a commit of a dev run of the project whose conventional-commit scope is one of these
   (`feat(web): … (KEY)`); the master keeps no file lists of run commits. `no_browser: true` with a reason in `note`
-  lets the verify through; the history note reads `no browser check: <reason>`. The owner, controllers and
-  `browser_checks: never` are not gated. A test run's summary (its own or the generated one) gets a line
+  lets the verify through; the history note reads `no browser check: <reason>`. The owner and controllers are not
+  gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
   `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
   rejected.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
@@ -953,13 +967,22 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
   `node.packages_updated` (node activity).
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
-  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
-  (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
-  with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
+  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" --verified-in <place> (--evidence "<ref>"
+  | --reason "<why>") --left "<what is left>" [--verified "<what was checked>"]` (`POST /tasks/:id/wait-owner`, from
+  in_progress or review): an `owner_task` item "Owner check needed: <key> <title>" with the steps, options
+  `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
   (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
   `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
   An owner check is for what Docker (incl. foreign architectures under QEMU) cannot verify: physical devices/GPU, the owner's
   devices/browser/push, a real separate machine over the real network, owner-only credentials, host-only scripts.
+  *Run evidence first* (task VM-1662): the check carries where the run verified it before asking — `verified_in`
+  `docker` (containers in the run, foreign architectures under QEMU), `test_machine` (a throwaway test machine,
+  §17.43), `fixtures` (recorded fixtures or fakes) with an `evidence` reference (artifact id, run id and log lines,
+  test file), or `none` with a `reason` — and `left_for_owner` (real hardware, devices, credentials). Without them the
+  call is refused (400 with a hint). The item gets a `## Evidence` section; the card shows it above the steps as
+  "Verified in a test machine; left: real Pi" (`none`: "Not verified in a run", flagged) with the reference or reason.
+  Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
+  the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
@@ -1001,6 +1024,14 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   blocking and cannot be created through `POST /inbox`. The inbox has an "Agent decisions" filter; the task drawer
   shows each assumption's item state (open / OK / changed / auto). Assumptions recorded before VM-97 got no item (no
   backfill: the owner had already accepted the three open ones, VM-44/47/67, on 2026-11-29).
+  **Cards only for risky ones** (task VM-1621, VM-1594: 153 cards on prod, nearly all auto-confirmed unread): setting
+  `inbox.assumption_cards` (`risky_only` default, `all`, `off`; per project). With `risky_only` only an assumption
+  the run marks `vibem assume … --risky` (`{risky: true}`: risky or hard to undo) is an open card as above; `all`
+  makes one for each, `off` for none. The others get the same item recorded already confirmed — status `expired`,
+  OK by `auto`, no auto-resolve time, a thread line saying why, no `inbox.created` (nobody is notified) — so they sit
+  in the Archive where Change still works; the task's assumption reads `Answered: <text> (inbox <id>; recorded
+  without a card)`. The morning digest lists the period's agent decisions per project (cards or not, "Agent decisions
+  (confirmed unless you change them)"), and they are news on their own.
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
   next run's context.
 - "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
@@ -1103,17 +1134,18 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
-| `maintenance.auto_update` (off) | the node updates itself to its channel's target when idle, in its window (VM-199, below) |
+| `maintenance.auto_update` (follow_master) | the node updates itself to its channel's target: `follow_master` as soon as it has no active runs (VM-1593), `latest`/`stable` when idle, in its window (VM-199, below); `off` = only by hand |
 
 *Auto-update target (task VM-438, part A of VM-199):* nodes and the master carry a build stamp (`dist/build-info.json`:
 version, commit, dirty, `release` = the commit is tagged `v<version>`); the node's hello sends `build_commit`
 (protocol 33, additive). `GET /nodes[/:id]` adds `auto_update {channel, current {version, commit}, target {version,
 commit, image} | null, update_available, reason}`: `latest` targets the master's own build, `stable` the same only when
-it is a release; no target while the master runs from sources or an uncommitted build, or until a node image build job
-(VM-277) pushed that commit's image for the node's arch (the job result records the commit). An update is available
+it is a release; the target image is the published ref the master runs itself (`VIBEM_IMAGE`, e.g.
+`ghcr.io/vibemachine-hq/vibemachine:v0.5.1@sha256:…`, VM-1581); no target while the master runs from sources or a
+local (unpublished) build (reason `local_build`: nodes are updated with the deploy scripts). An update is available
 when the connected node's version or commit differs (an unknown commit counts as different). `vibem node show` prints
 it.
-*Node self-update (task VM-439, part B):* `node.self_update {image, registry credentials}` (protocol 33; the master's
+*Node self-update (task VM-439, part B):* `node.self_update {image, registry credentials}` (protocol 33; credentials empty since VM-1581: anonymous pull; the master's
 `NodeService.selfUpdate`, driven by the trigger of VM-440). A containerised node pulls the image, then starts a helper
 container of the new image (Docker socket only, no network, no capabilities, 64 MB, auto-removed) and answers. The
 helper renames the node container aside (`<name>-old`), stops it, creates `<name>` on the new image with the same
@@ -1123,42 +1155,46 @@ settle time (20 s), removes the old one only if the new one still runs without r
 one and renames and starts the old one (rollback). Native installs answer `unsupported`; the same image `up_to_date`.
 *Applying it (task VM-440, part C):* every minute the master checks ready, connected nodes whose state has an update
 available: one without queued/starting/running runs, inside its `maintenance.prune_window` (when set, else its work
-windows; none = any time, owner time zone) is cordoned and sent `node.self_update` with the registry's read-only pull
-credentials (never over plain ws:// unless `VIBEM_NODE_SECRETS_INSECURE=1`); at most one attempt per target build per
+windows; none = any time, owner time zone) is cordoned and sent `node.self_update` with the master's published image refs (anonymous pull, VM-1581;
+a master on a local build does nothing and says so as the reason); at most one attempt per target build per
 6 h. Back on the target build (its hello) → uncordoned, event `node.auto_update.finished`, health item resolved. A
 refusal, or not back within 10 min (the helper rolled back, or the node is down) → uncordoned, the old version keeps
 running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
 carries `in_progress {version, commit, since}` meanwhile; the node header shows `auto-update <channel> · up to date |
 <build> available | updating to <build> | no target yet` (the reason as tooltip).
+*Following the master (task VM-1593):* `follow_master` is the default channel of every node (new and existing; a
+node set to `off`, `latest` or `stable` keeps its setting). Its target is the master's own build like `latest`, but
+the trigger is the manual update's job: as soon as the target differs, the master queues `node.update` (params `auto:
+true`, `target_commit`, created by `system`) at any time of day — no window. The job drains the node (cordoned
+`image_update`: no new runs; it waits up to 6 h for its active runs, not for those the node re-adopts after its
+restart, VM-1661), pulls the master's published images, swaps the
+container, smoke-tests it and restores the old container on failure, exactly as by hand. A success is a line of the
+updates digest (no inbox item); a failure is one item per node and build ("Automatic update of <node> to <version>
+failed", the job and the reason). The build an automatic or manual job aimed at (`target_commit`) and failed is not
+queued again by itself: the next attempt comes with a new master build, or someone updates the node by hand. While
+the job runs, `auto_update.in_progress` is the job (since it was queued); after a failure the state has no update
+available and the reason names the job. A node about to update itself has neither the `behind_master` problem nor the
+update banner/pill (`updatesItself` in `@vibem/shared`); both come back when it is `off`, its update failed, or its
+job has waited over 2 h for active runs (`FOLLOW_MASTER_WAIT_MS`). A master on a local build has no target (the
+reason says so), so nothing updates by itself.
 *Manual update (task VM-448, the update part of VM-5):* `POST /nodes/:id/image-update` / `vibem node update <node>`
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
 protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
-anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images: the
-node image `<version>-<short sha>-<arch>` of the master's commit (VM-533: the tag names the build, so the registry
-lookup decides; moving aliases are never used) and the run image `<tag>-<arch>` count as present when the registry has
-them; a missing one is built inline on a connected node of that arch (the node itself first). *Build-only connection
-(VM-531):* when no connected node of the arch can build but the node itself was refused for its protocol (protocol 30+
-for the node image, 31+ for the run image — typically the only node of a foreign arch after a protocol bump), the job
-holds the node's next connect: the master sends the `protocol_mismatch` error but keeps the socket open for
-`image.build` only (every node handles it whatever came before `welcome`), accepts nothing but `command.progress` /
-`command.result` on it (heartbeats are ignored; the node is never greeted, placed or uncordoned), builds both images
-there and then closes it with 4426 — the node restarts and takes the update offer below. An update offer pending at the
-same time wins over a build hold. Otherwise the job fails with "no <arch> builder" and the manual push hint. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
+the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
+pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
+`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; host runs, interactive sessions and runs with Docker-in-run are still drained. A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
 of the node's next connect (its restart policy brings it back within a minute). The node reads the offer from the raw
 JSON, so it works across protocols; later versions only add fields. Then the job waits (10 min) for a hello on the
 master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
-present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
+present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images,
 result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure; one open per node — a later attempt
-resolves the earlier one, VM-532), the node back to ready. The node pulls with the login in `X-Registry-Auth` as
-padded URL-safe base64: the daemon decodes it with Go's padded decoder and pulls anonymously when it cannot (the
-built-in registry then answers "no basic auth credentials", VM-532). Nodes from before that fix encode it unpadded; the
-master therefore hands out built-in registry logins whose header JSON is a multiple of 3 bytes long (the ignored login
-name is `vibem`, `vibem-` or `vibem--`), so the old node's header has no padding to lose and the update that installs
-the fix pulls logged in too. A node of a
+resolves the earlier one, VM-532), the node back to ready. The offer's `registry`/`username`/`password` stay empty: the
+images are pulled anonymously (VM-1581). A node of a
 protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
 helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
 smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the
@@ -1475,8 +1511,24 @@ login; the account is usable only on the nodes in `nodes[]`). Implemented in tas
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
-controller|system), created_at, superseded_by` (`system` = written by VibeMachine, e.g. a generated run summary; task 301).
+controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id` (`system`
+= written by VibeMachine, e.g. a generated run summary; task 301).
 - `decision` = ADR (what, why, alternatives, who).
+- **Current, superseded, stale** (task VM-1595). Run prompts (relevant memory, the controller's "Recent decisions")
+  and default lists hold only *current* entries. *Superseded* = replaced by a newer entry (`superseded_by`). *Stale* =
+  its subject is over (`stale_at`, `stale_reason`): out of prompts and default lists, still listed with
+  `include_stale` (`vibem memory ls --stale`, `--all`), always found by a search, never deleted. VibeMachine marks an
+  entry stale when its expiry passed (`until`: a date or time; `until_task_id`: that task done or cancelled; any
+  kind), when it is a decision about a lane (`lane_id`) that closed, or when it is a decision linked to tasks
+  (`task_ids`, no open lane) and every one of them is done, cancelled or deleted. The project state, run summaries
+  and entries with `keep` never go stale by themselves. Checked when a task settles, a lane closes, a run's prompt
+  is built and memory is listed; each change is a `memory.updated` event with the fields `stale_at, stale_reason`.
+  The owner and controllers mark an entry stale by hand (`PATCH stale: true`) or make it current again
+  (`stale: false`, which also sets `keep` so it stays current); runs cannot. Durable decisions linked to the task that
+  made them are written with `keep` (`vibem memory add --keep`); one-off ones carry an expiry (`--until 2026-12-31`,
+  `--until VM-12`).
+- Lanes write no memory (VM-1595): a lane's justification lives on the lane and in its `lane.opened` /
+  `lane.updated` events, its close reason in `lane.closed`.
 - `state` = one compact "project state" document, regenerated by the controller every N runs or on demand.
 - Export: `vibem memory export` writes `docs/vibemachine/` (state, decisions, changelog) into the workspace repo so
   history is in git too. The DB is the source of truth.
@@ -1504,28 +1556,29 @@ modes:
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
   research: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,   # side mode §6.2.1
-              min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [research],
+              concurrency: 1, max_tasks: 3, task_types: [research],
               write_paths: ["docs/proposals/**", "docs/research/**"] }
   design: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,     # side mode §6.2.1
-            min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [design],
+            concurrency: 1, max_tasks: 3, task_types: [design],
             write_paths: ["docs/design/**"] }
 # every per-mode key below (placement, run_as, runtime, network, limits.fallback, guards.run, mcp, skills,
 #   vibem_mcp.tools, model_policy `when.modes`) has a `research` and a `design` entry too (defaults: dev's; mcp
 #   research [context7], design [playwright]; skills research [vibem-protocol], design [vibem-protocol, ui-testing]);
 #   prompt_builder.research / .design: { forbid, extra } — the steps are built in (§6.2.1)
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
-# min_minutes_for_new_task (task VM-84; defaults dev 30, test 15, merge 0): no new task with less left, at most a
-#   quarter of max_run_minutes
-# warn_before_minutes (task VM-169; default 15 in every mode, 0 = off): the time-left warning, at most a quarter of
-#   max_run_minutes
-controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
-alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true }   # null = count trigger off (task 532); review_gate §6.2 (VM-305)
+# derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
+#   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
+#   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
+controller: { provider: claude, model: claude-opus-5-5, effort: medium }
+context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
+  dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
+  controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
+cycle: { size: 10, max_hours: 4 }   # work cycles (§6.2, VM-1606): dev room, the cycle_full gate and when a test pass starts
 require_test_verification: true
-duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
+merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } }   # pre-merge gate (§6.5, VM-1696): no commands = off
+duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
-runs: { background_hold_minutes: 10,     # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
-        leftover_grace_minutes: 5 }      # work runs: a finished session that does not exit is stopped with its leftovers (VM-966)
 sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask
@@ -1538,9 +1591,9 @@ limits:
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
-  rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
-    - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / label small → sonnet;
-        set: { model: claude-sonnet-5-5, effort: low }, reason: "chore: cheaper model" }  # ≥ 80 % daily budget → sonnet/low
+  rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
+    - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
+        set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
   providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
                                 # a layer may set one provider or one field of it (VM-100: merged key by key)
 placement:
@@ -1551,6 +1604,12 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
+# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.fallback, limits.accounts; per item kind
+# inbox.auto_resolve_minutes without assumption, VM-1685) take a
+# `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
+# not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
+# effective config keeps the flat per-mode keys. E.g. run_as: { default: root, research: user }.
+# Settings shows each group's default and only the modes that differ ("+ exception for…", "Use the default"; VM-1682).
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
@@ -1570,20 +1629,21 @@ controllers: { allow_approvals: false, allow_approvals_until: null, allow_securi
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
-schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00", mode_windows: { dev: [], test: [], merge: [] } }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host; mode_windows: per work mode (§6.2, VM-188)
+schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null, controller_chat: false }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, smtp: { server: null, security: null, username: null, password_secret: null, from: null, to: [], allow_self_signed: false }, webhook: { url: null, secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
-parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 }   # §17.35 parallel lanes per project; 1 = one stream; concurrent_test = test sessions beside dev (VM-183); max_test_sessions = parallel test sessions splitting the review queue (VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
+parallel: { dev_runs: 1, tests: beside_dev, test_sessions: 1 }   # §17.35 dev runs per project at once, lanes included (VM-1642, was max_lanes); 1 = one stream; tests = beside_dev | exclusive (VM-1608, was concurrent_test, VM-183); test_sessions = parallel test sessions splitting a work cycle (VM-1608, was max_test_sessions, VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
+  level: normal                               # VM-1684: strict = half of each run guard no layer sets (min 1), no own raise
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100, self_raise_max: null },
          research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50, self_raise_max: 50 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -1595,8 +1655,7 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
-secret-setting path has no entry): `limits.account_order` (accounts), `notifications.telegram.bot_token_secret`,
-`notifications.ntfy.token_secret`, `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills),
+secret-setting path has no entry): `limits.account_order` (accounts), `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills),
 `controllers.danger_repos` (project slugs, saved with a warning when unknown; VM-561).
 A config patch (global or project) that **adds** a name no entity answers to is refused with 400 `validation_failed`
 (`details: {reason: unknown_reference, unknown: {<path>: [names]}}`) — for secrets it is saved with a `warnings[]`
@@ -1613,8 +1672,10 @@ a list became empty or a setting was cleared gets one low-urgency `health` item
 (`config-ref-cleared:<kind>:<name>:<layer>`). The Settings UI flagging dangling names: VM-235.
 
 **Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
-agents, cadence, limits, safety, resources, tools, schedule, notifications, interface, retention, advanced), Basic vs
-Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,
+agents, cadence — titled "Work cycle", VM-1646 —, limits, safety, resources, tools, schedule, notifications, interface,
+retention, advanced), an optional subgroup (`SETTING_SUBGROUPS`; the Work cycle section's Cycle, Tests, Dev,
+Parallelism, Time, Review and merge, Stalls and housekeeping, proposal VM-1592 §7 — prompt builder keys with a
+subgroup show there as well as in Prompt builder), Basic vs Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,
 select, slider, duration, chips, model, secret, json, …) live in `packages/shared/src/config/meta.ts`
 (`SETTINGS_META`, keyed by path patterns where `*` matches one segment; `settingMeta(path)`, `settingsIndex()`).
 It is the single source for the settings UI, its search and CLI help. `meta.test.ts` enforces it: every leaf of
@@ -1642,6 +1703,31 @@ Advanced when needed). A search box on both pages and the Ctrl K palette search 
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
+
+**Retired settings (task VM-1601, workflow v2, owner 2026-12-11; proposal VM-1592 §4.4, §6).** Gone:
+`alternation.test_every_runs`, `alternation.review_gate` (the cycle gate is always on, §6.2) and
+`schedule.mode_windows.{dev,test,merge}` (use `schedule.work_windows`). Derived from `modes.<m>.max_run_minutes` for
+all five modes (`runTimings`): `min_minutes_for_new_task` = min(30, ⌊max_run_minutes / 4⌋) and `warn_before_minutes`
+= min(15, ⌊max_run_minutes / 4⌋) (dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15);
+the prompt preview (`PromptPreview.timings`) and the run-length row in Settings show the derived values. Constants
+(today's defaults, `packages/shared/src/constants.ts`): `duplicates.window_minutes` 10, `runs.background_hold_minutes`
+10, `runs.leftover_grace_minutes` 5, `failures.diagnoses_per_hour` 6. Migration — **nothing is silently
+reinterpreted**: (1) every layer (global, project, mode and task overrides) is read through `migrateConfigLayer`
+(`packages/shared/src/config/merge.ts`), each on its own so inheritance keeps its meaning, which maps renamed keys
+(an explicit new key in the same layer wins) and drops retired ones, naming each change; (2) at every master start
+the sweep (`packages/master/src/config/migrate.ts`) rewrites each stored layer (global config, project overrides)
+that still holds such keys as a new config version (history and revert work as for any change), publishes
+`config.migrated {layer, paths, changes[{key, use, note}], notice_id}` and sends one low-urgency notice per changed
+layer with one line per change (`` `runs.background_hold_minutes` 20 dropped: now fixed at 10 ``); a rewritten layer
+holds no retired key, so the next start changes nothing; (3) a config patch naming old keys is applied as their
+mapping and answers `deprecated: [{key, use, note}]` (the CLI prints it) for one release; later such keys are refused.
+The older mappings (pre-212 resource keys, `updates.channel: main`, `registry.prebuild_node_images`,
+`updates.auto_apply`) go through the same path. Later workflow v2 tasks add their rows to the same table: VM-1602
+merges `prompt_builder.dev.targeted_tests|full_gate|allow_e2e` into `prompt_builder.dev.verification` and
+`prompt_builder.test.full_suite|browser_checks` into `prompt_builder.test.verification` (§6.3.1 "Verification
+levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` and `alternation.test_max_hours` →
+`cycle.max_hours` (the whole `alternation` namespace goes; an `alternation` stored empty is removed silently) and drops
+`prompt_builder.dev.max_tasks` and `prompt_builder.test.max_tasks` (§6.2 "Mode choice v2 with work cycles").
 
 ## 6. Runs
 
@@ -1685,6 +1771,27 @@ search on the platform page (VM-1020).
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
    no plan, nothing cloned or fetched; only a new session clones. SSH repos clone in the run through the proxy too
    (task VM-961, §4.2 read proxy).
+   *Stalled clones (task VM-1560):* the script runs every git command with `--progress` under a no-progress watchdog:
+   `VIBEM_CLONE_STALL_S` (default 120) seconds without a byte from git kill git with its process group and fail the
+   step with the stage it was in — `ref listing` (no answer to the ref advertisement or negotiation), `pack` /
+   `pack (resolving deltas)`, `checkout` — and a hint; a command is capped at 30 min. A pack request that waits longer than that in the master's
+   git proxy queue (`git.proxy_queue_wait_s`, §4.2) fails the same way in `ref listing`. While git moves the script prints
+   `vibem: clone: progress {repo, stage}` (at most every 15 s). The node wraps every clone step in a backstop: no
+   output for 5 min before the first marker, or for 4 min after a progress marker (35 min for an image without them),
+   stops the step and fails the run with `the clone step made no progress … (<repo>, stage: <stage>)`. Each clone
+   fails on its own: nothing on the node serialises clones, so a stalled one never holds up the next. The egress
+   sidecar's tunnels and TCP forwards use TCP keepalive and a 30 s connect timeout, so a half-open connection to the
+   master ends instead of stalling a run.
+   *Stall snapshot (task VM-1569):* before a stalled step is stopped the node captures, best-effort and within 5 s,
+   what it was doing: its processes (`docker top` with state and wait channel; a host run's process tree from `/proc`),
+   its TCP sockets (`/proc/net/tcp*` by exec: addresses, state, send/receive queues), and for a container its
+   networks with IP, MAC, age, endpoints (address or MAC clashes flagged) and how many of the node's sessions hold
+   each. A one-line verdict says whether git's remote helper hung on an open connection or no git ran at all (the
+   entrypoint still in `read`: the session secrets never arrived). The script's own stall kill prints
+   `vibem: clone: stall {repo, stage}` and waits `VIBEM_CLONE_SNAPSHOT_S` (default 5, 0 = none) before it kills git,
+   so the node captures the hanging git; the node's backstop captures before its stop. The text (redacted, at most
+   6000 characters) is added to the `failed` marker (`snapshot`) and shown in the output of the failed `workspace`
+   step (`vibem run log --system`); a failing capture is only logged by the node.
    *Node-prepared sessions (task VM-955):* where the run cannot clone itself — a master without the proxy, a run
    image without the clone step (it prints no marker), a host run without the script, an SSH remote under a master
    whose proxy does not serve SSH (no `VIBEM_GIT_READ_PROXY_SSH`) — the node clones each repo **fresh into the
@@ -1748,12 +1855,9 @@ search on the platform page (VM-1020).
    env as `X-Registry-Auth`; protocol 31+ nodes only) and tags it locally; else it runs its own `VIBEM_RUN_IMAGE` and
    the run log's `container` step warns which image is missing and why. A node's `runtime.run_image` setting still
    wins; host runs have no image. So a node of another architecture runs the master's image once it is in the
-   registry for that architecture: the pull tries the multi-arch tag, then `<tag>-<arch>`. Getting it there:
-   `POST /nodes/:id/image-build {target: "run"}` / `vibem node image build <node> --run` (protocol 31) builds
-   `images/vibemachine-run` natively on that node, label `vibem.run-image=<tag>`, and pushes
-   `<registry>/<namespace>/vibemachine-run:<tag>-<arch>` (tag = the master's `VIBEM_RUN_IMAGE` tag, e.g.
-   `prod-<sha>`) and the multi-arch `<tag>` once every architecture is there (§17.40 node image build job; 409
-   `no_run_image` when the master has no `VIBEM_RUN_IMAGE`). These jobs do not count in the node images status.
+   registry for that architecture: the pull tries the multi-arch tag, then `<tag>-<arch>`. The run image
+   is never built on nodes (VM-1581): a published `VIBEM_RUN_IMAGE` (GHCR, multi-arch) reaches nodes through node
+   updates; a local one through the deploy scripts.
 4. Node starts the container with: workspace mount, the per-project package cache (`/vibem/cache`, below),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
@@ -1762,6 +1866,32 @@ search on the platform page (VM-1020).
    host network; output streamed from an attach made before start; exited containers are removed; on node start
    managed run containers of runs that are no longer active are removed (orphan reaper) — only those labelled
    `vibem.node=<this node>`, as several nodes/masters may share one Docker daemon (task 232).
+   **Re-adoption (VM-1661, owner 2026-12-12):** a Docker run outlives a restart of its node agent. While its container
+   runs the node keeps an adoption state next to the run's salvage bookkeeping (`<data>/terminals/runs/<id>.json`:
+   the container id, the `run.start` message without prompt and attachments, how many output lines it already sent
+   to the transcript, what they told — result, limit, error, the provider session — the account lease, a changed
+   time limit; never secrets), written every 2 s while something changed and on a clean stop. At start, before the
+   agent connects, the node re-adopts every run whose labelled container (`vibem.node=<this node>`, running or exited
+   while no node watched it) is still there: the run is active again, so `hello` lists it and the master keeps it
+   `running`; its transcript spool stays open (the seq continues). Once connected it asks `secrets.request` with
+   `adopt: true` (protocol 47): the master answers only while it still lists the run as `starting`/`running` on that
+   node, with the run's env **without** a new run token or MCP tokens (the session keeps the ones it holds; nothing is
+   revoked). The node then reads the container's log after the lines already sent — what the session wrote while the
+   agent was down follows at once; lines of the last 2 s before a crash may repeat — re-takes the account lease, the
+   time limit (still counted from the container's start), the time-left warning, the egress sidecar and project
+   network, and finishes the run as usual (exit report, post-run git). The run log gets a `session` warning naming
+   the restart, the line the transcript continues after and the gap. Docker closed the session's stdin with the old
+   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session takes no steer or live input; its turn's
+   result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
+   grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
+   gets the run stopped and finished normally (post-run git). Docker-in-run (task 97): the proxy socket lives in a
+   directory of its own (`<session>/docker/docker.sock`, else `<data>/sock/<run>/docker.sock`) that the container
+   mounts at `/run/vibem-docker` (`DOCKER_HOST=unix:///run/vibem-docker/docker.sock`; the socket file is also mounted
+   at `/var/run/docker.sock` for tools that ignore `DOCKER_HOST`, which loses it at a restart): a re-adopting node
+   starts the run's proxy again on the same path, with the tags the run created (VM-884). Not adopted, and reaped +
+   salvaged as before: host runs (systemd units), interactive sessions (they resume from idle), runs with an attached
+   browser session, and runs whose container is gone. The heartbeat lists the
+   adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
@@ -1774,6 +1904,12 @@ search on the platform page (VM-1020).
    chars; secret values masked on the node and redacted again on the master) and a fix `hint` for a failed step
    (from the error text, else the step's default). Entries stream as the ephemeral event `run.log {run_id, entry}`;
    `GET /runs/:id/log` serves them (`format=text` adds the plain text).
+   `git` (task VM-1570): the master's git proxy traces the run's clones, fetches and pushes as `info`/`warn` lines —
+   a ref listing served (HTTP status, ms) or refused (busy), a pack transfer queued (position, running), admitted
+   (waited), refused (queue full, waited too long), given up by the client while it waited, and ended (`ok`, `client
+   gone`, `error (<upstream error>)`, `timed out`; ms, bytes down and up). Lines name the repo and the service (`node`
+   for the node's own token, VM-963), never a token or URL; at most 12 per run and repo in 10 min, then one line says
+   the rest is left out. So a clone that hangs shows whether it reached the master and where it stopped.
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
@@ -1789,51 +1925,92 @@ with Remove under the project header. `GET /scheduler` (per project) and `vibem 
 scheduler's reason then reads "the project is paused — pause point reached: <label>: automatic runs stopped; …". Project controllers get
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
-`merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
-VM-506) → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
-since task 532), or `test_max_hours` after the oldest untested dev run ended, or ≥ `test_review_threshold` tasks in
-`review`, or no dev task available but review tasks exist → otherwise `dev`. Owner can force a mode once (`vibem run
-start --mode test`). Task 47: counters come from the run history; count/time-based tests need a dev run since the
-last test. VM-771: only dev runs that **ended** after the last test run started count (a running one has produced
-nothing to test), and the time trigger counts from the end of the oldest of them (`inputs.untested_since`), not from
-the last test — "untested work is never older than `test_max_hours`", so after an idle gap the first dev run does not
-make a test due at once and hold the other streams (reason `oldest untested run ended 2 h ago (max 2 h)`); a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
+**Pre-merge gates (task VM-1706):** after `merge`, a pending pre-merge gate hold (§6.5) chooses `test` (`N pre-merge
+gates waiting (held merges)`) before the cycle rules below: its branches are unmerged and its review tasks wait for
+it, so the VM-1540 "test waits" note does not apply to them; a forced mode still wins.
+**Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5):** `merge` if a merge task exists (a due test
+then waits for the merge run, which starts beside dev runs — §17.35, VM-506) → `test` if forced, or when a **work cycle**
+is ready to test: full (`cycle.size` dev tasks in progress or in review, default 10) with nothing in progress, closed
+early because its oldest review task waited `cycle.max_hours` (default 4; counted per task from its move into review:
+"untested work is never older than max_hours", VM-771), or no dev task left but review tasks exist → `dev` while the
+cycle has room and a dev task is actionable → nothing (`cycle full (10/10 tasks): waiting for 2 tasks in progress`).
+Owner can force a mode once (`vibem run start --mode test`). The cycle is computed from task states (the stored cycle
+record comes with workflow v2 T8): **room** = `cycle.size` − dev tasks `in_progress` − dev tasks in `review`; merge,
+design and research tasks ride along with a test pass but take no room, designs waiting for their review item and
+tasks behind an owner's merge hold (VM-856) count for neither. Run counters (dev runs since the last test, VM-771)
+stay in the inputs for information only; a start without a mode and without work runs `dev`; `vibem run mode` (`GET
+/projects/:id/next-mode`, `inputs.cycle {size, max_hours, in_progress, review, room, oldest_review_at}`) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
 **Review tasks no test run can take (task VM-1540):** when tasks wait in review but none is test work (each waits for
 a merge held for the owner's review — its hold task, VM-856 —, an unmerged branch or a pending dependency), no test is
-due on the counters (threshold, count, hours) and no verify fallback starts one: such a run would end at once, and
+due on the counters (threshold, hours) and no verify fallback starts one: such a run would end at once, and
 repeated empty runs raised "runs without progress" items. `inputs.test_held` and the reason (`dev task ready; test
 waits: review tasks wait for the owner's merge review VM-1532`; without dev work `no work in any mode; test waits: …`)
 say why, also in `GET /scheduler`; the held-merge approval card stays the one inbox item. Once the owner merges (the
 hold task is done) the next pass starts the test. Parallel test sessions (VM-333) count only review tasks a test run
 can take. An owner-forced test (`--mode test`) still runs.
-**Mode windows (task VM-188):** `schedule.mode_windows.{dev,test,merge}` (`HH:MM-HH:MM` lists in the owner time zone,
-inside the project's `work_windows`; empty = any time). The choice skips a mode outside its windows — a waiting merge
-task or a due test does not hold the project, the next mode with work runs (e.g. tests only at night, dev by day); with
-every mode that has work outside its windows the choice is none (`dev outside its work windows (09:00-18:00)`), so the
-scheduler waits. The scheduler also starts no explicit-mode run (parallel test sessions, lane dev runs) of a closed
-mode. An owner-forced mode (`--mode`) is not held; a manual start without a mode still runs dev.
-**Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
-whose dependencies are in review and merged is ready, VM-923) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
-done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
-`prompt_builder.test.max_tasks` (default 10), each with its latest handoff (≤ 800 chars) and the owner's answered
-inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. The test
-prompt states the loop (task VM-511): take a task with `vibem next`, verify or reject it, call `vibem next` again; end
-only when it has no task, `max_tasks` are settled or it answers `too_late_in_run`, and say which in the summary. A test
-run that writes its summary while tasks still wait for it and time is left is told once to continue (the `continue`
-answer of `POST /runs/:id/summary`, event `run.continue_nudge`); run stats count the tasks per test run (`test_tasks`). With the count trigger
-off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
-`test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
-list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task
-VM-88):** once the review queue reaches `test_review_threshold`, a dev run that already claimed a task takes no new
-one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
-`review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
-end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
-dev run still works); test runs and the owner are not gated. A task the run filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). **Switch (VM-305):** `alternation.review_gate` (default
-true) turns the gate off: the threshold still makes the next work run a test run, but dev runs already running (main
-stream and lanes) keep taking tasks and their prompt has no "end the run" line (the preview names the key).
+**Mode windows** (task VM-188, `schedule.mode_windows.{dev,test,merge}`) were removed by workflow v2 (VM-1601):
+`schedule.work_windows` holds every mode of a project; stored values are dropped with a notice (§5 "Retired settings").
+**Batching (task 532, owner M5.5 feedback; cycles VM-1606):** fewer, fuller runs. A dev run keeps taking tasks
+(`vibem next`, a task whose dependencies are in review and merged is ready, VM-923) while the work cycle has room and
+time is left (no per-run cap; `prompt_builder.dev.max_tasks` is gone); a test pass verifies its cycle — its prompt lists
+the tasks in review, oldest first, up to `cycle.size` (`prompt_builder.test.max_tasks` is gone), each with its latest
+handoff (≤ 800 chars) and the owner's answered inbox items linked to it (≤ 300 chars each; task VM-140) — instead of
+only the task the run started for. The test prompt states the loop (task VM-511): take a task with `vibem next`, verify
+or reject it, call `vibem next` again; end only when it has no task, the cycle's tasks are settled or it answers
+`too_late_in_run`, and say which in the summary. A test run that writes its summary while tasks still wait for it and
+time is left is told once to continue (the `continue` answer of `POST /runs/:id/summary`, event `run.continue_nudge`;
+not after `cycle.size` settled); run stats count the tasks per test run (`test_tasks`). One work run per project at a
+time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
+worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606):** without room, a dev run asking for a task that is
+not its own — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` — gets 409
+`cycle_full {size, room, in_progress, review, alias: review_queue_full, threshold}` (`review_queue_full` was its name;
+kept in the error list for one release) and its prompt tells it to finish the current task, hand it over and end the
+run, so the scheduler's next choice is a test pass. This holds for a run's first task too: the scheduler **starts a dev
+run's first task at dispatch** while the cycle has room (as merge runs do, VM-195), so a queued run holds its slot, and
+`start` of a task the master already started for the run is a no-op. The room check and the start run in one
+synchronous step on the master (one SQLite transaction), so parallel runs never overshoot (with room 1 and three idle
+streams one run gets the task; the others end at `cycle_full`). Test runs and the owner are not gated. A task the run
+filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
+`tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
+is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
+**Stored work cycles (task VM-1607, proposal VM-1592 §4.5):** the master numbers the batches in a `cycles` table
+(`seq` per project, `state` filling → full → testing → done, `size`, `opened_at`, `full_at`, `test_started_at`,
+`done_at`, `closed_by`: `max_hours` | `no_dev_work` | `pause` when closed before its size) and `tasks.cycle_seq`. A dev
+task joins the filling cycle when a dev run starts it (the first start opens cycle 1); owner starts and merge, design
+and research tasks join none. The cycle is full at `size` tasks; while it fills, a task that goes back to ready,
+blocked, waiting, backlog or is cancelled leaves it, and a rejected task (review → ready) leaves its cycle in any state
+and joins a later one when a dev run takes it again. A test pass (the project's first active test session, `run.started`)
+tests the oldest full cycle, or closes the filling cycle early when it has tasks in review (`max_hours` when its
+oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
+cycle is done and its tasks still in review or in progress move on to the filling cycle. The room gate stays computed
+from task states (above); the record names the batches for the view, pause after this cycle and the measures. `GET
+/projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
+carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3/10 · cycle 3 testing 6/10`),
+and the project header shows a pill (`cycle 4 · 3/10`, `· testing 3`). **Context guard:** an internal safety net, not a
+setting — a dev run whose last reported context (`context_tokens / context_window`) is above 60 % gets 409
+`context_full {context_tokens, context_window, share}` from `tasks/next` for any task that is not its own: it finishes,
+hands over and ends; a fresh run takes the next task.
+
+**Context thresholds** (VM-1679): `context_limits.<kind>` sets `warn` and `critical` per session kind (`dev`, `test`,
+`merge`, `research`, `design`, `controller`, `chat`, `global_controller`): tokens of the session's current context, or
+a share of its context window when ≤ 1; an absolute value is capped at 80 % (`warn`) / 95 % (`critical`) of a known
+window, so the defaults (work modes 300k/600k, side modes and controllers 400k/700k) also fit 200k sessions; without a
+known window a share applies to 200k. The master checks them whenever a transcript reports the session's context. An
+unattended run past `warn` is steered once ("context N of M: finish the current step, commit, push, update the
+handoffs and end"; `stamps.context_warn {tokens, threshold, window, at}`, event `run.steer`), takes no new task (409
+`context_limit {context_tokens, threshold}` from `tasks/next` and `start` for a task it has not claimed) and, when it
+ends succeeded, ends with the reason `context limit`; the scheduler's next run continues from its handoff. Past
+`critical` it gets a soft stop (§17.19, kind `context`, "context critical: …") — not a failure. Controllers are
+refreshed at their `warn` once idle when the next message comes (above), and right after a turn that ended past
+`critical` (VM-1681). A session without live input (Codex exec) cannot take the steer: it is stamped all the same
+(`context_warn.delivered: false`), the `run.steer` event says the steer was not delivered, and its next request for a
+task gets the 409. The run page shows a work run's context against its window with ticks at `warn` and `critical`;
+`GET /usage/efficiency` counts the ended work runs per status and end reason (`ends`, `context limit` its own row, Usage
+› Efficiency › Run ends; VM-1681). The internal 60 % guard
+(`context_full`) stays as the safety net.
 
 **Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
 pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over
@@ -1852,7 +2029,7 @@ still runs and Cancel; resuming a draining project (`vibem project resume`, Canc
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
 same list (`SIDE_MODES`) with their own config, task type, paths and harness.
-- **Config** `modes.<side>`: provider/model/effort, `max_run_minutes`, `min_minutes_for_new_task`, `enabled`,
+- **Config** `modes.<side>`: provider/model/effort, `max_run_minutes` (no new task in its last min(30, ¼) minutes), `enabled`,
   `concurrency` (side runs of the mode per project at once, default 1), `max_tasks` (per run, default 3),
   `task_types` (default `[research]`), `write_paths` (globs, default `docs/proposals/**`, `docs/research/**`).
 - **Slot.** After its work pass the scheduler starts, per active project (same pause, takeover, cooldown, setup-hold
@@ -1863,6 +2040,20 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
 - **Routing.** While the side mode is enabled, `ready` tasks of its types go only to its runs (any task `mode`);
   dev and test runs never take them, a test run still verifies one in `review`. Disabled: dev runs take them as
   before. `vibem run start --task <research task>` starts a research run; `--mode research` forces one.
+- **Code a side task asks for (VM-1596/VM-1617).** A side run writes only its paths. When its task's acceptance needs
+  changes outside them (code, tests, other docs, removals, migrations), the harness rule (research and design) is:
+  finish the analysis or design, file the implementation as dev tasks (feature/bug/chore, milestone, acceptance,
+  `depends_on`, the task key as the link back) and hand the task over with "implementation filed as <KEYS>". A side
+  run's refused `task start` of another type (`a <mode> run starts only …`) names the rule (`details.hint`).
+- **Type changes (VM-1617).** A task's type decides the mode that takes it (`taskRoute` in `@vibem/shared`: an enabled
+  side mode whose `task_types` list it, `merge`, else `dev`). Changing the type of a task an active work run holds
+  hands it back when that run's mode no longer takes it (a side run for a type its mode does not list, a dev run for
+  a type a side mode takes now; test, merge and chat runs keep it): a running holder is steered to write its handoff
+  and `vibem task release` it; a holder not running yet drops it, and an `in_progress` task no other run holds is
+  released to `ready` (`task.released`) for the mode that takes it now. `vibem task add|set --type` print
+  `mode: <type> → <mode> run[: writes only <paths>]` from the effective project config and, for a side-mode type
+  whose title, description or acceptance asks for code changes, removals or migrations, a hint (no block); the web
+  task forms and MCP results follow (VM-1618).
 - **Path guard.** When a side run ends with pushed commits, every changed path must match `write_paths`; otherwise
   (or when the node could not list a pushed repo's paths) the run ends `failed` with the paths in its reason, a
   `run.path_guard` event is published, nothing is merged and the branch stays for review. Docs-only branches merge
@@ -2011,11 +2202,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
 - Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
-  history and provenance like every key): `extra` (all modes), `dev {targeted_tests, verification targeted|full,
-  allow_e2e, full_gate always|if_code_changed|never (default never), ui_checks changed_pages|off, max_tasks (default
-  10, null = while there is work), subagents, forbid[], extra}`,
-  `test {max_tasks (review tasks per run, default 10), full_suite every_session|
-  when_review, browser_checks always|never, may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
+  history and provenance like every key): `extra` (all modes), `dev {verification minimal|targeted|full (default
+  targeted), ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[],
+  extra}`, `test {max_tasks (review tasks per run, default 10), verification queue|full (default full),
+  may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
   product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
   ci_config, docs_spec, db_migrations, network, docker, hardware, real_provider_calls. The block library is
   `packages/master/src/prompts/builder.ts`; the default options render task 44's harness byte for byte. A mode
@@ -2030,15 +2220,33 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist. Because they feed
   these runtime guarantees, removing `network`/`sudo`/`system_packages` from the effective forbid list of a mode is
   owner-only like `network`/`run_as` (a controller patch that does it → 403; adding them stays allowed; task 312).
-- **Dev runs verify only what they changed** (task VM-1031, owner decision 2026-12-06; seen the same day: four dev
-  runs running vitest and e2e at once starved a node). The default dev step 3 says: typecheck, the tests covering the
-  change (the touched files and packages, never the whole suite) and lint of the changed files, one test command at a
-  time in the foreground. The full quality gate and e2e/Playwright are the test runs' job. The handoff lists what ran
-  and which e2e specs the test run should cover. `prompt_builder.dev.verification` `targeted` (default) | `full`
-  (also the full unit suite once before finishing, still no e2e). `full_gate` defaults to `never`; the owner may
-  still set `always`/`if_code_changed`.
+- **Verification levels** (task VM-1602, owner decisions 2026-12-06 and 2026-12-11, proposal VM-1592 §4.6; seen on
+  2026-12-06: four dev runs running vitest and e2e at once starved a node). One key per mode replaces the former
+  `dev.targeted_tests`, `dev.full_gate`, `dev.allow_e2e`, `test.full_suite` and `test.browser_checks`.
+  `prompt_builder.dev.verification` says what a dev run checks before each task goes to review (dev step 3):
+
+  | Level | Dev step 3 | e2e guard |
+  |---|---|---|
+  | `minimal` | typecheck (or build) the touched packages, lint the changed files, run only the tests the task added or changed | on |
+  | `targeted` (default) | typecheck, the tests covering the change (the touched files and packages, never the whole suite) and lint of the changed files, one test command at a time in the foreground | on |
+  | `full` | `targeted` + the project's full quality gate including e2e before the task goes to review (skipped for docs-only changes) | off |
+
+  Below `full` the step adds that the full gate and e2e are the test runs' job and the handoff names the e2e specs
+  the test run should cover. `prompt_builder.dev.ui_checks` (`changed_pages | off`) stays its own key.
+  `prompt_builder.test.verification` says what one test pass runs: `queue` = per task in review its acceptance, the
+  tests covering its changed files, the e2e specs its handoff names plus the e2e tests its changes affect and its
+  integration tests (test step 1, no full suites), browser checks of the pages it changed, no `focus` exploration;
+  `full` (default) = the full suites and quality gate with its default e2e selection once per pass (the gate session
+  when the pass has several, VM-657), browser checks of the app and the `## Focus` block. Browser checks are part of
+  both levels; the harness tells a project without a web UI to skip them and say so in the run summary.
+  Old keys in a stored layer or a patch map per layer, the strongest setting winning: `allow_e2e: true`,
+  `full_gate: always|if_code_changed` or `verification: full` → `full`; else `targeted_tests: false` → `minimal`;
+  else `targeted` (the old defaults `full_gate: never`, `allow_e2e: false` set no level). `full_suite` and
+  `browser_checks` (any value) → `test.verification: full` unless the layer names `queue`. The start sweep (§5
+  "Retired settings") rewrites the layer and its notice names each old key; a layer that stored only
+  `verification: full` keeps it without a note (its meaning grew from the unit suite to the full gate with e2e).
   - **Enforced in the container**, not only in the prompt. For a `dev` run the master's session env carries
-    `VIBEM_E2E_GUARD=1`, unless `prompt_builder.dev.allow_e2e` is true (owner, per project). The run image's entrypoint
+    `VIBEM_E2E_GUARD=1` unless the effective `prompt_builder.dev.verification` (global → project) is `full`. The run image's entrypoint
     then adds `--require /usr/local/lib/vibem/e2e-guard.cjs` to `NODE_OPTIONS`. In every Node process the guard ends
     `playwright test` (the `@playwright/test`/`playwright` CLI, directly, via `npx`, a package script or
     `node_modules/.bin`) and `cypress run|open` with exit 1 and the message "e2e tests run only in test runs
@@ -2071,6 +2279,25 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
+- **Kept sessions on a limit (VM-1677):** a work run (not a controller/chat session) that hits a usage limit after
+  working at least 5 min (`run.start.limit_keep.after_s`, 300; a resumed segment always) keeps its worktree and provider
+  session on its node like an idle session: the node pushes what it committed and reports `run.exit` `limited` with
+  `session_kept`; the master keeps the run `idle` (its tasks stay with it, nothing is merged) with the reason `usage
+  limit (…) — the session is kept and resumes after the reset or on another <provider> account`. Every minute
+  (`LimitedSessions`) the master resumes such runs whose node is connected: on their own account once it is usable
+  again (the reset passed), else on the next usable account of the same provider on that node (the account strategy's
+  choice) **of the same login kind** — the run's `account_id` changes and the session moves without two accounts ever
+  writing one session dir (§17.30): for node logins `run.start.resume_from_account {id, name}` makes the node copy the
+  session's files (Claude `projects/<cwd>/<id>.jsonl` and `<id>/`, `todos/`, `file-history/`; Codex
+  `sessions/…/rollout-…-<id>.jsonl`) from the old account's provider dir into the new one before the CLI resumes —
+  read only in the old dir, never mounted; a vault account's run keeps its CLI state in the kept session dir
+  (`<cli>-config`, like a chat), so any vault account resumes it. The resume is `run.start` with `resume_session` and a
+  short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
+  over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
+  is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
+  queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
+  ends `lost` with the node's other runs. Stopping it ends it like any idle run. Quick ends (under
+  5 min, VM-1655) still end `limited`: a new run loses little there.
 - Spend/credit exhaustion → account `exhausted`, inbox item.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
   usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`
@@ -2147,7 +2374,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
 - **Failure diagnosis** (task VM-1022, owner 2026-12-06; config `failures.auto_diagnose` `act` (default) | `notify` |
-  `off`, `failures.diagnoses_per_hour` 6; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
+  `off`; at most 6 per hour, `DIAGNOSES_PER_HOUR`, a setting until VM-1601; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
   the owner to find in the morning digest. These count: a run that ended `failed` or `lost` (not `stopped`, `limited`
   or `yielded`, not a chat, not a run the OOM retry starts again), a failed merge (`run.merge_failed`), and a merge
   run's own conflict (`run.merge_conflict` of a `merge`-mode run). A first conflict is not one: it becomes a merge
@@ -2164,7 +2391,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
     to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
     "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
     owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
-    failed run's tasks and the ref. At most `failures.diagnoses_per_hour` new causes per project go to a controller
+    failed run's tasks and the ref. At most 6 (`DIAGNOSES_PER_HOUR`) new causes per project go to a controller
     in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
     back to it) are `held`: the owner gets their facts as a notice instead.
   - `notify`: every new cause is `held` (the facts as a notice, no controller turn). `off`: nothing; the morning
@@ -2192,7 +2419,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
   <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
   this once** merges that repo of the run again with exactly these findings accepted. **Mark false positive** also adds
-  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. **Leave unmerged**
+  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. An allowance
+  answered while the run is still active (a per-task merge's block, VM-1603) merges nothing at once: the scan accepts
+  the fingerprints allowed for that run and repo in every later merge of it — the task's next review and the run-end
+  merge — so no second card opens (VM-1635; run log note). **Leave unmerged**
   does nothing. A scan that cannot run (no gitleaks on the master, a non-http(s) remote, a failed fetch) is a run-log
   note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
 - **Merges held for untrusted input (task VM-856):** a run that worked on an untrusted task (§17.13 "Untrusted external
@@ -2218,6 +2448,90 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   untrusted (their output can carry attacker text). `integration.called` carries the verdict's `trust_reason` either
   way (`CI run 9: schedule on develop by octo`, `CI run 12: pull_request from fork mallory/vm`). So a run that reads
   the Nightly's logs on develop merges normally. The CI-failure intake applies the same rule (§17.13).
+- **Per-task merge on review (task VM-1603, workflow v2, owner decision 1 of 2026-12-11, proposal VM-1592 §4.1):** a
+  dev run's `POST /tasks/:id/review` may name `integrate: [{repo, sha}]` (from `vibem task review`, which first brings
+  the run branch up to date with `merge_to` and pushes it). The master queues the merge with the project's other
+  merges (`MergeService.integrateTask`), runs the secret scan above and merges that commit into `merge_to`
+  (fast-forward, else a clean merge commit) **without deleting the run branch**. A merged repo is recorded on the task
+  as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
+  published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
+  nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
+  resolves it in its own branch and reviews again. Each repo merges on its own (repos merged already stay recorded);
+  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. The answer waits ≤ 2 min
+  (else 503 `merge_pending`; the merge goes on and is recorded). Not merged per task, the review goes on and the work
+  merges when the run ends, as before: untrusted runs (`held`, the hold below applies at the end), repos with
+  `integration: pull_request` (one pull request per run), repos VibeMachine cannot merge itself, a blocking secret scan
+  (`blocked`, with its owner card) and provider errors. Test runs see a task merged on review at once: the VM-529 rule
+  skips a review task of an active run only without a `merged` record of that run (a concurrent test session, VM-183,
+  takes it when it merged before the session started). The run-end merge below carries the leftovers and deletes the
+  branch; a run-end conflict's merge task is not added to tasks whose work in that repo merged on review, and
+  `run.integrated` counts the per-task merges, so "deploy after merges" still fires once per run.
+- **`vibem task review` in a dev run (task VM-1604, proposal VM-1592 §4.1 steps 1–2):** inside a dev run
+  (`VIBEM_GIT_PUSH_BRANCH` and `VIBEM_RUN_ID` set, the run's mode `dev`) the command walks the writable repos of the
+  run's clone plan (`VIBEM_CLONE_PLAN`, else `meta/clone-plan.json` beside the workspace; reference repos and repos
+  without push rights are skipped) that have commits not in `merge_to`: `git fetch origin <merge_to>`; when it is not in
+  `HEAD`, `git merge --no-edit origin/<merge_to>`. A conflict, or a clean merge where a file changed on both sides,
+  stops with exit 3 `behind_merge_to` naming the files (resolve, re-run the touched tests, commit, review again).
+  Otherwise it pushes `HEAD` to the run branch (through the git proxy) and reviews with `integrate: [{repo, sha}]`.
+  A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
+  that task (`.git/vibem-review-attempts.json` in the workspace); after 3 failed attempts, or with `--no-merge`, the
+  task goes to review unmerged and its work merges when the run ends. Outside runs, in other run modes and without a
+  clone plan the command is the plain review as before. The dev harness's hand-over step teaches the loop. The MCP
+  `review_task` tool exposes `integrate` but runs no git: agents on MCP only use the CLI for this step.
+- **After per-task merges (task VM-1605, proposal VM-1592 §4.1 "What stays"):** the run-end merge of a dev run still
+  runs and carries only the leftovers (commits after the last per-task merge: handoff edits, a stopped or limited run's
+  partial work); when nothing is left it answers `up_to_date` and the run branch is deleted (providers that keep an
+  unmerged head get `deleteMergedBranch`). A failed run still does not merge, but loses at most its current task. Only
+  a run-end conflict files the fallback merge task, whose description names the tasks merged on review already, and
+  only it pauses lanes (§17.35); a per-task 409 publishes `task.merge_conflict {task_id, key, run_id, repo, base,
+  files}` and nothing else. A lost run's salvage (VM-528) files a merge task only for the commits after the newest
+  one its reviews merged (the node lists them newest first; all of them when none is listed), and its tasks merged on
+  review neither wait for that task nor for the salvage: they are test work at once. Merge runs therefore see only
+  leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
+  (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
+  (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
+- **Pre-merge gate (task VM-1696, owner request of 2026-12-12; config and matcher VM-1698, the hold VM-1702, the
+  gate run VM-1703, visibility VM-1700):** dev runs merge after their own targeted tests, so two changes that each pass may break
+  develop together and only the Nightly finds it. `merge.pre_gate {shared_paths, max_packages, max_tasks, commands}`
+  names when a branch must pass `commands` (e.g. the full unit suite and the smoke e2e tier at both widths), merged
+  with the current `merge_to`, before it merges: when a changed path (merge base → branch head) matches a shared
+  area (a file, a directory `dir/`, a glob with `*` and `**`), when it changes more than `max_packages` packages
+  (`packages|apps|libs|services/<name>`) or carries more than `max_tasks` tasks (`preGateDecision`,
+  `packages/shared/src/config/merge-gate.ts`, gives the reasons). No commands = off (the default); a branch that needs
+  no gate merges as before. **Hold (VM-1702):** a per-task merge (`integrateTask`) whose commit's paths need the gate
+  answers `held` (`held for the pre-merge gate (<reasons>); its work merges after the gate, when the run ends`) and
+  the review goes on; the run-end merge decides over the paths of each writable repo's whole branch (merge base →
+  head, `MergeSecretScan.branchPaths`; paths it cannot read count as none) and the run's task count, and holds every
+  branch of a matching run like an untrusted run's (VM-856): a hold task (`Pre-merge gate before merging run <id>`,
+  labels `merge`, `pre-gate`, backlog, no run takes it) the run's review tasks depend on, `run.merge_held` with
+  `gate: [reasons]`, and the owner-only card `Merge held for review: run <id> needs the pre-merge gate` with the
+  reasons, commits, diff stat and handoffs; **Merge** merges without a second gate, **Decline** sends the review
+  tasks back. Untrusted input takes precedence (one card, its own reasons); an owner-approved merge is not gated
+  again. **Result (VM-1704):** `POST /tasks/:id/pre-gate` (`vibem task pre-gate <hold> passed|failed`, the owner or
+  an active test run of the project) settles the hold: `passed` completes the hold task and merges the held branches
+  (queued, secret scan, no second gate); `failed` merges nothing, cancels the hold task and sends every review task
+  of the held run back to `ready` with the failures (the ones naming the task first) and the unmerged branch to
+  continue from; both publish `run.pre_gate`. Every review task goes back, not only those a failure names, because
+  none of the run's work is on the merge branch and a review task without its work would be verified against code
+  that is not there; the failures say whose test broke, so no extra fix task is filed. **Test work (VM-1706):** a
+  pending gate hold makes a test due right after merges (mode choice below, `inputs.pre_gates`); `tasks/next` of a
+  test run carries `pre_gates [{hold, run_id, reasons, repos [{repo, branch, base}], commands}]` and `vibem next`
+  prints them first with the steps (a scratch branch from `origin/<base>`, merge each held branch, the commands in
+  order, report; never fix the branch). Test runs of a project with gate commands get the harness block "Pre-merge
+  gates come first". **Batch (VM-1707):** several pending gates are one batch: every held branch merged onto the
+  merge branch together, the commands once, then `vibem task pre-gate <hold> passed|failed --and <other holds>` (one
+  report per hold, the note names the batch). Results are not cached: a hold is settled once (a pass merges it, a
+  failure cancels it) and a new hold always carries new commits, so no (`merge_to`, branch) pair is checked twice.
+  Scenario `scenarios-pre-gate.e2e.test.ts`: a shared-path branch that breaks `test.sh` is held, the next run is a
+  test run that reports the gate failed and the task goes back unmerged; a branch outside the shared areas merges
+  as before. The card stays the owner's override. The values planned for this repo (VM-1701): shared paths
+  `packages/shared/src/config/`, `packages/master/src/config/`, `packages/web/src/pages/settings/` (settings and
+  config), `packages/web/src/pages/FirstRunChecklist.tsx`, `packages/web/src/auth/` (setup and first
+  run), `packages/master/src/scheduler/`,
+  `packages/master/src/runs/service.ts` (scheduler and runs), `packages/master/src/prompts/`,
+  `packages/agent-adapters/src/` (prompts and harness), `packages/web/src/shell/`, `packages/web/src/ui/` (the web
+  shell), `e2e/fixtures.ts`, `e2e/helpers.ts`, `e2e/playwright.config.ts` (e2e helpers); `max_packages` 3, `max_tasks`
+  5; commands `pnpm test` and `pnpm build && pnpm e2e` (the default smoke tier runs desktop and phone).
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
@@ -2288,6 +2602,55 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
   after approval, and gates with `gate_hooks.<gate>` are performed by the `gate_action` master job (signed webhook,
   result in the item thread). Rejections end the wait with exit 1 and run nothing.
+- **Flaky-test registry (task VM-1669, part of VM-1663, proposal VM-1597 §3.9):** the master keeps one record per
+  test of a project (`flaky_tests`: file + name, occurrences, first/last seen, the last 20 run ids, the last
+  first-attempt error, the linked task, quarantine). Test runs and the gate report a test that failed and passed on the
+  rerun with `POST /projects/:id/flaky-tests` (`vibem test flaky <file> <name> [--error t]`; a run reports for itself).
+  The first occurrence is only recorded; the second files one bug task (label `flaky`, source `test`, title
+  `Flaky test: <name> (<file name>)`), later ones note it. Before filing, an open flaky-labelled task whose title or
+  description names the file and the test is linked instead; a linked task that was closed gets a fresh task when the
+  test flakes again (`task_reopened`). At start, open flaky-labelled tasks whose title names a test file are linked as
+  file-level records (name `*`, never reported directly); the first report of a test of that file joins that task. The
+  owner quarantines a test (`PATCH /projects/:id/flaky-tests/:fid`, owner only; `vibem test quarantine <file> <name>
+  [-m why] [--off]`): the record keeps counting, the linked task gets a note, and the gate runs and reports it without
+  failing on it. `vibem test flakes [--quarantined]` lists the records, most recently seen first.
+  The project Runs tab (VM-1671) shows a **Flaky tests · last 30 days** card below the model scorecard (phones: below
+  the run list): reports per day as bars (each record keeps its last 100 report times, `seen`), the ten tests flaky
+  most often in the window with their linked task and a `quarantined` mark, and for the owner a Quarantine / Lift
+  quarantine toggle per test (`PATCH /projects/:id/flaky-tests/:fid`).
+  The gate's side (VM-1670, `scripts/flaky-registry.mjs`): inside runs (`VIBEM_RUN_ID`, or `VIBEM_FLAKY_REGISTRY=1`;
+  `0` turns it off) `pnpm test` (`scripts/test-rerun.mjs`) and the e2e step (`scripts/e2e-select.mjs`) report every
+  test that passed on the rerun (vitest: file + full name; Playwright: `e2e/<file>` + the title path without the
+  project) with its first-attempt error. Quarantined tests come from `VIBEM_QUARANTINE_FILE` (the JSON of
+  `vibem test flakes --quarantined --all --json` or `[{file, name}]`; how GitHub CI gets them) or the registry; a
+  vitest file whose tests that failed twice are all quarantined, and an e2e step whose every failure is quarantined
+  (each run left a report, no error outside a test), pass and print `quarantined: failed`, also in the gate summary.
+  A registry that cannot be read tolerates nothing.
+- **Cycle measures (task VM-1600, proposal VM-1592 §2.1/§8):** `GET /projects/:id/cycle/stats?days=7[&until=]`
+  (`vibem cycle stats [-p] [--days n] [--until t] [--json]`) measures the work cycle of a window from what is stored
+  — no table of its own: runs by their `ended_at`, events by their time. Run-end merges count per `run.merged` /
+  `run.merge_conflict` of a run that still exists (a run with two repos merges twice; the `branch_deleted` cleanup is
+  not a merge), split by run group (`dev`, `dev_main`, `dev_lane`, `test`, `merge`, `research`, `design`) and, for dev
+  runs, by run length start → end (`<20`, `20-40`, `40-80`, `>80` minutes, lower bound inclusive). Review → verified
+  runs from a task's last move into review (looked up to 30 days before the window) to its `verify`; a rejection is
+  any review → ready (reject, release after a lost run, a reopened parent). A gate session (`test_role = gate`) fails
+  when it ends `failed` or `lost`; tasks released after a failure are the `released` moves of a run that ended
+  `failed` or `lost`. Also merge runs (count, per week, minutes, tasks each), tasks per dev run and the context share
+  at the end of dev runs (`context_tokens / context_window`). Percentiles are nearest rank. Per-task merges (VM-1605):
+  `merges` = merged repos (`task.merged`) + conflicts (`task.merge_conflict`), `attempts_over_one` = tasks with a
+  conflict, `latency_minutes` = the review's request → result (`waited_ms`, queue wait included); fallback merge tasks =
+  run-end conflicts of dev runs; both `null` in a window without per-task merges. Footprints (VM-1610, §17.35):
+  `hot_files` as of the window's end, and over the tasks whose latest per-task merge falls in the window their
+  footprint sources (paths, text, learned, none — lane globs are not kept per task) and, for every pair of them in
+  progress at the same time (first start → latest merge) in different runs, predicted overlap (footprints overlap,
+  learned only from tasks merged before the task started) vs actual overlap (both changed one non-hot file of one
+  repo): `missed` = actual not predicted, `false_alarms` = predicted not actual, precision and recall; `null` without
+  per-task merges in the window. Owner checks (VM-1662): `owner_task` items answered `done` or `failed` in the window,
+  the share answered `failed`, split by where the run checked them first (`verified_in` of their `## Evidence`
+  section; `unknown` before it). The other workflow v2 measures
+  (cycle time, minutes dev idled on a full cycle) are present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
+  reproduces the proposal's baseline: 65 merge runs, 66 conflicts in 348 run-end merges (19 %), review → verified
+  median 1.0 h, p90 2.5 h.
 
 ### 6.6 Takeover
 `Take over` on a running run: interrupts it, pauses the project loop, opens the same provider session (resume) as an
@@ -2308,7 +2671,7 @@ the run page's message box, `vibem run say`) resume the same provider session in
   `inbox.answered`, `project.created|resumed|updated`, `config.changed`, `node.*` (coalesced; passes never overlap).
   Free slots = `max_parallel_runs` − active (queued/starting/running) dev/test/merge runs. Candidates: active
   projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
-  `schedule.work_windows` (owner time zone), whose §6.2 choice has work (the choice honours `schedule.mode_windows`). Order: yielding projects last when others
+  `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
   wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
   recently run (never-run first). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is
@@ -2437,6 +2800,19 @@ event's `data.placement`.
   (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
+- Limit-aware placement (VM-1655, proposal VM-1597 §3.1 phase 1): a blocking window (5 h / weekly) reported at
+  98 % or more, or with status `rejected`/`limited`, with a future reset takes no new run, although the account stays
+  `ok` (the scheduler's explanation: `<name> at its limit until <reset> (<window> 99%)`). Among the usable accounts a
+  subscription whose 5 h window has less room left than the run's expected cost (measured capacity × (1 −
+  utilization), VM-969; an implausible estimate gives way to its peers' or plan's, VM-1163; expected cost = median of
+  the last runs of the project and mode, VM-968) is skipped (`<name> 5h window too full for the run (about $x of $y
+  left, run about $z)`); without a reported utilization, a measured capacity or a cost history nothing is skipped.
+  The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
+  between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
+  once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
+  Settings › Limits warns when a fallback provider (`limits.fallback.<mode>`) can run on fewer than half of the nodes
+  (a vault account runs everywhere, a node login only where it is logged in). Resuming a limited session (change 3)
+  is a later task.
 - On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
   set <a> --disable`) without deleting it or narrowing its projects — selection skips it for every mode (controller and
   forced runs too; the scheduler's explanation says `<name> disabled`), sessions already using it finish; `--enable`
@@ -2508,8 +2884,7 @@ event's `data.placement`.
   stored apart from the item (table `inbox_secrets`), so no item read, list, event, Activity entry, notification or
   controller transcript carries it; only the owner reads it (`GET /inbox/:id/secret`, the inbox's "Show the line"),
   and it is deleted when the item closes (answered, resolved or expired). Project controllers and runs get 403, also
-  under `allow_all` (both routes and the secret read stay on the never-list). The node image build line
-  (`POST /registry/node-image-bootstrap`, a scoped registry token) stays the owner's.
+  under `allow_all` (both routes and the secret read stay on the never-list).
 - **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
   owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
   the global config for the global controller — the controller also passes owner-only API routes and the opened inline
@@ -2578,8 +2953,7 @@ event's `data.placement`.
   (`vibem node exec <node> [--as host] -- <script>`, VM-347: as the node's user, or root on the machine where the
   owner set the node's `runtime.allow_host_exec` — that opt-in stays the owner's in danger mode too — with the owner's
   approval for each root call; audited `node.exec` with the node), plus the first-class ops that already exist: the
-  registry CA in Docker's `certs.d` (written by the node at every connect and before registry work, VM-292/451), node
-  images built natively and pushed (`vibem node image build`, VM-277), recreating `vibem-node` on the master's image
+  registry CA in Docker's `certs.d` (written by the node at every connect and before registry work, VM-292/451), recreating `vibem-node` on the master's image
   (`vibem node update`, also for a protocol-mismatch node through the update offer, VM-448/466), disk GC and prunes,
   node logs (`vibem node logs`, VM-470). Tests: `packages/master/test/node-exec.test.ts` (danger mode case), the
   cluster IT's node exec scenario.
@@ -2608,12 +2982,14 @@ event's `data.placement`.
   a running session is never cut off mid-turn. Task VM-78: the context is the session's **current** context
   (`run.context_tokens`: the latest model call's prompt — uncached + cache read + cache write — plus its output, from
   the adapters' `context` event; a compaction resets it until the next call; sessions without it fall back to the old
-  estimate `usage.input + cache_write + output`). The threshold is `controller.refresh_after`: ≤ 1 a share of the
-  session's context window (default 0.8), > 1 tokens; the legacy `refresh_after_tokens` still wins when set. The
+  estimate `usage.input + cache_write + output`). The threshold is the controller's context warning
+  (`context_limits.controller.warn`, `global_controller` for the global controller; VM-1679, which replaced
+  `controller.refresh_after(_tokens)`): ≤ 1 a share of the session's context window, else tokens (default 400k) capped
+  at 80 % of a known window. The
   window (`run.context_window`) is what the provider reports (Claude `modelUsage.<model>.contextWindow` of each result;
   a new session starts with the last one known for its account and model), else a per-provider fallback table in
   `packages/agent-adapters` (`contextWindowOf`: Claude 200k, Codex 272k — Codex reports none); with no window at all
-  a share falls back to 150k. The chat status bar's meter shows `used / window` with a tick at the threshold (yellow
+  a share applies to an assumed 200k window. The chat status bar's meter shows `used / window` with a tick at the threshold (yellow
   past it, red from 95 % of the window; without a window the threshold is the limit, marked "(refresh)"), its tooltip
   names model, window and where the threshold comes from; past the threshold a note under the bar says when the
   refresh happens (next message, once idle) and offers **Fresh context now**. Manual chats show the window only.
@@ -2887,8 +3263,8 @@ event's `data.placement`.
   **Handing over before the limit** (task VM-84, part A): a work run's prompt says when it ends (run context: "Time
   limit: N min — this run ends at <UTC time>", computed at dispatch) and that it keeps its tasks' handoffs current —
   after every commit and before every long step (gate, builds, e2e, image builds): done with SHAs, left, how to
-  verify, gate status. With less than `modes.<mode>.min_minutes_for_new_task` left (capped at a quarter of the limit;
-  the owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
+  verify, gate status. With less than min(30, ⌊limit / 4⌋) minutes left (derived from the run's limit, VM-1601; the
+  owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
   `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. The richer automatic handoff
   is task VM-170 (above, §16 rules).
   **The limit is fixed at start** (task VM-171, part D): dispatch stamps `stamps.max_run_minutes` (the mode's
@@ -2900,8 +3276,8 @@ event's `data.placement`.
   that mode. The run header shows `used / limit min · ends <time> · config at start` (`; config now N min — next runs`
   when it differs, `set by the owner` after a live change). Extending a running run stays the owner's `time_limit`
   control (+30 min).
-  **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (`modes.<mode>
-  .warn_before_minutes`, at most a quarter of the limit; none for controller/chat or 0). The node arms it with the
+  **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (min(15, ⌊limit /
+  4⌋), derived from the mode's `max_run_minutes` since VM-1601; none for controller/chat or 0). The node arms it with the
   time-limit timer (an owner `time_limit` change re-arms both; a limit already closer warns at once; once per run) and
   writes `[VibeMachine] N minutes left in this run: update the handoffs of your tasks now, start no long steps, finish or
   hand over.` into a session with live input (Claude: a plain user message, which also starts the next turn of a session
@@ -3007,12 +3383,20 @@ routing stays in Settings.
   to `/inbox?item=<id>` instead of the inbox list and goes to every channel that `notifications.routes.digest` (default
   `[webpush]`) or a held kind's route names; with nothing held the item is announced by its own title (route `digest`).
   The tick creates the item first, so the same held notifications never go out twice.
-  *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id, controller_chat}`, links via `notifications.ui_url`, channel
+  *Where a channel's settings live (VM-1693, Settings v2):* each built-in channel sends through its notify integration —
+  the enabled row of that provider named like the channel (`telegram`, `ntfy`, …), else the one migrated from the
+  retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
+  a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
+  row's `url`, its credential the row's `auth` (vault secrets), its destination the row's `settings`; Settings ›
+  Notifications keeps the switches (`notifications.channels`), routing, quiet hours and approvals. Editing a row's
+  url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
+  *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
+  `controller_chat`), links via `notifications.ui_url`, channel
   `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`
   (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
   message answers it with the text — both as the owner, only from the configured chat.
-  *Chat with the global controller (task VM-842, decision of 2026-12-07):* with `notifications.telegram.controller_chat`
+  *Chat with the global controller (task VM-842, decision of 2026-12-07):* with the integration's `controller_chat`
   (default off) a message from the configured chat that answers no item goes to the global controller (as the owner,
   message meta `via: telegram`; the bot shows "typing"); the text of its turn comes back as one message (cut at 4000
   characters) when the turn ends. Approvals the global controller creates (confirmations of destructive calls, gated
@@ -3028,26 +3412,26 @@ routing stays in Settings.
   answer link and shows the result). The switch is checked again when a button is pressed, so turning a channel off
   disables buttons already sent. Settings › Notifications › "Approvals from notifications" shows the switch, the
   overrides and a warning while any channel may approve (a hijacked Telegram account or a readable ntfy topic could
-  approve deploys). All of `notifications.*` is owner-only config (security keys, task 306): a controller that could
-  redirect a channel could approve its own gated actions.
-  *ntfy (task 289, decision 48):* `notifications.ntfy {server (default https://ntfy.sh), topic, token_secret}`, channel
+  approve deploys). All of `notifications.*` is owner-only config (security keys, task 306) and so are the channel integrations' url,
+  settings and credentials: a controller that could redirect a channel could approve its own gated actions.
+  *ntfy (task 289, decision 48):* integration `ntfy` (url = the server, default https://ntfy.sh; setting `topic`; auth `token`), channel
   `ntfy`; JSON publish with title, priority (urgent 5 … low 2), tags, click URL (`notifications.ui_url`) and, for
   answerable inbox items, up to three `http` actions that POST to `/api/v1/notifications/answer/<token>` — a public
   endpoint whose token names item + option + channel (`n` ntfy, `w` web push), expires after 7 days and is HMAC-signed
   with a key the master generates into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no
-  longer open afterwards); approvals only while that channel may answer them (above). Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
+  longer open afterwards); approvals only while that channel may answer them (above). Pick a long random topic (public topics are readable by name). Compose
   profile `ntfy` runs a self-hosted server (64 MB) for LAN/VPN-only push.
-  *Discord (task VM-839):* `notifications.discord {secret, channel_id}`, channel `discord`: `secret` names the vault
+  *Discord (task VM-839):* integration `discord` (auth `token`, setting `channel_id`), channel `discord`: the token is the vault
   secret holding a channel webhook URL (or a bot token, then `channel_id` is the channel the bot posts to). One
   message with an embed (title, body, emphasised notes, a colour per urgency, the item's link in `notifications.ui_url`
   as the embed URL), no mentions. Discord has no answer buttons (its link buttons only open a URL; our answer links
   are POST-only, and interactive buttons need a public interactions endpoint): inbox items list their options and
   are answered in VibeMachine, so `discord` has no approvals override. Routed like the others (routes, quiet hours,
   digest); `POST /notifications/discord/test` posts a test message. Not part of the master-down watchdog yet.
-  *Slack (task VM-840):* `notifications.slack {secret, channel_id, app_token_secret}`, channel `slack`: `secret` names
-  the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`, scope `chat:write`), then `channel_id`
+  *Slack (task VM-840):* integration `slack` (auth `token`, extra secret `app_token`, setting `channel_id`), channel `slack`: the token
+  is the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`, scope `chat:write`), then `channel_id`
   (C…) is the channel it posts to. One Block Kit message (bold title linking to the item, body, notes, link unfurling
-  off, text escaped so no `<!channel>` or link markup gets through). Answer buttons need `app_token_secret`, an
+  off, text escaped so no `<!channel>` or link markup gets through). Answer buttons need the `app_token`, an
   app-level token (`xapp-…`, scope `connections:write`) of the same Slack app with Socket Mode and Interactivity on: the
   master keeps a Socket Mode WebSocket open (`apps.connections.open`) and presses arrive over it, so no public
   interactions endpoint is needed (like Telegram's long poll). A press is acknowledged, answers the item as the owner
@@ -3056,19 +3440,19 @@ routing stays in Settings.
   who answered what; already answered items, unknown items and presses from another channel than `channel_id` get an
   ephemeral reason. Without the app token items list their options and are answered in VibeMachine.
   `POST /notifications/slack/test` posts a test message.
-  *Matrix (task VM-840):* `notifications.matrix {homeserver, token_secret, room}`, channel `matrix`: one `m.notice`
+  *Matrix (task VM-840):* integration `matrix` (url = the homeserver, auth `token`, setting `room`), channel `matrix`: one `m.notice`
   per notification (plain body and `org.matrix.custom.html`, escaped) into the room (`!id:server` or `#alias:server`,
   resolved through the room directory) that the account behind the access token has joined. Matrix has no buttons:
   items list their options and link to the item. `POST /notifications/matrix/test` posts a test message. Slack and
   Matrix are not part of the master-down watchdog yet.
-  *Email (task VM-841):* `notifications.smtp {server, security, username, password_secret, from, to, allow_self_signed}`,
-  channel `smtp` (label Email): `server` is `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
+  *Email (task VM-841):* integration `smtp` (url = the server, auth `basic` = username + password, settings `from`, `to`, `security`,
+  `allow_self_signed`), channel `smtp` (label Email): the url is `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
   TLS, 465), `security` overrides (`none` only for a local relay: the UI warns), login with the password from the
   vault, sender and up to 20 recipients. One multipart message (text and HTML, linked title, body, notes, options,
   `Auto-Submitted: auto-generated`) per notification; the morning digest is one message with every held notification.
   The master speaks SMTP itself (`integrations/smtp-client.ts`; the usual library is MIT-0, outside the licence
   policy). `POST /notifications/smtp/test` sends a test message.
-  *Webhook (task VM-841):* `notifications.webhook {url, secret}`, channel `webhook`: every routed notification is a
+  *Webhook (task VM-841):* integration `webhook` (url = the receiver, auth `token` = the signing secret), channel `webhook`: every routed notification is a
   `POST` of JSON `{event: notification|ping, delivery, sent_at, key, title, body, urgency, url?, notes, options [{id,
   label}], project_id?}` with `X-VibeMachine-Event`, `-Delivery`, `-Timestamp` (unix seconds) and
   `X-VibeMachine-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>`; receivers verify in constant
@@ -3084,7 +3468,23 @@ routing stays in Settings.
   (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
   new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
   `GITEA_TOKEN_<host>`, checked before setup with `POST /auth/setup/git-test`, which needs the same setup code) or a
-  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **Login is always required** (owner
+  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **First-run defaults** (VM-1658): the
+  same step shows, editable, the browser's time zone (→ `schedule.timezone`: quiet hours and the digest) and the address
+  the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
+  on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
+  when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
+  'setup code'` (Compose) and `journalctl -u vibemachine-master | grep 'setup code'` (native, whose installer prints the
+  machine's address and the code itself). **Guided first run** (VM-1657, owner
+  decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
+  5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
+  existing repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key; a template
+  and its sample task, checked by default). A session flag keeps the wizard open across a reload until it is finished
+  or skipped. The dashboard then shows a checklist (owner only) — AI account → project → task → first run — with a
+  progress line ("3 of 4 done") and **Start the first run** (`POST /projects/:id/runs`) once the first three are done
+  and nothing runs; it hides once the install's first run succeeded. That run is recorded once on the owner row
+  (`first_run_id`, `first_run_at`; local, never sent anywhere; the migration records it from the runs table on
+  installs that had one), `GET /auth/me` gives the owner `first_run {setup_at, run_id, run_at, seconds}` and
+  Settings › About shows "First run: 42 min after setup". **Login is always required** (owner
   decision 40, task 225): sessions use a **48 h sliding expiry** — every request within 48 h of the last activity
   extends it and the cookie is re-issued with a Max-Age matching the new server-side expiry, so daily use never asks
   for the password; 48 h without activity → login — with an **absolute maximum of 30 days** after the login (the
@@ -3177,7 +3577,7 @@ routing stays in Settings.
 - **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
   setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
   `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
-  activity, lanes, milestones, artifacts, git, repos, environments, nodes, config, accounts, integrations,
+  activity, lanes, milestones, artifacts, git, repos, nodes, config, accounts, integrations,
   automations, schedules, skills, tools, secrets, tokens, safety, projects, system) are listed
   with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
   shipped values are today's rights (VM-803 §2.2), and each right that VM-878..888 change lands there as a new default.
@@ -3193,7 +3593,7 @@ routing stays in Settings.
   can reach is mapped to one capability (`packages/master/src/auth/permission-routes.ts`; the master's internals and
   the owner's own session — sign-in, devices, backups, database admin, terminals, provisioning — and a run's own
   protocol calls stay scope-only). The caller's role comes from its token (a run's mode; a test run in a project with
-  `parallel.max_test_sessions` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
+  `parallel.test_sessions` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
   caller's own project (the global controller: the target project). A layer's explicit `allow` opens the route even
   where its scope did not list the caller (the owner may grant anyone anything, up to `{"*": "allow"}`), an explicit
   `deny` refuses it with 403 `details.reason: permission_denied` (capability, role, value, source layer, key), and
@@ -3268,7 +3668,7 @@ target b (the task that changes it in the reason). Columns: D dev · T test (a p
 (a workshop chat, `workshop_chat`, has the same rights) · PC project controller · GC global controller.
 A chat of the global controller's own (internal) project — `vibem chat new -p <internal>`, the node provisioning
 agent — is a **Ch** like any other: a `run:<id>` token confined to that project, not the global controller's rights
-(no other projects, node images or inspection, global config; VM-893, asserted in `rights.e2e.test.ts`). The chat
+(no other projects, node inspection, global config; VM-893, asserted in `rights.e2e.test.ts`). The chat
 start says so (CLI `rights:` line, the New chat dialog); for global reads ask the global controller itself.
 
 **Tasks**
@@ -3415,6 +3815,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
   lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
   installed version (task 257).
+- Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
+  host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
+  out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
+  agents" toggle, VM-821). A list the owner set is used as it is. `GET /projects/:id/mcp` says what happened in
+  `repo_host` (shown on the project's MCP card and by `vibem mcp ls --mode`), and its cost sum follows it.
 - Implemented (task 136): catalog entries carry `scope/project_id, install, headers, enabled, tool_allowlist,
   resources, notes`; CRUD + import as in API.md. `{{secret:NAME}}` references are resolved on the master into the
   **session env** of runs whose effective `mcp.<mode>` includes the server (delivered with the other session secrets
@@ -4335,6 +4740,10 @@ Saving copies the project's entities except owner-only machine settings (danger 
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
 checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
 global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
+Every built-in has a **sample task** (VM-1657, `ProjectTemplate.sample_task {title, description, acceptance}`; null
+for custom templates): "Add a README section" (generic, docs-only) or "Run the tests and fix one failure" (node-ts,
+python-uv, rust, android). `POST /projects {sample_task: true}` files it `ready` as the owner's chore (label `sample`),
+so the first run has something small and real to do; the guided first run asks for it by default.
 Web UI (task VM-776): the New project dialog's `TemplatePicker` (built-ins in their canonical order, then custom ones,
 each with title and description; `generic` preselected), Settings › Templates (every template with its bundle summary,
 Show for the whole bundle, Delete for custom ones) and Project settings › General › Save as template (name proposed from
@@ -4451,8 +4860,8 @@ present, respects `.gitignore`, and no extra tool goes into any image (decision 
 preview --blocks` / `PromptPreview.context` list the providers with their budgets and config sources.
 
 ### 17.18 Entity history and undo (owner 2026-11-25)
-Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations,
-environments and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
+Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations
+and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
 written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
 version** (a new version, never destructive; a task's status is not written back directly but moved through the
 state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
@@ -4478,6 +4887,20 @@ times in a row (an accepted creating call resets the streak) as a loop, like `ap
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+**Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
+(task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
+steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run
+(`stamps.soft_stop {kind: guard|budget|controller|system|context, reason, actor, at, until}`, event `run.steer`;
+`context` = past the critical context threshold, VM-1679); 2 minutes
+later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
+node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
+usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during
+the window: creating calls stay refused, and after an `api_calls` trip only 30 plain calls pass (`WIND_DOWN_CALLS`,
+enough for handoffs, reviews and the summary). A run that is not running on a node, or whose session takes no live
+input (Codex, scripted sessions), is stopped at once — still through its node, so its commits are pushed. The owner's
+stop and kill, a run stopping itself, and the time limit (§6.1 step 7, which has its own warning and grace) are not
+soft. The run page shows `stopping (<kind>) at HH:MM` during the window and `stopped (<kind>): N commits saved`
+afterwards. The research harness tells runs to commit the proposal before they file its follow-ups.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
@@ -4488,7 +4911,7 @@ as `run.guard_raised`, filed as a low-urgency, non-blocking info item, and the r
 first, raise once to that number, then file; more than the maximum → a follow-up research task with the rest.
 
 ### 17.20 Jobs (long-running operations)
-Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|node.image_build|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope
+Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope
 (project/node/global), status (queued|running|succeeded|failed|cancelled), progress (0–100 + message), logs,
 result, attempts, max_attempts, created_by, started/ended}`. Long operations return `202 {job_id}`; `vibem job
 ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to
@@ -4550,10 +4973,31 @@ providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, mo
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
 be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
 `limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
-`Run.stamps.model_reason`. A model that evidently belongs to another provider than the chosen one (Claude names
+`Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
+(VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
+VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)
+and "≥ 80 % of the daily budget → sonnet low" (inert while `budget.daily_usd` is null, the default). The config
+migration sweep drops stored copies of them (exact match) with a notice; an installation with runs on the built-in
+rules gets one notice (migration 0138). A budget rule is still a condition a project can use (`min_budget_pct`).
+A model that evidently belongs to another provider than the chosen one (Claude names
 `claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
 by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
 project runs `gpt-6-luna`, not the Claude default (task 317).
+
+**Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
+task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
+Claude dev run of a size S task to `claude-sonnet-5-5` and give a size L dev run effort `high`; the old `small` label
+rule is gone — migration 0136 sets size S on tasks labelled `small` (the label stays). Whether a cheaper profile is
+good enough is measured, not guessed: `GET /projects/:id/cycle/models?days=30[&until=]` (`vibem cycle models`, the
+"Models" card on a project's Runs tab) lists per mode × model × effort the work runs (dev, test, merge, research,
+design) that ended in the window, the failed or lost ones, the median cost, the median share of the account's measured
+5 h capacity (accounts without one are left out), and the verdicts: a task verified or rejected counts for the test run
+that judged it and for the run whose latest review it judged (reviews looked up to 14 days before the window), a
+reopen of a verified task counts for both runs as well; rejection rate = rejected / verdicts, reopen rate = reopened /
+passed. Built from stored runs and `task.updated` events through the cycle stats repository (VM-1600), no table of its
+own. A finding names a cheaper profile of a mode — median cost at most 80 % of a dearer one's, rejection rate at most
+1 point above it, both over at least 30 verdicts (`SCORECARD_MIN_VERDICTS`) — e.g. "test: claude-sonnet-5-5 low
+rejects as often as claude-opus-5-5 low (…), at 13 % of the cost"; it informs the owner's rules, it changes none.
 
 ### 17.24 Inbox auto-resolve and owner timezone
 Inbox items with a default may set `auto_resolve_after` (per type/urgency defaults in config; never for approvals
@@ -4636,8 +5080,8 @@ full backups and `vibem-master restore` are in §15.
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
-  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
-  `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
+  `vibem.kind (run|controller|chat|test_stack|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
+  `vibem.run`, `vibem.task`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
   `vibem.node` (ULID of the creating node; task 232). Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
@@ -4649,7 +5093,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   project), networks, and host units. Unmanaged containers on a node are shown **read-only** in a separate section
   (owner can opt in to control them per node).
 - **Views.** Project → **Containers** tab: everything of the project across nodes, grouped by kind (runs, test
-  stacks, environments, browser/terminal sessions, MCP installs), plus project images (base → project image lineage,
+  stacks, browser/terminal sessions, MCP installs), plus project images (base → project image lineage,
   versions, size, last used) and volumes (workspace, caches). Node page → **Docker** section: everything on that node.
   Dashboard: counts of running containers and disk used by images/volumes.
 - **Actions** (API, CLI `vibem container|image|volume …`, MCP, UI): logs (tail/follow), inspect, stop, restart,
@@ -4663,8 +5107,8 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   `vibem.allow-unmanaged-control=true`; project controllers: their project's objects; run tokens: their run's
   containers) and re-checked on the node (`vibem.managed` label). Prune (task 247): a `docker.prune` job per node or
   project, a preview by default; it removes only managed objects — stopped containers not of active runs, images no
-  container uses except the newest of each project, and volumes of throwaway kinds (test stacks, environments, MCP
-  installs, jobs, browsers) — each through the same authorised, audited path; objects a run labelled `vibem.keep=true`
+  container uses except the newest of each project, and volumes of throwaway kinds (test stacks, MCP installs,
+  jobs, browsers) — each through the same authorised, audited path; objects a run labelled `vibem.keep=true`
   are never pruned (the node removes kept run images after their TTL). The Containers page's **Clean up** (VM-1019)
   previews it with an optional age limit (`older_than_days`), lists each object with its size, and applies only the
   objects the owner leaves selected (`only`; planned again from a fresh inventory). Log follow (task 258): `GET
@@ -4672,7 +5116,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   until the container stops or the client disconnects — a `logs.open` stream on the node channel (protocol 10) that
   reuses the tunnel's stream messages and credit window (a slow reader pauses the Docker log stream), authorised like
   the one-shot logs. Exec into a container terminal is part of the terminals work (§14.1, task 169).
-- **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
+- **Hygiene.** Orphan detection: a managed container/unit whose run/session has ended (or whose project is
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.
   Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
@@ -4681,7 +5125,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   or unlabelled ones of older versions, are never orphans (task 232). Views carry
   `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
   was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
-  `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Environments/sessions join when they exist.
+  `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Sessions join when they exist.
 
 ### 17.29 Live run monitor and manual control (owner 2026-11-25)
 The owner can see **everything a run has started right now** and control it by hand without taking the run over.
@@ -4740,8 +5184,8 @@ The owner can see **everything a run has started right now** and control it by h
   after a result when a message stays unanswered (folded into the running turn), so sessions never hang on open
   input. **Waiting sessions (VM-213):** a turn that scheduled a wake-up (Claude `ScheduleWakeup`) or started a
   background job (`Bash` with `run_in_background`, `Monitor`) leaves the session alive; stdin then stays open until
-  the next turn starts (bounded: the wake-up time + 5 min, a background job `runs.background_hold_minutes`, default
-  10), so a steer starts the next turn at once and steer works in the woken turn too. **VM-338:** the node tracks each
+  the next turn starts (bounded: the wake-up time + 5 min, a background job 10 min, `RUN_BACKGROUND_HOLD_MINUTES`,
+  a setting until VM-1601), so a steer starts the next turn at once and steer works in the woken turn too. **VM-338:** the node tracks each
   job by its call id from the adapter's `background_task` events (started/running → pending; the
   `<task-notification>` completion, failure or kill, or a `KillShell`/`TaskStop` call naming it → done) and holds only
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
@@ -4757,7 +5201,7 @@ The owner can see **everything a run has started right now** and control it by h
   transcript ("no process left…"), and the run log gets the `session` info step "finished, waiting for N leftover
   background command(s) (…) (kills at HH:MM UTC…)"; a `leftover` transcript event (`state: waiting`, `until`,
   `commands`) puts the same on the run page and in `vibem run top`/`show` (activity `leftover {until, commands,
-  killed_at}`). `runs.leftover_grace_minutes` (default 5) after the close the node stops the session and everything
+  killed_at}`). 5 minutes (`RUN_LEFTOVER_GRACE_MINUTES`, a setting until VM-1601) after the close the node stops the session and everything
   in it — run-log step "killed leftover background: <commands>", the open jobs `killed` in the transcript, `leftover`
   `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …")
   when its last result was ok, with the usual push and merge. Foreground Bash calls the CLI moved to the background
@@ -5295,15 +5739,25 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
   which is never moved on the mirror (a different tag of that name fails the push).
-  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. the old Gitea after a move to
-  GitHub) whose auto pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still
-  runs; only `false` is stored. Repos page: a **Public mirror** switch in the mirror dialog and a `private` pill;
+  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. a self-hosted backup) whose auto
+  pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still runs; only `false` is stored. Repos page: a **Public mirror** switch in the mirror dialog and a `private` pill;
   CLI `vibem repo mirror add … --private`, `repo mirror set … --private|--public`, `repo set --mirror name=url,private`.
   Failures (task VM-59): the job error names the step (fetch from the source / push to the mirror), keeps git's
   `remote:` lines (up to 2000 characters) and adds a hint for the usual causes (credential refused, token without
   write access, non-fast-forward, branch protection/ruleset, GitHub push protection, repo not found). A push that
   fails for good raises a `health` item at once (key `mirror:<repo id>:<mirror>`, with the error and the retry
-  command); the mirror's next successful push (`repo.mirrored`) resolves it. Setting up a public GitHub mirror:
+  command); the mirror's next successful push (`repo.mirrored`) resolves it.
+  **Diverged mirrors** (task VM-1561): when the mirror's branch has commits the source lacks (someone pushed to the
+  mirror directly), the job fails at once before the scan (result `{status: diverged, mirror_sha, dropped[{sha,
+  author, date, subject}] (≤ 50), dropped_count}`; the mirror's branch is fetched into the cache to list them) and opens
+  one owner-only approval item per repo/mirror/branch instead of a health item, "Mirror diverged: <repo> <branch> on
+  <mirror>" (gate `mirror_reset`, raised by the master only) listing the commits a reset drops, with **Reset mirror to
+  source** (pushes again with `reset_from` = the head shown) and **Leave diverged**. `reset_from` (also `vibem repo
+  push-mirror … --reset <mirror sha>`) overwrites the mirror's branch with `--force-with-lease` on that head: a mirror
+  that moved since is refused with the new list. A one-way mirror (`force: true`, only `true` is stored; Repos page
+  **One-way mirror** switch and `one-way` pill, `vibem repo mirror add|set … --force`, `set … --no-force`) resets on
+  its own the same way. Every reset is logged as `repo.mirror_reset {repo, mirror, branch, sha, from, dropped,
+  dropped_count, job_id}` and the job log lists the dropped commits. Tags are never reset. Setting up a public GitHub mirror:
   `docs/PUBLISHING.md`. Managing mirrors (task VM-870): the Repos page's Mirrors section per repo (owner: add / edit /
   remove, the `auto` switch, credential picked from the vault or pasted, "Push now" with a branch; last scan, last push
   and the last push result per mirror; a note with a link to the gates setting when `push_public` is gated; read-only
@@ -5456,22 +5910,60 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
-when parts are independent, and then up to `parallel.max_lanes` dev runs of the project run at once.
-- `parallel.max_lanes` (config, global/project; **default 1** = no parallelism). **Only the owner** raises it (Settings
+when parts are independent, and then up to `parallel.dev_runs` dev runs of the project run at once.
+- `parallel.dev_runs` (config, global/project; **default 1** = no parallelism; VM-1642, proposal VM-1592 §4.2: it
+  replaces `parallel.dev_runs`, and stored layers migrate with the value as it is and a notice) = the total dev runs
+  of the project at once, lanes included. **Only the owner** raises it (Settings
   or CLI/UI by hand; it is an owner-only key like the security keys, controllers cannot change it). Once the owner
   allows more than 1, the controller (or owner) may open lanes up to that number; without lanes everything stays in
   one stream.
+- **Task footprint** (VM-1643, proposal VM-1592 §4.2; `footprint.ts` in `@vibem/shared`): the path globs a task is
+  expected to change, from the first source that gives one — the owned paths of its open lane, its `paths` field
+  (`vibem task add|set --paths <glob,…>`, `none` clears; the task form and drawer; MCP `create_task`/`update_task`),
+  then the repo paths named in its title, description and acceptance (a token counts when its last segment is a file
+  name, it has a wildcard or ends with `/`, or it starts with a usual repo directory such as `packages/`, `docs/`,
+  `scripts/`, `e2e/`; URLs, host names, absolute and `..` paths and `a/b` word pairs do not), cut to two directory
+  levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
+  `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`; last, **learned** (VM-1610): the
+  directories (cut the same way; a repo-root file stays a file) that the newest 10 related tasks merged per task
+  changed (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent
+  (or the parent or a subtask itself), else a shared label, else the same milestone; a `dir/**` swallows globs inside
+  it. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
+  every file more than 30 % of the last 100 tasks merged per task changed (once 10 have merged; e.g. `docs/SPEC.md`),
+  so they never cause an overlap — per-task merges resolve them. Two footprints overlap by the lanes' segment-wise
+  glob test (below); a task without a footprint overlaps nothing. The filter reads the project's merge records
+  (`tasks.merged`, the 1000 most recently updated tasks with one) once per question. `vibem cycle stats` lists the
+  hot files and the prediction quality (§6.5 cycle measures).
+- **Auto stream** (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 the main stream holds up to that
+  many dev runs (lanes count toward it, lanes start first, one run each). A pass adds at most one auto run, and only
+  while no merge run is active and every active main-stream dev run already holds its task — a queued run picks and
+  starts its first task at dispatch (VM-1606), so a run that has not yet reserves the next one and N runs never
+  overshoot — and while `tasks/next` for the main stream finds a task that may run beside theirs. A main-stream dev
+  run's `tasks/next` (and the scheduler's question for the main stream) skips every task linked to a task in progress
+  in another active run of the project — by `depends_on`, transitively in either direction, or as parent/subtask — or
+  whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
+  (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
+  scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
+  merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `dev_runs` 1 apply no such filter. The dev harness
+  asks runs to give the tasks they file `--paths`. `GET /scheduler` shows the stream as `auto`.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
   node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
   repo map, §17.17) and records it as a decision; overlapping paths are refused.
 - Each lane run works in its own worktree/branch (§17.6); merges into `merge_to` are **serialized** by the master;
   a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
   pauses the lanes involved until resolved.
-- Test sessions stay exclusive by default (no dev lane runs while a test session runs) so tests see merged `main`.
-  `parallel.concurrent_test` (config, global/project, **default false**, owner-only like `parallel.max_lanes`; task
-  VM-183, owner 2026-11-30) lets them run **beside dev**: see "Test sessions beside dev" below.
-  `parallel.max_test_sessions` (default 1, owner-only; task VM-333) lets several test sessions of a project split its
-  review queue: see "Parallel test sessions" below.
+- **`parallel.tests`** (config, global/project, `beside_dev` | `exclusive`, **default `beside_dev`**, owner-only like
+  `parallel.dev_runs`; task VM-1608, proposal VM-1592 §4.3; it replaces `parallel.concurrent_test` of VM-183):
+  `beside_dev` = the next work cycle (§6.2) fills while the previous one is tested — test sessions run beside dev, see
+  "Test sessions beside dev" below; per-task merges (VM-1603) put every review task on `merge_to` already, so a pass
+  never waits for a dev run to end. `exclusive` = a test pass runs alone: no dev run starts while it runs, so the next
+  cycle opens only after the previous one is done — for small single nodes where both do not fit. Resource fit, node
+  `max_runs` and `cluster.max_parallel_runs` still decide what starts. **`parallel.test_sessions`** (default 1,
+  owner-only; was `parallel.max_test_sessions`, VM-333) lets several test sessions of a project split one cycle: see
+  "Parallel test sessions" below. Migration (VM-1608): a stored `concurrent_test: true` becomes `tests: beside_dev`,
+  `false` becomes `exclusive` (the old behaviour kept where a layer chose it); `max_test_sessions` is renamed; layers
+  that never chose get the new default, and an installation that ran work before and whose global layer never chose
+  gets one notice "Default changed: tests now run beside dev" (migration `0132`).
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
@@ -5483,7 +5975,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
   it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are
   compatible (`N*` vs `Nodes*` overlap, `Usage*` vs `Nodes*` not); a glob that ends first overlaps what lies below it
-  (`src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` only overlaps root `.md` files). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
+  (`src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` only overlaps root `.md` files). The justification (≥ 10 characters) is kept on the lane and in its `lane.opened` / `lane.updated` events (history),
+  not in memory (VM-1595; lanes opened before it carry the old entry as `decision_id`, stale once the lane closed).
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
   A lane's task set includes the subtasks of its tasks, recursively — also subtasks filed after it opened (VM-505: a
   parent with open subtasks is a container, so its subtasks are the lane's real work; before, they fell to the main
@@ -5512,18 +6005,19 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
-  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.max_lanes`). UI: the
+  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.dev_runs`). UI: the
   lane details list the tasks in order with the next one marked, drag (or ↑/↓, Alt+↑/↓) to reorder, add and remove,
   and switch the order, its policy and wait-for-merge; the open-lane dialog takes the tasks in the order ticked.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
-  of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's
+  of no open lane), together at most `parallel.dev_runs` dev runs; a lane run's `vibem next` only offers its lane's
   tasks, a main-stream run skips the lanes' tasks. A merge run starts beside the project's dev runs — the lanes' and a
   main-stream one alike (VM-506: it works on its own branch) — and waits only for an active test session or merge run
   (lanes go on beside it; the main stream's next dev run waits for it). A due
   test session starts only once no other run of the project is active, and nothing starts beside it. Manual starts
   may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
-  the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
+  the run's default node, its `model` applies like a task `model_override` (which still wins). A run-end merge
+  conflict (the fallback merge task; never a per-task 409 at review, which the run resolves itself, VM-1605)
   pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the branch of the run that
   worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
   "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch
@@ -5538,9 +6032,9 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
-- Test sessions beside dev (task VM-183, `parallel.concurrent_test: true`; off = everything above unchanged): a test
+- Test sessions beside dev (tasks VM-183, VM-1608, `parallel.tests: beside_dev`; `exclusive` = everything above unchanged): a test
   session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)
-  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.max_lanes` and resource fit;
+  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.dev_runs` and resource fit;
   a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
   starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
   does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge starts beside
@@ -5549,28 +6043,30 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
   `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
-  serialized queue (conflict → merge task). The scheduler status reads "… — test running beside dev
-  (concurrent_test)" while both run.
+  serialized queue (conflict → merge task). A session takes only its work cycle's tasks (VM-1608): while a cycle is
+  testing, review tasks of the cycle dev runs fill beside it wait for the next pass (`tasks/next` reason "<KEY> waits
+  for the next test pass …"). The scheduler status reads "… — test running beside dev (parallel.tests: beside_dev)"
+  while both run.
 - A pending merge never stalls the project (VM-506, 2026-12-02): the merge comes first in the mode choice, so a due
   test waits behind it, but the merge itself waits only for a test session or merge run, never for dev runs (before,
   an owner-started dev run on the main stream held a ready merge for an hour while review stood at its threshold and
-  nothing started). Without lanes and without `concurrent_test` the project stays one stream (a merge waits for any
+  nothing started). Without lanes and with `parallel.tests: exclusive` the project stays one stream (a merge waits for any
   active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
   merge, does not start — and appends them to `reason`: "merge waits: test run 3KQ9ZX running", "merge waits: merges
   of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
   running", "test waits: dev run … running (a test session runs alone)".
-- Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.max_test_sessions`, config global/project,
-  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.max_lanes`, controllers only
-  under `controllers.allow_all`): when a test is due, the scheduler starts up to `max_test_sessions` test sessions of
+- Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.test_sessions`, config global/project,
+  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.dev_runs`, controllers only
+  under `controllers.allow_all`): when a test is due, the scheduler starts up to `test_sessions` test sessions of
   the project, each one counting toward `cluster.max_parallel_runs`, node `max_runs`, resource fit and account limits
   like any run (placement picks a node per session). A session beyond the first starts only while at least
-  **2 unclaimed review tasks per session** wait (`target = min(max_test_sessions, ⌊unclaimed / 2⌋)`, counting the
+  **2 unclaimed review tasks per session** wait (`target = min(test_sessions, ⌊unclaimed / 2⌋)`, counting the
   sessions already running) — never an empty test run; "unclaimed" = in `review` and held by no active run of the
   project (a test session that took it, a dev or merge run still working on it). Further sessions also start later
   beside running ones, on the same rule, as review tasks arrive. They never start beside a merge run or while a
-  merge of an ended run is in flight (the first one neither, with or without `concurrent_test`; VM-1141). Without `concurrent_test` they
-  run only on an otherwise idle project — beside each other but never beside dev runs; with it they run beside dev
-  like a single session. The review queue is split by **claims**: with `max_test_sessions` > 1 a test run's
+  merge of an ended run is in flight (the first one neither, beside dev or exclusive; VM-1141). With `exclusive` they
+  run only on an otherwise idle project — beside each other but never beside dev runs; with `beside_dev` they run beside dev
+  like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
   context, and a test run's action on it is refused (409 `claimed_by_test_session`). Claims last while the holding
@@ -5590,7 +6086,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   stopped, limited) hands the role to the oldest other active session of the pass (event `run.test_role`; a running
   one is told through a steer message to run the full gate once before it finishes, a queued one gets the gate prompt
   at dispatch). So the gate runs once per pass and at least once. The gate session files what fails on the merge
-  branch as tasks. With `max_test_sessions` = 1 no role is set and the prompt is unchanged.
+  branch as tasks. With `test_sessions` = 1 no role is set and the prompt is unchanged.
 
 ### 17.36 Adding nodes: manual or autonomous via a bootstrap line (owner 2026-11-27)
 "Add node" offers two ways:
@@ -5656,12 +6152,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
   A failure to reach it is the session's `error`. One call per step (VM-867): `exec … report` marks the step done on exit 0 or failed with the output tail, and `POST /provisions/:id/join` runs the node-service step on the master's side — it mints the join token and runs the script below inside the step, so neither passes through the agent, and marks the step done once the node connected. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
-  pulls `vibemachine:<version>-<short sha>-<arch>` — the master's own commit, never a moving alias (VM-533) — from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
+  pulls the master's own published image ref (`ghcr.io/vibemachine-hq/vibemachine:v<version>@sha256:…`, anonymous; `GET /bootstrap/node-registry/<arch>`, VM-1581, §17.40),
   else loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon
   over the pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else `docker pull`;
-  task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181): when none of these
-  has an image for its architecture the script stops with "no <arch> node image" and says how to get one into the
-  registry (build it on a node of that architecture, §17.40 `node.image_build`, or push it once by hand). The master
+  task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181; nor does any node since
+  VM-1581): when none of these has an image for its architecture the script stops with "no <arch> node image" (a
+  master on a local build: load or pull the image on the machine by hand). The master
   URL comes from the probe's `probe.env`; the node joining with that name links the session. The node container runs
   as the machine's `vibem` user, whatever its uid (task VM-293): before it starts, the script creates the volume
   `vibem-node-data` and chowns it to that uid:gid in a one-shot root container; both mount it `nocopy` (Docker would
@@ -5697,7 +6193,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
   of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
   checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
-  turns it off.
+  turns it off. An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
+  failed less than 24 h ago has no line (task VM-1620, VM-1594): the failed-update item covers it, so an item the owner
+  closed does not come back for an update known to fail. A newer master build, a new (manual) update job or the end
+  of the 24 h brings it back; the node's other parts (OS updates, a reboot) stay. A finished `node.update` job
+  refreshes the digest at once.
   *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
   report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
   update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows
@@ -5794,6 +6294,14 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   `placement:<project id>:<mode>`, work waiting for a node (VM-948) `placement-wait:<project id>:<mode>[:<lane id>]`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
+  **Flapping and repeats** (task VM-1619, VM-1594): a key that fails again less than 6 h
+  (`HEALTH_REOPEN_COOLDOWN_MS`) after its item recovered reopens that item instead of raising a new one: the latest
+  facts replace its context with a line "Came back N× in <duration> (first <time>); last recovered <duration> ago", the
+  title gets the counter (`… (3×)`), the UI hears `inbox.updated` and nobody is notified again ("Recovered after"
+  then counts from the reopen). The count and times live in a hidden marker (`<!-- vibem-episode … -->`). Only a
+  failure after a quiet cool-down raises (and notifies) a new item. This makes a flapping check (the agent memory
+  check: 95 items in three days) and repeated usage-limit waits (`limit-wait:<provider>`, one per 5 h window) one item
+  per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
@@ -5804,9 +6312,12 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
   one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
   resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency
-  (not pushed) "Runs of <project> wait for <provider> usage limits" with the earliest reset
-  (`limit-wait:<project>:<provider>`), not raised while the `ask` policy's `limit` question is open, resolved by the
-  next run of that provider that is not limited. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
+  (not pushed) "Runs wait for <provider> usage limits", one item per provider and episode (`limit-wait:<provider>`,
+  VM-1672; one per project before: 22 items for a few limit episodes) listing each waiting project with the earliest
+  reset of the accounts it may use (the list in a hidden `<!-- vibem-limit-wait … -->` marker); a project is not
+  added while the `ask` policy's `limit` question is open for it. A project's next run of that provider that is not
+  limited takes it off the list (the item is updated quietly, `inbox.updated`), and the item resolves when none is
+  left; an item still open under the old per-project key is resolved the same way. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
   item: the hold asks to resume, the health item says the project is unwell.
 - **Scripted items as health** (task VM-166, part C): the older code-raised items use the helper and type `health`,
   each with a key and, where code can see the recovery, resolving themselves: a run stopped at its disk quota
@@ -5935,8 +6446,9 @@ same. Today one preference exists: **pinned projects**.
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration. Since
 VM-834 every registry use goes through the registry facet of the setting's provider (§17.44.3).
-Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
-architecture (VM-207, VM-208). No registry container: VibeMachine has its own **built-in registry served by the master
+Where built images live: project run images and the images pipelines build and deploy (VM-208). VibeMachine's own images
+(master, node, run) are never built into it: they come only from GHCR, published and digest-pinned (owner decision
+2026-12-11, VM-1581). No registry container: VibeMachine has its own **built-in registry served by the master
 itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
 Packages, `external` = any OCI registry) or opt out (`none`).
 - **Built-in registry** (task VM-292): the master serves the OCI distribution API at `/v2/` on its own port — plain
@@ -5952,18 +6464,14 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   message}]}`; only sha256; no referrers API (clients fall back). Storage `<data dir>/registry`: blobs
   content-addressed (`blobs/sha256/<2>/<hex>`), per-repository links for layers, manifest revisions and tags, uploads
   in progress. **Auth**: HTTP Basic (the username is ignored), no anonymous access — an owner API token (everything),
-  a node token (pull and push of every repository, no delete), a live join token (pull of `<ns>/vibemachine` only, not
-  used up) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
-  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a node image
-  build one for `vibemachine` and `vibemachine-run` (3 h), a deployment one for `<ns>/<slug>-*` and `vibemachine-run`
-  (24 h), a join pull one for `<ns>/vibemachine` (pull, 1 h). Nothing to configure: no vault secret; `registry.url`
+  a node token (pull and push of every repository, no delete) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
+  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a project one (run-image pulls and image pushes of
+  its nodes) for `<ns>/<slug>-*` and `vibemachine-run` (24 h). Nothing to configure: no vault secret; `registry.url`
   optionally sets the address nodes reach it by (`https://<host>:<port>`, a name in the master's certificate), else
   the host of `VIBEM_RUN_MASTER_URL` with its port (else the master port), else the first `VIBEM_PUBLIC_HOSTS` entry;
-  a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`, so the node
-  image is `<master host:port>/vibemachine/vibemachine:<version>-<short sha>-<arch>` (build identity below). Available on a master with internal TLS
+  a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`. Available on a master with internal TLS
   (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
-  master's own clients (node images status, usage, cleanup) reach it in process. Switching kinds does not migrate
-  images: build/push the node image again (`vibem node image build`).
+  master's own clients (usage, cleanup) reach it in process. Switching kinds does not migrate images.
 - **Nodes trust it** (task VM-292): `welcome` carries `registry_ca_host` (the built-in registry's `host:port`, only
   while it is the platform registry; older nodes ignore it). A node that pinned the master's CA (every `https://` join,
   and the master's own local node) then writes that CA to the host Docker's `/etc/docker/certs.d/<host:port>/ca.crt`
@@ -5971,30 +6479,17 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   for a native install, VM-451: a fresh machine has no run image —, root inside, no network, 32 MB, the directory
   bind-mounted, removed afterwards; unchanged content is left alone), at every connect and again before every such
   registry operation (no per-process cache: a removed directory comes back, VM-451); the in-process node logs it to
-  the master log. `image.build` and `registry.test` that target the built-in registry carry the same
-  `registry_ca_host` (VM-451; older nodes ignore it), so a node that connected before the setting named the registry installs the CA right before it logs in. A
-  failed install is logged and shown as a build progress line; a login that then fails on the certificate (x509) says
+  the master log. `registry.test` that targets the built-in registry carries the same `registry_ca_host` (VM-451;
+  older nodes ignore it), so a node that connected before the setting named the registry installs the CA right before
+  it logs in. A failed install is logged; a login that then fails on the certificate (x509) says
   which file to create (`/etc/docker/certs.d/<host:port>/ca.crt`, CA from `GET /bootstrap/ca.pem`).
-- **Node image without a node of that architecture** (task VM-292): the image of an architecture no joined node has
-  (typically the first amd64 machine joining an arm64 master) comes from an owner-run line: `POST
-  /registry/node-image-bootstrap` (owner; `vibem node image build-line`) answers `curl -fsSL
-  http://<master>/bootstrap/build-node-image/<token> | sudo sh` (the address chosen like the provisioning line,
-  VM-201). The script needs root, Docker and curl; it pins the master's CA by the fingerprint baked into it, copies it
-  to `/etc/docker/certs.d/<host:port>/ca.crt`, downloads the master's build context over that TLS
-  (`/bootstrap/build-node-image/<token>/source.tar.gz`, audited `registry.build_source_served`), unpacks it to a temp
-  dir, builds `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1` (label `vibem.node-image=<version>`), checks the
-  image's architecture, logs in with a throwaway Docker config (`--password-stdin`) and pushes
-  `<host:port>/<ns>/vibemachine:<version>-<short sha>-<arch>` (build arg `VIBEM_BUILD_VERSION` = the master's build
-  identity) plus the moving aliases `<version>-<arch>` and `latest-<arch>` (VM-533), then removes the temp dir and config. The token is a master-signed
-  registry token (push and pull of the node image repository plus the build context, valid 2 h, never stored);
-  refused with 409 `not_builtin` (another registry kind: build on a node or push by hand), `no_tls`, `no_source`.
 - **Setting** `registry` (global, project override like every key; group "Resources and parallelism"):
   `kind` `builtin` (default, above) | `none` (every node keeps the images it builds) | `gitea` | `external`;
   `provider` (gitea: the git provider whose Packages are used, null = the default provider, else the first Gitea);
   `url` (external: the registry's http(s) address, e.g. `https://ghcr.io`); `namespace` (owner/org the images go under;
   gitea: null = the provider's owner); `username` (registry login; gitea: null = the provider's owner); `secret` (the
-  vault secret with the token or password, packages read/write; gitea: null = the provider's token); `pull_secret` (a read-only token machines that join use to pull the node image;
-  null = anonymous, VM-268). Credentials
+  vault secret with the token or password, packages read/write; gitea: null = the provider's token); `pull_secret` (a read-only pull token; null = anonymous, VM-268; joins no
+  longer use it, VM-1581). Credentials
   are only ever a vault secret name in config. A pasted value is stored as `REGISTRY_TOKEN` (inline secrets,
   VM-65), and the setting is listed in that secret's `used_by`. They never appear in config dumps, logs, events, run
   stamps or image layers.
@@ -6014,72 +6509,12 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   since the daemon speaks HTTPS to every untrusted registry) or `failed`. The API result adds kind, registry, image,
   username, the setting's source (`default | global | project`), the node and the time; it never carries a
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
-- **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
-  script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
-  up; pinned TLS) for six lines: image `<registry>/<namespace>/vibemachine:<version>-<short sha>-<arch>` (the master's commit, VM-533; `<version>-<arch>` only when the master has no commit), registry host, username
-  and password — those two empty for an anonymous pull (no pull token) — the registry URL's scheme `http`/`https`
-  (VM-291: an `http://` registry failing with any TLS error prints the `insecure-registries` hint) and `ca` for the
-  built-in registry (VM-292: the script copies the CA it already pinned to `/etc/docker/certs.d/<host:port>/ca.crt`
-  before the login; the host is the one the machine reached the master by, the password a pull token the master signs);
-  404 when no registry is configured. It logs
-  in with a throwaway Docker config (`--password-stdin`), pulls the image, tags it as `VIBEM_NODE_IMAGE` and removes
-  the config. The credential is fetched at run time and never baked into the script; the write token never leaves the
-  master for a join. When the registry has no image for the architecture, the script falls back to the master's own
-  image (task 514), a native build from source (VM-181) and `docker pull`. Pushing the per-architecture images is
-  VM-269.
-- **Node image build job** (task VM-277, part 1 of VM-269): `POST /nodes/:id/image-build {push?, manifest?, arches?, target?}` (`target: "run"` = the run image, VM-298, §6.1)
-  (owner, global controller) queues the master job `node.image_build` (one active per node, no retry). Before queueing
-  the master refuses with 409 `{reason}`: `no_source` (it has no build context: not running from its image and no
-  `VIBEM_NODE_SOURCE_TARBALL`), the registry reasons of the test above (`credentials_missing` only when pushing), and
-  `node_unavailable` / `node_outdated` (protocol < 30) / `insecure` (only when a token travels). The job resolves the
-  write token from the vault when it runs and sends `image.build {image, version, commit, push, registry, username,
-  password, manifest_arches}` (protocol 30) to the node; `image` is `<registry>/<namespace>/vibemachine` in lower
-  case, `version` the master's. The node runs this in its agent, never inside a run (the run's Docker proxy forces the
-  classic builder; the Dockerfile needs BuildKit): it downloads the master's build context `GET
-  /api/v1/nodes/source.tar.gz` (bearer = its node token; pinned internal CA; audited `node.source_served`; the
-  `source` stage of the node image packs exactly what `images/vibemachine/Dockerfile` and
-  `images/vibemachine-run/Dockerfile` copy, VM-298), unpacks
-  it to a temp dir (not a tarball on stdin, VM-181), reads its Docker's architecture, builds
-  `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1 --progress plain` tagged `<image>:<version>-<arch>` — where the
-  master sends `version` = `<version>-<short sha>` of its own build (VM-533; the bare version without a commit) and
-  `build_version`/`dirty` for the build args `VIBEM_BUILD_VERSION`/`VIBEM_BUILD_DIRTY` (additive, older nodes ignore them)
-  (label `vibem.node-image=<version>`), checks the built image's architecture, then logs in with a throwaway config
-  (`--password-stdin`) and pushes. With `manifest` (default true when pushing) and every architecture of `arches`
-  (default `amd64`, `arm64`) present in the registry (`docker manifest inspect`), it creates and pushes the
-  multi-arch manifest `<image>:<version>`; otherwise the result says `skipped` with the missing architectures (a check
-  that fails for another reason is `failed` with that error). **VM-456:** the master writes the manifest itself after
-  the node pushed (it sends `manifest_arches: null`): it reads `<version>-<arch>` of every architecture through the
-  distribution API (the built-in registry in process, others with the write token), takes the platform entries of a
-  BuildKit index (attestations left out) or the image manifest itself, and PUTs an index (Docker manifest list when
-  every entry is a Docker manifest, else OCI) as `<version>`; a missing architecture is `skipped`, a failing lookup or
-  a refused write `failed` with the registry's answer. The nodes' CLI did not trust the master's CA (the daemon's
-  certs.d does not apply to it), so every check looked like a missing image. Build
-  output reaches the job as `command.progress {request_id, percent, lines[]}` (at most 1500 lines, password
-  scrubbed); cancelling the job sends `image.build_cancel` and stops the build; a closed node connection stops it too.
-  Result (= `job.result`): `{image, arch, pushed, digest, manifest {status pushed|skipped|failed|not_requested,
-  image, reason}, build_ms, push_ms, node_id, node_name, registry}`. Error codes from the node: `docker_unavailable`,
-  `source_failed`, `build_failed`, `arch_mismatch`, `login_failed`, `push_failed`, `cancelled`. The node needs the
-  `docker` CLI with BuildKit: the `vibemachine` image ships it with the buildx plugin (static, pinned per architecture,
-  task VM-291; `scripts/compose-smoke.sh` checks both in the container).
-  CLI and UI (task VM-278): `vibem node image build <node> [--manifest] [--no-push] [--wait] [--timeout s]` prints the
-  job id; the manifest is opt-in there (`manifest: false` unless `--manifest`); `--wait` follows the job (default 1 h)
-  and prints the image, digest and manifest. The node page has a **Node image** card: the latest `node.image_build` of
-  the node with a link to the job, and "Build node image on <node>" (a dialog; the manifest checkbox is on by default),
-  disabled with the reason in text when the node is offline, has not reported protocol 30+, has no reachable Docker or
-  a Docker before 18.09 (no BuildKit), or a build of it is running. Other refusals are the route's 409, shown in the
-  dialog.
-- **Node images status** (task VM-279, part 3 of VM-269): `GET /registry/node-images` — the master looks up
-  `<registry>/<ns>/vibemachine:<version>-<short sha>-<arch>` (its own commit, VM-533) for amd64, arm64 and the
-  architectures of joined nodes (aarch64 → arm64, x86_64 → amd64) and the multi-arch `<version>-<short sha>` itself,
-  and where that is missing the moving alias `<version>-<arch>` / `<version>`, over the registry's distribution API (`GET
-  /v2/<ns>/vibemachine/manifests/<tag>`, bearer-token or Basic auth with `registry.pull_secret`, else the write token,
-  else anonymous; credentials stay on the master and are masked in errors). Per architecture: `building` (a
-  `node.image_build` of a node of that architecture is queued or running) › `current` (the master's commit: digest,
-  compressed size, the node that built it, `commit`) › `older` (only the alias is there, from another build: `commit`
-  = the build job that pushed that digest, else null; shown as "older build (<sha>)", never current; a master without
-  a commit — `+unknown` — has nothing current) › `failed` (missing and the latest build failed; job link) › `missing` (with the nodes of that
-  architecture as build candidates); `unknown` with the error when the lookup failed. Settings › Registry shows it as
-  the **Node images** card (Build on <node> starts the VM-277 job); `vibem node image ls` prints it.
+- **Node image for joining machines** (task VM-268, VM-1581): the node-service script of a provisioned machine
+  first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used up; pinned TLS) for the image
+  to pull: the master's own published ref (`VIBEM_IMAGE`, e.g. `ghcr.io/vibemachine-hq/vibemachine:v0.5.1@sha256:…`,
+  multi-arch), pulled anonymously — the lines for username, password and CA stay empty; 404 when the master runs a
+  local (unpublished) build. It pulls the image and tags it as `VIBEM_NODE_IMAGE`; on a 404 or a failed pull the
+  script falls back to the master's own image (task 514) and `docker pull`.
 - **Project images** (task VM-208): a project's images are `<registry>/<namespace>/<project slug>-<image>:<tag>` (lower
   case) with the `vibem.*` labels of their build: the run image is `<prefix>run:<cache key>` (§6.1 step 3), deploy
   images are named by the deploying step (§17.12). The master hands the project's access (`RegistryService.imageAccess`: host,
@@ -6098,7 +6533,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags
   (`<version>-<sha>-<arch>`) newest first, the master's commit and the newest other build stay, and so does every
   version carrying a tag that is not a build tag (the moving aliases, anything pushed by hand); multi-arch manifests stay
-  while their commit is kept and go before their images; without the master's commit nothing goes. `vibemachine-run`
+  while their commit is kept and go before their images; without the master's commit nothing goes (old builds only:
+  nothing builds node images there since VM-1581). `vibemachine-run`
   and `vibem-registry-test` are not touched. Keeping fewer (keep < 2)
   removes the version a rollback would use, so the master answers 409 `confirmation_required` with the preview until
   the request carries `confirm_prune` (owner; controllers need the destructive-call approval). `GET /registry/usage`
@@ -6115,28 +6551,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   `build_commit`; `vibem node ls`, the Nodes page), run stamps `vibem_version`/`node_version` carry the idents, and
   both images label `org.opencontainers.image.revision` (commit) and `org.opencontainers.image.version` (ident) from
   the build args `VIBEM_BUILD_COMMIT`/`VIBEM_BUILD_VERSION` (`node scripts/build-info.mjs --ident`; compose-smoke,
-  the companion deploy scripts and node image builds pass them). Node image tags: `<version>-<short sha>-<arch>` (the
-  build's own, immutable; Docker tags cannot hold `+`), and the moving aliases `<version>-<arch>` and `latest-<arch>`,
-  which the master points at a build after its push by copying the manifest (`PUT` of the same bytes, same digest);
-  the multi-arch manifest is `<version>-<short sha>` with the aliases `<version>` and `latest`. Joins, `node update`
-  and auto-update use the commit tag only. The run image keeps `<instance>-<sha>-<arch>` (deploy scripts).
-- **Prebuild after a deploy** (task VM-553, part 3 of VM-531): right after a master deploy the nodes of other
-  architectures are still connected on the previous protocol (N-1) until the next bump refuses them, so the master
-  builds its own images on them then. A pass looks at every architecture of a joined node that is not the master's
-  in-process one; per architecture it wants the node image `vibemachine:<version>-<short sha>-<arch>` and, with
-  `VIBEM_RUN_IMAGE`, the run image `vibemachine-run:<tag>-<arch>`. A tag the registry has (the VM-279 lookup) is
-  `present`; otherwise it queues a `node.image_build` (push, manifest on, `created_by` the caller or `system`) on a
-  connected node of that architecture that can build it (protocol 30+/31+, a secure channel), a remote node before
-  the in-process one, at most one per node per pass (the run image follows on the next pass), with the job key
-  `prebuild:<node|run>:<arch>:<tag>`: one build per master build, a failed one retried once after 30 min, never again
-  after a success (a tag gone after that is reported `failed`). Nothing while a build of that architecture and target
-  is queued or running (`building`), without a connected builder (`no_builder`), when the lookup fails (`unknown`) or
-  when the master has no commit (no tag of its own). The master runs a pass 2 min after it starts (nodes reconnect
-  first) and every 10 min while `registry.prebuild_node_images` is on (default; global); `POST
-  /registry/node-images/prebuild` (owner, global controller; `vibem node image build --all-arches`) runs one now and
-  answers what it found per target and architecture. A node refused later finds both images in the registry, so
-  `node update` replaces it without a build (the VM-531 build-only connection stays the fallback).
-- The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
+  the companion deploy scripts and the image workflow pass them). Joins, `node update` and auto-update use the
+  digest-pinned published refs the master runs (VM-1581); a local build's images stay with the deploy scripts.
 
 ### 17.41 Commands on nodes (task VM-347, owner 2026-12-02)
 
@@ -6219,7 +6635,7 @@ When a node has a problem the owner reads what the node said, also after it disc
 ### 17.43 Test machines (task VM-534, owner 2026-12-02)
 
 Runs check machine installs and joins themselves (first: VM-270, a fresh amd64 machine joins the master and pulls its
-node image from the built-in registry). That needs a throwaway "machine" with systemd as PID 1 and its own dockerd —
+node image). That needs a throwaway "machine" with systemd as PID 1 and its own dockerd —
 a privileged container, which a run may not start (rule 4; the run's Docker proxy refuses privileged creates, §12).
 So the **node agent** creates and owns such machines; the run only asks for one and execs scripts in it. These are the
 only privileged containers a run can obtain.
@@ -6239,8 +6655,10 @@ only privileged containers a run can obtain.
   `PUT /runs/:id/test-machines/:tm/files?path=<container path>` streams a Docker tar archive into the machine; `GET` streams the archive out as `application/x-tar` (node protocol 46, chunk acknowledgements/backpressure). Both require an active run and a machine owned by it; run tokens are limited to their own run. CLI `vibem test-machine cp <local-file> <id>:/absolute/path` (or reverse) packs/unpacks one regular file as a streamed Docker archive.
   `POST /runs/:id/test-machines/:tm/exec {script, timeout_s (≤ 3600, default 600)}` → 202 `JobAccepted` of a
   `test_machine.exec` job whose log is the output (`out| ` / `err| ` lines, redacted like `node.exec`, §17.41);
-  `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>` → `{job, lines, more}` (a run token cannot read jobs
-  otherwise); `DELETE /runs/:id/test-machines/:tm` → `{id, node, container, volume}`. The run must be `starting` or
+  `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>&wait_s=<0–30>` → `{job, lines, more}` (a run token cannot read jobs
+  otherwise; `wait_s` long-polls until new lines, the job's end or the timeout, VM-1562: `vibem test-machine exec` follows
+  with 25 s waits and backs off 1 s → 5 s against a master without it; other CLI follow loops poll at 1 s growing to 5 s, so
+  a run's `api_calls` guard is not spent on waiting); `DELETE /runs/:id/test-machines/:tm` → `{id, node, container, volume}`. The run must be `starting` or
   `running` (409 `run_not_active`); the node is the one the run names (any node; the run can live elsewhere); one
   machine per run (409 `limit`).
 - **Network**: the machine sits on the node's default bridge so it reaches the master over the LAN like a real
@@ -6366,7 +6784,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | Kind | Role in the platform | Providers (milestone) |
 | --- | --- | --- |
 | `git` | repo hosting: create, protect, clone/push, merge, PRs, webhooks | `vibemachine` (built-in), `gitea`, `forgejo` (+ Codeberg preset), `github`, `gitlab` (cloud + self-managed), `bitbucket` (M15); any other remote stays a per-repo URL with an SSH key or login/password from secrets (VM-833), not an integration |
-| `registry` | run, deploy and node images (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
+| `registry` | run and deploy images of projects (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
 | `notify` | owner notifications and answers (§11) | `webpush` (built-in), `ntfy`, `telegram` (incl. two-way controller chat), `discord`, `slack`, `matrix`, `smtp`, `webhook` (signed) (M17) |
 | `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `gemini`, `openrouter`, `ollama` (local, on a node) (M14) |
 | `tracker` | issue intake and sync (§17.13) | `github`, `gitlab`, `gitea`/`forgejo` issues, `jira` (Cloud), `plane` (M18) |
@@ -6493,8 +6911,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `machine_account` are never available. Test reports the version (`/version`), names group/project tokens and refuses
   an owner namespace the token cannot see. Contract suite on fixtures (synthetic until re-recorded) and live against
   GitLab CE (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run
-  packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — nightly through the
-  heavy runbook (VM-1149), never in the gate.
+  packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — on demand on a machine
+  or from a runbook that fits it, never in the gate (the gate replays the contract fixtures).
 - **Bitbucket Cloud (task VM-1160)**: the `bitbucket` adapter (kind git; no URL: api.bitbucket.org/2.0 only, Data
   Center is not supported; setting `owner` = the workspace slug, required). Auth `basic` = the account name (or the
   e-mail of an Atlassian API token) + the app password / API token; auth `token` = a workspace, project or repository
@@ -6601,7 +7019,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   gitlab.com test account or a GitLab CE with its registry on, never the gate. The kit's `gitlab` service (VM-1220)
   turns GitLab CE's registry on (plain http next to it, external_url = the tests' address so the token realm is
   reachable), creates `vibem-it/vibemachine-images` and exports these variables: `node scripts/it-services.mjs run
-  gitlab --heavy -- pnpm vitest run packages/master/test/gitlab-registry.contract.test.ts` (nightly, VM-1149).
+  gitlab --heavy -- pnpm vitest run packages/master/test/gitlab-registry.contract.test.ts` (on demand, heavy).
 - **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
   (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider
@@ -6610,8 +7028,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish with
   priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
   `telegram` (auth `token` = the bot token, setting `chat_id`; one HTML `sendMessage` with one inline button per
-  action, `refs` = the message id). The legacy channels of §11 (`notifications.ntfy`, `notifications.telegram`, web
-  push) stay the source of truth: the push service builds the config from them and sends through the facet, so
+  action, `refs` = the message id). The built-in channels of §11 (web push and, since VM-1693, the `ntfy`/`telegram` rows themselves) keep their
+  own senders: the push service reads the row's url, settings and auth and sends through the facet, so
   routing, quiet hours, digests, approvals, answer links and the Telegram poll are unchanged. Test delivers nothing:
   ntfy reads `/v1/health`, `/v1/account` (401 = rejected, the user name), `/<topic>/auth` and publishes with an
   invalid priority — ntfy checks write access first (403 → `send` missing `write:<topic>`) and then refuses the
@@ -6779,10 +7197,10 @@ like `notifications.*`: a controller that could re-point a role could route code
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
-  hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
+  hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup,
   `git.poll_minutes`, model policy and limits behaviour.
 - Routing by integration name (VM-1352): `notifications.channels` and `notifications.routes.*` hold the built-in
-  channel names (aliases of the built-in web push row and the rows mirrored from `notifications.<channel>`, which keep
+  channel names (aliases of the built-in web push row and the channel rows, VM-1693, which keep
   their own senders) or the name of a notify integration the owner added; a patch naming anything else is refused
   (config refs, kind `notify`), a renamed integration's name follows in every layer and a removed one leaves them. A
   routed event goes through the integration's adapter `notify` facet with the row's own config; ntfy rows get the
@@ -6841,7 +7259,7 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   generated from the same op catalog (decision VM-801: CLI first, MCP thin). Results are redacted; text that comes from
   outside (issue bodies, PR comments) is marked untrusted (VM-844).
 - **Scope**: a run token may call ops only on integrations its project may use (allowed + named by a role), only on
-  the project's own resources (its repos, its registry namespace, its issue sources, its environments), and only ops
+  the project's own resources (its repos, its registry namespace, its issue sources), and only ops
   its run type's permissions allow (`permissions.<role>` capabilities `integrations.read` / `integrations.write`,
   VM-803 and the permissions decision of 2026-12-06). Controllers follow their scope; the owner may call anything.
   Every call is audited (`integration.called {integration, op, actor, run_id, target, status, ms}`, no bodies) and
@@ -6878,12 +7296,12 @@ Implemented so far (VM-1037): the page `/integrations/<tab>` (`/integrations` �
 eight tabs, cards (provider, URL, health, kinds, capability badges with missing scopes, allowed projects, global roles
 and the projects whose roles resolve to it, enabled switch, MCP-for-agents state, Test with its result), an add/edit
 dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, GitLab.com, ntfy.sh, plus adapter
-presets; auth token/basic/none with a vault secret field; the provider's settings as text fields — Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; an enum setting with `options` is a select and a refused save's `settings.<key>` problems show under their field, VM-1340; allowed projects) and remove (optionally with its secret).
+presets; auth token/basic/none with a vault secret field; the provider's settings as text fields — Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; an enum setting with `options` is a select and a refused save's `settings.<key>` problems show under their field, VM-1340; an on/off setting (`boolean`) is a checkbox, and a notify row's dialog offers every value its Settings › Notifications card edits (Telegram chat id and chat with the Controller, Discord channel id, Slack app-level token, email recipients and self-signed certificate), VM-1692; allowed projects) and remove (optionally with its secret).
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
 test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.
 VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
-providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting, usage and node images;
+providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage;
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
 integrations not mirrored from those records ("Other integrations"), except git provider rows whose provider has
 further secrets the provider form cannot hold (GitHub: the App's private key, VM-1210): they keep a card too, for the
@@ -6972,7 +7390,7 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
 2. **Self-hosted providers in containers** inside test runs (docker_in_run, `scripts/it-docker.sh`, memory-capped,
    `vibem-test-*`): Gitea, Forgejo, `registry:2`, ntfy, Conduit (Matrix), Mailpit (SMTP), Vault dev mode, k3d or kind,
    Portainer CE, sshd, docker-in-docker, Ollama with a tiny model, Plane. Light services run in test runs that touch
-   the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only nightly on a node that fits them, with memory and pids
+   the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only on demand on a node that fits them, with memory and pids
    requests (VM-860). Fixtures for item 1 are recorded against these where possible.
    **Light and heavy (VM-860).** Light = Gitea, Forgejo, `registry:2`, ntfy, Conduit, Mailpit, Vault, Portainer, sshd
    (≤ 512 MB, ≤ 256 pids each): they fit the default `docker_in_run.mem_limit_mb` and may run in any test run or dev run
@@ -6983,8 +7401,7 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    node whose allocatable resources hold the run and its services (otherwise `no_placement` names what is short); an
    idle session keeps the services' share. Dispatch raises the run's Docker-in-run memory budget to the reserved memory
    and its per-container pids cap (default 1024) to the reserved pids (`docker_in_run.max_pids`; the node's
-   `runtime.docker_in_run_max_mb` still caps the memory). Nightly = a project schedule with action `runbook` and the
-   runbook's policy `auto`. In a run the node exports the budget as `VIBEM_DOCKER_MEM_MB` / `VIBEM_DOCKER_MAX_PIDS`;
+   `runtime.docker_in_run_max_mb` still caps the memory). In a run the node exports the budget as `VIBEM_DOCKER_MEM_MB` / `VIBEM_DOCKER_MAX_PIDS`;
    `it-services.mjs` refuses services that would not fit it (the proxy would refuse the memory, and a pids cap below
    the service's would be lowered silently and end in an unexplained exit 134) and, when a service or the suite fails,
    names a pids limit hit (the cgroup's `pids.events`, or exit 134 = SIGABRT) instead of leaving a bare exit code. The
@@ -7090,8 +7507,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   needs. `docker_target` names a **node deploy target** the owner declared in the node's `deploy-targets.json`
   (§17.12, unchanged and still owner-only on the node): the container gets that target's filtered Docker socket, its
   env and the registry access (§17.12). An instance never deploys itself through its own node (the
-  node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
-  (VM-1025).
+  node refuses such a target at load): VibeMachine is updated by the owner on its host
+  (§17.45.9, VM-1582) or `vibem self-update` (a native install).
 - **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
   host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from a
   container on that node, for hosts only it reaches; project pipelines, VM-1151). The host key is **pinned**: the first connection (or the dry-run) records its
@@ -7115,9 +7532,9 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version, repo?,
-  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, path, field?, version, bump?,
-  files}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci, repo?,
+  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path, field?,
+  version, bump?, files, workflow, inputs?}` (`run_ci`, VM-1563), run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -7141,12 +7558,18 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
   delay wait for running ones); none reported counts as green; outputs `sha`. With `check` (VM-1388) only the checks
-  of that name count, and a commit without one fails the step (`no check named …`); GitHub reads the newest check run
-  of each name, and reports a skipped one as green, which is why the nightly gate job is never skipped (§17.45.9).
+  of that name count, and a commit without one fails the step (`no check named …`); GitHub reports a skipped check
+  run as green, which is why the nightly gate job is never skipped (§17.45.9). Every run of the named check is read
+  (VM-1563; GitHub `filter=all`) and the newest **completed** one decides: a green run counts while a newer run of
+  the same check on the commit is still going (a second Nightly started by hand), a red one after a green one is red,
+  only running ones are `still running`.
   With `search: N` (1–100, needs `check`; VM-1405) the step looks at the last N commits of the branch `ref`, newest
   first (GitHub's, Gitea's, GitLab's and Bitbucket's commit lists, built-in first parents), and takes the newest whose `check` is green, logging each one
-  it passes over (red, running or missing); none green fails the step (`no green <check> on the last N commits …:
-  nothing to promote`); outputs `sha` (the green commit), `head` and `behind` (how many commits newer the head is). `read_file` (VM-1361): the file
+  it passes over (red, running or missing); none green fails the step (`no green <check> on the last N commits (newest
+  <sha>; head <sha>: <its verdict> <link to its newest run>): nothing to promote`). `on_not_green: end_run` (VM-1563;
+  default `fail`): a commit that is not green (with `search`: none green) ends the run instead — the step succeeds
+  without outputs, the later main steps are `skipped` with the reason as their error and the run **succeeds** (no
+  failed-pipeline item; nightly-promote on a night without a green gate); outputs `sha` (the green commit), `head` and `behind` (how many commits newer the head is). `read_file` (VM-1361): the file
   `path` (repo-relative) on the branch `ref`; with `field` (a dotted key, `version`, `engines.node`) the value of that
   key of the JSON file, which must be a string, number or boolean, else the whole file, which must be one line (at
   most 1000 characters); outputs `value` and `blob`; a missing file, invalid JSON or a missing field fails the step.
@@ -7156,13 +7579,17 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   commit through the repo host (`commitFiles`, never forced; a JSON file its first `"version"`, another file its first
   `VERSION = '…'`, each must hold the current version there, else nothing is written); `bump: patch` = the next patch
   of `version` (a pre-release: its X.Y.Z), nothing written when the branch is there or beyond already; without `bump`
-  exactly `version`, refused unless higher than the branch's; outputs `version`, `previous`, `sha`, `changed`. The
+  exactly `version`, refused unless higher than the branch's; outputs `version`, `previous`, `sha`, `changed`.
+  `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a file name such as `nightly.yml`
+  with a manual trigger — GitHub `workflow_dispatch`, the integration needs Actions: Read and write) on the branch
+  `ref` with `inputs` (≤ 20 strings); outputs `run_id` (empty when the host does not name the run yet) and `url`;
+  hosts without CI dispatch fail the step. The
   reference uses (docs/RELEASING.md, VM-1388, VM-1479):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
   package.json on main → tag free → CI of main green → tag that checked commit → develop to the next patch; manual,
-  approval on; up to v0.5.0 it merged develop into main itself) and `docs/pipelines/set-version.yaml` (`VERSION` on
-  develop, a minor or major bump; manual, approval on). The fields take placeholders
+  approval on) and `docs/pipelines/set-version.yaml` (`VERSION` on develop, a minor or major bump; manual, approval
+  on). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`
@@ -7401,30 +7828,21 @@ the instruction, inputs (typed, or picked from the vars and `<step>.` of the ste
 over 30 days (`GET /runs/stats?group_by=mode`: input + output + cache writes per ended run), with a warning when that
 is above the cap. The `account` field is not offered (refused at save, §17.45.10).
 
-#### 17.45.9 Updating VibeMachine itself (VM-1025)
-The self-update pipeline replaces the manual redeploy: `docs/pipelines/self-update.yaml` (global, approval on, manual
-trigger with `--var TAG=<tag>`) runs `scripts/self-update.sh` on the master's host through `ssh` steps (a node never
-deploys its own instance, §17.12): `backup` (`POST /backup` with an owner token from the vault, waits for the job),
-`update` (records the running tag as output `previous`, starts the update detached so the master's restart does not
-end it), `wait` (`resume_after_restart`: the update's result; the script itself rolls back an unhealthy start by
-restoring the backup with `vibem-master restore --force` and starting the previous tag), `health` and `web` (http
-checks, resumable, `on_failure: rollback`) and the rollback step `restore` (the same restore and previous tag,
-detached). The update is `docker compose up -d` of the master service with `VIBEM_TAG=<tag>` (the compose project,
-directory and files from the container's labels), after an optional pull of a registry image per tag; healthy means
-the image's own health check (`images/vibemachine/healthcheck.sh`). Installation-specific builds replace the update
-and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). Nodes keep their own update path
-(§17.12, the node page's Update node). Runbook: `docs/OPERATIONS.md` "Upgrade through a pipeline". Scenario:
-`packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
-update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
-images; runs inside runs).
-*Update check and Update now (VM-1334):* the master looks for a newer release of itself every
-`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|prerelease, `updates.auto_apply`
-false; global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
+#### 17.45.9 Updating VibeMachine itself (VM-1025, VM-1582)
+The master never updates itself (owner decision 2026-12-11, VM-1582): there is no self-update pipeline, no Update now
+and no automatic install. The owner updates a master from its host with the installation's own command — the
+`install.sh --update` line of an install.sh install (§ `docs/INSTALL.md`), a deployment's own deploy script with the
+release's tag — and the master's update check (below) tells the owner when there is something to install and which
+command does it. Nodes keep their own update path (§17.12, the node page's Update node, `follow_master`).
+*Update check (VM-1334):* the master looks for a newer release of itself every
+`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|prerelease, `updates.command` null;
+global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
 registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
 version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
 release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
 release (a nightly with a GitHub pre-release, VM-1476: its notes, the changes since the previous pre-release,
-VM-1477; a nightly without one: its commit = the git tag `nightly` if any, its notes = the commit subjects since the running build; the
+VM-1477; a nightly whose pre-release has no notes: its commit = its own git tag `X.Y.Z-nightly.YYYYMMDD`, its notes =
+the commit subjects since the running build; the
 Updates item and Settings name the nightly's date; the Updates item carries the first 12 lines of the offered
 version's notes, Settings and `vibem system update check` all of them). Nightly flow (VM-1386, `docs/RELEASING.md`): no GitHub CI on
 develop pushes; `.github/workflows/nightly.yml` (01:00 UTC and by hand) runs the full gate (e2e all, perf off) on the
@@ -7434,58 +7852,21 @@ green); the `nightly-promote` pipeline (VM-1388, 07:00 owner time) merges exactl
 its newest `Nightly gate` is green (fast-forward where possible); a release only tags main (`release.yaml`); a push to main (CI runs there) publishes the pre-release images: version = the next
 patch of package.json's version (an rc phase: the rc's core) and the date, tagged `main`, `nightly`, the version and
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
-pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; a second push of
-the day moves the tag and replaces it; nightlies older than the newest 14 are deleted with their tags,
+pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
+immutable, VM-1588: a second main push of the day publishes only `sha-<short>`, `main` and `nightly`, no dated tag and
+no pre-release; nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the
 Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &
-backups shows it with its notes (`GET /system/update`, Check now = `POST /system/update/check`). **Update now**
-(`POST /system/update/apply`, `vibem system update apply`) starts the enabled global pipeline `self-update` with
-`TAG` = the release's tag and, when the check found it (VM-62), `DIGEST` = that tag's manifest digest (`sha256:<hex>`,
-the multi-arch index `docker pull` records), so the update deploys exactly the image the owner approved and a tag that
-moved since is refused (`scripts/self-update.sh` pulls `<image>:<tag>@<digest>`; an installation's own update command
-gets `VIBEM_DIGEST`): the owner's click is the approval; the global controller's request waits for the owner's
-approval card; `auto_apply` starts it by itself once per tag under the pipeline's own approval setting. Nothing
-updates by default. Without that pipeline Update now says so (the reason, the install method from
-`VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR`).
-*install.sh installs (VM-1345):* a master installed with install.sh gets that pipeline by itself at start (created by
-`system`, approval on; once: a pipeline the owner deleted is not made again) with **`self`** steps — a target for
-global pipelines that works on the master's own installation through the Docker socket it has, no SSH: `backup` (its
-own backup service, output `backup`), `update` (output `previous` = the running image tag; starts the detached helper
-container `vibem-self-update-<run>` from `docker:27-cli` (`VIBEM_SELF_UPDATE_HELPER_IMAGE`; 256 MB, root, the host's
-Docker socket and the install dir at its host path) that downloads the release's `install.sh`
-(`VIBEM_SELF_UPDATE_RAW_URL`, default raw.githubusercontent.com) and runs `install.sh --version $TAG` on the install as
-its recorded user, project, registry, run image and extra compose files: compose files, `.env`, pull, `compose up -d`,
-the image's health check), `wait` (`resume_after_restart`: polls the helper, logs its output, answers its exit code — 0
-updated, 1 the update failed and was rolled back, 2 failed — and removes it) and `rollback` (the same rollback,
-detached). The helper's rollback: install.sh of the previous version with `--no-start`, `docker compose stop master`,
-`vibem-master restore <backup> --force` in a one-off master container, install.sh of the previous version. Then an
-`http` health check of the master (5 retries, `on_failure: rollback`) and the rollback step `restore` (`self:
-rollback`). *Digest pin (VM-1393):* with `DIGEST` (Update now passes the digest the check found) the helper runs
-`install.sh --digest $DIGEST`: install.sh pulls `<registry>/vibemachine:<tag>`, refuses with exit 3 before writing
-anything when the tag's digest is not `DIGEST` (the helper exits 3, `wait` fails with `… was refused: the tag no longer
-points at the approved image …; nothing changed`, output `result=refused`, no rollback), else writes
-`VIBEM_INSTALL_DIGEST` and `VIBEM_IMAGE=<registry>/vibemachine:<tag>@<digest>` into `.env` (the master/node image runs
-by digest; the run image stays the release's tag: the check knows only the master image's digest). A re-run of the same
-version keeps the pin, another version drops it. `update` also outputs `previous_digest` when the running image is
-pinned (`VIBEM_IMAGE`); the rollback (helper or `rollback` step) installs the previous version pinned to it again
-(`VIBEM_INSTALL_VERIFY_DIGEST=0`: no tag check for a reference that ran). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
-failed and was rolled back to v0.5.1 with the backup restored`; exit 2: `… could not be rolled back: see the step
-log`), which Settings › Updates shows as the run's error. The rollback restores the backup the run's own `backup` step
-took, so the restarted master finds the run rewound to `backup` running (VM-1395): the `self` target's reconcile
-finds the update helper of that run, takes `backup` and `previous` from its env and the run continues at `wait`, which
-records the helper's exit code and removes it; without the helper the run fails as interrupted. The rollback step's helper
-(`…-rollback`, after a failed health check) restores that backup too (VM-1400): it gets `UPDATE` (the TAG) and
-`FAILED_STEP` in its env, and the reconcile then ends the rewound run as it had ended — a target's reconcile may answer
-an *end* plan instead of a resume step (`PipelineReconcileEnd`): main steps before `FAILED_STEP` succeeded (self steps
-with their outputs), that one failed, later ones skipped, the rollback step succeeded with the helper's log, error `step
-health failed: rolled back to <previous> with the backup restored` (`… and the rollback … failed` when the helper exited
-non-zero). After the restart recovery the target's `recovered()` hook waits for every `vibem-self-update-*-rollback`
-helper in the background (up to 30 min) and removes it once it exited, whether or not its run was rewound. Scenario: `packages/master/test/master-update.test.ts`,
-`pipeline-self-reconcile.test.ts` (the rewound run), `pipeline-self-target.test.ts` (the helper's flow with stubs, `VIBEM_IT_SELF_UPDATE_DOCKER=1` in the real image); real
-Docker: `scripts/self-update-install-it.sh` (a dind on a test machine: a real install, an update, a failed update
-rolled back).
+backups shows it with its notes (`GET /system/update`, Check now = `POST /system/update/check`). Both show the command
+that installs it (`how {install, command, source}`, VM-1582): config `updates.command` with `{tag}` replaced by the
+release's image tag (e.g. `deploy.sh --tag {tag}`, source `config`), else on an install.sh install (`VIBEM_INSTALL_METHOD`
+`install.sh*`, `VIBEM_INSTALL_DIR`) its line `curl -fsSL …/install.sh | sudo sh -s -- --update --version <tag>` (with
+`--dir` when not `/opt/vibemachine`; source `install.sh`), else none (the item points at `docs/OPERATIONS.md` Upgrade).
+Settings offers it in a field with a copy button, `vibem system update check` prints it. The check records the tag's
+manifest digest (VM-62) with the release. Nothing installs by itself; a stored `updates.auto_apply` (older builds) is
+dropped when the config is read. Scenario: `packages/master/test/master-update.test.ts`.
 
 #### 17.45.10 Agent steps (VM-1190)
 An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor
@@ -7536,3 +7917,8 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
   with a message (400), never dropped silently. A stored permission override of the retired `environments` group is
   ignored. `deployed:<KEY>[@<pipeline>]` follow-ups (§4.3) and controller `deployed` requests wait for a succeeded
   pipeline run. The browser pane's quick links (environment URLs) left too.
+- 2026-12-12 (task VM-1707): **pre-merge gate results are not cached.** The task asked for a cache per (`merge_to`
+  sha, branch shas). In the hold design (VM-1702/1704) a hold is settled once: a pass merges its branches and a
+  failure cancels it, and the next hold comes from a new run with new commits. So the same pair is never checked
+  twice, and a cache would only add state to keep consistent. A batch (`--and`) gives the saving the cache was meant
+  for: several held branches pay for one run of the commands.

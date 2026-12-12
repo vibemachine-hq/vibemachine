@@ -15,8 +15,9 @@ import {
 import {
   ConfigSchema,
   DEFAULT_CONFIG,
-  REFRESH_FALLBACK_TOKENS,
-  refreshThreshold,
+  contextKind,
+  contextThresholds,
+  CONTEXT_FALLBACK_WINDOW,
   type ConfigOverrides,
 } from './schema.js';
 
@@ -32,24 +33,18 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
-      min_minutes_for_new_task: 30,
-      warn_before_minutes: 15,
     });
     expect(c.modes.test).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
-      min_minutes_for_new_task: 15,
-      warn_before_minutes: 15,
     });
     expect(c.modes.merge).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
-      min_minutes_for_new_task: 0,
-      warn_before_minutes: 15,
     });
     expect(c.modes.research).toEqual({
       enabled: true,
@@ -57,8 +52,6 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
-      min_minutes_for_new_task: 20,
-      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -75,15 +68,12 @@ describe('defaults', () => {
       provider: 'claude',
       model: 'claude-opus-5-5',
       effort: 'medium',
-      refresh_after: 0.8,
-      refresh_after_tokens: null,
     });
-    expect(c.alternation).toEqual({
-      test_every_runs: null,
-      test_max_hours: 4,
-      test_review_threshold: 10,
-      review_gate: true,
-    });
+    expect(c.context_limits.dev).toEqual({ warn: 300_000, critical: 600_000 });
+    expect(c.context_limits.controller).toEqual({ warn: 400_000, critical: 700_000 });
+    expect(c.context_limits.global_controller.warn).toBe(400_000);
+    expect(c.cycle).toEqual({ size: 10, max_hours: 4 });
+    expect(c).not.toHaveProperty('alternation');
     expect(c.require_test_verification).toBe(true);
     expect(c.stall).toEqual({ limit: 3, cooldown_minutes: 60 });
     expect(c.limits.on_limit).toBe('wait');
@@ -153,7 +143,6 @@ describe('defaults', () => {
       timezone: null,
       work_windows: [],
       quiet_hours: '23:00-08:00',
-      mode_windows: { dev: [], test: [], merge: [] },
     });
     expect(c.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 2880, urgent: null });
     expect(c.inbox.auto_resolve_minutes.assumption).toBe(2880);
@@ -165,21 +154,6 @@ describe('defaults', () => {
       allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
       digest: '08:30',
       digest_inbox: true,
-      telegram: { bot_token_secret: null, chat_id: null, controller_chat: false },
-      ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
-      discord: { secret: null, channel_id: null },
-      slack: { secret: null, channel_id: null, app_token_secret: null },
-      matrix: { homeserver: null, token_secret: null, room: null },
-      smtp: {
-        server: null,
-        security: null,
-        username: null,
-        password_secret: null,
-        from: null,
-        to: [],
-        allow_self_signed: false,
-      },
-      webhook: { url: null, secret: null },
       ui_url: null,
       watchdog: { enabled: true, after_minutes: 3 },
       routes: {
@@ -252,8 +226,6 @@ describe('resolveConfig layering and provenance', () => {
       model: 'claude-sonnet-5-5',
       effort: 'max',
       max_run_minutes: 120,
-      min_minutes_for_new_task: 30,
-      warn_before_minutes: 15,
     });
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 4096, disk_gb: 20, gpu: null },
@@ -318,6 +290,14 @@ describe('run resources (task 212)', () => {
     expect(validateConfigOverrides(old)).toMatchObject({ ok: true, value: { updates: { channel: 'prerelease' } } });
     expect(resolveConfig({}).config.updates.channel).toBe('stable');
     expect(validateConfigOverrides({ updates: { channel: 'nightly' } }).ok).toBe(false);
+  });
+
+  it('a stored registry.prebuild_node_images is dropped, never an error (retired with VM-1581)', () => {
+    const old = { registry: { kind: 'builtin', prebuild_node_images: false } } as unknown as ConfigOverrides;
+    expect(validateConfigOverrides(old)).toMatchObject({ ok: true, value: { registry: { kind: 'builtin' } } });
+    expect(normalizeConfigLayer(old)).toEqual({ registry: { kind: 'builtin' } });
+    expect(resolveConfig({ global: old }).config.registry).not.toHaveProperty('prebuild_node_images');
+    expect(normalizeConfigLayer({ registry: { kind: 'none' } })).toEqual({ registry: { kind: 'none' } });
   });
 
   it('tool policies are auto, notify or manual per tool name (task 279)', () => {
@@ -472,24 +452,29 @@ describe('enum-keyed records in a layer (task VM-100)', () => {
   });
 });
 
-describe('refreshThreshold (task VM-78)', () => {
-  it('takes a share of the window, absolute tokens above 1, the legacy setting first, 150k without a window', () => {
-    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: null }, 1_000_000)).toEqual({
-      tokens: 800_000,
-      source: 'share',
+describe('contextThresholds (task VM-1679)', () => {
+  it('takes tokens capped by a known window, a share of the window when ≤ 1, a 200k window when unknown', () => {
+    const t = { warn: 400_000, critical: 700_000 };
+    expect(contextThresholds(t, 1_000_000)).toEqual({ warn: 400_000, critical: 700_000 });
+    // A 200k session: 80 % / 95 % of the window.
+    expect(contextThresholds(t, 200_000)).toEqual({ warn: 160_000, critical: 190_000 });
+    expect(contextThresholds(t, null)).toEqual({ warn: 400_000, critical: 700_000 });
+    expect(contextThresholds({ warn: 0.5, critical: 0.9 }, 1_000_000)).toEqual({ warn: 500_000, critical: 900_000 });
+    expect(contextThresholds({ warn: 0.5, critical: null }, null)).toEqual({
+      warn: CONTEXT_FALLBACK_WINDOW / 2,
+      critical: null,
     });
-    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: null }, null)).toEqual({
-      tokens: REFRESH_FALLBACK_TOKENS,
-      source: 'fallback',
+    // critical never below warn
+    expect(contextThresholds({ warn: 300_000, critical: 0.1 }, 1_000_000)).toEqual({
+      warn: 300_000,
+      critical: 300_000,
     });
-    expect(refreshThreshold({ refresh_after: 120_000, refresh_after_tokens: null }, 1_000_000)).toEqual({
-      tokens: 120_000,
-      source: 'tokens',
-    });
-    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: 800 }, 1_000_000)).toEqual({
-      tokens: 800,
-      source: 'tokens',
-    });
+  });
+
+  it("maps the internal project's controller to the global controller", () => {
+    expect(contextKind('controller', true)).toBe('global_controller');
+    expect(contextKind('controller')).toBe('controller');
+    expect(contextKind('dev', true)).toBe('dev');
   });
 });
 

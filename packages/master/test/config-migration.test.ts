@@ -1,0 +1,355 @@
+// Config migration (VM-1601, proposal VM-1592 §6): stored layers with retired settings are rewritten at master start
+// as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
+// keys are applied as their mapping and answer `deprecated`.
+import { readFileSync } from 'node:fs';
+import { resolveConfig, type ConfigDocument } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { sweepConfigLayers } from '../src/config/migrate.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
+import { memoryDb } from './db.js';
+
+const OLD_GLOBAL = {
+  alternation: { review_gate: false, test_review_threshold: 20 },
+  runs: { background_hold_minutes: 20 },
+};
+const OLD_PROJECT = {
+  schedule: { mode_windows: { test: ['22:00-06:00'] } },
+  modes: { merge: { min_minutes_for_new_task: 0 } },
+  failures: { diagnoses_per_hour: 2, auto_diagnose: 'notify' },
+};
+
+describe('sweepConfigLayers (VM-1601)', () => {
+  it('rewrites each layer with retired keys as a new version, publishes config.migrated and one notice per layer', () => {
+    const db = memoryDb();
+    const bus = new EventBus({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    db.repos.config.put(OLD_GLOBAL as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.projects.update(shop.id, { config_overrides: OLD_PROJECT } as never);
+    const clean = db.repos.projects.create({ slug: 'clean', name: 'Clean' });
+    db.repos.projects.update(clean.id, { config_overrides: { modes: { dev: { effort: 'high' } } } } as never);
+    const cleanVersion = db.repos.projects.get(clean.id)!.version;
+    const globalVersion = db.repos.config.get()!.version;
+    const deps = { repos: db.repos, events: bus, transaction: db.transaction, now: () => Date.now() };
+
+    const swept = sweepConfigLayers(deps);
+    expect(swept.map((l) => [l.layer, l.project_id, l.changes.map((c) => c.key)])).toEqual([
+      [
+        'global',
+        null,
+        ['alternation.review_gate', 'runs.background_hold_minutes', 'alternation.test_review_threshold'],
+      ],
+      [
+        'project',
+        shop.id,
+        ['schedule.mode_windows.test', 'modes.merge.min_minutes_for_new_task', 'failures.diagnoses_per_hour'],
+      ],
+    ]);
+    // New versions with the history entry; the clean project is untouched.
+    expect(db.repos.config.get()).toMatchObject({
+      data: { cycle: { size: 20 } },
+      version: globalVersion + 1,
+    });
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
+    expect(db.repos.projects.get(clean.id)!.version).toBe(cleanVersion);
+    expect(db.repos.history.list('config', 'global').map((h) => h.version)).toContain(globalVersion + 1);
+
+    // One low-urgency notice per layer, every change on its own line.
+    const notices = db.repos.inbox.list({ type: 'notice' });
+    expect(notices).toHaveLength(2);
+    const global = notices.find((n) => n.project_id === null)!;
+    expect(global).toMatchObject({ urgency: 'low', title: 'Settings of the global config were migrated (3 changes)' });
+    expect(global.context).toContain('- `alternation.review_gate` false dropped: dev runs always stop at a full cycle');
+    expect(global.context).toContain('- `runs.background_hold_minutes` 20 dropped: now fixed at 10');
+    const project = notices.find((n) => n.project_id === shop.id)!;
+    expect(project.title).toBe('Settings of project Shop were migrated (3 changes)');
+    expect(project.context).toContain(
+      '- `schedule.mode_windows.test` [22:00-06:00] dropped: mode windows are gone; `schedule.work_windows` still applies',
+    );
+    expect(project.context).toContain(
+      '- `modes.merge.min_minutes_for_new_task` 0 dropped: derived from the run length (now 7)',
+    );
+    const events = db.repos.events.list({ type: 'config.migrated' });
+    expect(events.map((e) => [e.project_id, e.data.layer, e.data.notice_id])).toEqual(
+      expect.arrayContaining([
+        [null, 'global', global.id],
+        [shop.id, 'project', project.id],
+      ]),
+    );
+    expect(events.find((e) => e.project_id === shop.id)!.data.paths).toEqual([
+      'schedule.mode_windows.test',
+      'modes.merge.min_minutes_for_new_task',
+      'failures.diagnoses_per_hour',
+    ]);
+
+    // A second start changes nothing.
+    const versions = [db.repos.config.get()!.version, db.repos.projects.get(shop.id)!.version];
+    expect(sweepConfigLayers(deps)).toEqual([]);
+    expect([db.repos.config.get()!.version, db.repos.projects.get(shop.id)!.version]).toEqual(versions);
+    expect(db.repos.inbox.list({ type: 'notice' })).toHaveLength(2);
+    db.close();
+  });
+
+  it('verification keys (VM-1602): a layer like vibe-machine’s gets the levels and one note per old key', () => {
+    const db = memoryDb();
+    const bus = new EventBus({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
+    db.repos.projects.update(vm.id, {
+      config_overrides: {
+        prompt_builder: {
+          dev: { full_gate: 'never', max_tasks: 12 },
+          test: { max_tasks: 100, full_suite: 'when_review' },
+        },
+        alternation: { test_review_threshold: 20, test_max_hours: 2 },
+      },
+    } as never);
+    const swept = sweepConfigLayers({
+      repos: db.repos,
+      events: bus,
+      transaction: db.transaction,
+      now: () => Date.now(),
+    });
+    expect(swept.flatMap((l) => l.changes.map((c) => c.key))).toEqual([
+      'prompt_builder.dev.max_tasks',
+      'prompt_builder.test.max_tasks',
+      'prompt_builder.dev.full_gate',
+      'prompt_builder.test.full_suite',
+      'alternation.test_review_threshold',
+      'alternation.test_max_hours',
+    ]);
+    // vibe-machine's layer (VM-1606): size 20, max_hours 2; the per-run task caps are gone.
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      prompt_builder: { dev: { verification: 'targeted' }, test: { verification: 'full' } },
+      cycle: { size: 20, max_hours: 2 },
+    });
+    const [notice] = db.repos.inbox.list({ type: 'notice' });
+    expect(notice!.context).toContain(
+      '- `prompt_builder.dev.full_gate` never merged into `prompt_builder.dev.verification` targeted',
+    );
+    expect(notice!.context).toContain('when_review equals every_session');
+    db.close();
+  });
+});
+
+describe('Settings v2: only differences are stored (VM-1683)', () => {
+  it('a group set the same for every mode becomes its default once, with a notice; the effective config is unchanged', () => {
+    const db = memoryDb();
+    const all = (v: unknown) => Object.fromEntries(['dev', 'test', 'merge', 'research', 'design'].map((m) => [m, v]));
+    db.repos.config.put({ run_as: all('root'), network: all({ policy: 'none' }), runtime: { dev: 'host' } } as never);
+    const before = resolveConfig({ global: db.repos.config.get()!.data as never }).config;
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+    const [global] = sweepConfigLayers(deps);
+    expect(global!.changes.map((c) => [c.key, c.use])).toEqual([
+      ['run_as', 'run_as.default'],
+      ['network', 'network.default'],
+    ]);
+    expect(global!.changes[0]!.note).toBe(
+      '`run_as` set root for every mode → `run_as.default` (one value; modes listed later are exceptions, VM-1683)',
+    );
+    const data = db.repos.config.get()!.data;
+    expect(data).toEqual({
+      run_as: { default: 'root' },
+      network: { default: { policy: 'none' } },
+      runtime: { dev: 'host' },
+    });
+    expect(resolveConfig({ global: data as never }).config).toEqual(before);
+    expect(db.repos.inbox.get(global!.notice_id)?.context).toContain('`network` set {"policy":"none"} for every mode');
+    // Idempotent.
+    expect(sweepConfigLayers(deps)).toEqual([]);
+  });
+});
+
+describe('parallel.max_lanes → parallel.dev_runs (VM-1642)', () => {
+  it('a project layer with max_lanes keeps its value as dev_runs and its notice names the change', () => {
+    const db = memoryDb();
+    const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
+    db.repos.projects.update(vm.id, { config_overrides: { parallel: { max_lanes: 8, tests: 'beside_dev' } } } as never);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(sweep().flatMap((l) => l.changes.map((c) => [c.key, c.use]))).toEqual([
+      ['parallel.max_lanes', 'parallel.dev_runs'],
+    ]);
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({ parallel: { dev_runs: 8, tests: 'beside_dev' } });
+    const [notice] = db.repos.inbox.list({ type: 'notice' });
+    expect(notice!.context).toContain(
+      '- `parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
+    );
+    expect(sweep()).toEqual([]);
+    db.close();
+  });
+});
+
+describe('at master start and in patches (VM-1601)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let owner: string;
+  let shopId: string;
+  beforeAll(async () => {
+    db = memoryDb();
+    db.repos.config.put(OLD_GLOBAL as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    shopId = shop.id;
+    db.repos.projects.update(shop.id, { config_overrides: OLD_PROJECT } as never);
+    owner = new TokenService({ repos: db.repos }).create({ scope: 'owner' }).secret;
+    app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db });
+    await app.ready();
+  });
+  afterAll(async () => {
+    await app.close();
+    db.close();
+  });
+  const patch = async (url: string, body: object) => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${owner}` },
+      payload: body,
+    });
+    return { status: res.statusCode, body: res.json() as ConfigDocument };
+  };
+
+  it('the start sweeps stored layers', () => {
+    expect(db.repos.config.get()!.data).toEqual({ cycle: { size: 20 } });
+    expect(db.repos.projects.get(shopId)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
+    expect(db.repos.events.list({ type: 'config.migrated' })).toHaveLength(2);
+  });
+
+  it('a patch with old keys is applied as their mapping and names them in `deprecated`', async () => {
+    const r = await patch('/projects/shop/config', {
+      alternation: { review_gate: false, test_review_threshold: 3 },
+      modes: { dev: { warn_before_minutes: 5, max_run_minutes: 60 } },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data).toEqual({
+      failures: { auto_diagnose: 'notify' },
+      cycle: { size: 3 },
+      modes: { dev: { max_run_minutes: 60 } },
+    });
+    expect(r.body.deprecated).toEqual([
+      {
+        key: 'alternation.review_gate',
+        use: null,
+        note: '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
+      },
+      {
+        key: 'modes.dev.warn_before_minutes',
+        use: 'modes.dev.max_run_minutes',
+        note: '`modes.dev.warn_before_minutes` 5 dropped: derived from the run length (now 15)',
+      },
+      {
+        key: 'alternation.test_review_threshold',
+        use: 'cycle.size',
+        note: '`alternation.test_review_threshold` 3 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+      },
+    ]);
+    const g = await patch('/config', { schedule: { mode_windows: { dev: ['09:00-17:00'] } } });
+    expect(g.status).toBe(200);
+    expect(g.body.deprecated).toEqual([
+      expect.objectContaining({ key: 'schedule.mode_windows.dev', use: 'schedule.work_windows' }),
+    ]);
+    expect(g.body.data).toEqual({ cycle: { size: 20 } });
+    // Only old keys: nothing changes, still answered. A patch without them has no `deprecated`.
+    const plain = await patch('/projects/shop/config', { cycle: { max_hours: 2 } });
+    expect(plain.status).toBe(200);
+    expect(plain.body).not.toHaveProperty('deprecated');
+  });
+});
+
+describe('parallel.tests default change (VM-1608, migration 0132)', () => {
+  const SQL = readFileSync(new URL('../drizzle/0132_tests_default_notice.sql', import.meta.url), 'utf8');
+  const notices = (db: MasterDatabase) =>
+    db.repos.inbox.list({}).filter((i) => i.dedup_key === 'config-default:parallel.tests');
+  const setup = (global: object | null, withRun: boolean) => {
+    const db = memoryDb();
+    if (global) db.repos.config.put(global as never);
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    if (withRun) db.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    return db;
+  };
+
+  it('fresh databases get no notice (the migration ran before any run)', () => {
+    const db = memoryDb();
+    expect(notices(db)).toEqual([]);
+    db.close();
+  });
+
+  it('an installation with runs whose global layer never chose gets one notice, once', () => {
+    const db = setup({ parallel: { dev_runs: 2 } }, true);
+    db.sqlite.exec(SQL);
+    db.sqlite.exec(SQL);
+    const [item, ...more] = notices(db);
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({
+      type: 'notice',
+      urgency: 'low',
+      status: 'open',
+      project_id: null,
+      title: 'Default changed: tests now run beside dev',
+      options: [{ key: 'ok', label: 'OK' }],
+      default_option: 'ok',
+      task_ids: [],
+      thread: [],
+    });
+    expect(item!.context).toContain('Set `parallel.tests: exclusive`');
+    expect(Date.parse(item!.auto_resolve_at!)).toBeGreaterThan(Date.now());
+    db.close();
+  });
+
+  it('none when the global layer set concurrent_test (the sweep writes exclusive) or there are no runs', () => {
+    for (const db of [setup({ parallel: { concurrent_test: false } }, true), setup(null, false)]) {
+      db.sqlite.exec(SQL);
+      expect(notices(db)).toEqual([]);
+      db.close();
+    }
+  });
+});
+
+describe('built-in model rules removed (VM-1674, migration 0138)', () => {
+  const SQL = readFileSync(new URL('../drizzle/0138_model_rules_notice.sql', import.meta.url), 'utf8');
+  const notices = (db: MasterDatabase) =>
+    db.repos.inbox.list({}).filter((i) => i.dedup_key === 'config-default:model_policy.rules');
+  const setup = (global: object | null, withRun: boolean) => {
+    const db = memoryDb();
+    if (global) db.repos.config.put(global as never);
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    if (withRun) db.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    return db;
+  };
+
+  it('fresh databases get no notice', () => {
+    const db = memoryDb();
+    expect(notices(db)).toEqual([]);
+    db.close();
+  });
+
+  it('an installation with runs on the built-in rules gets one notice, once', () => {
+    const db = setup({ budget: { daily_usd: 5 } }, true);
+    db.sqlite.exec(SQL);
+    db.sqlite.exec(SQL);
+    const [item, ...more] = notices(db);
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({
+      type: 'notice',
+      urgency: 'low',
+      status: 'open',
+      project_id: null,
+      title: 'Default changed: two built-in model rules removed',
+      options: [{ key: 'ok', label: 'OK' }],
+    });
+    expect(item!.context).toContain('"chore: cheaper model"');
+    expect(item!.context).toContain('Settings › Model policy rules');
+    db.close();
+  });
+
+  it('none when the global layer stores its own rules (the sweep notes stored copies) or there are no runs', () => {
+    for (const db of [setup({ model_policy: { rules: [] } }, true), setup(null, false)]) {
+      db.sqlite.exec(SQL);
+      expect(notices(db)).toEqual([]);
+      db.close();
+    }
+  });
+});

@@ -13,6 +13,8 @@
 # journal and warns (in the summary) when the branch's new migrations are stamped before the merge target's newest.
 # The tree files check (scripts/tree-files-check.mjs, task VM-678) fails on a core dump, Python bytecode (VM-636) or a file above 5 MiB in the
 # tree; it runs before the format check, which cannot read files above 2 GiB.
+# The docs paths check (scripts/docs-ui-paths.mjs, task VM-1667) fails on an `A › B` UI path in README, INSTALL* or
+# OPERATIONS that names no navigation entry, settings section or integrations tab.
 # CI mode (VIBEM_GATE_CI=1, task VM-60; set by .github/workflows/ci.yml): the same steps off the Pi, except the UI e2e
 # suite and the performance budgets (their baseline is the 8 GB arm64 board), which are off unless VIBEM_GATE_E2E /
 # VIBEM_GATE_PERF ask for them; on GitHub Actions each step is a collapsible log group and the summary goes to the job
@@ -52,6 +54,7 @@ steps=(
   "secrets|node scripts/secret-scan.mjs --staged"
   "public-tree|node scripts/public-tree-check.mjs"
   "migrations|node scripts/migrations-check.mjs"
+  "docs-paths|node scripts/docs-ui-paths.mjs"
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 # UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a
@@ -66,7 +69,7 @@ only="${VIBEM_GATE_STEPS:-}"
 only="${only// /}"
 selected() { [[ -z "$only" || ",$only," == *",$1,"* ]]; }
 if [[ -n "$only" ]]; then
-  known=",install,files,format,lint,typecheck,test,licence,secrets,public-tree,migrations,build,e2e,audit,perf,"
+  known=",install,files,format,lint,typecheck,test,licence,secrets,public-tree,migrations,docs-paths,build,e2e,audit,perf,"
   IFS=',' read -ra wanted <<<"$only"
   for w in "${wanted[@]}"; do
     [[ -z "$w" || "$known" == *",$w,"* ]] && continue

@@ -1,5 +1,5 @@
 /**
- * Memory tab model (task 69): URL filters (kind chips, full-text `q`, superseded toggle, selected entry), the list
+ * Memory tab model (task 69): URL filters (kind chips, full-text `q`, superseded and stale toggles, selected entry), the list
  * query, and the entry form (tags as comma-separated text). VM-1018: the kind chips toggle each kind (`?kinds=a,b`);
  * without a choice the page shows what matters — the project state, decisions and facts — and a search covers every
  * kind; run summaries and notes appear when their chip is on.
@@ -38,6 +38,8 @@ export interface MemoryFilter {
   chosen: boolean;
   q: string;
   superseded: boolean;
+  /** Also list stale entries (VM-1595). */
+  stale: boolean;
 }
 
 const inChipOrder = (kinds: Iterable<string>): MemoryKindKey[] => {
@@ -55,6 +57,7 @@ export function parseMemoryFilter(params: URLSearchParams): MemoryFilter {
     chosen,
     q,
     superseded: params.get('superseded') === '1',
+    stale: params.get('stale') === '1',
   };
 }
 
@@ -69,6 +72,21 @@ export function toggleKind(f: MemoryFilter, kind: MemoryKindKey): string | null 
 /** The `kinds` URL value of the All chip: every kind, or back to the defaults when every kind is already listed. */
 export function allKinds(f: MemoryFilter): string | null {
   return f.kinds.length === ALL_KINDS.length ? null : ALL_KINDS.join(',');
+}
+
+/** The phone kind select's value (VM-1633): the defaults, every kind, one kind, or a chip mix made on a desktop. */
+export function kindSelectValue(f: MemoryFilter): 'default' | 'all' | 'custom' | MemoryKindKey {
+  if (!f.chosen) return f.q.trim() ? 'all' : 'default';
+  if (f.kinds.length === ALL_KINDS.length) return 'all';
+  if (f.kinds.length === 1) return f.kinds[0]!;
+  if (f.kinds.join(',') === DEFAULT_KINDS.join(',')) return 'default';
+  return 'custom';
+}
+
+/** The `kinds` URL value for a pick in the phone kind select (null = back to the defaults). */
+export function kindsOfSelect(value: string): string | null {
+  if (value === 'all') return ALL_KINDS.join(',');
+  return (ALL_KINDS as readonly string[]).includes(value) ? value : null;
 }
 
 /**
@@ -93,12 +111,13 @@ export function memoryListQuery(f: MemoryFilter, cursor?: string): Record<string
     ...(listedKinds(f).length ? { filter: { kind: listedKinds(f).join(',') } } : {}),
     ...(f.q.trim() ? { q: f.q.trim() } : {}),
     ...(f.superseded ? { include_superseded: true } : {}),
+    ...(f.stale ? { include_stale: true } : {}),
     ...(cursor ? { cursor } : {}),
   };
 }
 
 export const memoryListKey = (projectId: string, f: MemoryFilter) =>
-  ['memory', 'list', projectId, listedKinds(f).join(','), f.q.trim(), f.superseded] as const;
+  ['memory', 'list', projectId, listedKinds(f).join(','), f.q.trim(), f.superseded, f.stale] as const;
 export const projectStateKey = (projectId: string) => ['memory', 'state', projectId] as const;
 
 /** `a, B ,b` → `['a', 'b']` (the master lower-cases and de-duplicates too). */

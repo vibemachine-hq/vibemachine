@@ -71,8 +71,9 @@ export const Lane = named(
     /** Optional preferences for the lane's runs. */
     model: z.string().nullable(),
     node: z.string().nullable(),
-    /** Why the lane is independent (also recorded as a `decision` memory entry). */
+    /** Why the lane is independent; in the lane's `lane.opened` / `lane.updated` events, never a memory entry (VM-1595). */
     justification: z.string(),
+    /** The `decision` memory entry older lanes recorded at opening; null since VM-1595. */
     decision_id: Ulid.nullable(),
     /** Set while a merge conflict involving the lane is unresolved (its merge task). */
     paused: z.object({ reason: z.string(), task_id: Ulid.nullable(), at: Timestamp }).nullable(),
@@ -150,6 +151,10 @@ export const LanePatch = named(
       ordered: z.boolean(),
       order_policy: LaneOrderPolicy,
       wait_for_merge: z.boolean(),
+      /** A new justification (VM-1595: kept on the lane and in its `lane.updated` event). */
+      justification: BodyText.refine((s) => s.trim().length >= 10, {
+        message: 'justify the independence in a sentence',
+      }),
       /** Inserts tasks (keys or ULIDs) before/after a task of the list, else at the end (VM-863). */
       add_tasks: LanePosition.extend({ tasks: z.array(NonEmptyString).min(1).max(500) }).refine(onePosition, {
         message: 'before or after, not both',

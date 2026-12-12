@@ -14,6 +14,7 @@ import { listQuery } from '../api/list.js';
 import { EFFORTS } from '../config/enums.js';
 import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
+import { ProjectCycles } from './cycle.js';
 import { MessageAttachments } from './attachment.js';
 import { GPU_VENDORS, GpuRequest } from './device.js';
 import { RunPermissionsStamp } from '../permissions.js';
@@ -107,6 +108,11 @@ export type RunMcpStamp = z.infer<typeof RunMcpStamp>;
  * The master stamps what it decides at creation/dispatch; the node adds the image digest and the provider CLI version
  * when the session starts (`run.status`). `null` = not known (yet).
  */
+/** How long a soft stop waits for the run to commit and hand off before the hard stop (VM-1656). */
+export const SOFT_STOP_MS = 2 * 60_000;
+/** Who asked for a soft stop (VM-1656). */
+export type SoftStopKind = 'guard' | 'budget' | 'controller' | 'system' | 'context';
+
 export const RunStamps = named(
   'RunStamps',
   z.object({
@@ -136,6 +142,11 @@ export const RunStamps = named(
     config_hash: z.string().nullable(),
     /** Why the run got its provider/model/effort (model policy, SPEC §17.23, task 175); null on older runs. */
     model_reason: z.string().nullable().optional(),
+    /**
+     * The `model_policy.rules` entry that decided the model (VM-1674): `rule 4: modes dev · sizes S · providers claude →
+     * model claude-sonnet-5-5`; absent when the mode profile, a lane model, a task override or the fallback decided.
+     */
+    model_rule: z.string().nullable().optional(),
     /**
      * Why the run got its account (VM-968): `limits.account_strategy` and each usable candidate's score, e.g.
      * `claude-b by balanced: claude-b 0.36 (5h 3% +2%, 7d 34%) · claude-a 0.62 (…)`; absent on older runs.
@@ -169,6 +180,36 @@ export const RunStamps = named(
      */
     guard_raise: z
       .object({ key: z.literal('tasks_created'), from: z.int(), to: z.int(), reason: z.string(), at: z.string() })
+      .optional(),
+    /**
+     * A soft stop (VM-1656, SPEC §17.19): a stop that is not the owner's was steered into the session ("stop now:
+     * commit, write the handoff, end") at `at`; the hard stop follows at `until` unless the run ended before. `kind`
+     * says who asked (`guard`, `budget`, `controller`, `system`; `context` = past the critical context threshold,
+     * VM-1679). Absent when the run had none.
+     */
+    soft_stop: z
+      .object({
+        kind: z.enum(['guard', 'budget', 'controller', 'system', 'context']),
+        reason: z.string(),
+        actor: z.string(),
+        at: z.string(),
+        until: z.string(),
+      })
+      .optional(),
+    /**
+     * The context warning (VM-1679, `context_limits.<mode>.warn`): the session's context reached `tokens` of the
+     * `threshold` at `at` and the run was told to finish its step, hand over and end; it takes no new task (409
+     * `context_limit`) and a succeeded end says "context limit". Absent when the run never reached it.
+     */
+    context_warn: z
+      .object({
+        tokens: z.int(),
+        threshold: z.int(),
+        window: z.int().nullable(),
+        at: z.string(),
+        /** False when the session takes no live input (Codex exec, VM-1681): only the 409 tells it. */
+        delivered: z.literal(false).optional(),
+      })
       .optional(),
     /**
      * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none
@@ -846,6 +887,11 @@ export const RunGroup = named(
     duration_ms: z.number(),
     /** Ended runs counted in `duration_ms` (average = duration_ms / timed). */
     timed: z.int(),
+    /**
+     * Unattended runs (not chat/controller sessions) that ended within a minute of their start (task VM-1655): a run
+     * placed on an account at its limit ends that fast; `limited` = those that ended `limited`.
+     */
+    quick_ends: z.object({ runs: z.int(), limited: z.int() }).optional(),
     /** Peak memory of the group's runs that measured it (`resources_used`, task VM-442); null when none did. */
     peak_memory: PeakMemoryStats.nullable().optional(),
     /**
@@ -977,6 +1023,8 @@ export const NextModeView = named(
     reason: z.string(),
     /** Pending pause points and the one that paused the project (task VM-175); absent when there are none. */
     pause: PauseState.optional(),
+    /** The stored work cycles (VM-1607): the filling one and the one a test pass verifies. */
+    cycles: ProjectCycles.optional(),
     inputs: z
       .object({
         /** Actionable work per mode (`vibem next` would find a task). */
@@ -990,17 +1038,26 @@ export const NextModeView = named(
          * unmerged branch, a pending dependency); absent otherwise. Test is not due on the counters while it is set.
          */
         test_held: z.string().optional(),
+        /** Pending pre-merge gates (VM-1706): each makes a test due; absent when none. */
+        pre_gates: z.int().min(0).optional(),
         /** Dev runs that ended since the last test run started (running ones do not count, VM-771). */
         dev_runs_since_test: z.int().min(0),
         /** The last test run's start; without one (`ever_tested` false) the first dev run's start. */
         last_test_at: Timestamp.nullable(),
-        /** When the oldest untested dev run ended: `test_max_hours` counts from here (VM-771). */
+        /** When the oldest untested dev run ended (VM-771; informational since VM-1606: `cycle` decides). */
         untested_since: Timestamp.nullable().optional(),
         ever_tested: z.boolean().optional(),
-        alternation: z.object({
-          test_every_runs: z.int().nullable(),
-          test_max_hours: z.number(),
-          test_review_threshold: z.int(),
+        /**
+         * The filling work cycle (VM-1606): `size`, `max_hours`, dev tasks `in_progress` and in `review`, `room` =
+         * size − both (≤ 0: full), when the oldest of those review tasks moved into review.
+         */
+        cycle: z.object({
+          size: z.int(),
+          max_hours: z.number(),
+          in_progress: z.int().min(0),
+          review: z.int().min(0),
+          room: z.int(),
+          oldest_review_at: Timestamp.nullable(),
         }),
       })
       .optional(),
@@ -1076,6 +1133,8 @@ export const RUN_LOG_STEPS = [
   'push',
   'end',
   'merge',
+  /** The master's git proxy for the run (VM-1570): ref listings, pack transfers queued, admitted and ended. */
+  'git',
 ] as const;
 export const RunLogStep = named('RunLogStep', z.enum(RUN_LOG_STEPS));
 export type RunLogStep = z.infer<typeof RunLogStep>;
@@ -1269,6 +1328,16 @@ export type WasteReason = (typeof WASTE_REASONS)[number];
 
 const CostStats = z.object({ count: z.int(), total_usd: z.number(), mean_usd: z.number(), median_usd: z.number() });
 
+/** End reason groups of the run ends in the usage efficiency report (VM-1681). */
+export const RUN_END_GROUPS = ['context limit', 'context critical', 'other'] as const;
+export type RunEndGroup = (typeof RUN_END_GROUPS)[number];
+/** The end reason group of a run's `reason` (VM-1681). */
+export function runEndGroup(reason: string | null | undefined): RunEndGroup {
+  if (!reason) return 'other';
+  if (reason === 'context limit') return 'context limit';
+  return reason.startsWith('context critical') ? 'context critical' : 'other';
+}
+
 export const UsageEfficiency = named(
   'UsageEfficiency',
   z.object({
@@ -1302,6 +1371,12 @@ export const UsageEfficiency = named(
         }),
       ),
     }),
+    /**
+     * How the period's ended work runs ended (VM-1681): per status and end reason group — `context limit` (ended
+     * itself past its context warning, VM-1679), `context critical` (soft-stopped past the critical threshold) or
+     * `other` — with runs and period cost; most runs first.
+     */
+    ends: z.array(z.object({ status: RunStatus, reason: z.enum(RUN_END_GROUPS), runs: z.int(), cost_usd: z.number() })),
     /**
      * Tasks that reached done in the period and what all runs on them cost, all time (a run on several tasks is split
      * equally); overall and per task type.

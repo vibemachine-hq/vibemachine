@@ -872,6 +872,24 @@ function IntegrationDialog({
               setEditedSinceSave((s) => new Set(s).add(f.key));
             };
             const current = values[f.key] ?? '';
+            if (f.boolean) {
+              // An on/off setting (VM-1692: Telegram's chat with the Controller, email's self-signed certificate).
+              return (
+                <div key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                  <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-[var(--ac)]"
+                      checked={current === 'true'}
+                      onChange={(e) => edit(e.target.checked ? 'true' : '')}
+                    />
+                    {f.label}
+                  </label>
+                  {shown ? <span className="text-red [overflow-wrap:anywhere]">{err}</span> : null}
+                  {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
+                </div>
+              );
+            }
             return (
               <label key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
                 <span>

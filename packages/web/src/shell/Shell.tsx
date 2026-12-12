@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DangerSwitch } from '@vibem/shared';
 import {
+  ArrowLeft,
   Download,
   HeartPulse,
   Info,
@@ -15,6 +16,7 @@ import {
   Moon,
   ShieldAlert,
   MoreHorizontal,
+  MoreVertical,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -40,11 +42,18 @@ import { listenForWorkerNavigation, promptInstall, useInstallState } from '../li
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
-import { SchedulerBanner } from '../ui/scheduler.js';
+import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
+import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
+import { globalStatusItems } from '../ui/status.js';
+import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
+import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
+import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
+import { useScrollChrome } from '../ui/scrollChrome.js';
+import { Sheet } from '../ui/Sheet.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
 export { sidebarLimit, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
@@ -123,7 +132,7 @@ export function useDocumentTitle(title: string | null): void {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   // Read synchronously in the initializer, so the stored state is there on the first paint (task 369).
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
   const rail = railPref ?? defaultRail();
@@ -142,38 +151,92 @@ export function Shell({ children }: { children: ReactNode }) {
     document.title = t === 'Dashboard' ? 'VibeMachine' : `${t} · VibeMachine`;
   }, [title, pageTitle]);
 
+  // The phone frame (VM-1625): one 48 px bar; project pages fill it with their own (name, section, Needs you, ⋮).
+  const frame = usePhoneFrame();
+  const projectBar = frame && projectSlugOf(pathname) !== null;
+  const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
+  const keyboard = useKeyboardUp();
+  const [statusRegistry, pageStatus] = useStatusRegistry();
+  const chromeHidden = useScrollChrome(frame && !keyboard, pathname);
+  const [chromeRef, chromeHeight] = useHeight<HTMLDivElement>();
+
   const toggleRail = () => {
     const next = !rail;
     setRailPref(next);
     localStorage.setItem(RAIL_KEY, next ? '1' : '0');
   };
 
+  // A project's Needs you opens its inbox (VM-1631): the top bar keeps the project, back returns to its board.
+  const inboxSlug = frame && pathname === '/inbox' ? new URLSearchParams(search).get('project') : null;
+  const inboxOf = useProjectByRef(inboxSlug && inboxSlug !== 'global' ? inboxSlug : '').data;
+  const topBar = projectBar ? (
+    <header ref={setBarSlot} data-testid="phone-bar" className="h-12 shrink-0 border-b border-bd bg-bg" />
+  ) : (
+    // Project pages: the project's name instead of "Projects" (task 392).
+    <TopBar
+      title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
+      live={live}
+      frame={frame}
+      back={
+        inboxOf
+          ? {
+              to: `/projects/${encodeURIComponent(inboxOf.slug)}/board`,
+              label: `Back to ${inboxOf.name}`,
+              name: inboxOf.name,
+            }
+          : null
+      }
+    />
+  );
+
   return (
     <div className="flex h-full min-h-0 bg-bg text-tx">
       <Sidebar rail={rail} onToggle={toggleRail} inbox={inbox} pathname={pathname} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Project pages: the project's name instead of "Projects" (task 392). */}
-        <TopBar
-          title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
-          live={live}
-        />
-        {live === 'reconnecting' && <ReconnectBanner />}
-        {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
-        <DangerBanner />
-        {/* Task 530: where runs would start — the Dashboard and project pages. */}
-        {pathname === '/' ? (
-          <SchedulerBanner />
-        ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
-          <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
-        ) : null}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {frame ? (
+          // The phone frame: one top bar (VM-1625) and one status strip instead of the banners (VM-1626); both slide
+          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays.
+          <>
+            <div
+              ref={chromeRef}
+              data-testid="phone-chrome"
+              data-hidden={chromeHidden ? '' : undefined}
+              inert={chromeHidden || undefined}
+              className="relative z-10 flex shrink-0 flex-col transition-[margin-top] duration-200 ease-out motion-reduce:transition-none"
+              style={{ marginTop: chromeHidden ? -chromeHeight : 0 }}
+            >
+              {topBar}
+              <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
+            </div>
+            <DangerBanner />
+          </>
+        ) : (
+          <>
+            {topBar}
+            {live === 'reconnecting' && <ReconnectBanner />}
+            {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
+            <DangerBanner />
+            {/* Task 530: where runs would start — the Dashboard and project pages. */}
+            {pathname === '/' ? (
+              <SchedulerBanner />
+            ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
+              <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
+            ) : null}
+          </>
+        )}
         <main
           id="main"
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
+          data-chrome={chromeHidden ? 'hidden' : undefined}
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
         >
-          <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
+          <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
+            <StatusRegistry.Provider value={frame ? statusRegistry : null}>
+              <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
+            </StatusRegistry.Provider>
+          </PhoneBarSlot.Provider>
         </main>
       </div>
-      <BottomTabs inbox={inbox} pathname={pathname} />
+      <BottomTabs inbox={inbox} pathname={pathname} hidden={keyboard} />
     </div>
   );
 }
@@ -389,7 +452,18 @@ export function SignOutButton({ rail = false, row = false }: { rail?: boolean; r
   );
 }
 
-function TopBar({ title, live }: { title: string; live: LiveState }) {
+function TopBar({
+  title,
+  live,
+  frame,
+  back = null,
+}: {
+  title: string;
+  live: LiveState;
+  frame: boolean;
+  /** Phones: a project page's sub-view on a global page (its inbox, VM-1631) — back to the project, its name above. */
+  back?: { to: string; label: string; name: string } | null;
+}) {
   const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [palette, setPalette] = useState(false);
@@ -407,6 +481,42 @@ function TopBar({ title, live }: { title: string; live: LiveState }) {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+  if (frame) {
+    // Global pages on phones (design VM-1598): title · search · health (a dot) · ⋮; no live pill (the reconnecting
+    // banner says when it is not live).
+    return (
+      <header className="h-12 shrink-0 border-b border-bd bg-bg">
+        <div className={PHONE_BAR_ROW}>
+          {back ? (
+            <>
+              <Link
+                to={back.to}
+                aria-label={back.label}
+                className="flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"
+              >
+                <ArrowLeft size={18} aria-hidden="true" />
+              </Link>
+              <h1 className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span className="truncate text-[15px] font-[650]">{back.name}</span>
+                <span className="truncate text-[12px] text-tx2">{title}</span>
+              </h1>
+            </>
+          ) : (
+            <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">{title}</h1>
+          )}
+          <Link
+            to="/search"
+            className="flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"
+            aria-label="Search"
+          >
+            <Search size={18} strokeWidth={1.8} />
+          </Link>
+          <HealthDot />
+          <GlobalMenu />
+        </div>
+      </header>
+    );
+  }
   return (
     <header className="shrink-0 border-b border-bd bg-bg">
       {/* Title and controls sit in the page column, so their edges match the page's on wide screens (VM-1264). */}
@@ -464,6 +574,100 @@ function HealthBadge() {
       {n >= 200 ? '200+' : n}
       <span className="font-sans font-semibold max-md:hidden">health</span>
     </Link>
+  );
+}
+
+/**
+ * The phone frame's status strip (VM-1626): the connection, a newer build and the scheduler switch (on the Dashboard
+ * and product pages, as the banner was), then what the page adds (a project's runs, a chat's node, a run's state).
+ */
+function PhoneStatus({
+  pathname,
+  live,
+  update,
+  pages,
+}: {
+  pathname: string;
+  live: LiveState;
+  update: { state: UpdateState; reload: () => void };
+  pages: PageStatus[];
+}) {
+  const scheduler = useSchedulerStatus();
+  const set = useSetScheduler();
+  const slug = projectSlugOf(pathname);
+  const project = useProjectByRef(slug ?? '', slug !== null);
+  const showScheduler = pathname === '/' || (slug !== null && !!project.data && project.data.kind !== 'workshop');
+  const items = [
+    ...globalStatusItems({ live, update: update.state, scheduler: scheduler.data, showScheduler }),
+    ...pages.flatMap((p) => p.items),
+  ];
+  const details: Record<string, ReactNode> = {};
+  for (const p of pages) {
+    for (const it of p.items) if (it.detail && p.details[it.detail]) details[it.key] = p.details[it.detail];
+  }
+  if (set.error) {
+    items.push({
+      key: 'scheduler-error',
+      tone: 'red',
+      short: 'Turn on failed',
+      text: errorMessage(set.error),
+      order: 2,
+    });
+  }
+  return (
+    <StatusStrip
+      items={items}
+      details={details}
+      onTurnOn={() => set.mutate('on')}
+      onReload={update.reload}
+      pending={set.isPending}
+    />
+  );
+}
+
+/** The phone bar's health button (VM-1625): the heart with a red dot while system health items are open. */
+function HealthDot() {
+  const n = useOpenHealthCount();
+  if (!n) return null;
+  const label = healthBadgeLabel(n);
+  return (
+    <Link
+      to="/inbox?type=health"
+      aria-label={label}
+      title={label}
+      className="relative flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"
+    >
+      <HeartPulse size={18} strokeWidth={1.8} aria-hidden="true" />
+      <span className="absolute top-2.5 right-2.5 size-[7px] rounded-full bg-red" aria-hidden="true" />
+    </Link>
+  );
+}
+
+/** The phone bar's ⋮ on global pages (VM-1625): theme, install and sign out in a sheet. */
+function GlobalMenu() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Menu"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+        className="flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"
+      >
+        <MoreVertical size={18} strokeWidth={1.8} aria-hidden="true" />
+      </button>
+      {open ? (
+        <Sheet title="VibeMachine" label="Menu" onClose={() => setOpen(false)}>
+          <div onClick={() => setOpen(false)}>
+            <ThemeButton row />
+            <InstallButton row />
+            <SignOutButton row />
+          </div>
+        </Sheet>
+      ) : null}
+    </>
   );
 }
 
@@ -592,7 +796,7 @@ export function UpdateBanner({ state, onReload }: { state: Exclude<UpdateState, 
   );
 }
 
-function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: string }) {
+function BottomTabs({ inbox, pathname, hidden }: { inbox: number | undefined; pathname: string; hidden: boolean }) {
   const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
   // More is active on /more and the screens it lists — not on search or an unknown path (task 349).
   // Activity · Jobs · History is a More row too (VM-380).
@@ -605,7 +809,8 @@ function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: 
   return (
     <nav
       aria-label="Main"
-      className="fixed inset-x-0 bottom-0 z-20 flex border-t border-bd bg-s1 pb-[env(safe-area-inset-bottom)] md:hidden"
+      // Steps aside while the keyboard is up (VM-1625): the field and its buttons keep the room.
+      className={`fixed inset-x-0 bottom-0 z-20 flex border-t border-bd bg-s1 pb-[env(safe-area-inset-bottom)] md:hidden ${hidden ? 'hidden' : ''}`}
     >
       {tabs.map((t) => {
         const Icon = t.icon;

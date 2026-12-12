@@ -47,7 +47,7 @@ function laneOf(w: World, spec: RuntimeSpec): string {
 }
 
 async function allowLanes(w: World, n: number): Promise<void> {
-  const res = await w.api('PATCH', '/projects/demo/config', { parallel: { max_lanes: n } });
+  const res = await w.api('PATCH', '/projects/demo/config', { parallel: { dev_runs: n } });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 

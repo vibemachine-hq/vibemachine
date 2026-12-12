@@ -65,7 +65,7 @@ describe('ReasonDialog texts (VM-931)', () => {
       danger: true,
       attach: false,
     });
-    expect(reasonAction(deploy, 'reject').chips).toContain('Wrong environment');
+    expect(reasonAction(deploy, 'reject').chips).toContain('Wrong target');
     expect(isControllerRequest(request)).toBe(true);
     expect(reasonAction(request, 'declined')).toMatchObject({
       verb: 'Decline',

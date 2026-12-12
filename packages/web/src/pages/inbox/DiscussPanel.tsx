@@ -73,7 +73,7 @@ export function DiscussPanel({
   itemId: string;
   /** The item from the list, until its own query loaded. */
   fallback: InboxItem | undefined;
-  /** "Shop controller" / "Global controller". */
+  /** "Shop controller" / "Controller". */
   nameOf: (item: InboxItem) => string;
   /** The controller's tab. */
   hrefOf: (item: InboxItem) => string;

@@ -355,7 +355,7 @@ describe('inbox helpers (task 67)', () => {
       false,
     );
     expect(answerDestination({ ...question, blocking: false })).toContain('Revisit assumption');
-    expect(answerDestination(proposal)).toBe('Your answer goes to the global controller.');
+    expect(answerDestination(proposal)).toBe('Your answer goes to the Controller.');
     // A design review (VM-218) runs no gate action: Approve lets the implementation start.
     expect(answerDestination({ ...approval, gate: 'design' })).toMatch(/^Approve marks the design done/);
     expect(answerDestination({ ...approval, gate: 'design' })).toContain('Request changes sends it back');
@@ -427,7 +427,7 @@ describe('re-login items (task 555)', () => {
       project_id: null,
       type: 'node',
       title: 'Node join token "deck" for you',
-      context: 'The global controller created a single-use node join token.',
+      context: 'The Controller created a single-use node join token.',
       options: [{ key: 'done', label: 'Done' }],
       default_option: 'done',
       has_owner_value: true,
@@ -552,13 +552,13 @@ describe('system health items (VM-145)', () => {
 
   it('self-test items are one family per check, not one for every doctor: key (VM-604)', () => {
     const h = (id: string, dedup_key: string) => item({ id, type: 'health', status: 'open', dedup_key });
-    const env1 = h('01JITEM000000000000000000D', 'doctor:environment.01JENV00000000000000000001');
-    const env2 = h('01JITEM000000000000000000E', 'doctor:environment.01JENV00000000000000000002');
+    const env1 = h('01JITEM000000000000000000D', 'doctor:account.01JACCT0000000000000000001');
+    const env2 = h('01JITEM000000000000000000E', 'doctor:account.01JACCT0000000000000000002');
     const off1 = h('01JITEM000000000000000000F', 'doctor:node.connection@01JNODE0000000000000000001');
     const off2 = h('01JITEM000000000000000000G', 'doctor:node.connection@01JNODE0000000000000000002');
     const clock = h('01JITEM000000000000000000H', 'doctor:node.clock@01JNODE0000000000000000001');
     const disk = h('01JITEM000000000000000000J', 'doctor:disk');
-    expect(checkPrefix(env1)).toBe('doctor:environment');
+    expect(checkPrefix(env1)).toBe('doctor:account');
     expect(checkPrefix(off1)).toBe('doctor:node.connection');
     expect(checkPrefix(clock)).toBe('doctor:node.clock');
     expect(checkPrefix(disk)).toBe('doctor:disk');

@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { BACKUP_PARTS } from './enums.js';
+import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
 import {
   ConfigSchema,
   DEFAULT_CONFIG,
@@ -19,6 +20,8 @@ import {
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
   DEV_VERIFICATION,
+  PARALLEL_TESTS,
+  TEST_VERIFICATION,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
@@ -57,8 +60,10 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   },
   {
     id: 'cadence',
-    title: 'Testing and merging cadence',
-    description: 'When test runs happen, whether tasks need a test run to be done, and how stalls are handled.',
+    title: 'Work cycle',
+    description:
+      'How work flows: cycle size, how tasks are tested and verified, what dev runs check, how many runs go at once, ' +
+      'how long runs take, and review and merge.',
   },
   {
     id: 'limits',
@@ -106,6 +111,22 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     description: 'Prompt context budgets, previews, git polling and other rarely changed internals.',
   },
 ];
+
+/**
+ * Subgroups of a group, in display order (VM-1646, proposal VM-1592 §7: the Work cycle section). A key names its
+ * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
+ */
+export const SETTING_SUBGROUPS: Partial<Record<SettingGroup, readonly { id: string; title: string }[]>> = {
+  cadence: [
+    { id: 'cycle', title: 'Cycle' },
+    { id: 'tests', title: 'Tests' },
+    { id: 'dev', title: 'Dev' },
+    { id: 'parallelism', title: 'Parallelism' },
+    { id: 'time', title: 'Time' },
+    { id: 'review', title: 'Review and merge' },
+    { id: 'housekeeping', title: 'Stalls and housekeeping' },
+  ],
+};
 
 /** Control hint for a setting (the UI picks the widget; e.g. a select with ≤ 4 options may render segmented). */
 export type SettingControl =
@@ -171,6 +192,8 @@ export interface SettingMeta {
   label: string;
   description: string;
   group: SettingGroup;
+  /** Subgroup within the group ({@link SETTING_SUBGROUPS}); keys edited in a section of their own show here too. */
+  subgroup?: string;
   /** Shown on the Basic page (the handful most owners change). */
   basic: boolean;
   /** When a change takes effect. */
@@ -313,35 +336,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       related: ['modes.{1}.model'],
     },
-    'modes.*.max_run_minutes': {
-      label: 'Run length ({1} runs)',
-      description:
-        'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
-        'minutes) and the run counts as completed; the next run picks up where it left off. Controller and chat ' +
-        'sessions have no time limit: they go idle and resume instead.',
-      control: minutes,
-      unit: 'min',
-    },
-    'modes.*.min_minutes_for_new_task': {
-      label: 'No new task in the last … ({1} runs)',
-      description:
-        'A {1} run with fewer minutes than this left before its run length takes no new task: it finishes and hands ' +
-        'over the ones it has, so a time-out never cuts off a task without its handoff. At most a quarter of the run ' +
-        'length applies; 0 = no such rule.',
-      control: minutes,
-      unit: 'min',
-      related: ['modes.{1}.max_run_minutes'],
-    },
-    'modes.*.warn_before_minutes': {
-      label: 'Time-left warning ({1} runs)',
-      description:
-        'This many minutes before a {1} run reaches its run length, the agent gets "N minutes left: update the ' +
-        'handoffs, start no long steps, finish or hand over" in its live session (Claude; a Codex session cannot take ' +
-        'live input, the transcript notes it). At most a quarter of the run length applies; 0 = no warning.',
-      control: minutes,
-      unit: 'min',
-      related: ['modes.{1}.max_run_minutes', 'modes.{1}.min_minutes_for_new_task'],
-    },
     'modes.*.enabled': {
       label: 'Run {1} beside the work',
       description:
@@ -349,11 +343,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'slot and never start without such tasks. Off = dev runs take those tasks as before.',
       control: sw,
       related: ['modes.{1}.concurrency', 'modes.{1}.task_types'],
-    },
-    'modes.*.concurrency': {
-      label: 'Parallel {1} runs',
-      description: 'How many {1} runs of one project may work at the same time.',
-      control: num(1, 8),
     },
     'modes.*.max_tasks': {
       label: 'Tasks per {1} run',
@@ -419,31 +408,35 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'effort' },
       basic: true,
     },
-    'controller.refresh_after': {
-      label: 'Controller refresh after',
+    'context_limits.*.warn': {
+      label: 'Context warning ({1})',
       description:
-        'When the controller session is refreshed (it writes a summary and a fresh session continues from it): a ' +
-        "share of the model's context window (0.8 = at 80 %, the default), or a number of tokens above 1. Lower " +
-        'keeps answers sharp and cheaper, higher keeps more conversation in context. Without a known window 150k.',
-      control: { kind: 'slider', min: 0.3, max: 0.95, step: 0.05 },
-      unit: 'share',
-      related: ['controller.refresh_after_tokens'],
-    },
-    'controller.refresh_after_tokens': {
-      label: 'Controller refresh after (tokens, legacy)',
-      description:
-        'A fixed context size for the refresh, from before the share setting. Empty (the default) = use the share ' +
-        'above; when set it wins.',
-      control: num(20_000),
-      nullLabel: 'use the share',
+        "When a {1} session's context is getting long: tokens, or a share of the model's context window when 1 or " +
+        'less. A work run past it finishes its step, commits, pushes, hands over and ends (succeeded, "context ' +
+        'limit"; a fresh run continues from the handoff) and takes no new task; a controller is refreshed with a ' +
+        'summary once idle. Tokens are capped at 80 % of a known window.',
+      control: num(0.05),
       unit: 'tokens',
+      related: ['context_limits.*.critical'],
+    },
+    'context_limits.*.critical': {
+      label: 'Context critical ({1})',
+      description:
+        'Past this a {1} session is wrapped up now: a work run gets a soft stop (a few minutes to hand over, not a ' +
+        'failure), a controller is refreshed right after its current turn. Tokens or a share as above, capped at ' +
+        '95 % of a known window; empty = no critical threshold.',
+      control: num(0.05),
+      nullLabel: 'none',
+      unit: 'tokens',
+      related: ['context_limits.*.warn'],
     },
     'model_policy.rules': {
       label: 'Model policy rules',
       description:
         'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
-        'wins (modes, providers, task types, labels, attempts, share of the daily budget spent). Defaults raise effort ' +
-        'for retries and architecture work and pick a cheaper model for chores and small tasks.',
+        'wins (modes, providers, task types, labels, sizes, attempts, share of the daily budget spent). Defaults raise ' +
+        'effort for retries, architecture work and size L, pick a stronger model for research and design tasks and a ' +
+        'cheaper one for size S.',
       control: { kind: 'policy_rules' },
       effect: 'next_run',
       related: ['model_policy.providers', 'budget.daily_usd'],
@@ -490,83 +483,71 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(PROMPT_FORBIDDABLE),
       risk: 'careful',
     },
-    'prompt_builder.dev.targeted_tests': {
-      label: 'Run targeted tests before commits',
+  }),
+
+  ...group('cadence', {
+    'cycle.size': {
+      label: 'Cycle size',
       description:
-        'Dev runs run the tests covering their change before each commit. Turning it off makes runs faster but ' +
-        'leaves more breakage for test runs to find.',
-      control: sw,
+        'Most tasks one work cycle holds: dev runs take tasks until this many are in progress or in review, then the ' +
+        'next work run is a test run that verifies them (at most this many). Lower = faster feedback with more, ' +
+        'smaller test passes; higher = fewer, fuller ones.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+      basic: true,
+      unit: 'tasks',
+      subgroup: 'cycle',
     },
-    'prompt_builder.dev.verification': {
-      label: 'What dev runs verify',
+    'cycle.max_hours': {
+      label: 'Close a cycle after',
       description:
-        'targeted = typecheck, the tests of the files and packages the run touched and lint of the changed files, ' +
-        'one test command at a time; full = also the full unit suite once before finishing. Dev runs never run ' +
-        'e2e tests: test runs do, including the specs the dev handoffs name.',
-      control: sel(DEV_VERIFICATION),
-      related: ['prompt_builder.dev.allow_e2e', 'prompt_builder.dev.full_gate'],
+        'A cycle closes early this many hours after its oldest task reached review, so work does not stay ' +
+        'unverified for long; its tasks still in progress move to the next cycle.',
+      control: hours,
+      unit: 'h',
+      subgroup: 'cycle',
     },
-    'prompt_builder.dev.allow_e2e': {
-      label: 'Allow e2e tests in dev runs',
+    require_test_verification: {
+      label: 'Tasks need a test run to be done',
       description:
-        'Off: a dev run container refuses playwright test and cypress run with a message (e2e is the test runs’ ' +
-        'job, and several dev runs running it at once starve a small node). On: dev runs may run them.',
+        'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
+        'mark tasks done themselves (faster, less verified).',
       control: sw,
       risk: 'careful',
+      subgroup: 'tests',
     },
-    'prompt_builder.dev.full_gate': {
-      label: 'Full quality gate in dev runs',
+    'prompt_builder.test.verification': {
+      label: 'Test verification',
       description:
-        'When a dev run runs the project’s full quality gate before finishing: always, if_code_changed (skipped ' +
-        'for docs-only work) or never (default: left to test runs).',
-      control: sel(['always', 'if_code_changed', 'never']),
+        'What one test pass runs. queue = per task in review its acceptance, the tests covering its changes, the e2e ' +
+        'specs its handoff names plus the affected ones and browser checks of the pages it changed; full = also the ' +
+        'full suites and quality gate once per pass, browser checks of the app and exploration of the focus areas. ' +
+        'Projects without a web UI skip the browser checks.',
+      control: sel(TEST_VERIFICATION),
+      related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
+      subgroup: 'tests',
     },
-    'prompt_builder.dev.ui_checks': {
-      label: 'Browser checks in dev runs',
+    'parallel.tests': {
+      label: 'Tests beside dev',
       description:
-        'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
-        'checks in dev runs (test runs may still do them).',
-      control: sel(['changed_pages', 'off']),
+        'beside_dev = the next work cycle fills while the previous one is tested: dev runs keep starting while a ' +
+        'test pass runs (it verifies the tasks merged before it started). exclusive = a test pass runs alone and ' +
+        'dev runs wait until it ends — for small single nodes where both do not fit.',
+      control: sel(PARALLEL_TESTS),
+      risk: 'careful',
+      effect: 'immediate',
+      related: ['parallel.test_sessions', 'cycle.size'],
+      subgroup: 'tests',
     },
-    'prompt_builder.dev.max_tasks': {
-      label: 'Tasks per dev run',
+    'parallel.test_sessions': {
+      label: 'Parallel test sessions',
       description:
-        'Most tasks a dev run works through before it ends; fewer, fuller runs save start-up overhead. Empty = keep ' +
-        'going while there is work and time.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-      nullLabel: 'while there is work',
-    },
-    'prompt_builder.dev.subagents': {
-      label: 'Subagents in dev runs',
-      description:
-        'How many parallel subagents a dev run may use; 0 forbids them. Empty = the prompt does not mention ' +
-        'subagents and the agent decides.',
-      control: { kind: 'slider', min: 0, max: 8, step: 1 },
-      nullLabel: 'not mentioned',
-    },
-    'prompt_builder.test.max_tasks': {
-      label: 'Tasks per test run',
-      description: 'Most review tasks one test run verifies, oldest first. The rest wait for the next test run.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-    },
-    'prompt_builder.merge.max_tasks': {
-      label: 'Merge tasks per merge run',
-      description:
-        'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
-        'strategy, and merges them in one pass. The rest wait for the next merge run.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-    },
-    'prompt_builder.test.full_suite': {
-      label: 'Full test suite',
-      description:
-        'every_session = each test run runs the full suites; when_review = only when tasks wait in review, ' +
-        'otherwise the run explores.',
-      control: sel(['every_session', 'when_review']),
-    },
-    'prompt_builder.test.browser_checks': {
-      label: 'Browser checks in test runs',
-      description: 'always = test runs check the UI in a real browser; never = they skip browser checks.',
-      control: sel(['always', 'never']),
+        'How many test sessions of one project may verify a work cycle at once. 1 = one session takes the whole ' +
+        'cycle; more split it (each review task goes to one session) and start only when at least 2 unclaimed ' +
+        'review tasks wait per session. Each session takes a run slot, node resources and an account.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'tests',
     },
     'prompt_builder.test.may_write_tests': {
       label: 'Test runs may write tests',
@@ -574,6 +555,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Test runs may add or fix tests (never product code). Off = they only run and report, and fixes go to dev ' +
         'runs as tasks.',
       control: sw,
+      subgroup: 'tests',
     },
     'prompt_builder.test.focus': {
       label: 'Exploratory testing focus',
@@ -582,6 +564,97 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'the agent chooses.',
       control: chips(),
       example: 'checkout flow',
+      subgroup: 'tests',
+    },
+    'prompt_builder.dev.verification': {
+      label: 'Dev verification',
+      description:
+        'What a dev run checks before each task goes to review. minimal = typecheck/build of the touched packages, ' +
+        'lint of the changed files and only the tests the task added or changed; targeted = also the tests covering ' +
+        'the touched files and packages, one test command at a time; full = also the project’s full quality gate ' +
+        'including e2e (skipped for docs-only changes). Below full the run container refuses e2e tests: test runs ' +
+        'run them, including the specs the dev handoffs name.',
+      control: sel(DEV_VERIFICATION),
+      related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
+      subgroup: 'dev',
+    },
+    'prompt_builder.dev.ui_checks': {
+      label: 'Browser checks in dev runs',
+      description:
+        'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
+        'checks in dev runs (test runs may still do them).',
+      control: sel(['changed_pages', 'off']),
+      subgroup: 'dev',
+    },
+    'prompt_builder.dev.subagents': {
+      label: 'Subagents in dev runs',
+      description:
+        'How many parallel subagents a dev run may use; 0 forbids them. Empty = the prompt does not mention ' +
+        'subagents and the agent decides.',
+      control: { kind: 'slider', min: 0, max: 8, step: 1 },
+      nullLabel: 'not mentioned',
+      subgroup: 'dev',
+    },
+    'parallel.dev_runs': {
+      label: 'Parallel dev runs',
+      description:
+        'How many dev runs of one project may work at once, lanes included (each on its own branch, merged back ' +
+        'per task). 1 = one stream of work; more go faster but cause more merge work and spend limits faster.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'parallelism',
+    },
+    'modes.research.concurrency': {
+      label: 'Parallel research runs',
+      description: 'How many research runs of one project may work at the same time, beside the dev runs.',
+      control: num(1, 8),
+      subgroup: 'parallelism',
+    },
+    'modes.design.concurrency': {
+      label: 'Parallel design runs',
+      description: 'How many design runs of one project may work at the same time, beside the dev runs.',
+      control: num(1, 8),
+      subgroup: 'parallelism',
+    },
+    'modes.*.max_run_minutes': {
+      label: 'Run length ({1} runs)',
+      description:
+        'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
+        'minutes) and the run counts as completed; the next run picks up where it left off. Controller and chat ' +
+        'sessions have no time limit: they go idle and resume instead. Derived from it: in its last ' +
+        'min(30, a quarter) minutes the run takes no new task and hands over the ones it has; min(15, a quarter) ' +
+        'minutes before the end the agent is told how much time is left (120 → 30/15, 60 → 15/15, 30 → 7/7).',
+      control: minutes,
+      unit: 'min',
+      subgroup: 'time',
+    },
+    'review.complete_parent_on': {
+      label: 'Complete a parent task when its subtasks are',
+      description:
+        'A task split into subtasks is a container: runs work on the subtasks and skip it. done = it completes once ' +
+        'every subtask is done (or goes to review when it has acceptance criteria of its own); review = it goes to ' +
+        'review as soon as every subtask waits in review, so one test run verifies them together.',
+      control: sel(['done', 'review']),
+      subgroup: 'review',
+    },
+    'review.stale_after_hours': {
+      label: 'Tell me when a task is stuck in review',
+      description:
+        'A task that waits in review longer than this, or that two test runs looked at without verifying or ' +
+        'rejecting it, raises one low-urgency inbox item "Stuck in review" with its last handoff. Empty = off.',
+      control: hours,
+      unit: 'h',
+      nullLabel: 'off',
+      subgroup: 'review',
+    },
+    'prompt_builder.merge.max_tasks': {
+      label: 'Merge tasks per merge run',
+      description:
+        'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
+        'strategy, and merges them in one pass. The rest wait for the next merge run.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+      subgroup: 'review',
     },
     'prompt_builder.merge.ask_owner': {
       label: 'Ask you about merge conflicts',
@@ -589,46 +662,47 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'When a merge run hands a conflict to you: product_decisions = only when the right result is a product ' +
         'choice, always = every non-trivial conflict, never = the agent always resolves it itself.',
       control: sel(['product_decisions', 'always', 'never']),
+      subgroup: 'review',
     },
-  }),
-
-  ...group('cadence', {
-    'alternation.test_every_runs': {
-      label: 'Test run every N dev runs',
+    'merge.pre_gate.commands': {
+      label: 'Pre-merge gate commands',
       description:
-        'Count trigger: start a test run after this many dev runs even while dev work waits. Empty (the default) = ' +
-        'off; test runs then follow the review queue size and the time limit below.',
-      control: num(1),
-      nullLabel: 'off',
-      related: ['alternation.test_review_threshold', 'alternation.test_max_hours'],
+        'Commands a branch must pass, merged with the current merge target, before it merges when it touches a ' +
+        'shared area, too many packages or too many tasks (below): e.g. the full unit suite and the smoke e2e tier. ' +
+        'Empty (the default) = no pre-merge gate; branches merge after their own targeted tests. Until the automatic ' +
+        'gate run (task VM-1703) such a branch is held for you: an inbox card to merge or decline it.',
+      control: chips(),
+      risk: 'careful',
+      related: ['merge.pre_gate.shared_paths', 'merge.pre_gate.max_packages', 'merge.pre_gate.max_tasks'],
+      subgroup: 'review',
     },
-    'alternation.test_max_hours': {
-      label: 'Test at least every',
+    'merge.pre_gate.shared_paths': {
+      label: 'Shared areas',
       description:
-        'Start a test run when this many hours have passed since the last one and there was dev work since, so ' +
-        'changes do not stay unverified for long.',
-      control: hours,
-      unit: 'h',
+        'Paths whose change needs the pre-merge gate: a file, a directory ending in / (everything below it) or a ' +
+        'glob (* within a folder, ** across folders), e.g. packages/shared/src/config/ or e2e/*.ts.',
+      control: chips(),
+      subgroup: 'review',
     },
-    'alternation.test_review_threshold': {
-      label: 'Test when this many tasks wait in review',
+    'merge.pre_gate.max_packages': {
+      label: 'Gate a branch that changes more than',
       description:
-        'Start a test run as soon as this many tasks wait in review. Lower = faster feedback with more, smaller ' +
-        'test runs; higher = fewer, fuller test runs. A test run also starts when no dev work is left.',
-      control: { kind: 'slider', min: 1, max: 50, step: 1 },
-      basic: true,
+        'A branch changing more packages than this (packages/<name>, apps/<name>, libs/<name>, services/<name>) ' +
+        'needs the pre-merge gate too. Empty = no limit.',
+      control: { kind: 'number', min: 1, max: 100, initial: 3 },
+      unit: 'packages',
+      nullLabel: 'no limit',
+      subgroup: 'review',
+    },
+    'merge.pre_gate.max_tasks': {
+      label: 'Gate a merge that carries more than',
+      description:
+        'A branch, or a batch of branches merged together, with more tasks than this needs the pre-merge gate too. ' +
+        'Empty = no limit.',
+      control: { kind: 'number', min: 1, max: 100, initial: 5 },
       unit: 'tasks',
-      related: ['alternation.review_gate'],
-    },
-    'alternation.review_gate': {
-      label: 'Stop dev runs at a full review queue',
-      description:
-        'On = once that many tasks wait in review, a dev run finishes its current task and ends instead of taking ' +
-        'the next one, so the test run comes sooner. Off = dev runs (main stream and lanes) keep taking tasks; the ' +
-        'threshold still makes the next work run a test run.',
-      control: sw,
-      basic: true,
-      related: ['alternation.test_review_threshold'],
+      nullLabel: 'no limit',
+      subgroup: 'review',
     },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',
@@ -640,23 +714,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 5, max: 1000, initial: 25 },
       nullLabel: 'off',
       unit: 'tasks',
-    },
-    require_test_verification: {
-      label: 'Tasks need a test run to be done',
-      description:
-        'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
-        'mark tasks done themselves (faster, less verified).',
-      control: sw,
-      risk: 'careful',
-    },
-    'review.stale_after_hours': {
-      label: 'Tell me when a task is stuck in review',
-      description:
-        'A task that waits in review longer than this, or that two test runs looked at without verifying or ' +
-        'rejecting it, raises one low-urgency inbox item "Stuck in review" with its last handoff. Empty = off.',
-      control: hours,
-      unit: 'h',
-      nullLabel: 'off',
+      subgroup: 'housekeeping',
     },
     'duplicates.enabled': {
       label: 'Catch duplicate tasks',
@@ -665,7 +723,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'title, or similar title and description; plain text comparison, no AI). A run gets "duplicate of <key>" ' +
         'and no new task; you and controllers get the candidates and confirm with --allow-duplicate.',
       control: sw,
-      related: ['duplicates.threshold', 'duplicates.window_minutes'],
+      related: ['duplicates.threshold'],
+      subgroup: 'housekeeping',
     },
     'duplicates.threshold': {
       label: 'Similarity that counts as a duplicate',
@@ -676,64 +735,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'slider', min: 0.5, max: 1, step: 0.05 },
       nullLabel: 'exact title only',
       related: ['duplicates.enabled'],
-    },
-    'duplicates.window_minutes': {
-      label: 'Repeated creates from one run return the first task within',
-      description:
-        'A run creating a task with the same title again within this time (e.g. a retried command) gets the task it ' +
-        'already created instead of an error. 0 = off.',
-      control: minutes,
-      unit: 'min',
-      related: ['duplicates.enabled'],
-    },
-    'review.complete_parent_on': {
-      label: 'Complete a parent task when its subtasks are',
-      description:
-        'A task split into subtasks is a container: runs work on the subtasks and skip it. done = it completes once ' +
-        'every subtask is done (or goes to review when it has acceptance criteria of its own); review = it goes to ' +
-        'review as soon as every subtask waits in review, so one test run verifies them together.',
-      control: sel(['done', 'review']),
-    },
-    'runs.leftover_grace_minutes': {
-      label: 'Stop leftover background commands after',
-      description:
-        'A work run whose agent finished (its final result, nothing left to wait for) but whose session does not exit ' +
-        'because background commands it started still run (a polling loop, a server) is stopped this long after its ' +
-        'final result: the leftovers are killed, the kill is noted in the run log and the run ends normally (push, ' +
-        'merge).',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
-    },
-    'runs.background_hold_minutes': {
-      label: 'Wait for background jobs',
-      description:
-        'When a work run ends its turn while a background job it started (a gate in the background, Monitor) is still ' +
-        'running, the session stays open at most this long for the job to finish and the agent to look at it. A job ' +
-        'that already finished, or a run that wrote its summary, ends the run at once. 0 = never wait.',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
-    },
-    'sessions.auto_sleep_minutes.controller': {
-      label: 'Controller sleeps after',
-      description:
-        'Minutes after the last answered message before a controller session sleeps: its container goes and frees the ' +
-        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
-        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
-    },
-    'sessions.auto_sleep_minutes.chat': {
-      label: 'Chat sleeps after',
-      description:
-        'Minutes after the last answered message before a chat session sleeps: its container goes and frees the ' +
-        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
-        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
+      subgroup: 'housekeeping',
     },
     'stall.limit': {
       label: 'Stall after runs without progress',
@@ -742,6 +744,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'and a blocked inbox item explains why, so it stops burning limits.',
       control: { kind: 'slider', min: 1, max: 10, step: 1 },
       unit: 'runs',
+      subgroup: 'housekeeping',
     },
     'stall.cooldown_minutes': {
       label: 'Stall cooldown',
@@ -750,6 +753,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'first. 0 = retry right away.',
       control: minutes,
       unit: 'min',
+      subgroup: 'housekeeping',
     },
     'failures.auto_diagnose': {
       label: 'Diagnose failures',
@@ -760,15 +764,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'them). Repeats of the same cause within a day are grouped.',
       control: sel(AUTO_DIAGNOSE_MODES),
       effect: 'immediate',
-    },
-    'failures.diagnoses_per_hour': {
-      label: 'Diagnoses per hour',
-      description:
-        'At most this many new failure causes per project go to the controller in an hour; further ones reach you ' +
-        'as notices only, so a broken setup does not flood the controller.',
-      control: { kind: 'slider', min: 1, max: 30, step: 1 },
-      unit: 'per hour',
-      effect: 'immediate',
+      subgroup: 'housekeeping',
     },
   }),
 
@@ -787,7 +783,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Fallback provider ({1} runs)',
       description:
         'Provider {1} runs switch to when their provider is limited and the policy allows a fallback; none = no ' +
-        'fallback, the run waits or asks. Its model comes from the provider profiles.',
+        'fallback, the run waits or asks. Its model comes from the provider profiles. Settings › Limits warns when ' +
+        'its accounts can run on fewer than half of the nodes.',
       control: { kind: 'provider', allowNone: true },
       related: ['model_policy.providers'],
     },
@@ -839,9 +836,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['limits.account_order', 'limits.reserved_accounts'],
     },
     'limits.accounts.global_controller': {
-      label: 'Accounts (global controller)',
+      label: 'Accounts (Controller)',
       description:
-        'The accounts the global controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
+        'The accounts the Controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
         'the common account order, without reserved accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
@@ -1077,9 +1074,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.danger_mode': {
       label: 'Danger mode',
       description:
-        'Danger switch: the global controller acts as you on a host — owner-equivalent rights, its session on the ' +
+        'Danger switch: the Controller acts as you on a host — owner-equivalent rights, its session on the ' +
         'host runtime with full machine access. Only turned on with your password (vibem danger on), for at most ' +
-        '24 hours; it implies "Controllers may do everything" for the global controller.',
+        '24 hours; it implies "Controllers may do everything" for the Controller.',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1152,6 +1149,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: text,
       effect: 'next_run',
     },
+    'guards.level': {
+      label: 'Guard level',
+      description:
+        'How tight the runaway guards of work runs are. Normal = the built-in limits; strict = about half the API ' +
+        'calls, tasks, inbox items, prompt edits and memory entries per run, and no run may raise its own task ' +
+        'limit. A limit you set below for a mode wins over the level.',
+      control: sel(['normal', 'strict']),
+      basic: true,
+      risk: 'careful',
+      effect: 'next_run',
+    },
     ...guardEntries(),
     'guards.run.*.self_raise_max': {
       label: 'Own task-limit raise ({1} runs)',
@@ -1193,7 +1201,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.kind': {
       label: 'Registry kind',
       description:
-        'Where built images live (run images, images pipeline steps build, the node image per architecture). builtin = ' +
+        'Where images projects build live (run images, images pipeline steps build; VibeMachine itself comes from ' +
+        'GHCR). builtin = ' +
         "the master's own registry on its port, TLS with the internal CA (default); none = each node keeps the images " +
         'it builds; gitea = the Packages registry of a Gitea git provider; ' +
         'external = any OCI registry (GHCR, Docker Hub, Harbor, …). Settings › Registry has a Test.',
@@ -1250,22 +1259,12 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.pull_secret': {
       label: 'Registry pull token',
       description:
-        'Vault secret with a read-only token that machines joining as nodes use to pull the node image. Empty = they ' +
-        'pull anonymously (public packages); the write token never leaves the master for a join.',
+        'Vault secret with a read-only token for pulls from the registry. Empty = anonymous pulls (public packages); ' +
+        'the write token never leaves the master for a pull.',
       control: { kind: 'secret' },
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'anonymous pull',
-    },
-    'registry.prebuild_node_images': {
-      label: 'Prebuild node images',
-      description:
-        "After a deploy, build the master's node image (and run image) for every architecture of a joined node that " +
-        'the registry lacks, on a connected node of that architecture, while the nodes still run the previous ' +
-        'version. A later node update then finds its images instead of building them. Off = they are built when a ' +
-        'node updates.',
-      control: sw,
-      effect: 'immediate',
     },
     'resources.limits.cpus': {
       label: 'CPU limit per run',
@@ -1494,34 +1493,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
-    'parallel.max_lanes': {
-      label: 'Parallel lanes',
+    'sessions.auto_sleep_minutes.controller': {
+      label: 'Controller sleeps after',
       description:
-        'How many dev runs of one project may work at once on separate lanes (branches merged back). 1 = one ' +
-        'stream of work; more lanes go faster but cause more merge work.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      risk: 'careful',
-      effect: 'immediate',
+        'Minutes after the last answered message before a controller session sleeps: its container goes and frees the ' +
+        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
+        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
     },
-    'parallel.concurrent_test': {
-      label: 'Test sessions beside dev',
+    'sessions.auto_sleep_minutes.chat': {
+      label: 'Chat sleeps after',
       description:
-        'off = a test session runs alone: dev runs wait until it ends. on = dev runs keep starting while a test ' +
-        'session runs and a test session starts while dev runs are active (one test session per project at a ' +
-        'time); it verifies only the tasks merged before it started.',
-      control: sw,
-      risk: 'careful',
-      effect: 'immediate',
-    },
-    'parallel.max_test_sessions': {
-      label: 'Parallel test sessions',
-      description:
-        'How many test sessions of one project may verify its review queue at once. 1 = one session takes the ' +
-        'whole queue; more split it (each review task goes to one session) and start only when at least 2 ' +
-        'unclaimed review tasks wait per session. Each session takes a run slot, node resources and an account.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      risk: 'careful',
-      effect: 'immediate',
+        'Minutes after the last answered message before a chat session sleeps: its container goes and frees the ' +
+        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
+        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
     },
   }),
 
@@ -1685,7 +1675,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'MCP servers ({1})',
       description:
         'MCP servers from the catalog that {1} sessions get, e.g. context7, gitea or playwright; vibem is the ' +
-        'built-in VibeMachine server. Fewer servers keep prompts smaller.',
+        'built-in VibeMachine server. Fewer servers keep prompts smaller. While a list is the default one, its gitea ' +
+        'server follows the repo host: kept for a Gitea host, left out otherwise.',
       control: chips(),
     },
     'skills.*': {
@@ -1723,18 +1714,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       effect: 'immediate',
       example: '22:00-07:00',
-      related: ['schedule.mode_windows.*'],
-    },
-    'schedule.mode_windows.*': {
-      label: 'Work windows ({1} runs)',
-      description:
-        'Times of day {1} runs may start, inside the work windows above, e.g. 22:00-06:00. Outside them the ' +
-        'scheduler skips {1} and starts the next mode with work. Empty = any time; a start with a chosen mode is ' +
-        'not held.',
-      control: { kind: 'time_range', multiple: true },
-      effect: 'immediate',
-      example: '22:00-06:00',
-      related: ['schedule.work_windows'],
     },
     'schedule.quiet_hours': {
       label: 'Quiet hours',
@@ -1764,6 +1743,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
       nullLabel: 'never',
+    },
+    'inbox.assumption_cards': {
+      label: 'Agent decisions as inbox cards',
+      description:
+        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
+        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
+        'where you can still change them. All = a card for each one; Off = none.',
+      control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
+      effect: 'immediate',
+      related: ['inbox.auto_resolve_minutes.assumption'],
     },
     'inbox.pause_in_quiet_hours': {
       label: 'Pause auto-resolve during quiet hours',
@@ -1798,8 +1787,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
         '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token), ' +
         'matrix (a room), smtp (email) or webhook (a signed POST to your own receiver); the last three have no ' +
-        'answer buttons. Each channel needs its own setup below. A notify integration added on Integrations (e.g. a ' +
-        'second ntfy server) is named here and in the routes by its name.',
+        'answer buttons. Each channel sends through its integration (Integrations › Notifications). Another notify ' +
+        'integration (e.g. a second ntfy server) is named here and in the routes by its name.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
@@ -1856,212 +1845,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       related: ['notifications.digest', 'schedule.quiet_hours'],
-    },
-    'notifications.telegram.bot_token_secret': {
-      label: 'Telegram bot token',
-      description: 'Name of the vault secret holding the Telegram bot token. The token itself never goes in config.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.telegram.chat_id': {
-      label: 'Telegram chat id',
-      description: 'Numeric id of your chat with the bot, where notifications are sent.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.telegram.controller_chat': {
-      label: 'Chat with the global controller',
-      description:
-        'Messages you write to the bot that answer no item go to the global controller, and its replies come back ' +
-        'to the chat. Approvals and confirmations it asks for are answered in VibeMachine only, never from Telegram.',
-      control: sw,
-      effect: 'immediate',
-      risk: 'careful',
-    },
-    'notifications.discord.secret': {
-      label: 'Discord webhook or bot token',
-      description:
-        'Name of the vault secret holding a Discord channel webhook URL (Channel settings › Integrations › Webhooks › ' +
-        'Copy Webhook URL) or a bot token. The value itself never goes in config.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.discord.channel_id': {
-      label: 'Discord channel id (bot)',
-      description:
-        'Only with a bot token: the numeric id of the channel the bot posts to. Empty = the secret is a webhook URL.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'webhook',
-    },
-    'notifications.slack.secret': {
-      label: 'Slack webhook or bot token',
-      description:
-        'Name of the vault secret holding a Slack incoming webhook URL (https://hooks.slack.com/services/…) or a bot ' +
-        'token (xoxb-…, scope chat:write). The value itself never goes in config.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.slack.channel_id': {
-      label: 'Slack channel id (bot)',
-      description:
-        'Only with a bot token: the id of the channel the bot posts to (C…; channel details › About, at the bottom). ' +
-        'Invite the bot to it. Empty = the secret is a webhook URL.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'webhook',
-    },
-    'notifications.slack.app_token_secret': {
-      label: 'Slack app token (answer buttons)',
-      description:
-        'Name of the vault secret holding an app-level token (xapp-…, scope connections:write) of the same Slack app ' +
-        'with Socket Mode and Interactivity on. With it messages get answer buttons and presses reach VibeMachine ' +
-        'over Slack’s WebSocket, without a public address. Empty = no buttons, answer in VibeMachine.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'no buttons',
-    },
-    'notifications.matrix.homeserver': {
-      label: 'Matrix homeserver',
-      description: 'Client-server API address of the homeserver, e.g. https://matrix.example.com.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.matrix.token_secret': {
-      label: 'Matrix access token',
-      description:
-        'Name of the vault secret holding the access token of the account that posts (best a dedicated bot ' +
-        'account). The token itself never goes in config.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.matrix.room': {
-      label: 'Matrix room',
-      description:
-        'The room the account has joined, as a room id (!abc:example.com) or an alias (#vibemachine:example.com).',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.smtp.server': {
-      label: 'Email server',
-      description:
-        'SMTP server as smtp://host[:port] (STARTTLS, port 587 by default) or smtps://host[:port] (TLS from the ' +
-        'start, port 465).',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.smtp.security': {
-      label: 'Email connection security',
-      description:
-        'Overrides what the server address implies: starttls, tls, or none (only for a relay on the same machine or ' +
-        'network; the login and messages travel unencrypted).',
-      control: { kind: 'select', options: ['starttls', 'tls', 'none'] },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'from the address',
-    },
-    'notifications.smtp.username': {
-      label: 'Email login',
-      description: 'User name for the SMTP login. Empty = no login (a relay that accepts the sender as is).',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'no login',
-    },
-    'notifications.smtp.password_secret': {
-      label: 'Email password',
-      description:
-        'Name of the vault secret holding the SMTP password (often an app password). It never goes in config.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.smtp.from': {
-      label: 'Email sender',
-      description: 'Sender address; the server must accept it for the login.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.smtp.to': {
-      label: 'Email recipients',
-      description: 'Addresses every notification is sent to (at most 20).',
-      control: chips(),
-      effect: 'immediate',
-      risk: 'careful',
-    },
-    'notifications.smtp.allow_self_signed': {
-      label: 'Accept a self-signed server certificate',
-      description:
-        'On = the server certificate is not verified (your own relay with a self-signed certificate). Anyone between ' +
-        'VibeMachine and the server could then read the login.',
-      control: sw,
-      effect: 'immediate',
-      risk: 'careful',
-    },
-    'notifications.webhook.url': {
-      label: 'Webhook receiver',
-      description: 'URL every routed notification is POSTed to as signed JSON.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.webhook.secret': {
-      label: 'Webhook signing secret',
-      description:
-        'Name of the vault secret (at least 16 characters) that signs each delivery: X-VibeMachine-Signature: ' +
-        'sha256=HMAC-SHA256(secret, "<X-VibeMachine-Timestamp>.<body>").',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.ntfy.server': {
-      label: 'ntfy server',
-      description: 'ntfy server URL: the public https://ntfy.sh or your own self-hosted server.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-    },
-    'notifications.ntfy.topic': {
-      label: 'ntfy topic',
-      description:
-        'The ntfy topic to publish to. On a public server anyone who knows the topic can read it, so pick a long ' +
-        'random name.',
-      control: text,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'notifications.ntfy.token_secret': {
-      label: 'ntfy access token',
-      description: 'Name of the vault secret with an ntfy access token, for protected topics. Empty = no token.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'none',
     },
     'notifications.ui_url': {
       label: 'VibeMachine address',
@@ -2313,14 +2096,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'h',
     },
-    'updates.auto_apply': {
-      label: 'Install updates by themselves',
+    'updates.command': {
+      label: 'Update command',
       description:
-        'Start the self-update pipeline (backup, update, health check, automatic rollback) as soon as a check finds ' +
-        'a newer version, without waiting for Update now. Off: notify only.',
-      control: sw,
+        'The command the update notice shows to install a new release (Settings › Updates & backups, the Updates ' +
+        'inbox item); {tag} stands for its image tag, e.g. deploy.sh --tag {tag}. Empty: the install.sh --update ' +
+        'line on an install.sh install. The master never installs a release by itself.',
+      control: text,
       effect: 'immediate',
-      risk: 'careful',
+      nullLabel: 'install.sh line',
     },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',
@@ -2528,7 +2312,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.registry': {
       label: 'Container registry',
       description:
-        'The registry integration for run, deploy and node images (kind registry). Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'The registry integration for run and deploy images (kind registry). Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
       control: text,
       effect: 'immediate',
       nullLabel: 'not set',
@@ -2803,6 +2587,16 @@ function moreSpecific(a: string[], b: string[]): boolean {
 
 /** Provider ids as people read them (`{p1}`, VM-734: 'switching to Claude', not 'claude'). */
 const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
+/** `<group>.default[.<key>]` of a per-mode group (VM-1664). */
+function isModeDefaultPath(path: string): boolean {
+  return MODE_DEFAULT_GROUPS.some(
+    (g) =>
+      path.startsWith(`${g.path}.${MODE_DEFAULT_KEY}`) &&
+      (path.length === g.path.length + MODE_DEFAULT_KEY.length + 1 ||
+        path[g.path.length + MODE_DEFAULT_KEY.length + 1] === '.'),
+  );
+}
+
 const fill = (s: string, captured: string[]) =>
   s
     .replace(/\{p(\d+)\}/g, (m, n) => {
@@ -2837,6 +2631,26 @@ export function settingMeta(path: string): SettingMeta | undefined {
     meta.control.kind === 'model' && meta.control.providerPath
       ? { ...meta.control, providerPath: fill(meta.control.providerPath, captured) }
       : meta.control;
+  // A per-mode group's default (VM-1664/VM-1682): the mode's entry, worded for every mode.
+  if (isModeDefaultPath(path)) {
+    return {
+      ...meta,
+      label: fill(
+        meta.label.replace(' per {1} run', ' per run').replace('({1} runs)', '(default)').replace(/\{1\}/g, 'default'),
+        captured,
+      ),
+      description:
+        fill(
+          meta.description
+            .replace(/\{1\} runs?/g, 'runs')
+            .replace(/ \{1\}/g, '')
+            .replace(/\{1\}/g, 'every'),
+          captured,
+        ) + ' The default for every mode or kind; one listed with its own value is an exception.',
+      control,
+      ...(meta.related ? { related: meta.related.map((r) => fill(r, captured)) } : {}),
+    };
+  }
   return {
     ...meta,
     label: fill(meta.label, captured),

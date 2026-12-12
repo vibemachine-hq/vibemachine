@@ -1165,10 +1165,10 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
       await page.goto(`${base()}/settings?section=security`);
       await settle(page);
       const row = page.getByRole('listitem').filter({ hasText: 'controllers.danger_mode' });
-      await expect(row).toContainText('Danger mode: the global controller acts as you');
-      await row.getByRole('switch', { name: 'Danger mode: the global controller acts as you' }).click();
+      await expect(row).toContainText('Danger mode: the Controller acts as you');
+      await row.getByRole('switch', { name: 'Danger mode: the Controller acts as you' }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog).toContainText('Danger mode hands the global controller your host');
+      await expect(dialog).toContainText('Danger mode hands the Controller your host');
       await expect(dialog.getByLabel('Danger mode duration')).toHaveValue('120');
       await expect(dialog.getByLabel('Danger mode host')).toHaveValue('');
       await check(page, w, info, 'danger-mode-dialog');
@@ -1178,7 +1178,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         await expect(row).toContainText(/on · (2 h 00|1 h 59) min left/);
         const banner = page
           .getByRole('alert')
-          .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });
+          .filter({ hasText: 'Danger mode: the Controller acts as you on the host' });
         await expect(banner).toContainText("(the master's host)");
         await expect(banner.getByRole('button', { name: 'Stop now' })).toBeVisible();
         // A solid red bar with white text (VM-734).
@@ -1419,7 +1419,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       // A preset stages its values; the slider follows; Discard drops them (nothing is saved by this test).
       await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
       await expect(page.getByText('2 unsaved changes')).toBeVisible();
-      await expect(page.getByRole('spinbutton', { name: 'Test when this many tasks wait in review' })).toHaveValue('3');
+      await expect(page.getByRole('spinbutton', { name: 'Cycle size' })).toHaveValue('3');
       await page.getByRole('button', { name: 'Discard' }).click();
       await page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }).click();
       await expect(page).toHaveURL(/advanced=1/);
@@ -1429,6 +1429,94 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.getByRole('button', { name: 'Help: Stall cooldown' }).click();
       await expect(page.locator('[data-setting="stall.cooldown_minutes"] section')).toContainText('Default');
       await check(page, w, info, 'settings-general-advanced');
+    },
+  );
+
+  await step(
+    page,
+    'settings: a per-mode group shows its default and only the modes that differ (VM-1682)',
+    async () => {
+      const w = watch(page);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        // A deep link to one mode keeps that row; the group's default row stands for the modes equal to it.
+        await page.goto(`${base()}/settings?setting=run_as.research`);
+        await settle(page);
+        const def = page.locator('[data-setting="run_as.default"]');
+        await expect(def).toContainText('Container user (default)');
+        await expect(page.locator('[data-setting="run_as.research"]')).toHaveCount(1);
+        await expect(page.locator('[data-setting="run_as.dev"]')).toHaveCount(0);
+        // "+ exception for…" stages the mode with the default's value and shows its row with "Use the default".
+        await def.getByRole('combobox', { name: 'Add an exception for a mode' }).selectOption('dev');
+        const dev = page.locator('[data-setting="run_as.dev"]');
+        await expect(dev).toHaveCount(1);
+        await expect(dev.getByRole('button', { name: /Use the default/ })).toBeVisible();
+        await expect(page.getByText('1 unsaved change')).toBeVisible();
+        await check(page, w, info, `vm1682-mode-default-${width}`);
+        await page.getByRole('button', { name: 'Discard' }).click();
+        await expect(dev).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+    },
+  );
+
+  await step(page, 'settings: guard level and the run guards as a default with exceptions (VM-1684)', async () => {
+    const w = watch(page);
+    await page.goto(`${base()}/settings?setting=guards.level`);
+    await settle(page);
+    const level = page.locator('[data-setting="guards.level"]');
+    await expect(level).toContainText('Guard level');
+    await expect(
+      level.getByRole('radio', { name: 'strict' }).or(level.getByRole('option', { name: 'strict' })),
+    ).toHaveCount(1);
+    // The run guards fold into a default per key; the modes with other built-in limits stay as exceptions. They are
+    // Advanced keys and the deep link to the Basic guards.level keeps Basic, so switch to Advanced first.
+    await page.goto(`${base()}/settings?setting=guards.level&advanced=1`);
+    await settle(page);
+    await expect(page.locator('[data-setting="guards.run.default.api_calls"]')).toContainText('API calls per run');
+    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toHaveCount(1);
+    await check(page, w, info, 'vm1684-guard-level');
+  });
+
+  await step(
+    page,
+    'settings: Work cycle section — subgroups, live cycle line, derived run length, change the cycle size (VM-1646)',
+    async () => {
+      const w = watch(page);
+      await page.goto(`${base()}/projects/shop/settings?advanced=1`);
+      await settle(page);
+      const section = page.getByRole('region', { name: 'Work cycle' });
+      for (const title of ['Cycle', 'Tests', 'Dev', 'Parallelism', 'Time', 'Review and merge']) {
+        await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      }
+      await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
+      await expect(section.locator('[data-setting="parallel.dev_runs"]')).toHaveCount(1);
+      await expect(section.locator('[data-setting="modes.dev.max_run_minutes"]')).toContainText(
+        /No new task in the last \d+ min, time warning \d+ min before the end/,
+      );
+      await expect(section.getByRole('link', { name: 'Board › Lanes' })).toBeVisible();
+      await check(page, w, info, 'settings-work-cycle');
+      // The platform's cycle size: change, save, put back.
+      await page.goto(`${base()}/settings`);
+      await settle(page);
+      const size = page.getByRole('spinbutton', { name: 'Cycle size' });
+      const before = await size.inputValue();
+      const saved = (v: number) =>
+        expect
+          .poll(async () =>
+            page.evaluate(async () => {
+              const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { size?: unknown } } };
+              return c.data.cycle?.size ?? null;
+            }),
+          )
+          .toBe(v);
+      await size.fill('12');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await saved(12);
+      await expect(page.getByRole('button', { name: /^Sav(e|ing)/ })).toHaveCount(0);
+      await size.fill(before);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await saved(Number(before));
     },
   );
 
@@ -1479,33 +1567,34 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     async () => {
       const w = watch(page);
       const results = page.getByRole('list', { name: 'Settings search results' });
-      const row = page.locator('[data-setting="alternation.test_max_hours"]');
+      const row = page.locator('[data-setting="cycle.max_hours"]');
       // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
       await page.goto(`${base()}/settings/general`);
       await settle(page);
-      await page.getByLabel('Search settings').fill('test');
-      await expect(results).toContainText('Test when this many tasks wait in review');
+      await page.getByLabel('Search settings').fill('cycle');
+      await expect(results).toContainText('Cycle size');
       await check(page, w, info, 'settings-search');
-      await page.getByLabel('Search settings').fill('test at least');
+      await page.getByLabel('Search settings').fill('close a cycle');
       await results.getByRole('link', { name: 'Open' }).first().click();
-      await expect(page).toHaveURL(/setting=alternation\.test_max_hours/);
+      await expect(page).toHaveURL(/setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
-      await page.getByLabel('Search settings').fill('test at least');
-      await expect(results).toContainText('Testing and merging cadence');
+      await page.getByLabel('Search settings').fill('close a cycle');
+      await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
       await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
       await results.getByRole('link', { name: 'Open', exact: true }).first().click();
-      await expect(page).toHaveURL(/projects\/shop\/settings\?setting=alternation\.test_max_hours/);
+      await expect(page).toHaveURL(/projects\/shop\/settings\?setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
       await page.getByLabel('Search settings').fill('telegram');
-      // The project's notification keys are found; the platform's Notifications section is not.
-      await expect(results).toContainText('notifications.telegram.chat_id');
+      // The project's notification keys are found (the channel list names telegram since VM-1693 moved the bot's
+      // settings to its integration); the platform's Notifications section is not.
+      await expect(results).toContainText('notifications.channels');
       await expect(results.getByText('Settings section')).toHaveCount(0);
       await page.getByTestId('settings-search-platform').first().click();
       await expect(page).toHaveURL(/\/settings\?q=telegram$/);
@@ -1975,22 +2064,20 @@ test('settings: prompt builder', async ({ page }, info) => {
 
   await step(
     page,
-    'prompt builder: the dev Testing group shows and saves verification and allow e2e (VM-1123)',
+    'prompt builder: the dev Testing group shows and saves the verification level (VM-1123, VM-1602)',
     async () => {
       const w = watch(page);
-      type Doc = { data: { prompt_builder?: { dev?: { verification?: string; allow_e2e?: boolean } } } };
+      type Doc = { data: { prompt_builder?: { dev?: { verification?: string } } } };
       const project = async () =>
         (await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Doc;
       const before = (await project()).data.prompt_builder?.dev ?? {};
       await page.goto(`${base()}/projects/shop/settings?section=prompts`);
       await settle(page);
       await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'dev' }).click();
-      const verification = page.getByRole('combobox', { name: 'What the run verifies' });
-      const e2e = page.getByRole('switch', { name: /^Allow e2e tests/ });
+      const verification = page.getByRole('combobox', { name: 'What the run verifies before review' });
       await expect(verification).toBeVisible();
-      await expect(e2e).toHaveAttribute('aria-checked', 'false');
+      await expect(page.getByRole('switch', { name: /^Allow e2e tests/ })).toHaveCount(0);
       await verification.selectOption('full');
-      await e2e.click();
       await verification.scrollIntoViewIfNeeded();
       await check(page, w, info, 'prompts-dev-testing');
       const versions = page.getByRole('list', { name: 'Prompt builder versions' });
@@ -1999,19 +2086,14 @@ test('settings: prompt builder', async ({ page }, info) => {
       const saved = await entries.count();
       const saveButton = page.getByRole('button', { name: 'Save new version' });
       await saveButton.click();
-      await expect
-        .poll(async () => (await project()).data.prompt_builder?.dev)
-        .toMatchObject({
-          verification: 'full',
-          allow_e2e: true,
-        });
+      await expect.poll(async () => (await project()).data.prompt_builder?.dev).toMatchObject({ verification: 'full' });
       // Back to the seeded project layer: the first Revert must be the version before this save, so wait until the
       // list shows the new version and the page has the saved document (no unsaved edits left; VM-1140).
       await expect(entries).toHaveCount(saved + 1);
       await expect(page.getByTestId('save-bar')).toBeHidden();
       await versions.getByRole('button', { name: 'Revert' }).first().click();
       await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
-      await expect.poll(async () => (await project()).data.prompt_builder?.dev?.allow_e2e).toBe(before.allow_e2e);
+      await expect.poll(async () => (await project()).data.prompt_builder?.dev?.verification).toBe(before.verification);
       expect(w.problems).toEqual([]);
     },
   );

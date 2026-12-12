@@ -3,7 +3,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AuthSetupInfo } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { presetOf, presetTools, SETUP_INFO_KEY, setupGitChoice, SetupWizard, sizeLabel } from './SetupWizard.js';
+import {
+  firstProjectBody,
+  presetOf,
+  setupDefaultsBody,
+  setupDefaultsProblem,
+  presetTools,
+  repoNameFromUrl,
+  SETUP_INFO_KEY,
+  setupGitChoice,
+  SetupWizard,
+  sizeLabel,
+  type FirstProjectForm,
+} from './SetupWizard.js';
 
 const tool = (name: string, category: string, recommended: boolean, size_mb: number) =>
   ({ name, category, recommended, size_mb, description: name, source: 'tool' }) as AuthSetupInfo['tools'][number];
@@ -28,7 +40,7 @@ describe('setup wizard (task 379)', () => {
     expect(sizeLabel(['ripgrep'], tools)).toBe('≈ 6 MB');
   });
 
-  it('starts at the setup code with the log command and the four steps', () => {
+  it('starts at the setup code with the log command and the six steps', () => {
     const c = new QueryClient();
     c.setQueryData(SETUP_INFO_KEY, {
       tools,
@@ -42,11 +54,20 @@ describe('setup wizard (task 379)', () => {
     );
     expect(html).toContain('Enter the setup code');
     // Both installs: the compose service log and the native unit's journal (VM-622).
-    expect(html).toContain('docker compose logs master | grep &quot;setup code&quot;');
-    expect(html).toContain('journalctl -u vibemachine-master | grep &quot;setup code&quot;');
+    // One command per install kind (VM-1658), as in INSTALL.md and the README.
+    expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;setup code&#x27;');
+    expect(html).toContain('journalctl -u vibemachine-master | grep &#x27;setup code&#x27;');
     expect(html).not.toContain('break-all');
-    expect(html).toContain('1 / 4');
-    for (const s of ['Setup code', 'Owner password', 'Tools to preinstall', 'Git provider']) expect(html).toContain(s);
+    expect(html).toContain('1 / 6');
+    for (const s of [
+      'Setup code',
+      'Owner password',
+      'Tools to preinstall',
+      'Git provider',
+      'AI account',
+      'First project',
+    ])
+      expect(html).toContain(s);
     expect(html).toContain('aria-current="step"');
     expect(html).toContain('Continue — owner password');
   });
@@ -67,5 +88,80 @@ describe('setup wizard (task 379)', () => {
     expect(setupGitChoice('gitea', { url: 'http://g', owner: '', token: { secret: 'X' } })).toEqual({
       problem: 'Paste the admin token.',
     });
+  });
+});
+
+describe('guided first run (VM-1657)', () => {
+  const form = (patch: Partial<FirstProjectForm>): FirstProjectForm => ({
+    source: 'new',
+    name: 'Sync Music',
+    url: '',
+    credential: null,
+    template: 'generic',
+    sample: true,
+    ...patch,
+  });
+  it('resumes at the AI account step, skippable, without the setup info', () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <SetupWizard resume />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('5 / 6');
+    expect(html).toContain('Add an AI account');
+    expect(html).toContain('Continue — first project');
+    expect(html).toContain('>Skip<');
+    expect(html).not.toContain('>Back<');
+  });
+  it('a new project: name, template and the sample task', () => {
+    expect(firstProjectBody(form({}))).toEqual({ body: { name: 'Sync Music', sample_task: true } });
+    expect(firstProjectBody(form({ template: 'node-ts', sample: false }))).toEqual({
+      body: { name: 'Sync Music', template: 'node-ts' },
+    });
+    expect(firstProjectBody(form({ name: '  ' }))).toEqual({ problem: 'Name the project.' });
+  });
+  it('an existing repository: its URL as the code repo, the pasted credential for http(s) only', () => {
+    expect(
+      firstProjectBody(
+        form({ source: 'existing', url: 'https://git.example.com/me/app.git', credential: { value: 'tok' } }),
+      ),
+    ).toEqual({
+      body: {
+        name: 'Sync Music',
+        sample_task: true,
+        repos: [
+          { name: 'app', role: 'code', remote: 'https://git.example.com/me/app.git', credential: { value: 'tok' } },
+        ],
+      },
+    });
+    const ssh = firstProjectBody(
+      form({ source: 'existing', url: 'git@git.example.com:me/app.git', credential: { value: 'tok' } }),
+    );
+    expect(ssh).toMatchObject({ body: { repos: [{ name: 'app', remote: 'git@git.example.com:me/app.git' }] } });
+    expect(JSON.stringify(ssh)).not.toContain('credential');
+    expect(firstProjectBody(form({ source: 'existing' }))).toEqual({ problem: 'Paste the repository URL.' });
+    expect(firstProjectBody(form({ source: 'existing', url: 'not a url' }))).toHaveProperty('problem');
+    expect(repoNameFromUrl('https://host/me/my app.git/')).toBe('my-app');
+    expect(repoNameFromUrl('')).toBe('app');
+  });
+});
+
+describe('first-run defaults (VM-1658)', () => {
+  const d = { timezone: 'Europe/Lisbon', ui_url: 'http://192.0.2.10:3100/', scheduler: 'on' as 'on' | 'off' | null };
+  it('sends the time zone, the address without a trailing slash and the scheduler; empty fields stay out', () => {
+    expect(setupDefaultsBody(d)).toEqual({
+      timezone: 'Europe/Lisbon',
+      ui_url: 'http://192.0.2.10:3100',
+      scheduler: 'on',
+    });
+    expect(setupDefaultsBody({ timezone: ' ', ui_url: '', scheduler: 'off' })).toEqual({ scheduler: 'off' });
+    // An untouched switch keeps the master's value (VIBEM_SCHEDULER may have seeded it off).
+    expect(setupDefaultsBody({ ...d, scheduler: null })).not.toHaveProperty('scheduler');
+  });
+  it('names a malformed time zone or address', () => {
+    expect(setupDefaultsProblem(d)).toBeNull();
+    expect(setupDefaultsProblem({ ...d, timezone: 'Mars/Olympus' })).toMatch(/Unknown time zone Mars\/Olympus/);
+    expect(setupDefaultsProblem({ ...d, ui_url: 'ftp://x' })).toBe('The address must be an http(s) URL.');
+    expect(setupDefaultsProblem({ ...d, timezone: '', ui_url: '' })).toBeNull();
   });
 });

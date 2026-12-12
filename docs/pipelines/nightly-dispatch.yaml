@@ -1,0 +1,18 @@
+# The master's fallback for the Nightly (task VM-1563): GitHub's schedule is best effort and dropped the 2026-12-11
+# 01:00 run (the night before it started 14 h late), so main was not promoted. Every night after the two GitHub
+# schedules of .github/workflows/nightly.yml (01:17 and 02:47 UTC) this pipeline starts nightly.yml on develop with
+# `fallback: true`: its decide step tests the develop head only when no Nightly started tonight yet (and, as always,
+# only a head without a green gate), so on a normal night it ends after the decision. The cron is in the owner's time
+# zone (`schedule.timezone`): early enough before nightly-promote (07:00) for the gate (at most 150 min). Runs on the
+# master through the project's repo host; the GitHub App needs Actions: Read and write.
+#
+#   vibem pipeline add -f docs/pipelines/nightly-dispatch.yaml -p <project>
+#   vibem pipeline test nightly-dispatch -p <project>
+name: nightly-dispatch
+description: Start the Nightly on develop when GitHub's schedule did not (fallback; tests only an untested night)
+approval: false
+triggers: [{ type: schedule, cron: '20 5 * * *' }, { type: manual }]
+rules: { concurrency: skip }
+steps:
+  - name: nightly # nightly.yml decides itself whether tonight still needs a gate
+    target: { git: { action: run_ci, workflow: nightly.yml, ref: develop, inputs: { fallback: 'true' } } }

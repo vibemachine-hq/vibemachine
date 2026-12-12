@@ -85,7 +85,7 @@ describe('vibem lane open/set for ordered lanes (VM-863)', () => {
   it('opens ordered, edits the order with --move/--add-task/--remove-task and switches policies', async () => {
     const { repos } = m.db;
     const project = repos.projects.getBySlug('laning')!;
-    repos.projects.update(project.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    repos.projects.update(project.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
     const t = (title: string) => repos.tasks.create({ project_id: project.id, title, status: 'ready' } as never).key;
     const [a, b, c, d] = [t('first'), t('second'), t('third'), t('fourth')];
     const open = await vibem([
@@ -129,7 +129,7 @@ describe('lane work from the CLI (VM-810)', () => {
   it('run start --lane posts the lane; next --lane previews the lane; lane set skips finished tasks', async () => {
     const { repos } = m.db;
     const project = repos.projects.getBySlug('laning')!;
-    repos.projects.update(project.id, { config_overrides: { parallel: { max_lanes: 5 } } } as never);
+    repos.projects.update(project.id, { config_overrides: { parallel: { dev_runs: 5 } } } as never);
     const t = (title: string, status = 'ready') =>
       repos.tasks.create({ project_id: project.id, title, status } as never).key;
     // The main stream's task first: without --lane, next must pass over the lane's task to it.

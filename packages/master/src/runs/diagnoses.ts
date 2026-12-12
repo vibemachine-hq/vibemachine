@@ -10,10 +10,11 @@
  *
  * `failures.auto_diagnose`: `act` (default) as above · `notify` the owner gets the facts as a notice, no controller
  * turn · `off` nothing. Repeats of a cause within {@link GROUP_WINDOW_MS} are grouped into the same diagnosis (count,
- * runs; its notice's title shows ×N) and never sent again. At most `failures.diagnoses_per_hour` new causes per project
+ * runs; its notice's title shows ×N) and never sent again. At most {@link DIAGNOSES_PER_HOUR} (6) new causes per project
  * go to a controller in an hour; the rest are held: the owner gets their facts.
  */
 import {
+  DIAGNOSES_PER_HOUR,
   resolveConfig,
   type ActivityEvent,
   type ConfigOverrides,
@@ -262,11 +263,11 @@ export class DiagnosisService {
       cfg.auto_diagnose === 'notify'
         ? null
         : selfFailure
-          ? 'the global controller itself failed'
+          ? 'the Controller itself failed'
           : !controller
             ? 'no controller to diagnose it'
-            : sentLastHour >= cfg.diagnoses_per_hour
-              ? `${sentLastHour} failures already went to the controller this hour (failures.diagnoses_per_hour)`
+            : sentLastHour >= DIAGNOSES_PER_HOUR
+              ? `${sentLastHour} failures already went to the controller this hour (at most ${DIAGNOSES_PER_HOUR})`
               : undefined;
     const held = why !== undefined;
     let d = this.repos.diagnoses.create({

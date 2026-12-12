@@ -87,7 +87,9 @@ export function registerRepoRoutes(
     const repo = service.load(project(params.id), params.repo);
     const mirror = repo.mirrors.find((m) => m.name.toLowerCase() === params.mirror.toLowerCase());
     if (!mirror) throw HttpError.notFound(`repo ${repo.name} has no mirror ${params.mirror}`);
-    const { job } = enqueueMirrorPush(jobs, repo, mirror, body.branch ?? repo.merge_to, 'owner');
+    const { job } = enqueueMirrorPush(jobs, repo, mirror, body.branch ?? repo.merge_to, 'owner', {
+      ...(body.reset_from ? { reset_from: body.reset_from } : {}),
+    });
     return { job_id: job.id, job };
   });
   registerRoute(api, routes.deleteRepo, deps, ({ params, query, principal, expectVersion }) => {

@@ -3,7 +3,8 @@
  * few pixels of movement; touch drags start on a long press (moving earlier scrolls the page as usual). While dragging
  * a lifted preview follows the pointer, the drop zone under it (`[data-drop-zone="<id>"]`) and the insertion index
  * among its items (`[data-drag-item]`) are reported, and scroll containers under the pointer auto-scroll near their
- * edges. Escape cancels.
+ * edges. Escape cancels. A touch long press released without moving is a press, not a drop (`onPress`, VM-1629: it
+ * opens the card's Move/Run sheet on phones).
  */
 import {
   useCallback,
@@ -31,6 +32,14 @@ export interface DragState<T> {
 export const DRAG_THRESHOLD = 5;
 export const LONG_PRESS_MS = 350;
 export const TOUCH_SLOP = 8;
+
+/**
+ * A touch drag that never left the spot it started from (within the touch slop) is a long press: released, it is
+ * handed to `onPress` instead of dropping in place.
+ */
+export function isPress(touch: boolean, startX: number, startY: number, x: number, y: number): boolean {
+  return touch && Math.hypot(x - startX, y - startY) <= TOUCH_SLOP;
+}
 
 /** Index at which an item dropped at `y` lands among items whose vertical midpoints are `mids` (top to bottom). */
 export function insertionIndex(mids: readonly number[], y: number): number {
@@ -98,15 +107,20 @@ function scrollables(from: Element | null): HTMLElement[] {
   return out;
 }
 
-export function usePointerDrag<T>(onDrop: (item: T, hit: DropHit) => void): PointerDrag<T> {
+export function usePointerDrag<T>(
+  onDrop: (item: T, hit: DropHit) => void,
+  onPress?: (item: T) => void,
+): PointerDrag<T> {
   const [drag, setDrag] = useState<DragState<T> | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const session = useRef<Session<T> | null>(null);
   const clickGuard = useRef(false);
   const dropRef = useRef(onDrop);
+  const pressRef = useRef(onPress);
   useEffect(() => {
     dropRef.current = onDrop;
-  }, [onDrop]);
+    pressRef.current = onPress;
+  }, [onDrop, onPress]);
 
   const end = useCallback((commit: boolean) => {
     const s = session.current;
@@ -119,7 +133,8 @@ export function usePointerDrag<T>(onDrop: (item: T, hit: DropHit) => void): Poin
     clickGuard.current = true;
     setTimeout(() => (clickGuard.current = false), 400);
     setDrag(null);
-    if (commit && s.hit) dropRef.current(s.item, s.hit);
+    if (commit && pressRef.current && isPress(s.touch, s.startX, s.startY, s.x, s.y)) pressRef.current(s.item);
+    else if (commit && s.hit) dropRef.current(s.item, s.hit);
   }, []);
 
   const updateHit = useCallback((s: Session<T>) => {

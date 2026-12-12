@@ -16,7 +16,11 @@ export type NodeRunMode = (typeof NODE_RUN_MODES)[number];
 export const NODE_RUNTIMES = ['docker', 'host'] as const;
 export const NETWORK_CEILINGS = ['full', 'allowlist', 'none'] as const;
 export const THERMAL_POLICIES = ['throttle', 'refuse', 'off'] as const;
-export const AUTO_UPDATE_CHANNELS = ['off', 'stable', 'latest'] as const;
+/**
+ * `follow_master` (VM-1593, the default): the master's build as soon as the node has no active runs (drained through
+ * the `node.update` job: images, self-replace, smoke, rollback), any time of day.
+ */
+export const AUTO_UPDATE_CHANNELS = ['off', 'stable', 'latest', 'follow_master'] as const;
 /** How placement counts the memory of a node's active runs (VM-1311); `inherit` = the config's `placement.memory_mode`. */
 export const NODE_MEMORY_MODES = ['inherit', 'reserved', 'used'] as const;
 
@@ -491,7 +495,7 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     group: 'runtime',
     label: 'Allow root commands',
     description:
-      'You and the global controller may run commands as root on this machine (POST /nodes/:id/exec as host); ' +
+      'You and the Controller may run commands as root on this machine (POST /nodes/:id/exec as host); ' +
       "every controller call waits for your approval. Commands as the node's own user need no switch. Only you can " +
       'change it.',
     type: 'boolean',
@@ -578,10 +582,10 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     group: 'maintenance',
     label: 'Auto-update channel',
     description:
-      "Which builds the node installs by itself while idle, inside its prune window (else its work windows): latest = the master's own build, stable = tagged releases only, off = only by hand. Needs a node image of that build in the registry; the node header shows the target and why.",
+      "Which builds the node installs by itself. follow_master (default) = the master's own build as soon as the node has no active runs (no new runs are placed on it meanwhile; the update job smoke-tests it and rolls back on failure); latest = the master's build while idle, inside its prune window (else its work windows); stable = the same for tagged releases only; off = only by hand. Needs a master on published images; the node header shows the target and why.",
     type: 'enum',
     options: AUTO_UPDATE_CHANNELS,
-    default: 'off',
+    default: 'follow_master',
     storage: 'settings',
     applies: 'node',
   },

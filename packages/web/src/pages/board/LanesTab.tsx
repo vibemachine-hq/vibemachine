@@ -1,6 +1,6 @@
 /**
  * Lanes on Board › Lanes (task VM-1014, SPEC §17.35; VM-1442 moved them from the Lanes tab): `LanesTab` is the bar on
- * top — the owner-set `parallel.max_lanes` with where to change it, + Lane — `ClosedLanes` the folded line under the
+ * top — the owner-set `parallel.dev_runs` with where to change it, + Lane — `ClosedLanes` the folded line under the
  * swimlanes (VM-1458), and
  * `LaneDrawer` holds every lane setting the CLI has: name, owned paths, preferred model and node (Save), strict order
  * with its policy, wait-for-merge, the task order with drag and drop, adding and removing tasks (`LaneOrder`), Close
@@ -91,14 +91,14 @@ export function LanesTab({ project }: { project: Project }) {
           <LanesChip open={open.length} maxLanes={maxLanes} />
         </span>
         <span className="text-[12px] text-tx3">
-          <code className="font-mono">parallel.max_lanes</code> is set by you in{' '}
+          <code className="font-mono">parallel.dev_runs</code> is set by you in{' '}
           <Link to={maxLanesHref(project)} className="text-blue hover:underline">
             Settings → Models
           </Link>
           ; merges are serialized and test sessions run exclusively.
         </span>
         <span className="grow" />
-        {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
+        {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
         {maxLanes > 1 ? (
           <Button onClick={() => setOpening(true)} disabled={full}>
             {full ? '+ Lane (limit reached)' : '+ Lane'}
@@ -119,7 +119,7 @@ export function LanesTab({ project }: { project: Project }) {
           No lanes open: the project works in one stream.{' '}
           {maxLanes > 1
             ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
-            : 'Raise parallel.max_lanes above 1 in Settings to allow lanes.'}
+            : 'Raise parallel.dev_runs above 1 in Settings to allow lanes.'}
         </Note>
       ) : null}
       {opening ? (

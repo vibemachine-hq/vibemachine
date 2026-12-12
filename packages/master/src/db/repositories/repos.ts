@@ -36,7 +36,7 @@ export interface RepoInput {
 
 /** A mirror as given (defaults not applied yet). */
 export type RepoMirrorInput = Pick<RepoMirror, 'name' | 'url'> &
-  Partial<Pick<RepoMirror, 'credential' | 'auto' | 'public'>>;
+  Partial<Pick<RepoMirror, 'credential' | 'auto' | 'public' | 'force'>>;
 
 /** Mirrors with their defaults (`credential` null, `auto` false; only a private mirror stores `public`, VM-1365). */
 export function normalizeMirrors(mirrors: readonly RepoMirrorInput[]): RepoMirror[] {
@@ -46,6 +46,7 @@ export function normalizeMirrors(mirrors: readonly RepoMirrorInput[]): RepoMirro
     credential: m.credential ?? null,
     auto: m.auto ?? false,
     ...(m.public === false ? { public: false } : {}),
+    ...(m.force === true ? { force: true } : {}),
   }));
 }
 

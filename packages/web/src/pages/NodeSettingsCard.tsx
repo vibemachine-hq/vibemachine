@@ -678,8 +678,10 @@ function SettingRow({
       style={tint}
     >
       <div className="max-md:col-span-2">{label}</div>
-      <div className="min-w-0">{control}</div>
-      {effective}
+      {/* A select is as wide as its longest value (follow_master, VM-1613): on phones it takes the whole row and the
+          effective value goes under it, instead of half a row beside the edit button. */}
+      <div className={`min-w-0 ${m.type === 'enum' ? 'max-md:col-span-2' : ''}`}>{control}</div>
+      <div className={m.type === 'enum' ? 'min-w-0 max-md:col-span-2' : 'contents'}>{effective}</div>
     </li>
   );
 }

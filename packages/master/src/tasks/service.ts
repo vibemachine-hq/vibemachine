@@ -1,6 +1,13 @@
 import {
+  DUPLICATES_WINDOW_MINUTES,
   DEFAULT_MAX_ATTEMPTS,
+  footprintOverlap,
+  hotFiles,
+  learnedGlobs,
   isSideMode,
+  normTaskPaths,
+  taskFootprint,
+  type Footprint,
   type CrossProjectRequest,
   type CrossProjectRequestResult,
   type GpuRequest,
@@ -10,6 +17,7 @@ import {
   type RunMode,
   type ScheduledMode,
   type Task,
+  type WaitOwnerBody,
   type TaskNote,
   type TaskAction,
   type TaskBulkOp,
@@ -19,10 +27,12 @@ import {
   type TaskPatch,
   type TaskPreview,
   type TaskStatus,
+  type TaskType,
   STATUS_REASON_MIN,
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
 } from '@vibem/shared';
+import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
 import {
   DUPLICATE_NOTICE_KEEP,
@@ -46,6 +56,7 @@ import {
   testRunScope,
   unmergedDependency,
   unmergedReview,
+  mergeTaskRepo,
 } from './test-scope.js';
 import {
   awaitingDesignReview,
@@ -81,7 +92,7 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
   Partial<
     Pick<
       Repositories,
-      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events'
+      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events' | 'lanes'
     >
   >;
 
@@ -570,6 +581,14 @@ export class TaskService {
         if (page.length < CANDIDATE_PAGE) return;
       }
     }
+    // Automatic parallelism (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 a main-stream dev run (and
+    // the scheduler asking for the main stream) skips tasks linked to or overlapping a task in progress in another run.
+    const parallel =
+      mode === 'dev' &&
+      (run ? run.mode === 'dev' && run.lane_id === null : context.lane === null) &&
+      this.devRuns(projectId) > 1
+        ? this.parallelGuard(projectId, run?.id ?? null)
+        : null;
     // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
     const actionable = (t: Task) =>
       (!testScope || testScope(t)) &&
@@ -583,10 +602,12 @@ export class TaskService {
       (!context.hardware || requiredDevices(t).length > 0 || !!t.requirements?.gpu) &&
       devicesReady(t) &&
       gpusReady(t) &&
-      placeable(t, context);
+      placeable(t, context) &&
+      (!parallel || parallel(t) === null);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
-      if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
+      if (testScope && !testScope(t))
+        return `${t.key} waits for the next test pass (it reached review after this session started or belongs to the next work cycle)`;
       if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
       if (variantHeld(t)) {
         return isVariant(t)
@@ -612,7 +633,7 @@ export class TaskService {
         return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
       if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
       if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;
-      return null;
+      return parallel?.(t) ?? null;
     };
     const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
     // An ordered lane (VM-863) walks its list instead of the ranked candidates: the first task not finished (nor in
@@ -801,12 +822,85 @@ export class TaskService {
     return children;
   }
 
-  /** `parallel.max_test_sessions` of the project (task VM-333); 1 without a config repository. */
+  /** `parallel.dev_runs` of the project (VM-1642); 1 without a config repository. */
+  private devRuns(projectId: string): number {
+    const config = this.repos.config;
+    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.dev_runs : 1;
+  }
+
+  /**
+   * The auto stream's filter (VM-1644, proposal VM-1592 §4.2): why a dev candidate may not run beside the tasks in
+   * progress in the project's other active runs, or null. Blocked: linked to one of them by `depends_on` (transitively,
+   * either way) or as parent/child, or a footprint ({@link taskFootprint}: its lane's owned paths, its `paths`, the
+   * paths in its text, the directories related merged tasks changed — VM-1610) overlapping one of theirs, hot files
+   * ({@link hotFiles}) left out. A task without a footprint overlaps nothing.
+   */
+  private parallelGuard(projectId: string, runId: string | null): (t: Task) => string | null {
+    const repos = this.repos;
+    const held = new Set<string>();
+    for (const r of repos.runs.list({ project_id: projectId })) {
+      if (r.id === runId || r.ended_at || !(ACTIVE_RUN as readonly string[]).includes(r.status)) continue;
+      for (const id of r.task_ids) held.add(id);
+    }
+    const others = [...held]
+      .map((id) => repos.tasks.get(id))
+      .filter((t): t is Task => !!t && t.status === 'in_progress');
+    if (others.length === 0) return () => null;
+    // The lane globs of a task in an open lane (lanes own their paths).
+    const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
+    const laneGlobs = (t: Task) =>
+      lanes.find((l) => this.opts.laneScope?.(projectId, l.id)?.only?.has(t.id))?.owned_paths ?? null;
+    // Merge records of the project's merged tasks: hot files and learned footprints (VM-1610).
+    const merged = repos.tasks.mergedTasks(projectId);
+    const hot = hotFiles(merged);
+    const prints = new Map<string, Footprint>();
+    const footprint = (t: Task) => {
+      let f = prints.get(t.id);
+      if (!f) {
+        const learned = () => learnedGlobs(t, merged, { hot });
+        prints.set(t.id, (f = taskFootprint(t, { laneGlobs: laneGlobs(t), hot, learned })));
+      }
+      return f;
+    };
+    // depends_on closure of a task (its prerequisites, transitively).
+    const upstream = (t: Task) => {
+      const seen = new Set<string>();
+      const todo = [...t.depends_on];
+      while (todo.length && seen.size < 500) {
+        const id = todo.pop()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        todo.push(...(repos.tasks.get(id)?.depends_on ?? []));
+      }
+      return seen;
+    };
+    const ups = new Map(others.map((o) => [o.id, upstream(o)]));
+    return (t) => {
+      const mine = upstream(t);
+      for (const o of others) {
+        if (o.id === t.id) continue;
+        if (mine.has(o.id) || ups.get(o.id)!.has(t.id)) {
+          return `${t.key} is linked to ${o.key} in progress in another run (depends_on)`;
+        }
+        if (t.parent_id === o.id || o.parent_id === t.id) {
+          return `${t.key} is linked to ${o.key} in progress in another run (parent/subtask)`;
+        }
+        const [ft, fo] = [footprint(t), footprint(o)];
+        const pair = footprintOverlap(ft, fo)[0];
+        if (pair) {
+          const where = pair[0] === pair[1] ? pair[0] : `${pair[0]} / ${pair[1]}`;
+          const learned = ft.source === 'learned' || fo.source === 'learned' ? ', learned from merged tasks' : '';
+          return `${t.key} overlaps ${o.key} in progress (${where}${learned})`;
+        }
+      }
+      return null;
+    };
+  }
+
+  /** `parallel.test_sessions` of the project (task VM-333); 1 without a config repository. */
   private maxTestSessions(projectId: string): number {
     const config = this.repos.config;
-    return config
-      ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.max_test_sessions
-      : 1;
+    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.test_sessions : 1;
   }
 
   /** The project's enabled side modes (VM-112). */
@@ -902,7 +996,7 @@ export class TaskService {
     const config = this.repos.config;
     if (!config) return DEFAULT_DUPLICATE_SETTINGS;
     const d = projectConfigOf({ config, projects: this.repos.projects }, projectId).duplicates;
-    return { enabled: d.enabled, threshold: d.threshold, window_seconds: d.window_minutes * 60 };
+    return { enabled: d.enabled, threshold: d.threshold, window_seconds: DUPLICATES_WINDOW_MINUTES * 60 };
   }
 
   /**
@@ -1004,6 +1098,7 @@ export class TaskService {
         source,
         ...(untrusted ? { untrusted, trust_approved_by, external_url: input.external_url ?? null } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.size ? { size: input.size } : {}),
         milestone_id,
         parent_id,
         for_task_id,
@@ -1015,6 +1110,7 @@ export class TaskService {
         ...(input.model_override ? { model_override: input.model_override } : {}),
         ...(input.owner_review !== undefined ? { owner_review: input.owner_review } : {}),
         ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
+        ...(input.paths?.length ? { paths: normTaskPaths(input.paths) } : {}),
         created_by: who.actor,
       });
     });
@@ -1055,12 +1151,15 @@ export class TaskService {
    * it, once — so a test run verifies them only after the merge, whoever filed it (salvage, a run, the controller).
    */
   private waitForMerge(merge: Task, who: TaskActor): void {
+    const repo = mergeTaskRepo(merge.title);
     for (const runId of runsNamedByMerge(merge)) {
       const run = this.repos.runs.get(runId);
       if (!run || run.project_id !== merge.project_id) continue;
       for (const id of run.task_ids) {
         const t = this.repos.tasks.get(id);
         if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+        // Its work in that repo was merged on review by this run (VM-1603): nothing to wait for.
+        if (repo && t.merged?.[repo]?.run_id === run.id) continue;
         const updated = this.repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] }) ?? t;
         this.publish('task.updated', updated, who, `${t.key} waits for merge task ${merge.key}`, {
           fields: ['depends_on'],
@@ -1530,7 +1629,16 @@ export class TaskService {
     }
     const updated = this.opts.db.transaction(() => {
       const values: Parameters<Repos['tasks']['update']>[1] = {};
-      for (const k of ['title', 'description', 'acceptance', 'type', 'priority', 'mode', 'requirements'] as const) {
+      for (const k of [
+        'title',
+        'description',
+        'acceptance',
+        'type',
+        'priority',
+        'size',
+        'mode',
+        'requirements',
+      ] as const) {
         if (patch[k] !== undefined) (values as Record<string, unknown>)[k] = patch[k];
       }
       if (patch.model_override !== undefined) values.model_override = patch.model_override;
@@ -1539,6 +1647,7 @@ export class TaskService {
       if (patch.source !== undefined) values.source = patch.source;
       if (patch.attempts !== undefined) values.attempts = patch.attempts;
       if (patch.labels !== undefined) values.labels = normLabels(patch.labels);
+      if (patch.paths !== undefined) values.paths = normTaskPaths(patch.paths);
       if (patch.depends_on !== undefined) {
         values.depends_on = this.resolveDeps(task.project_id, patch.depends_on, task.id, aliases);
       }
@@ -1584,7 +1693,52 @@ export class TaskService {
     ) {
       this.waitForDesign(updated, who);
     }
-    return statusSet ? this.setStatus(updated, patch.status!, patch.reason!.trim(), who) : updated;
+    if (statusSet) return this.setStatus(updated, patch.status!, patch.reason!.trim(), who);
+    return updated.type !== task.type ? this.handBackOnTypeChange(updated, task.type, who) : updated;
+  }
+
+  /** The mode that takes tasks of a type in a project (VM-1596): an enabled side mode's, merge, else dev. */
+  private routeModeOf(projectId: string, type: TaskType): RunMode {
+    return (
+      this.sideModesOf(projectId).find((r) => r.types.includes(type))?.mode ?? (type === 'merge' ? 'merge' : 'dev')
+    );
+  }
+
+  /**
+   * A type change while a run holds the task (VM-1596/VM-1617): a work run whose mode no longer takes the new type
+   * hands it back — a side run for a type its mode does not list, a dev run for a type a side mode takes now (test,
+   * merge and chat runs keep it). A running holder is steered to write its handoff and release the task; one not
+   * running yet (queued, starting, idle) drops it, and a task in progress that no other run holds goes back to ready,
+   * so the mode that takes it now picks it up.
+   */
+  private handBackOnTypeChange(task: Task, fromType: TaskType, who: TaskActor): Task {
+    const to = this.routeModeOf(task.project_id, task.type);
+    const self = who.kind === 'run' ? who.runId : null;
+    const out = (mode: RunMode) => (isSideMode(mode) ? mode !== to : mode === 'dev' && isSideMode(to));
+    const holders = this.activeHolders(task).filter((r) => r.id !== self && out(r.mode));
+    if (holders.length === 0) return task;
+    const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.kind;
+    const reason = `type changed from ${fromType} to ${task.type}: a ${to} run takes it now`;
+    let steered = 0;
+    for (const run of holders) {
+      if (run.status === 'running') {
+        this.opts.steerRun?.(
+          run.id,
+          `[VibeMachine] The ${by} changed ${task.key}'s type from ${fromType} to ${task.type}: a ${to} run takes ` +
+            `it now, not this ${run.mode} run. Hand it back: commit what you have, write its handoff with your notes ` +
+            `so far (\`vibem handoff ${task.key} "…"\`), release it (\`vibem task release ${task.key} -m "${reason}"\`) ` +
+            'and take your next task with `vibem next`.',
+        );
+        steered++;
+      } else {
+        this.repos.runs.update(run.id, { task_ids: run.task_ids.filter((id) => id !== task.id) });
+      }
+    }
+    const handedBack = new Set(holders.map((r) => r.id));
+    const kept = this.activeHolders(task).some((r) => !handedBack.has(r.id) && r.id !== self);
+    if (steered > 0 || kept || task.status !== 'in_progress') return task;
+    // Nobody works on it any more: released for the mode that takes it now (the system's release, any actor).
+    return this.doAct(task, 'release', who, reason, { force: true });
   }
 
   /**
@@ -1737,6 +1891,12 @@ export class TaskService {
     /** `duplicateOf`: a run cancelling a duplicate (task VM-243). */
     opts: { blockedBy?: InboxItem; duplicateOf?: string } = {},
   ): Task {
+    // A run starting a task the master already started for it at dispatch (a merge run's, VM-195; a dev run's first,
+    // VM-1606) gets it as it is: `start` is idempotent for the run that holds it.
+    if (action === 'start' && who.kind === 'run' && who.runId && task.status === 'in_progress') {
+      const fresh = this.repos.tasks.get(task.id);
+      if (fresh?.status === 'in_progress' && this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return fresh;
+    }
     return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 
@@ -1845,12 +2005,18 @@ export class TaskService {
       mode === 'merge' ? ['merge'] : (this.sideModesOf(task.project_id).find((r) => r.mode === mode)?.types ?? [mode]);
     if (types.includes(task.type)) return;
     if (this.granted(who, 'tasks.start', task.project_id)) return;
+    // The rule of the side harnesses (VM-1596): code a side task asks for is filed as dev tasks, not done here.
+    const rule = isSideMode(mode)
+      ? `; if your ${mode} task needs this work, finish your analysis, file the implementation as dev tasks ` +
+        '(`vibem task add … --type feature|bug|chore --milestone … --acc …`) and hand over with "implementation ' +
+        'filed as <KEYS>"'
+      : '';
     throw new HttpError(
       403,
       'forbidden',
       `a ${mode} run starts only ${types.join('/')} tasks; ${task.key} is a ${task.type} task — take your work with ` +
-        '`vibem next`',
-      { action: 'start', mode, types: [...types] },
+        `\`vibem next\`${rule}`,
+      { action: 'start', mode, types: [...types], ...(rule ? { hint: rule.slice(2) } : {}) },
     );
   }
 
@@ -2050,7 +2216,9 @@ export class TaskService {
         if (duplicate && next && who.kind === 'run')
           created.push(this.duplicateNotice(next, duplicate, from, note!, who));
         resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));
-        return next;
+        // Work cycles (VM-1607): a dev run's start joins the filling cycle, a move back out of it leaves.
+        const devStart = action === 'start' && who.kind === 'run' && who.mode === 'dev';
+        return next ? cycleMoved(this.repos, next, from, devStart) : next;
       }) ?? task;
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 
@@ -2560,7 +2728,7 @@ export class TaskService {
    * waits on it (`waiting`, `waiting_on` = the item) instead of sitting in review. Test runs skip it (not in review);
    * the owner's answer moves it on ({@link ownerChecked}).
    */
-  waitOwner(task: Task, input: { steps: string; verified?: string | undefined }, who: TaskActor): Task {
+  waitOwner(task: Task, input: WaitOwnerBody, who: TaskActor): Task {
     if (!OWNER_WAIT_FROM.includes(task.status)) {
       throw new HttpError(409, 'invalid_transition', `cannot wait for the owner: ${task.key} is ${task.status}`, {
         from: task.status,
@@ -2575,6 +2743,7 @@ export class TaskService {
     const dropped = this.droppedCriteria(task);
     const context = [
       `## Steps for the owner\n${input.steps.trim()}`,
+      ownerCheckEvidence(input),
       input.verified?.trim() ? `## Already verified by ${who.actor}\n${input.verified.trim()}` : '',
       dropped,
       `Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
@@ -2612,6 +2781,9 @@ export class TaskService {
       from,
       to: 'waiting',
       waiting_on: item.id,
+      // Task VM-1662: where the run checked it first (owner check measures by place).
+      verified_in: input.verified_in,
+      left_for_owner: input.left_for_owner.trim().slice(0, 300),
     });
     return updated;
   }
@@ -2876,4 +3048,22 @@ export function descriptionExcerpt(text: string, max = 240): string {
   }
   const joined = lines.join('\n');
   return joined.length > max ? `${joined.slice(0, max - 1).trimEnd()}…` : joined;
+}
+
+/**
+ * The `## Evidence` section of an owner check (task VM-1662): where the run checked it first, its reference (or why
+ * nothing could), and what is left for the owner. The inbox card reads it back (`ownerCheckParts` in the web app).
+ */
+export function ownerCheckEvidence(
+  input: Pick<WaitOwnerBody, 'verified_in' | 'evidence' | 'reason' | 'left_for_owner'>,
+) {
+  const line = (t: string) => t.trim().replace(/\s+/g, ' ');
+  return [
+    '## Evidence',
+    `- Verified in: ${input.verified_in}`,
+    input.verified_in === 'none'
+      ? `- Why not: ${line(input.reason ?? '')}`
+      : `- Reference: ${line(input.evidence ?? '')}`,
+    `- Left for the owner: ${line(input.left_for_owner)}`,
+  ].join('\n');
 }

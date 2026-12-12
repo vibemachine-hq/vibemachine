@@ -1,5 +1,5 @@
 /**
- * Chat with a controller (task 406: the project's pinned controller; task 418: the global controller): the session's
+ * Chat with a controller (task 406: the project's pinned controller; task 418: the Controller): the session's
  * state, its transcript as a chat (the owner's messages from `run.input` events merged in by time, tool calls
  * collapsed — the run transcript components) and a message box. A message starts a session, goes into the running
  * one or resumes an idle one (`POST …/controller`). Refresh (task 78) ends the session after a summary; the next message
@@ -8,8 +8,10 @@
  * the chat, never messages to the agent. Any other `/something` goes to the agent as text.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePageStatus } from '../../ui/StatusStrip.js';
+import { STATUS_ORDER } from '../../ui/status.js';
 import {
-  refreshThreshold,
+  contextThresholds,
   type ActivityEvent,
   type ControllerPendingList,
   type MessageAttachment,
@@ -195,7 +197,7 @@ export function ControllerChat({
   const run = session.data ?? null;
   // Background tasks and the wake-up of the session (task VM-242).
   const activity = useRunActivity(run?.id, run?.status).data;
-  // The project of the history: given (it may arrive after the first render, task VM-613: the global controller's
+  // The project of the history: given (it may arrive after the first render, task VM-613: the Controller's
   // internal project), else the session's (kept after a fresh context leaves no session).
   const [sessionProject, setSessionProject] = useState<string | null>(null);
   useEffect(() => {
@@ -373,10 +375,50 @@ export function ControllerChat({
   const meter = useMemo(() => {
     const window = run?.context_window ?? null;
     if (!refreshConfig) return { window, threshold: null, source: null };
-    const t = refreshThreshold(refreshConfig, window);
-    return { window, threshold: t.tokens, source: t.source };
+    // The controllers' context warning (VM-1679): tokens, or a share of the window when ≤ 1.
+    const t = contextThresholds(refreshConfig, window);
+    const source = refreshConfig.warn > 1 ? 'tokens' : window ? 'share' : 'fallback';
+    return { window, threshold: t.warn, source } as const;
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
+  // The phone frame's status strip (VM-1626) takes the node-offline line and the refresh-threshold note.
+  const inStrip = usePageStatus(`chat:${scope}`, [
+    ...(run && nodeDown
+      ? [
+          {
+            key: `chat-node`,
+            tone: 'red' as const,
+            short: `${nodeDown} offline`,
+            text: `Node ${nodeDown} offline — messages reach the session once it is back.`,
+            order: STATUS_ORDER.node,
+          },
+        ]
+      : []),
+    ...(pastThreshold
+      ? [
+          {
+            key: 'chat-context',
+            tone: 'yellow' as const,
+            short: `Context ${kTokens(used)}`,
+            text: `Context past the refresh threshold (${kTokens(meter.threshold!)}). ${
+              run?.status === 'running'
+                ? 'A running session is never cut off: it is refreshed on your next message once it is idle.'
+                : 'Your next message refreshes it first: a summary is written and a fresh session continues.'
+            }`,
+            order: STATUS_ORDER.context,
+            ...(canRefresh
+              ? {
+                  action: {
+                    kind: 'button' as const,
+                    label: 'Fresh context now',
+                    onClick: () => setConfirmRefresh(true),
+                  },
+                }
+              : {}),
+          },
+        ]
+      : []),
+  ]);
   const hint =
     refreshed && !run
       ? 'Fresh context — your next message starts a new session with a summary.'
@@ -538,7 +580,7 @@ export function ControllerChat({
           style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
           className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
         >
-          {/* Danger mode (task VM-471): only the global controller has it. */}
+          {/* Danger mode (task VM-471): only the Controller has it. */}
           {scope === 'controller:global' ? <DangerModeStrip /> : null}
           {/* The query container is this sticky block, not the card: a container contains its fixed descendants, and the
           card's dialogs (Fresh context, End chat) must cover the page. */}
@@ -552,7 +594,7 @@ export function ControllerChat({
             ) : null}
             <div
               data-testid="chat-status-bar"
-              className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"
+              className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-0"
             >
               {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
             controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
@@ -701,7 +743,7 @@ export function ControllerChat({
               </div>
             </div>
             {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
-            {run && nodeDown ? (
+            {run && nodeDown && !inStrip ? (
               <div
                 role="note"
                 aria-label="node offline"
@@ -721,7 +763,7 @@ export function ControllerChat({
               </div>
             ) : null}
             {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
-            {pastThreshold ? (
+            {pastThreshold && !inStrip ? (
               <div
                 role="note"
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-3 py-1.5 text-[12px] text-tx2 max-md:px-2"
@@ -855,7 +897,7 @@ export function ControllerChat({
             {loadPending ? <LimitStatus list={pending.data} /> : null}
             {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
             <Composer
-              className="px-4 pt-3 pb-2"
+              className="px-4 pt-3 pb-2 max-md:px-2 max-md:pt-1.5 max-md:pb-1.5"
               value={text}
               onChange={setText}
               onSend={submit}
@@ -975,15 +1017,18 @@ export async function hasControllerSession(projectId: string): Promise<boolean> 
   return recent.some((r) => !RUN_ENDED.has(r.status));
 }
 
-export function refreshAfter(doc: { effective?: unknown } | undefined): RefreshConfig | undefined {
-  const c = (doc?.effective as { controller?: { refresh_after?: unknown; refresh_after_tokens?: unknown } } | undefined)
-    ?.controller;
-  if (!c) return undefined;
-  return {
-    ...(typeof c.refresh_after === 'number' && c.refresh_after > 0 ? { refresh_after: c.refresh_after } : {}),
-    refresh_after_tokens:
-      typeof c.refresh_after_tokens === 'number' && c.refresh_after_tokens > 0 ? c.refresh_after_tokens : null,
-  };
+/**
+ * The controllers' context thresholds in an effective config document (VM-1679, `context_limits.controller`, or
+ * `global_controller` on the Controller page); undefined when the document has none.
+ */
+export function refreshAfter(
+  doc: { effective?: unknown } | undefined,
+  kind: 'controller' | 'global_controller' = 'controller',
+): RefreshConfig | undefined {
+  const c = (doc?.effective as { context_limits?: Record<string, { warn?: unknown; critical?: unknown }> } | undefined)
+    ?.context_limits?.[kind];
+  if (!c || typeof c.warn !== 'number' || c.warn <= 0) return undefined;
+  return { warn: c.warn, critical: typeof c.critical === 'number' && c.critical > 0 ? c.critical : null };
 }
 
 /** The controller model of the next session (VM-708). */
@@ -1005,9 +1050,10 @@ export function controllerModel(doc: { effective?: unknown } | undefined): NextM
   };
 }
 
+/** The context thresholds of a controller session (VM-1679): tokens, or a share of the window when ≤ 1. */
 export interface RefreshConfig {
-  refresh_after?: number;
-  refresh_after_tokens: number | null;
+  warn: number;
+  critical: number | null;
 }
 
 /**
@@ -1183,7 +1229,7 @@ function ChatTranscript({
   const commands = useMemo(() => sessionCommandsOf(blocks), [blocks]);
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
-    <div className="px-2 py-2">
+    <div className="px-2 py-2 max-md:pt-1">
       {blocks.length === 0 && !snap.loading ? (
         <p className="px-2 py-4 text-[13px] text-tx3">
           {live ? 'Waiting for the first reply…' : 'Nothing in this session yet.'}
@@ -1240,11 +1286,11 @@ export function ContextMeter({
   const fill = { muted: 'bg-tx3', yellow: 'bg-yellow', red: 'bg-red' }[tone];
   const sourceText =
     source === 'share'
-      ? 'a share of the window (controller.refresh_after)'
+      ? 'a share of the window (context warning)'
       : source === 'tokens'
-        ? 'a fixed size (controller settings)'
+        ? 'the context warning (controller settings)'
         : source === 'fallback'
-          ? 'the fallback (window not known yet)'
+          ? 'a share of a 200k window (window not known yet)'
           : null;
   const title = [
     `Current context of this session${model ? ` (${model})` : ''}: ${reset ? 'not measured since the compaction' : kTokens(used)}`,

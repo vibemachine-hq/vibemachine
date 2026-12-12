@@ -11,6 +11,7 @@ import {
   OOM_MARKER,
   PIDS_MARKER,
   runContainerName,
+  runLabel,
   secretsLine,
   splitStderrTail,
 } from './runtime.js';
@@ -26,6 +27,19 @@ interface CreateBody {
   OpenStdin: boolean;
   HostConfig: Record<string, unknown> & { Mounts: unknown[] };
 }
+
+/** A fake engine answering by `METHOD path` prefix, recording every call. */
+const engineWith = (responses: Record<string, () => Promise<unknown>>) => {
+  const calls: { method: string; path: string; body?: unknown }[] = [];
+  const engine = {
+    json: (method: string, path: string, body?: unknown) => {
+      calls.push({ method, path, body });
+      const hit = Object.entries(responses).find(([p]) => `${method} ${path}`.startsWith(p));
+      return hit ? hit[1]() : Promise.resolve({});
+    },
+  };
+  return { engine, calls };
+};
 
 describe('session secrets outside Env (task 252)', () => {
   it('secretEnv sets only VIBEM_SECRETS_STDIN and opens stdin; the values go as one base64 line of exports', () => {
@@ -275,18 +289,6 @@ describe('Docker stream helpers', () => {
 });
 
 describe('DockerRuntime project networks (task 364)', () => {
-  const engineWith = (responses: Record<string, () => Promise<unknown>>) => {
-    const calls: { method: string; path: string; body?: unknown }[] = [];
-    const engine = {
-      json: (method: string, path: string, body?: unknown) => {
-        calls.push({ method, path, body });
-        const hit = Object.entries(responses).find(([p]) => `${method} ${path}`.startsWith(p));
-        return hit ? hit[1]() : Promise.resolve({});
-      },
-    };
-    return { engine, calls };
-  };
-
   it('creates the network once (an existing one is fine) and attaches the node container when it has one', async () => {
     const { engine, calls } = engineWith({
       'POST /networks/create': () => Promise.reject(new DockerApiError(409, 'network exists')),
@@ -345,6 +347,45 @@ describe('DockerRuntime project networks (task 364)', () => {
   });
 });
 
+describe("run helper containers keep their run's label (VM-1568)", () => {
+  it('an explicit vibem.run label wins over the runtime id; without one the runtime id is the label', () => {
+    const rt = new DockerRuntime();
+    const spec = { image: 'img', argv: ['true'], env: {}, cwd: '/w' };
+    const clone = rt.createBody({
+      ...spec,
+      runId: '01RUN-clone',
+      labels: { 'vibem.run': '01RUN', 'vibem.step': 'clone' },
+    }) as unknown as CreateBody;
+    expect(clone.Labels).toMatchObject({ 'vibem.run': '01RUN', 'vibem.step': 'clone', 'vibem.kind': 'run' });
+    const plain = rt.createBody({ ...spec, runId: '01RUN' }) as unknown as CreateBody;
+    expect(plain.Labels['vibem.run']).toBe('01RUN');
+    expect(runLabel({ runId: 'x', labels: { 'vibem.run': '' } })).toBe('x');
+  });
+
+  it("the clone's egress sidecar and network carry the real run id; names stay per runtime id", async () => {
+    const { engine, calls } = engineWith({ 'POST /containers/create': () => Promise.resolve({ Id: 'side1' }) });
+    const full = Object.assign(engine, {
+      putArchive: () => Promise.resolve(),
+      logs: () => Promise.resolve('{"kind":"ready"}'),
+    });
+    const rt = new DockerRuntime({ engine: full as never, selfContainer: null, egressImage: 'img' });
+    await (rt as unknown as { startEgress(s: RuntimeSpec): Promise<void> }).startEgress({
+      runId: '01RUN-clone',
+      image: 'img',
+      argv: ['true'],
+      env: {},
+      cwd: '/tmp',
+      labels: { 'vibem.run': '01RUN', 'vibem.node': 'N1' },
+      egress: { allow: [] },
+    });
+    const net = calls.find((c) => c.path.startsWith('/networks/create'))!.body as { Name: string; Labels: object };
+    expect(net.Name).toBe('vibem-net-01run-clone');
+    expect(net.Labels).toMatchObject({ 'vibem.run': '01RUN', 'vibem.node': 'N1' });
+    const side = calls.find((c) => c.path.startsWith('/containers/create'))!.body as { Labels: object };
+    expect(side.Labels).toMatchObject({ 'vibem.run': '01RUN', 'vibem.role': 'egress' });
+  });
+});
+
 describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
   it("removes only this node's inactive run containers and egress networks when given a node id", async () => {
     const calls: string[] = [];
@@ -360,6 +401,8 @@ describe('DockerRuntime.reapOrphans (tasks 269, 232)', () => {
           return Promise.resolve([
             ctr('mine-old', { 'vibem.run': 'R1', 'vibem.node': 'N1' }),
             ctr('mine-live', { 'vibem.run': 'R2', 'vibem.node': 'N1' }),
+            // The clone container of an active run (VM-1568): labelled with the run's own id, so it stays.
+            ctr('mine-live-clone', { 'vibem.run': 'R2', 'vibem.step': 'clone', 'vibem.node': 'N1' }),
             ctr('other-node', { 'vibem.run': 'R3', 'vibem.node': 'N2' }),
             ctr('unlabelled', { 'vibem.run': 'R4' }),
             // Job containers (task 285): this node's leftover login goes; another node's and unlabelled ones stay.
@@ -859,5 +902,89 @@ describe('DockerRuntime GPU passthrough (task VM-272)', () => {
     expect(helper.Cmd).toEqual(['-c', '%n %g', '/dev/dri/renderD128', '/dev/kfd']);
     const created = calls.find((c) => c.path.startsWith('/containers/create?name=vibem-run-'))!.body!;
     expect(created.HostConfig.GroupAdd).toEqual(['992']);
+  });
+});
+
+describe('DockerRuntime.adopt (VM-1661)', () => {
+  const frame = (type: number, s: string) => {
+    const p = Buffer.from(s);
+    const h = Buffer.alloc(8);
+    h[0] = type;
+    h.writeUInt32BE(p.length, 4);
+    return Buffer.concat([h, p]);
+  };
+  const adoptable = (opts: { labels?: Record<string, string>; network?: string; running?: boolean } = {}) => {
+    const log = new PassThrough();
+    const calls: string[] = [];
+    let exit!: (code: number) => void;
+    const exited = new Promise<{ StatusCode: number }>((r) => (exit = (code) => r({ StatusCode: code })));
+    const engine = {
+      json: (method: string, path: string) => {
+        calls.push(`${method} ${path}`);
+        if (path.endsWith('/wait')) return exited;
+        if (method === 'GET' && path === '/containers/c1/json') {
+          return Promise.resolve({
+            Id: 'c1full',
+            State: { Running: opts.running ?? true },
+            Config: {
+              Labels: opts.labels ?? {
+                'vibem.managed': 'true',
+                'vibem.kind': 'run',
+                'vibem.run': '01RUN',
+                'vibem.project': 'p1',
+              },
+            },
+            HostConfig: { NetworkMode: opts.network ?? 'bridge' },
+          });
+        }
+        if (method === 'GET' && path.startsWith('/networks/')) return Promise.resolve({ Containers: {} });
+        return Promise.resolve({ State: {} });
+      },
+      logStream: (id: string) => {
+        calls.push(`logs ${id}`);
+        return Promise.resolve(log);
+      },
+      events: () => Promise.resolve([]),
+    };
+    return { engine, log, calls, exit };
+  };
+
+  it('replays the container log after the lines already consumed, keeps the stderr tail and ends with the exit', async () => {
+    const c = adoptable();
+    const rt = new DockerRuntime({ engine: c.engine as never, selfContainer: null });
+    const handle = await rt.adopt('c1', { skipLines: 2 });
+    expect(handle).toMatchObject({ id: 'c1full', running: true });
+    expect(handle.write).toBeUndefined();
+    expect(c.calls).toContain('logs c1full');
+    c.log.write(frame(1, 'one\ntwo\n'));
+    c.log.write(frame(2, `three\n${PIDS_MARKER}peak=5 limit=64 refused=0\n`));
+    c.log.write(frame(1, 'four\n'));
+    c.log.end();
+    const lines: string[] = [];
+    for await (const line of handle.output()) lines.push(line);
+    expect(lines).toEqual(['three', `${PIDS_MARKER}peak=5 limit=64 refused=0`, 'four']);
+    c.exit(0);
+    const exit = await handle.wait();
+    expect(exit).toMatchObject({ exitCode: 0, killed: false, pids: { peak: 5, limit: 64, refused: 0 } });
+    expect(c.calls).toContain('DELETE /containers/c1full?force=1');
+  });
+
+  it('counts the project network of a restricted-egress run and removes its sidecar with it', async () => {
+    const c = adoptable({ network: 'vibem-net-01run' });
+    const rt = new DockerRuntime({ engine: c.engine as never, selfContainer: null });
+    const handle = await rt.adopt('c1');
+    c.log.end();
+    c.exit(1);
+    await handle.wait();
+    expect(c.calls).toContain('DELETE /containers/vibem-egress-01run?force=1');
+    expect(c.calls).toContain('DELETE /networks/vibem-net-01run');
+    // The project network had one user (the adopted run): released, so the idle network goes.
+    expect(c.calls).toContain('DELETE /networks/vibem-proj-p1');
+  });
+
+  it('refuses containers that are not run containers', async () => {
+    const c = adoptable({ labels: { 'vibem.managed': 'true', 'vibem.kind': 'terminal', 'vibem.run': '01RUN' } });
+    const rt = new DockerRuntime({ engine: c.engine as never, selfContainer: null });
+    await expect(rt.adopt('c1')).rejects.toThrow(/not a VibeMachine run container/);
   });
 });

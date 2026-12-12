@@ -80,6 +80,9 @@ each and look at it like a demanding user: overlapping or cut-off text, broken l
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.`;
 
+/** Browser checks need a web UI (VM-1602): the harness says what a project without one does. */
+const NO_UI = 'A project without a web UI skips these checks; say so in the run summary.';
+
 /** What a forbidden action means in the prompt. */
 const FORBID_TEXT: Record<Forbiddable, string> = {
   system_packages: 'install system packages (apt, apk, a Nix profile); ask for packages with `vibem tool add`',
@@ -114,10 +117,12 @@ export interface HarnessInput {
   maxTasks?: number;
   /** The project has full machine access (decision 67, task VM-36): every action allowed, a block says so. */
   fullAccess?: boolean;
-  /** Test sessions run beside dev runs (`parallel.concurrent_test`, task VM-183): a test run's block says so. */
+  /** Test sessions run beside dev runs (`parallel.tests` beside_dev, tasks VM-183, VM-1608): a test run's block says so. */
   concurrentTest?: boolean;
-  /** Parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): a test run's block says so. */
+  /** Parallel test sessions (`parallel.test_sessions` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
+  /** The project has a pre-merge gate (`merge.pre_gate.commands`, task VM-1706): a test run's block says how to run it. */
+  preGate?: boolean;
   /**
    * The test run's role in its pass of parallel test sessions (task VM-657): `gate` keeps the full suites and gate,
    * `tasks` gets targeted checks instead. Unset (previews, single sessions): the full gate step as before.
@@ -125,13 +130,11 @@ export interface HarnessInput {
   testRole?: 'gate' | 'tasks' | null;
   /** The pass's gate session, named to a `tasks` session (task VM-657). */
   gateRunId?: string | null;
-  /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
-  reviewGate?: boolean;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
 export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
-\`parallel.concurrent_test\` is on: development runs keep working and merging into \`merge_to\` while you test.
+\`parallel.tests\` is beside_dev: development runs fill the next work cycle and merge into \`merge_to\` while you test.
 - You verify \`merge_to\` as of this run's start: \`vibem next\` and the run context offer only the tasks whose work was
   merged when it started. Tasks that reach review later wait for the next test run — leave them alone.
 - Before you commit a fix, \`git pull --rebase\` the merge branch so you build on the latest work; your branch is
@@ -139,9 +142,20 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
 - A failure in code that changed after this run started may come from a newer merge: check \`git log\` before you
   reject a task for it.`;
 
+/** The block of a test run in a project with a pre-merge gate (task VM-1706, SPEC §6.5). */
+export const PRE_GATE_BLOCK = `## Pre-merge gates come first
+Branches that touch what \`merge.pre_gate\` covers are held before they merge; their review tasks wait for you.
+- When \`vibem next\` lists "Pre-merge gates waiting", settle them before any review task, as one batch: merge every
+  listed branch onto the current merge branch in a scratch branch (never push it), run the listed commands once, in
+  order, then \`vibem task pre-gate <hold> passed|failed --and <the other holds>\` with the counts and one
+  \`--failure\` per failing test (name the task key when you can tell whose change broke it). A merge conflict is a
+  failure with the conflicting files.
+- Do not fix a failing branch: the report sends its tasks back to dev with your failures. Passed merges them.
+`;
+
 /** The block of a test run that may share the review queue with other test runs (task VM-333). */
 export const PARALLEL_TESTS_BLOCK = `## Other test runs share the review queue
-\`parallel.max_test_sessions\` is above 1: several test runs of this project may verify the review queue at once.
+\`parallel.test_sessions\` is above 1: several test runs of this project may verify the work cycle at once.
 - Take tasks only through \`vibem next\`: it hands each review task to one test run. A task listed in your run context
   may go to another run first — then \`vibem next\` skips it; verify or reject only the tasks it gave you.
 - Commit fixes on your own branch as usual; every test run's branch is merged through the same queue.`;
@@ -183,70 +197,56 @@ function step(n: number, text: string): string {
   return out.join('\n');
 }
 
-/** Dev runs stop taking tasks at a full review queue (task VM-88): `vibem next` answers 409 `review_queue_full`. */
+/** Dev runs stop taking tasks at a full work cycle (VM-88, VM-1606): `vibem next` answers 409 `cycle_full`. */
 const REVIEW_GATE =
-  ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
+  ' If it answers `cycle_full`, take no new task, hand over what you have and end the run: a test pass verifies the cycle first.';
 
-function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
+function devSteps(o: Builder['dev']): HarnessBlock {
   const options: string[] = [];
   const d = DEFAULT_CONFIG.prompt_builder.dev;
-  const keys = ['targeted_tests', 'verification', 'allow_e2e', 'full_gate'] as const;
-  if (keys.some((k) => o[k] !== d[k])) options.push(...keys.map((k) => `prompt_builder.dev.${k}`));
-  // What a dev run verifies (task VM-1031, owner 2026-12-06): what its change needs, never e2e; test runs run the
-  // full suites and the e2e specs the handoffs name.
+  if (o.verification !== d.verification) options.push('prompt_builder.dev.verification');
+  // What a dev run verifies before each task goes to review (tasks VM-1031, VM-1602, proposal VM-1592 §4.6). Below
+  // `full` the run container refuses e2e (the guard, dispatch.ts): test runs run the full suites and the e2e specs the
+  // handoffs name.
   const parts = ['Implement it with tests; its test strategy is its acceptance.'];
   parts.push(
-    o.targeted_tests
-      ? 'Before each commit verify only what your change needs: typecheck, the tests covering your change (the ' +
+    o.verification === 'minimal'
+      ? 'Before each commit verify the minimum: typecheck (or build) the packages you touched, lint the changed ' +
+          'files and run only the tests you added or changed, one test command at a time in the foreground.'
+      : 'Before each commit verify only what your change needs: typecheck, the tests covering your change (the ' +
           'files and packages you touched, never the whole suite) and lint of the changed files, one test command at ' +
-          'a time in the foreground.'
-      : 'Before each commit typecheck and lint the changed files.',
+          'a time in the foreground.',
   );
-  if (o.verification === 'full') parts.push('Run the full unit suite once before you finish.');
-  if (o.full_gate === 'always') {
-    parts.push("Run the project's full quality gate once before you finish and fix what it finds;");
-    parts.push('if you cannot, say so in the handoff.');
-  } else if (o.full_gate === 'if_code_changed') {
-    parts.push("If you changed code, run the project's full quality gate once before you finish and fix what it");
-    parts.push('finds; if you cannot, say so in the handoff.');
-  }
-  if (!o.allow_e2e) {
+  if (o.verification === 'full') {
     parts.push(
-      o.full_gate === 'never'
-        ? "The full quality gate and e2e/Playwright tests are the test runs' job (the run container refuses e2e)."
-        : "e2e/Playwright tests are the test runs' job (the run container refuses them).",
+      "Before you send a task to review, also run the project's full quality gate including its e2e tests and fix " +
+        'what it finds (skip it for docs-only changes); if you cannot, say so in the handoff.',
+    );
+    parts.push('In the handoff list what you ran.');
+  } else {
+    parts.push(
+      "The full quality gate and e2e/Playwright tests are the test runs' job (the run container refuses e2e).",
     );
     parts.push('In the handoff list what you ran and which e2e specs the test run should cover.');
-  } else {
-    if (o.full_gate === 'never') parts.push('Do not run the full quality gate; test runs do.');
-    parts.push('In the handoff list what you ran.');
   }
   const step3 = step(3, parts.join(' '));
-  const gate = reviewGate ? REVIEW_GATE : '';
-  if (!reviewGate) options.push('alternation.review_gate');
-  // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
-  let step6 = step(
+  // Dev runs keep going while the work cycle has room (task 532, VM-1606): one session start pays for many tasks.
+  const step6 = step(
     6,
     'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
-      gate,
+      REVIEW_GATE,
   );
-  if (o.max_tasks !== null) {
-    if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.dev.max_tasks) options.push('prompt_builder.dev.max_tasks');
-    step6 = step(
-      6,
-      `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.` +
-        gate,
-    );
-  }
   const text = `## This run
 1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 ${step3}
-4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
+   task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
+   commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
 ${OWNER_CHECK}
-5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
-   than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
-   on its own — do not send it to review. A question to investigate, not code:
+5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
+   Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
+   parent then waits for them and completes on its own — do not send it to review. A question to investigate, not code:
    \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
@@ -259,11 +259,12 @@ ${step6}`;
  * When an acceptance criterion cannot be checked in the run (task VM-113): try what the run has first, then hand the
  * check to the owner through an inbox item the task waits on — never leave it in review with a handoff only.
  */
-const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.`;
+const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.`;
 
 /** What a test run's gate step runs (VM-1437: the gate's default e2e selection, not a forced whole e2e suite). */
 export const FULL_GATE_STEP =
@@ -274,30 +275,30 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
   // The gate's own e2e selection (VM-1437): a project with e2e tiers runs its smoke tier plus the affected tests here;
   // the whole e2e suite is the nightly's.
   let step1 = `1. ${FULL_GATE_STEP}`;
-  if (role === 'tasks') {
+  if (o.verification === 'queue') {
+    // Test verification `queue` (VM-1602): per task only, no full suites and no exploration.
+    options.push('prompt_builder.test.verification');
+    step1 = step(
+      1,
+      'Check only the tasks you verify, no full suites: for each its acceptance, the tests covering its changed files, the e2e specs its handoff names plus the e2e tests its changes affect, and its own integration tests.',
+    );
+  } else if (role === 'tasks') {
     // Another session of the pass runs the full gate (VM-657).
-    options.push('parallel.max_test_sessions');
+    options.push('parallel.test_sessions');
     step1 = step(
       1,
       "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
     );
-  } else if (o.full_suite === 'when_review') {
-    options.push('prompt_builder.test.full_suite');
-    step1 = step(
-      1,
-      "When tasks wait in review, run the project's full test suites (unit, integration) and its quality gate with its default e2e selection; otherwise run the fast suites only.",
-    );
   }
-  // One test run verifies the whole review queue (task 532), not only the first task.
-  if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.test.max_tasks) options.push('prompt_builder.test.max_tasks');
+  // One test pass verifies its work cycle (task 532, VM-1606: at most `cycle.size` tasks), not only the first task.
   const step2 = step(
     2,
-    `Verify every task in review, up to ${o.max_tasks} in this run, in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
+    `Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
   );
   // The loop ends only on one of three conditions (task VM-511: test runs kept ending after one task).
   const step6 = step(
     6,
-    `End the loop only when \`vibem next\` has no task for you, ${o.max_tasks} tasks are verified or rejected in this run, or \`vibem next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the three ended the run and how many tasks you verified and rejected.`,
+    `End the loop only when \`vibem next\` has no task for you, the cycle's tasks are verified or rejected, or \`vibem next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the three ended the run and how many tasks you verified and rejected.`,
   );
   let step5 = '5. You may add or fix tests; product code changes belong to development runs (file a task).';
   if (!o.may_write_tests) {
@@ -368,15 +369,18 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const forbid = input.fullAccess ? [] : o[mode].forbid;
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (mode === 'test' && input.concurrentTest) {
-    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.concurrent_test'] });
+    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.tests'] });
+  }
+  if (mode === 'test' && input.preGate) {
+    out.push({ id: 'pre_gate', text: PRE_GATE_BLOCK, options: ['merge.pre_gate.commands'] });
   }
   if (mode === 'test' && input.parallelTests) {
-    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.max_test_sessions'] });
+    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.test_sessions'] });
     if (input.testRole) {
       out.push({
         id: 'test_role',
         text: testRoleBlock(input.testRole, input.gateRunId),
-        options: ['parallel.max_test_sessions'],
+        options: ['parallel.test_sessions'],
       });
     }
   }
@@ -397,7 +401,8 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       options: ['prompt_builder.dev.subagents'],
     });
   }
-  if (mode === 'test' && o.test.focus.length > 0) {
+  // Exploration is part of the `full` test level only (VM-1602).
+  if (mode === 'test' && o.test.verification === 'full' && o.test.focus.length > 0) {
     out.push({
       id: 'focus',
       text: `## Focus\nExplore especially:\n${o.test.focus.map((f) => `- ${f}`).join('\n')}`,
@@ -433,7 +438,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       { id: 'protocol', text: PROTOCOL, options: [] },
     ];
     if (mode === 'dev') {
-      blocks.push(devSteps(o.dev, input.reviewGate ?? true));
+      blocks.push(devSteps(o.dev));
       if (o.dev.ui_checks === 'changed_pages') {
         blocks.push({
           id: 'ui_checks',
@@ -443,7 +448,15 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       }
     } else if (mode === 'test') {
       blocks.push(testSteps(o.test, input.parallelTests ? input.testRole : null));
-      if (o.test.browser_checks === 'always') blocks.push({ id: 'ui_checks', text: UI_CHECKS, options: [] });
+      // Browser checks are part of both levels (VM-1602): of the app at `full`, of the changed pages at `queue`.
+      blocks.push({
+        id: 'ui_checks',
+        text:
+          o.test.verification === 'queue'
+            ? `${UI_CHECKS}\nCheck only the pages the tasks you verify changed, not the whole app.\n${NO_UI}`
+            : `${UI_CHECKS}\n${NO_UI}`,
+        options: [],
+      });
     } else if (mode === 'research' || mode === 'design') {
       // Side modes (VM-112, VM-521): their steps come from the side mode's harness with its paths and task limit.
       const paths = input.writePaths ?? DEFAULT_CONFIG.modes[mode].write_paths;

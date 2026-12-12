@@ -19,6 +19,8 @@ import {
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
+import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
+import { LaneGlob } from './lane.js';
 import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
 
@@ -56,6 +58,13 @@ export type TaskSource = z.infer<typeof TaskSource>;
 
 /** Priority 0..3, 0 = urgent. */
 export const TaskPriority = z.int().min(0).max(3);
+/**
+ * Task size (VM-1659): S/M/L, set by whoever files it (default M). The built-in model rules run S on the mode's
+ * cheaper model and L with high effort (SPEC §6.3.1).
+ */
+export const TASK_SIZES = ['S', 'M', 'L'] as const;
+export const TaskSize = z.enum(TASK_SIZES);
+export type TaskSize = z.infer<typeof TaskSize>;
 
 /** Placement constraints of a task (SPEC §8): node labels and device labels it needs. */
 export const TaskRequirements = named(
@@ -105,6 +114,19 @@ export const TaskLane = z.object({
 });
 export type TaskLane = z.infer<typeof TaskLane>;
 
+/**
+ * One repo of a task merged on review (task VM-1603, workflow v2 per-task merge): the commit that went into
+ * `merge_to`, when, by which run and the paths it changed (from the merge base; empty when unknown).
+ */
+export const TaskMerge = z.object({
+  sha: z.string(),
+  at: Timestamp,
+  run_id: Ulid.nullable(),
+  base: z.string(),
+  paths: z.array(z.string()),
+});
+export type TaskMerge = z.infer<typeof TaskMerge>;
+
 export const Task = named(
   'Task',
   z.object({
@@ -129,6 +151,8 @@ export const Task = named(
     /** Who approved an untrusted task for work (moved it to ready or started it, VM-844); null = not yet. */
     trust_approved_by: z.string().nullable(),
     priority: TaskPriority,
+    /** S/M/L (VM-1659); the model policy's `when.sizes`. */
+    size: TaskSize,
     milestone_id: Ulid.nullable(),
     parent_id: Ulid.nullable(),
     /**
@@ -158,6 +182,18 @@ export const Task = named(
     updated_at: Timestamp,
     started_at: Timestamp.nullable(),
     done_at: Timestamp.nullable(),
+    /**
+     * Repos whose work of this task is on their merge branch already, by repo name (task VM-1603): written when a dev
+     * run's `review` merged them. Null = not merged per task (the run-end merge carries it).
+     */
+    merged: z.record(z.string(), TaskMerge).nullable().optional(),
+    /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
+    cycle_seq: z.int().nullable().optional(),
+    /**
+     * Repo-relative globs the task will change (VM-1643): its footprint when it is in no lane, so automatic parallel
+     * dev runs keep overlapping work apart (proposal VM-1592 §4.2). Empty = not given (the text's paths count).
+     */
+    paths: z.array(z.string()).optional(),
     /** The open lane the task is in (VM-1046): only on `GET /tasks/:id` and the create answer; absent when none. */
     lane: TaskLane.optional(),
   }),
@@ -200,6 +236,9 @@ export type TaskPreview = z.infer<typeof TaskPreview>;
 export const TaskLookupResult = named('TaskLookupResult', z.object({ items: z.array(TaskPreview) }));
 export type TaskLookupResult = z.infer<typeof TaskLookupResult>;
 
+/** A task's paths (VM-1643): repo-relative globs like a lane's owned paths, at most 50. */
+export const TaskPaths = z.array(LaneGlob).max(50);
+
 /** `POST /projects/:id/tasks` */
 export const TaskCreate = named(
   'TaskCreate',
@@ -223,6 +262,8 @@ export const TaskCreate = named(
       .nullable()
       .optional(),
     priority: TaskPriority.optional(),
+    /** Default M (VM-1659). */
+    size: TaskSize.optional(),
     milestone_id: Ulid.nullable().optional(),
     parent_id: TaskRef.nullable().optional(),
     /** The asking task (key or id, same project; VM-225). */
@@ -236,6 +277,8 @@ export const TaskCreate = named(
     model_override: ModelOverride.optional(),
     owner_review: z.boolean().optional(),
     max_attempts: z.int().min(1).optional(),
+    /** Repo-relative globs the task will change (VM-1643): `packages/web/src/pages/**`, `docs/SPEC.md`. */
+    paths: TaskPaths.optional(),
     /**
      * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
@@ -272,6 +315,7 @@ export const TaskPatch = named(
       acceptance: z.array(BodyText),
       type: TaskType,
       priority: TaskPriority,
+      size: TaskSize,
       milestone_id: Ulid.nullable(),
       parent_id: TaskRef.nullable(),
       for_task_id: TaskRef.nullable(),
@@ -283,6 +327,8 @@ export const TaskPatch = named(
       model_override: ModelOverride,
       owner_review: z.boolean(),
       max_attempts: z.int().min(1),
+      /** Replaces the task's paths (VM-1643); [] clears them. */
+      paths: TaskPaths,
     })
     .partial(),
 );
@@ -311,17 +357,132 @@ export const TaskVerifyBody = named('TaskVerifyBody', TaskActionBody.extend({ no
 export type TaskVerifyBody = z.input<typeof TaskVerifyBody>;
 export type TaskActionBody = z.input<typeof TaskActionBody>;
 
+/**
+ * Body of `review` (task VM-1603): a dev run names the commit of each repo to merge into its merge branch now
+ * (`integrate`, from `vibem task review`). Without it the work merges when the run ends, as before.
+ */
+export const TaskReviewBody = named(
+  'TaskReviewBody',
+  TaskActionBody.extend({
+    integrate: z
+      .array(
+        z.object({
+          repo: z.string().min(1).max(200),
+          sha: z.string().regex(/^[0-9a-f]{7,64}$/, 'a commit sha (hex)'),
+        }),
+      )
+      .max(20)
+      .optional(),
+  }),
+);
+export type TaskReviewBody = z.input<typeof TaskReviewBody>;
+
+/** What happened to one repo of a `review` with `integrate` (task VM-1603). */
+export const TaskIntegration = z.object({
+  repo: z.string(),
+  status: z.enum(['fast_forward', 'merged', 'up_to_date', 'conflict', 'skipped', 'held', 'blocked', 'error']),
+  /** The commit now on the merge branch (merged, fast_forward, up_to_date). */
+  sha: z.string().nullable().optional(),
+  /** Conflict: the files the commit changes (the conflicts are among them). */
+  files: z.array(z.string()).optional(),
+  /** Why it was not merged now (skipped, held, blocked, error). */
+  message: z.string().optional(),
+});
+export type TaskIntegration = z.infer<typeof TaskIntegration>;
+
+/** The answer of `review`: the task, plus what happened per repo when the review asked to integrate (VM-1603). */
+export const TaskReviewAnswer = named(
+  'TaskReviewAnswer',
+  Task.extend({ integration: z.array(TaskIntegration).optional() }),
+);
+export type TaskReviewAnswer = z.infer<typeof TaskReviewAnswer>;
+
+/**
+ * `POST /tasks/:id/pre-gate` (task VM-1704): the result of the pre-merge gate (`merge.pre_gate.commands`) on the
+ * branches a gate hold task holds (VM-1702). `passed` merges them; `failed` merges nothing and sends the run's review
+ * tasks back with the failures (`task` = the task key a failure belongs to, when the reporter can tell).
+ */
+export const TaskPreGateBody = named(
+  'TaskPreGateBody',
+  z.object({
+    result: z.enum(['passed', 'failed']),
+    tests: z.object({ passed: z.int().min(0), failed: z.int().min(0) }).optional(),
+    failures: z
+      .array(
+        z.object({
+          test: z.string().trim().min(1).max(500),
+          task: TaskKey.optional(),
+          message: z.string().max(2000).optional(),
+        }),
+      )
+      .max(100)
+      .optional(),
+    note: BodyText.optional(),
+  }),
+);
+export type TaskPreGateBody = z.input<typeof TaskPreGateBody>;
+
+/** The answer of `pre-gate`: the hold task, what merged (passed) and the tasks sent back (failed). */
+export const TaskPreGateAnswer = named(
+  'TaskPreGateAnswer',
+  z.object({
+    task: Task,
+    merges: z.array(
+      z.object({ repo: z.string(), base: z.string(), status: z.string(), message: z.string().optional() }),
+    ),
+    rejected: z.array(TaskKey),
+  }),
+);
+export type TaskPreGateAnswer = z.infer<typeof TaskPreGateAnswer>;
+
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
 /**
  * `POST /tasks/:id/wait-owner` (task VM-113): `steps` = exact steps/commands for the owner and what to look for;
- * `verified` = what the run checked already (and what it tried, with the error).
+ * `verified` = what the run checked already (and what it tried, with the error). Task VM-1662: the run evidence is
+ * required — `verified_in` with an `evidence` reference (artifact id, run id with log lines, test file) or, for `none`,
+ * a `reason`, and `left_for_owner` = what only the owner can check (real hardware, devices, credentials).
  */
 export const WaitOwnerBody = named(
   'WaitOwnerBody',
-  z.object({
-    steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
-    verified: BodyText.optional(),
-  }),
+  z
+    .object({
+      steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
+      verified: BodyText.optional(),
+      verified_in: z.enum(OWNER_CHECK_VERIFIED_IN, {
+        error:
+          'verified_in is required: where the run checked it first — docker, test_machine, fixtures or none (with a reason)',
+      }),
+      /** An artifact or run-log reference of that check; required unless `verified_in` is `none`. */
+      evidence: z.string().max(1000).optional(),
+      /** Why nothing the run has could check it; required with `verified_in: none`. */
+      reason: z.string().max(1000).optional(),
+      /** What is left for the owner: real hardware, devices, credentials, the owner's eyes. */
+      left_for_owner: z
+        .string({
+          error: 'left_for_owner is required: what only the owner can check (real hardware, devices, credentials)',
+        })
+        .max(1000)
+        .refine((t) => t.trim().length > 0, {
+          message:
+            'left_for_owner must not be empty: what only the owner can check (real hardware, devices, credentials)',
+        }),
+    })
+    .superRefine((b, ctx) => {
+      if (b.verified_in === 'none' && !b.reason?.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['reason'],
+          message: 'verified_in none needs a reason: why Docker, a test machine and fixtures could not check it',
+        });
+      }
+      if (b.verified_in !== 'none' && !b.evidence?.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['evidence'],
+          message: `verified_in ${b.verified_in} needs evidence: an artifact or run-log reference of that check`,
+        });
+      }
+    }),
 );
 export type WaitOwnerBody = z.infer<typeof WaitOwnerBody>;
 
@@ -330,6 +491,19 @@ export const TextBody = named(
   z.object({ text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }) }),
 );
 export type TextBody = z.input<typeof TextBody>;
+
+/**
+ * `POST /tasks/:id/assumptions` (task VM-97): the decision; `risky` (task VM-1621) marks one that is risky or hard to
+ * undo — with `inbox.assumption_cards: risky_only` (the default) only those become an inbox card.
+ */
+export const AssumptionBody = named(
+  'AssumptionBody',
+  z.object({
+    text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
+    risky: z.boolean().optional(),
+  }),
+);
+export type AssumptionBody = z.input<typeof AssumptionBody>;
 
 /**
  * A note on a task (task VM-879, SPEC §4.3 "Task notes"): append-only evidence or a remark by anyone who may read the
@@ -365,6 +539,7 @@ export const TASK_FILTERS = {
   status: TASK_STATUSES,
   source: 'string',
   priority: 'number',
+  size: TASK_SIZES,
   milestone_id: 'string',
   parent_id: 'string',
   labels: 'array',
@@ -498,6 +673,19 @@ export const ApprovedDesign = named(
 export type ApprovedDesign = z.infer<typeof ApprovedDesign>;
 
 /** `GET /projects/:id/tasks/next` — the task (with acceptance + handoff) and answered inbox items linked to it. */
+/**
+ * A pending pre-merge gate a test run is offered (task VM-1706, SPEC §6.5): the hold task, the held run, why the gate
+ * applies, the held branches with their merge branch and the commands to run on them merged together.
+ */
+export const PreGateOffer = z.object({
+  hold: TaskKey,
+  run_id: z.string(),
+  reasons: z.array(z.string()),
+  repos: z.array(z.object({ repo: z.string(), branch: z.string(), base: z.string() })),
+  commands: z.array(z.string()),
+});
+export type PreGateOffer = z.infer<typeof PreGateOffer>;
+
 export const TaskNext = named(
   'TaskNext',
   z.object({
@@ -515,6 +703,8 @@ export const TaskNext = named(
     notes: z.array(TaskNote).optional(),
     /** How many notes the task has in all (more than `notes` shows: `vibem task show`). */
     notes_total: z.int().min(0).optional(),
+    /** Test work (VM-1706): pending pre-merge gates, settled before the review tasks; absent when none. */
+    pre_gates: z.array(PreGateOffer).optional(),
   }),
 );
 /** Notes `GET /projects/:id/tasks/next` carries (VM-879). */

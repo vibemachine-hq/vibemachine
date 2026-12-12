@@ -48,7 +48,6 @@ beforeEach(async () => {
     tokens,
     nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
     nodeImageSource: source,
-    // A build of a known commit (VM-533): joins pull `<version>-3ecb144f-<arch>`, never a moving alias.
     buildInfo: { version: VERSION, commit: '3ecb144f'.padEnd(40, '0'), dirty: false, built_at: null, image: null },
   });
 });
@@ -82,9 +81,8 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     expect(JSON.stringify(served)).not.toContain(join);
   });
 
-  it('GET /bootstrap/node-registry/<arch>: the registry location for a join token; read-only login or anonymous (task VM-268)', async () => {
-    const join = tokens.create({ scope: 'join', name: 'provision P2 deck' }).secret;
-    const owner = tokens.create({ scope: 'owner' }).secret;
+  it('GET /bootstrap/node-registry/<arch>: the published image the master runs, anonymous; 404 on a local build (VM-268, VM-1581)', async () => {
+    const joinToken = tokens.create({ scope: 'join', name: 'provision P2 deck' }).secret;
     const reg = (arch: string, token?: string) =>
       app.inject({
         method: 'GET',
@@ -92,47 +90,31 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
         headers: token ? { authorization: `Bearer ${token}` } : {},
       });
     expect((await reg('amd64')).statusCode).toBe(401);
-    // No registry configured: 404, the script goes on with the master's image.
-    expect((await reg('amd64', join)).statusCode).toBe(404);
+    // A local build (no published VIBEM_IMAGE): 404, the script goes on with the master's image — even with a
+    // registry configured, which only holds project images now.
     mdb.repos.config.put({
-      registry: {
-        kind: 'external',
-        url: 'https://registry.example.com',
-        namespace: 'vm',
-        username: 'puller',
-        secret: 'W',
-      },
+      registry: { kind: 'external', url: 'https://registry.example.com', namespace: 'vm', username: 'p', secret: 'W' },
     } as never);
-    const anon = await reg('x86_64', join);
-    expect(anon.statusCode).toBe(200);
-    expect(anon.body).toBe(
-      `registry.example.com/vm/vibemachine:${VERSION}-3ecb144f-amd64\nregistry.example.com\n\n\nhttps\n\n`,
-    );
-    // With a read-only pull token: its value, never the write token's.
-    const put = await app.inject({
-      method: 'POST',
-      url: '/api/v1/secrets',
-      headers: { authorization: `Bearer ${owner}` },
-      payload: { name: 'PULL_RO', value: 'read-only-pull-token' },
+    expect((await reg('amd64', joinToken)).statusCode).toBe(404);
+    // A master on a published release: the same multi-arch, digest-pinned ref for every architecture, no login, no CA.
+    const ghcr = `ghcr.io/vibemachine-hq/vibemachine:v${VERSION}@sha256:${'f'.repeat(64)}`;
+    await app.close();
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      nodeTls: new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) }),
+      nodeImageSource: source,
+      buildInfo: { version: VERSION, commit: '3ecb144f'.padEnd(40, '0'), dirty: false, built_at: null, image: ghcr },
     });
-    expect(put.statusCode, put.body).toBe(201);
-    mdb.repos.config.put({
-      registry: {
-        kind: 'external',
-        url: 'https://registry.example.com',
-        namespace: 'vm',
-        username: 'puller',
-        secret: 'W',
-        pull_secret: 'PULL_RO',
-      },
-    } as never);
-    const withLogin = await reg('arm64', join);
-    expect(withLogin.body).toBe(
-      `registry.example.com/vm/vibemachine:${VERSION}-3ecb144f-arm64\nregistry.example.com\npuller\nread-only-pull-token\nhttps\n\n`,
-    );
-    expect(withLogin.headers['cache-control']).toBe('no-store');
-    expect(tokens.resolve(join)?.grant.kind).toBe('join');
-    expect(JSON.stringify(mdb.repos.events.list())).not.toContain('read-only-pull-token');
+    for (const arch of ['x86_64', 'arm64']) {
+      const res = await reg(arch, joinToken);
+      expect(res.statusCode).toBe(200);
+      expect(res.body).toBe(`${ghcr}\nghcr.io\n\n\nhttps\n\n`);
+      expect(res.headers['cache-control']).toBe('no-store');
+    }
+    expect(tokens.resolve(joinToken)?.grant.kind).toBe('join');
   });
 
   it('refuses without a live join token: none, an owner token, a used one', async () => {

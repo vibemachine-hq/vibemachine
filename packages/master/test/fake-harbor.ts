@@ -73,7 +73,6 @@ export async function startFakeHarbor(opts: {
     store: new RegistryStore(join(dir, 'registry')),
     tokens,
     apiGrant: () => undefined,
-    nodeImageRepo: () => `${opts.project}/vibemachine`,
   });
   await app.ready();
   const none = () => Promise.reject(new Error('no network'));

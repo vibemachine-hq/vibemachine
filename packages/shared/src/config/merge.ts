@@ -1,6 +1,21 @@
 import type { z } from 'zod';
+import {
+  DIAGNOSES_PER_HOUR,
+  DUPLICATES_WINDOW_MINUTES,
+  RUN_BACKGROUND_HOLD_MINUTES,
+  RUN_LEFTOVER_GRACE_MINUTES,
+  runTimings,
+} from '../constants.js';
+import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
-import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG, type Config, type ConfigOverrides } from './schema.js';
+import {
+  ConfigOverridesSchema,
+  ConfigSchema,
+  DEFAULT_CONFIG,
+  STRICT_RUN_GUARDS,
+  type Config,
+  type ConfigOverrides,
+} from './schema.js';
 
 /** Config layers in merge order (later wins). `default` is the built-in SPEC §5 defaults. */
 export const CONFIG_LAYERS = ['default', 'global', 'project', 'mode', 'task'] as const;
@@ -60,34 +75,469 @@ function toIssues(error: z.ZodError): ConfigIssue[] {
 const LEGACY_RESOURCE_KEYS = { mem_limit_mb: 'memory_mb', cpus: 'cpus', pids: 'pids' } as const;
 
 /**
- * Reads the legacy values of an override layer as their current form: the pre-task-212 keys
- * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in the
- * same layer wins), `updates.channel: main` as `prerelease` (VM-1360). Other input is returned as it is; the input is
- * not modified.
+ * One change {@link migrateConfigLayer} made to a stored or patched layer (VM-1601): the old key, its value, the key
+ * that holds it now (null = nothing replaces it) and the line the owner's notice and a patch answer show.
+ */
+export interface ConfigLayerChange {
+  key: string;
+  value: unknown;
+  use: string | null;
+  note: string;
+}
+
+/** A value as the notice shows it: strings bare, lists joined, the rest as JSON. */
+function shown(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value) && value.every((v) => typeof v === 'string')) return `[${value.join(', ')}]`;
+  if (isExplicitNull(value)) return 'null';
+  return JSON.stringify(value);
+}
+
+/** The work and side modes whose run timings are derived from `max_run_minutes` (VM-1601). */
+const TIMED_MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
+
+/**
+ * Settings retired by workflow v2 (VM-1601, proposal VM-1592 §4.4): dropped from a layer with a note saying why and
+ * what holds it now. `why` gets the layer (a derived value is computed from the layer's own run length, else the
+ * default's).
+ */
+const DROPPED: readonly {
+  path: readonly string[];
+  use: string | null;
+  why: (layer: Record<string, unknown>) => string;
+  /** The note leaves the value out: it may hold a pasted credential (`{"value": …}` of an old client). */
+  hideValue?: boolean;
+}[] = [
+  {
+    path: ['alternation', 'test_every_runs'],
+    use: 'cycle.size',
+    why: () => 'the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
+  },
+  {
+    path: ['alternation', 'review_gate'],
+    use: null,
+    why: () => 'dev runs always stop at a full cycle',
+  },
+  ...(['dev', 'test'] as const).map((m) => ({
+    path: ['prompt_builder', m, 'max_tasks'],
+    use: 'cycle.size',
+    why: () =>
+      m === 'dev'
+        ? 'dev runs take tasks while the cycle has room (`cycle.size`) and time is left'
+        : 'a test pass verifies at most `cycle.size` tasks of its cycle',
+  })),
+  ...(['dev', 'test', 'merge'] as const).map((m) => ({
+    path: ['schedule', 'mode_windows', m],
+    use: 'schedule.work_windows',
+    why: () => 'mode windows are gone; `schedule.work_windows` still applies',
+  })),
+  ...TIMED_MODES.flatMap((m) =>
+    (['min_minutes_for_new_task', 'warn_before_minutes'] as const).map((key) => ({
+      path: ['modes', m, key],
+      use: `modes.${m}.max_run_minutes`,
+      why: (layer: Record<string, unknown>) => {
+        const own = getConfigPath(layer, `modes.${m}.max_run_minutes`);
+        const limit = typeof own === 'number' ? own : DEFAULT_CONFIG.modes[m].max_run_minutes;
+        return `derived from the run length (now ${runTimings(limit)[key]})`;
+      },
+    })),
+  ),
+  { path: ['duplicates', 'window_minutes'], use: null, why: () => `now fixed at ${DUPLICATES_WINDOW_MINUTES}` },
+  { path: ['runs', 'background_hold_minutes'], use: null, why: () => `now fixed at ${RUN_BACKGROUND_HOLD_MINUTES}` },
+  { path: ['runs', 'leftover_grace_minutes'], use: null, why: () => `now fixed at ${RUN_LEFTOVER_GRACE_MINUTES}` },
+  { path: ['failures', 'diagnoses_per_hour'], use: null, why: () => `now fixed at ${DIAGNOSES_PER_HOUR}` },
+  // Retired before (dropped silently until VM-1601): `registry.prebuild_node_images` went with the node image builds
+  // (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
+  { path: ['registry', 'prebuild_node_images'], use: null, why: () => 'nodes no longer build images (VM-1581)' },
+  { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone (VM-1582)' },
+  // Settings v2 (VM-1693): a channel's own settings live on its integration row; the master's data migration moved the
+  // stored values there before this sweep drops them.
+  ...(['telegram', 'ntfy', 'discord', 'slack', 'matrix', 'smtp', 'webhook'] as const).map((channel) => ({
+    path: ['notifications', channel],
+    use: null,
+    why: () => `the channel's settings moved to its \`${channel}\` integration (Integrations › Notifications)`,
+    hideValue: true,
+  })),
+];
+
+/** Objects whose keys all went: removed with the key (`schedule.mode_windows` with its three modes). */
+const DROPPED_PARENTS: readonly (readonly string[])[] = [['schedule', 'mode_windows'], ['runs']];
+
+/**
+ * The verification keys workflow v2 merged into the two levels (VM-1602, proposal VM-1592 §4.6): `targeted_tests`,
+ * `full_gate` and `allow_e2e` into `prompt_builder.dev.verification` (`minimal | targeted | full`), `full_suite` and
+ * `browser_checks` into the new `prompt_builder.test.verification` (`queue | full`). Per layer the strongest setting
+ * wins: `full` when e2e, a full gate or `verification: full` was on, else `minimal` without covering tests, else
+ * `targeted`. A layer without the old keys is left as it is.
+ */
+function migrateVerification(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const pb = out.prompt_builder;
+  if (!isPlainObject(pb)) return out;
+  let next: Record<string, unknown> = pb;
+  const dev = pb.dev;
+  if (isPlainObject(dev) && ['targeted_tests', 'full_gate', 'allow_e2e'].some((k) => k in dev)) {
+    const use = 'prompt_builder.dev.verification';
+    const old = (['targeted_tests', 'full_gate', 'allow_e2e'] as const).filter((k) => k in dev);
+    // The key (old or `verification` itself) that sets the level: `full` from e2e or a full gate, `minimal` from no
+    // covering tests; the old defaults (`full_gate: never`, `allow_e2e: false`, `verification: targeted`) set nothing.
+    const sets = (k: string, v: unknown): 'minimal' | 'full' | null => {
+      if (k === 'allow_e2e') return v === true ? 'full' : null;
+      if (k === 'full_gate') return v === 'always' || v === 'if_code_changed' ? 'full' : null;
+      if (k === 'verification') return v === 'full' ? 'full' : null;
+      return v === false ? 'minimal' : null;
+    };
+    const full = [...old, 'verification'].some((k) => sets(k, dev[k]) === 'full');
+    const name = full ? 'full' : dev.targeted_tests === false ? 'minimal' : 'targeted';
+    for (const k of old) {
+      const key = `prompt_builder.dev.${k}`;
+      changes.push({
+        key,
+        value: dev[k],
+        use,
+        note:
+          sets(k, dev[k]) === name
+            ? `\`${key}\` ${shown(dev[k])} → \`${use}\` ${name}${name === 'full' ? ' (the full gate including e2e, before each task goes to review)' : ''}`
+            : `\`${key}\` ${shown(dev[k])} merged into \`${use}\` ${name}`,
+      });
+    }
+    if (dev.verification === 'full' && !old.some((k) => sets(k, dev[k]) === 'full')) {
+      changes.push({
+        key: use,
+        value: 'full',
+        use,
+        note: `\`${use}\` full now means the full gate including e2e before each task goes to review (was: the unit suite once)`,
+      });
+    }
+    const { targeted_tests: _t, full_gate: _g, allow_e2e: _e, ...rest } = dev;
+    next = { ...next, dev: { ...rest, verification: name } };
+  }
+  const test = pb.test;
+  if (isPlainObject(test) && ('full_suite' in test || 'browser_checks' in test)) {
+    const use = 'prompt_builder.test.verification';
+    // Both old keys describe a full pass; an explicit `queue` in the same layer stays.
+    const level = test.verification === 'queue' ? 'queue' : 'full';
+    for (const k of ['full_suite', 'browser_checks'] as const) {
+      if (!(k in test)) continue;
+      const key = `prompt_builder.test.${k}`;
+      const why =
+        k === 'full_suite' && test[k] === 'when_review'
+          ? ' (a test pass always has tasks to verify now, so when_review equals every_session)'
+          : k === 'browser_checks' && test[k] === 'never'
+            ? ' (browser checks run only when the project has a web UI)'
+            : '';
+      changes.push({
+        key,
+        value: test[k],
+        use,
+        note: `\`${key}\` ${shown(test[k])} merged into \`${use}\` ${level}${why}`,
+      });
+    }
+    const { full_suite: _s, browser_checks: _b, ...rest } = test;
+    next = { ...next, test: { ...rest, verification: level } };
+  }
+  return next === pb ? out : { ...out, prompt_builder: next };
+}
+
+/**
+ * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_review_threshold` → `cycle.size`,
+ * `test_max_hours` → `cycle.max_hours` (a `cycle.*` set in the same layer wins); any other `alternation` key goes.
+ */
+function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (!('alternation' in out)) return out;
+  const { alternation, ...rest } = out;
+  const cycle: Record<string, unknown> = isPlainObject(rest.cycle) ? { ...rest.cycle } : {};
+  const renames = { test_review_threshold: 'size', test_max_hours: 'max_hours' } as const;
+  if (isPlainObject(alternation)) {
+    for (const [k, v] of Object.entries(alternation)) {
+      const key = `alternation.${k}`;
+      const target = renames[k as keyof typeof renames];
+      if (!target) {
+        changes.push({ key, value: v, use: null, note: `\`${key}\` ${shown(v)} dropped: the setting is gone` });
+        continue;
+      }
+      const use = `cycle.${target}`;
+      const kept = !(target in cycle);
+      if (kept) cycle[target] = v;
+      changes.push({
+        key,
+        value: v,
+        use,
+        note: kept
+          ? `\`${key}\` ${shown(v)} → \`${use}\`${target === 'size' ? ' (the tasks one cycle holds and one test pass verifies)' : ' (counted from the oldest task in review)'}`
+          : `\`${key}\` ${shown(v)} dropped: \`${use}\` is set in the same layer`,
+      });
+    }
+  } else {
+    changes.push({
+      key: 'alternation',
+      value: alternation,
+      use: null,
+      note: `\`alternation\` ${shown(alternation)} dropped: the setting is gone`,
+    });
+  }
+  return Object.keys(cycle).length || 'cycle' in rest ? { ...rest, cycle } : rest;
+}
+
+/**
+ * Tests beside dev as one setting (VM-1608, proposal VM-1592 §4.3): `parallel.concurrent_test` true → `parallel.tests`
+ * beside_dev, false → exclusive (the old default, kept where a layer set it); `parallel.max_test_sessions` →
+ * `parallel.test_sessions`. Automatic parallelism (VM-1642, §4.2): `parallel.max_lanes` → `parallel.dev_runs`, the
+ * value as it is. A new key set in the same layer wins.
+ */
+function migrateParallel(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const par = out.parallel;
+  if (!isPlainObject(par) || !('concurrent_test' in par || 'max_test_sessions' in par || 'max_lanes' in par)) {
+    return out;
+  }
+  const { concurrent_test: concurrent, max_test_sessions: sessions, max_lanes: lanes, ...next } = par;
+  if ('max_lanes' in par) {
+    const key = 'parallel.max_lanes';
+    const use = 'parallel.dev_runs';
+    const kept = !('dev_runs' in next);
+    if (kept) next.dev_runs = lanes;
+    changes.push({
+      key,
+      value: lanes,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(lanes)} → \`${use}\` (the total dev runs of the project, lanes included)`
+        : `\`${key}\` ${shown(lanes)} dropped: \`${use}\` is set in the same layer`,
+    });
+  }
+  if ('concurrent_test' in par) {
+    const key = 'parallel.concurrent_test';
+    const use = 'parallel.tests';
+    const value = concurrent === true ? 'beside_dev' : 'exclusive';
+    const kept = !('tests' in next);
+    if (kept) next.tests = value;
+    changes.push({
+      key,
+      value: concurrent,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(concurrent)} → \`${use}\` ${value}${value === 'exclusive' ? ' (dev waits while a test pass runs; beside_dev is the new default)' : ''}`
+        : `\`${key}\` ${shown(concurrent)} dropped: \`${use}\` is set in the same layer`,
+    });
+  }
+  if ('max_test_sessions' in par) {
+    const key = 'parallel.max_test_sessions';
+    const use = 'parallel.test_sessions';
+    const kept = !('test_sessions' in next);
+    if (kept) next.test_sessions = sessions;
+    changes.push({
+      key,
+      value: sessions,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(sessions)} → \`${use}\``
+        : `\`${key}\` ${shown(sessions)} dropped: \`${use}\` is set in the same layer`,
+    });
+  }
+  return { ...out, parallel: next };
+}
+
+/**
+ * Built-in model rules retired by VM-1660 (proposal VM-1597 §3.6): "80 % of the daily budget → sonnet low" (inert
+ * while `budget.daily_usd` is null, the default) and "type chore → sonnet low" (it also caught large chores); the size
+ * rules (VM-1659) replace them. A stored copy is recognised by its exact condition, change and reason.
+ */
+export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why: string }[] = [
+  {
+    rule: {
+      when: { modes: ['dev'], types: ['chore'], providers: ['claude'] },
+      set: { model: 'claude-sonnet-5-5', effort: 'low' },
+      reason: 'chore: cheaper model',
+    },
+    why: 'it also caught large chores; size S tasks get the cheaper model (VM-1659)',
+  },
+  {
+    rule: {
+      when: { min_budget_pct: 80, providers: ['claude'] },
+      set: { model: 'claude-sonnet-5-5', effort: 'low' },
+      reason: '80 % of the daily budget spent: cheaper model',
+    },
+    why: 'inert without `budget.daily_usd`; add your own `min_budget_pct` rule where a budget is set',
+  },
+];
+
+const sameJson = (a: unknown, b: unknown): boolean => {
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ka = Object.keys(a).sort();
+    const kb = Object.keys(b).sort();
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && sameJson(a[k], b[k]));
+  }
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  return a === b;
+};
+
+/** The retired built-in model rules (VM-1660) a layer stored with its rules list, dropped with a note each. */
+function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const policy = out.model_policy;
+  if (!isPlainObject(policy) || !Array.isArray(policy.rules)) return out;
+  const rules = policy.rules.filter((rule) => {
+    const retired = RETIRED_MODEL_RULES.find((r) => sameJson(rule, r.rule));
+    if (!retired) return true;
+    changes.push({
+      key: 'model_policy.rules',
+      value: rule,
+      use: null,
+      note: `the built-in model rule "${String((rule as { reason?: unknown }).reason)}" dropped: ${retired.why} (VM-1660)`,
+    });
+    return false;
+  });
+  return rules.length === policy.rules.length ? out : { ...out, model_policy: { ...policy, rules } };
+}
+
+/**
+ * The controller refresh threshold (`controller.refresh_after_tokens`, else `controller.refresh_after`, task VM-78) is
+ * the controllers' context warning since VM-1679: `context_limits.controller.warn` and `context_limits.global_controller.warn`
+ * (a value set in the same layer wins).
+ */
+function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const c = out.controller;
+  if (!isPlainObject(c) || !('refresh_after' in c || 'refresh_after_tokens' in c)) return out;
+  const { refresh_after: share, refresh_after_tokens: tokens, ...controller } = c;
+  const value =
+    typeof tokens === 'number' && tokens > 0 ? tokens : typeof share === 'number' && share > 0 ? share : null;
+  const context: Record<string, unknown> = isPlainObject(out.context_limits) ? { ...out.context_limits } : {};
+  const set: string[] = [];
+  if (value !== null) {
+    for (const kind of ['controller', 'global_controller']) {
+      const t: Record<string, unknown> = isPlainObject(context[kind]) ? { ...context[kind] } : {};
+      if ('warn' in t) continue;
+      context[kind] = { ...t, warn: value };
+      set.push(`context_limits.${kind}.warn`);
+    }
+  }
+  for (const [key, v] of [
+    ['refresh_after', share],
+    ['refresh_after_tokens', tokens],
+  ] as const) {
+    if (!(key in c)) continue;
+    const from = `controller.${key}`;
+    const used = v === value && value !== null;
+    changes.push({
+      key: from,
+      value: v,
+      use: 'context_limits.controller.warn',
+      note:
+        used && set.length > 0
+          ? `\`${from}\` ${shown(v)} → \`${set.join('`, `')}\` (the controllers' context warning, VM-1679)`
+          : `\`${from}\` ${shown(v)} dropped: ${used ? '`context_limits.*.warn` is set in the same layer' : 'superseded by `context_limits.controller.warn` (VM-1679)'}`,
+    });
+  }
+  return { ...out, controller, ...(set.length > 0 ? { context_limits: context } : {}) };
+}
+
+/** `doc` without `path`; the removed value, or undefined when the path is not there. */
+function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
+  const [head, ...rest] = path as [string, ...string[]];
+  if (!(head in doc)) return [doc, undefined];
+  if (rest.length === 0) {
+    const { [head]: value, ...out } = doc;
+    return [out, value];
+  }
+  const sub = doc[head];
+  if (!isPlainObject(sub)) return [doc, undefined];
+  const [next, value] = without(sub, rest);
+  return [{ ...doc, [head]: next }, value];
+}
+
+/**
+ * Reads a layer's retired settings as their current form and names every change (VM-1601): the pre-task-212 keys
+ * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in
+ * the same layer wins), `updates.channel: main` as `prerelease` (VM-1360); the settings workflow v2 retired and older
+ * retired ones are dropped. Each layer (global, project, mode and task overrides) is read on its own, so inheritance
+ * keeps its meaning. The input is not modified.
+ */
+export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: ConfigLayerChange[] } {
+  if (!isPlainObject(doc)) return { doc, changes: [] };
+  const changes: ConfigLayerChange[] = [];
+  let out: Record<string, unknown> = doc;
+  for (const d of DROPPED) {
+    const [next, value] = without(out, d.path);
+    if (value === undefined) continue;
+    const key = d.path.join('.');
+    const was = d.hideValue ? '' : ` ${shown(value)}`;
+    changes.push({ key, value, use: d.use, note: `\`${key}\`${was} dropped: ${d.why(doc)}` });
+    out = next;
+  }
+  for (const parent of DROPPED_PARENTS) {
+    const [next, value] = without(out, parent);
+    if (value === undefined) continue;
+    // Emptied by the drops above, or a value that was never an object of known keys (an explicit null): gone too.
+    if (!isPlainObject(value) || Object.keys(value).length > 0) {
+      const key = parent.join('.');
+      changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: the setting is gone` });
+    }
+    out = next;
+  }
+  out = migrateVerification(out, changes);
+  out = migrateCycle(out, changes);
+  out = migrateParallel(out, changes);
+  out = migrateModelRules(out, changes);
+  out = migrateRefresh(out, changes);
+  out = withoutEmptied(out, doc);
+  if (isPlainObject(out.updates) && out.updates.channel === 'main') {
+    changes.push({
+      key: 'updates.channel',
+      value: 'main',
+      use: 'updates.channel',
+      note: '`updates.channel` main → prerelease (renamed, VM-1360)',
+    });
+    out = { ...out, updates: { ...out.updates, channel: 'prerelease' } };
+  }
+  if (isPlainObject(out.resources)) {
+    const resources: Record<string, unknown> = { ...out.resources };
+    const legacy = (Object.keys(LEGACY_RESOURCE_KEYS) as (keyof typeof LEGACY_RESOURCE_KEYS)[]).filter(
+      (k) => k in resources,
+    );
+    if (legacy.length > 0) {
+      const limits: Record<string, unknown> = isPlainObject(resources.limits) ? { ...resources.limits } : {};
+      for (const k of legacy) {
+        const target = LEGACY_RESOURCE_KEYS[k];
+        const kept = !(target in limits);
+        if (kept) limits[target] = resources[k];
+        changes.push({
+          key: `resources.${k}`,
+          value: resources[k],
+          use: `resources.limits.${target}`,
+          note: kept
+            ? `\`resources.${k}\` ${shown(resources[k])} → \`resources.limits.${target}\``
+            : `\`resources.${k}\` ${shown(resources[k])} dropped: \`resources.limits.${target}\` is set in the same layer`,
+        });
+        delete resources[k];
+      }
+      resources.limits = limits;
+      out = { ...out, resources };
+    }
+  }
+  // An `alternation` stored empty goes too (VM-1606): the namespace is gone, nothing to tell the owner.
+  return { doc: changes.length || 'alternation' in doc ? out : doc, changes };
+}
+
+/** Objects the drops emptied (`alternation: {}` after its only key went) are removed; ones stored empty stay. */
+function withoutEmptied(out: Record<string, unknown>, before: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(out)) {
+    const was = before[k];
+    if (isPlainObject(v) && isPlainObject(was) && v !== was) {
+      const pruned = withoutEmptied(v, was);
+      if (Object.keys(pruned).length === 0 && Object.keys(was).length > 0) continue;
+      result[k] = pruned;
+    } else {
+      result[k] = v;
+    }
+  }
+  return result;
+}
+
+/**
+ * {@link migrateConfigLayer} without the list of changes, with each per-mode group's `default` expanded into the modes
+ * the layer does not name (VM-1664, {@link expandModeDefaults}): how every layer is read.
  */
 export function normalizeConfigLayer(doc: unknown): unknown {
-  return normalizeResources(normalizeUpdateChannel(doc));
-}
-
-/** `updates.channel: main` is the old name of `prerelease` (task VM-1360): read and written as it. */
-function normalizeUpdateChannel(doc: unknown): unknown {
-  if (!isPlainObject(doc) || !isPlainObject(doc.updates) || doc.updates.channel !== 'main') return doc;
-  return { ...doc, updates: { ...doc.updates, channel: 'prerelease' } };
-}
-
-function normalizeResources(doc: unknown): unknown {
-  if (!isPlainObject(doc) || !isPlainObject(doc.resources)) return doc;
-  const resources: Record<string, unknown> = { ...doc.resources };
-  const legacy = Object.keys(LEGACY_RESOURCE_KEYS).filter((k) => k in resources);
-  if (legacy.length === 0) return doc;
-  const limits: Record<string, unknown> = isPlainObject(resources.limits) ? { ...resources.limits } : {};
-  for (const k of legacy as (keyof typeof LEGACY_RESOURCE_KEYS)[]) {
-    const target = LEGACY_RESOURCE_KEYS[k];
-    if (!(target in limits)) limits[target] = resources[k];
-    delete resources[k];
-  }
-  resources.limits = limits;
-  return { ...doc, resources };
+  return expandModeDefaults(migrateConfigLayer(doc).doc);
 }
 
 /** Validates one override layer (on write: global config, project overrides, mode or task overrides). */
@@ -150,6 +600,23 @@ export class ConfigValidationError extends Error {
 }
 
 /**
+ * The guard level (VM-1684): under `strict` every `guards.run.<mode>.<key>` no layer set takes
+ * {@link STRICT_RUN_GUARDS}; a value any layer set wins. `normal` changes nothing.
+ */
+function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLayer; value: unknown }[]>): unknown {
+  const c = merged as Config;
+  if (c.guards?.level !== 'strict') return merged;
+  const run: Record<string, Record<string, unknown>> = structuredClone(c.guards.run) as never;
+  for (const [mode, strict] of Object.entries(STRICT_RUN_GUARDS)) {
+    for (const [key, value] of Object.entries(strict)) {
+      const set = (sources.get(`guards.run.${mode}.${key}`) ?? []).some((e) => e.source !== 'default');
+      if (!set && run[mode]) run[mode][key] = value;
+    }
+  }
+  return { ...c, guards: { ...c.guards, run } };
+}
+
+/**
  * Computes the effective config: defaults → global → project → mode → task, with provenance for every leaf.
  * Each layer is validated first; throws `ConfigValidationError` with paths on invalid input.
  */
@@ -166,6 +633,7 @@ export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
     collectLeaves(v.value, layer, sources);
     merged = mergeConfig(merged, v.value);
   }
+  merged = withGuardLevel(merged, sources);
   const final = validateConfig(merged);
   if (!final.ok) throw new ConfigValidationError('effective', final.errors);
 

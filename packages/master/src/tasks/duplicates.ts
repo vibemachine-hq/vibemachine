@@ -1,4 +1,4 @@
-import type { Task, TaskStatus } from '@vibem/shared';
+import { DUPLICATES_WINDOW_MINUTES, type Task, type TaskStatus } from '@vibem/shared';
 
 /**
  * Duplicate detection on task create (task VM-1021): a lexical check of a new task's title and description against
@@ -19,7 +19,11 @@ export interface DuplicateSettings {
   window_seconds: number;
 }
 
-export const DEFAULT_DUPLICATE_SETTINGS: DuplicateSettings = { enabled: true, threshold: 0.85, window_seconds: 600 };
+export const DEFAULT_DUPLICATE_SETTINGS: DuplicateSettings = {
+  enabled: true,
+  threshold: 0.85,
+  window_seconds: DUPLICATES_WINDOW_MINUTES * 60,
+};
 
 /** At most this many candidates in a refusal or warning. */
 export const MAX_CANDIDATES = 5;

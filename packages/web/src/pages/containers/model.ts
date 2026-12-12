@@ -19,13 +19,12 @@ export interface ContainersData {
   volumes: CVolume[];
 }
 
-/** Display order and labels of the container groups (DESIGN: run, test stack, environment, browser, …). */
+/** Display order and labels of the container groups (DESIGN: run, test stack, browser, …). */
 export const KIND_GROUPS = [
   { kind: 'run', label: 'Runs' },
   { kind: 'controller', label: 'Controllers' },
   { kind: 'chat', label: 'Chats' },
   { kind: 'test_stack', label: 'Test stacks' },
-  { kind: 'environment', label: 'Environments' },
   { kind: 'browser', label: 'Browser sessions' },
   { kind: 'terminal', label: 'Terminals' },
   { kind: 'mcp_install', label: 'MCP installs' },

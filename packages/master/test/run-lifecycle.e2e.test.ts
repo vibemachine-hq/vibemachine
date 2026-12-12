@@ -1467,7 +1467,7 @@ describe('interactive sessions (task 360)', () => {
     expect([firstId, oldId, secondId]).not.toContain(third.body.id);
   }, 30_000);
 
-  it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past refresh_after_tokens', async () => {
+  it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past the context warning', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {
       config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },

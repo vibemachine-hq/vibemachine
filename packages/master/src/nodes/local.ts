@@ -135,6 +135,7 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     runStats: opts.runStats ?? nodeRunStats(joined.node.id),
     // Like `vibem-node run`: the heartbeat names the runtimes this node offers (docker, host; task 472).
     runtimes: () => caps.runs.runtimes(),
+    adoptableRuns: () => caps.runs.adoptableRuns(),
     // Devices plugged into the master's machine (task 518).
     devices: opts.devices ?? (() => discoverDevices()),
     // System facts for the node page (task VM-133).
@@ -209,13 +210,24 @@ export function startLocalNode(opts: LocalNodeOptions): LocalNode {
     onState: (state) => opts.onState?.(state),
   });
   caps.runs.attach(agent);
+  // Run containers of the previous process are re-adopted before the agent says hello (VM-1661), then the rest reaped.
+  const adopting =
+    opts.reapOrphans === true
+      ? caps.runs.adoptRuns().catch((err: Error) => {
+          opts.log?.(`local node: re-adopting run containers failed: ${err.message}`);
+          return [] as string[];
+        })
+      : Promise.resolve([] as string[]);
   if (opts.reapOrphans === true) {
-    void caps.runs.reapOrphans().catch((err: Error) => opts.log?.(`local node: orphan reaping failed: ${err.message}`));
+    void adopting.then(() =>
+      caps.runs.reapOrphans().catch((err: Error) => opts.log?.(`local node: orphan reaping failed: ${err.message}`)),
+    );
   }
   let stopped = false;
   void caps.deployTargets
     .load()
     .catch(() => undefined)
+    .then(() => adopting)
     .finally(() => {
       if (!stopped) agent.start();
     });

@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { Timestamp, Ulid } from './common.js';
+import { INSTALL_SCRIPT_URL } from '../format/node-install.js';
+import { Timestamp } from './common.js';
 import { named } from './registry.js';
-import { PIPELINE_RUN_STATUSES, PipelineRun } from './pipeline.js';
 
 /**
  * Updates of the master itself (task VM-1334, SPEC §17.45.9): the master looks for a newer release on GHCR (config
- * `updates.*`), shows it in Settings › Updates & backups and the Updates inbox item, and "Update now" starts the global
- * self-update pipeline (VM-1025) with `TAG`.
+ * `updates.*`), shows it in Settings › Updates & backups and the Updates inbox item with the command that installs it
+ * (VM-1582: the master never installs a release itself).
  */
 export const MASTER_UPDATE_CHANNELS = ['stable', 'prerelease'] as const;
 export type MasterUpdateChannel = (typeof MASTER_UPDATE_CHANNELS)[number];
@@ -15,13 +15,6 @@ export type MasterUpdateChannel = (typeof MASTER_UPDATE_CHANNELS)[number];
 export function masterUpdateChannel(value: string): MasterUpdateChannel {
   return value === 'stable' ? 'stable' : 'prerelease';
 }
-
-/** An image tag the self-update pipeline may deploy: `vX.Y.Z`, `sha-<8 hex>`, `main`, `latest`. */
-export const MasterImageTag = z
-  .string()
-  .min(1)
-  .max(64)
-  .regex(/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/, 'an image tag (letters, digits, . _ + -)');
 
 /** The newest release of the channel the check found. */
 export const MasterRelease = named(
@@ -45,8 +38,8 @@ export const MasterRelease = named(
     /** The release page (or the compare view of a nightly). */
     url: z.string().nullable(),
     /**
-     * The image's manifest digest (`sha256:<hex>`, task VM-62): Update now passes it to the self-update pipeline as
-     * `DIGEST`, so the update deploys exactly this image. Null when the registry did not say; absent in the state of
+     * The image's manifest digest (`sha256:<hex>`, task VM-62): shown with the release, so the owner can check that the
+     * update deploys exactly this image. Null when the registry did not say; absent in the state of
      * older builds.
      */
     digest: z.string().nullable().optional(),
@@ -54,33 +47,47 @@ export const MasterRelease = named(
 );
 export type MasterRelease = z.infer<typeof MasterRelease>;
 
-/** How "Update now" updates this master: the global self-update pipeline, if there is one. */
-export const MasterUpdateApplyInfo = named(
-  'MasterUpdateApplyInfo',
+/**
+ * How the owner installs an available release (VM-1582: the master never updates itself): the command of config
+ * `updates.command` with `{tag}` replaced, else, on an install.sh install, its `install.sh --update` line.
+ */
+export const MasterUpdateHowTo = named(
+  'MasterUpdateHowTo',
   z.object({
-    /** A global pipeline that Update now starts exists and is enabled. */
-    configured: z.boolean(),
-    /** Its name (`self-update`). */
-    pipeline: z.string(),
-    pipeline_id: Ulid.nullable(),
-    /** Why Update now is not available, when it is not. */
-    reason: z.string().nullable(),
     /** How this master was installed (`VIBEM_INSTALL_METHOD`, e.g. `install.sh`), and where. */
     install: z.object({ method: z.string(), dir: z.string().nullable() }).nullable(),
-    /** The newest run of that pipeline. */
-    run: z
-      .object({
-        id: Ulid,
-        status: z.enum(PIPELINE_RUN_STATUSES),
-        tag: z.string().nullable(),
-        created_at: Timestamp,
-        ended_at: Timestamp.nullable(),
-        error: z.string().nullable(),
-      })
-      .nullable(),
+    /** The command that installs the available release (null when none is available or no command is known). */
+    command: z.string().nullable(),
+    /** Where `command` comes from: `config` (`updates.command`), `install.sh` (the install's own script) or `none`. */
+    source: z.enum(['config', 'install.sh', 'none']),
   }),
 );
-export type MasterUpdateApplyInfo = z.infer<typeof MasterUpdateApplyInfo>;
+export type MasterUpdateHowTo = z.infer<typeof MasterUpdateHowTo>;
+
+/** Shell-safe enough for a tag (`v0.6.0`, `0.6.1-nightly.20261209`): anything else is quoted. */
+const shellWord = (v: string) => (/^[A-Za-z0-9_./:+=-]+$/.test(v) ? v : `'${v.replace(/'/g, "'\\''")}'`);
+
+/** {@link MasterUpdateHowTo} for `tag` (null: nothing to install). Pure. */
+export function masterUpdateHowTo(input: {
+  /** Config `updates.command` (`{tag}` = the image tag), null/empty when not set. */
+  command: string | null;
+  install: { method: string; dir: string | null } | null;
+  tag: string | null;
+}): MasterUpdateHowTo {
+  const { install, tag } = input;
+  const configured = input.command?.trim();
+  if (configured) {
+    return { install, command: tag ? configured.split('{tag}').join(shellWord(tag)) : null, source: 'config' };
+  }
+  if (install?.method.startsWith('install.sh')) {
+    const dir = install.dir && install.dir !== '/opt/vibemachine' ? ` --dir ${shellWord(install.dir)}` : '';
+    const command = tag
+      ? `curl -fsSL ${INSTALL_SCRIPT_URL} | sudo sh -s -- --update --version ${shellWord(tag)}${dir}`
+      : null;
+    return { install, command, source: 'install.sh' };
+  }
+  return { install, command: null, source: 'none' };
+}
 
 export const MasterUpdateStatus = named(
   'MasterUpdateStatus',
@@ -90,7 +97,6 @@ export const MasterUpdateStatus = named(
     /** `main` in the config is reported as `prerelease` (its new name, VM-1360). */
     channel: z.enum(MASTER_UPDATE_CHANNELS),
     interval_hours: z.int(),
-    auto_apply: z.boolean(),
     current: z.object({
       version: z.string(),
       commit: z.string().nullable(),
@@ -107,28 +113,9 @@ export const MasterUpdateStatus = named(
     next_check_at: Timestamp.nullable(),
     /** Why the last check failed (it keeps the release found before). */
     error: z.string().nullable(),
-    apply: MasterUpdateApplyInfo,
+    /** How to install `latest` (VM-1582). */
+    how: MasterUpdateHowTo,
   }),
-  'The master update check (task VM-1334): the running build, the newest release of the channel and how to apply it',
+  'The master update check (task VM-1334): the running build, the newest release of the channel and the command that installs it',
 );
 export type MasterUpdateStatus = z.infer<typeof MasterUpdateStatus>;
-
-export const MasterUpdateApplyRequest = named(
-  'MasterUpdateApplyRequest',
-  z.object({
-    /** The tag to deploy; default the available release's. */
-    tag: MasterImageTag.optional(),
-  }),
-);
-export type MasterUpdateApplyRequest = z.infer<typeof MasterUpdateApplyRequest>;
-
-export const MasterUpdateApplyResult = named(
-  'MasterUpdateApplyResult',
-  z.object({
-    tag: z.string(),
-    run: PipelineRun,
-    /** The run waits for the owner's approval card (a controller asked). */
-    approval_needed: z.boolean(),
-  }),
-);
-export type MasterUpdateApplyResult = z.infer<typeof MasterUpdateApplyResult>;

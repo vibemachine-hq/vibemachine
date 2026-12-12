@@ -67,7 +67,9 @@ describe('NodeSettingsCard (task VM-134)', () => {
     expect(html).toContain('allowlist');
     expect(html).toContain('gpu=none');
     expect(html).toContain('Mon-Fri 09:00-18:00');
-    expect(html).toContain('latest = the master&#x27;s own build, stable = tagged releases only');
+    expect(html).toContain(
+      'follow_master (default) = the master&#x27;s own build as soon as the node has no active runs',
+    );
     // The sources: set here, measured, built in; "Reset section" only where something is set.
     expect(html).toContain('>node<');
     expect(html).toContain('>detected<');

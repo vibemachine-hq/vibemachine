@@ -446,7 +446,13 @@ async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promis
     ? await ctx.call('patchConfig', { body: patch, ...query } as never)
     : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch, ...query } as never);
   for (const w of doc.warnings ?? []) ctx.io.err(`warning: ${w}`);
+  for (const line of deprecatedLines(doc)) ctx.io.err(line);
   ctx.print(doc, () => [`${doc.layer} config v${doc.version}`, ...configLines(doc, ctx)]);
+}
+
+/** Retired keys a patch named (VM-1601): applied as their mapping for one release; each with what to use now. */
+export function deprecatedLines(doc: Pick<ConfigDocument, 'deprecated'>): string[] {
+  return (doc.deprecated ?? []).map((d) => `deprecated: ${d.note}${d.use ? ` — use ${d.use}` : ''}`);
 }
 
 /**
@@ -1240,12 +1246,22 @@ export const adminCommands: Command[] = [
     options: {
       project: projectOpt,
       branch: { type: 'string', value: '<branch>', description: 'branch to push (default merge_to)' },
+      reset: {
+        type: 'string',
+        value: '<mirror sha>',
+        description:
+          'overwrite a diverged mirror branch that is still at this commit (the failed push lists it and the commits it drops; VM-1561)',
+      },
     },
     async run(ctx) {
       const branch = ctx.str('branch');
+      const reset = ctx.str('reset');
+      if (reset !== undefined && !/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(reset)) {
+        throw new UsageError('--reset needs the full commit hash of the mirror head', ctx.command);
+      }
       const res = await ctx.call('pushRepoMirror', {
         params: { id: ctx.project(), repo: ctx.arg('repo') as string, mirror: ctx.arg('mirror') as string },
-        body: branch ? { branch } : {},
+        body: { ...(branch ? { branch } : {}), ...(reset ? { reset_from: reset } : {}) },
       });
       ctx.print(res, () => [`queued ${res.job.kind} job ${res.job_id} (vibem job show ${res.job_id})`]);
     },
@@ -1277,6 +1293,10 @@ export const adminCommands: Command[] = [
         type: 'boolean',
         description: 'a private backup mirror: auto pushes skip the push_public gate (still scanned; VM-1365)',
       },
+      force: {
+        type: 'boolean',
+        description: 'a one-way mirror: a diverged branch is overwritten, the dropped commits logged (VM-1561)',
+      },
     },
     async run(ctx) {
       const name = ctx.arg('mirror') as string;
@@ -1287,8 +1307,15 @@ export const adminCommands: Command[] = [
         if (mirrors.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
           throw new UsageError(`mirror ${name} exists; change it with vibem repo mirror set`, ctx.command);
         }
-        const mirror = { name, url, credential: credential ?? null, auto: ctx.flag('auto') };
-        return [...mirrors, ctx.flag('private') ? { ...mirror, public: false } : mirror];
+        const mirror = {
+          name,
+          url,
+          credential: credential ?? null,
+          auto: ctx.flag('auto'),
+          ...(ctx.flag('private') ? { public: false } : {}),
+          ...(ctx.flag('force') ? { force: true } : {}),
+        };
+        return [...mirrors, mirror];
       });
       ctx.print(r, () => [`added mirror ${name} to ${r.name}`, ...r.mirrors.map(mirrorLine)]);
     },
@@ -1311,6 +1338,11 @@ export const adminCommands: Command[] = [
       'no-auto': { type: 'boolean', description: 'push only on request (vibem repo push-mirror)' },
       private: { type: 'boolean', description: 'a private backup mirror: auto pushes skip the push_public gate' },
       public: { type: 'boolean', description: 'a public mirror: auto pushes go through the push_public gate' },
+      force: {
+        type: 'boolean',
+        description: 'a one-way mirror: a diverged branch is overwritten, the dropped commits logged (VM-1561)',
+      },
+      'no-force': { type: 'boolean', description: 'a diverged branch fails the push and asks the owner (default)' },
     },
     async run(ctx) {
       const name = ctx.arg('mirror') as string;
@@ -1320,6 +1352,7 @@ export const adminCommands: Command[] = [
       }
       if (ctx.flag('auto') && ctx.flag('no-auto')) throw new UsageError('give --auto or --no-auto', ctx.command);
       if (ctx.flag('private') && ctx.flag('public')) throw new UsageError('give --private or --public', ctx.command);
+      if (ctx.flag('force') && ctx.flag('no-force')) throw new UsageError('give --force or --no-force', ctx.command);
       const change: Record<string, unknown> = {};
       if (ctx.str('name')) change.name = ctx.str('name');
       if (ctx.str('url')) change.url = ctx.str('url');
@@ -1329,6 +1362,8 @@ export const adminCommands: Command[] = [
       if (ctx.flag('no-auto')) change.auto = false;
       if (ctx.flag('private')) change.public = false;
       if (ctx.flag('public')) change.public = true;
+      if (ctx.flag('force')) change.force = true;
+      if (ctx.flag('no-force')) change.force = false;
       if (Object.keys(change).length === 0) throw new UsageError('nothing to change', ctx.command);
       const r = await editMirrors(ctx, (mirrors) => {
         const at = mirrorIndex(mirrors, name, ctx);
@@ -1880,6 +1915,7 @@ const mirrorLine = (m: Repo['mirrors'][number]) =>
     m.credential ? `vault ${m.credential}` : 'anonymous',
     m.auto ? 'auto' : 'manual',
     ...(m.public === false ? ['private'] : []),
+    ...(m.force ? ['one-way (force)'] : []),
   );
 
 /** `--credential S` / `--credential-value -|@file` → the mirror's `SecretInput`; undefined = not given. */

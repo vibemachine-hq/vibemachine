@@ -51,7 +51,7 @@ import { refuseAnsweredAsk } from './refs.js';
 import type { EventBus } from '../events/index.js';
 import { MERGE_SCAN_GATE } from '../git/merge-scan.js';
 import { MERGE_HOLD_GATE } from '../runs/merge.js';
-import { MIRROR_SCAN_GATE } from '../git/mirrors.js';
+import { MIRROR_RESET_GATE, MIRROR_SCAN_GATE } from '../git/mirrors.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
 import { DUPLICATE_NOTICE_KEEP, DUPLICATE_NOTICE_REOPEN, isDuplicateNotice } from '../tasks/duplicate-notice.js';
 import {
@@ -98,7 +98,7 @@ export interface InboxServiceOptions {
 }
 
 /** Thread note of a taken owner check (task VM-460); the controller's answer must carry evidence. */
-export const TAKEN_NOTE = 'Taken by the global controller (danger mode): it runs the steps and answers with evidence.';
+export const TAKEN_NOTE = 'Taken by the Controller (danger mode): it runs the steps and answers with evidence.';
 
 /** Shortest evidence a controller's answer to an owner check carries (task VM-460): a sentence, not "ok". */
 export const OWNER_CHECK_EVIDENCE_MIN = 40;
@@ -114,6 +114,7 @@ const INTERNAL_GATES = new Set([
   'package_install',
   CONFIRM_GATE,
   MIRROR_SCAN_GATE,
+  MIRROR_RESET_GATE,
   MERGE_SCAN_GATE,
   PIPELINE_GATE,
   ISSUE_INTAKE_GATE,
@@ -121,9 +122,16 @@ const INTERNAL_GATES = new Set([
 ]);
 /**
  * Gates only the owner answers, whatever danger switch is on: confirmations, blocked mirror pushes (VM-869) and
- * pipeline runs (VM-989), merges held for untrusted input (VM-856).
+ * pipeline runs (VM-989), merges held for untrusted input (VM-856), resets of diverged mirrors (VM-1561).
  */
-const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE, MERGE_SCAN_GATE, PIPELINE_GATE, MERGE_HOLD_GATE]);
+const OWNER_ONLY_GATES = new Set([
+  CONFIRM_GATE,
+  MIRROR_SCAN_GATE,
+  MIRROR_RESET_GATE,
+  MERGE_SCAN_GATE,
+  PIPELINE_GATE,
+  MERGE_HOLD_GATE,
+]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';
@@ -602,8 +610,21 @@ export class InboxService {
    * `vibem assume` (task VM-97): records the assumption on the task and raises a low-urgency `assumption` item for it
    * (options OK / Change, default OK, linked to the task and the run), in one transaction. The task's assumption
    * carries the item's marker (`(inbox <id>; open until answered)`), so answers update it like question defaults.
+   *
+   * Cards (task VM-1621, `inbox.assumption_cards`): `risky_only` (default) opens the item only for a `risky` one, `all`
+   * for each, `off` for none. Without a card the item is recorded already confirmed — `expired` with OK by `auto`, as
+   * auto-resolve leaves it — so it sits in the Archive (Change still works), on the task and in the daily digest, and
+   * nobody is notified.
    */
-  recordAssumption(task: Task, text: string, who: TaskActor): { task: Task; item: InboxItem } {
+  recordAssumption(
+    task: Task,
+    text: string,
+    who: TaskActor,
+    opts: { risky?: boolean } = {},
+  ): { task: Task; item: InboxItem } {
+    const mode = this.config(task.project_id).inbox.assumption_cards;
+    const card = mode === 'all' || (mode === 'risky_only' && opts.risky === true);
+    if (!card) return this.recordQuietAssumption(task, text, who);
     const clean = text.trim();
     if (!clean) throw new HttpError(400, 'validation_failed', 'text is required');
     const firstLine = clean.split('\n')[0]!.replace(/\s+/g, ' ').trim();
@@ -639,6 +660,52 @@ export class InboxService {
         who,
       );
       return { task: updated, item: this.repos.inbox.get(item.id) ?? item };
+    });
+  }
+
+  /** An assumption without a card (task VM-1621): see {@link recordAssumption}. */
+  private recordQuietAssumption(task: Task, text: string, who: TaskActor): { task: Task; item: InboxItem } {
+    const clean = text.trim();
+    if (!clean) throw new HttpError(400, 'validation_failed', 'text is required');
+    const firstLine = clean.split('\n')[0]!.replace(/\s+/g, ' ').trim();
+    const title = firstLine.length > 160 ? `${firstLine.slice(0, 159)}…` : firstLine;
+    const at = this.iso();
+    return this.atomic(() => {
+      const created = this.repos.inbox.create({
+        project_id: task.project_id,
+        type: 'assumption',
+        title,
+        context: `${clean}\n\nTask ${task.key}: ${task.title}`.slice(0, TEXT_MAX),
+        options: ASSUMPTION_OPTIONS,
+        default_option: ASSUMPTION_OK,
+        urgency: 'low',
+        blocking: false,
+        task_ids: [task.id],
+        run_id: who.kind === 'run' ? who.runId : null,
+        gate: null,
+        created_by: who.actor,
+      });
+      const item =
+        this.repos.inbox.update(created.id, {
+          status: 'expired',
+          answer: { option: ASSUMPTION_OK, text: null, by: AUTO_ACTOR, at },
+          thread: [
+            {
+              by: AUTO_ACTOR,
+              text:
+                'Recorded without an inbox card (inbox.assumption_cards): listed in the daily digest. Change it here ' +
+                'if it is wrong.',
+              at,
+            },
+          ],
+        }) ?? created;
+      const current = this.repos.tasks.get(task.id) ?? task;
+      const updated = this.opts.tasks.addAssumption(
+        current,
+        `${ANSWERED_ASSUMPTION_PREFIX}${clean.slice(0, TEXT_MAX - 120)} ${assumptionMarker(item.id)} recorded without a card)`,
+        who,
+      );
+      return { task: updated, item };
     });
   }
 
@@ -1510,7 +1577,7 @@ export class InboxService {
   private async discussMany(items: InboxItem[], actor: string): Promise<string | null> {
     const first = items[0]!;
     if (items.length === 1) return (await this.discuss(first, actor)).run_id;
-    const target = first.project_id ? 'the project controller' : 'the global controller';
+    const target = first.project_id ? 'the project controller' : 'the Controller';
     const record = (text: string, announce: boolean) =>
       this.atomic(() => {
         for (const item of items) {
@@ -1623,7 +1690,7 @@ export class InboxService {
    * answers it only on the owner's instruction. Returns the controller session's run id when one got the item.
    */
   async discuss(item: InboxItem, actor: string): Promise<{ run_id: string | null }> {
-    const target = item.project_id ? 'the project controller' : 'the global controller';
+    const target = item.project_id ? 'the project controller' : 'the Controller';
     const record = (text: string, announce: boolean) =>
       this.atomic(() => {
         const msg = { by: actor, text, at: this.iso() };
@@ -1672,10 +1739,10 @@ export class InboxService {
       throw new HttpError(
         409,
         'conflict',
-        'the global controller takes owner checks only in danger mode (turn it on: vibem danger on --for 2h)',
+        'the Controller takes owner checks only in danger mode (turn it on: vibem danger on --for 2h)',
       );
     }
-    if (!this.opts.takeWith) throw new HttpError(503, 'unavailable', 'the global controller is not available');
+    if (!this.opts.takeWith) throw new HttpError(503, 'unavailable', 'the Controller is not available');
     const note = (text: string) =>
       this.atomic(() => {
         const current = this.repos.inbox.get(item.id) ?? item;

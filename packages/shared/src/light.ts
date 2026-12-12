@@ -13,8 +13,14 @@ export * from './wait.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
+export {
+  OWNER_CHECK_VERIFIED_IN,
+  OWNER_CHECK_VERIFIED_IN_LABELS,
+  type OwnerCheckVerifiedIn,
+} from './schemas/owner-check.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
 export { formatTaskNext, formatTaskNote } from './format/next.js';
+export { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting, type TaskRoute } from './format/task-route.js';
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers } from './format/markers.js';
@@ -22,6 +28,7 @@ export { formatDuration, runLogEntryLines, runLogText } from './format/run-log.j
 export * from './format/transcript-scan.js';
 export { overrideAtPath, EXPLICIT_NULL } from './config/path.js';
 export { CONFIG_SHAPE, configKeysAt, configShapeAt, type ConfigShape } from './config/shape.js';
+export { expandModeDefaults, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './config/mode-defaults.js';
 export * from './permissions-catalog.js';
 export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';

@@ -175,6 +175,27 @@ describe('vibem task', () => {
       allow_tasks: false,
     });
     expect((await vibem(['task', 'rm', k4])).code).toBe(0);
+    // VM-1643: paths round-trip; commas inside braces stay in the glob; none clears.
+    const k5 = keyOf(
+      (
+        await vibem(
+          ['task', 'add', 'Paths', '--paths', './packages/{web,cli}/src/**,docs/SPEC.md', '--paths', 'e2e/x.spec.ts'],
+          { env },
+        )
+      ).out,
+    );
+    expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([
+      'packages/{web,cli}/src/**',
+      'docs/SPEC.md',
+      'e2e/x.spec.ts',
+    ]);
+    expect((await vibem(['task', 'show', k5])).out).toContain(
+      'paths: packages/{web,cli}/src/** docs/SPEC.md e2e/x.spec.ts',
+    );
+    expect((await vibem(['task', 'set', k5, '--paths', 'none'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([]);
+    expect((await vibem(['task', 'add', 'Bad', '--paths', '../etc/**'], { env })).code).not.toBe(0);
+    expect((await vibem(['task', 'rm', k5])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');
@@ -586,5 +607,119 @@ describe('vibem history', () => {
     expect((await vibem(['history', 'undo', '--since', '1h'])).code).toBe(2);
     expect((await vibem(['history', 'undo', '--actor', 'owner'])).code).toBe(2);
     expect((await vibem(['history', 'undo', '--actor', 'owner', '--since', 'yesterday'])).code).toBe(2);
+  });
+});
+
+describe('the mode that takes a task type (VM-1617)', () => {
+  it('task add/set --type say which mode takes it; a research task asking for code gets a hint, no block', async () => {
+    await project('Route Proj');
+    const env = { VIBEM_PROJECT: 'route-proj' };
+    const audit = await vibem(
+      ['task', 'add', 'Audit and remove leftovers', '--type', 'research', '--milestone', 'none'],
+      {
+        env,
+      },
+    );
+    expect(audit.code, audit.err.join('\n')).toBe(0);
+    expect(audit.out.slice(1)).toEqual([
+      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
+      expect.stringMatching(/^hint: a research task goes to a research run, .* files them as dev tasks/),
+    ]);
+    const k = keyOf(audit.out);
+    const set = await vibem(['task', 'set', k, '--type', 'chore'], { env });
+    expect(set.code, set.err.join('\n')).toBe(0);
+    expect(set.out.slice(1)).toEqual(['mode: chore → dev run']);
+    // Without --type nothing more is said; a research question without code wording gets no hint.
+    expect((await vibem(['task', 'add', 'Plain', '--milestone', 'none'], { env })).out).toHaveLength(1);
+    const question = await vibem(['task', 'add', 'Compare two caches', '--type', 'research', '--milestone', 'none'], {
+      env,
+    });
+    expect(question.out.slice(1)).toEqual([
+      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
+    ]);
+  });
+});
+
+describe('vibem task pre-gate (VM-1704)', () => {
+  it('a test run reports a failed gate with its failures; the run’s review tasks go back', async () => {
+    const p = await project('Gate Proj');
+    const t = m.db.repos.tasks.create({ project_id: p.id, title: 'Settings change' } as never);
+    const run = m.db.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [t.id],
+    } as never);
+    m.db.repos.runs.update(run.id, { status: 'succeeded' } as never);
+    const hold = m.db.repos.tasks.create({
+      project_id: p.id,
+      title: `Pre-merge gate before merging run ${run.id}`,
+      type: 'merge',
+      status: 'backlog',
+      untrusted: true,
+      labels: ['merge', 'pre-gate'],
+    } as never);
+    m.db.repos.tasks.update(t.id, { status: 'review', depends_on: [hold.id] });
+    const env = { VIBEM_TOKEN: runToken(p, 'test') };
+    expect((await vibem(['task', 'pre-gate', hold.key, 'maybe'], { env })).code).toBe(2);
+    expect((await vibem(['task', 'pre-gate', hold.key, 'failed', '--passed', '3'], { env })).code).toBe(2);
+    const res = await vibem(
+      [
+        'task',
+        'pre-gate',
+        hold.key,
+        'failed',
+        '--failure',
+        `e2e/a.spec.ts › rows :: ${t.key} :: expected 1 row`,
+        '--failure',
+        'b.test.ts › renders :: Error: boom',
+        '--passed',
+        '3',
+        '--failed',
+        '2',
+      ],
+      { env },
+    );
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out[0]).toMatch(/^pre-merge gate failed: .* {2}cancelled {2}/);
+    expect(res.out).toContain(`  sent back: ${t.key}`);
+    const back = m.db.repos.tasks.get(t.id)!;
+    expect(back.status).toBe('ready');
+    expect(back.handoff).toContain('pre-merge gate of run');
+    expect(back.handoff).toContain('Failures of this task:\n- e2e/a.spec.ts › rows: expected 1 row');
+    expect(back.handoff).toContain('Other failures:\n- b.test.ts › renders: Error: boom');
+  });
+});
+
+describe('vibem task pre-gate --and (VM-1707)', () => {
+  it('one batch passed for two holds: one report each, both settled, the note names the batch', async () => {
+    const p = await project('Batch Gate');
+    const holds = [0, 1].map(() => {
+      const run = m.db.repos.runs.create({
+        project_id: p.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never);
+      m.db.repos.runs.update(run.id, { status: 'succeeded' } as never);
+      return m.db.repos.tasks.create({
+        project_id: p.id,
+        title: `Pre-merge gate before merging run ${run.id}`,
+        type: 'merge',
+        status: 'backlog',
+        untrusted: true,
+        labels: ['merge', 'pre-gate'],
+      } as never);
+    });
+    const env = { VIBEM_TOKEN: runToken(p, 'test') };
+    const res = await vibem(['task', 'pre-gate', holds[0]!.key, 'passed', '--and', holds[1]!.key], { env });
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out.filter((l) => l.startsWith('pre-merge gate passed: '))).toHaveLength(2);
+    for (const h of holds) expect(m.db.repos.tasks.get(h.id)!.status).toBe('done');
+    const reports = m.db.repos.events.list({ type: 'run.pre_gate', project_id: p.id });
+    expect(reports.map((e) => e.data?.hold).sort()).toEqual(holds.map((h) => h.key).sort());
   });
 });

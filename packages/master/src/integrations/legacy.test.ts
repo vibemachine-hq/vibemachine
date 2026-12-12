@@ -93,7 +93,7 @@ describe('integrations migration (VM-819)', () => {
 
   it('converts every git provider, the registry setting, channels, accounts and the gitea MCP entry', async () => {
     await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
-    expect(dataMigrationRecords(db.sqlite).map((r) => r.id)).toEqual([INTEGRATIONS_MIGRATION_ID]);
+    expect(dataMigrationRecords(db.sqlite).map((r) => r.id)).toContain(INTEGRATIONS_MIGRATION_ID);
     const rows = byName(db);
     // `none` is not an integration; builtin = provider vibemachine (git + registry); webpush built in.
     expect([...rows.keys()].sort()).toEqual(
@@ -221,7 +221,7 @@ describe('integrations migration (VM-819)', () => {
     expect(roles(db).repo_host).toBe('gitea-lab');
     expect(roles(db).notify).toEqual(['webpush']); // channels unchanged: the owner's role stays
     // Removed by the owner: not recreated while the legacy record is unchanged.
-    r.integrations.delete(r.integrations.byName('telegram')!.id);
+    r.integrations.delete(r.integrations.byName('registry-tools')!.id);
     expect(syncLegacyIntegrations(db).created).toEqual([]);
     // An owner cleared on the legacy record leaves the row too; the row's own settings stay (VM-1176).
     r.gitProviders.update('gitea-lab', { owner: 'team' });
@@ -270,7 +270,9 @@ describe('integrations migration (VM-819)', () => {
       fresh.repos.gitProviders.create({ name: 'builtin', kind: 'builtin', env: true });
       expect(hasLegacyRecords(fresh)).toBe(false);
       const applied = await applyDataMigrations(fresh, DATA_MIGRATIONS, {});
-      expect(applied.map((r) => [r.id, r.backup])).toEqual([[INTEGRATIONS_MIGRATION_ID, null]]);
+      // The later data migrations (VM-1595, not infrastructure) need no backup either.
+      expect(applied.map((r) => [r.id, r.backup])).toContainEqual([INTEGRATIONS_MIGRATION_ID, null]);
+      expect(applied.every((r) => r.backup === null)).toBe(true);
       expect(fresh.repos.integrations.list().map((i) => i.name)).toContain('builtin');
       fresh.close();
     });

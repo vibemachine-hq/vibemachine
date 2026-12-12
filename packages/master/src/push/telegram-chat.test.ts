@@ -6,6 +6,7 @@
  */
 import type { EventEnvelope, InboxItem } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { putConfig } from '../../test/notify-rows.js';
 import type { MasterDatabase } from '../db/index.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService } from '../tasks/index.js';
@@ -32,7 +33,7 @@ beforeEach(() => {
   said = [];
   audits = [];
   clock = Date.parse('2026-12-07T10:00:00Z');
-  db.repos.config.put({
+  putConfig(db.repos, {
     notifications: {
       channels: ['webpush', 'telegram'],
       telegram: { bot_token_secret: 'TG_BOT', chat_id: '42', controller_chat: true },
@@ -142,7 +143,7 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
   });
 
   it('off (the default): chat messages go nowhere; replies to items still answer them', async () => {
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: { channels: ['webpush', 'telegram'], telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' } },
     });
     const { tg } = setup();
@@ -175,7 +176,7 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
     await tg.poll();
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
     expect(msg('answerCallbackQuery')[0]!.body).toMatchObject({
-      text: 'Approve this in VibeMachine: the global controller asked for it.',
+      text: 'Approve this in VibeMachine: the Controller asked for it.',
     });
     // The owner approves it in VibeMachine.
     expect(setup().inbox.answer(item, { option: 'approve' }, { kind: 'owner', actor: 'owner' })).toMatchObject({
@@ -184,7 +185,7 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
   });
 
   it('during a Telegram turn the controller cannot approve, even with controllers.allow_approvals on', async () => {
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: {
         channels: ['webpush', 'telegram'],
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42', controller_chat: true },

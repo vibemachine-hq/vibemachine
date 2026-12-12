@@ -186,4 +186,9 @@ export interface Runtime extends Extension<RuntimeCapabilities> {
   start(spec: RuntimeSpec): Promise<RuntimeHandle>;
   /** Labelled instances this runtime manages. */
   list(): Promise<RuntimeInstance[]>;
+  /**
+   * Re-adopts an instance a previous node process started (VM-1661): its output after the first `skipLines` lines, its
+   * exit, stop. No stdin. Runtimes whose instances die with the node process do not have it.
+   */
+  adopt?(id: string, opts?: { skipLines?: number }): Promise<RuntimeHandle & { running: boolean }>;
 }

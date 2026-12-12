@@ -222,11 +222,17 @@ describe('loop scenarios (task 218)', () => {
       await world.addTask('Plan the work');
       world.queue = ['loop-runaway'];
       const [run] = await world.tick();
-      expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'stopped', reason: 'guard' });
+      // VM-1656: the guard stops the run through its node (which pushes what was committed). This scripted session
+      // takes no live input, so there is no soft-stop window: it is stopped at once, with the guard's reason.
+      expect(run, world.diagnose(run)).toMatchObject({
+        mode: 'dev',
+        status: 'stopped',
+        reason: '3 refused calls in a row past the tasks_created guard (limit 3, guards.stop_after_refusals)',
+      });
+      expect(world.db.repos.runs.get(run!.id)?.stamps.soft_stop).toBeUndefined();
       // Stopped by the guard itself, not ended by the session (load-independent, VM-1173: a wall-clock bound failed
-      // under CPU load): the only end event is the guard's, at the 3rd refused task in a row (the 6th).
-      const ends = world.db.repos.events.list({ type: 'run.ended', run_id: run!.id });
-      expect(ends.map((e) => (e.data as { guard?: string }).guard)).toEqual(['tasks_created']);
+      // under CPU load): one end, at the 3rd refused task in a row (the 6th).
+      expect(world.db.repos.events.list({ type: 'run.ended', run_id: run!.id })).toHaveLength(1);
       const titles = world.db.repos.tasks.list(world.project.id).map((t) => t.title);
       expect(titles.filter((t) => t.startsWith('Follow-up'))).toEqual(['Follow-up 1', 'Follow-up 2', 'Follow-up 3']);
       const [item] = world.inbox('health');

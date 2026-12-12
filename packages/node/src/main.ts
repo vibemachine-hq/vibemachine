@@ -254,7 +254,12 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         `${new Date().toISOString()} TEST MODE: runs replay ${fake.file} (VIBEM_TEST_FAKE_RUNTIME); nothing really runs`,
       );
       replay = {
-        runtime: new ReplayRuntime(mode),
+        // Sessions on disk (VM-1661): a restarted node re-adopts them like run containers.
+        // `VIBEM_TEST_FAKE_RUNTIME_ADOPT=0` keeps them in memory: runs that are not adopted, like host runs.
+        runtime: new ReplayRuntime(
+          mode,
+          io.env.VIBEM_TEST_FAKE_RUNTIME_ADOPT === '0' ? undefined : join(nodeDataDirPath(io.env), 'replay'),
+        ),
         workspace: replayWorkspace(join(nodeDataDirPath(io.env), 'workspaces')),
         toolRegistry: replayTools.registry,
         toolInstaller: replayTools.installer,
@@ -310,6 +315,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
       gpuUsage: io.gpuUsage ?? nodeGpuUsage(new DockerEngine({ timeoutMs: 15_000 }), cfg.node_id),
       runtimes: () => caps.runs.runtimes(),
+      // Runs a node update need not drain (VM-1661).
+      adoptableRuns: () => caps.runs.adoptableRuns(),
       // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
       devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
       // System facts for the node page and `vibem node show` (task VM-133), once a minute.
@@ -400,17 +407,16 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: ${knobs.message}`);
       return 1;
     }
-    if (knobs.protocol() !== null || knobs.selfUpdate || knobs.arch || knobs.imageBuild) {
+    if (knobs.protocol() !== null || knobs.selfUpdate || knobs.arch || knobs.buildCommit() || knobs.failSmoke) {
       io.err(
         `${new Date().toISOString()} TEST MODE: node update knobs (protocol ${knobs.protocol() ?? 'real'}, arch ` +
-          `${knobs.arch ?? 'real'}${knobs.imageBuild ? ', fake image builds' : ''})`,
+          `${knobs.arch ?? 'real'}, build ${knobs.buildCommit() ?? 'real'}${knobs.failSmoke ? ', failing smoke' : ''})`,
       );
     }
     const updater = knobs.selfUpdate
       ? {
           start: knobs.selfUpdate,
-          finish: () =>
-            Promise.resolve({ action: 'nothing' as const, container: 'test-node', detail: 'test mode: no containers' }),
+          finish: (ok: boolean) => Promise.resolve(knobs.finish(ok)),
         }
       : realUpdater;
     // An update the master offered when it refused this node's protocol (task VM-448): the node exits only after the
@@ -428,6 +434,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
             active_runs: caps.runs.activeRuns(),
             ...(knobs.protocol() !== null ? { proto: knobs.protocol()! } : {}),
             ...(knobs.arch ? { arch: knobs.arch } : {}),
+            ...(knobs.buildCommit() !== null ? { build_commit: knobs.buildCommit()! } : {}),
             // Only the first hello of this process: a later one is a reconnect, not a restart.
             ...(previousExit ? { previous_exit: takePreviousExit() } : {}),
           },
@@ -444,13 +451,25 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
       // the in-process node of a master+node master (task 254).
       ...caps,
-      ...(knobs.imageBuild ? { imageBuild: knobs.imageBuild } : {}),
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
-      ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
       nodeLog,
       selfUpdate: (input) => updater.start(input),
       updateFinish: (ok) => updater.finish(ok),
+      // VM-1593 test knob: the update smoke's hello run fails once the node was updated.
+      ...(knobs.failSmoke
+        ? {
+            smokeRun: async () => ({
+              ok: false,
+              runtime: 'replay',
+              image: null,
+              exit_code: 1,
+              output: [],
+              duration_ms: 0,
+              error: 'test mode: VIBEM_TEST_FAIL_SMOKE',
+            }),
+          }
+        : {}),
       onUpdateOffer: (offer) => {
         if (offered) return;
         offered = updater
@@ -491,7 +510,14 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       },
     });
     caps.runs.attach(agent);
-    // Nothing is live after a (re)start: leftover run containers are orphans (task 269).
+    // Docker run containers of the previous node process whose runs could go on are re-adopted first (VM-1661), before
+    // the agent connects: `hello` lists them, so the master keeps them running.
+    const adopted = await caps.runs.adoptRuns().catch((err: Error) => {
+      io.err(`re-adopting run containers failed: ${err.message}`);
+      return [] as string[];
+    });
+    if (adopted.length) log(`re-adopted ${adopted.length} run(s) of the previous node process: ${adopted.join(', ')}`);
+    // Nothing else is live after a (re)start: other leftover run containers are orphans (task 269).
     // `VIBEM_NODE_REAP_ORPHANS=0` keeps them (tests on a host with other VibeMachine runs).
     if (io.env.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0') {
       void caps.runs.reapOrphans().catch((err: Error) => io.err(`orphan reaping failed: ${err.message}`));

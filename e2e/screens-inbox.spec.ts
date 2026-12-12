@@ -8,6 +8,25 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { watch, settle, check, api, base, type Item } from './helpers.js';
 
+/**
+ * Where the inbox's project, status and sort selects, the type chips and Select are: the page on desktops, the Filter
+ * and sort sheet on phones (VM-1631), opened when it is not.
+ */
+async function filtersOf(page: Page, info: TestInfo): Promise<Page | ReturnType<Page['getByRole']>> {
+  if (info.project.name !== 'phone') return page;
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' });
+  if (!(await sheet.isVisible())) await page.getByRole('button', { name: /^Filter and sort/ }).click();
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+/** Phones: closes the Filter and sort sheet (its scrim covers the page). */
+async function closeFilters(page: Page): Promise<void> {
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' });
+  if (await sheet.isVisible()) await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+}
+
 /** One part of a flow test: its routes, viewport and theme are reset when it ends. */
 async function part(page: Page, title: string, body: () => Promise<void>): Promise<void> {
   const size = page.viewportSize();
@@ -265,7 +284,7 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
             ...item,
             type: 'owner_task',
             title: 'Owner check needed: SH-14 Gitea integration on the host',
-            context: `## Steps for the owner\n${steps}\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\n${build}\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
+            context: `## Steps for the owner\n${steps}\n\n## Evidence\n- Verified in: test_machine\n- Reference: artifact 01JDEMOARTIFACT (IT log)\n- Left for the owner: real Pi\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\n${build}\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
             options: [
               { key: 'done', label: 'Done — it works' },
               { key: 'failed', label: 'Failed' },
@@ -287,6 +306,9 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
       await list.getByRole('checkbox').first().check();
       await expect(page.getByText('1 of 3 checked')).toBeVisible();
       await expect(page.getByText('Already verified by')).toBeVisible();
+      // Run evidence first (VM-1662): where the run checked it and what is left for the owner.
+      await expect(page.getByLabel('Run evidence')).toContainText('Verified in a test machine; left: real Pi');
+      await expect(page.getByLabel('Run evidence')).toContainText('01JDEMOARTIFACT');
       await expect(page.getByText('Answer **Done**')).toHaveCount(0);
       const buildBlock = page.getByTestId('owner-check-build');
       await expect(buildBlock).toContainText('Not merged yet: the work is on the run branch');
@@ -892,7 +914,8 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       ]) {
         const res = await page.request.post(`${base()}/api/v1/tasks/${bundled.key}/assumptions`, {
           headers: { authorization: `Bearer ${bot.secret}` },
-          data: { text: `${t} (${tag})` },
+          // risky: a card in the inbox (VM-1621; plain ones are recorded without one).
+          data: { text: `${t} (${tag})`, risky: true },
         });
         expect(res.ok(), await res.text()).toBe(true);
         const all = await (
@@ -959,29 +982,34 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect(page).toHaveURL(/[?&]view=fyi/);
       await expect(shopGroup).toHaveCount(0);
       await expect(replay.locator('article')).toHaveCount(3);
-      await page
+      await (
+        await filtersOf(page, info)
+      )
         .getByRole('group', { name: 'Types' })
         .getByRole('button', { name: /^Agent decisions/ })
         .click();
       await expect(page).toHaveURL(/[?&]type=assumption/);
-      await page.getByRole('combobox', { name: 'Project' }).selectOption('shop');
+      await (await filtersOf(page, info)).getByRole('combobox', { name: 'Project' }).selectOption('shop');
       await expect(page).toHaveURL(/[?&]project=shop(&|$)/);
       // The project joins the type filter, it does not replace it (VM-1410: built on the URL before the type chip).
       await expect(page).toHaveURL(/[?&]type=assumption(&|$)/);
       await expect(page.getByTestId('inbox-project')).toHaveCount(1);
       await expect(replay.locator('article')).toHaveCount(3);
+      await closeFilters(page);
       const line = page.getByRole('group', { name: 'Active filters' });
       await expect(line).toContainText('FYI');
       await expect(line).toContainText('Agent decisions');
       await shot(page, info, 'vm929-inbox-fyi-filtered');
       await page.reload();
       await expect(page.getByRole('radio', { name: /^FYI/ })).toHaveAttribute('aria-checked', 'true');
+      const filters = await filtersOf(page, info);
       await expect(
-        page.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^Agent decisions/ }),
+        filters.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^Agent decisions/ }),
       ).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue('shop');
+      await expect(filters.getByRole('combobox', { name: 'Project' })).toHaveValue('shop');
       await expect(replay.locator('article')).toHaveCount(3);
-      await page.getByRole('combobox', { name: 'Project' }).selectOption(shop.slug);
+      await filters.getByRole('combobox', { name: 'Project' }).selectOption(shop.slug);
+      await closeFilters(page);
       await page.getByRole('radio', { name: /^Needs me/ }).click();
       await expect(page).toHaveURL(/[?&]view=needs/);
       await expect(page).not.toHaveURL(/type=assumption/);
@@ -1016,6 +1044,38 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       expect(problems).toEqual([]);
     },
   );
+  await part(page, 'phones: one toolbar row, a Filter and sort sheet, one-line group heads (VM-1631)', async () => {
+    if (info.project.name !== 'phone') return;
+    const w = watch(page);
+    await page.setViewportSize({ width: 448, height: 998 });
+    await page.goto(`${base()}/inbox`);
+    await settle(page);
+    // One row: Needs me · FYI · All with counts and the Filter and sort button; no selects or chip row on the page.
+    const bar = page.getByRole('group', { name: 'Inbox filters' });
+    for (const name of [/^Needs me/, /^FYI/, /^All/]) await expect(bar.getByRole('radio', { name })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+    expect((await page.locator('[id^="inbox-item-"]').first().boundingBox())!.y).toBeLessThanOrEqual(200);
+    // Group heads are one line: "project · KEY title".
+    const head = page.getByTestId('inbox-task').first().getByRole('button').first();
+    expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
+    // Every filter of the page is in the sheet, Select too.
+    const sheet = await filtersOf(page, info);
+    for (const name of ['Project', 'Status', 'Sort']) await expect(sheet.getByRole('combobox', { name })).toBeVisible();
+    await expect(sheet.getByRole('group', { name: 'Types' })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Select items…' })).toBeVisible();
+    await check(page, w, info, 'vm1631-inbox-filters', { keepLayout: true });
+    await closeFilters(page);
+    // A project's Needs you: the project filter is a removable chip and the top bar keeps the project.
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await page.getByRole('link', { name: /^Needs you/ }).click();
+    await expect(page).toHaveURL(/\/inbox\?project=shop$/);
+    await expect(
+      page.getByRole('group', { name: 'Active filters' }).getByRole('button', { name: 'Clear the project filter' }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Back to Shop' }).click();
+    await expect(page).toHaveURL(/\/projects\/shop\/board$/);
+  });
   await part(page, 'inbox: a question group shows together, each question answered on its own (VM-927)', async () => {
     // Task VM-927: one question per card, related questions in a group. Three questions of one group show under one
     // collapsible head ("3 questions · <group>", "0 of 3 answered"); each card is answered on its own (the head counts
@@ -1214,15 +1274,21 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('b');
 
       // Resolved history of the project: the Answered status lists it, still without other projects.
-      await page.getByRole('combobox', { name: 'Status' }).selectOption('answered');
+      await (await filtersOf(page, info)).getByRole('combobox', { name: 'Status' }).selectOption('answered');
+      await closeFilters(page);
       await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
       await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
       await shot(page, info, 'vm1027-project-inbox-answered');
 
-      // The main inbox links the project's group to the project inbox.
+      // The main inbox links the project's group to the project inbox (phones, VM-1631: the sheet's Project select).
       await page.goto(`${base()}/inbox`);
-      const group = page.getByRole('region', { name: `Project ${mine.name}` });
-      await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
+      if (info.project.name === 'phone') {
+        await (await filtersOf(page, info)).getByRole('combobox', { name: 'Project' }).selectOption(mine.slug);
+        await closeFilters(page);
+      } else {
+        const group = page.getByRole('region', { name: `Project ${mine.name}` });
+        await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
+      }
       await expect(page).toHaveURL(new RegExp(`/inbox\\?project=${mine.slug}$`));
       await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
       expect(problems).toEqual([]);
@@ -1295,16 +1361,19 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       let decisions = 0;
       for (const g of await groups.all()) {
         const cards = await g.locator('article, [data-testid="fyi-bundle"]').allInnerTexts();
-        const first = cards.findIndex((c) => /agent decision/.test(c));
+        const first = cards.findIndex((c) => /^agent decision/.test(c));
         if (first < 0) continue;
         decisions++;
-        expect(cards.slice(first).every((c) => /agent decision/.test(c))).toBe(true);
+        expect(cards.slice(first).every((c) => /^agent decision/.test(c))).toBe(true);
       }
       expect(decisions).toBeGreaterThan(0);
       // The Agent decisions type chip (VM-929: one chip row at every width).
-      const chip = page.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^agent decisions/i });
+      const chip = (await filtersOf(page, info))
+        .getByRole('group', { name: 'Types' })
+        .getByRole('button', { name: /^agent decisions/i });
       await chip.click();
       await expect(page).toHaveURL(/type=assumption/);
+      await closeFilters(page);
       await check(page, w, info, 'inbox-agent-decisions');
       const items = await api<{ items: { id: string; title: string }[] }>(page, '/inbox?status=open&type=assumption');
       const target = items.items[0]!;
@@ -1480,7 +1549,7 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
                 project_id: null,
                 project_name: null,
                 until: new Date(Date.now() + 90 * 60_000).toISOString(),
-                banner: 'Danger mode: the global controller acts as you on the host',
+                banner: 'Danger mode: the Controller acts as you on the host',
                 node: null,
               },
             ],
@@ -1568,7 +1637,8 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
         allow_duplicate: true,
       });
       const texts = ['Kept raw payloads for replay', 'Used idempotency keys', 'Hashed signatures in logs'];
-      for (const t of texts) await post(page, `/tasks/${task.key}/assumptions`, { text: `${t} (${tag})` }, bot.secret);
+      for (const t of texts)
+        await post(page, `/tasks/${task.key}/assumptions`, { text: `${t} (${tag})`, risky: true }, bot.secret);
       const all = (await (
         await page.request.get(`${base()}/api/v1/inbox?status=open&type=assumption&project=${slug}&limit=200`)
       ).json()) as { items: Item[] };
@@ -1584,7 +1654,11 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       });
 
       await page.goto(`${base()}/inbox?project=${slug}`);
-      await page.getByRole('button', { name: 'Select', exact: true }).click();
+      if (info.project.name === 'phone') {
+        await (await filtersOf(page, info)).getByRole('button', { name: 'Select items…' }).click();
+      } else {
+        await page.getByRole('button', { name: 'Select', exact: true }).click();
+      }
       const bar = page.getByTestId('bulk-bar');
       await expect(bar.getByTestId('bulk-count')).toHaveText('0 selected');
       await bar.getByRole('button', { name: 'Select', exact: true }).click();
@@ -2240,7 +2314,8 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       expect(items).toHaveLength(1);
       const digest = items[0]!;
       expect(digest).toMatchObject({ urgency: 'low', options: [{ key: 'read' }] });
-      expect(digest.title).toBe('Morning digest: 1 merge · 1 milestone done · 3 waiting for you');
+      // The seeded assumptions count as agent decisions of the day (VM-1621: most have no inbox card).
+      expect(digest.title).toBe('Morning digest: 1 merge · 1 milestone done · 3 agent decisions · 3 waiting for you');
 
       await page.goto(`${base()}/inbox?type=digest`);
       await settle(page);
@@ -2253,6 +2328,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       await expect(body.getByRole('link', { name: 'Shop', exact: true })).toHaveAttribute('href', '/projects/shop');
       await expect(body.getByText('длинное название этапа')).toBeVisible();
       await expect(body.getByText('### ')).toHaveCount(0); // rendered, not raw markdown
+      await expect(body.getByText(/Agent decisions \(confirmed unless you change them\)/).first()).toBeVisible();
       await check(page, w, info, 'inbox-digest-detail');
       // A link opens its page in place (client-side), not a new tab.
       await body.getByRole('link', { name: 'Sync Music', exact: true }).click();

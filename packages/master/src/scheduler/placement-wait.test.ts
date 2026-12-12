@@ -129,7 +129,7 @@ describe('stuck placement items (VM-948)', () => {
     mdb.repos.nodes.update(master.id, { status: 'ready' } as never);
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['design']);
     expect(open()).toEqual([]);
-    expect(items()[0]!.context).toMatch(/Recovered after .+: a design run started\.$/);
+    expect(items()[0]!.context).toMatch(/Recovered after .+: a design run started\./);
 
     // A new episode that ends because the work is gone resolves too.
     for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r as Run, 'succeeded', 'done', 'test');
@@ -197,7 +197,7 @@ describe('stuck placement items (VM-948)', () => {
       ofTask: (t: never) => lanes.laneOfTask(t),
     };
     let p = project('l');
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     const web = mdb.repos.tasks.create({ project_id: p.id, title: 'web', status: 'ready' } as never);
     mdb.repos.tasks.create({ project_id: p.id, title: 'main work', status: 'ready' } as never);

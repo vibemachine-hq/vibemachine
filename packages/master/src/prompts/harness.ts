@@ -153,6 +153,10 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '032cafca0f2d7d512d773c48660a52acb10d215bb99e31cb7e2f0aa86ed0a6d1', // task VM-1074 (read an item's or task's state before asking the owner)
     'a4a8f3626c46c54f244aa8562b9dc8f0649afa717692520380fa237489f73575', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '523bc4ef2f4dbb353654166918d89c5f7610beb3ef0746f383be47c377d5b629', // task VM-1310 (secret-scan: allow marker on fake test values)
+    'e4700c54f40003ce863f90a02c0995ead0e1688ca23a89be946e9025504225d2', // task VM-1604 (task review syncs merge_to, pushes and merges the task)
+    'c68e710605373d131b1fef1c8c3f86eaf5b64bc1ce368306330947912faa049a', // task VM-1606 (cycle_full ends the run; no per-run task cap)
+    '5e4061b7679da95193e62dc8d341b30efa746a47e857b6344d9c2334d7a439a0', // task VM-1644 (new tasks carry --paths)
+    'c7d6b8e0e9fd83dff8d8b3978da2c88fcf2ac65bd65dcbdfc32b8c9bc71d9fbd', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -186,6 +190,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f6c09a35438e77b2d557ddc16678925f793692862a8db8460bbc397e870ba082', // task VM-1310 (secret-scan: allow marker on fake test values)
     '8ebcd9b70d148014474875c532bbe3180a2906a40b73c42f3a0d267166053cb5', // task VM-1437 (the gate with its default e2e selection)
     '80a74ff5ff48d5bd92cef74a4cb4b8b5b6e206e53daf9c812be321209555f611', // task VM-1498 (project test rules; moved to CLAUDE.md, VM-1547)
+    'e79a6cd836091719675e552a917f5d44354bd48652b29bc7da510e5c548bb218', // task VM-1602 (verification levels; projects without a web UI skip browser checks)
+    '25aa436ed3b970d0faa16e83255e4621058ddb81e5dd7fd49da113a3592c1afb', // task VM-1606 (a test pass verifies its work cycle)
+    '8ddd651280281db515e14da1d5eedf6347dfaf2ba3b8003a95767e6fecd071e2', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -235,6 +242,8 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '908f8958f52c98ff90f504826a7347dca5c297ba1b0b2187a630e52060b6c923', // task VM-1074 (read an item's or task's state before asking the owner)
     '2141327df0e5d472f6e739a9f3013d0f7eeda4e9df78fb0cab3b4e8d6d9fdd97', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '9e79541f3287145e1763579ede7f71438dca16a491dbe6cb4fdd0e2d1233be8f', // task VM-1310 (secret-scan: allow marker on fake test values)
+    'eb6baa10b180df247a904e6204076a202404bcfbc48c80929bef448fbcb25c18', // task VM-1617 (code a task asks for: file dev tasks)
+    '1093b5262d0858d0cc41edbef2b1521b8c602dcf1739888261b829d12c288c05', // task VM-1656 (commit the proposal before filing its follow-ups)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -257,6 +266,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '7387367b8a2144bab09a0b0826fb8696341abf20031bf354d82ddd58f8ee597a', // task VM-1074 (read an item's or task's state before asking the owner)
     '06dd9e42f064a61e2a8565269153328bcbb3b2de3feb7ee56e9349829d548180', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '9f061c78fe181253418288ea4679cf54a8d88ed24711a49fab684024e2a15417', // task VM-1310 (secret-scan: allow marker on fake test values)
+    '3839a71aa920295aa319fe893d4c1ee1292de513b5b8fc2d544a3507eae443fc', // task VM-1617 (code a task asks for: file dev tasks)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

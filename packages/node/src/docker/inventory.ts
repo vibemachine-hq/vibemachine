@@ -29,6 +29,7 @@ interface DockerContainer {
 interface DockerImage {
   Id: string;
   RepoTags?: string[] | null;
+  RepoDigests?: string[] | null;
   Created?: number;
   Size?: number;
   Labels?: Record<string, string> | null;
@@ -112,6 +113,7 @@ export async function collectInventory(
         return {
           id: i.Id,
           tags: (i.RepoTags ?? []).filter((t) => t !== '<none>:<none>').slice(0, 64),
+          digests: (i.RepoDigests ?? []).filter((d) => d.includes('@sha256:')).slice(0, 64),
           size_bytes: i.Size ?? 0,
           created_at: iso(i.Created),
           containers: usage.get(i.Id) ?? 0,

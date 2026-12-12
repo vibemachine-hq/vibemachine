@@ -8,7 +8,7 @@
 #    VIBEM_RELEASE_IMAGES_DONE=1 skips the wait: the caller runs after the images (a nightly, in images.yml itself).
 # 2. Creates the release (a stable vX.Y.Z is marked latest — install.sh resolves its default version from
 #    releases/latest; vX.Y.Z-rc.N and nightlies are pre-releases, never latest) with the notes and the assets; a
-#    release that already exists (a rerun, a second nightly of a day) gets its notes and assets replaced.
+#    release that already exists (a rerun) gets its notes and assets replaced.
 #    VIBEM_RELEASE_BUNDLES=1: then the native bundles of that run (artifact `native-bundles`, VM-1484) join the assets
 #    and SHA256SUMS. Every file in <dir>/assets is uploaded.
 # DRY_RUN=1 waits for nothing and changes nothing: it prints what it would do. Needs `gh` with GH_TOKEN and GH_REPO.

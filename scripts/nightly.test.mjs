@@ -1,7 +1,18 @@
 // scripts/nightly.mjs (VM-1360, VM-1386): the nightly gate tests the develop head once (a `Nightly gate` check on the
 // commit), and the pre-release version of a main push sorts between the release before and the next one.
 import { describe, expect, it } from 'vitest';
-import { decideGate, GATE_CHECK, gateState, nightlyVersion } from './nightly.mjs';
+import { readFileSync } from 'node:fs';
+import {
+  decideFallback,
+  decideGate,
+  FALLBACK_CRON,
+  GATE_CHECK,
+  gateState,
+  isFallback,
+  NIGHTLY_CRON,
+  nightlyVersion,
+  nightStart,
+} from './nightly.mjs';
 
 const B = 'b'.repeat(40);
 const date = new Date('2026-12-09T02:00:07Z');
@@ -80,5 +91,46 @@ describe('the nightly gate (VM-1386)', () => {
         { status: 'completed', conclusion: 'skipped', started_at: '2026-12-09T01:00:00Z' },
       ]),
     ).toBe('failure');
+  });
+});
+
+describe('the fallback Nightly (VM-1563)', () => {
+  const since = nightStart(new Date('2026-12-11T02:47:09Z'));
+  const run = (id, created_at, event = 'schedule', conclusion = 'success') => ({ id, created_at, event, conclusion });
+
+  it('a night whose scheduled run GitHub dropped gets its gate from the fallback; a night with a run does not', () => {
+    expect(since).toBe('2026-12-11T00:00:00Z');
+    // 2026-12-11: no run since midnight (the 01:00 schedule never fired); yesterday's runs do not count.
+    expect(
+      decideFallback({ runs: [run(1, '2026-12-10T14:59:00Z'), run(2, '2026-12-11T02:47:10Z')], ownId: 2, since }),
+    ).toEqual({ go: true });
+    // The night's scheduled run started (whatever its result, also while it runs): no second gate.
+    const ran = decideFallback({
+      runs: [run(3, '2026-12-11T01:21:44Z', 'schedule', null), run(4, '2026-12-11T02:47:10Z')],
+      ownId: 4,
+      since,
+    });
+    expect(ran).toEqual({
+      go: false,
+      reason: "fallback: tonight's Nightly ran already (run 3, schedule, 2026-12-11T01:21:44Z)",
+    });
+    // A run started by hand tonight counts too; a cancelled one does not.
+    expect(decideFallback({ runs: [run(5, '2026-12-11T00:30:00Z', 'workflow_dispatch')], since }).go).toBe(false);
+    expect(decideFallback({ runs: [run(6, '2026-12-11T01:20:00Z', 'schedule', 'cancelled')], since }).go).toBe(true);
+    expect(decideFallback({ runs: undefined, since }).go).toBe(true);
+  });
+
+  it('a fallback is the fallback schedule or the fallback input; nightly.yml has both crons and the input', () => {
+    expect(isFallback({ fallback: 'true', event: 'workflow_dispatch', schedule: '' })).toBe(true);
+    expect(isFallback({ fallback: 'false', event: 'schedule', schedule: FALLBACK_CRON })).toBe(true);
+    expect(isFallback({ fallback: 'false', event: 'schedule', schedule: NIGHTLY_CRON })).toBe(false);
+    expect(isFallback({ fallback: 'false', event: 'workflow_dispatch', schedule: '' })).toBe(false);
+    const yml = readFileSync(new URL('../.github/workflows/nightly.yml', import.meta.url), 'utf8');
+    expect(yml).toContain(`- cron: '${NIGHTLY_CRON}'`);
+    expect(yml).toContain(`- cron: '${FALLBACK_CRON}'`);
+    // Off the top of the hour, where GitHub delays and drops scheduled runs.
+    for (const cron of [NIGHTLY_CRON, FALLBACK_CRON]) expect(cron.split(' ')[0]).not.toBe('0');
+    expect(yml).toMatch(/FALLBACK: \$\{\{ inputs\.fallback && 'true' \|\| 'false' \}\}/);
+    expect(yml).toMatch(/fallback:\n\s+description: [^\n]+\n\s+type: boolean/);
   });
 });

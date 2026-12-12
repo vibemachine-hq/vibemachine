@@ -8,7 +8,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
-import { Check, GitFork, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
@@ -44,6 +44,8 @@ import {
   type MilestoneTableSort,
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -56,6 +58,8 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
   const tasks = useBoardTasks(project.id);
   const [form, setForm] = useState<{ milestone: MilestoneView | null } | null>(null);
   const [query, setQuery] = useState('');
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [more, setMore] = useState(false);
 
   const ms = sortMilestones(milestones.data ?? []);
   const empty = Boolean(milestones.data) && ms.length === 0;
@@ -107,8 +111,9 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {viewSwitch ? <div className="min-w-0 max-md:w-full">{viewSwitch}</div> : null}
+      {/* Phones (VM-1633): View ▾ · search · ⋮ (sort, graph) · + in one row. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
+        {viewSwitch ? <div className="min-w-0 max-md:w-auto max-md:shrink-0">{viewSwitch}</div> : null}
         {ms.length && !graph ? (
           <label className="relative flex h-9 min-w-0 flex-1 items-center max-md:h-11 md:max-w-[320px]">
             <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
@@ -116,15 +121,28 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search milestones"
+              placeholder={phone ? 'Search' : 'Search milestones'}
               aria-label="Search milestones"
               className="h-full w-full min-w-0 rounded-md border border-bd bg-s1 pr-2 pl-8 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3"
             />
           </label>
         ) : null}
+        {phone && ms.length ? (
+          <button
+            type="button"
+            aria-label="Sort and graph"
+            aria-haspopup="dialog"
+            onClick={() => setMore(true)}
+            className={`inline-flex size-11 shrink-0 items-center justify-center rounded-md border bg-s1 text-tx2 ${
+              sort !== 'order' || graph ? 'border-ac' : 'border-bd'
+            }`}
+          >
+            <EllipsisVertical size={18} aria-hidden="true" />
+          </button>
+        ) : null}
         {/* Empty: the button sits in the empty state instead (VM-424, DESIGN §6 "offer the one next action"). */}
         {empty ? null : (
-          <span className="ml-auto">
+          <span className="ml-auto max-md:ml-0">
             <Button
               kind="primary"
               onClick={() => setForm({ milestone: null })}
@@ -137,7 +155,50 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
           </span>
         )}
       </div>
-      {ms.length ? (
+      {phone && more ? (
+        <Sheet title="Milestones" label="Sort and graph" onClose={() => setMore(false)}>
+          <p className={SHEET_LABEL}>Sort</p>
+          <div role="radiogroup" aria-label="Sort milestones">
+            {(['order', 'progress', 'due'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={sort === v && !graph}
+                onClick={() => {
+                  setMore(false);
+                  setParams(
+                    (prev) => {
+                      const next = new URLSearchParams(prev);
+                      if (v === 'order') next.delete('msort');
+                      else next.set('msort', v);
+                      next.delete('graph');
+                      return next;
+                    },
+                    { replace: true },
+                  );
+                }}
+                className={`${SHEET_ROW} ${sort === v && !graph ? SHEET_ROW_ON : ''}`}
+              >
+                {SORT_LABELS[v]}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`${SHEET_ROW} ${graph ? SHEET_ROW_ON : ''}`}
+            aria-pressed={graph}
+            onClick={() => {
+              setMore(false);
+              setParam('graph', graph ? null : '1');
+            }}
+          >
+            <GitFork size={18} aria-hidden="true" className="shrink-0 text-tx2" />
+            Dependency graph
+          </button>
+        </Sheet>
+      ) : null}
+      {ms.length && !phone ? (
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-[12px] text-tx2">
           {graph ? null : (
             <>

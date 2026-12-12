@@ -98,6 +98,7 @@ const STEP_KEYS = [
   'read',
   'mcp',
   'subagent',
+  'context',
   'delay',
   'limit',
   'credits',
@@ -185,6 +186,9 @@ export function normaliseStep(raw, where = 'step') {
     }
     case 'delay':
       return { type: 'delay', ms: num(v, `${where}.delay`) };
+    case 'context':
+      // A model call whose context is this many tokens (task VM-1679: context thresholds); Claude only.
+      return { type: 'context', tokens: num(v, `${where}.context`) };
     case 'limit':
       return {
         type: 'limit',

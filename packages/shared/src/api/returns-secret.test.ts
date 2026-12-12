@@ -97,7 +97,6 @@ describe('routes returning secrets (VM-325)', () => {
         .sort(),
     ).toEqual([
       'bootstrapTestMachine',
-      'createNodeImageBootstrap',
       'createNodeJoinToken',
       'createProvisionJoinToken',
       'createProvisionToken',

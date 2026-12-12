@@ -10,7 +10,7 @@ import { named } from './registry.js';
 import { BACKUP_PARTS } from '../config/enums.js';
 
 /**
- * Known job kinds; extensions may add more (lower snake case, optionally dotted by area: `node.image_build`,
+ * Known job kinds; extensions may add more (lower snake case, optionally dotted by area: `node.update`,
  * `docker.prune`, task VM-284).
  */
 export const JOB_KINDS = [
@@ -19,12 +19,10 @@ export const JOB_KINDS = [
   'gc',
   'export',
   'import',
-  'deploy',
   'backup',
   'restore',
   'node_update',
   'prune',
-  'node.image_build',
   'docker.prune',
   'packages_update',
 ] as const;
@@ -203,7 +201,7 @@ export const PruneRequest = named(
     containers: z.boolean().optional(),
     /** Managed images without containers, except the newest of each project; default true. */
     images: z.boolean().optional(),
-    /** Managed volumes of throwaway kinds (test stacks, environments, MCP installs, jobs, browsers); default false. */
+    /** Managed volumes of throwaway kinds (test stacks, MCP installs, jobs, browsers); default false. */
     volumes: z.boolean().optional(),
     /** List only (default true): the job log and result say what would be removed. */
     dry_run: z.boolean().optional(),

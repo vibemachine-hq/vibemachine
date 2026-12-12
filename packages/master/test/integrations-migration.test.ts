@@ -682,10 +682,14 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await api('DELETE', '/integrations/gitea-new')).statusCode).toBe(200);
     expect(db.repos.gitProviders.get('gitea-new')).toBeUndefined();
 
-    // A row mirrored from a setting changes through that setting until its provider has an adapter.
+    // A row mirrored from a setting (the registry) changes through that setting until registry.* goes (VM-1695).
+    const reg = await api('PATCH', '/integrations/registry-docs', { settings: { namespace: 'other' } });
+    expect(reg.statusCode).toBe(409);
+    expect(reg.json().error.details).toMatchObject({ reason: 'legacy_setting', setting: 'registry.*' });
+    // A notification channel's row is its own record since VM-1693: edited like any integration.
     const ntfy = await api('PATCH', '/integrations/ntfy', { settings: { topic: 'other' } });
-    expect(ntfy.statusCode).toBe(409);
-    expect(ntfy.json().error.details).toMatchObject({ reason: 'legacy_setting' });
+    expect(ntfy.statusCode, ntfy.body).toBe(200);
+    expect((ntfy.json() as Integration).settings).toEqual({ topic: 'other' });
   });
 
   it('owner role changes go back to the legacy settings; legacy setting changes move the roles', async () => {

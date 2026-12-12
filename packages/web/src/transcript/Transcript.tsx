@@ -867,11 +867,11 @@ export function fitHeight(m: {
 
 /**
  * Keeps a fitted box (VM-937) as tall as {@link fitHeight} allows: measured against its scroll ancestor and its
- * column (`[data-fit-column]`), again whenever either resizes. Null while not fitted, not measured yet or on a phone
- * (below `md` the box keeps its 60vh and the page scrolls under a pinned composer).
+ * column (`[data-fit-column]`), again whenever either resizes. Null while not fitted or not measured yet. On a phone
+ * (VM-1632) the box takes that height even when its rows are fewer, so the composer sits at the bottom of the screen.
  */
-function useFitHeight(ref: RefObject<HTMLDivElement | null>, on: boolean): number | null {
-  const [height, setHeight] = useState<number | null>(null);
+function useFitHeight(ref: RefObject<HTMLDivElement | null>, on: boolean): { px: number; phone: boolean } | null {
+  const [height, setHeight] = useState<{ px: number; phone: boolean } | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!on || !el) return;
@@ -879,19 +879,21 @@ function useFitHeight(ref: RefObject<HTMLDivElement | null>, on: boolean): numbe
     const column = el.closest<HTMLElement>('[data-fit-column]');
     const phone = matchMedia('(max-width: 767.98px)');
     const measure = () => {
-      if (phone.matches) return setHeight(null);
       const box = el.getBoundingClientRect();
       const viewport = scroller ? scroller.clientHeight : window.innerHeight;
       const top = scroller ? box.top - scroller.getBoundingClientRect().top + scroller.scrollTop : box.top + scrollY;
       const below = column ? Math.max(0, column.getBoundingClientRect().bottom - box.bottom) : 0;
       const padBottom = scroller ? parseFloat(getComputedStyle(scroller).paddingBottom) || 0 : 0;
-      setHeight(fitHeight({ viewport, top, below, padBottom }));
+      const px = fitHeight({ viewport, top, below, padBottom });
+      setHeight((h) => (h?.px === px && h.phone === phone.matches ? h : { px, phone: phone.matches }));
     };
     measure();
     const ro = new ResizeObserver(measure);
     for (const t of [scroller, scroller?.firstElementChild, column]) if (t) ro.observe(t);
     addEventListener('resize', measure);
+    phone.addEventListener('change', measure);
     return () => {
+      phone.removeEventListener('change', measure);
       ro.disconnect();
       removeEventListener('resize', measure);
     };
@@ -913,7 +915,7 @@ function TranscriptBox({ boxed, fit, children }: { boxed: boolean; fit: boolean;
       <div
         ref={ref}
         data-testid="transcript-box"
-        style={height !== null ? { maxHeight: height } : undefined}
+        style={height === null ? undefined : height.phone ? { height: height.px } : { maxHeight: height.px }}
         className={`min-w-0 overflow-y-auto overscroll-contain pt-3 pr-1 [mask-image:linear-gradient(to_bottom,transparent,black_12px)] ${
           height !== null ? '' : 'max-h-[min(70vh,760px)] max-md:max-h-[60vh]'
         }`}

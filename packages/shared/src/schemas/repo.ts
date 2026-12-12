@@ -118,6 +118,12 @@ export const RepoMirror = named(
      * private backup mirror, pushed without asking (the pre-push scan still runs).
      */
     public: z.boolean().optional(),
+    /**
+     * A one-way mirror (task VM-1561; absent = false): a branch that diverged on the mirror is overwritten with the
+     * source's (force with lease), and the dropped commits go to the job log and the activity log
+     * (`repo.mirror_reset`). Without it a diverged mirror fails the push and asks the owner (gate `mirror_reset`).
+     */
+    force: z.boolean().optional(),
   }),
 );
 export type RepoMirror = z.infer<typeof RepoMirror>;

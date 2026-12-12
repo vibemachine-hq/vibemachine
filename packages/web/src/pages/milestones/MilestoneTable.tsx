@@ -12,6 +12,7 @@ import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type PointerDrag } from '../../ui/dnd.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { actorLabel, ago } from '../../ui/format.js';
 import { Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
@@ -123,7 +124,9 @@ export function MilestoneTable({
   onDetails: (m: MilestoneView) => void;
 }) {
   const client = useQueryClient();
-  const [expanded, setExpanded] = useState<string | null>(groups.current?.id ?? null);
+  // Phones (VM-1633) start with every row folded: one 64 px line each, the acceptance opens in place.
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [expanded, setExpanded] = useState<string | null>(() => (phone ? null : (groups.current?.id ?? null)));
   const [showDone, setShowDone] = useState(false);
   const [moreCheck, setMoreCheck] = useState(false);
   const [checking, setChecking] = useState<MilestoneView | null>(null);
@@ -188,7 +191,7 @@ export function MilestoneTable({
         <span />
       </div>
       {groups.current ? (
-        <Group title="Current" count={1}>
+        <Group title="Current" count={1} phoneHidden>
           {row(groups.current)}
         </Group>
       ) : null}
@@ -263,10 +266,13 @@ function Group({
   right,
   collapsed,
   onToggle,
+  phoneHidden = false,
   children,
 }: {
   title: string;
   count: number;
+  /** Phones (VM-1633): no header line (the current milestone's accent edge says it). */
+  phoneHidden?: boolean;
   right?: ReactNode;
   /** Set for a collapsible group: the header is a button. */
   collapsed?: boolean;
@@ -302,7 +308,7 @@ function Group({
           {head}
         </button>
       ) : (
-        <div className={cls}>{head}</div>
+        <div className={`${cls} ${phoneHidden ? 'max-md:sr-only' : ''}`}>{head}</div>
       )}
       {children}
     </div>
@@ -350,7 +356,7 @@ function MilestoneRow({
           if (!(e.target as HTMLElement).closest('button, a')) onToggle();
         }}
         title={drag ? 'Drag or Alt+↑/↓ to reorder' : undefined}
-        className={`${GRID} min-h-11 items-center px-3 py-[5px] text-[13px] max-md:py-2.5 ${
+        className={`${GRID} min-h-11 items-center px-3 py-[5px] text-[13px] max-md:gap-y-1 max-md:py-1 ${
           drag ? 'cursor-grab touch-pan-y' : 'cursor-pointer'
         }`}
       >
@@ -361,7 +367,7 @@ function MilestoneRow({
             {statusLine(m, info)}
           </small>
         </span>
-        <span className="col-start-2 col-end-4 row-start-2 flex min-w-0 items-center gap-2 md:col-start-3 md:col-end-4 md:row-start-1">
+        <span className="col-start-2 col-end-3 row-start-2 flex min-w-0 items-center gap-2 md:col-start-3 md:col-end-4 md:row-start-1">
           <StackedProgress m={m} breakdown={info.breakdown} />
           <span
             className="w-[8ch] shrink-0 text-right font-mono text-[11px] whitespace-nowrap text-tx2 tabular-nums"
@@ -391,7 +397,7 @@ function MilestoneRow({
           onClick={onToggle}
           aria-expanded={open}
           aria-label={`${open ? 'Collapse' : 'Expand'} ${m.key}`}
-          className="col-start-3 row-start-1 flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx md:col-start-6 max-md:size-10"
+          className="col-start-3 row-start-1 flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s3 hover:text-tx md:col-start-6 max-md:row-span-2 max-md:size-11"
         >
           {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
         </button>

@@ -154,6 +154,7 @@ interface GhCheckRun {
   name: string;
   status?: string;
   conclusion?: string | null;
+  completed_at?: string | null;
   html_url?: string | null;
   details_url?: string | null;
   output?: { title?: string | null } | null;
@@ -970,9 +971,9 @@ export class GitHubProvider implements GitProvider {
   }
 
   /** The checks of the commit a branch, tag or sha names (task VM-1359). */
-  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+  async commitChecks(name: string, ref: string, opts: { history?: boolean } = {}): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
-    return sha ? this.checksOf(name, sha, ref) : null;
+    return sha ? this.checksOf(name, sha, ref, opts.history === true) : null;
   }
 
   /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */
@@ -1053,11 +1054,11 @@ export class GitHubProvider implements GitProvider {
     return { status: 'created', sha };
   }
 
-  private async checksOf(name: string, sha: string, ref: string): Promise<BranchChecks> {
+  private async checksOf(name: string, sha: string, ref: string, history = false): Promise<BranchChecks> {
     const repo = await this.repoPath(name);
     const runs = await this.request<{ check_runs?: GhCheckRun[] }>(
       'GET',
-      `${repo}/commits/${sha}/check-runs?filter=latest&per_page=100`,
+      `${repo}/commits/${sha}/check-runs?filter=${history ? 'all' : 'latest'}&per_page=100`,
       { allow: [403, 404] },
     );
     const statuses = await this.request<{ statuses?: GhStatus[] }>(
@@ -1073,7 +1074,11 @@ export class GitHubProvider implements GitProvider {
       );
     }
     const checks: ProviderCheck[] = [
-      ...(runs.status === 200 ? (runs.body?.check_runs ?? []) : []).map(toCheck),
+      // With `history` (VM-1563) each run says when it completed: the newest completed one of a name decides.
+      ...(runs.status === 200 ? (runs.body?.check_runs ?? []) : []).map((c) => {
+        const check = toCheck(c);
+        return history && c.completed_at ? { ...check, completed_at: c.completed_at } : check;
+      }),
       ...(statuses.status === 200 ? (statuses.body?.statuses ?? []) : []).map(statusCheck),
     ];
     return { sha, checks };

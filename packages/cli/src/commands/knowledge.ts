@@ -14,6 +14,7 @@ const memoryLine = (m: Memory) =>
     m.tags.length > 0 && `#${m.tags.join(' #')}`,
     m.source,
     m.superseded_by && `superseded by ${m.superseded_by}`,
+    m.stale_at && `stale: ${oneLine(m.stale_reason ?? 'stale', 80)}`,
     m.created_at,
   );
 /** Repeatable, comma-separable list option (`--tag a --tag b,c`). */
@@ -92,6 +93,8 @@ const memoryListOptions: Command['options'] = {
     description: 'only entries with one of these tags (a,b)',
   },
   superseded: { type: 'boolean', description: 'include superseded entries' },
+  stale: { type: 'boolean', description: 'include stale entries (VM-1595)' },
+  retired: { type: 'boolean', description: 'only superseded and stale entries' },
   body: { type: 'boolean', short: 'b', description: 'print the bodies too' },
 };
 
@@ -102,7 +105,10 @@ async function listMemory(ctx: Context): Promise<void> {
   const extra = {
     ...(q ? { q } : {}),
     ...ctx.anyOf('kind', ['tag', 'tag', 'tags']),
-    ...(ctx.flag('superseded') ? { include_superseded: true } : {}),
+    // `--all` (every page) includes superseded and stale entries too (VM-1595): current ones only by default.
+    ...(ctx.flag('superseded') || ctx.flag('all') ? { include_superseded: true } : {}),
+    ...(ctx.flag('stale') || ctx.flag('all') ? { include_stale: true } : {}),
+    ...(ctx.flag('retired') ? { retired: true } : {}),
   };
   const format = ctx.flag('body')
     ? (m: Memory) => [memoryLine(m), ...(m.body ? clean(m.body).split('\n') : []).map((l) => `  ${l}`)].join('\n')
@@ -120,6 +126,11 @@ function memoryDetail(m: Memory): string[] {
     `source: ${m.source}`,
     `created: ${m.created_at}`,
     ...(m.superseded_by ? [`superseded by: ${m.superseded_by}`] : []),
+    ...(m.stale_at ? [`stale since ${m.stale_at}: ${clean(m.stale_reason ?? '')}`] : []),
+    ...(m.lane_id ? [`lane: ${m.lane_id}`] : []),
+    ...(m.until ? [`until: ${m.until}`] : []),
+    ...(m.until_task_id ? [`until task: ${m.until_task_id}`] : []),
+    ...(m.keep ? ['keep: never goes stale by itself'] : []),
     ...(m.body ? ['', ...clean(m.body).split('\n')] : []),
   ];
 }
@@ -137,6 +148,17 @@ export const knowledgeCommands: Command[] = [
       tag: { type: 'string', multiple: true, value: '<tag>', description: 'tag (repeatable)' },
       task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked task (repeatable)' },
       supersedes: { type: 'string', value: '<id>', description: 'the entry this one replaces' },
+      lane: {
+        type: 'string',
+        value: '<lane>',
+        description: 'the lane it is about: a decision goes stale when it closes',
+      },
+      until: {
+        type: 'string',
+        value: '<date|KEY>',
+        description: 'expiry: stale after this date (YYYY-MM-DD) or once this task is done or cancelled',
+      },
+      keep: { type: 'boolean', description: 'durable: never goes stale by itself (its linked tasks finishing)' },
       source: { type: 'string', value: '<source>', description: 'agent|owner|controller (default from the token)' },
     },
     async run(ctx) {
@@ -154,6 +176,9 @@ export const knowledgeCommands: Command[] = [
           ...(tags.length > 0 ? { tags } : {}),
           ...(tasks.length > 0 ? { task_ids: tasks } : {}),
           ...(ctx.str('supersedes') ? { supersedes: ctx.str('supersedes') } : {}),
+          ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
+          ...(ctx.str('until') ? { until: ctx.str('until') } : {}),
+          ...(ctx.flag('keep') ? { keep: true } : {}),
           ...(ctx.str('source') ? { source: ctx.str('source') as Memory['source'] } : {}),
         },
       });
@@ -186,7 +211,7 @@ export const knowledgeCommands: Command[] = [
   },
   {
     path: ['memory', 'set'],
-    summary: 'change a memory entry (title, body, tags, tasks, superseded-by)',
+    summary: 'change a memory entry (title, body, tags, tasks, superseded-by, stale/current, expiry, lane)',
     args: [{ name: 'id', required: true }],
     write: true,
     options: {
@@ -196,6 +221,12 @@ export const knowledgeCommands: Command[] = [
       task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked tasks (replace)' },
       'superseded-by': { type: 'string', value: '<id|none>', description: 'newer entry (none = current again)' },
       'no-tags': { type: 'boolean', description: 'remove every tag' },
+      stale: { type: 'boolean', description: 'mark it stale by hand (out of run prompts, still searchable)' },
+      current: { type: 'boolean', description: 'un-stale it: current again, and it never goes stale by itself' },
+      keep: { type: 'boolean', description: 'never goes stale by itself' },
+      'no-keep': { type: 'boolean', description: 'may go stale by itself again' },
+      until: { type: 'string', value: '<date|KEY|none>', description: 'expiry: a date, a task or none' },
+      lane: { type: 'string', value: '<lane|none>', description: 'the lane it is about, or none' },
     },
     async run(ctx) {
       const body: Record<string, unknown> = {};
@@ -209,6 +240,16 @@ export const knowledgeCommands: Command[] = [
       if (tasks.length > 0) body.task_ids = tasks;
       const sup = ctx.str('superseded-by');
       if (sup !== undefined) body.superseded_by = sup === 'none' || sup === 'null' ? null : sup;
+      if (ctx.flag('stale') && ctx.flag('current')) throw new UsageError('--stale or --current, not both', ctx.command);
+      if (ctx.flag('keep') && ctx.flag('no-keep')) throw new UsageError('--keep or --no-keep, not both', ctx.command);
+      if (ctx.flag('stale')) body.stale = true;
+      if (ctx.flag('current')) body.stale = false;
+      if (ctx.flag('keep')) body.keep = true;
+      if (ctx.flag('no-keep')) body.keep = false;
+      const until = ctx.str('until');
+      if (until !== undefined) body.until = until === 'none' ? null : until;
+      const lane = ctx.str('lane');
+      if (lane !== undefined) body.lane = lane === 'none' ? null : lane;
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const m = await ctx.call('updateMemory', { params: { id: ctx.arg('id') as string }, body });
       ctx.print(m, () => [memoryLine(m)]);

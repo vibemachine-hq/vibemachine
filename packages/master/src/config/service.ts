@@ -30,6 +30,8 @@ import {
   expiredKeys,
   PERMISSION_ROLES,
   roleDocHas,
+  expandModeDefaults,
+  migrateConfigLayer,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
   SECRET_VALUE_MAX,
@@ -161,8 +163,7 @@ function permissionChanges(before: JsonObject, next: JsonObject): JsonObject[] {
 export { SECRET_SETTING_PATHS, secretSettingPaths } from '../secrets/inline.js';
 
 /**
- * The auto-created secret's name for a setting: `notifications.telegram.bot_token_secret` → `TELEGRAM_BOT_TOKEN`,
- * `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`, `registry.secret` → `REGISTRY_TOKEN`, `registry.pull_secret` → `REGISTRY_PULL_TOKEN`.
+ * The auto-created secret's name for a setting: `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`, `registry.secret` → `REGISTRY_TOKEN`, `registry.pull_secret` → `REGISTRY_PULL_TOKEN`.
  */
 export function settingSecretName(path: string): string {
   const parts = path.split('.');
@@ -178,6 +179,13 @@ export function settingSecretName(path: string): string {
 export interface ConfigView {
   effective?: boolean | undefined;
   explain?: boolean | undefined;
+  /** `flat`: `data` with every per-mode group's `default` expanded (VM-1683, for one release). */
+  form?: 'stored' | 'flat' | undefined;
+}
+
+/** A stored layer as the client asked for it: as stored, or with its per-mode defaults expanded (VM-1683). */
+function layerData(data: JsonObject, view: ConfigView): JsonObject {
+  return view.form === 'flat' ? (expandModeDefaults(data) as JsonObject) : data;
 }
 
 function validationError(where: string, errors: { path: string; message: string }[]): HttpError {
@@ -200,7 +208,7 @@ export const OWNER_ONLY_CONFIG_PATHS = SECURITY_CONFIG_PATHS;
 const DANGER_PATH = 'controllers';
 
 /**
- * Owner-only keys the danger switch does not open either: `parallel.max_lanes` (decision 57 — only the owner decides
+ * Owner-only keys the danger switch does not open either: `parallel.dev_runs` (decision 57 — only the owner decides
  * how many dev runs of a project may spend limits at once); `host_root_setup` (decision 66, task VM-35 — it runs as
  * root on the nodes, so no agent may change it); `full_access` (decision 67, task VM-36 — sudo/root for every run);
  * `test_machines` (task VM-534 — privileged machines for runs).
@@ -282,8 +290,8 @@ const GLOBAL_CONTROLLER_KEPT = [
   'gate_hooks',
   'notifications.allow_approvals',
   'notifications.allow_approvals_channels',
-  'notifications.ntfy',
-  'notifications.telegram',
+  // The channels' destinations and credentials live on their integration rows since VM-1693: url, settings and auth
+  // there are the owner's unless permissions open `integrations.edit` (api/integrations.ts).
   'notifications.ui_url',
 ] as const;
 
@@ -524,7 +532,7 @@ export class ConfigService {
     return {
       layer: 'global',
       project_id: null,
-      data,
+      data: layerData(data, view),
       version: stored?.version ?? 0,
       updated_at: stored?.updated_at ?? null,
       ...this.view({ global: data }, view),
@@ -535,7 +543,7 @@ export class ConfigService {
     return {
       layer: 'project',
       project_id: project.id,
-      data: project.config_overrides,
+      data: layerData(project.config_overrides, view),
       version: project.version,
       updated_at: null,
       ...this.view({ global: this.globalData(), project: project.config_overrides }, view),
@@ -573,6 +581,9 @@ export class ConfigService {
       const stored = this.repos.config.get();
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
+      // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
+      const migrated = deprecatedKeys(patch);
+      patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
       const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
@@ -619,7 +630,7 @@ export class ConfigService {
         if (permissionAudit) this.auditPermissions(before as JsonObject, next, permissionAudit, actor, null);
       }
       const doc = this.global(view);
-      return warnings.length ? { ...doc, warnings } : doc;
+      return withNotes(doc, warnings, migrated.deprecated);
     });
   }
 
@@ -806,6 +817,9 @@ export class ConfigService {
       checkVersion(current, ifMatch);
       const before = current.config_overrides;
       const global = this.globalData();
+      // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
+      const migrated = deprecatedKeys(patch);
+      patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
       if (this.opts.rolePatch) {
         patch = this.opts.rolePatch(
@@ -878,7 +892,7 @@ export class ConfigService {
         }
       }
       const doc = this.project(updated, view);
-      return warnings.length ? { ...doc, warnings } : doc;
+      return withNotes(doc, warnings, migrated.deprecated);
     });
   }
 
@@ -1060,6 +1074,24 @@ export class ConfigService {
     }
     return doc as JsonObject;
   }
+}
+
+/** A patch with its retired keys mapped (VM-1601) and what the answer names for them. */
+function deprecatedKeys(patch: JsonObject): {
+  patch: JsonObject;
+  deprecated: NonNullable<ConfigDocument['deprecated']>;
+} {
+  const { doc, changes } = migrateConfigLayer(patch);
+  return { patch: doc as JsonObject, deprecated: changes.map((c) => ({ key: c.key, use: c.use, note: c.note })) };
+}
+
+/** A patch answer with its warnings and deprecated keys, each only when there are any. */
+function withNotes(
+  doc: ConfigDocument,
+  warnings: string[],
+  deprecated: NonNullable<ConfigDocument['deprecated']>,
+): ConfigDocument {
+  return { ...doc, ...(warnings.length ? { warnings } : {}), ...(deprecated.length ? { deprecated } : {}) };
 }
 
 function withActor([patch, change]: [JsonObject, DangerChange]) {

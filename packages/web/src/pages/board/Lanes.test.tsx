@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { LaneView, Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
-import { StaticRouter } from 'react-router';
+import { MemoryRouter, StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
@@ -16,6 +16,7 @@ import {
   lanesPanelOpen,
   pausedTaskKey,
   pausedText,
+  PhoneLaneLine,
 } from './Lanes.js';
 import { boardKey } from './model.js';
 
@@ -96,7 +97,7 @@ function renderBoard(path: string, opts: { lanes?: LaneView[]; max?: number; run
   c.setQueryData(boardKey(P), tasks);
   c.setQueryData(milestonesKey(P), []);
   c.setQueryData(lanesKey(P), opts.lanes ?? []);
-  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { max_lanes: opts.max ?? 1 } });
+  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { dev_runs: opts.max ?? 1 } });
   c.setQueryData(['runs', 'project', P, 'lanes'], opts.runs ?? []);
   return renderToString(
     <QueryClientProvider client={c}>
@@ -137,12 +138,12 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('href="/projects/shop/settings?section=models"');
   });
 
-  it('lanes off with a lane still open (max_lanes lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
+  it('lanes off with a lane still open (dev_runs lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
     const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1, open: true });
     expect(html).toContain('1 open · lanes off');
     expect(html).not.toContain('1 of 1');
     expect(html).not.toContain('+ Lane');
-    expect(html).toContain('Change max lanes…');
+    expect(html).toContain('Change parallel dev runs…');
   });
 
   it('open lanes: one compact item each (badge, name, state, progress), no details until one is clicked (VM-481)', () => {
@@ -302,6 +303,16 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('aria-label="Lane A menu"');
     expect(html).toContain('data-testid="lane-idle-reason"');
     expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes&amp;task=SH-4"[^>]*>Open SH-4<\/a>/);
+    // Phones (VM-1641): the blocker sits in the lane card's second line, rendered on phones only (never a hidden
+    // duplicate of the desktop state on desktop); the separate row is desktop-only.
+    expect(html).not.toContain('data-testid="lane-phone-line"');
+    const phone = renderToString(
+      <MemoryRouter>
+        <PhoneLaneLine lane={idle[0]!} run={undefined} blocker="SH-4" taskHref={(k) => `/t/${k}`} />
+      </MemoryRouter>,
+    );
+    expect(phone).toMatch(/idle<\/span>.*0\/2 done.*waits: SH-1 needs SH-4 \(backlog\).*>Open SH-4<\/a>/);
+    expect(html).toMatch(/class="[^"]*max-md:hidden"[^>]*><svg[^>]*lucide-triangle-alert/);
     // Lane B is paused: its blocker line is the paused line, its state pill says so.
     expect(html).toContain('data-testid="lane-paused"');
     expect(html).toMatch(/>paused<\/span>/);
@@ -385,6 +396,9 @@ describe('swimlane cells (VM-395)', () => {
     expect(cells[0]).toContain(`+ ${6 - SWIM_FOLD.open} more`);
     expect(html).toContain('aria-label="ready 6"');
     expect(cells[3]).toContain(`+ ${5 - SWIM_FOLD.done} more`);
+    // Phones fold done to its header with Show (VM-1641): its cards and "+ N more" are desktop-only.
+    expect(cells[3]).toContain('aria-label="Show 5 done"');
+    expect(cells[3]).not.toMatch(/<button type="button" class="flex min-w-0 flex-col(?![^"]*max-md:hidden)/);
     expect(cells[1]).toContain('max-md:hidden');
     expect(cells[0]).not.toContain('max-md:hidden');
   });
@@ -400,6 +414,20 @@ describe('swimlane header helpers (VM-1458)', () => {
     expect(blockerKey('no actionable dev task: VM-1195 waits for VM-1219 (backlog)')).toBe('VM-1219');
     expect(blockerKey('no ready dev task')).toBeNull();
     expect(blockerKey(undefined)).toBeNull();
+  });
+
+  it('idleShort: the phone lane card tail (VM-1641)', async () => {
+    const { idleShort } = await import('./Lanes.js');
+    expect(idleShort('no actionable dev task in this lane: VM-1195 waits for VM-1219 (cancelled)')).toBe(
+      'waits: VM-1195 needs VM-1219 (cancelled)',
+    );
+    expect(idleShort('no actionable dev task: A-1 waits for A-2 (backlog); A-3 is held')).toBe(
+      'waits: A-1 needs A-2 (backlog); A-3 is held',
+    );
+    expect(idleShort('no actionable dev task in this lane')).toBe('nothing ready');
+    expect(idleShort('no ready dev task in this ordered lane: every task of its list is finished or in review')).toBe(
+      'no ready dev task in this ordered lane: every task of its list is finished or in review',
+    );
   });
 });
 

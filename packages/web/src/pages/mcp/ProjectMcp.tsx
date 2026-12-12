@@ -170,6 +170,10 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
           </table>
         </ScrollX>
       )}
+      {MCP_MODES.map((m, i) => {
+        const note = views[i]?.data?.repo_host;
+        return note ? <Note key={m} tone="tx3">{`${m}: ${note}`}</Note> : null;
+      })}
       {missing.length ? <Note tone="red">{`Enabled but not in the catalog: ${missing.join(', ')}`}</Note> : null}
       {save.error ? <Note tone="red">{errorMessage(save.error)}</Note> : null}
       <div className="flex justify-end px-4 pb-3">

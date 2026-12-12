@@ -58,7 +58,7 @@ describe('it-services catalog (VM-822)', () => {
   });
 
   it('refuses heavy services without --heavy, unwired ones and unknown names with a reason', () => {
-    expect(refusal('gitlab', SERVICES.gitlab, { heavy: false })).toMatch(/heavy .*nightly.*--heavy/);
+    expect(refusal('gitlab', SERVICES.gitlab, { heavy: false })).toMatch(/heavy .*on demand.*--heavy/);
     expect(refusal('gitlab', SERVICES.gitlab, { heavy: true })).toBeNull();
     expect(refusal('harbor', SERVICES.harbor, { heavy: true })).toBeNull();
     expect(refusal('harbor', SERVICES.harbor, { heavy: false })).toMatch(/heavy/);

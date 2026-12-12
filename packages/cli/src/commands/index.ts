@@ -27,6 +27,8 @@ import { opsCommands } from './ops.js';
 import { waitCommands } from './waits.js';
 import { packageCommands } from './packages.js';
 import { runCommands } from './runs.js';
+import { cycleCommands } from './cycle.js';
+import { flakyCommands } from './flaky.js';
 import { taskCommands } from './tasks.js';
 import { toolCommands } from './tools.js';
 import { usageCommands } from './usage.js';
@@ -60,6 +62,8 @@ export const COMMANDS: readonly Command[] = [
   ...containerCommands,
   ...containerActionCommands,
   ...runCommands,
+  ...cycleCommands,
+  ...flakyCommands,
   ...testMachineCommands,
   ...toolCommands,
   ...packageCommands,

@@ -11,14 +11,10 @@
 # run id's suffix (scripts/it-docker.sh) and the test reaches the master by container name. On the host the master
 # also publishes 127.0.0.1:${VIBEM_TEST_CLUSTER_PORT:-3114}. Memory: master 384 MB, nodes 256 MB each.
 #
-# Node update (task VM-466): the master runs with VIBEM_TESTING=1 + VIBEM_TEST_NODE_UPDATE_IMAGES=present (the images
-# count as in the registry: no node here can build or pull them); the update scenario's node claims protocol 30
-# (VIBEM_TEST_PROTOCOL) and fakes the container swap (VIBEM_TEST_FAKE_SELF_UPDATE); the test restarts its container.
-# Build-only connection (task VM-531): VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x makes the images of that arch missing;
-# the scenario's node claims s390x (VIBEM_TEST_ARCH, so no other node can build them) and fakes the build
-# (VIBEM_TEST_FAKE_IMAGE_BUILD): refused for its protocol, it builds its own image over the build-only connection.
-# Prebuild (task VM-553): the test turns the automatic prebuild off (registry.prebuild_node_images) and runs a pass by
-# hand (`vibem node image build --all-arches`) with a riscv64 node (VIBEM_TEST_ARCH) that fakes the build.
+# Node update (task VM-466, VM-1581): the master claims a published release image (VIBEM_IMAGE = a stand-in
+# ghcr.io/vibemachine-hq/vibemachine:<tag>@sha256:… ref, VIBEM_IT_CLUSTER_PUBLISHED): node updates hand the node exactly
+# that ref and never build anything. The update scenario's node claims protocol 30 (VIBEM_TEST_PROTOCOL) and fakes the
+# container swap (VIBEM_TEST_FAKE_SELF_UPDATE: it records the ref instead of pulling it); the test restarts it.
 #
 # Runtime: the nodes have no Docker. Their runs use the node's test-only replay mode (VIBEM_TESTING=1 +
 # VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl, task VM-266): each session replays a recorded Codex
@@ -50,6 +46,8 @@ cd "$(dirname "$0")/.."
 . scripts/it-docker.sh
 
 image="${VIBEM_IT_CLUSTER_IMAGE:-vibemachine:dev}"
+# The stand-in published image the master claims to run (VM-1581): nothing pulls it, the fake swap records it.
+published="${VIBEM_IT_CLUSTER_PUBLISHED:-ghcr.io/vibemachine-hq/vibemachine:v0.0.0-it@sha256:$(printf 'a%.0s' $(seq 64))}"
 port="${VIBEM_TEST_CLUSTER_PORT:-3114}"
 if ! command -v docker >/dev/null; then
   echo "no docker CLI on PATH (inside a run: vibem pkg install docker-client)" >&2
@@ -245,8 +243,9 @@ fi
 id="$(docker create --name "$master" --network "$net" --label "it.cluster=vibem${suffix}" \
   --memory 384m --memory-swap 384m --pids-limit 256 "${publish[@]}" \
   -e VIBEM_ROLE=master -e VIBEM_SCHEDULER_LOCK=off -e VIBEM_LOG_LEVEL=warn \
-  -e VIBEM_NODE_LOST_AFTER_S=30 -e VIBEM_TESTING=1 -e VIBEM_TEST_NODE_UPDATE_IMAGES=present \
-  -e VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x -e "VIBEM_GIT_BASE_URL=http://${master}:3100" "$image")"
+  -e VIBEM_NODE_LOST_AFTER_S=30 -e VIBEM_TESTING=1 -e VIBEM_TEST_AUTO_UPDATE_TICK_MS=5000 -e "VIBEM_IMAGE=${published}" \
+  -e VIBEM_TEST_LIMIT_KEEP_AFTER_S=0 -e VIBEM_TEST_LIMIT_RESUME_TICK_MS=2000 \
+  -e "VIBEM_GIT_BASE_URL=http://${master}:3100" "$image")"
 docker cp - "$id:/" <"$work/overlay.tar"
 docker start "$id" >/dev/null
 
@@ -261,6 +260,7 @@ token="$(docker exec "$master" node /app/master/dist/main.js token create --name
 
 VIBEM_IT_CLUSTER=1 VIBEM_IT_CLUSTER_URL="$url" VIBEM_IT_CLUSTER_TOKEN="$token" \
   VIBEM_IT_CLUSTER_MASTER="$master" VIBEM_IT_CLUSTER_NET="$net" VIBEM_IT_CLUSTER_IMAGE="$image" \
+  VIBEM_IT_CLUSTER_PUBLISHED="$published" \
   VIBEM_IT_CLUSTER_OVERLAY="$work/overlay.tar" VIBEM_IT_CLUSTER_LABEL="it.cluster=vibem${suffix}" \
   VIBEM_IT_CLUSTER_NODE_PREFIX="$prefix" VIBEM_IT_CLUSTER_SUFFIX="$suffix" \
   VIBEM_IT_CLUSTER_FOREIGN_ARCH="$foreign" VIBEM_IT_CLUSTER_FOREIGN_IMAGE="$foreign_base" \

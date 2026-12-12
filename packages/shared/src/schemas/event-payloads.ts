@@ -126,6 +126,42 @@ const TokenMeta = loose({ id: Ulid, name: z.string(), scope: z.string() });
 export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('task.created', TaskChange))
   .define(v1('task.updated', TaskChange))
+  // A dev run's review merged the task's commits into their merge branches (task VM-1603, per-task merge).
+  .define(
+    v1(
+      'task.merged',
+      loose({
+        task_id: Ulid,
+        key: z.string(),
+        run_id: Ulid,
+        repos: z.array(
+          loose({
+            repo: z.string(),
+            base: z.string(),
+            status: z.string(),
+            sha: z.string().nullable(),
+            paths: z.array(z.string()),
+          }),
+        ),
+        /** Milliseconds from the review's merge request to its result, queue wait included (VM-1605). */
+        waited_ms: z.int().optional(),
+      }),
+    ),
+  )
+  // A dev run's per-task merge conflicted with `merge_to` (task VM-1605): the run resolves it and reviews again.
+  .define(
+    v1(
+      'task.merge_conflict',
+      loose({
+        task_id: Ulid,
+        key: z.string(),
+        run_id: Ulid,
+        repo: z.string(),
+        base: z.string(),
+        files: z.array(z.string()),
+      }),
+    ),
+  )
   .define(v1('task.deleted', loose({ id: Ulid, key: z.string() })))
   /** A note appended to a task (task VM-879): the task's id and key and the note. */
   .define(
@@ -285,6 +321,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         reverted: z.boolean().optional(),
         layer: z.enum(['global', 'project']).optional(),
         paths: z.array(z.string()).optional(),
+      }),
+    ),
+  )
+  // A stored layer rewritten at master start: its retired settings in their current form (VM-1601).
+  .define(
+    v1(
+      'config.migrated',
+      loose({
+        layer: z.enum(['global', 'project']),
+        paths: z.array(z.string()),
+        changes: z.array(loose({ key: z.string(), use: z.string().nullable(), note: z.string() })),
+        notice_id: Ulid,
       }),
     ),
   )
@@ -586,6 +634,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('run.merge_failed', RepoMerge))
   /** A run's branch held for the owner's review: the run worked on untrusted input (task VM-856). */
   .define(v1('run.merge_held', RepoMerge))
+  .define(
+    v1(
+      'run.pre_gate',
+      loose({
+        hold: z.string(),
+        result: z.enum(['passed', 'failed']),
+        tests: loose({ passed: z.number().int(), failed: z.number().int() }).optional(),
+        failures: z.array(loose({ test: z.string() })),
+        by: z.string(),
+      }),
+    ),
+  )
   .define(v1('account.created', loose({ account: Account })))
   .define(v1('account.updated', loose({ account: Account, fields: z.array(z.string()) })))
   .define(v1('account.deleted', loose({ id: Ulid, name: z.string() })))
@@ -626,6 +686,22 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     v1(
       'repo.mirrored',
       loose({ repo_id: Ulid, repo: z.string(), mirror: z.string(), branch: z.string(), sha: z.string() }),
+    ),
+  )
+  // A diverged mirror branch overwritten with the source's (task VM-1561): what it dropped.
+  .define(
+    v1(
+      'repo.mirror_reset',
+      loose({
+        repo_id: Ulid,
+        repo: z.string(),
+        mirror: z.string(),
+        branch: z.string(),
+        sha: z.string(),
+        from: z.string(),
+        dropped_count: z.number(),
+        dropped: z.array(loose({ sha: z.string(), subject: z.string() })),
+      }),
     ),
   )
   .define(

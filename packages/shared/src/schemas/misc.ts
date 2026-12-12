@@ -620,6 +620,12 @@ export const ProjectMcp = named(
     schema_tokens: z.int(),
     /** Servers in `servers` without a successful check (not in `schema_tokens`). */
     unchecked: z.array(z.string()),
+    /**
+     * Where the default list's repo host server came from (VM-1666): `gitea` kept for a Gitea repo host, or why it was
+     * dropped (another host — its integration's MCP toggle adds its own server —, or none). Absent when the mode's
+     * list is not the default one.
+     */
+    repo_host: z.string().optional(),
   }),
 );
 export type ProjectMcp = z.infer<typeof ProjectMcp>;

@@ -80,7 +80,7 @@ export class PermissionService {
     let parallelTest = false;
     if (run.mode === 'test') {
       try {
-        parallelTest = projectConfigOf(this.repos, projectId).parallel.max_test_sessions > 1;
+        parallelTest = projectConfigOf(this.repos, projectId).parallel.test_sessions > 1;
       } catch {
         parallelTest = false;
       }

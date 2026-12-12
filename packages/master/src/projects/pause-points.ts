@@ -16,6 +16,7 @@
  * no run of the project is active, no merge is in flight and none of the cycle's tasks waits for a merge or a test.
  * Resuming the active, draining project (`vibem project resume`, the header's Cancel) removes the point.
  */
+import { closeFilling } from '../tasks/cycles.js';
 import type {
   CycleFixups,
   InboxItem,
@@ -156,6 +157,8 @@ export class PausePointService {
     }
     const existing = this.draining(project.id);
     if (existing) return { ...existing, waiting: this.drainWaits(existing) };
+    // Pause after this cycle (VM-1607): the filling cycle closes at once; the drain waits for it to be verified.
+    closeFilling(repos as never, project.id, 'pause');
     const ids = new Set<string>();
     for (const t of repos.tasks.list(project.id))
       if (t.status === 'in_progress' || t.status === 'review') ids.add(t.id);

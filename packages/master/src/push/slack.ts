@@ -1,9 +1,9 @@
 /**
  * Slack channel (task VM-840): routed notifications are posted to a Slack channel through an incoming webhook or a bot
- * (`notifications.slack`: the vault secret holding the webhook URL or the bot token, the channel id for a bot). It
+ * (its `slack` integration row, VM-1693: the vault secret holding the webhook URL or the bot token, the channel id for a bot). It
  * sends through the `slack` integration adapter's `notify` facet.
  *
- * Answer buttons come with the app-level token (`notifications.slack.app_token_secret`, `xapp-…`): the master keeps a
+ * Answer buttons come with the app-level token (the row's extra secret `app_token`, `xapp-…`): the master keeps a
  * Socket Mode WebSocket open (`apps.connections.open`) and button presses arrive over it — no public interactions
  * endpoint, like Telegram's long poll. A press answers the item as the owner (approvals only while
  * `notifications.allow_approvals` allows them for Slack, checked again on the press), acknowledges the envelope and
@@ -29,6 +29,7 @@ import {
   escapeSlack,
 } from '../integrations/notify-slack.js';
 import { answerable, notificationSettings } from './answer-links.js';
+import { channelSettings } from './channel-rows.js';
 import type { PushUrgency } from './webpush.js';
 
 /** One Socket Mode connection. */
@@ -53,7 +54,7 @@ export const wsConnect: SlackConnect = (url, on) => {
 };
 
 export interface SlackDeps {
-  repos: Pick<Repositories, 'config' | 'inbox'>;
+  repos: Pick<Repositories, 'config' | 'inbox' | 'integrations'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   /** The `slack` integration adapter (default: one over `fetch`). */
   adapter?: IntegrationAdapter;
@@ -113,13 +114,14 @@ export class SlackChannel {
   /** The secrets and settings while the channel is on (`slack` in channels, the secret readable). */
   configured(): SlackConfigured | null {
     const n = notificationSettings(this.deps.repos);
-    if (!n.channels.includes('slack') || !n.slack.secret) return null;
-    const secret = this.reveal(n.slack.secret);
+    const slack = channelSettings(this.deps.repos, 'slack');
+    if (!n.channels.includes('slack') || !slack.secret) return null;
+    const secret = this.reveal(slack.secret);
     if (!secret) return null;
     return {
       secret,
-      channelId: n.slack.channel_id,
-      appToken: this.reveal(n.slack.app_token_secret),
+      channelId: slack.channel_id,
+      appToken: this.reveal(slack.app_token_secret),
       uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null,
     };
   }

@@ -1,10 +1,10 @@
 /**
- * No new task near the deadline (task VM-84): a work run (dev/test/merge) with fewer than
- * `modes.<mode>.min_minutes_for_new_task` minutes left before its time limit takes no new task — `task next` and
+ * No new task near the deadline (task VM-84): a work run (dev/test/merge) with fewer than `min_minutes_for_new_task`
+ * minutes left (derived from the run's limit, `min(30, ⌊limit / 4⌋)`, VM-1601) before its time limit takes no new task — `task next` and
  * `task start` of one it has not claimed answer 409 `too_late_in_run` with the minutes left; its own tasks stay
  * allowed, so it finishes and hands them over instead of being cut off mid-task by the time-out.
  */
-import { resolveConfig, WORK_MODES, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
+import { resolveConfig, runTimings, WORK_MODES, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 
@@ -20,8 +20,8 @@ export interface RunDeadline {
    */
   limit_minutes: number;
   /**
-   * No new task with fewer minutes left (0 = never): `modes.<mode>.min_minutes_for_new_task`, at most a quarter of the
-   * limit, so a short run length never blocks a run's first tasks.
+   * No new task with fewer minutes left (0 = never): derived from the limit, `min(30, ⌊limit / 4⌋)` (VM-1601), so a
+   * short run length never blocks a run's first tasks.
    */
   min_minutes_for_new_task: number;
 }
@@ -47,11 +47,12 @@ export function runDeadline(
   return {
     at: Date.parse(run.started_at) + limit * 60_000,
     limit_minutes: limit,
-    min_minutes_for_new_task: Math.min(mode.min_minutes_for_new_task, Math.floor(limit / 4)),
+    min_minutes_for_new_task: runTimings(limit).min_minutes_for_new_task,
   };
 }
 
 /**
+ * 409 `context_limit` when a run past its context warning (VM-1679) asks for a task it has not claimed, else
  * 409 `too_late_in_run` when a work run near its deadline asks for a task it has not claimed (`taskId`; null = `task
  * next` found none of its own).
  */
@@ -60,7 +61,7 @@ export function checkRunDeadline(
   project: Project,
   run:
     | (Pick<Run, 'mode' | 'started_at' | 'control' | 'task_ids'> & {
-        stamps?: Pick<Run['stamps'], 'max_run_minutes'> | null;
+        stamps?: (Pick<Run['stamps'], 'max_run_minutes'> & Partial<Pick<Run['stamps'], 'context_warn'>>) | null;
       })
     | undefined,
   taskId: string | null,
@@ -68,6 +69,17 @@ export function checkRunDeadline(
 ): void {
   if (!run) return;
   if (taskId !== null && run.task_ids.includes(taskId)) return;
+  // Past its context warning (VM-1679) a run finishes what it has and ends; a fresh run takes the next task.
+  const warned = run.stamps && 'context_warn' in run.stamps ? run.stamps.context_warn : undefined;
+  if (warned) {
+    throw new HttpError(
+      409,
+      'context_limit',
+      `this run's context reached ~${warned.tokens} tokens (warning at ${warned.threshold}): take no new task; ` +
+        'finish and hand over the tasks you have, write the run summary and end the run (a fresh run continues)',
+      { context_tokens: warned.tokens, threshold: warned.threshold },
+    );
+  }
   const d = runDeadline(repos, project, run);
   if (!d || d.min_minutes_for_new_task === 0) return;
   const left = Math.max(0, Math.floor((d.at - now) / 60_000));

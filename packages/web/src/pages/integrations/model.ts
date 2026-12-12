@@ -200,6 +200,7 @@ export function settingFieldsOf(i: Pick<IntegrationProviderInfo, 'provider' | 's
     placeholder: f.placeholder ?? null,
     required: f.required ?? false,
     ...(f.options ? { options: [...f.options] } : {}),
+    ...(f.boolean ? { boolean: true } : {}),
   }));
 }
 
@@ -284,7 +285,10 @@ export function extraSecretsPatch(
   return next;
 }
 
-/** Text values of the fields from stored settings (non-strings and absent keys → ''). */
+/**
+ * Text values of the fields from stored settings: a list of strings as `a, b` (email recipients), an on/off field as
+ * `'true'` or `''` (VM-1692); other non-strings and absent keys → ''.
+ */
 export function settingValues(
   fields: readonly SettingField[],
   settings: Readonly<Record<string, unknown>> | undefined,
@@ -292,6 +296,8 @@ export function settingValues(
   return Object.fromEntries(
     fields.map((f) => {
       const v = settings?.[f.key];
+      if (f.boolean) return [f.key, v === true || v === 'true' ? 'true' : ''];
+      if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return [f.key, v.join(', ')];
       return [f.key, typeof v === 'string' ? v : ''];
     }),
   );
@@ -354,7 +360,10 @@ export function withSettingFields(
   const next: Record<string, unknown> = { ...current };
   for (const f of fields) {
     const v = (values[f.key] ?? '').trim();
-    if (v) next[f.key] = v;
+    if (f.boolean) {
+      if (v === 'true') next[f.key] = true;
+      else delete next[f.key];
+    } else if (v) next[f.key] = v;
     else delete next[f.key];
   }
   return next;
@@ -522,7 +531,8 @@ export function urlProblem(url: string, needsUrl: boolean): string | null {
   } catch {
     return 'Not a valid URL.';
   }
-  if (!/^https?:$/.test(parsed.protocol)) return 'Expected an http(s) URL.';
+  // A mail server (the email integration) is smtp:// or smtps:// (VM-1693); the adapter checks its own scheme.
+  if (!/^(?:https?|smtps?):$/.test(parsed.protocol)) return 'Expected an http(s) URL (smtp(s) for a mail server).';
   if (parsed.username || parsed.password) return 'Put credentials in the secret, not in the URL.';
   return null;
 }

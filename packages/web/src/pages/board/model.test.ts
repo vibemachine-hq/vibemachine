@@ -22,6 +22,8 @@ import {
   ownerWaits,
   parsePrefs,
   phoneColumn,
+  phoneGroups,
+  barActions,
   toggleCollapsed,
   waitingAge,
   zonesOf,
@@ -44,6 +46,9 @@ import {
   patchBody,
   sourceLabel,
   taskFlags,
+  mergedFlag,
+  allCycles,
+  activeFilters,
   validateForm,
   formProblem,
   type BoardClient,
@@ -67,6 +72,7 @@ function task(over: Partial<Task> = {}): Task {
     external_url: null,
     trust_approved_by: null,
     priority: 2,
+    size: 'M',
     milestone_id: null,
     parent_id: null,
     for_task_id: null,
@@ -286,6 +292,7 @@ describe('cards, columns and filters (task 63)', () => {
       q: 'vat',
       stuck: false,
       showCancelled: false,
+      cycle: null,
     });
     expect(parseFilter(new URLSearchParams('source=bogus&mode=x')).source).toBeNull();
     const t = task({
@@ -369,6 +376,18 @@ describe('task form (task 63)', () => {
       labels: ['a', 'b'],
       priority: 0,
     });
+  });
+
+  it('paths (VM-1643): one glob per line in the form; created and patched only when changed', () => {
+    expect(createBody({ ...EMPTY_FORM, title: 'x', paths: ' packages/{web,cli}/** \n\ndocs/SPEC.md' }).paths).toEqual([
+      'packages/{web,cli}/**',
+      'docs/SPEC.md',
+    ]);
+    expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('paths');
+    const before = formOf(task({ paths: ['docs/SPEC.md'] }));
+    expect(before.paths).toBe('docs/SPEC.md');
+    expect(patchBody(before, { ...before, paths: 'docs/SPEC.md\n' })).toEqual({});
+    expect(patchBody(before, { ...before, paths: '' })).toEqual({ paths: [] });
   });
 });
 
@@ -611,6 +630,35 @@ describe('board columns (task 535)', () => {
     expect(phoneColumn([], null)).toBeUndefined();
   });
 
+  it('phone drawer bar (VM-1630): the run button, the primary actions, the rest in ⋯ with Cancel last', () => {
+    expect(barActions(task({ status: 'ready' }), 'start')).toEqual({
+      run: 'start',
+      actions: ['start'],
+      rest: ['done', 'unready', 'block', 'cancel'],
+    });
+    const held = barActions(task({ status: 'in_progress' }), 'held');
+    expect(held.actions).toEqual(['review']);
+    expect(held.rest.at(-1)).toBe('cancel');
+    expect(barActions(task({ status: 'review', owner_review: true }), null).actions).toEqual(['verify', 'done']);
+    expect(barActions(task({ status: 'review' }), null).actions).toEqual(['done', 'reject']);
+    // Every legal action is reachable: bar + ⋯ = legalActions.
+    for (const status of ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'done'] as const) {
+      const b = barActions(task({ status }), null);
+      expect([...b.actions, ...b.rest].sort()).toEqual(legalActions(task({ status })).sort());
+    }
+  });
+
+  it('phone groups (VM-1628): In progress and Review first, Done and Cancelled last', () => {
+    const order = (cols: Parameters<typeof columnViews>[1]) =>
+      phoneGroups(columnViews([], cols)).map((v) => v.column.id);
+    expect(order(simple)).toEqual(['in_progress', 'review', 'todo', 'done']);
+    const full = boardColumns('classic', true);
+    const ids = order(full);
+    expect(ids.slice(0, 2)).toEqual(['in_progress', 'review']);
+    expect(ids.slice(-2)).toEqual(['done', 'cancelled']);
+    expect(ids).toHaveLength(full.length);
+  });
+
   it('board settings: parsed field by field, collapsed columns toggle', () => {
     expect(parsePrefs(null)).toEqual(DEFAULT_PREFS);
     expect(parsePrefs('not json')).toEqual(DEFAULT_PREFS);
@@ -694,5 +742,44 @@ describe('laneSaved (VM-1308)', () => {
   it('withSavedLane leaves an unknown lane and an empty cache alone', () => {
     expect(withSavedLane(undefined, lane('A', 2))).toBeUndefined();
     expect(withSavedLane([lane('B', 1)], lane('A', 2))?.map((l) => l.key)).toEqual(['B']);
+  });
+});
+
+describe('work cycle on the board (VM-1647)', () => {
+  const rec = (sha: string, at: string) => ({ sha, at, run_id: null, base: 'b', paths: [] });
+
+  it('review cards say merged with the short sha of the newest repo merge, or not merged yet', () => {
+    expect(mergedFlag(task({ merged: null }))).toEqual({ label: 'not merged yet', tone: 'tx2' });
+    expect(mergedFlag(task({ merged: { workspace: rec('0123456789abcdef', '2026-12-12T08:00:00Z') } }))).toEqual({
+      label: 'merged 0123456',
+      tone: 'green',
+    });
+    expect(
+      mergedFlag(
+        task({
+          merged: {
+            workspace: rec('aaaaaaaaaa', '2026-12-12T08:00:00Z'),
+            internal: rec('bbbbbbbbbb', '2026-12-12T09:00:00Z'),
+          },
+        }),
+      ).label,
+    ).toBe('merged bbbbbbb +1');
+    expect(taskFlags(task({ status: 'review' })).map((f) => f.label)).toContain('not merged yet');
+    expect(taskFlags(task({ status: 'in_progress' })).map((f) => f.label)).not.toContain('not merged yet');
+  });
+
+  it('filters by cycle from the URL, lists the cycles newest first, and the chip removes it', () => {
+    const f = parseFilter(new URLSearchParams('cycle=14'));
+    expect(f.cycle).toBe(14);
+    expect(parseFilter(new URLSearchParams('cycle=x')).cycle).toBeNull();
+    expect(matchesFilter(task({ cycle_seq: 14 }), f)).toBe(true);
+    expect(matchesFilter(task({ cycle_seq: 13 }), f)).toBe(false);
+    expect(matchesFilter(task({ cycle_seq: null }), f)).toBe(false);
+    expect(isFiltered(f)).toBe(true);
+    expect(activeFilters(f, new Map())).toContainEqual({ key: 'cycle', text: 'Cycle 14' });
+    expect(clearedFilters(new URLSearchParams('cycle=14&view=list')).toString()).toBe('view=list');
+    expect(allCycles([task({ cycle_seq: 3 }), task({ cycle_seq: 14 }), task({ cycle_seq: 3 }), task()])).toEqual([
+      14, 3,
+    ]);
   });
 });

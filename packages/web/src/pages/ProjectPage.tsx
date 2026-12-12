@@ -12,7 +12,8 @@ import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
-import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
+import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
@@ -40,7 +41,10 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
-import { AutomationTab, MovedToast, movedTab, NeedsYouButton, ProjectMenu, type MovedState } from './ProjectFrame.js';
+import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
+import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
+import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
+import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -246,53 +250,108 @@ function ProjectView({
   const stats = useProjectStats(project);
   // The sidebar lists recently opened projects first (task 539).
   useEffect(() => recordRecentProject(project.id), [project.id]);
+  // Phones (VM-1632): a section's own rows in the Section sheet (the Controller's conversations).
+  const [sectionExtra, setSectionExtra] = useState<SectionExtra | null>(null);
   return (
-    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
-      <ProjectHeader
-        project={project}
-        stats={stats}
-        // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
-        compact={tab.path === 'runs' && !!runId}
-        nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
-      />
-      <MovedToast />
-      {tab.path === 'board' ? (
-        taskPageRef(rest) ? (
-          <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+    <SectionExtraSlot.Provider value={setSectionExtra}>
+      <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+        <ProjectHeader
+          project={project}
+          stats={stats}
+          current={current}
+          rest={rest}
+          sectionExtra={sectionExtra}
+          // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
+          compact={tab.path === 'runs' && !!runId}
+          nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
+        />
+        <MovedToast />
+        {tab.path === 'board' ? (
+          taskPageRef(rest) ? (
+            <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+          ) : (
+            <BoardTab project={project} />
+          )
+        ) : tab.path === 'memory' ? (
+          <MemoryPage project={project} />
+        ) : tab.path === 'workbench' ? (
+          <WorkbenchPage project={project} sub={rest.split('/')[1]} />
+        ) : tab.path === 'settings' ? (
+          <ProjectSettings project={project} />
+        ) : tab.path === 'automation' ? (
+          <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
+        ) : tab.path === 'runbooks' ? (
+          <RunbooksPage project={project} />
+        ) : tab.path === 'chats' ? (
+          <div className="flex min-w-0 flex-col gap-3">
+            {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
+            <ChatsPage project={project} chatId={runId} />
+          </div>
+        ) : tab.path === 'runs' ? (
+          runId ? (
+            <RunPage project={project} runId={runId} />
+          ) : (
+            <RunsPage project={project} />
+          )
         ) : (
-          <BoardTab project={project} />
-        )
-      ) : tab.path === 'memory' ? (
-        <MemoryPage project={project} />
-      ) : tab.path === 'workbench' ? (
-        <WorkbenchPage project={project} sub={rest.split('/')[1]} />
-      ) : tab.path === 'settings' ? (
-        <ProjectSettings project={project} />
-      ) : tab.path === 'automation' ? (
-        <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
-      ) : tab.path === 'runbooks' ? (
-        <RunbooksPage project={project} />
-      ) : tab.path === 'chats' ? (
-        <div className="flex min-w-0 flex-col gap-3">
-          {project.kind === 'workshop' && !runId ? <WorkshopSummary project={project} /> : null}
-          <ChatsPage project={project} chatId={runId} />
-        </div>
-      ) : tab.path === 'runs' ? (
-        runId ? (
-          <RunPage project={project} runId={runId} />
-        ) : (
-          <RunsPage project={project} />
-        )
-      ) : (
-        <ControllerTab project={project} />
-      )}
-    </div>
+          <ControllerTab project={project} />
+        )}
+      </div>
+    </SectionExtraSlot.Provider>
   );
 }
 
 /** The view switch above the Lanes and Milestones views; the Board's own toolbar carries the same one. */
 function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: boolean }) {
   const [, setParams] = useLiveSearchParams();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [sheet, setSheet] = useState(false);
+  const pick = (v: BoardTabView) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (v === 'kanban') next.delete('view');
+      else next.set('view', v);
+      return next;
+    });
+  };
+  if (phone) {
+    // Phones (VM-1633): the view is a button with a sheet, as in the board's toolbar (VM-1628).
+    return (
+      <>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`View: ${BOARD_VIEW_LABELS[view]}`}
+          onClick={() => setSheet(true)}
+          className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md border border-bd px-2.5 text-[13px] font-semibold text-tx hover:bg-s2"
+        >
+          {BOARD_VIEW_LABELS[view]}
+          <ChevronDown size={14} className="text-tx3" aria-hidden="true" />
+        </button>
+        {sheet ? (
+          <Sheet title="View" label="View" onClose={() => setSheet(false)}>
+            <div role="radiogroup" aria-label="View">
+              {BOARD_VIEWS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={v === view}
+                  onClick={() => {
+                    setSheet(false);
+                    pick(v);
+                  }}
+                  className={`${SHEET_ROW} ${v === view ? SHEET_ROW_ON : ''}`}
+                >
+                  {BOARD_VIEW_LABELS[v]}
+                </button>
+              ))}
+            </div>
+          </Sheet>
+        ) : null}
+      </>
+    );
+  }
   return (
     <Segmented<BoardTabView>
       label="View"
@@ -300,14 +359,7 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
       value={view}
       options={BOARD_VIEWS}
       labels={BOARD_VIEW_LABELS}
-      onChange={(v) => {
-        setParams((prev) => {
-          const next = new URLSearchParams(prev);
-          if (v === 'kanban') next.delete('view');
-          else next.set('view', v);
-          return next;
-        });
-      }}
+      onChange={pick}
     />
   );
 }
@@ -497,18 +549,25 @@ function ProjectTabsNav({
 /**
  * Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of `#main` — still the page's only
  * scroll container, so the chat's pinned composer, stick-to-bottom and the Board's fill height work as before — with
- * the tab content scrolling beneath it. Phones keep one row (name, status, Pause, Run now) plus the tabs sticky; the
- * meta line, rename/pin and the scheduler line follow below the tabs and scroll away.
+ * the tab content scrolling beneath it. The phone frame (VM-1625, design VM-1598) has no header block and no tab row:
+ * the shell's 48 px top bar shows back · name with the section ▾ (the Section sheet) · Needs you · ⋮ (Run now, Pause,
+ * rename, pin…); the status line, errors and pills follow in the page and scroll away.
  */
 function ProjectHeader({
   project,
   stats,
+  current,
+  rest,
   nav,
   compact = false,
+  sectionExtra = null,
 }: {
   project: Project;
   stats: ReturnType<typeof useProjectStats>;
+  current: ProjectTabItem;
+  rest: string;
   nav: ReactNode;
+  sectionExtra?: SectionExtra | null;
   /**
    * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
    * title) and the plain scheduler line ("Running: …") is left out — the run page says what runs. Blockers, draining
@@ -518,10 +577,9 @@ function ProjectHeader({
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const phone = useMediaQuery(PHONE_QUERY);
-  const head = useStickyHead<HTMLDivElement>();
-  const phoneName = useRef<HTMLHeadingElement>(null);
-  const nameCut = useTruncated(phoneName, phone, project.name);
+  // The phone frame (VM-1625): the name, section, Needs you and ⋮ sit in the shell's one top bar; no tab row.
+  const phone = usePhoneFrame();
+  const head = useStickyHead<HTMLDivElement>(phone);
   const [editing, setEditing] = useState(false);
   const workshop = project.kind === 'workshop';
   const refresh = (p: Project) => {
@@ -554,6 +612,8 @@ function ProjectHeader({
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
   const draining = useDraining(project.id) !== null;
+  // The phone frame's status strip (VM-1626) takes the scheduler line, draining, pause points and missing secrets.
+  const inStrip = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
   const afterCycle = usePauseAfterCycle(project.id, () => {
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
@@ -592,6 +652,7 @@ function ProjectHeader({
   const pills = (
     <>
       <KindPill kind={project.kind} />
+      {workshop ? null : <CyclePill projectId={project.id} />}
       <ProjectFullAccess projectId={project.id} />
       <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
         {[
@@ -671,86 +732,134 @@ function ProjectHeader({
       <PendingPausePoints projectId={project.id} />
     </>
   );
-  return (
-    <>
-      <div
-        ref={head}
-        data-testid="project-head"
-        className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
-      >
-        {phone ? (
-          // One row on phones: the name, its status and the actions.
-          <header className="flex min-w-0 items-center gap-2">
-            <h1
-              ref={phoneName}
-              title={project.name}
-              className="min-w-0 flex-1 truncate text-[17px] leading-6 font-[650]"
+  if (phone) {
+    // Design VM-1426/VM-1598: the state shows only when it is not the usual "active".
+    const stateText =
+      project.dormant_since && project.status === 'active'
+        ? 'dormant'
+        : draining && project.status === 'active'
+          ? 'draining'
+          : project.status === 'active'
+            ? null
+            : project.status.replace(/_/g, ' ');
+    return (
+      <>
+        <ProjectPhoneBar
+          project={project}
+          current={current}
+          rest={rest}
+          extra={sectionExtra}
+          counts={stats}
+          state={stateText}
+          draft={(t) =>
+            t.tab.path === 'controller' || t.tab.path === 'chats' ? (
+              <TabDraftDot project={project} path={t.tab.path} />
+            ) : null
+          }
+          menu={(close) => (
+            <ProjectMenuBody
+              project={project}
+              close={close}
+              onRename={() => setEditing(true)}
+              run={
+                workshop
+                  ? null
+                  : {
+                      // Paused stops only automatic starts (VM-939): Run now works.
+                      disabled:
+                        (project.status !== 'active' && project.status !== 'paused') ||
+                        run.isPending ||
+                        blocker !== null ||
+                        held !== null,
+                      reason: blocker ? `Nothing can start: ${blocker.reason}` : (held ?? undefined),
+                      modes: RUN_MODES,
+                      onRun: (m) => run.mutate({ mode: m }),
+                      onChoose: () => setChoose({ mode: '' }),
+                    }
+              }
+              pause={
+                workshop || (project.status !== 'active' && project.status !== 'paused')
+                  ? null
+                  : {
+                      paused: project.status === 'paused',
+                      disabled: pause.isPending || afterCycle.isPending,
+                      draining,
+                      onPause: () => pause.mutate(),
+                      onAfterCycle: () => afterCycle.mutate(),
+                      onResume: () => pause.mutate(),
+                    }
+              }
+              extra={workshop ? <PromoteButton project={project} onDone={refresh} /> : null}
+            />
+          )}
+        />
+        {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
+        <div className="hidden min-w-0 flex-col gap-2 has-[>:not(:empty)]:flex">
+          {editing ? title : null}
+          {scheduler && !editing && !inStrip ? (
+            <div
+              data-testid="project-status-line"
+              className={`-mx-3 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
             >
-              {project.name}
-            </h1>
-            {/* Design VM-1426: a phone shows the state only when it is not the usual "active". */}
-            {project.status === 'active' && !draining && !project.dormant_since ? null : state}
-            {actions}
-            <ProjectMenu project={project} onRename={() => setEditing(true)} />
-          </header>
-        ) : (
-          <header className="flex flex-col gap-2">
-            <div className="flex items-start gap-x-4 gap-y-2">
-              <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
-                {title}
-                {state}
-                {pills}
-              </div>
-              {actions}
+              {scheduler}
             </div>
-            {scheduler}
-          </header>
-        )}
-        {/* Phones: the one-line status sits in the sticky header too (design VM-1426: ~125 px with the tabs). */}
-        {phone && !editing ? (
-          <div
-            data-testid="project-status-line"
-            className={`-mx-3 -my-1 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
-          >
-            {scheduler}
+          ) : null}
+          {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+          {forceRun ? (
+            <StartAnyway
+              forceable={forceRun}
+              pending={run.isPending}
+              onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
+            />
+          ) : null}
+          {inStrip ? null : <SecretNeedsBanner project={project} />}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+            <KindPill kind={project.kind} />
+            <ProjectFullAccess projectId={project.id} />
           </div>
-        ) : null}
-        {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
-        {forceRun ? (
-          <StartAnyway
-            forceable={forceRun}
-            pending={run.isPending}
-            onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
+        </div>
+        {choose ? (
+          <StartRunDialog
+            project={project}
+            mode={choose.mode}
+            onClose={() => setChoose(null)}
+            onStarted={(r) => {
+              setChoose(null);
+              void navigate(`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`);
+            }}
           />
         ) : null}
-        <SecretNeedsBanner project={project} />
-        {nav}
-      </div>
-      {phone ? (
-        <div className="flex min-w-0 flex-col gap-2 empty:hidden">
-          {editing ? (
-            <>
-              {title}
-              {scheduler}
-            </>
-          ) : (
-            <>
-              {/* The sticky name is cut: the part that scrolls away carries it in full (VM-423; no hover on touch). */}
-              {nameCut ? (
-                <p className="text-[15px] leading-5 font-[650] break-words" data-testid="project-full-name">
-                  {project.name}
-                </p>
-              ) : null}
-              {/* Rename, pin and the slug are in the ⋮ menu (VM-1440); the kind and full-access pills stay here. */}
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
-                <KindPill kind={project.kind} />
-                <ProjectFullAccess projectId={project.id} />
-              </div>
-            </>
-          )}
+      </>
+    );
+  }
+  return (
+    <div
+      ref={head}
+      data-testid="project-head"
+      className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
+    >
+      <header className="flex flex-col gap-2">
+        <div className="flex items-start gap-x-4 gap-y-2">
+          <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
+            {title}
+            {state}
+            {pills}
+          </div>
+          {actions}
         </div>
+        {scheduler}
+      </header>
+      {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+      {forceRun ? (
+        <StartAnyway
+          forceable={forceRun}
+          pending={run.isPending}
+          onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
+        />
       ) : null}
-    </>
+      <SecretNeedsBanner project={project} />
+      {nav}
+    </div>
   );
 }
 
@@ -770,29 +879,11 @@ function RenameAndPin({ project, onRename }: { project: Project; onRename: () =>
   );
 }
 
-/** Whether a single-line, ellipsised element is cut (re-measured when it resizes or `deps` change). */
-function useTruncated(ref: { current: HTMLElement | null }, ...deps: unknown[]): boolean {
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) {
-      setCut(false);
-      return;
-    }
-    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1);
-    measure();
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    ro?.observe(el);
-    return () => ro?.disconnect();
-  }, deps);
-  return cut;
-}
-
 /**
  * Publishes the sticky block's height on `#main` (task VM-71): `scroll-padding-top` so scrolled-to elements land below
  * it, and `--vm-head` for sticky elements inside the content (`top-[var(--vm-head)]`).
  */
-function useStickyHead<T extends HTMLElement>() {
+function useStickyHead<T extends HTMLElement>(phone: boolean) {
   const ref = useRef<T | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -811,7 +902,8 @@ function useStickyHead<T extends HTMLElement>() {
       main.style.removeProperty('--vm-head');
       main.style.scrollPaddingTop = '';
     };
-  }, []);
+    // The phone frame has no sticky block (VM-1625): re-attach when the layout switches.
+  }, [phone]);
   return ref;
 }
 
@@ -1154,6 +1246,37 @@ function TabDraftDot({ project, path }: { project: Project; path: 'controller' |
   const chats = useHasDraft(`chat:${project.id}:`);
   const has = path === 'chats' ? chats : controller || (project.kind !== 'workshop' && chats);
   return has ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null;
+}
+
+/**
+ * The work cycle pill of the project header (task VM-1607): the filling cycle's number and fill (`cycle 4 · 3/10`),
+ * blue while a test pass verifies an earlier one; its title spells out both. Nothing before the first cycle.
+ */
+function CyclePill({ projectId }: { projectId: string }) {
+  const cycles = useQuery({
+    queryKey: ['cycle', projectId],
+    queryFn: () => api.ops.getProjectCycle({ params: { id: projectId } }),
+    refetchInterval: 30_000,
+  });
+  const c = cycles.data;
+  const shown = c?.filling ?? c?.testing ?? null;
+  if (!c || !shown) return null;
+  const describe = (v: NonNullable<typeof shown>) =>
+    `cycle ${v.seq} ${v.state}: ${v.tasks.total} of ${v.size} tasks (${v.tasks.in_progress} in progress, ` +
+    `${v.tasks.review} in review, ${v.tasks.verified} verified)${v.closed_by ? `, closed early: ${v.closed_by}` : ''}`;
+  const title = [c.filling, c.testing]
+    .filter((v) => v !== null)
+    .map((v) => describe(v))
+    .join('\n');
+  const testing = c.testing?.state === 'testing';
+  return (
+    <span title={title} data-testid="cycle-pill">
+      <Pill tone={testing ? 'blue' : 'gray'} mono>
+        cycle {shown.seq} · {shown.tasks.total}/{shown.size}
+        {testing && c.filling ? ` · cycle ${c.testing!.seq} testing` : testing ? ' testing' : ''}
+      </Pill>
+    </span>
+  );
 }
 
 /**

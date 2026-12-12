@@ -21,6 +21,6 @@
     "master_*": "re-based 2026-12-08 (VM-1212) on the amd64 node (steamdeck, --fast, median of 3): one-byte module sources (scripts/latin1-dist.mjs after the build) take the idle heap 71.9 -> 65.6 MB and idle RSS 179.5 -> 172.2 MB; the load peak is unchanged. Before: re-based 2026-12-07 (VM-1127) on the amd64 node (steamdeck, --fast, median of 3 runs): +15 MB heap is code growth, not a leak. On this host the 2026-12-05 tree (6ab1bd11) still measures 56.6 MB, and an idle empty master shows the same +16 MB with no load. master/shared/node dist JS grew 6.3 -> 8.8 MB over 646 commits. In heap snapshots that is retained module sources +4 MB (two-byte strings, VM-1212), bytecode +3.8 MB and zod schema internals 12.4k -> 16.8k. Earlier: load metrics VM-761, idle after a full GC VM-768",
     "node_rss_idle_mb": "re-based 2026-12-05 on the same amd64 node after VM-762 (node loads @vibem/shared/node): 124 -> 100.5 MB",
     "others": "earlier values (2026-11-28, arm64)",
-    "cli_*": "kept: VM-1127 split the CLI bundle (lazy command modules), cold 81 -> 64 ms on the amd64 node, back within the 2026-11-28 arm64 values"
+    "cli_*": "kept: re-measured 2026-12-12 (VM-1639) on the idle amd64 node (steamdeck, load 0.1): cold 64-66 ms, warm 57-58 ms at 4668ad75; the gate's 114.9/109 ms came from a busy node (all 8 CPUs busy reproduces 85-175/118-152 ms). Before: VM-1127 split the CLI bundle (lazy command modules), cold 81 -> 64 ms on the amd64 node, back within the 2026-11-28 arm64 values"
   }
 }

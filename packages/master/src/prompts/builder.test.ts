@@ -47,10 +47,13 @@ describe('renderHarness (task 142)', () => {
   it('dev and test runs hand checks they cannot do to the owner (task VM-113)', () => {
     for (const mode of ['dev', 'test'] as const) {
       const text = render(mode, D);
-      expect(text).toContain('commit, then `vibem task wait-owner <KEY> -m "<steps on this build, not main>"');
+      expect(text).toContain('commit, then `vibem task wait-owner <KEY> -m "<steps on\n   this build, not main>"');
       expect(text).toContain('the item gets your pushed branch and how to test it');
-      expect(text).toContain('record each command with its error');
-      expect(text).toContain('Never leave a\n   task in review with only "needs the owner/host" in the handoff.');
+      // Run evidence first (task VM-1662).
+      expect(text).toContain('`vibem test-machine create`, fixtures) and keep an artifact or run-log reference');
+      expect(text).toContain('--verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left');
+      expect(text).toContain('(none: `--reason "<why>"`)');
+      expect(text).toContain('Never leave a task in review with only "needs the owner/host" in the handoff.');
     }
     expect(render('merge', D)).not.toContain('wait-owner');
   });
@@ -67,22 +70,12 @@ describe('renderHarness (task 142)', () => {
 
   it('every option value renders its own block text', () => {
     const variants: [SeededMode, Partial<Builder[SeededMode]>, RegExp][] = [
+      ['dev', { verification: 'minimal' }, /run\s+only\s+the\s+tests\s+you\s+added\s+or\s+changed/],
       [
         'dev',
-        { targeted_tests: false },
-        /Implement it with tests; its test strategy is its acceptance\. Before each commit\s+typecheck\s+and\s+lint/,
+        { verification: 'full' },
+        /also\s+run\s+the\s+project's\s+full\s+quality\s+gate\s+including\s+its\s+e2e\s+tests[\s\S]*In\s+the\s+handoff\s+list\s+what\s+you\s+ran\./,
       ],
-      ['dev', { full_gate: 'if_code_changed' }, /If you changed code, run the\s+project's\s+full\s+quality\s+gate/],
-      ['dev', { full_gate: 'always' }, /Run the project's full\s+quality\s+gate\s+once\s+before\s+you\s+finish/],
-      ['dev', { verification: 'full' }, /Run the full unit\s+suite\s+once\s+before\s+you\s+finish\./],
-      [
-        'dev',
-        { allow_e2e: true },
-        /Do\s+not\s+run\s+the\s+full\s+quality\s+gate;\s+test\s+runs\s+do\.\s+In\s+the\s+handoff\s+list\s+what\s+you\s+ran\./,
-      ],
-      ['dev', { max_tasks: 2 }, /has nothing for you or after 2 tasks in this run\s+— not earlier\./],
-      ['dev', { max_tasks: null }, /Finish only when `vibem next` has nothing for you\./],
-      ['test', { max_tasks: 3 }, /up to 3 in this run/],
       ['dev', { subagents: 0 }, /## Subagents\nDo not use subagents\./],
       ['dev', { subagents: 3 }, /You may run up to 3 subagents in parallel/],
       ['dev', { subagents: 1 }, /You may run up to 1 subagent in parallel/],
@@ -92,7 +85,7 @@ describe('renderHarness (task 142)', () => {
         /## Not allowed in this run\nDo not:\n- start Docker containers\n- call real AI provider/,
       ],
       ['dev', { extra: 'Prefer small commits.' }, /## Additional instructions \(dev runs\)\nPrefer small commits\./],
-      ['test', { full_suite: 'when_review' }, /When tasks wait in review, run the project's full test suites/],
+      ['test', { verification: 'queue' }, /1\. Check only the tasks you verify, no full suites/],
       ['test', { may_write_tests: false }, /5\. Do not change tests or product code/],
       ['test', { focus: ['checkout', 'login'] }, /## Focus\nExplore especially:\n- checkout\n- login/],
       ['merge', { ask_owner: 'always' }, /Every conflict that is not purely mechanical goes to the owner/],
@@ -111,26 +104,44 @@ describe('renderHarness (task 142)', () => {
     }
     // UI checks can be turned off.
     expect(render('dev', opts('dev', { ui_checks: 'off' }))).not.toContain('## Web UI checks');
-    expect(render('test', opts('test', { browser_checks: 'never' }))).not.toContain('## Web UI checks');
+    // Test runs always check the UI (VM-1602): the whole app at `full`, the changed pages at `queue`.
+    expect(render('test', D)).toContain('A project without a web UI skips these checks');
+    expect(render('test', opts('test', { verification: 'queue' }))).toContain(
+      'Check only the pages the tasks you verify changed, not the whole app.',
+    );
+  });
+
+  it('each verification level renders its own steps per mode (VM-1602, snapshots)', () => {
+    for (const verification of ['minimal', 'targeted', 'full'] as const) {
+      const r = renderHarness('dev', { options: opts('dev', { verification }) });
+      const steps = r.blocks.find((b) => b.id === 'dev.steps')!;
+      expect(steps.options).toEqual(verification === D.dev.verification ? [] : ['prompt_builder.dev.verification']);
+      expect(steps.text.split('\n').every((l) => l.length <= 120)).toBe(true);
+      expect(steps.text, `dev ${verification}`).toMatchSnapshot();
+    }
+    const focus = ['checkout'];
+    for (const verification of ['queue', 'full'] as const) {
+      const r = renderHarness('test', { options: opts('test', { verification, focus }) });
+      const ids = r.blocks.map((b) => b.id);
+      // Exploration of the focus areas belongs to `full` only.
+      expect(ids.includes('focus'), `test ${verification}`).toBe(verification === 'full');
+      for (const id of ['test.steps', 'ui_checks']) {
+        const block = r.blocks.find((b) => b.id === id)!;
+        expect(block.text.split('\n').every((l) => l.length <= 120)).toBe(true);
+        expect(block.text, `test ${verification} ${id}`).toMatchSnapshot();
+      }
+    }
   });
 
   it('blocks name the options that shaped them; an edited mode prompt keeps the added blocks', () => {
     const r = renderHarness('dev', {
-      options: opts('dev', { full_gate: 'always', forbid: ['sudo'] }),
+      options: opts('dev', { verification: 'full', forbid: ['sudo'] }),
       extra: { global: 'Global rule.', project: 'Project rule.' },
     });
     expect(r.blocks.map((b) => [b.id, b.options])).toEqual([
       ['title', []],
       ['protocol', []],
-      [
-        'dev.steps',
-        [
-          'prompt_builder.dev.targeted_tests',
-          'prompt_builder.dev.verification',
-          'prompt_builder.dev.allow_e2e',
-          'prompt_builder.dev.full_gate',
-        ],
-      ],
+      ['dev.steps', ['prompt_builder.dev.verification']],
       ['ui_checks', []],
       ['forbid', ['prompt_builder.dev.forbid']],
       ['extra.global', ['prompt_builder.extra']],
@@ -158,9 +169,9 @@ describe('effectiveHarness (task 142)', () => {
       base: null,
       project_id: project.id,
     });
-    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { full_gate: 'always' } } } as never);
+    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { subagents: 2 } } } as never);
     const p = mdb.repos.projects.update(project.id, {
-      config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { max_tasks: 1 } } },
+      config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { verification: 'full' } } },
     } as never)!;
     const h = effectiveHarness(mdb.repos, p, 'dev');
     expect(h.text).toContain('## Additional instructions (global)\nGlobal rule.');
@@ -173,11 +184,10 @@ describe('effectiveHarness (task 142)', () => {
       { path: 'prompt_builder.extra', source: 'project' },
     ]);
     expect(h.blocks.find((b) => b.id === 'dev.steps')?.sources).toEqual([
-      { path: 'prompt_builder.dev.targeted_tests', source: 'default' },
-      { path: 'prompt_builder.dev.verification', source: 'default' },
-      { path: 'prompt_builder.dev.allow_e2e', source: 'default' },
-      { path: 'prompt_builder.dev.full_gate', source: 'global' },
-      { path: 'prompt_builder.dev.max_tasks', source: 'project' },
+      { path: 'prompt_builder.dev.verification', source: 'project' },
+    ]);
+    expect(h.blocks.find((b) => b.id === 'subagents')?.sources).toEqual([
+      { path: 'prompt_builder.dev.subagents', source: 'global' },
     ]);
     expect(h.tokens).toBeGreaterThan(500);
     // Context providers and their budgets (task 164).
@@ -214,7 +224,10 @@ describe('effectiveHarness (task 142)', () => {
     } as never);
     const edited = effectiveHarness(mdb.repos, p, 'test');
     expect(edited.base).toEqual({ scope: 'project', version: 1 });
-    expect(edited.text).toMatch(/^# Our test run\n\n## Additional instructions \(global\)/);
+    // Option blocks (tests beside dev by default, VM-1608) follow the edited base, then the layered instructions.
+    expect(edited.text).toMatch(
+      /^# Our test run\n\n## Dev runs work beside this test run\n[\s\S]*\n## Additional instructions \(global\)/,
+    );
   });
 
   it('full machine access (VM-36): every action allowed, its own block, for every work mode', () => {
@@ -233,24 +246,37 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, null, 'dev').text).not.toContain('Full machine access');
   });
 
-  it('a test run beside dev (VM-183) is told others merge meanwhile and to pull before committing; only with the flag', () => {
+  it('a test run beside dev (VM-183, default since VM-1608) is told others merge meanwhile and to pull; not when exclusive', () => {
     const project = mdb.repos.projects.create({ slug: 'beside', name: 'Beside' });
-    expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('Dev runs work beside this test run');
-    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { concurrent_test: true } } } as never);
-    const p = mdb.repos.projects.get(project.id)!;
-    const test = effectiveHarness(mdb.repos, p, 'test').text;
+    const test = effectiveHarness(mdb.repos, project, 'test').text;
     expect(test).toContain('## Dev runs work beside this test run');
+    expect(test).toContain('`parallel.tests` is beside_dev');
     expect(test).toContain('git pull --rebase');
-    expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Dev runs work beside this test run');
+    expect(effectiveHarness(mdb.repos, project, 'dev').text).not.toContain('Dev runs work beside this test run');
+    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { tests: 'exclusive' } } } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    expect(effectiveHarness(mdb.repos, p, 'test').text).not.toContain('Dev runs work beside this test run');
   });
 
   it('parallel test sessions (VM-333): a test run is told to take tasks only through vibem next; only above 1', () => {
     const project = mdb.repos.projects.create({ slug: 'shared', name: 'Shared' });
     expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('Other test runs share the review queue');
-    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { test_sessions: 2 } } } as never);
     const p = mdb.repos.projects.get(project.id)!;
     expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('## Other test runs share the review queue');
     expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Other test runs share the review queue');
+  });
+
+  it('a pre-merge gate (VM-1706): test runs are told to settle offered gates first; only with gate commands', () => {
+    const project = mdb.repos.projects.create({ slug: 'gated', name: 'Gated' });
+    expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('## Pre-merge gates come first');
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { merge: { pre_gate: { commands: ['pnpm test'] } } },
+    } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('## Pre-merge gates come first');
+    expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('vibem task pre-gate <hold> passed|failed');
+    expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Pre-merge gates come first');
   });
 
   it('dev and test prompts have no deploy block any more (VM-991: pipelines replace environments)', () => {
@@ -269,13 +295,13 @@ describe('effectiveHarness (task 142)', () => {
     const saved = effectiveHarness(mdb.repos, project, 'dev');
     expect(`${saved.blocks.map((b) => b.text).join('\n\n')}\n`).toBe(saved.text);
     const draft = effectiveHarness(mdb.repos, project, 'dev', {
-      prompt_builder: { extra: 'Draft rule.', dev: { full_gate: 'always' } },
+      prompt_builder: { extra: 'Draft rule.', dev: { verification: 'full' } },
     });
     expect(draft.text).toContain('Global rule.');
     expect(draft.text).toContain('Draft rule.');
     expect(draft.text).not.toBe(saved.text);
     expect(draft.blocks.find((b) => b.id === 'dev.steps')?.sources).toContainEqual({
-      path: 'prompt_builder.dev.full_gate',
+      path: 'prompt_builder.dev.verification',
       source: 'project',
     });
     // Nothing was saved.
@@ -284,7 +310,7 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, null, 'dev', { prompt_builder: null }).text).not.toContain('Global rule.');
     // Invalid drafts throw the config validation error (the route answers 400).
     expect(() =>
-      effectiveHarness(mdb.repos, project, 'dev', { prompt_builder: { dev: { full_gate: 'sometimes' } } }),
-    ).toThrow(/full_gate/);
+      effectiveHarness(mdb.repos, project, 'dev', { prompt_builder: { dev: { verification: 'sometimes' } } }),
+    ).toThrow(/verification/);
   });
 });

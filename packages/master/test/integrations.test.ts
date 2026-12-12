@@ -252,6 +252,21 @@ describe('integrations API (VM-817)', () => {
     ]);
   });
 
+  it('offers a boolean setting as an on/off field (VM-1692)', () => {
+    const schema = z.object({ allow_self_signed: z.boolean().optional(), count: z.number().optional() }).passthrough();
+    expect(settingsFields([{ key: 'chat', label: 'Chat', boolean: true }], schema)).toEqual([
+      { key: 'chat', label: 'Chat', help: null, placeholder: null, required: false, boolean: true },
+      {
+        key: 'allow_self_signed',
+        label: 'Allow self signed',
+        help: null,
+        placeholder: null,
+        required: false,
+        boolean: true,
+      },
+    ]);
+  });
+
   it('validates provider, kinds, auth, settings and allowed projects', async () => {
     const bad = async (body: object) =>
       (await api('POST', '/integrations', { name: 'x', provider: 'fakehub', ...body })).json().error;

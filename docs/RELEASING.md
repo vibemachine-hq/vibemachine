@@ -10,29 +10,37 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
 
 ## Branches
 
-The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested main → release tag**.
+The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested main → release tag**.
 
 - `develop` is where work lands: runs merge into it (the repos' `merge_to`) and VibeMachine's own test runs gate every
   change (the full gate with e2e). GitHub runs no CI on develop pushes.
-- Every night `.github/workflows/nightly.yml` (01:00 UTC; by hand: Actions › Nightly › Run workflow, `force` to test
-  a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
+- Every night `.github/workflows/nightly.yml` (01:17 UTC, a fallback schedule at 02:47 UTC; by hand: Actions › Nightly
+  › Run workflow, `force` to test a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
   perf off; static checks, unit tests and build + e2e as parallel jobs, VM-1497) as the commit check **`Nightly gate`**
   (the final job, red unless all three succeeded). A head that passed it already is not tested again, a red one is
   (a flaky failure gets its second night); the job summary says why (`scripts/nightly.mjs`). On a night without a gate
   the job still runs and only repeats the earlier result, because GitHub reports a skipped job's check as green: the
-  newest `Nightly gate` check of a commit is green only after a green gate.
+  newest `Nightly gate` check of a commit is green only after a green gate. GitHub's schedule is best effort (VM-1563:
+  the 2026-12-10 01:00 run started at 14:59, the 2026-12-11 one never ran), so the crons sit off the top of the hour
+  and a **fallback** — the second cron, and the master's pipeline **`nightly-dispatch`**
+  (`docs/pipelines/nightly-dispatch.yaml`, 05:20 owner time, starts nightly.yml with `fallback: true`) — tests only
+  when no Nightly started that night (UTC) yet.
 - `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
   `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges into `main` the newest
   of the last 50 `develop` commits whose `Nightly gate` check is green: a fast-forward where `main` has nothing of its
   own, else a merge commit; exactly the checked commit, also when `develop` moved on since the gate (VM-1405: runs
   merge into `develop` all day; the newer commits wait for the next night). No green gate among them leaves `main`
-  alone and the step says why. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
+  alone and is no failure (VM-1563): the run succeeds with `promote` skipped, its reason naming the head's gate and
+  linking its newest run. A green gate counts while a second Nightly on the same commit still runs. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
   App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
 - A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
-  merged); the tag builds the release images (`vX.Y.Z`, `latest`) and the GitHub Release.
-  When the pipeline also pushes `main` to the tagged commit, that main run publishes no nightly: a main push whose
-  commit carries the tag `v<package.json version>` skips, and the runs of one commit are serialised, so only the tag's
-  run writes the commit's `sha-<short>` last (VM-1474).
+  merged) and is the tested main build of that commit, not rebuilt (VM-1589): the tag's Images run copies the
+  commit's `sha-<short>` images of both packages to `vX.Y.Z` (+ `latest` for a stable version) byte for byte
+  (`scripts/image-retag.mjs`: the same digest, the same SBOM and provenance attestations) and fails when the commit
+  is not on `main` or has no such build. The images keep the stamp of the nightly they were published as
+  (`X.Y.Z-nightly.YYYYMMDD+<sha>`, also their labels); a master running `…:vX.Y.Z` reports `X.Y.Z` as a release
+  (`VIBEM_IMAGE` names the tag of that nightly's version), and the release's native bundles are stamped `X.Y.Z`.
+  `latest` or a `sha-<short>` reference shows the nightly stamp. The GitHub Release follows (`release.yml`).
 
 So a release is: let the nightly flow carry `develop` to `main` (its version is set already, step 2; notes are
 optional, step 3), then start the release pipeline and approve it (step 5). The pipeline tags `main` and moves
@@ -51,9 +59,10 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
   version and `sha-<short>`; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both images are out the
   job *Nightly pre-release* (VM-1476) tags the commit `X.Y.Z-nightly.YYYYMMDD` (install.sh `--version` and the
   self-update of install.sh installs read the compose files and install.sh by that name) and publishes a GitHub
-  pre-release of it (never Latest: `v0.5.0` stays the latest release) with the same files as a release and the
-  changes since the previous pre-release as notes ([Release notes](#release-notes)). A second push on the same day
-  moves that day's tag and replaces its pre-release. Masters on the `prerelease` channel offer it with those notes.
+  pre-release of it (never Latest: the newest stable release stays Latest) with the same files as a release and the
+  changes since the previous pre-release as notes ([Release notes](#release-notes)). Nightly tags are immutable
+  (VM-1588): a second main push on the same day leaves that day's tag and pre-release untouched; its images get only
+  `sha-<short>`, `main` and `nightly`, and the *Release metadata* job says so in a notice. Masters on the `prerelease` channel offer it with those notes.
   The newest 14 nightlies are kept: `scripts/prune-nightlies.sh` (same job) deletes older nightly pre-releases with
   their git tags, and older nightly tags without a pre-release (`VIBEM_NIGHTLY_KEEP`, `DRY_RUN=1` to see what it
   would delete); releases, rcs and the images on GHCR stay. The moving git tag `nightly` of earlier builds is gone
@@ -148,25 +157,24 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    After a change of the files, update the saved pipelines (`vibem pipeline set <name> -f <file> -p vibe-machine`): release.yaml got
    `next-version` with VM-1479.
 
-   Up to v0.5.0 the release pipeline merged `develop` into `main` itself and tagged the merge commit (VM-1361);
-   v0.5.0 was cut that way.
+   Earlier releases merged `develop` into `main` as part of the release (VM-1361).
 
 6. **By hand** (only when the pipelines cannot run, owner). GitHub is the repo itself (`origin` =
-   `https://github.com/vibemachine-hq/vibemachine.git`), not a mirror: bring `main` to the nightly-tested develop commit
-   and push the branch and the tag there directly, with the owner's own GitHub login:
+   `https://github.com/vibemachine-hq/vibemachine.git`): tag the already-promoted `main` commit and push only the tag,
+   with the owner's own GitHub login:
 
    ```sh
-   git fetch origin && git checkout main && git merge --ff origin/develop   # a develop head with a green Nightly gate
-   git tag -a v$v -m "VibeMachine v$v" && git push origin main v$v
+   git fetch origin main && git checkout main
+   git tag -a v$v -m "VibeMachine v$v" && git push origin v$v
    ```
 
-   `main`'s ruleset lets only the App and the bypass list update it: the push needs the owner on that list (e.g. the
-   Organization admin role). Backup mirrors of the repo (a Gitea, for example) get `main` with the next mirror push
-   and never need the tag: the workflows run on GitHub only.
+   `main`'s ruleset lets only the App and the bypass list update it; the tag push needs no bypass. The workflows run
+   on GitHub only.
 
 7. **Watch the workflows.**
-   - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.
-   - **Release** checks the tag, writes the notes, waits for that Images run (up to 120 min), then creates the GitHub
+   - **Images** copies the commit's `sha-<short>` images to `vX.Y.Z` (+ `latest`) on GHCR (job *Release …*, a
+     minute; nothing is built) and cuts the native bundles.
+   - **Release** checks the tag, writes the notes, waits for that Images run, then creates the GitHub
      Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, the native bundles
      `vibemachine-<version>-linux-{amd64,arm64}.tar.gz` + `.sha256` (job *Native bundles* of that Images run, VM-1484;
      nightlies get them too) and `SHA256SUMS` over all of them. If the images
@@ -178,8 +186,8 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    - `curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/v$v/install.sh | sh -s -- --version v$v`
      on a clean machine, or `scripts/install-it.sh` (it installs the GHCR images of `v<package.json version>`).
    - `docker pull ghcr.io/vibemachine-hq/vibemachine:v$v` works anonymously on amd64 and arm64.
-   - A master on the previous release shows the update in Settings > Updates (Check now). Update now finishes
-     healthy.
+   - A master on the previous release shows the update in Settings > Updates (Check now) with the command that
+     installs it; that command (install.sh --update, or the deployment's own) finishes healthy.
 
 ## Release notes
 

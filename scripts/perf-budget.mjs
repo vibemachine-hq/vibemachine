@@ -20,7 +20,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { tmpdir } from 'node:os';
+import { availableParallelism, loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -75,6 +75,18 @@ export function compare(measured, baseline) {
         value - base >= (MIN_DELTA[METRICS[name]] ?? 0),
     };
   });
+}
+
+/** A node whose 1-minute load average is at least this share of its CPUs is too busy for trustworthy timings … */
+export const BUSY_LOAD = 0.5;
+
+/**
+ * … and the report says so (VM-1639: the gate measured the CLI right after e2e, its start-up looked 2x slower and
+ * re-measured on an idle node matched the baseline). Returns the note, or null on a quiet node.
+ */
+export function busyNote(load1, cpus) {
+  if (!(cpus > 0) || load1 < cpus * BUSY_LOAD) return null;
+  return `node busy at the start (load ${load1.toFixed(1)} on ${cpus} CPUs): timings may be inflated; re-measure on an idle node before blaming the code or updating the baseline`;
 }
 
 /** The report lines (`name value (baseline, change)` and a WARN line per regression). */
@@ -352,6 +364,8 @@ async function main() {
     },
   });
   const notes = [];
+  const busy = busyNote(loadavg()[0], availableParallelism());
+  if (busy) notes.push(busy);
   let bin = values['cli-bin'];
   let bundleDir;
   if (!bin) {

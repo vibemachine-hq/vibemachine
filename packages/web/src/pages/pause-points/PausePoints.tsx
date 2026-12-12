@@ -76,7 +76,7 @@ function useInvalidate(projectId: string) {
   };
 }
 
-function useRemovePoint(projectId: string) {
+export function useRemovePoint(projectId: string) {
   const invalidate = useInvalidate(projectId);
   return useMutation({
     mutationFn: (pid: string) => api.ops.deletePausePoint({ params: { id: projectId, pid } }),

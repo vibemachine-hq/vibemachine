@@ -10,6 +10,7 @@ import type { MergeBranchInput } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeGitProvider } from '../src/git/fake.js';
 import {
+  DISPATCH_YAML,
   PROMOTE_YAML,
   releaseMaster,
   SET_VERSION_YAML,
@@ -76,6 +77,31 @@ describe('nightly-promote pipeline (VM-1388)', () => {
     expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
   });
 
+  it('its dry-run resolves the gate while a second Nightly on the same commit still runs (VM-1564)', async () => {
+    const id = await m.addRelease(PROMOTE_YAML);
+    git.checks.set(`vibemachine:${DEV}`, [
+      { name: 'Nightly gate', state: 'pending', url: null, description: '' },
+      { name: 'Nightly gate', state: 'success', url: null, description: '', completed_at: '2026-12-11T08:50:59Z' },
+    ]);
+    const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    const steps = plan.body.steps as { name: string; checks: { check: string; status: string; detail: string }[] }[];
+    const gate = steps.find((s) => s.name === 'gate')!.checks.find((c) => c.check === 'git')!;
+    expect(gate).toMatchObject({ status: 'ok' });
+    expect(gate.detail).toContain(`${DEV.slice(0, 12)} (the head)`);
+    expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+    // A newer red run on the same commit is red: nothing to promote.
+    git.checks.set(`vibemachine:${DEV}`, [
+      { name: 'Nightly gate', state: 'success', url: null, description: '', completed_at: '2026-12-11T08:50:59Z' },
+      { name: 'Nightly gate', state: 'failure', url: null, description: '', completed_at: '2026-12-11T08:51:24Z' },
+    ]);
+    const red = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+    const redSteps = red.body.steps as { name: string; checks: { check: string; status: string; detail: string }[] }[];
+    expect(redSteps.find((s) => s.name === 'gate')!.checks.find((c) => c.check === 'git')!.detail).toContain(
+      'failing: Nightly gate',
+    );
+  });
+
   it('promotes the tested develop head into main; a red or missing gate leaves main alone', async () => {
     const id = await m.addRelease(PROMOTE_YAML);
     const run = await m.promote(id);
@@ -100,13 +126,18 @@ describe('nightly-promote pipeline (VM-1388)', () => {
       { name: 'Nightly gate', state: 'failure', url: null, description: '' },
     ]);
     const red = await m.promote(id);
-    expect(status(red)).toMatchObject({ gate: 'failed' });
-    expect(red.steps.find((s) => s.name === 'gate')!.error).toBe(
-      `no green Nightly gate on the last 1 commits of develop (newest ${next.slice(0, 12)}): nothing to promote`,
+    // Nothing to promote is no failure (VM-1563): the run succeeds, promote is skipped with the reason.
+    expect(red.status, JSON.stringify(red.steps)).toBe('succeeded');
+    expect(status(red)).toMatchObject({ gate: 'succeeded', promote: 'skipped' });
+    expect(red.steps.find((s) => s.name === 'promote')!.error).toBe(
+      `skipped: no green Nightly gate on the last 1 commits of develop (newest ${next.slice(0, 12)}; head ${next.slice(0, 12)}: failing: Nightly gate): nothing to promote`,
     );
     git.checks.set(`vibemachine:${next}`, [{ name: 'CI', state: 'success', url: null, description: '' }]);
     const none = await m.promote(id);
-    expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no green Nightly gate on the last 1 commits');
+    expect(none.status).toBe('succeeded');
+    expect(none.steps.find((s) => s.name === 'promote')!.error).toContain(
+      'no green Nightly gate on the last 1 commits',
+    );
     expect(git.merges).toHaveLength(1);
     expect(git.heads.get('vibemachine:main')).toBe(DEV);
   });
@@ -161,6 +192,29 @@ describe('nightly-promote pipeline (VM-1388)', () => {
     expect(run.steps.find((s) => s.name === 'promote')!.error).toContain('merges only branch heads: nothing merged');
     expect(git.merges).toEqual([]);
     expect(git.heads.get('vibemachine:main')).toBe(MAIN);
+  });
+});
+
+describe('nightly-dispatch pipeline (VM-1563)', () => {
+  it('saves as shipped and starts the Nightly on develop with fallback; its dry-run names the workflow', async () => {
+    const id = await m.addRelease(DISPATCH_YAML);
+    const created = await m.call('GET', `/pipelines/${id}`, m.owner);
+    expect(created.body).toMatchObject({
+      name: 'nightly-dispatch',
+      approval: false,
+      triggers: [{ type: 'schedule', cron: '20 5 * * *' }, { type: 'manual' }],
+    });
+    const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+    expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+    expect(JSON.stringify(plan.body)).toContain('would start nightly.yml on develop');
+    const run = await m.promote(id);
+    expect(run.status, JSON.stringify(run.steps)).toBe('succeeded');
+    expect(git.dispatched).toEqual([
+      { repo: 'vibemachine', workflow: 'nightly.yml', ref: 'develop', inputs: { fallback: 'true' } },
+    ]);
+    const step = run.steps.find((s) => s.name === 'nightly')!;
+    expect(step.outputs.run_id).toBe('1000');
+    expect(step.outputs.url).toContain('/actions/runs/1000');
   });
 });
 

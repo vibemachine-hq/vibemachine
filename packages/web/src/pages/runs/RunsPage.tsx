@@ -3,9 +3,12 @@
  * filters in the URL, cursor paging ("Load more"). Desktop: a table (status, mode, run, node, account, model,
  * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
  */
+import { CycleMetricsCard } from './CycleMetrics.js';
+import { FlakyTestsCard } from './FlakyTests.js';
+import { ModelScorecardCard } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -43,6 +46,8 @@ import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { AccountDot, AccountLabel } from '../../ui/accountColors.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
 export type RunsPages = InfiniteData<RunsPageData, string | undefined>;
@@ -156,10 +161,60 @@ export function RunsPage({ project }: { project: Project }) {
     runs.some((r) => r.lane_id),
   );
   const laneOf = (r: Run) => (r.lane_id ? lanes.get(r.lane_id) : undefined);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [sheet, setSheet] = useState(false);
+  const countText = q.data
+    ? `${runs.length}${q.hasNextPage ? '+' : ''} run${runs.length === 1 && !q.hasNextPage ? '' : 's'}`
+    : '';
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Work cycle measures (VM-1649); a workshop has no work cycle. Phones show it below the list (VM-1652): the
+          first run stays high on the screen; CSS order, so the card keeps its state across the breakpoint. */}
+      {project.kind === 'workshop' ? null : (
+        <div className="flex min-w-0 flex-col gap-3 max-md:order-last">
+          <CycleMetricsCard projectId={project.id} />
+          <ModelScorecardCard projectId={project.id} />
+          <FlakyTestsCard projectId={project.id} />
+        </div>
+      )}
+      {phone ? (
+        <RunsPhoneBar group={filter.group} mode={filter.mode} set={set} onFilters={() => setSheet(true)} />
+      ) : null}
+      {phone && sheet ? (
+        <Sheet
+          title="Filters"
+          label="Run filters"
+          aside={<span className="font-mono text-tx3">{countText}</span>}
+          onClose={() => setSheet(false)}
+        >
+          <p className={SHEET_LABEL}>Status</p>
+          {STATUS_GROUPS.map((g) => (
+            <button
+              key={g.key}
+              type="button"
+              aria-pressed={filter.group === g.key}
+              onClick={() => set('status', g.key)}
+              className={`${SHEET_ROW} ${filter.group === g.key ? SHEET_ROW_ON : ''}`}
+            >
+              {g.label}
+            </button>
+          ))}
+          <p className={SHEET_LABEL}>Mode</p>
+          {([null, ...LIST_MODES] as const).map((m) => (
+            <button
+              key={m ?? 'all'}
+              type="button"
+              aria-pressed={filter.mode === m}
+              onClick={() => set('mode', m)}
+              className={`${SHEET_ROW} ${filter.mode === m ? SHEET_ROW_ON : ''}`}
+            >
+              {m ?? 'All modes'}
+            </button>
+          ))}
+        </Sheet>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2 max-md:hidden">
         <div className="max-w-full overflow-x-auto max-md:w-full">
           <Segmented<StatusGroup>
             fill
@@ -183,11 +238,7 @@ export function RunsPage({ project }: { project: Project }) {
             </option>
           ))}
         </select>
-        <span className="ml-auto font-mono text-[12px] text-tx3">
-          {q.data
-            ? `${runs.length}${q.hasNextPage ? '+' : ''} run${runs.length === 1 && !q.hasNextPage ? '' : 's'}`
-            : ''}
-        </span>
+        <span className="ml-auto font-mono text-[12px] text-tx3">{countText}</span>
       </div>
 
       {tests > 1 && !(filter.group === 'active' && filter.mode === 'test') ? (
@@ -298,6 +349,57 @@ export function RunsPage({ project }: { project: Project }) {
           ) : null}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The status groups beside Filters on phones (VM-1633); a group picked in the sheet joins them while it is on. */
+export function phoneStatusGroups(group: StatusGroup): StatusGroup[] {
+  const base: StatusGroup[] = ['all', 'active', 'failed'];
+  return base.includes(group) ? base : [...base, group];
+}
+
+/** Phones (VM-1633, design VM-1598 `06-other-screens`): All · Live · Failed and Filters (status, mode) in one row. */
+function RunsPhoneBar({
+  group,
+  mode,
+  set,
+  onFilters,
+}: {
+  group: StatusGroup;
+  mode: string | null;
+  set: (key: string, value: string | null) => void;
+  onFilters: () => void;
+}) {
+  const options = phoneStatusGroups(group);
+  const active = (mode ? 1 : 0) + (options.length > 3 ? 1 : 0);
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <div className="min-w-0 flex-1">
+        <Segmented<StatusGroup>
+          fill
+          label="Status"
+          value={group}
+          options={options}
+          labels={{
+            ...Object.fromEntries(STATUS_GROUPS.map((s) => [s.key, s.label])),
+            active: 'Live',
+          }}
+          onChange={(v) => set('status', v)}
+        />
+      </div>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        onClick={onFilters}
+        className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-md border bg-s1 px-3 text-[13px] ${
+          active ? 'border-ac text-tx' : 'border-bd text-tx2'
+        }`}
+      >
+        <SlidersHorizontal size={16} aria-hidden="true" />
+        Filters
+        {active ? <span className="font-mono text-[12px] text-tx3">{active}</span> : null}
+      </button>
     </div>
   );
 }
@@ -454,7 +556,7 @@ function RunCard({
   const dur = runDuration(run);
   return (
     <li className={`overflow-hidden rounded-lg border border-bd bg-s1 ${fresh ? 'vm-fade-in' : ''}`}>
-      <Link to={href} className="flex flex-col gap-1.5 px-3 py-2.5 hover:bg-s2">
+      <Link to={href} className="flex flex-col gap-1 px-3 py-2 hover:bg-s2">
         <span className="flex flex-wrap items-center gap-2">
           <ModePill mode={run.mode} />
           {lane ? <LaneBadge lane={lane} /> : null}

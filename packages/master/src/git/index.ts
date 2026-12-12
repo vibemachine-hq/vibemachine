@@ -37,6 +37,8 @@ export {
   MIRROR_PUSH_JOB,
   MIRROR_SCAN_GATE,
   MIRROR_SCAN_OPTIONS,
+  MIRROR_RESET_GATE,
+  MIRROR_RESET_OPTIONS,
   mirrorPushRunner,
   mirrorScanConfig,
   MirrorTriggers,

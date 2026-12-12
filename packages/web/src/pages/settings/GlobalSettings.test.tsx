@@ -42,8 +42,8 @@ const doc = {
     { path: 'schedule.quiet_hours', value: '23:00-08:00', source: 'default', overridden: [] },
     { path: 'notifications.digest', value: '08:30', source: 'default', overridden: [] },
     { path: 'modes.dev.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
-    { path: 'alternation.test_review_threshold', value: 10, source: 'default', overridden: [] },
-    { path: 'alternation.test_max_hours', value: 4, source: 'default', overridden: [] },
+    { path: 'cycle.size', value: 10, source: 'default', overridden: [] },
+    { path: 'cycle.max_hours', value: 4, source: 'default', overridden: [] },
     { path: 'require_test_verification', value: true, source: 'default', overridden: [] },
     { path: 'stall.cooldown_minutes', value: 60, source: 'default', overridden: [] },
     { path: 'prompt_builder.dev.max_tasks', value: 3, source: 'default', overridden: [] },
@@ -386,7 +386,7 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Settings shown"');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Basic</);
     expect(html).toContain('How agents work');
-    expect(html).toContain('Testing and merging cadence');
+    expect(html).toContain('Work cycle');
     expect(html).toContain('Your timezone');
     expect(html).toContain('schedule.timezone');
     expect(html).toContain('notifications.digest');

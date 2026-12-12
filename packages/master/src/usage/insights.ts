@@ -5,6 +5,7 @@
 import { estimateCostUsd } from '@vibem/agent-adapters';
 import {
   INTERACTIVE_MODES,
+  runEndGroup,
   TASK_TYPES,
   type TaskType,
   type UsageBreakdown,
@@ -45,6 +46,8 @@ const usd = (v: number) => Math.round(v * 1e6) / 1e6;
 const SESSIONS = new Set<string>(INTERACTIVE_MODES);
 /** Run statuses whose spend produced nothing kept. */
 const FAILED = new Set(['failed', 'stopped', 'lost']);
+/** Statuses of a work run that ended (VM-1681: run ends). */
+const RUN_ENDED = new Set<string>(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
 /** A task sent back from review to these statuses counts as returned. */
 const RETURNED_TO = new Set(['ready', 'in_progress', 'backlog']);
 
@@ -298,6 +301,17 @@ export class UsageInsights {
       reasons.get('returned')!.cost_usd += e.cost;
       wastedRuns.push({ r: e.r, cost: e.cost, reason: 'returned' });
     }
+    // How the ended work runs ended (VM-1681): status × end reason group, "context limit" its own row.
+    const ends = new Map<string, UsageEfficiency['ends'][number]>();
+    for (const { cost, r } of runs.values()) {
+      if (r.mode === null || SESSIONS.has(r.mode) || r.status === null || !RUN_ENDED.has(r.status)) continue;
+      const reason = runEndGroup(r.reason);
+      const key = `${r.status} ${reason}`;
+      const e = ends.get(key) ?? { status: r.status, reason, runs: 0, cost_usd: 0 };
+      e.runs++;
+      e.cost_usd += cost;
+      ends.set(key, e);
+    }
     const wastedUsd = failed.cost_usd + returned.cost_usd;
     const topWasted = wastedRuns.sort((a, b) => b.cost - a.cost).slice(0, 20);
     const wastedTasks = ins.tasks([...new Set(topWasted.map((w) => w.r.task_ids[0]).filter((t): t is string => !!t))]);
@@ -386,6 +400,9 @@ export class UsageInsights {
           };
         }),
       },
+      ends: [...ends.values()]
+        .sort((a, b) => b.runs - a.runs || a.status.localeCompare(b.status) || a.reason.localeCompare(b.reason))
+        .map((e) => ({ ...e, cost_usd: usd(e.cost_usd) })),
       finished_tasks: {
         ...stats([...perTask.values()]),
         by_type: TASK_TYPES.filter((t) => byType.has(t)).map((type) => ({ type, ...stats(byType.get(type)!) })),

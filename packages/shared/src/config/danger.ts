@@ -53,7 +53,7 @@ export const DANGER_BANNER: Record<DangerSwitch, string> = {
   allow_approvals: 'Controllers can approve gated actions',
   allow_security_changes: 'Controllers can change security settings',
   allow_all: 'Controllers can change every owner-only setting',
-  danger_mode: 'Danger mode: the global controller acts as you on the host',
+  danger_mode: 'Danger mode: the Controller acts as you on the host',
 };
 
 /**

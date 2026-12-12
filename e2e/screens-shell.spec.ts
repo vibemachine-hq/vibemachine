@@ -4,7 +4,7 @@
  * as wide as their options, VM-249), and the shell's flows — projects list, command palette and search, activity /
  * jobs / history, pins, self-update and sortable lists — one test per flow with the old per-task checks as steps.
  */
-import { expect, loadMs, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, test, type Locator, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -76,7 +76,8 @@ async function sweep(page: Page, w: Watch, info: TestInfo, which: Area): Promise
   for (const [name, path] of STATIC.filter(([n]) => area(n) === which)) {
     await test.step(`screen ${name}`, async () => {
       await page.goto(`${base()}${path}`);
-      const min = SWITCHERS[name];
+      // Phones pick the board's view in the View sheet of its one toolbar row (VM-1628): no switcher on screen.
+      const min = info.project.name === 'phone' && name === 'project-board' ? undefined : SWITCHERS[name];
       await check(page, w, info, name, min === undefined ? {} : { switchers: { min } });
     });
   }
@@ -140,7 +141,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
 
   await step(
     page,
-    'expected states log no failed request: no run image, unknown chat and project, global controller (VM-616)',
+    'expected states log no failed request: the registry page, unknown chat and project, global controller (VM-616)',
     async () => {
       // Stricter than watch(): every console error counts, "Failed to load resource" (a 4xx the UI handles) too.
       const strict: string[] = [];
@@ -155,17 +156,12 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
       page.on('response', onResponse);
       try {
         const screens: [string, string, () => Promise<void>][] = [
-          // The seeded master has no VIBEM_RUN_IMAGE.
+          // The registry page of a master without VIBEM_RUN_IMAGE: no run image card any more (VM-1581: VibeMachine's
+          // images come only from GHCR), the project registry card loads without a failed request.
           [
             '/settings/registry',
-            'vm616-registry-no-run-image',
-            () =>
-              expect(
-                page
-                  .locator('section', { hasText: 'Run images' })
-                  .getByText(/no run image \(VIBEM_RUN_IMAGE is not set\)/)
-                  .first(),
-              ).toBeVisible(),
+            'vm616-registry',
+            () => expect(page.getByText('Container registry').first()).toBeVisible(),
           ],
           [
             '/projects/shop/chats/01JNOSUCHCHAT0000000000000',
@@ -180,7 +176,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
           [
             '/controller',
             'vm616-global-controller',
-            () => expect(page.getByText('Global controller').first()).toBeVisible(),
+            () => expect(page.getByText('Controller', { exact: true }).filter({ visible: true }).first()).toBeVisible(),
           ],
         ];
         for (const [path, name, ready] of screens) {
@@ -215,7 +211,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
 
   await step(
     page,
-    'project tabs: the active tab is fully in view after the counts load; all fit at 1280 (VM-353, VM-1258)',
+    'project tabs: the active tab is fully in view after the counts load; all fit at 1280 (VM-353, VM-1258); phones: one top bar and the Section sheet (VM-1625)',
     async () => {
       /** The active item lies inside its row (2 px tolerance for the underline). */
       const inView = async (row: ReturnType<Page['locator']>) => {
@@ -224,29 +220,108 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
         return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
       };
-      // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
-      for (const tab of ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings']) {
-        await page.goto(`${base()}/projects/shop/${tab}`);
+      const tabs = ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings'] as const;
+      if (phone) {
+        // Design VM-1598: one 48 px bar (back · name + section ▾ · Needs you · ⋮), no tab row, no app bar above it.
+        const bar = page.getByTestId('phone-bar');
+        const title = bar.getByRole('button', { name: /Switch section or project$/ });
+        for (const tab of tabs) {
+          await page.goto(`${base()}/projects/shop/${tab}`);
+          await settle(page);
+          await expect(page.getByRole('navigation', { name: 'Project sections', exact: true })).toHaveCount(0);
+          const r = await bar.evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            const small = [...el.querySelectorAll('a, button')]
+              .map((t) => t.getBoundingClientRect())
+              .filter((t) => t.width > 0 && (t.width < 44 || t.height < 44)).length;
+            return { top: b.top, height: b.height, small };
+          });
+          expect(r, `${tab}: one top bar at the top, ≤ 48 px, every target ≥ 44 px`).toEqual({
+            top: 0,
+            height: 48,
+            small: 0,
+          });
+          await expect(title).toContainText('Shop');
+          await expect(title).toContainText(tab[0]!.toUpperCase() + tab.slice(1));
+        }
+        // The Section sheet: the seven sections with counts, the current one marked; it switches sections…
+        await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
-        const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
-        // The counts ("2", "1 live") arrive after the first render and widen their tabs.
-        await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
-        await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
-        await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
-        if (!phone) {
+        await title.click();
+        const sheet = page.getByRole('dialog', { name: 'Sections' });
+        const sections = sheet.getByRole('navigation', { name: 'Project sections' });
+        await expect(sections.getByRole('link')).toHaveCount(7);
+        await expect(sections.getByRole('link', { name: /^Board/ })).toHaveAttribute('aria-current', 'page');
+        await expect(sections.getByRole('link', { name: /^Runs/ })).toContainText('live');
+        await check(page, w, info, 'vm1625-section-sheet');
+        await sections.getByRole('link', { name: /^Runs/ }).click();
+        await expect(page).toHaveURL(/\/projects\/shop\/runs$/);
+        await expect(sheet).toHaveCount(0);
+        await expect(title).toContainText('Runs');
+        // …and projects: another project opens on the same section.
+        await title.click();
+        await sheet
+          .getByRole('navigation', { name: 'Other projects' })
+          .getByRole('link', { name: /^Sync Music/ })
+          .click();
+        await expect(page).toHaveURL(/\/projects\/sync-music\/runs$/);
+        await expect(title).toContainText('Sync Music');
+        // ⋮: Run now with its modes and Pause with its two ways, plus rename, pin, copy link and settings.
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        await bar.getByRole('button', { name: 'Project menu' }).click();
+        const menu = page.getByRole('dialog', { name: 'Project menu' });
+        for (const item of [
+          'Search',
+          'Rename…',
+          /^(Pin to|Unpin from) the sidebar$/,
+          'Copy link',
+          'Project settings',
+        ]) {
+          await expect(menu.getByText(item, { exact: true })).toBeVisible();
+        }
+        await check(page, w, info, 'vm1625-project-menu');
+        await menu.getByRole('button', { name: /^Run now/ }).click();
+        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design', 'Choose task, node…']) {
+          await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
+        }
+        await menu.getByRole('button', { name: 'Run now' }).click();
+        await menu.getByRole('button', { name: /^Pause/ }).click();
+        await expect(menu.getByRole('menuitem', { name: /Pause now/ })).toBeVisible();
+        await expect(menu.getByRole('menuitem', { name: /Pause after cycle/ })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
+        // A workshop lists its own sections, Board and Runs included (no More row on phones).
+        await page.goto(`${base()}/projects/tcl-tv-cleanup/board`);
+        await settle(page);
+        await title.click();
+        await expect(
+          page.getByRole('dialog', { name: 'Sections' }).getByRole('link', { name: /^Board/ }),
+        ).toHaveAttribute('aria-current', 'page');
+        await page.keyboard.press('Escape');
+      } else {
+        // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
+        for (const tab of tabs) {
+          await page.goto(`${base()}/projects/shop/${tab}`);
+          await settle(page);
+          const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+          // The counts ("2", "1 live") arrive after the first render and widen their tabs.
+          await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
+          await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
+          await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
           const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
           expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
+          if (tab === 'automation' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
         }
-        if (tab === 'automation' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
-      }
-      // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
-      for (const tab of ['board', 'runs']) {
-        await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
-        await settle(page);
-        const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
-        await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
-        await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
-        if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
+        // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
+        for (const tab of ['board', 'runs']) {
+          await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
+          await settle(page);
+          const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+          await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
+          await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
+          if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
+        }
       }
       // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
       for (const section of ['tools', 'notifications', 'diagnostics']) {
@@ -262,6 +337,295 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await check(page, w, info, 'settings-sections-diagnostics');
     },
   );
+
+  if (phone) {
+    await step(
+      page,
+      'phones: #main is the only scroll container; the chrome collapses on scroll (VM-1627)',
+      async () => {
+        const shop = await api<{ id: string }>(page, '/projects/shop');
+        const run = (
+          await api<{ items: { id: string; mode: string }[] }>(page, `/runs?project=${shop.id}&limit=50`)
+        ).items.find((r) => r.mode !== 'controller')!;
+        const screens = [
+          '/',
+          '/inbox',
+          '/projects',
+          '/nodes',
+          '/settings',
+          '/controller',
+          '/projects/shop/controller',
+          '/projects/shop/board',
+          '/projects/shop/board?view=list',
+          '/projects/shop/board?view=lanes',
+          '/projects/shop/board?view=milestones',
+          '/projects/shop/runs',
+          `/projects/shop/runs/${run.id}`,
+          '/projects/shop/memory',
+          '/projects/shop/workbench',
+          '/projects/shop/automation',
+          '/projects/shop/settings',
+        ];
+        for (const path of screens) {
+          await page.goto(`${base()}${path}`);
+          await settle(page);
+          // A vertical scroll box keeps its height when its content grows (a horizontal scroller grows with it);
+          // overlays (sheets, drawers, dialogs) and text fields are their own.
+          const boxes = await page.evaluate(() =>
+            [...document.querySelectorAll('#main *')]
+              .filter((el) => {
+                if (!/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return false;
+                if (el.closest('[role="dialog"], textarea, pre, [role="listbox"]')) return false;
+                for (let a: Element | null = el; a; a = a.parentElement) {
+                  if (getComputedStyle(a).position === 'fixed') return false;
+                }
+                const h = el.clientHeight;
+                if (!h || !(el as HTMLElement).checkVisibility()) return false;
+                const probe = document.createElement('div');
+                probe.style.cssText = `height: ${h + 3000}px; flex: none`;
+                el.appendChild(probe);
+                const kept = el.clientHeight < h + 2000;
+                probe.remove();
+                return kept;
+              })
+              .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)}`),
+          );
+          expect(boxes, `${path}: inner scroll boxes`).toEqual([]);
+        }
+        // Scrolling down hides the top bar and the strip; scrolling up brings them back.
+        await page.goto(`${base()}/inbox`);
+        await settle(page);
+        const chrome = page.getByTestId('phone-chrome');
+        const main = page.locator('#main');
+        await expect(chrome).not.toHaveAttribute('data-hidden');
+        await page.mouse.move(195, 500);
+        for (let i = 0; i < 5; i++) await page.mouse.wheel(0, 120);
+        await expect(chrome).toHaveAttribute('data-hidden', '');
+        await expect.poll(async () => (await main.boundingBox())!.y).toBe(0);
+        await check(page, w, info, 'vm1627-scrolled');
+        await page.mouse.wheel(0, -120);
+        await expect(chrome).not.toHaveAttribute('data-hidden');
+        await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeInViewport();
+      },
+    );
+    await step(page, 'phones: the board is one grouped column under one toolbar row (VM-1628)', async () => {
+      // 25 finished tasks on top of the seed: Done folds, then shows its latest 20.
+      const shop = await api<{ id: string }>(page, '/projects/shop');
+      const url = `**/api/v1/projects/${shop.id}/tasks?*`;
+      await page.route(url, async (r) => {
+        if (r.request().method() !== 'GET') return r.fallback();
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: Record<string, unknown>[] };
+        const t0 = body.items[0]!;
+        const done = Array.from({ length: 25 }, (_, i) => ({
+          ...t0,
+          id: `01SEEDDONE${String(i).padStart(16, '0')}`,
+          key: `SHO-${900 + i}`,
+          title: `Finished task ${i + 1}`,
+          status: 'done',
+          updated_at: new Date(Date.now() - i * 60_000).toISOString(),
+          done_at: new Date(Date.now() - i * 60_000).toISOString(),
+        }));
+        await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...done] } });
+      });
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      // One 40 px toolbar row: View ▾ · search with the count · Filters · +.
+      const tops = await Promise.all(
+        [
+          page.getByRole('button', { name: /^View:/ }),
+          page.getByRole('searchbox', { name: 'Search tasks' }),
+          page.getByRole('button', { name: /^Filters/ }),
+          page.getByRole('button', { name: 'Task', exact: true }),
+        ].map(async (l) => Math.round((await l.boundingBox())!.y)),
+      );
+      expect(new Set(tops).size, `toolbar on one row: ${tops}`).toBe(1);
+      // Groups In progress → Review → To do → Done, one column; the first card starts high on the screen.
+      const groups = page.locator('section[data-column]');
+      await expect(groups.first()).toHaveAttribute('data-column', 'in_progress');
+      await expect(groups.nth(1)).toHaveAttribute('data-column', 'review');
+      const xs = await groups.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+      expect(new Set(xs).size, 'groups stacked in one column').toBe(1);
+      // A board card: the sidebar's project rows (hidden on phones) are drag items too (VM-1640).
+      const first = await groups.locator('[data-drag-item]').first().boundingBox();
+      expect(first!.y, 'first card from the top').toBeLessThanOrEqual(230);
+      // Done is folded to its header; its chip jumps there and shows the latest cards (at most 20).
+      const done = page.locator('section[data-column="done"]');
+      await expect(done.locator('[data-drag-item]')).toHaveCount(0);
+      const chips = page.getByRole('tablist', { name: 'Board columns' });
+      await chips.getByRole('tab', { name: /^Done/ }).click();
+      await expect(done.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-expanded', 'true');
+      expect(await done.locator('[data-drag-item]').count()).toBeGreaterThan(0);
+      expect(await done.locator('[data-drag-item]').count()).toBeLessThanOrEqual(20);
+      await expect(chips.getByRole('tab', { name: /^Done/ })).toHaveAttribute('aria-selected', 'true');
+      await expect(done.getByRole('heading', { name: 'Done' })).toBeInViewport();
+      await expect(done.getByRole('button', { name: 'Show all 25' })).toBeVisible();
+      await check(page, w, info, 'vm1628-board-done');
+      await page.unroute(url);
+    });
+    await step(page, 'phones: compact task cards; ⋮ and a long press open the Move/Run sheet (VM-1629)', async () => {
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      // Priority + a 2-line title + one meta line: 60–78 px tall; the card ⋮ is a 44 px target.
+      const heights = await page
+        .locator('[data-phone-card]')
+        .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+      expect(heights.length).toBeGreaterThan(0);
+      for (const h of heights) expect(h, `card heights ${heights}`).toBeGreaterThanOrEqual(60);
+      for (const h of heights) expect(h, `card heights ${heights}`).toBeLessThanOrEqual(78);
+      expect(await smallTargets(page)).toEqual([]);
+      // ⋮ → the sheet moves SHO-2 to the backlog.
+      const card = page.locator('[data-phone-card]').filter({ hasText: 'SHO-2' });
+      await card.getByRole('button', { name: 'Move SHO-2 to…' }).click();
+      const sheet = page.getByRole('dialog', { name: 'SHO-2 actions' });
+      await expect(sheet.getByRole('button', { name: 'Open the task' })).toBeVisible();
+      await check(page, w, info, 'vm1629-move-sheet');
+      await sheet.getByRole('button', { name: /Backlog/ }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(page.locator('[data-drop-zone="todo:backlog"]').getByText('SHO-2')).toBeVisible();
+      // A long press released on the spot opens the same sheet (no drag, no drawer): back to Ready.
+      const box = (await card.boundingBox())!;
+      const cdp = await page.context().newCDPSession(page);
+      const at = { x: box.x + 40, y: box.y + box.height / 2 };
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+      await expect(card).toHaveClass(/opacity-40/); // the long press lifted the card
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole('button', { name: /^Ready/ }).click();
+      await expect(page.locator('[data-drop-zone="todo"]').getByText('SHO-2')).toBeVisible();
+      await expect(page).not.toHaveURL(/task=/);
+    });
+    await step(page, 'phones: the task drawer is a full-screen sheet with an action bar (VM-1630)', async () => {
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      await page.locator('[data-phone-card]').filter({ hasText: 'SHO-2' }).click();
+      const drawer = page.getByRole('complementary', { name: 'Task details' });
+      // Reading order: the description starts high, the facts are one wrap of chips, the long tail folds into rows.
+      const desc = drawer.getByRole('heading', { name: 'Description', level: 3 });
+      expect((await desc.boundingBox())!.y).toBeLessThanOrEqual(260);
+      await expect(drawer.getByTestId('task-facts')).toContainText('P');
+      await expect(drawer.getByRole('group', { name: 'Status actions' })).toHaveCount(0);
+      const fields = drawer.locator('details[data-fold="All fields"]');
+      await expect(fields).not.toHaveAttribute('open');
+      await fields.locator('summary').click();
+      await expect(fields.getByText('Owner review')).toBeVisible();
+      // The bar: the run button and the status's primary action, ⋯ for the rest (Cancel and Delete in red).
+      const bar = drawer.getByRole('group', { name: 'Task actions' });
+      await expect(bar.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+      await bar.getByRole('button', { name: 'More actions' }).click();
+      const more = page.getByRole('dialog', { name: 'More actions' });
+      for (const name of ['Back to backlog', 'Block…', 'Model override…', 'Copy link', 'Cancel task', 'Delete task…']) {
+        await expect(more.getByRole('button', { name })).toBeVisible();
+      }
+      await check(page, w, info, 'vm1630-drawer-more');
+      // Escape closes the sheet only; the back arrow closes the drawer.
+      await page.keyboard.press('Escape');
+      await expect(more).toHaveCount(0);
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole('button', { name: 'Close task' }).click();
+      await expect(drawer).toHaveCount(0);
+    });
+    await step(page, 'phones: Runs, Memory and Lanes toolbars are one row with a sheet (VM-1633)', async () => {
+      const oneRow = async (locators: Locator[]) => {
+        const tops = await Promise.all(locators.map(async (l) => Math.round((await l.boundingBox())!.y)));
+        expect(new Set(tops).size, `one toolbar row: ${tops}`).toBe(1);
+      };
+      // Runs: All · Live · Failed + Filters (status, mode); the first run high on the screen.
+      await page.goto(`${base()}/projects/shop/runs`);
+      await settle(page);
+      const filters = page.getByRole('button', { name: /^Filters/ });
+      await oneRow([page.getByRole('radio', { name: 'All' }), page.getByRole('radio', { name: 'Failed' }), filters]);
+      expect((await page.locator('#main ul > li').first().boundingBox())!.y, 'first run').toBeLessThanOrEqual(160);
+      await filters.click();
+      const runSheet = page.getByRole('dialog', { name: 'Run filters' });
+      await runSheet.getByRole('button', { name: 'chat', exact: true }).click();
+      await expect(page).toHaveURL(/[?&]mode=chat/);
+      await page.keyboard.press('Escape');
+      await expect(runSheet).toHaveCount(0);
+      await expect(filters).toContainText('1');
+      await check(page, w, info, 'vm1633-runs');
+      // Memory: search · kinds · ⋮ (New, Export, Superseded, Stale, sort).
+      await page.goto(`${base()}/projects/shop/memory`);
+      await settle(page);
+      const kinds = page.getByRole('combobox', { name: 'Kinds' });
+      const more = page.getByRole('button', { name: 'More memory actions' });
+      await oneRow([page.getByLabel('Search memory'), kinds, more]);
+      expect((await page.locator('#main ul > li').first().boundingBox())!.y, 'first entry').toBeLessThanOrEqual(160);
+      await kinds.selectOption('all');
+      await expect(page).toHaveURL(/[?&]kinds=state%2Cdecision%2Cfact%2Crun_summary%2Cnote/);
+      await more.click();
+      const memSheet = page.getByRole('dialog', { name: 'Memory actions' });
+      await memSheet.getByRole('button', { name: 'Superseded entries' }).click();
+      await expect(page).toHaveURL(/[?&]superseded=1/);
+      await expect(memSheet.getByRole('button', { name: 'Superseded entries' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await page.keyboard.press('Escape');
+      await check(page, w, info, 'vm1633-memory');
+      // Lanes: the lane controls sit in the View sheet, a lane's settings in its ⋮; the first lane card starts high.
+      await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+      await settle(page);
+      await expect(page.getByRole('region', { name: 'Lane controls' })).toHaveCount(0);
+      expect((await page.locator('section[aria-label^="Lane "]').first().boundingBox())!.y).toBeLessThanOrEqual(160);
+      await page.getByRole('button', { name: /^View:/ }).click();
+      const view = page.getByRole('dialog', { name: 'View' });
+      await expect(view.getByRole('region', { name: 'Lane controls' }).getByTestId('lanes-limit')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Lane A menu' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Lane settings' })).toHaveAttribute('href', /lane_settings=A/);
+      await check(page, w, info, 'vm1633-lanes');
+    });
+    await step(page, 'phones in landscape: rail, one bar, the board columns side by side (VM-1634)', async () => {
+      // Four tasks in each column on top of the seed.
+      const shop = await api<{ id: string }>(page, '/projects/shop');
+      const url = `**/api/v1/projects/${shop.id}/tasks?*`;
+      await page.route(url, async (r) => {
+        if (r.request().method() !== 'GET') return r.fallback();
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: Record<string, unknown>[] };
+        const t0 = body.items[0]!;
+        const extra = ['ready', 'in_progress', 'review', 'done'].flatMap((status, c) =>
+          Array.from({ length: 4 }, (_, i) => ({
+            ...t0,
+            id: `01SEEDLAND${String(c * 10 + i).padStart(16, '0')}`,
+            key: `SHO-${950 + c * 10 + i}`,
+            title: `Landscape ${status} task ${i + 1}`,
+            status,
+            updated_at: new Date(Date.now() - i * 60_000).toISOString(),
+          })),
+        );
+        await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra] } });
+      });
+      await page.setViewportSize({ width: 998, height: 448 });
+      try {
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        // The phone frame: one top bar (the project and its section), no bottom tabs; the toolbar is one row.
+        await expect(page.getByRole('button', { name: /Switch section or project$/ })).toBeVisible();
+        await expect(page.getByRole('button', { name: /^View:/ })).toBeVisible();
+        // Four columns side by side, each with at least three whole compact cards; no sideways page scroll.
+        const columns = page.locator('section[data-column]');
+        await expect(columns).toHaveCount(4);
+        const whole = await columns.evaluateAll((cols) =>
+          cols.map((c) => {
+            const box = (c.querySelector(':scope > div') ?? c).getBoundingClientRect();
+            return [...c.querySelectorAll('[data-drag-item]')].filter((e) => {
+              const r = e.getBoundingClientRect();
+              return r.top >= box.top - 0.5 && r.bottom <= Math.min(box.bottom, innerHeight) + 0.5;
+            }).length;
+          }),
+        );
+        for (const n of whole) expect(n, `whole cards per column: ${whole}`).toBeGreaterThanOrEqual(3);
+        const tops = await columns.evaluateAll((cols) => cols.map((c) => Math.round(c.getBoundingClientRect().top)));
+        expect(new Set(tops).size, 'columns side by side').toBe(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        await check(page, w, info, 'vm1634-landscape-board');
+      } finally {
+        await page.setViewportSize(PHONE);
+      }
+    });
+  }
 
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
     // Unknown node: the shared not-found card with a link back, no red error text.
@@ -458,16 +822,32 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
   await step(page, 'board settings, new task and the task drawer pause point (VM-249)', async () => {
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
-    // Board settings sit on the toolbar row at every width (VM-1441; an icon button on phones).
-    await page.getByRole('button', { name: 'Board', exact: true }).click();
-    await check(page, w, info, 'dialog-board-settings', sw(2));
+    // Board settings sit on the toolbar row on desktops (VM-1441); phones have the View sheet (view + card density,
+    // VM-1628) and the column set in the Filters sheet.
+    if (info.project.name === 'phone') {
+      await page.getByRole('button', { name: /^View:/ }).click();
+      await check(page, w, info, 'dialog-board-view', sw(2));
+    } else {
+      await page.getByRole('button', { name: 'Board', exact: true }).click();
+      await check(page, w, info, 'dialog-board-settings', sw(2));
+    }
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/projects/shop/board?new=1`);
     await check(page, w, info, 'dialog-new-task', sw(1));
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
     await page.getByText('Cart badge shows stale count after login').first().click();
-    await page.locator('[aria-label="Task details"]').first().getByRole('button', { name: 'Pause after this' }).click();
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    if (info.project.name === 'phone') {
+      // Phones (VM-1630): the drawer's rare actions sit in the ⋯ sheet of its action bar.
+      await drawer.getByRole('button', { name: 'More actions' }).click();
+      await page
+        .getByRole('dialog', { name: 'More actions' })
+        .getByRole('button', { name: 'Pause after this…' })
+        .click();
+    } else {
+      await drawer.getByRole('button', { name: 'Pause after this' }).click();
+    }
     await expect(page.getByRole('dialog')).toContainText('The project pauses when');
     await check(page, w, info, 'dialog-pause-point', sw(1));
   });
@@ -481,10 +861,24 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     ] as const) {
       await page.goto(`${base()}${path}`);
       await settle(page);
-      await page
-        .getByRole('button', { name: button, exact: button === 'New' })
-        .first()
-        .click();
+      if (button === 'New chat' && info.project.name === 'phone') {
+        // Phones (VM-1632): the chats and New chat live in the title's Section sheet.
+        await page.getByRole('button', { name: /Switch section or project$/ }).click();
+        await page
+          .getByRole('dialog', { name: 'Sections' })
+          .getByRole('navigation', { name: 'Conversations' })
+          .getByRole('button', { name: 'New chat' })
+          .click();
+      } else if (button === 'New' && info.project.name === 'phone') {
+        // Phones (VM-1633): New sits in the memory toolbar's ⋮ sheet.
+        await page.getByRole('button', { name: 'More memory actions' }).click();
+        await page.getByRole('dialog', { name: 'Memory actions' }).getByRole('button', { name: 'New entry' }).click();
+      } else {
+        await page
+          .getByRole('button', { name: button, exact: button === 'New' })
+          .first()
+          .click();
+      }
       await check(page, w, info, name, sw(1));
     }
   });
@@ -535,17 +929,19 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       const phone = info.project.name === 'phone';
       await page.goto(`${base()}/projects/shop/board`);
       await settle(page);
-      if (phone) await page.getByRole('button', { name: /^Filters/ }).click();
-      await page.getByRole('button', { name: 'Board', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: 'Board settings' });
+      // Phones (VM-1628): the View sheet is a modal bottom sheet over the tab bar, so only the screen bounds it.
+      const name = phone ? 'View' : 'Board settings';
+      await page.getByRole('button', phone ? { name: /^View:/ } : { name: 'Board', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name });
       await expect(dialog).toBeVisible();
       const fits = async (shot: string, whole = true) => {
-        const r = await page.evaluate(() => {
+        const r = await page.evaluate((name) => {
           const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
-          const d = box(document.querySelector('[role="dialog"][aria-label="Board settings"]'))!;
-          const head = box(document.querySelector('[data-testid="project-head"]'));
+          const d = box(document.querySelector(`[role="dialog"][aria-label="${name}"]`))!;
+          const sheet = name === 'View';
+          const head = sheet ? null : box(document.querySelector('[data-testid="project-head"]'));
           const nav = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
-            (n) => getComputedStyle(n).position === 'fixed' && (n as HTMLElement).checkVisibility(),
+            (n) => !sheet && getComputedStyle(n).position === 'fixed' && (n as HTMLElement).checkVisibility(),
           );
           return {
             top: d.top,
@@ -556,7 +952,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
             navTop: nav ? nav.getBoundingClientRect().top : window.innerHeight,
             vw: window.innerWidth,
           };
-        });
+        }, name);
         expect(r.top, `${shot}: top below the sticky project head`).toBeGreaterThanOrEqual(r.headBottom);
         expect(r.bottom, `${shot}: bottom above the tab bar / screen bottom`).toBeLessThanOrEqual(r.navTop);
         expect(r.left).toBeGreaterThanOrEqual(0);
@@ -574,8 +970,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       await expect(dialog).toBeVisible();
       await fits('board-settings-fit-scrolled');
       if (!phone) return;
-      // A short phone screen with the page at the top (the scheduler banner pushes the head down): the sheet is capped to
-      // the room between the head and the tab bar and scrolls inside.
+      // A short phone screen: the sheet is capped to the screen and scrolls inside.
       await page.locator('#main').evaluate((m) => m.scrollTo(0, 0));
       await page.setViewportSize({ width: 390, height: 520 });
       try {
@@ -1709,3 +2104,53 @@ function countLoads(page: Page): { n: number } {
 }
 
 const askForUpdate = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+test(
+  'runs: the flaky-test card — trend, tests with their task, the owner quarantine toggle (VM-1671)',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    const w = watch(page);
+    const shop = await api<{ id: string }>(page, '/projects/shop');
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString();
+    const flaky = {
+      id: '01SEEDFLAKY00000000000001',
+      project_id: shop.id,
+      file: 'e2e/screens-chat.spec.ts',
+      name: 'chat: controller chat status bar and composer',
+      occurrences: 4,
+      first_seen_at: day(12),
+      last_seen_at: day(0),
+      runs: [],
+      seen: [day(12), day(5), day(1), day(0)],
+      last_error: 'Error: bar right below the header',
+      task_id: null,
+      task_key: null,
+      quarantined: false,
+      quarantined_by: null,
+      quarantined_at: null,
+      quarantine_reason: null,
+    };
+    const patches: unknown[] = [];
+    // The seed has no flaky reports: the registry is mocked (GET and the owner's PATCH).
+    await page.route(`**/api/v1/projects/${shop.id}/flaky-tests?*`, (r) =>
+      r.fulfill({ json: { items: [flaky], next_cursor: null } }),
+    );
+    await page.route(`**/api/v1/projects/${shop.id}/flaky-tests/${flaky.id}`, async (r) => {
+      patches.push(r.request().postDataJSON());
+      await r.fulfill({ json: { ...flaky, quarantined: true, quarantined_by: 'owner' } });
+    });
+    await page.goto(`${base()}/projects/shop/runs`);
+    await settle(page);
+    const card = page.getByTestId('flaky-tests');
+    await expect(card).toContainText('Flaky tests · last 30 days');
+    await expect(card).toContainText('4 reports of 1 test');
+    await card.click();
+    await expect(page.getByTestId('flaky-bar')).toHaveCount(4);
+    const row = page.getByTestId('flaky-test');
+    await expect(row).toContainText('chat: controller chat status bar and composer');
+    await expect(row).toContainText('4 in 30 days · 4 in all');
+    await check(page, w, info, 'vm1671-flaky-card');
+    await row.getByRole('button', { name: 'Quarantine chat: controller chat status bar and composer' }).click();
+    await expect.poll(() => patches).toEqual([{ quarantined: true }]);
+  },
+);

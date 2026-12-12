@@ -1,21 +1,13 @@
 /**
  * Node auto-update, part A (task VM-438 of VM-199): what a node should run and whether it does. Channels
- * (`maintenance.auto_update`): `off`; `latest` = the master's own build (version + commit); `stable` = the same, but
- * only when that build is a tagged release (`v<version>`, `build-info.json` `release`). A target exists once a node
- * image of that build for the node's arch was pushed to the registry by a node image build job (VM-277; the job
- * result records the commit), or at once when the master runs a published release image (VM-1333). Pure: the caller passes the master's build, the node's hello and the jobs. Applying an
- * update is part B (VM-439) and the trigger part C (VM-440).
+ * (`maintenance.auto_update`): `off`; `latest` and `follow_master` (VM-1593, the default) = the master's own build
+ * (version + commit); `stable` = the same, but
+ * only when that build is a tagged release (`v<version>`, `build-info.json` `release`). A target exists only when the
+ * master runs a published release image (VM-1333): that multi-arch ref is every node's target. A master on a local
+ * build has none — VibeMachine images are never built on nodes (VM-1581). Pure: the caller passes the master's build
+ * and the node's hello. Applying an update is part B (VM-439) and the trigger part C (VM-440).
  */
-import {
-  nodeSetting,
-  publishedImage,
-  type Job,
-  type Node,
-  type NodeAutoUpdate,
-  type NodeImageBuildResult,
-} from '@vibem/shared';
-import { normalArch } from './node-image.js';
-import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
+import { JOB_TERMINAL, nodeSetting, publishedImage, type Job, type Node, type NodeAutoUpdate } from '@vibem/shared';
 
 export interface MasterBuild {
   version: string;
@@ -28,20 +20,28 @@ export interface MasterBuild {
 
 const short = (commit: string) => commit.slice(0, 8);
 
+/** Two commits are the same one, also when one is abbreviated (a build stamp keeps 7–40 hex digits). */
+export function sameCommit(a: string, b: string): boolean {
+  const n = Math.min(a.length, b.length);
+  return n >= 7 && a.slice(0, n).toLowerCase() === b.slice(0, n).toLowerCase();
+}
+
 /**
- * The pushed node image of `commit` for `arch` from the newest succeeded node image build (not a run image build), or
- * null. Jobs come newest first (the repository's order).
+ * Whether a node runs the master's build (VM-1616). A node reports package.json's version (`X.Y.Z`, its hello) and
+ * its build commit; a master on a nightly image reports the nightly's (`X.Y.Z-nightly.YYYYMMDD`). So the commits
+ * decide when both are known; else the versions, the master's without its nightly suffix.
  */
-export function nodeImageOfBuild(jobs: readonly Job[], arch: string, commit: string): string | null {
-  for (const j of jobs) {
-    if (j.kind !== NODE_IMAGE_BUILD_JOB || j.status !== 'succeeded') continue;
-    if ((j.params as { target?: unknown } | null)?.target === 'run') continue;
-    const r = j.result as (Partial<NodeImageBuildResult> & { commit?: unknown }) | null;
-    if (!r?.pushed || typeof r.image !== 'string' || typeof r.arch !== 'string') continue;
-    if (normalArch(r.arch) !== normalArch(arch) || r.commit !== commit) continue;
-    return r.image;
-  }
-  return null;
+export function runsMasterBuild(
+  node: { version: string; commit: string | null },
+  master: { version: string; commit: string | null },
+): boolean {
+  if (node.commit && master.commit) return sameCommit(node.commit, master.commit);
+  return sameVersion(node.version, master.version);
+}
+
+/** A node's version (package.json's) is the master's, a nightly master's without its `-nightly.YYYYMMDD` (VM-1616). */
+export function sameVersion(nodeVersion: string, masterVersion: string): boolean {
+  return nodeVersion === masterVersion || nodeVersion === masterVersion.replace(/-nightly\.\d{8}$/, '');
 }
 
 export interface AutoUpdateInput {
@@ -49,11 +49,9 @@ export interface AutoUpdateInput {
   /** Connected with a hello; `commit` from it (null = unknown: built from sources or an older node). */
   live: { commit: string | null } | null;
   master: MasterBuild;
-  /** The node image build jobs, newest first. */
-  jobs: readonly Job[];
 }
 
-export function autoUpdateState({ node, live, master, jobs }: AutoUpdateInput): NodeAutoUpdate {
+export function autoUpdateState({ node, live, master }: AutoUpdateInput): NodeAutoUpdate {
   const channel = nodeSetting(node.settings ?? {}, 'maintenance.auto_update');
   const current = { version: node.vibem_version, commit: live?.commit ?? null };
   const none = (reason: string): NodeAutoUpdate => ({
@@ -71,13 +69,12 @@ export function autoUpdateState({ node, live, master, jobs }: AutoUpdateInput): 
   if (channel === 'stable' && master.release !== true) {
     return none(`no stable release yet: the master's build ${short(master.commit)} is not tagged v${master.version}`);
   }
-  const arch = normalArch(node.arch);
-  // A published master image (VM-1333) is multi-arch and public: no node image build needed.
-  const image = publishedImage(master.image)?.ref ?? nodeImageOfBuild(jobs, arch, master.commit);
+  // A published master image (VM-1333) is multi-arch and public; a local build has nothing nodes could pull.
+  const image = publishedImage(master.image)?.ref;
   if (!image) {
     return none(
-      `no node image of the master's build ${short(master.commit)} for ${arch} in the registry yet ` +
-        '(Settings → Registry → Node images builds one)',
+      `the master runs a local build of ${short(master.commit)}, not a published image: update nodes with the ` +
+        'deploy scripts',
     );
   }
   const target = { version: master.version, commit: master.commit, image };
@@ -89,7 +86,40 @@ export function autoUpdateState({ node, live, master, jobs }: AutoUpdateInput): 
     reason,
   });
   if (!live) return at('not connected', false);
-  if (current.version === target.version && current.commit === target.commit) return at('up to date', false);
+  // The commit is the build: a nightly master's version is not the one its nodes report (VM-1616).
+  if (current.commit && sameCommit(current.commit, target.commit)) return at('up to date', false);
   const from = current.commit ? `${current.version} (${short(current.commit)})` : `${current.version} (build unknown)`;
   return at(`runs ${from}; ${target.version} (${short(target.commit)}) is available`, true);
+}
+
+/**
+ * The state a node view shows for `follow_master` (VM-1593), from the node's latest `node.update` job: a job in flight
+ * aimed at the target is the update in progress (since the job was queued: it may still wait for active runs); a failed
+ * or cancelled one aimed at the target blocks it (no update offered by itself, so the node counts as behind).
+ */
+export function withUpdateJob(state: NodeAutoUpdate, job: Job | null): NodeAutoUpdate {
+  if (state.channel !== 'follow_master' || !state.target || !job) return state;
+  const aimed = (job.params as { target_commit?: unknown }).target_commit === state.target.commit;
+  if (!(JOB_TERMINAL as readonly string[]).includes(job.status)) {
+    return aimed || state.update_available
+      ? {
+          ...state,
+          in_progress: state.in_progress ?? {
+            version: state.target.version,
+            commit: state.target.commit,
+            since: job.created_at,
+          },
+        }
+      : state;
+  }
+  if (aimed && job.status !== 'succeeded' && state.update_available) {
+    return {
+      ...state,
+      update_available: false,
+      reason:
+        `the automatic update to ${state.target.version} (${short(state.target.commit)}) failed (job ${job.id}): it ` +
+        'is tried again with the next master version, or update the node by hand',
+    };
+  }
+  return state;
 }

@@ -101,7 +101,6 @@ selectable (why this is not an absolutely positioned overlay link, which would b
 | Milestones cards | milestone details drawer; Tasks link, Details and move buttons keep working |
 | Settings › MCP servers | the server's editor drawer; the enable toggle stays separate |
 | Automations › Recent executions | the execution's result link (run / job / inbox), when it has one |
-| Environments › Deployments | Job log or Approval link, when present |
 
 Already whole-row before this task (unchanged): Chats list, Memory entries, Skills list, Search results (projects,
 tasks, memory, files), History versions, Runs phone cards, Jobs phone cards, Dashboard live runs and inbox, More menu.
@@ -109,7 +108,7 @@ tasks, memory, files), History versions, Runs phone cards, Jobs phone cards, Das
 Deliberately not clickable (no primary destination; only explicit actions): Accounts (no account page; order arrows,
 policies), Containers (no detail page; Logs/Terminal/Stop/Remove are actions, the run link is a cross-reference),
 Packages, Automations rule cards and Schedules (Edit/Run/Delete/toggle buttons; a whole-card click opening the editor
-would be surprising next to Deploy/Run now), Environments cards, project MCP matrix (toggles only), Secrets / vault /
+would be surprising next to Run now), project MCP matrix (toggles only), Secrets / vault /
 tokens tables (actions only), Repos cards (Edit/Remove), History undo plan. The Board is handled separately.
 
 E2E: `interaction: clicking empty space in a Projects row opens the project (task 534)` in `e2e/screens.spec.ts`.

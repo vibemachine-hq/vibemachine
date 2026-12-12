@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import { Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
-import { NAV, NAV_LOW } from '../shell/nav.js';
+import { NAV, NAV_LOW, PHONE_TABS } from '../shell/nav.js';
 import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
@@ -23,7 +23,7 @@ function Empty({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** The global controller (tasks 77, 418): one chat across all projects, nodes and accounts. */
+/** The Controller (tasks 77, 418): one chat across all projects, nodes and accounts. */
 export function ControllerPage() {
   const config = useQuery({
     queryKey: ['config', 'effective'],
@@ -40,7 +40,7 @@ export function ControllerPage() {
         queryKey={['controller', 'global']}
         load={async () => {
           // No session yet is the normal empty state: ask the internal project's runs first (VM-616), so the browser
-          // logs no failed 404 for it. No internal project = the global controller never started.
+          // logs no failed 404 for it. No internal project = the Controller never started.
           const pid =
             internal ??
             (await api.ops.listProjects({ query: { limit: 200, internal: 'true' } })).items.find((p) => p.internal)?.id;
@@ -55,7 +55,7 @@ export function ControllerPage() {
         compact={async (instructions) =>
           (await api.ops.compactGlobalController({ body: instructions ? { instructions } : {} })) as Run
         }
-        refreshConfig={refreshAfter(config.data)}
+        refreshConfig={refreshAfter(config.data, 'global_controller')}
         nextModel={controllerModel(config.data)}
         scope="controller:global"
         confirmActor="controller:global"
@@ -64,7 +64,7 @@ export function ControllerPage() {
         placeholder="Describe a project to build, or ask about any project"
         intro={
           <>
-            <p className="font-[650] text-tx">Global controller</p>
+            <p className="font-[650] text-tx">Controller</p>
             <p className="mt-1 max-w-[72ch]">
               It sees every project, node and account. Describe something to build and it proposes a project — name,
               goal, milestones, first tasks — and sets it up once you agree.
@@ -83,7 +83,8 @@ export function SettingsPage() {
 }
 
 export function MorePage() {
-  const rest = NAV.filter((n) => !['/', '/inbox', '/projects', '/nodes'].includes(n.to));
+  // Everything that is not a phone tab, in NAV order: the Controller first (VM-1599).
+  const rest = NAV.filter((n) => !(PHONE_TABS as readonly string[]).includes(n.to));
   const NavLowIcon = NAV_LOW.icon;
   return (
     <div className="mx-auto max-w-[520px]">

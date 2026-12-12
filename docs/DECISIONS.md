@@ -1678,7 +1678,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   over TLS/loopback, like session secrets. The test pushes one fixed tag (`vibem-registry-test:latest`) and leaves it
   in the registry: deleting a package needs the registry's own API, and VM-209 brings the Gitea packages API. A
   pasted token is stored as `REGISTRY_TOKEN`, not as a bare `SECRET`.
-- **2026-12-01 — Joining machines pull the node image from the registry with a read-only token (task VM-268).** The
+- **2026-12-01 — Joining machines pull the node image from the registry with a read-only token (task VM-268).** *(Superseded by 2026-12-11, VM-1581.)* The
   write token (`registry.secret`) never goes to a machine being provisioned. A separate `registry.pull_secret` holds
   a read-only token; without one the pull is anonymous (public packages). The script fetches the location and login
   at run time from `GET /bootstrap/node-registry/<arch>`, authenticated by the join token it already holds, so
@@ -1686,7 +1686,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   JSON: the script runs under plain `sh` on fresh machines that may lack `jq`/`python3`. Image names are per
   architecture (`vibemachine:<version>-<arch>`); a multi-arch manifest tag may come with VM-269 but is not needed to
   select by architecture.
-- **2026-12-01 — Machines never build the node image themselves; the build-on-target path is removed (task VM-181).**
+- **2026-12-01 — Machines never build the node image themselves; the build-on-target path is removed (task VM-181).** *(Registry and node-build parts superseded by 2026-12-11, VM-1581.)*
   Owner decision 2026-11-30 after the Steam Deck check: Debian's Docker 26.1 / buildx 0.13 could not load the
   source tarball from stdin ("no http response from session"), the GitHub fallbacks had neither the commit nor the
   tag, and a 10–30 min build on a machine being provisioned is fragile anyway. The entry of 2026-11-30 above is
@@ -2346,7 +2346,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   alias. Cleanup keeps the master's commit and the newest other build per architecture plus whatever an alias names.
   The run image keeps its `<instance>-<sha>` tag from the deploy scripts. SPEC §17.40 "Build identity".
 - **2026-12-03 — A node refused for its protocol builds its own update image over a build-only connection (task
-  VM-531).** After a protocol bump the only node of a foreign architecture is cordoned for the mismatch and was the only
+  VM-531).** *(Superseded by 2026-12-11, VM-1581.)* After a protocol bump the only node of a foreign architecture is cordoned for the mismatch and was the only
   machine that could build its new image natively (rule 4), so `node update` failed with "no amd64 builder". Instead of
   a new message the master holds the refused node's next connection open for `image.build` alone: the build existed
   since protocol 30 and nodes handle it before `welcome`, so nodes of older protocols (back to 30) take part without an
@@ -2519,7 +2519,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cgroup limit; heap in the heartbeat and its problem/health item. Owner request (via controller): the default node
   limit is 512 MB everywhere (compose, the provisioned `docker run`, docs; join commands use the compose file). This
   supersedes VM-551's "256 MB stays". Existing nodes keep their limit until their container is recreated.
-- **2026-12-03 — The master prebuilds its node and run images for joined architectures, on by default (task VM-553).**
+- **2026-12-03 — The master prebuilds its node and run images for joined architectures, on by default (task VM-553).** *(Superseded by 2026-12-11, VM-1581.)*
   Part 3 of VM-531: after a deploy the master queues `node.image_build` for every architecture of a joined remote node
   whose image of the master's commit is not in the registry, on a connected node of that arch, while it still speaks
   the previous protocol. Chosen over a deploy hook: deploys are installation-specific (companion scripts) and the
@@ -4013,7 +4013,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `wait` step reads its result. A rollback restores the backup taken first, not only the previous image, because an
   older version cannot read a database a newer one migrated. The template is global and has approval on (an update
   of the platform is the owner's call); it is a file to edit (`docs/pipelines/self-update.yaml`), not a built-in
-  pipeline, because hosts, users and image sources are installation-specific.
+  pipeline, because hosts, users and image sources are installation-specific. *Superseded 2026-12-11 (VM-1582): the master never updates itself.*
 - **2026-12-07 — An agent step is a work run with the step instead of the task loop; its verdict is an explicit call
   (task VM-1190).** The run is a normal `research`/`test` run of the project (its mode's config, resources, network and
   credentials; placement and limits as any run) marked with `run.pipeline_step`, which replaces the harness and the
@@ -4262,7 +4262,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   problem). Update now starts the existing global `self-update` pipeline with `TAG` instead of a second update path,
   so backup, health check and rollback stay in one place; a global pipeline is the owner's, so the global
   controller's `vibem system update apply` starts the run itself but it waits for the owner's approval card.
-  `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on).
+  `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on). *Superseded 2026-12-11 (VM-1582): the master never updates itself.*
 - **2026-12-08 — install.sh installs update themselves through a helper container that runs the release's install.sh
   (task VM-1345).** The master of an install.sh install has the host's Docker socket but no SSH to the host, and the
   update replaces the master's own container, so the work runs in a detached container the restart does not end
@@ -4271,7 +4271,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   out (compose files, `.env`, run image, health wait), and it is what the owner would run by hand. The steps are a
   new pipeline target `self` (global pipelines only) rather than hidden code, so the run, its approval card, logs,
   resume after the restart and the rollback step are the pipeline's like any deploy; the pipeline is created once at
-  start and stays the owner's to edit or delete.
+  start and stays the owner's to edit or delete. *Superseded 2026-12-11 (VM-1582): the master never updates itself.*
 
 - **2026-12-08 — Releases are cut by a tag push; the GitHub Release waits for the images and carries the changelog
   section (task VM-1335).** One trigger (`v<package version>`) for images.yml and release.yml keeps the image tags, the
@@ -4586,3 +4586,468 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Gitea repo into the new master's built-in git (against the owner decision of VM-1519). The built-in git's provider is
   always named `builtin`, so an archive without the kind now counts only that name as built-in: other providers' repos
   are connected again by URL, their bundles are not pushed, and a note names them (`--remote` links elsewhere).
+- **2026-12-11 — Clones fail on 120 s without progress, not at the run's kill (task VM-1560).** On steamdeck every
+  clone hung until the run was killed (exit 143 after ~11 min): no git command of the clone step had a timeout below
+  30 min and a stalled connection never ends by itself. The clone script now kills git after `VIBEM_CLONE_STALL_S`
+  (120 s) without progress and names the stage; the node stops a silent step itself (4 min after a progress marker),
+  and the egress sidecar's tunnels use TCP keepalive. Trade-off: a pack request queued longer than 120 s in the
+  master's git proxy (`git.proxy_queue_wait_s`, default 600 s) now fails as a `ref listing` stall instead of waiting;
+  with 4 active slots and ~8 s clones that needs dozens of queued clones, and the run can be retried.
+- **2026-12-11 — The Nightly has fallbacks; nothing to promote is no failure (task VM-1563).** GitHub's schedule is best
+  effort: the 2026-12-10 01:00 Nightly started at 14:59 and the 2026-12-11 one never, so main was not promoted and
+  nightly-promote failed. The crons moved off the top of the hour (01:17 UTC) with a fallback at 02:47 UTC, and the
+  master's pipeline `nightly-dispatch` (new git action `run_ci`) starts one more with `fallback: true` before the
+  promotion; a fallback tests only when no Nightly started that night. nightly-promote ends as a success with
+  `promote` skipped when no commit has a green gate (`check_ci` `on_not_green: end_run`), and `check_ci` lets the
+  newest completed run of a named check decide, so a second Nightly still running on the same commit no longer hides
+  a green one.
+- **2026-12-11 — A diverged mirror is reset only with the owner's approval or as a one-way mirror (task VM-1561).**
+  The internal → Gitea backup push failed with `fetch first`: two commits (a deploy change and its revert, net diff
+  empty) were pushed straight to the Gitea `main` on 2026-12-10, after the GitHub cutover had made Gitea a push-only
+  backup. Mirror pushes still never force by default. A diverged branch now fails the push with the commits a reset
+  would drop and an owner-only "Mirror diverged" item whose **Reset mirror to source** force-pushes with a lease on the
+  head shown (CLI `push-mirror --reset <sha>`). A mirror marked `force` (one-way, for backups nobody should write to)
+  resets on its own. Every reset is in the activity log with the dropped commits (`repo.mirror_reset`).
+- **2026-12-11 (owner) — VibeMachine's own images come only from GHCR; nodes no longer build them (task VM-1581).**
+  The master, node and run images are the published, digest-pinned `ghcr.io/vibemachine-hq/vibemachine[-run]:vX@sha256:…`.
+  Building them on nodes into the platform registry is given up: `vibem node image build` (with `--all-arches`),
+  `build-line` and `ls`, `POST /nodes/:id/image-build`, `GET /registry/node-images`, `POST
+  /registry/node-images/prebuild`, `POST /registry/node-image-bootstrap`, `GET /nodes/source.tar.gz` and `GET
+  /bootstrap/build-node-image/<token>[/source.tar.gz]` are removed, and so are the master image's
+  `/app/node-source.tar.gz`, the prebuild pass and `registry.prebuild_node_images`, the `node.image_build` job and the
+  `image.build` / `image.build_cancel` protocol messages with the node's handler, the build-only connection, and the
+  Node images cards (Settings › Registry, the node page). `node update` and auto-update hand the node the published
+  refs the master runs itself (`VIBEM_IMAGE`, `VIBEM_RUN_IMAGE`), pulled anonymously, without a registry lookup or
+  build; a master on a local build answers 409 `local_build` (auto-update: the same reason, nothing done) and its
+  nodes are updated with the deploy scripts. `GET /bootstrap/node-registry/<arch>` returns the master's published ref
+  (anonymous, no CA) and 404 on a local build (the script then loads the image from the master or pulls); join tokens
+  have no access to the built-in registry any more. The built-in registry stays for project images (build/push, cleanup, usage) with its CA trust on nodes. Supersedes the
+  registry join of 2026-12-01 (VM-268) and the registry/node-build parts of 2026-12-01 (VM-181), the build-only
+  connection (VM-531) and the prebuild (VM-553) of 2026-12-03.
+- **2026-12-11 (owner) — Lanes write no decisions; decisions of finished tasks and closed lanes go stale (task
+  VM-1595).** Project memory filled with decisions nobody needed (51 of about 120 were "Lane X opened" / "Lanes round"
+  entries) and with decisions about cancelled or finished work, and run prompts got them. Opening, changing or closing
+  a lane now writes only history (the lane and its `lane.*` events with the justification), no memory entry. Memory
+  entries get a third state beside current and superseded: **stale** (out of run prompts and default lists, listed
+  with `include_stale` / `vibem memory ls --stale|--all`, still found by search, never deleted). VibeMachine marks an
+  entry stale when its expiry passed (`until` a date or a task done/cancelled), when it is a decision about a closed
+  lane, or when it is a decision whose linked tasks are all done or cancelled; the owner and controllers mark one
+  stale or make it current again (which keeps it current), runs cannot. Durable decisions linked to their task are
+  written with `keep`. The data migration `VM-1595-lane-decisions` links each lane's old decision to its lane, makes
+  the decisions of closed lanes and the unlinked "Lane X opened" / "Lanes round" decisions stale and sweeps every
+  project once (decisions of finished tasks go stale then); nothing is deleted. Supersedes the lane justification as
+  a `decision` memory entry (SPEC §17.35, task 474).
+- **2026-12-11 (owner) — Nodes follow the master by default (task VM-1593).** After a master update every node stayed
+  behind until someone ran `vibem node update`. `maintenance.auto_update` gets `follow_master`, the default for new and
+  existing nodes (an explicit `off`, `latest` or `stable` stays): when the master's build changes, the master queues the
+  existing `node.update` job for the node at any time of day; the job drains it (cordon, wait for active runs), pulls
+  the master's published images, swaps the container, smoke-tests and rolls back on failure. A success is a digest
+  line; a failure is one inbox item per node and build and is not retried by itself (only with a new master build or
+  a manual update). The "Behind the master" problem and the update banner stay away while the node is about to update
+  itself and come back when it is `off`, failed, or has waited over 2 h for its runs. A master on a local build updates
+  no node (the node page says why). `latest`/`stable` keep their idle-and-window behaviour.
+- **2026-12-11 (owner) — The master never updates itself; no self-update pipeline (task VM-1582).** Prod is updated
+  one way only: the owner runs the installation's own deploy command on the host with the release's tag (used for
+  v0.5.1). The self-update pipeline is given up: `docs/pipelines/self-update.yaml`, `scripts/self-update.sh` and its
+  IT, Update now (`POST /system/update/apply`, `vibem system update apply`), `updates.auto_apply` (a stored value is
+  dropped when the config is read), the pipeline the master created on install.sh installs and the `self` pipeline
+  target with its restart reconcile (VM-1345, VM-1393, VM-1395, VM-1400) are removed. The update check stays (GHCR
+  every 6 h, Settings › Updates & backups, the Updates inbox item) and now shows the command that installs the
+  release: config `updates.command` with `{tag}` (a deployment's own script), else the `install.sh --update --version
+  <tag>` line of an install.sh install. Supersedes "Self-update pipeline lives in prod with approval on" (2026-12-07,
+  VM-1025), Update now as the self-update pipeline (2026-12-08, VM-1334), the install.sh self-update pipeline
+  (VM-1345) and the digest hand-off to the pipeline (VM-62; the check still records the digest).
+
+- **2026-12-11 — Decisions retired; what replaced them (task VM-1583).** VibeMachine development now happens fully
+  on GitHub and its Gitea mirrors are removed, superseding the backup-mirror part of the 2026-12-09 entry and the
+  mirror wording in decision 68. GitHub publication is active, replacing the 2026-12-06 pause. Account strategy is
+  `order` by choice, not until VM-1163 (VM-1178 cancelled). VibeMachine images come only from GHCR (VM-1581),
+  replacing amd64/Steam Deck joins through the built-in registry with node-side builds. Pipelines replace deployment
+  model M-B and VM-232 (VM-991). Test runs are exclusive; `parallel.concurrent_test` remains a generic setting,
+  default off, replacing tests beside dev. The 2026-12-10 release flow replaces the develop-to-main merge inside a
+  release and the 2026-12-09 branch flow: main is nightly-tested, a release tags main, and the version is bumped on
+  develop. Prod deploys use `deploy-prod.sh --tag` only (VM-1582), replacing the self-update pipeline. The nightly
+  heavy GitLab suite (VM-1149) is dropped; the live GitLab contract runs on demand, while GitHub Nightly runs the gate
+  and e2e with replayed contracts only. Closed-lane decisions, one-off v0.5.0 decisions, the M5 pause and the main
+  history rewrite are done/history.
+
+- **2026-12-11 — Nightly tags are immutable (task VM-1588).** The release flow of 2026-12-10 keeps nightlies on
+  immutable `X.Y.Z-nightly.YYYYMMDD` tags. `scripts/image-release.mjs` looks the day's nightly tag up with the release
+  tag; when it is on another commit, a second main push of that day publishes its images as `sha-<short>`, `main` and
+  `nightly` only, with no dated image tag, git tag or pre-release, and a notice in the run. The prerelease job never
+  forces a tag. The update check no longer falls back to the moving git tag `nightly`: a nightly whose pre-release has
+  no notes takes its commit from its own tag. Supersedes "a second main push on one day moves that day's tag" of the
+  2026-12-10 pre-release entry (VM-1476).
+
+- **2026-12-11 — A release is the tested main build, retagged (task VM-1589).** Following the release flow of
+  2026-12-10 (a release is a tag on the tested main commit, no rebuild), a `vX.Y.Z` tag builds nothing: images.yml's
+  job *retag* copies the commit's `sha-<short>` index of both images to `vX.Y.Z` (+ `latest`) byte for byte through
+  the registry API (`scripts/image-retag.mjs`), so the digests are equal and the SBOM/provenance attestations stay
+  attached; it fails when the commit is not on main or has no main build. The images keep the stamp of the nightly
+  they were published as. Choice for the version a release reports: no labels-only rebuild (that would be a new
+  digest); the master reports the release when `VIBEM_IMAGE` names `vX.Y.Z[-rc.N]` and the stamp is the nightly of
+  that `X.Y.Z` (version `X.Y.Z`, `release` true: `/version`, Settings › Updates, the update check, node auto-update
+  `stable`), and the release's native bundles are re-stamped with it (`native-bundle.sh --release`). Image labels,
+  `vibem --version` in the image and a master on `latest` or `sha-<short>` show the nightly stamp. The VM-1474 skip of
+  a main push whose commit carries the release tag is removed: the release no longer pushes main and the tag
+  together.
+
+- **2026-12-11 — A task's type picks its mode; side runs file code as dev tasks; type changes hand tasks back (tasks
+  VM-1596, VM-1617).** Owner request after VM-1583 (created as research, changed to chore while a research run held
+  it). Defined behaviour instead of a run's judgement: a research or design task whose acceptance needs code (or
+  other changes outside the mode's `write_paths`) is analysed or designed by its side run, which files the
+  implementation as dev tasks and hands over with "implementation filed as <KEYS>" (harness rule; a refused
+  `task start` repeats it). A type change of a held task steers a work run whose mode no longer takes the new type
+  to hand it back (handoff, release); a holder not yet running drops it and the task returns to `ready`. Clients say
+  which mode takes a type (`taskRoute`/`taskRouteText`, a code-change hint for side-mode types; a hint, never a
+  block): the CLI now, the web forms and MCP with VM-1618.
+
+- **2026-12-11 — `script.run` drops the deploy-era health checks and environment (task VM-1590).** Follow-up of the
+  VM-1583 leftover review (§3.5, F6): `script.run.health_checks` (VM-258), `ScriptRunResult.health` and
+  `script.run.env` (VM-259) belonged to the removed environments/deploy model (VM-991); no master set them since
+  pipelines pass `session_env`. The fields, the node's health-check runner and the `NodeHealthCheck` /
+  `HealthCheckResult` schemas are removed. Mixed versions stay compatible: the schemas strip unknown keys, so an older
+  master's fields and an older node's `health` are dropped, not refused. Protocol numbers are unchanged (32 still
+  means `checkout`).
+
+- **2026-12-11 — A health check that comes back within 6 h reopens its item (task VM-1619, VM-1594).** The owner
+  found the inbox noisy: one check flapping made 95 items in three days and usage-limit waits came back with every
+  reset. `HealthItems.raise` now reopens the key's item when it recovered less than 6 h ago (counter in the title,
+  latest facts, `inbox.updated`, no new notification) instead of creating one; only after a quiet cool-down is a
+  failure a new episode with its own item and push. Hysteresis before an item opens stays per check (agent memory:
+  3 min, VM-686). Chosen over a new column: the episode count lives in a hidden context marker like the limit and
+  budget markers.
+
+- **2026-12-11 — No repeat "Updates available" for a node update known to fail (task VM-1620, VM-1594).** The Updates
+  item for "node agent 0.5.0 (master 0.5.1)" came back three times in a day after the owner closed it, while the
+  update was known to fail. The digest now leaves out a node's agent line for 24 h after its last `node.update` to the
+  master's build failed; the failed-update item is the one place for it. A newer build, a manual retry or the end of
+  the 24 h brings the line back.
+
+- **2026-12-11 — Agent decisions are inbox cards only when risky (task VM-1621, VM-1594).** 153 assumption cards
+  reached the prod inbox, nearly all auto-confirmed unread after 48 h. New setting `inbox.assumption_cards`
+  (`risky_only` default, `all`, `off`): only `vibem assume --risky` (risky or hard to undo) opens a card; the others
+  are recorded already confirmed (Archive, still changeable), on the task and in the morning digest's per-project
+  "Agent decisions" lines. The item is kept rather than dropped so Change and the task's answered-assumption line work
+  as before. The default dev prompt is unchanged (its token budget); the `vibem-protocol` skill and the CLI help name
+  `--risky`.
+
+- **2026-12-11 (owner) — The global controller is called "Controller" in the UI and comes first in the menu (task
+  VM-1599).** Owner: "Let's call it just Controller, and keep Project controller as it is"; it should be easier to
+  reach, especially on a phone, without a new button or floating chat. Every text a person reads (menu, page, chat,
+  inbox and notification texts, settings labels, the permission role label) says Controller; internal ids
+  (`global_controller`, `controller:global`, the `global-controller` project), agent prompts and API docs keep their
+  names. It is the first sidebar entry and the first row of the phone's More page. A run another controller stopped
+  now reads "stopped by project controller" next to "stopped by Controller".
+- 2026-12-12 (task VM-1601, workflow v2, owner decision 4 of 2026-12-11, proposal VM-1592 §4.4/§6): **fewer cycle
+  settings; retired ones are migrated with a note, never silently reinterpreted.** Removed: `alternation.test_every_runs`
+  (off since task 532), `alternation.review_gate` (the review-queue gate is always on; its VM-305 switch is gone) and
+  `schedule.mode_windows.{dev,test,merge}` (VM-188; `schedule.work_windows` stays). Derived from
+  `modes.<m>.max_run_minutes` for all five modes: `min_minutes_for_new_task` = min(30, ⌊limit/4⌋), `warn_before_minutes`
+  = min(15, ⌊limit/4⌋) — today's dev and test defaults; merge goes 0/15 → 7/7, research/design 20/15 → 22/15.
+  Constants: `duplicates.window_minutes` 10, `runs.background_hold_minutes` 10, `runs.leftover_grace_minutes` 5,
+  `failures.diagnoses_per_hour` 6. The migration framework later v2 tasks reuse: `migrateConfigLayer` reads every layer
+  on its own (renames mapped, an explicit new key in the same layer wins; retired keys dropped) and names each change;
+  an idempotent sweep at every master start rewrites stored layers as a new version with `config.migrated` and one
+  low-urgency notice per layer listing every change; patches with old keys are accepted and mapped for one release
+  with `deprecated: [{key, use, note}]` in the answer (the CLI prints it), then refused. The sweep runs at every start
+  rather than as a one-time data migration, so layers arriving later (project import, config as code) are swept too
+  and each later v2 task only adds its rows. The older silent mappings (pre-212 resource keys, `updates.channel: main`,
+  `registry.prebuild_node_images`, `updates.auto_apply`) now go through the same path and get a notice too.
+- 2026-12-12 (task VM-1602, workflow v2, owner decisions of 2026-12-11, proposal VM-1592 §4.6): **one verification
+  level per mode.** `prompt_builder.dev.verification` `minimal | targeted | full` replaces `targeted_tests`,
+  `full_gate` and `allow_e2e`; the new `prompt_builder.test.verification` `queue | full` (default `full`) replaces
+  `full_suite` and `browser_checks`. Owner answer to open question 1 (inbox group VM-1592-cycle, option a): dev `full`
+  lifts the e2e guard (VM-1031) and runs the full gate including e2e before each task goes to review; `minimal` and
+  `targeted` keep the guard, which is now set from the level. The default dev prompt is byte for byte unchanged; the
+  default test prompt gains one line: a project without a web UI skips the browser checks and says so. With
+  `browser_checks: never` gone, the browser-check gate of UI tasks (VM-161) is always on; a project without a UI has
+  no UI tasks, and `--no-browser -m "<why>"` stays the way through. Mapping per layer, strongest setting wins: e2e on,
+  a full gate or `verification: full` → `full`; else `targeted_tests: false` → `minimal`; else `targeted`. The old
+  defaults (`full_gate: never`, `allow_e2e: false`) set no level, so the built-in Documents template's "no covering
+  tests, no gate" stays `minimal`. Assumption: a layer that stored only `verification: full` (no old key beside it) is
+  left without a notice. The sweep cannot tell it from a new `full`, and re-noting it at every start would break the
+  sweep's idempotence; its meaning grew from "the unit suite once" to the full gate with e2e.
+- 2026-12-12 (task VM-1603, workflow v2, owner decision 1 of 2026-12-11, proposal VM-1592 §4.1): **a dev run's
+  review merges the task now (master side).** `POST /tasks/:id/review {integrate: [{repo, sha}]}` merges each named
+  commit into `merge_to` through the project's merge queue (secret scan first, fast-forward else a merge commit, the
+  run branch kept) and records `tasks.merged {<repo>: {sha, at, run_id, base, paths}}` (a nullable JSON column,
+  migration 0130) plus `task.merged`. A conflict is 409 `merge_conflict` and the task stays in progress. No merge task
+  is filed: the run that wrote the change resolves it in its own context. Test selection treats a review task with a
+  `merged` record of its active run as merged. Choices made here: the record is written by the queued job itself,
+  not by the request, so a review that gave up after 2 min (503 `merge_pending`) finds it on its retry (`up_to_date`).
+  A record counts only for the run that wrote it, so newer work of another run is not taken as merged. `paths` come from
+  the merge-scan cache (`git diff --name-only merge_to...sha`) and are empty where it cannot fetch (SSH remotes).
+  `run.integrated` at the run end counts the run's per-task merges, so deploy-after-merges triggers keep firing
+  once per run, not once per task. Known gap: "Allow this once" on a secret-scan block raised by a per-task merge
+  does nothing while the run is active (`mergeAgain` merges ended runs only); the run-end merge scans again and asks
+  again (follow-up task). The CLI side (`vibem task review` sync/push loop, 3 attempts,
+  `--no-merge`) is VM-1604.
+- 2026-12-12 (task VM-1604, workflow v2, proposal VM-1592 §4.1): **`vibem task review` syncs, pushes and integrates
+  in dev runs.** The CLI merges `origin/<merge_to>` into the run branch, stops with exit 3 `behind_merge_to` on a
+  conflict or on files changed on both sides (a clean textual merge of overlapping files may still break behaviour, so
+  the agent re-runs the touched tests first), pushes and calls the review with `integrate`. Choices made here: the
+  attempt counter lives in the workspace's `.git/vibem-review-attempts.json` (survives the agent's process, not
+  committed, gone with the workspace); an attempt is a stop (exit 3) or a 409 `merge_conflict`; after 3 the task goes
+  to review unmerged (the run-end merge as before). Repos come from the run's clone plan; a repo with nothing beyond
+  `merge_to` is not integrated. The MCP review tool gets `integrate` from the route schema but does no git sync (it
+  runs outside the workspace's git); the harness teaches the CLI. The acceptance's scripted cluster IT with two merged
+  tasks was not run in the dev run (the cluster IT runs only for node work and needs Docker); the scripted `replay-dev`
+  scenario already calls `vibem task review`, so it exercises the new path with one task.
+- 2026-12-12 (task VM-1605, workflow v2, proposal VM-1592 §4.1 "What stays"): **the run-end merge carries only the
+  leftovers.** No new mechanism was needed for the merge itself: the run branch already contains what merged on
+  review, so the provider merges only the newer commits or answers `up_to_date`. Choices made here: on `up_to_date`
+  the master deletes the run branch through `deleteMergedBranch` (Gitea, GitHub, GitLab and Bitbucket keep a head they
+  did not merge; builtin and node merges dropped it already). A per-task 409 publishes `task.merge_conflict` for the
+  measures but never calls the lane-pause hook. A salvaged branch's leftovers are the commits the node lists before
+  the newest sha a review of that run merged (the node's `git log` order, newest first) — no git call on the master;
+  when no merged sha is listed all commits count, as before. A lost run's review task with a `merged` record of that
+  run is test work at once. Cycle measures: `merges` counts attempts (merged repos + conflicts) so `rate` is the
+  per-task conflict rate; `fallback_merge_tasks` = run-end conflicts of dev runs; both null while a window has no
+  per-task merge, so pre-v2 windows stay comparable to the baseline. `waited_ms` on `task.merged` gives the latency.
+- 2026-12-12 (task VM-1606, workflow v2, proposal VM-1592 §4.5, the owner's cycle idea): **one setting, `cycle.size`
+  (default 10), replaces `prompt_builder.dev.max_tasks`, `prompt_builder.test.max_tasks` and
+  `alternation.test_review_threshold`; `alternation.test_max_hours` became `cycle.max_hours` and the `alternation`
+  namespace is gone.** Choices made here: until the stored cycle record (T8) a cycle is computed from task states —
+  room = size − dev tasks in progress − dev tasks in review — so "tasks of the filling cycle" equals the unverified dev
+  work; merge, design and research tasks and tasks behind an owner's merge hold take no room. `max_hours` counts from
+  the oldest review task's last move into review (`task.updated` events, else its `updated_at`). The gate now also
+  covers a dev run's first task; to keep a queued run's slot the dispatcher starts that task when there is room (as for
+  merge runs) and a repeated `start` by the holding run is a no-op (the mock and real agents call it). The room check
+  and the start are synchronous on the master's single thread inside one SQLite transaction, which is what makes
+  concurrent starts safe (a test races two runs over six tasks with size 3). 409 `cycle_full` carries the old
+  `review_queue_full` fields (`threshold` = size) plus `alias` for one release. Mode choice v2: merge → test when the
+  cycle is full with nothing in progress, closed by max_hours, or no dev work → dev while room; with a full cycle and
+  tasks still in progress nothing starts. The proposal's internal `context_full` guard is not part of this task.
+- 2026-12-12 (task VM-1607, workflow v2, proposal VM-1592 §4.5): **work cycles are stored (`cycles` table,
+  `tasks.cycle_seq`), but the room gate stays computed from task states.** The record is bookkeeping beside the task
+  moves (same transaction) and the test runs' start/end events; making it the gate would let a missed event block dev
+  work, while the computed room cannot drift. Choices made here: only a dev run's start joins a cycle (owner starts
+  join none); a task leaves a filling cycle when it goes back to ready/blocked/waiting/backlog/cancelled, a rejected
+  task leaves its cycle in any state; a test pass is the project's test sessions from the first start to the last end —
+  it tests the oldest full cycle, else closes the filling one early (`max_hours` or `no_dev_work`) when it has tasks in
+  review, and at its end the cycle is done and its unverified tasks move on to the filling cycle. Pause after this
+  cycle closes the filling cycle (`closed_by: pause`). The `context_full` guard (above 60 % of the window, dev runs,
+  `tasks/next` only, the run's own tasks exempt) is a constant, not a setting, as the proposal says. `cycle_time_hours`
+  is first start → done of the tasks done in the window.
+- 2026-12-12 (task VM-1608, workflow v2, proposal VM-1592 §4.3, owner decision 3): **`parallel.tests: beside_dev |
+  exclusive` (default beside_dev) replaces `parallel.concurrent_test`; `parallel.max_test_sessions` is
+  `parallel.test_sessions`.** Choices made here: the layer migration writes `exclusive` where a layer set
+  `concurrent_test: false` (the old default chosen explicitly is kept) and `beside_dev` for `true`; layers that never
+  chose get the new default. The "default changed" notice is a one-shot SQL migration (`0132`) instead of part of the
+  start sweep: it fires once, only on databases that already had runs and whose global layer never chose, so fresh
+  installs and test databases get none, without a marker table. A test session takes only its cycle's tasks: while a
+  cycle is `testing`, review tasks of a later cycle (`tasks.cycle_seq`, VM-1607) are out of its scope; tasks without
+  a cycle (before VM-1607, owner starts) stay in scope. The prompt block ids (`concurrent_test`, `parallel_tests`)
+  were kept so stored previews and tests that name them still match; their text names the new keys. The merge
+  service now gets the app's clock (`merged.at` and run times on one clock).
+- 2026-12-12 (task VM-1642, workflow v2, proposal VM-1592 §4.2, owner decision 2; part 1 of VM-1609):
+  **`parallel.dev_runs` (1–8, default 1, owner-only) replaces `parallel.max_lanes`** as the total dev runs of a
+  project, lanes included; decision 57 holds for the new key (only the owner raises it). Layers migrate through the
+  start sweep with the value as it is (8 stays 8, open question 2's rule for every user) and its per-layer notice;
+  no extra SQL notice, since the default does not change. Lanes still open up to the value, and the 409s
+  `lanes_disabled` / `lane_limit` carry `details.dev_runs` instead of `details.max_lanes`. Until the auto stream
+  (VM-1644) lands the scheduler behaves as before: open lanes plus one main-stream dev run, together at most
+  `dev_runs`.
+- 2026-12-12 (task VM-1643, workflow v2, proposal VM-1592 §4.2; part 2 of VM-1609): **task `paths` and footprints.**
+  `paths` validates like a lane's owned glob and is open to runs (they are asked to set it on the tasks they file);
+  it is not run-locked. The footprint module is pure (`@vibem/shared`), so the scheduler, `tasks/next` and the UI can
+  share it. Choices made here: text paths need a file name, a wildcard, a trailing slash or a usual repo directory as
+  first segment, so prose like `API/CLI/MCP` or `beside_dev/exclusive` is no path; bare file names (`BoardPage.tsx`)
+  are not used, because without a repo map their only glob would be `**/BoardPage.tsx`, which the conservative glob
+  test treats as overlapping everything. A path within two levels below its package root stays as written (a file or
+  a glob), so `docs/SPEC.md` and `packages/master/src/scheduler/service.ts` are not widened to their directory. The
+  CLI prints paths space-separated and splits `--paths` on commas outside braces (`packages/{web,cli}/**`).
+- 2026-12-12 (task VM-1644, workflow v2, proposal VM-1592 §4.2; part 3 of VM-1609): **the auto stream reserves by
+  dispatch, not by a scheduler-side pick.** The proposal starts each auto run with its task chosen at dispatch;
+  dispatch already chooses and starts a dev run's first task (VM-1606), so the scheduler adds at most one auto run per
+  pass and none while a queued main-stream dev run holds no task yet. That keeps the room check and the task start in
+  dispatch's one transaction and never lets two queued runs race for the same task, at the cost of one pass (seconds)
+  per extra run. The filter lives in `tasks/next` (main-stream dev runs, and the scheduler's `lane: null` question)
+  so the scheduler, the dispatch pick and a run's own `vibem next` agree; it only looks at tasks `in_progress` in other
+  active runs, so a task in review whose work is merged per task no longer blocks overlapping work. The owner's
+  unscoped `vibem next` stays unfiltered (it is a look, not a pick).
+- 2026-12-12 (task VM-1610, workflow v2, proposal VM-1592 §4.2): **learned footprints and computed hot files.**
+  Learned globs come from the closest relation that has merged tasks — same parent, else a shared label, else the
+  same milestone — not from all three at once: a milestone like M27 spans most of the tree, and a union would block
+  nearly everything beside a task with no other source. Only the newest 10 related tasks count, so old layouts fade.
+  Hot files need 10 merged tasks before the 30 % share applies (two of three tasks changing a file says little); the
+  fixed list (`docs/CONFIG.md`, lockfiles) holds from the start. Hot files are also dropped from lane globs that name
+  them exactly. Prediction quality in cycle stats judges each task by what was known when it started (learned only
+  from tasks merged before), counts a pair only across different runs and only with both tasks merged per task, and
+  leaves lane globs out (lane membership is not kept per task).
+- 2026-12-12 (task VM-1655, proposal VM-1597 §3.1 phase 1): **limit-aware placement thresholds.** A blocking window
+  at 98 % takes no new run (not 100 %): the 27 runs that ended limited within a minute started on accounts that were
+  at or just below their limit, and the last 2 % of a 5 h window is less than one run. The account is not marked
+  `limited` for it (no `account.state` change, no inbox item): only new starts skip it until the reset or a report
+  below 98 %. The 5 h room check skips an account only with a measured capacity (not the plan's nominal figure, which
+  is a rough relative guess) and a cost history; when every account lacks room, the run waits like at a limit rather
+  than starting on the account with the most room. The transaction re-check covers limits reported between the
+  account choice and the run's row; placement and the write already run without an await in between.
+- 2026-12-12 (task VM-1656, proposal VM-1597 §3.2, owner decision option a): **soft stops.** Every stop that is not
+  the owner's gets a 2-minute window after a steer message; the owner's stop (not only the kill) stays immediate: the
+  owner asks for it while looking at the run, and the six lost research proposals were all guard stops. A guard trip
+  no longer ends the run in the database: that is what lost the commits, since the node's later exit report (with the
+  pushed branches) was ignored for an ended run. Now every stop goes through the node, so committed work is pushed and
+  merged; sessions that take no live input (Codex, scripted) are stopped at once that way, without a window, because
+  a message they cannot read buys nothing. After an `api_calls` trip 30 plain calls still pass, or the run could not
+  write its handoff; creating calls stay refused. The time limit keeps its own node-side warning and grace.
+- 2026-12-12 (task VM-1657, proposal VM-1597 §3.3, owner decision option a): **guided first run.** Steps 5–6 run after
+  the setup request, signed in, because adding an account or a project needs the owner's session; the setup request
+  itself stays one call. A session flag (not the server) keeps the wizard open across a reload: the server has nothing
+  to remember, and skipping simply clears it. The sample task is opt-in per project create (`sample_task`), checked by
+  default only in the wizard, so templates never file tasks on their own. "Time to first run" is a field pair on the
+  owner row, not an event: events are pruned, and it must be recorded exactly once per install (a conditional update);
+  installs that already had a succeeded run get it from the migration, so the checklist never shows on them. The e2e
+  start is answered by a stand-in run: the setup spec's fresh master has no node, and real runs never happen in e2e.
+- 2026-12-12 (task VM-1658, proposal VM-1597 §3.4): **first-run defaults.** The wizard fills the time zone and the UI
+  address from the browser but leaves them editable and sends nothing for an emptied field (the master keeps null), so
+  a wizard opened through `localhost` or a tunnel can be corrected before it is stored. The scheduler switch starts
+  from the master's current value (`VIBEM_SCHEDULER` seeds it, e.g. off in test masters) and is sent only when the
+  owner flips it: a default "on" in the browser would otherwise silently undo a deploy-time "off". The Compose
+  setup-code command is `docker logs vibem-master-1`, which works from any directory, unlike `docker compose logs`.
+- 2026-12-12 (task VM-1659, proposal VM-1597 §3.5): **task size and model scorecard.** Size is a field (S/M/L,
+  default M), not a label: rules, the form and the CLI can rely on three known values, and the `small` label rule was
+  the only size signal so far, so migration 0136 maps it to S and the built-in rule moved to `when.sizes`. Size L gets
+  effort high but keeps the model: a bigger task needs more thinking, not necessarily a dearer model. The scorecard
+  credits a verdict to both the judging test run and the judged run (dev, merge, …) so both modes get a rejection
+  rate from the same events, without a table of its own. Findings only state what the numbers show (≥ 30 verdicts per
+  side, cheaper by at least 20 %, rejecting at most one point more); they never change a rule, the owner does.
+- 2026-12-12 (task VM-1661, proposal VM-1597 §3.7, owner decision option a): **re-adopting run containers.** Docker
+  closes a container's stdin when the attach that opened it goes (`StdinOnce`), and that EOF is how a session ends
+  once its last message is answered (and how Codex reads its prompt); keeping stdin open across attaches would need
+  another way to send EOF, which Docker does not have. So a re-adopted session continues with stdin closed: it finishes
+  its turn and takes no steer; the exit timer of a closed stdin (VM-966) ends it. The master hands a re-adopted run its
+  env again without a new run token (`secrets.request.adopt`, protocol 47), because every ordinary request revokes the
+  run's tokens and would break the session's own `vibem` calls; that answer is also the check that the master still
+  lists the run as active. The output offset is a line count of what reached the transcript spool, saved every 2 s and
+  on a clean stop, and the container's whole log is read again and skipped up to it: Docker's attach has no timestamps,
+  and following the log instead of attaching for every run would split long lines (16 KB log entries). Docker-in-run
+  is adopted too, because most of this project's own runs use it: its socket moved into a directory of its own that the
+  container mounts (`/run/vibem-docker`, `DOCKER_HOST`), since a bind-mounted socket file keeps pointing at the dead
+  listener of the old process. Runs whose session needs the node process (a browser session, host units, interactive
+  sessions) are not adopted yet and are still drained before an update; the node says which runs it can adopt in its heartbeat
+  (`adoptable_runs`), so the master need not guess. The cluster test's replay runtime keeps its sessions on disk and
+  driven by the clock, so a restarted node container re-adopts them like containers.
+- 2026-12-12 (task VM-1662, proposal VM-1597 §3.8, owner decision option a): **owner checks need run evidence.**
+  `wait-owner` requires `verified_in` (`docker`, `test_machine`, `fixtures`, `none`), an `evidence` reference unless
+  `none`, a `reason` with `none`, and `left_for_owner`, for every caller (runs, controllers, the owner): the rule is
+  about the check, not who files it, and a required field is what turns the prompt rule into a gate. The evidence is a
+  free-text reference (artifact id, run id with log lines, test file), not a validated id: what proves a check differs
+  per place, and a wrong id format would only push runs to invent one. The item keeps it as a `## Evidence` section
+  of its context (`- Verified in: <place>` lines), like the build and verified sections, instead of new inbox
+  columns: the card and the cycle measure read it back, and items made before it simply show none (`unknown` in
+  the measure). The measure is part of the cycle stats (`owner_checks`) rather than a separate insights endpoint, so
+  the Runs tab card and `vibem cycle stats` show it next to the other workflow measures.
+- 2026-12-12 (task VM-1671, part of VM-1663): **flaky-test trend from report times on the record.** The per-day
+  trend needs when each report happened; the registry kept only counts and first/last seen. Each record now keeps its
+  last 100 report times (`seen`, a JSON column like `runs`) instead of a table of occurrences or a trend endpoint: the
+  card already reads the whole list (a project has few flaky tests), 100 reports per test covers the 30-day window,
+  and no new route or rights row is needed. Existing records are backfilled with their last report.
+- 2026-12-12 (task VM-1674, part of VM-1660, proposal VM-1597 §3.6): **retired built-in model rules, and VM-1660
+  split.** The chore and 80 %-budget rules are removed rather than rewritten: size S already picks the cheaper model,
+  and a budget rule only matters where the owner set a budget, so it is theirs to add. A stored copy is dropped only
+  when it equals the old built-in exactly (condition, change and reason): an edited rule is the owner's. Configs
+  inheriting the defaults get one notice from a SQL migration (like VM-1608's 0132), not from the start sweep, so a
+  fresh install is not told about a change it never saw. The run stamps the deciding rule as text
+  (`model_rule`) instead of its index alone: rules are edited and reordered later, the stamp must stay readable.
+  VM-1660's profile schema (VM-1675) and its settings UI (VM-1676) are separate tasks: replacing
+  `modes.<mode>.provider/model/effort` touches about 50 test files and every config reader and needs its own run.
+- 2026-12-12 (task VM-1665, proposal VM-1597 §3.11, owner decision option a): **native installs as a system user.**
+  New native installs run as `vibemachine`; upgrades keep the recorded user, so an existing root install changes only
+  when the owner re-runs `install.sh --user vibemachine` (its data is chowned then): moving users under a running
+  install silently would break its host runs. "Refuse host runs under root" is a setting the installer writes
+  (`VIBEM_HOST_RUNTIME=off` for `--user root` without `--allow-root-runs`) rather than a node rule: the node's own
+  `auto` mode also serves development and test machines, and the settings file is where an owner reads and changes
+  it. A `vibemachine` install has no host runtime at all (it needs root to start units), so without Docker the
+  installer says that runs need Docker or `--user root --allow-root-runs`.
+- 2026-12-12 (task VM-1666): **the default MCP lists' `gitea` follows the repo host, resolved at read time.** The
+  defaults name `gitea` for every project, which put a server that cannot work into the cost and the project view of
+  GitHub, GitLab and built-in projects (runs already skipped it, task 327). Instead of per-host default lists in the
+  config schema (a new config shape, migrations for stored copies), the master resolves it where the list is used:
+  only while a mode's list equals the default one, so a list the owner set is never changed behind their back. A
+  GitHub or GitLab host gets no generic replacement: their servers come from the integration's MCP toggle (VM-821),
+  which already adds them per project and mode.
+- 2026-12-12 (task VM-1667): **the docs' UI paths are checked against the navigation, two levels deep.** README,
+  INSTALL* and OPERATIONS named pages and sections that had moved (Accounts, Settings › Integrations). The gate's
+  `docs-paths` step reads the labels straight from `nav.ts`, `SETTINGS_NAV` and `INTEGRATION_TABS` (no import of the
+  web sources, no build) and checks a path's page and, for Settings and Integrations, its section. Deeper segments
+  (buttons, dialogs, groups inside a section) are left unchecked: their labels are spread over many components, and a
+  list of them kept for the check would itself go stale. A lowercase place before the `›` ("the node page › System")
+  is a place in a page, not a navigation entry, and is skipped.
+- 2026-12-12 (task VM-1672, part of VM-1597 §3.1): **one usage-limit wait item per provider, not per project; the
+  resume-after-limit part split off.** A limit episode hits every project on the provider's accounts at once, and one
+  item per project (plus re-raises) made the wait the most common health item (22 in 12 days). The item is now keyed
+  by provider and lists the waiting projects; a project leaves it when its own run gets through, so a project whose
+  accounts reset later still shows. The list lives in a hidden marker of the context like the episode count, not in
+  a new column. Keeping a limited run's provider session and resuming it after the reset or on another account needs
+  the node to keep the session and worktree of an autonomous run and to move the session between accounts under the
+  one-writer rule (SPEC §17.30); that is node work verified with the cluster IT, and it goes to its own task.
+- 2026-12-12 (task VM-1679): **context thresholds are a block of their own, `context_limits`, absolute tokens capped by
+  the window.** `context` already holds the prompt builder's dynamic budgets, so the per-kind thresholds got a new
+  name rather than a mixed namespace. Absolute defaults (300k work runs, 400k controllers) follow the task; a session
+  whose window is smaller (200k Claude models) would never reach them, so an absolute value is capped at 80 % (`warn`)
+  / 95 % (`critical`) of a known window instead of a separate per-window table. `controller.refresh_after(_tokens)`
+  moves to `context_limits.controller.warn` and `global_controller.warn` (tokens first, like its old precedence) with
+  an owner notice. A run past `critical` is stamped past `warn` too, so it takes no new task and a succeeded end in
+  its soft-stop window still says "context limit". The run-stats grouping, the meter's warn/critical ticks for work
+  runs and the controller's refresh right after a turn past `critical` are a follow-up task.
+- 2026-12-12 (task VM-1681): **a context warning a session cannot take is stamped anyway, not queued on the node.**
+  Codex exec sessions take no live input, so the steer fails; retrying it on every context report would flood the
+  log, and queueing it on the node for the next Codex turn needs node work for a message most runs never reach. The
+  master stamps the warning with `delivered: false` and says so in the `run.steer` event; the 409 `context_limit` on
+  the next task request carries the same instruction. The run ends are grouped into three fixed groups (`context
+  limit`, `context critical`, other) rather than by raw reason text, which holds run ids and token counts.
+- 2026-12-12 (task VM-1664): **Settings v2 starts with a `default` inside each per-mode group, expanded per layer at
+  read time; the effective config stays flat.** A separate top-level `defaults` block would have needed a second
+  inheritance rule (does a project's `defaults.run_as` beat the global `run_as.dev`?) and a change in every reader. A
+  `default` key inside the group, expanded within its own layer before the merge, keeps the layer order as the only
+  rule and leaves every reader of the effective config untouched, which is the "one release of both forms" for API
+  clients. Stored layers are not compacted yet (`compactModeCopies` exists and is tested): the Settings UI must show a
+  stored `default` first, so the sweep comes with the UI task. Design: `docs/design/settings-v2.md`.
+- 2026-12-12 (task VM-1683): **stored layers are compacted at master start, patches never.** In a stored layer five
+  equal modes and a `default` read the same, so the sweep may rewrite one into the other (with a notice and a new
+  version). In a JSON Merge Patch they differ: five modes overwrite what the layer stores for each, a `default` keeps
+  the modes the layer names as exceptions — compacting a patch would change what the owner asked for. `?form=flat` is
+  the one-release bridge for clients that read stored layers per mode; the effective config never changed form.
+- 2026-12-12 (task VM-1684): **the guard level replaces only the built-in numbers.** `strict` could have been a
+  multiplier over whatever the layers set, but then an owner who set `tasks_created: 20` for research would get 10
+  without asking. The level instead swaps the built-in table (half, at least 1, no own raise) for every run guard no
+  layer set; anything set by hand stays as set. Controller guards and rate limits keep one table: they are not
+  per-mode copies and protect the master, not the project.
+- 2026-12-12 (task VM-1693): **a notification channel's settings live only on its integration row; the senders read
+  the row.** Keeping `notifications.<channel>` as the source and mirroring it into rows left two places to edit and
+  rows that go stale on internal config writes (a secret rename does not trigger the mirror). A one-time data migration
+  moves the stored values onto the row (created when missing, detached from the mirror), the keys are retired with a
+  notice that never echoes the value (a pasted credential stays out of notices and logs), and each sender takes the
+  enabled row of its provider named like the channel, else the migrated one. Redirecting a channel stays owner-only:
+  the integrations API keeps url, settings and auth owner-only, which is what `notifications.*` being a security key
+  protected before. `smtp(s)://` became a valid integration URL, without which no email integration could be added.
+- 2026-12-12 (task VM-1696): **the pre-merge gate is decided from changed paths and counts, and runs in a test run,
+  not in the dev run.** Dev runs refuse e2e (VM-1031) and the per-task merge (VM-1603) is a provider merge the master
+  does at review, so neither can run the suite before the merge itself. The gate therefore holds a matching merge
+  and lets the next test run check the held branches, merged together onto the current `merge_to`, once per batch;
+  only branches touching a configured shared area, too many packages or too many tasks wait, so most merges stay as
+  fast as today. The matching is a pure function over `merge.pre_gate` (paths, globs, thresholds) so the merge
+  service, the scheduler and the UI share one answer; the setting is off by default (no commands) and turned on per
+  project. The work is split: config and matcher (VM-1698), the held merge (VM-1702) and the gate run (VM-1703), visibility
+  (VM-1700), turning it on for this repo and the one-week Nightly check (VM-1701).
+- 2026-12-12 (task VM-1702): **a merge the pre-merge gate holds reuses the untrusted-input hold until the gate run
+  exists.** A new pending state on the task would have needed its own UI, scheduler rule and override before anything
+  could settle it. The VM-856 hold already keeps the branch unmerged, makes the review tasks wait (so no test run
+  verifies work that is not on the merge branch) and gives the owner Merge and Decline. So a gated run is usable from
+  the first step; the gate run (VM-1703) settles the same hold task. The run-end decision looks at the whole branch
+  and the run's task count; the per-task merge at the commit's paths, so the rest of a run still merges on review.
+- 2026-12-12 (task VM-1704): **a failed pre-merge gate sends every review task of the held run back, with the
+  failures, and files no fix task.** The task asked for rejecting the owning tasks, or a fix task when the owner
+  cannot be told. But nothing of a held run is on the merge branch, so a review task left in review would be verified
+  against code that is not there, and a fix task would fix work no branch carries. Each task's note lists the
+  failures that name it first, then the rest, and the branch to continue from. Only the owner and test runs report
+  a gate: a controller passing it would merge what no test ran on. The hold task's transitions are made as the
+  system, because the reporting test run holds neither it nor the run's review tasks.
+- 2026-12-12 (task VM-1706): **a pending pre-merge gate comes before the work cycle in the mode choice and rides
+  on `tasks/next`.** The held branches block their review tasks and, through them, the next cycle; waiting for the
+  cycle to fill or close would leave develop without the work for hours. So right after merges the next run is a
+  test run. The gates come as a list on the test run's `tasks/next` answer, not as tasks to start: a hold task is
+  settled by a report, never claimed or verified, and a separate route for the list would be one more call for the
+  harness to forget.

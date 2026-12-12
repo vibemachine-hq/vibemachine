@@ -6,7 +6,8 @@
  * behave as before: `useComposerKeys` and `ComposerAttachments`. Slash commands (task VM-80): with `commands`, a `/` at
  * the start of the message opens an autocomplete list above the box (`SlashMenu`).
  */
-import { Loader2, Send, Square } from 'lucide-react';
+import { Loader2, Plus, Send, Square } from 'lucide-react';
+import { PHONE_QUERY, useMediaQuery } from './media.js';
 import {
   useEffect,
   useId,
@@ -207,10 +208,21 @@ export function Composer({
     }
   };
   const pickers = att && !closed;
+  // Phones (VM-1632, design VM-1598 §5): one 56 px line (+ · text · send) until the composer is used; then the full
+  // box with attach, image and the toolbar's chips. No hint line on phones.
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [focused, setFocused] = useState(false);
+  const compact =
+    phone && !focused && !value.trim() && !menuOpen && !(att && (att.drafts.length > 0 || att.busy || att.problem));
   return (
     <form
       className={`relative flex flex-col gap-1.5 ${className}`}
       onSubmit={onSubmit}
+      onFocus={() => setFocused(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false);
+      }}
+      data-compact={compact ? '' : undefined}
       {...(pickers ? att.dropProps : {})}
     >
       {pickers ? <DropOverlay att={att} /> : null}
@@ -221,18 +233,30 @@ export function Composer({
         // Typed text or attachments hold the automatic reload after a deploy (task VM-343).
         data-edit-pending={value.trim() !== '' || (att && (att.drafts.length > 0 || att.busy)) ? '' : undefined}
         onMouseDown={focusText}
-        className={`flex min-w-0 cursor-text flex-col rounded-lg border bg-s2 transition-colors has-[textarea:focus-visible]:border-ac has-[textarea:focus-visible]:shadow-[0_0_0_1px_var(--ac)] ${accent ? 'border-ac' : 'border-bd'} ${closed ? 'cursor-default opacity-70' : ''}`}
+        className={`flex min-w-0 cursor-text ${compact ? 'flex-row items-center' : 'flex-col'} rounded-lg border bg-s2 transition-colors has-[textarea:focus-visible]:border-ac has-[textarea:focus-visible]:shadow-[0_0_0_1px_var(--ac)] ${accent ? 'border-ac' : 'border-bd'} ${closed ? 'cursor-default opacity-70' : ''}`}
       >
-        {pickers ? (
+        {pickers && !compact ? (
           <div className="px-3 pt-2.5 empty:hidden">
             <AttachmentTray att={att} />
           </div>
         ) : null}
+        {compact && pickers ? (
+          <button
+            type="button"
+            aria-label="Attach or more"
+            title="Attach files or images"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => area.current?.focus()}
+            className="ml-1 inline-flex size-11 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s3"
+          >
+            <Plus size={18} aria-hidden="true" />
+          </button>
+        ) : null}
         <textarea
           ref={area}
           aria-label={label}
-          className="vm-composer-text max-h-[40dvh] min-h-[44px] w-full resize-none overflow-y-auto bg-transparent px-3 pt-2.5 pb-1 text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 disabled:cursor-default max-md:text-[16px]"
-          rows={rows}
+          className={`vm-composer-text max-h-[40dvh] min-h-[44px] w-full resize-none overflow-y-auto bg-transparent text-[13px] text-tx [field-sizing:content] placeholder:text-tx3 disabled:cursor-default max-md:text-[16px] ${compact ? 'min-w-0 flex-1 px-2 py-2.5' : 'px-3 pt-2.5 pb-1'}`}
+          rows={compact ? 1 : rows}
           maxLength={maxLength}
           disabled={closed}
           value={value}
@@ -248,12 +272,15 @@ export function Composer({
             : {})}
           onPaste={pickers ? att.onPaste : undefined}
         />
-        <div className="flex min-w-0 items-center gap-1 px-1.5 pb-1.5" onMouseDown={focusText}>
-          {pickers ? <AttachButtons att={att} disabled={busy} bare /> : null}
+        <div
+          className={`flex shrink-0 items-center gap-1 ${compact ? 'pr-1.5' : 'min-w-0 px-1.5 pb-1.5'}`}
+          onMouseDown={focusText}
+        >
+          {pickers && !compact ? <AttachButtons att={att} disabled={busy} bare /> : null}
           {/* Phones: the pickers, the model chip and send fill the bar; context info stays desktop-only. */}
           {left ? <div className="flex min-w-0 items-center gap-1 max-md:hidden">{left}</div> : null}
-          <span className="min-w-2 flex-1 self-stretch" onMouseDown={focusText} />
-          {right ? <div className="flex min-w-0 items-center gap-1">{right}</div> : null}
+          {compact ? null : <span className="min-w-2 flex-1 self-stretch" onMouseDown={focusText} />}
+          {right && !compact ? <div className="flex min-w-0 items-center gap-1">{right}</div> : null}
           {onStop ? (
             <button
               type="button"
@@ -287,7 +314,7 @@ export function Composer({
         <p
           data-testid="composer-hint"
           title={`${typeof note === 'string' ? `${note} · ` : ''}${composerHint(keys.hint, Boolean(pickers))}`}
-          className="px-1 text-center text-[11px] text-tx3 lg:flex lg:min-w-0 lg:justify-center lg:whitespace-nowrap"
+          className="px-1 text-center text-[11px] text-tx3 max-md:hidden lg:flex lg:min-w-0 lg:justify-center lg:whitespace-nowrap"
         >
           {note ? (
             <span className="lg:max-w-full lg:shrink-0 lg:whitespace-normal">
@@ -299,7 +326,7 @@ export function Composer({
           <span className="lg:min-w-0 lg:truncate">{composerHint(keys.hint, Boolean(pickers))}</span>
         </p>
       ) : (
-        <p className="px-1 text-center text-[11px] text-tx3">
+        <p className="px-1 text-center text-[11px] text-tx3 max-md:hidden">
           {note ? (
             <>
               {note}

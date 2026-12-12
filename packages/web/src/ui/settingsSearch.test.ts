@@ -4,19 +4,19 @@ import { settingJumps } from '../shell/CommandPalette.js';
 import { platformHref, platformOnlyKey, platformSearchHref, projectHref, searchSettings } from './settingsSearch.js';
 
 describe('searchSettings', () => {
-  it("'test' finds the test cadence keys, label matches first", () => {
-    const hits = searchSettings('test');
+  it("'cycle' finds the test cadence keys, label matches first", () => {
+    const hits = searchSettings('cycle');
     const ids = hits.map((h) => h.id);
-    expect(ids).toContain('alternation.test_review_threshold');
-    expect(ids.indexOf('alternation.test_review_threshold')).toBeLessThan(10);
-    const firstDescOnly = hits.findIndex((h) => !h.label.toLowerCase().includes('test'));
-    const lastLabel = hits.map((h) => h.label.toLowerCase().includes('test')).lastIndexOf(true);
+    expect(ids).toContain('cycle.size');
+    expect(ids.indexOf('cycle.size')).toBeLessThan(10);
+    const firstDescOnly = hits.findIndex((h) => !h.label.toLowerCase().includes('cycle'));
+    const lastLabel = hits.map((h) => h.label.toLowerCase().includes('cycle')).lastIndexOf(true);
     if (firstDescOnly >= 0) expect(firstDescOnly).toBeGreaterThan(lastLabel);
   });
 
   it('matches keys, descriptions, values and sections; marks Advanced keys', () => {
     expect(searchSettings('stall.cooldown').map((h) => h.id)).toContain('stall.cooldown_minutes');
-    expect(searchSettings('stall.cooldown')[0]).toMatchObject({ advanced: true, where: 'Testing and merging cadence' });
+    expect(searchSettings('stall.cooldown')[0]).toMatchObject({ advanced: true, where: 'Work cycle' });
     expect(searchSettings('burning limits').map((h) => h.id)).toContain('stall.limit'); // description
     expect(searchSettings('claude-opus-5-5').map((h) => h.id)).toContain('modes.dev.model'); // value
     const tg = searchSettings('telegram');
@@ -26,9 +26,9 @@ describe('searchSettings', () => {
   });
 
   it('links: platform and project jumps; dedicated keys go to their section; platform-only sections', () => {
-    const key = { kind: 'setting' as const, id: 'alternation.test_review_threshold' };
-    expect(platformHref(key)).toBe('/settings?setting=alternation.test_review_threshold');
-    expect(projectHref(key, 'shop')).toBe('/projects/shop/settings?setting=alternation.test_review_threshold');
+    const key = { kind: 'setting' as const, id: 'cycle.size' };
+    expect(platformHref(key)).toBe('/settings?setting=cycle.size');
+    expect(projectHref(key, 'shop')).toBe('/projects/shop/settings?setting=cycle.size');
     expect(platformHref({ kind: 'setting', id: 'mcp.dev' })).toBe('/integrations/mcp');
     expect(projectHref({ kind: 'setting', id: 'prompt_builder.dev.max_tasks' }, 'shop')).toBe(
       '/projects/shop/settings?section=prompts',
@@ -52,22 +52,22 @@ describe('project settings search (VM-1020)', () => {
     );
     expect(platformOnlyKey('controllers.danger_mode_until')).toBe(true);
     expect(platformOnlyKey('controllers.allow_all')).toBe(false);
-    const listed = searchSettings('test at least', undefined, 20, {
+    const listed = searchSettings('close a cycle', undefined, 20, {
       project: true,
-      listed: (p) => p !== 'alternation.test_max_hours',
+      listed: (p) => p !== 'cycle.max_hours',
     });
-    expect(listed.map((h) => h.id)).not.toContain('alternation.test_max_hours');
+    expect(listed.map((h) => h.id)).not.toContain('cycle.max_hours');
     expect(platformSearchHref(' tele gram ')).toBe('/settings?q=tele%20gram');
   });
 });
 
 describe('palette setting jumps', () => {
   it('a few setting targets, to the project when inside one', () => {
-    const outside = settingJumps('review threshold', null);
+    const outside = settingJumps('cycle size', null);
     expect(outside[0]).toMatchObject({ kind: 'setting', hint: 'setting' });
-    expect(outside[0]!.href).toMatch(/^\/settings\?setting=alternation\.test_review_threshold$/);
-    const inside = settingJumps('review threshold', 'shop');
-    expect(inside[0]!.href).toBe('/projects/shop/settings?setting=alternation.test_review_threshold');
+    expect(outside[0]!.href).toMatch(/^\/settings\?setting=cycle\.size$/);
+    const inside = settingJumps('cycle size', 'shop');
+    expect(inside[0]!.href).toBe('/projects/shop/settings?setting=cycle.size');
     expect(inside[0]!.hint).toBe('shop setting');
     expect(settingJumps('test', null).length).toBeLessThanOrEqual(4);
     expect(settingJumps('t', null)).toEqual([]);

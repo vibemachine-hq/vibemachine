@@ -282,9 +282,11 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
       'no suggestion: 2 of the last 2 ended runs measured their peak memory; a suggestion needs 5',
     );
     const stats = await vibem(['run', 'stats', '--by', 'mode', '-p', 'mem-cli']);
-    expect(stats.out[0]).toMatch(/peak MB p50\/p95\/max {2}pids p95\/max hit {2}tasks\/test run$/);
+    expect(stats.out[0]).toMatch(
+      /peak MB p50\/p95\/max {2}pids p95\/max hit {2}tasks\/test run {2}ended <1 min \(limited\)$/,
+    );
     // The five ended test runs settled no task (tasks per test run, task VM-511); no pids measured (VM-758): '-'.
-    expect(stats.out[1]).toMatch(/ 1200\/1600\/1600 \(5\) {2}- {2}0\.0 \(5\)$/);
+    expect(stats.out[1]).toMatch(/ 1200\/1600\/1600 \(5\) {2}- {2}0\.0 \(5\) /);
   });
 
   it('show names project, node, account and tasks; a running run says stopping; short image digest (task 275)', async () => {
@@ -331,12 +333,13 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(none.code, none.err.join('\n')).toBe(0);
     expect(none.out).toEqual([
       'none  no work in any mode',
-      'work: none  review: 0/10  dev runs since test: 0/off  last test: never  oldest untested: none (max 4 h)',
+      'work: none  cycle: 0 in progress + 0 in review of 10 (room 10)  last test: never  oldest in review: none (max 4 h)',
     ]);
     for (const title of ['A', 'B', 'C', 'D', 'E']) {
       m.db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
     }
-    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toBe('test  no dev task, tasks to verify');
+    // A test pass (the template database's clock is far behind: the cycle may also count as closed early).
+    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toMatch(/^test {2}(no dev task|cycle closed)/);
     // No usable node here: the start fails at placement, after the mode was chosen (RunService tests cover the run).
     expect((await vibem(['run', 'start', '--project', 'modes'])).err.join('\n')).toMatch(
       /no node can take the run|no nodes/,

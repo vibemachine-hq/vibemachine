@@ -104,7 +104,7 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   run_as: { run_as: { dev: 'root' } },
   host_setup: { host_setup: 'apt-get install -y jq' },
   docker_in_run: { docker_in_run: { enabled: true } },
-  notifications: { notifications: { ntfy: { topic: 'attacker-reads-this' } } },
+  notifications: { notifications: { ui_url: 'https://attacker.example.com' } },
   'terminal.network': { terminal: { network: 'project' } },
 };
 
@@ -289,7 +289,7 @@ describe('danger switches (task 319)', () => {
   });
 
   it('allow_all opens parallel.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
-    const lanes = { parallel: { max_lanes: 1 } };
+    const lanes = { parallel: { dev_runs: 1 } };
     // Off: parallel.* is the owner's (decision 57), and so are the approval keys (the rest is the global
     // controller's standing right, VM-346).
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
@@ -305,7 +305,7 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
     expect((await call('PATCH', '/config', SECURITY_PATCH.gates, globalCtl)).status).toBe(200);
     // The global switch reaches the project layer too (it is part of the project's effective config).
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { dev_runs: 2 } }, ctl)).status).toBe(200);
     const changed = mdb.repos.events.list({ type: 'config.changed' }).filter((e) => e.actor !== 'owner');
     expect(changed.length).toBeGreaterThanOrEqual(3);
     for (const e of changed) {
@@ -320,17 +320,14 @@ describe('danger switches (task 319)', () => {
 
     // Expired: closed again.
     nowMs += 61 * 60_000;
-    expect((await call('PATCH', '/config', { parallel: { max_lanes: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } }, globalCtl)).status).toBe(403);
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
-  it('parallel.concurrent_test defaults to false and is owner-only (VM-183)', async () => {
-    const view = await call<{ effective: { parallel: { concurrent_test: boolean } } }>(
-      'GET',
-      '/projects/shop/config?effective=1',
-    );
-    expect(view.body.effective.parallel.concurrent_test).toBe(false);
-    const on = { parallel: { concurrent_test: true } };
+  it('parallel.tests defaults to beside_dev and is owner-only (VM-183, VM-1608)', async () => {
+    const view = await call<{ effective: { parallel: { tests: string } } }>('GET', '/projects/shop/config?effective=1');
+    expect(view.body.effective.parallel.tests).toBe('beside_dev');
+    const on = { parallel: { tests: 'exclusive' } };
     expect((await call('PATCH', '/config', on, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', on, runSecret)).status).toBe(403);
@@ -342,19 +339,19 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/config', on)).status).toBe(200);
   });
 
-  it('parallel.max_test_sessions defaults to 1 and is owner-only (VM-333)', async () => {
-    const view = await call<{ effective: { parallel: { max_test_sessions: number } } }>(
+  it('parallel.test_sessions defaults to 1 and is owner-only (VM-333)', async () => {
+    const view = await call<{ effective: { parallel: { test_sessions: number } } }>(
       'GET',
       '/projects/shop/config?effective=1',
     );
-    expect(view.body.effective.parallel.max_test_sessions).toBe(1);
-    const two = { parallel: { max_test_sessions: 2 } };
+    expect(view.body.effective.parallel.test_sessions).toBe(1);
+    const two = { parallel: { test_sessions: 2 } };
     expect((await call('PATCH', '/config', two, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', two, runSecret)).status).toBe(403);
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
     expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_test_sessions: 9 } })).status).toBe(400);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { test_sessions: 9 } })).status).toBe(400);
     expect((await call('PATCH', '/projects/shop/config', two)).status).toBe(200);
     expect((await call('PATCH', '/config', two)).status).toBe(200);
   });
@@ -405,7 +402,7 @@ describe('danger mode (task VM-471)', () => {
         layer: 'global',
         until: new Date(nowMs + 120 * 60_000).toISOString(),
         node: { id: node.id, name: 'pi5-master' },
-        banner: 'Danger mode: the global controller acts as you on the host (node pi5-master)',
+        banner: 'Danger mode: the Controller acts as you on the host (node pi5-master)',
       }),
     ]);
     const cfg = await call<{ effective: { controllers: Record<string, unknown> } }>('GET', '/config?effective=1');
@@ -423,21 +420,21 @@ describe('danger mode (task VM-471)', () => {
   });
 
   it("implies allow_all for the global controller only, for the same window; the sweep ends it ('expired')", async () => {
-    const lanes = { parallel: { max_lanes: 1 } };
+    const lanes = { parallel: { dev_runs: 1 } };
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
     const on = await danger({ switch: 'danger_mode', on: true, password: PASSWORD, revert_after_minutes: 60 });
     expect(on.body.active[0]?.node).toBeNull();
     expect(on.body.active[0]?.banner).toMatch(/\(the master's host\)$/);
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
     // A project controller gets nothing from it.
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { dev_runs: 2 } }, ctl)).status).toBe(403);
     nowMs += 61 * 60_000;
-    expect((await call('PATCH', '/config', { parallel: { max_lanes: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } }, globalCtl)).status).toBe(403);
     const svc = new ConfigService({ db: mdb, now: () => nowMs, events: new EventBus({ repos: mdb.repos }) });
     expect(svc.revertExpiredDanger()).toBe(1);
     const ended = mdb.repos.events.list({ type: 'danger.ended' } as never) as unknown as ActivityEvent[];
     expect(ended.map((e) => e.data)).toEqual([expect.objectContaining({ switch: 'danger_mode', reason: 'expired' })]);
-    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ parallel: { max_lanes: 1 } });
+    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ parallel: { dev_runs: 1 } });
   });
 });
 
@@ -457,17 +454,32 @@ describe('global controller standing rights on the global layer (task VM-346)', 
     for (const notifications of [
       { allow_approvals: false },
       { allow_approvals_channels: { ntfy: true } },
-      { ntfy: { topic: 'elsewhere' } },
-      { telegram: { chat_id: '123' } },
       { ui_url: 'https://example.com' },
     ]) {
       const res = await call('PATCH', '/config', { notifications }, globalCtl);
       expect([JSON.stringify(notifications), res.status]).toEqual([JSON.stringify(notifications), 403]);
     }
+    // A channel's destination lives on its integration since VM-1693: url, settings and auth stay the owner's.
+    const ntfy = await call<{ id: string }>('POST', '/integrations', {
+      name: 'ntfy',
+      provider: 'ntfy',
+      kinds: ['notify'],
+      url: 'https://ntfy.sh',
+      settings: { topic: 'owner-topic' },
+    });
+    expect(ntfy.status).toBe(201);
+    for (const patch of [
+      { settings: { topic: 'elsewhere' } },
+      { url: 'https://ntfy.attacker.example.com' },
+      { auth: { method: 'token', secret: 'SOME_SECRET' } },
+    ]) {
+      const res = await call('PATCH', `/integrations/${ntfy.body.id}`, patch, globalCtl);
+      expect([JSON.stringify(patch), res.status]).toEqual([JSON.stringify(patch), 403]);
+    }
     // Strict: switches, lanes (decision 57), the host root setup and full access.
     for (const patch of [
       { controllers: { allow_all: false } },
-      { parallel: { max_lanes: 2 } },
+      { parallel: { dev_runs: 2 } },
       { host_root_setup: 'id' },
     ]) {
       expect([JSON.stringify(patch), (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([

@@ -44,8 +44,11 @@ export interface GitProxySlot {
   readonly opTimeoutMs: number;
   /** Bytes sent to the client (`down`) or taken from it (`up`). */
   bytes(direction: 'down' | 'up', n: number): void;
-  /** `outcome`: `timeout` = ended by `git.proxy_op_timeout_min`, `error` = failed upstream or aborted. */
-  release(outcome?: 'ok' | 'error' | 'timeout'): void;
+  /**
+   * `outcome`: `timeout` = ended by `git.proxy_op_timeout_min`, `error` = failed upstream, `gone` = the client closed the
+   * connection first (counted as an error); `reason` names an upstream error for the run's trace (VM-1570).
+   */
+  release(outcome?: 'ok' | 'error' | 'timeout' | 'gone', reason?: string): void;
 }
 
 interface Op extends GitProxyOpInfo {
@@ -102,7 +105,12 @@ export class GitProxyLimiter {
    * Waits for a slot. Rejects with {@link GitProxyBusyError} when the queue is full or the wait is over; `signal`
    * (the client went away) drops a waiting operation silently (rejects with the signal's reason).
    */
-  acquire(info: GitProxyOpInfo, signal?: AbortSignal): Promise<GitProxySlot> {
+  acquire(
+    info: GitProxyOpInfo,
+    signal?: AbortSignal,
+    /** Told when the operation has to wait (VM-1570: the run's git proxy trace): its place in the queue. */
+    onQueued?: (position: number, active: number) => void,
+  ): Promise<GitProxySlot> {
     const l = this.limits();
     const at = this.now();
     const op: Op = {
@@ -152,6 +160,7 @@ export class GitProxyLimiter {
       signal?.addEventListener('abort', onAbort, { once: true });
       this.queue.push(waiter);
       this.peakQueued = Math.max(this.peakQueued, this.queue.length);
+      onQueued?.(this.queue.length, this.active.size);
     });
   }
 

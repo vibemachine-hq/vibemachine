@@ -336,6 +336,14 @@ export class ProjectService {
     if (chosen && templates && hasEntities(chosen.bundle)) {
       templates.apply(projects.get(project.id) ?? project, chosen, actor);
     }
+    // The template's sample task (VM-1657, guided first run), when asked for.
+    if (input.sample_task && chosen && templates) {
+      try {
+        templates.applySample(projects.get(project.id) ?? project, chosen, actor);
+      } catch {
+        // The project stands without it: the checklist then asks for a first task.
+      }
+    }
     return projects.get(project.id) ?? project;
   }
 

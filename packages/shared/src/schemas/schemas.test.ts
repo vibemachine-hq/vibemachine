@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   effectiveNodeResources,
+  NodeScriptRunMessage,
+  ScriptRunResult,
   Account,
   ApiErrorBody,
   ApiToken,
@@ -92,6 +94,7 @@ const task = {
   external_url: null,
   trust_approved_by: null,
   priority: 1,
+  size: 'M',
   milestone_id: null,
   parent_id: null,
   for_task_id: null,
@@ -268,6 +271,12 @@ const memory = {
   source: 'controller',
   created_at: TS,
   superseded_by: null,
+  stale_at: null,
+  stale_reason: null,
+  keep: false,
+  until: null,
+  until_task_id: null,
+  lane_id: null,
 };
 
 describe('entity schemas accept valid samples', () => {
@@ -470,5 +479,39 @@ describe('error format', () => {
     expect(errorBody('not_found', 'no such task')).toEqual({ error: { code: 'not_found', message: 'no such task' } });
     expect(ApiErrorBody.safeParse(errorBody('validation_failed', 'bad', [{ path: ['x'] }])).success).toBe(true);
     expect(ApiErrorBody.safeParse({ code: 'x', message: 'y' }).success).toBe(false);
+  });
+});
+
+describe('script.run without the deploy-era fields (VM-1590)', () => {
+  const ID = '01J0000000000000000000000A';
+  it("an older master's health_checks and env are dropped, not refused; an older node's health is dropped", () => {
+    const msg = NodeScriptRunMessage.parse({
+      type: 'script.run',
+      request_id: 'r1',
+      script: {
+        id: ID,
+        project_id: ID,
+        project_slug: 'p',
+        command: 'make deploy',
+        branch: `vibem/script-${ID}`,
+        timeout_s: 60,
+        resources: { mem_limit_mb: 256, cpus: 1, pids: 64 },
+        repos: [],
+        health_checks: [{ kind: 'command', command: 'true' }],
+        env: { APP_MODE: 'staging' },
+      },
+    });
+    expect(msg.script).not.toHaveProperty('health_checks');
+    expect(msg.script).not.toHaveProperty('env');
+    const res = ScriptRunResult.parse({
+      exit_code: 0,
+      output: '',
+      truncated: false,
+      timed_out: false,
+      oom: false,
+      duration_ms: 1,
+      health: [{ by: 'node', kind: 'http', target: 'http://x', ok: true, detail: 'HTTP 200', duration_ms: 1 }],
+    });
+    expect(res).not.toHaveProperty('health');
   });
 });

@@ -331,8 +331,9 @@ describe('vibem node rm (task VM-274)', () => {
 describe('vibem node show: auto-update (task VM-438)', () => {
   it('shows the channel and why there is no target (this test master runs from sources)', async () => {
     m.db.repos.nodes.create({ name: 'au-box', arch: 'arm64' });
+    // follow_master is the default (VM-1593).
     expect((await vibem(['node', 'show', 'au-box'])).out.join('\n')).toContain(
-      'auto-update: off · auto-update is off (maintenance.auto_update)',
+      'auto-update: follow_master · the master runs without a build stamp (from sources): nothing to update to',
     );
     const set = await vibem(['node', 'set', 'au-box', '--set', 'maintenance.auto_update=latest']);
     expect(set.code, set.err.join('\n')).toBe(0);
@@ -350,19 +351,20 @@ describe('vibem node show: auto-update (task VM-438)', () => {
 });
 
 describe('vibem node update: image update (task VM-448)', () => {
-  it('shows the update state; refuses a disconnected node; --step keeps the OS plan', async () => {
+  it('a master on a local build updates nothing (VM-1581); --step keeps the OS plan', async () => {
     m.db.repos.nodes.create({ name: 'up-box', arch: 'amd64' });
-    expect((await vibem(['node', 'show', 'up-box'])).out.join('\n')).toContain('update: not connected');
+    const local = 'the master runs a local build, not a published image: update nodes with the deploy scripts';
+    expect((await vibem(['node', 'show', 'up-box'])).out.join('\n')).toContain(`update: ${local}`);
     const json = await vibem(['node', 'show', 'up-box', '--json']);
     expect(JSON.parse(json.out.join('\n')).update).toMatchObject({
       available: false,
-      reason: 'not connected',
+      reason: local,
       in_process: false,
       protocol_mismatch: null,
     });
     const res = await vibem(['node', 'update', 'up-box']);
     expect(res.code).not.toBe(0);
-    expect(res.err.join('\n')).toContain('up-box is not connected');
+    expect(res.err.join('\n')).toContain('this master runs a local build, not a published image');
     const plan = await vibem(['node', 'update', 'up-box', '--step', 'apt=apt-get upgrade -y']);
     expect(plan.err.join('\n')).toContain('--reason and --downtime are required');
   });

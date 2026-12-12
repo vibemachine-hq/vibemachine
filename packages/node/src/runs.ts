@@ -5,7 +5,14 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
-import { CLONE_FAILED_EXIT, CloneStepTracker } from './clone-plan.js';
+import {
+  CLONE_FAILED_EXIT,
+  CloneStepTracker,
+  cloneExitReason,
+  watchCloneStep,
+  type CloneProbe,
+  type CloneWatchLimits,
+} from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
@@ -62,18 +69,20 @@ import {
   OOM_CHILD_NOTE,
 } from '@vibem/shared/node';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
-import { dockerArch } from './image-build.js';
+import { dockerArch } from './arch.js';
 import { ImageBuildError, type ProjectImages } from './images.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
 import { codexRateWindows } from './codex-limits.js';
-import { runContainerName, runNetworkName } from './docker/runtime.js';
+import { runContainerName, runNetworkName, STEP_LABEL, type DockerRuntime } from './docker/runtime.js';
+import { captureCloneSnapshot, hostSnapshotSource } from './clone-snapshot.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
 import { DeployDockerProxy } from './docker/deploy-proxy.js';
 import type { DeployTarget, DeployTargetSource } from './docker/deploy-targets.js';
@@ -84,6 +93,7 @@ import { skillDelivery } from './skills.js';
 import { cachedCertNames, localGitVersion, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import { NODE_DEFAULT_GIT_IDENTITY } from './workspace.js';
+import { copyProviderSession } from './session-copy.js';
 import type {
   CloneResult,
   GitCredentials,
@@ -183,13 +193,16 @@ export function masterRelativeUrl<T extends string | null | undefined>(
 
 /** What the executor needs from the node channel (the {@link NodeAgent}). */
 export interface RunChannel {
-  requestSecrets(runId: string): Promise<Record<string, string>>;
+  /** `adopt` (VM-1661): the env of a re-adopted run, without a new run token (the agent refuses it on old masters). */
+  requestSecrets(runId: string, opts?: { adopt?: boolean }): Promise<Record<string, string>>;
   runEvent(runId: string, line: string, events: readonly AgentEvent[]): Promise<void>;
   closeRun(runId: string): Promise<void>;
   /** Lifecycle reports; `run.step` (task VM-54) goes only to masters on protocol ≥ 24 (the agent checks). */
   reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage): void;
   /** A resumed run continues its transcript after `seq` (task 360). */
   continueTranscript?(runId: string, seq: number): Promise<void>;
+  /** A re-adopted run's transcript continues its seq (VM-1661); called before the channel connects. */
+  adoptTranscript?(runId: string): void;
 }
 
 export interface RunExecutorOptions {
@@ -251,6 +264,8 @@ export interface RunExecutorOptions {
    * `VIBEM_CLONE_PLAN`, then exits); host runs run the same script as a node child process. Tests inject one.
    */
   cloneStep?: (req: CloneStepRequest, line: (text: string) => void) => Promise<number | null>;
+  /** No-progress limits of the clone step (VM-1560; defaults: `CLONE_WATCH_DEFAULTS` in clone-plan.ts). Tests shorten them. */
+  cloneWatch?: CloneWatchLimits;
   /**
    * The runtime runs sessions as node child processes, not containers (the test-only scripted replay mode, VM-1546):
    * the clone step and the master's git proxy work as for host runs (the script as a child process, the proxy's TLS
@@ -332,6 +347,10 @@ export interface RunExecutorOptions {
    * conversation; older ones (the master may have ended the run while the node was away) are reaped.
    */
   keptSessionTtlMs?: number;
+  /** How often a running run's adoption state is written (VM-1661; tests; default {@link ADOPT_SAVE_MS}). */
+  adoptSaveMs?: number;
+  /** Retry delay of a re-adopted run's env while the master is not reachable yet (VM-1661; tests; default 2 s). */
+  adoptRetryMs?: number;
   /** Delays between push attempts of a salvaged terminal while the master is unreachable (tests; default 5 s … 5 min). */
   salvageRetryMs?: readonly number[];
   /** How long a run waits for its node-login account (default 60 s). */
@@ -340,10 +359,6 @@ export interface RunExecutorOptions {
   stopGraceMs?: number;
   /** Idle time after which an unreleased shared script workspace is removed (VM-1152; tests). */
   sharedScriptIdleMs?: number;
-  /** HTTP of deployment health checks (VM-258; tests). */
-  fetch?: typeof fetch;
-  /** Between tries of an http health check (default 2 s; tests). */
-  healthIntervalMs?: number;
   /** Manual control of running runs (task 184: pause, limits, kill, child containers); without it only time limits. */
   control?: RunControl;
   /** Worktree context providers (task 164): repo map + code search added to the prompt after checkout. */
@@ -380,6 +395,12 @@ export interface RunExecutorOptions {
 
 interface ActiveRun {
   handle?: RuntimeHandle;
+  /**
+   * Re-adoption (VM-1661): `adopted` = this process took the run's container over from the previous node process
+   * (stdin closed, no steer continuation); `track` = what a later process needs to adopt it, saved every few seconds.
+   */
+  adopted?: boolean;
+  track?: AdoptTracker;
   /** Runs in the host runtime (task 467): no manual control (pause, live limits, kill) yet. */
   host?: boolean;
   /** A started host run's user and workspace (terminals into it, task 482). */
@@ -470,8 +491,9 @@ interface ActiveRun {
   wsDir?: string;
   /** The leftover commit of an interactive session once started (task 501). */
   leftovers?: Promise<void>;
-  /** The run's Docker socket proxy (task 97). */
+  /** The run's Docker socket proxy (task 97) and what it was made with (re-adoption, VM-1661). */
   dockerProxy?: RunDockerProxy;
+  docker?: AdoptDocker;
   /** What a push on demand needs (task VM-154): the checkout and the node's credentials (never in the container). */
   git?: RunGit;
   /** The session's container exited: post-run git owns the repos now (task VM-154). */
@@ -533,7 +555,7 @@ interface SharedScriptWorkspace {
   idle?: NodeJS.Timeout;
 }
 
-interface Tally {
+export interface Tally {
   result?: boolean;
   limit?: string;
   error?: string;
@@ -636,6 +658,12 @@ export class RunExecutor {
    * process for host runs when the node has it.
    */
   private cloneStepFor(host: boolean): RunExecutorOptions['cloneStep'] {
+    const runner = this.rawCloneStep(host);
+    // Every clone step gets the node's no-progress backstop (VM-1560): a stalled clone fails fast with its stage.
+    return runner ? watchCloneStep(runner, this.opts.cloneWatch, Date.now, this.opts.log) : undefined;
+  }
+
+  private rawCloneStep(host: boolean): RunExecutorOptions['cloneStep'] {
     if (this.opts.cloneStep) return this.opts.cloneStep;
     if (host) {
       const script = hostCloneScript();
@@ -689,17 +717,28 @@ export class RunExecutor {
       ...(run.extra_hosts?.length || req.extraHost
         ? { extraHosts: [...(run.extra_hosts ?? []), ...(req.extraHost ? [req.extraHost] : [])] }
         : {}),
+      // The real run id (VM-1568): the master's orphan sweeper and the node's start reaper keep the clone container
+      // while its run is active; `vibem.step` tells it from the agent's container in the views.
       labels: {
         'vibem.run': run.id,
         'vibem.project': run.project_id,
         'vibem.mode': run.mode,
+        [STEP_LABEL]: 'clone',
         ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
       },
       user: ws.user,
       ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
     });
+    const snapshotOf = (this.opts.runtime as { cloneSnapshot?: DockerRuntime['cloneSnapshot'] }).cloneSnapshot;
+    if (req.probe && typeof snapshotOf === 'function') {
+      const secrets = Object.values(req.secrets);
+      // The stall snapshot (VM-1569): processes, sockets and networks of this container before it is stopped.
+      req.probe.snapshot = () => snapshotOf.call(this.opts.runtime, handle.id, { secrets });
+    }
     const stop = () => void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
     req.signal.addEventListener('abort', stop, { once: true });
+    // Aborted while the container was starting (the no-progress backstop, VM-1560): the listener would never fire.
+    if (req.signal.aborted) stop();
     try {
       for await (const text of handle.output()) line(text);
       const ended = await handle.wait();
@@ -712,27 +751,38 @@ export class RunExecutor {
   /** The clone step of a host run (task VM-952): the run image's script as a node child process, same env. */
   private cloneOnHost(script: string, req: CloneStepRequest, line: (text: string) => void): Promise<number | null> {
     return new Promise((resolve) => {
-      const child = execFile(
-        process.execPath,
-        [script, req.ws.clone!.path],
-        {
-          cwd: req.ws.dir,
-          env: {
-            PATH: process.env.PATH ?? '/usr/bin:/bin',
-            HOME: process.env.HOME ?? '/tmp',
-            ...req.ws.env,
-            ...containerSecrets(req.secrets),
-          },
-          maxBuffer: 16 << 20,
-          signal: req.signal,
+      const child = spawn(process.execPath, [script, req.ws.clone!.path], {
+        cwd: req.ws.dir,
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: process.env.HOME ?? '/tmp',
+          ...req.ws.env,
+          ...containerSecrets(req.secrets),
         },
-        (err, stdout, stderr) => {
-          for (const l of `${stdout}\n${stderr}`.split('\n')) if (l.trim()) line(l);
-          const code = (err as { code?: unknown } | null)?.code;
-          resolve(err ? (typeof code === 'number' ? code : CLONE_FAILED_EXIT) : 0);
-        },
-      );
-      child.stdin?.end();
+        stdio: ['ignore', 'pipe', 'pipe'],
+        signal: req.signal,
+      });
+      // Streamed (VM-1569): the watchdog sees the script's `stall` marker while its git still hangs.
+      const ended = [child.stdout, child.stderr].map((stream) => {
+        const rl = createInterface({ input: stream, crlfDelay: Infinity });
+        rl.on('line', (l) => {
+          if (l.trim()) line(l);
+        });
+        return new Promise<void>((r) => rl.once('close', () => r()));
+      });
+      if (child.pid !== undefined && req.probe) {
+        const pid = child.pid;
+        const secrets = Object.values(req.secrets);
+        req.probe.snapshot = () => captureCloneSnapshot(hostSnapshotSource(pid), { secrets });
+      }
+      let settled = false;
+      const done = (code: number) => {
+        if (settled) return;
+        settled = true;
+        void Promise.all(ended).then(() => resolve(code));
+      };
+      child.on('error', () => done(CLONE_FAILED_EXIT));
+      child.on('close', (code) => done(code ?? CLONE_FAILED_EXIT));
     });
   }
 
@@ -826,16 +876,239 @@ export class RunExecutor {
     return reaped.map((r) => r.runId ?? '?');
   }
 
+  /**
+   * Re-adopts the Docker run containers a previous node process left (VM-1661, SPEC §6.1 step 4): a run whose state
+   * says it could be adopted and whose labelled container of this node is still there (running, or exited while no
+   * node watched it) becomes active again before the agent connects — `hello` lists it, so the master keeps it — and
+   * goes on once the master hands its env ({@link adoptRun}). Everything else stays for {@link reapOrphans}: reaped and
+   * salvaged as before. Returns the adopted run ids.
+   */
+  async adoptRuns(): Promise<string[]> {
+    const runtime = this.opts.runtime;
+    const channel = this.channel;
+    if (!channel || typeof runtime.adopt !== 'function') return [];
+    const states = (await this.loadRunStates()).filter((s) => s.adopt && !this.active.has(s.run.id));
+    if (states.length === 0) return [];
+    const containers = await runtime.list().catch((err: Error) => {
+      this.opts.log?.(`listing run containers for re-adoption failed: ${err.message}`);
+      return null;
+    });
+    if (!containers) return [];
+    const adopted: string[] = [];
+    for (const state of states) {
+      const id = state.run.id;
+      const a = state.adopt!;
+      const c = containers.find((x) => x.id === a.container);
+      const mine = !this.opts.nodeId || c?.labels[VIBEM_LABELS.node] === this.opts.nodeId;
+      if (!c || c.runId !== id || !mine) {
+        this.opts.log?.(`run ${id}: its container ${a.container.slice(0, 12)} is gone; salvaged instead of re-adopted`);
+        continue;
+      }
+      if (!runAdapter(this.opts.adapters, a.run)) {
+        this.opts.log?.(`run ${id}: no ${a.run.provider} adapter on this node any more; not re-adopted`);
+        continue;
+      }
+      const entry: ActiveRun = {
+        abort: new AbortController(),
+        control: { paused_at: null, max_run_minutes: null, cpus: null, memory_mb: null },
+        cpus: a.run.resources.cpus,
+        ...(a.run.resources.max_load_per_core !== undefined
+          ? { maxLoadPerCore: a.run.resources.max_load_per_core }
+          : {}),
+        adopted: true,
+      };
+      this.active.set(id, entry);
+      channel.adoptTranscript?.(id);
+      this.opts.log?.(`run ${id}: re-adopting its container ${a.container.slice(0, 12)} (${c.state})`);
+      const done: Promise<void> = this.adoptRun(state, entry, channel)
+        .catch((err: unknown) => this.opts.log?.(`run ${id}: ${(err as Error).message ?? String(err)}`))
+        .finally(() => this.executing.delete(done));
+      this.executing.add(done);
+      adopted.push(id);
+    }
+    return adopted;
+  }
+
+  /**
+   * One re-adopted run (VM-1661): its env from the master — which answers only while it still lists the run as active
+   * on this node, and without a new run token — then the session goes on in {@link execute}. A master that ended the
+   * run meanwhile (lost after the grace, stopped) refuses: the container is stopped and its work salvaged like a lost
+   * run's (task VM-155). A master too old to keep the token gets the run stopped and finished normally (post-run git).
+   */
+  private async adoptRun(state: RunState, entry: ActiveRun, channel: RunChannel): Promise<void> {
+    const a = state.adopt!;
+    const id = a.run.id;
+    const signal = AbortSignal.any([entry.abort.signal, this.closing.signal]);
+    let secrets: Record<string, string> | null = null;
+    let refused: string;
+    try {
+      secrets = await this.adoptSecrets(id, channel, signal);
+    } catch (err) {
+      refused = err instanceof Error ? err.message : String(err);
+      if ((err as { code?: string }).code === 'unsupported' && !signal.aborted) {
+        secrets = await channel.requestSecrets(id).catch(() => null);
+        entry.stopReason ??= `the node agent restarted and the master cannot re-adopt the session (${refused})`;
+      }
+    }
+    if (!secrets) {
+      this.opts.log?.(`run ${id}: not re-adopted (${refused!}); its container is stopped and its work salvaged`);
+      const handle = await this.opts.runtime.adopt!(a.container).catch(() => undefined);
+      await handle?.stop(this.closing.signal.aborted ? 0 : (this.opts.stopGraceMs ?? 10_000)).catch(() => undefined);
+      this.active.delete(id);
+      if (this.closing.signal.aborted) return; // the next node process adopts or salvages it
+      await this.saveRunState(a.run, state.ws).catch(() => undefined);
+      if (!this.salvaging.has(id)) await this.salvageRun({ run: state.run, ws: state.ws });
+      return;
+    }
+    await this.execute(a.run, entry, channel, { state: a, ws: state.ws, secrets });
+  }
+
+  /** The env of a re-adopted run (VM-1661), retried while the node is not connected yet; throws the master's refusal. */
+  private async adoptSecrets(id: string, channel: RunChannel, signal: AbortSignal): Promise<Record<string, string>> {
+    for (;;) {
+      if (signal.aborted) throw new Error('stopped before the master answered');
+      try {
+        return await channel.requestSecrets(id, { adopt: true });
+      } catch (err) {
+        const code = (err as { code?: string }).code;
+        if (code !== 'disconnected' && code !== 'timeout') throw err;
+      }
+      await abortableDelay(this.opts.adoptRetryMs ?? 2_000, signal);
+    }
+  }
+
+  /** Takes the container over (VM-1661) and says in the run log what the transcript missed. */
+  private async readopt(
+    run: RunStart,
+    entry: ActiveRun,
+    adoption: Adoption,
+    report: (step: RunLogStep, state: RunLogState, extra: { detail?: string }) => void,
+  ): Promise<RuntimeHandle> {
+    const { state } = adoption;
+    const handle = await this.opts.runtime.adopt!(state.container, { skipLines: state.lines });
+    entry.handle = handle;
+    entry.adopted = true;
+    // Docker-in-run: a new proxy on the same socket path; the session sees it through its mounted directory.
+    if (state.docker) {
+      if (!this.opts.dockerInRun)
+        throw new Error('this node offers no Docker-in-run any more; the session cannot go on');
+      const proxy = this.runDockerProxy(run, state.docker);
+      proxy.adoptTags(state.docker.tags ?? []);
+      await proxy.start();
+      entry.dockerProxy = proxy;
+      entry.docker = state.docker;
+    }
+    const since = Date.parse(state.savedAt);
+    const down = Number.isFinite(since) ? `${Math.max(0, Math.round((this.now() - since) / 1000))} s` : 'a while';
+    report('session', 'warn', {
+      detail:
+        `the node agent restarted: this run's container ${handle.id.slice(0, 12)} was re-adopted ` +
+        `(${handle.running ? 'still running' : 'it ended while the agent was down'}). The transcript continues after ` +
+        `output line ${state.lines}: what the session wrote while the agent was down (${down}) follows now from the ` +
+        `container log; lines of the last ${Math.round((this.opts.adoptSaveMs ?? ADOPT_SAVE_MS) / 1000)} s before ` +
+        'the restart may repeat. Its stdin is closed: no steer or live input for this session.',
+    });
+    this.opts.log?.(`run ${run.id}: re-adopted after line ${state.lines}`);
+    // A stop that came while the env was fetched.
+    if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+    return handle;
+  }
+
+  /** The Docker-in-run socket proxy of a run (task 97). */
+  private runDockerProxy(run: RunStart, docker: AdoptDocker): RunDockerProxy {
+    return new RunDockerProxy({
+      daemonSocket: this.opts.dockerInRun!.daemonSocket,
+      socketPath: docker.socketPath,
+      run: {
+        runId: run.id,
+        projectId: run.project_id,
+        nodeId: this.opts.nodeId,
+        network: docker.network,
+        restricted: docker.restricted,
+        memLimitMb: docker.memLimitMb,
+        ...(docker.maxPids ? { maxPids: docker.maxPids } : {}),
+      },
+      runContainer: runContainerName(run.id),
+      log: (m) => this.opts.log?.(`run ${run.id}: ${m}`),
+    });
+  }
+
+  /** Why a later node process could not take this run's session over (VM-1661), or null when it could. */
+  private notAdoptable(run: RunStart, entry: ActiveRun, runtime: Runtime, browser: boolean): string | null {
+    if (!this.opts.runStateDir) return 'no run state dir';
+    if (entry.host) return 'host runtime: its systemd unit is not re-adopted yet';
+    if (typeof runtime.adopt !== 'function') return `the ${runtime.name} runtime's sessions end with the node process`;
+    if (run.interactive) return 'an interactive session resumes from idle instead';
+    if (entry.dockerProxy && !entry.docker) return 'its Docker-in-run socket proxy lives in the node process';
+    if (browser) return 'its browser session lives in the node process';
+    return null;
+  }
+
+  /** Starts saving a run's adoption state (VM-1661): now, then every few seconds while something changed. */
+  private trackAdoption(entry: ActiveRun, ws: PreparedWorkspace, state: AdoptState): Promise<void> {
+    const track: AdoptTracker = { state, ws, dirty: true, chain: Promise.resolve() };
+    entry.track = track;
+    track.timer = setInterval(() => {
+      if (track.dirty && entry.track === track) void this.saveAdopt(entry);
+    }, this.opts.adoptSaveMs ?? ADOPT_SAVE_MS);
+    track.timer.unref?.();
+    return this.saveAdopt(entry);
+  }
+
+  /** Writes the run state with its adoption state as it is now (writes queue; the last one wins). */
+  private saveAdopt(entry: ActiveRun): Promise<void> {
+    const track = entry.track;
+    if (!track) return Promise.resolve();
+    track.dirty = false;
+    const st = track.state;
+    st.results = entry.input?.results ?? st.results;
+    if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
+    if (entry.warn?.sent) st.warnSent = true;
+    if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
+    const snapshot: AdoptState = { ...st, tally: { ...st.tally }, savedAt: new Date(this.now()).toISOString() };
+    track.chain = track.chain
+      .then(() => this.saveRunState(st.run, track.ws, snapshot))
+      .catch((err: Error) => this.opts.log?.(`run ${st.run.id}: saving its adoption state failed: ${err.message}`));
+    return track.chain;
+  }
+
+  /** One more output line consumed (VM-1661): a re-adopting process skips it in the container log. */
+  private noteLine(entry: ActiveRun, threadId: string | undefined): void {
+    const track = entry.track;
+    if (!track) return;
+    track.state.lines++;
+    if (threadId) track.state.threadId = threadId;
+    track.dirty = true;
+  }
+
+  /**
+   * The session's container is gone (VM-1661): no more adoption state; `keep` writes the plain run state again (the
+   * salvage bookkeeping until post-run git is done).
+   */
+  private async untrack(entry: ActiveRun, keep = true): Promise<void> {
+    const track = entry.track;
+    if (!track) return;
+    entry.track = undefined;
+    clearInterval(track.timer);
+    await track.chain;
+    if (keep) {
+      await this.saveRunState(track.state.run, track.ws).catch((err: Error) =>
+        this.opts.log?.(`run ${track.state.run.id}: ${err.message}`),
+      );
+    }
+  }
+
   private runStateFile(id: string): string | undefined {
     const dir = this.opts.runStateDir;
     return dir && TERMINAL_ID.test(id) ? join(dir, `${id}.json`) : undefined;
   }
 
   /** Records a live run's checkout (task VM-155): what a later node process needs to salvage its work. */
-  private async saveRunState(run: RunStart, ws: PreparedWorkspace): Promise<void> {
+  private async saveRunState(run: RunStart, ws: PreparedWorkspace, adopt?: AdoptState): Promise<void> {
     const file = this.runStateFile(run.id);
     if (!file) return;
     const state: RunState = {
+      ...(adopt ? { adopt } : {}),
       run: {
         id: run.id,
         project_id: run.project_id,
@@ -1372,6 +1645,11 @@ export class RunExecutor {
   }
 
   /** Run ids with a live session on this node. */
+  /** Runs a later node process could re-adopt (VM-1661): a node update need not wait for them. */
+  adoptableRuns(): string[] {
+    return [...this.active].filter(([, e]) => e.track).map(([id]) => id);
+  }
+
   activeRuns(): string[] {
     return [...this.active.keys()];
   }
@@ -1497,8 +1775,6 @@ export class RunExecutor {
         ];
         deploy.env = {
           ...session.env,
-          // The environment's variables (VM-259) sit below the owner's target env and the fixed values.
-          ...(spec.env ?? {}),
           ...target.env,
           // BuildKit sessions are not proxied: builds use the classic builder.
           DOCKER_HOST: 'unix:///var/run/docker.sock',
@@ -1520,7 +1796,6 @@ export class RunExecutor {
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
         ...splitSecretEnv(ws.env, containerSecrets(secrets), {
           ...deploy.env,
-          ...(target ? {} : (spec.env ?? {})),
           VIBEM_SCRIPT_ID: spec.id,
           ...registryContainerEnv(secrets),
         }),
@@ -1553,12 +1828,7 @@ export class RunExecutor {
       for await (const line of handle.output()) tail.push(line);
       const exit = await handle.wait();
       ended = true;
-      // Health checks beside the deploy (VM-258): only after a command that succeeded, while the deploy socket is up.
-      const healthy = exit.exitCode === 0 && !timedOut && exit.oom !== true;
-      const health =
-        healthy && spec.health_checks?.length ? await this.healthChecks(spec.health_checks, startSpec) : undefined;
       return {
-        ...(health ? { health } : {}),
         ...(stop.stopped ? { stopped: true } : {}),
         exit_code: exit.exitCode,
         output: tail.text(),
@@ -1646,82 +1916,6 @@ export class RunExecutor {
     await this.opts.workspace
       .release?.(entry.projectSlug, key, entry.repos)
       .catch((err: Error) => this.opts.log?.(`shared script workspace ${key}: releasing failed: ${err.message}`));
-  }
-
-  /**
-   * A deployment's node health checks (VM-258), in order: `http` GETs the URL from this process until it answers the
-   * expected status (every `healthIntervalMs`), `command` runs `sh -c` in a container started like the deploy's (same
-   * checkout, env, mounts and deploy socket); each within its timeout (default 60 s). Never throws.
-   */
-  private async healthChecks(
-    checks: NonNullable<ScriptStart['health_checks']>,
-    startSpec: Parameters<RunExecutorOptions['runtime']['start']>[0],
-  ): Promise<NonNullable<ScriptRunResult['health']>> {
-    const out: NonNullable<ScriptRunResult['health']> = [];
-    for (const check of checks) {
-      const started = this.now();
-      const timeoutMs = (check.timeout_seconds ?? 60) * 1000;
-      const done = (ok: boolean, detail: string) =>
-        out.push({
-          by: 'node',
-          kind: check.kind,
-          target: check.kind === 'http' ? check.url : check.command,
-          ok,
-          detail: detail.slice(0, 500),
-          duration_ms: Math.max(0, this.now() - started),
-        });
-      if (check.kind === 'http') {
-        const want = check.expect_status ?? 200;
-        let last: string;
-        for (;;) {
-          try {
-            const left = Math.max(1, started + timeoutMs - this.now());
-            const res = await (this.opts.fetch ?? fetch)(check.url, {
-              signal: AbortSignal.timeout(Math.min(5000, left)),
-              redirect: 'manual',
-            });
-            await res.body?.cancel().catch(() => undefined);
-            if (res.status === want) {
-              done(true, `HTTP ${res.status}`);
-              break;
-            }
-            last = `HTTP ${res.status} (expected ${want})`;
-          } catch (err) {
-            last = err instanceof Error ? (err.name === 'TimeoutError' ? 'no answer' : err.message) : String(err);
-          }
-          if (this.now() - started >= timeoutMs) {
-            done(false, `${last} after ${Math.round(timeoutMs / 1000)} s`);
-            break;
-          }
-          await new Promise((r) => setTimeout(r, this.opts.healthIntervalMs ?? 2000));
-        }
-        continue;
-      }
-      let handle: RuntimeHandle | undefined;
-      let timedOut = false;
-      let timer: NodeJS.Timeout | undefined;
-      try {
-        handle = await this.opts.runtime.start({ ...startSpec, argv: ['sh', '-c', check.command] });
-        const running = handle;
-        timer = setTimeout(() => {
-          timedOut = true;
-          void running.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
-        }, timeoutMs);
-        const tail = new OutputTail(4096);
-        for await (const line of handle.output()) tail.push(line);
-        const exit = await handle.wait();
-        handle = undefined;
-        const lastLine = tail.text().trim().split('\n').at(-1) ?? '';
-        if (timedOut) done(false, `no result within ${Math.round(timeoutMs / 1000)} s`);
-        else done(exit.exitCode === 0, `exit ${exit.exitCode ?? '?'}${lastLine ? `: ${lastLine}` : ''}`);
-      } catch (err) {
-        done(false, `could not run: ${err instanceof Error ? err.message : String(err)}`);
-      } finally {
-        if (timer) clearTimeout(timer);
-        if (handle) await handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
-      }
-    }
-    return out;
   }
 
   /** A deploy target this node declares (task VM-231), or a clear error. */
@@ -1935,10 +2129,7 @@ export class RunExecutor {
         },
       );
       if (tracker.failure || code !== 0) {
-        throw new Error(
-          tracker.failure ??
-            `clone failed: the clone step exited with ${code ?? 'a signal'}${output.length ? `: ${output.slice(-5).join(' | ')}` : ''}`,
-        );
+        throw new Error(tracker.failure ?? cloneExitReason(code, output));
       }
       if (!tracker.started) {
         this.opts.log?.(`${label}: the image ${this.opts.image} has no clone step; the node prepares the repos`);
@@ -2056,13 +2247,16 @@ export class RunExecutor {
         cwd: ws.dir,
         mounts: ws.mounts,
         limits: { memoryMb: 256, cpus: 1, pids: 128 },
-        labels: managedLabels({
-          kind: 'job',
-          createdBy: 'system',
-          project: run.project_id,
-          run: run.id,
-          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
-        }),
+        labels: {
+          ...managedLabels({
+            kind: 'job',
+            createdBy: 'system',
+            project: run.project_id,
+            run: run.id,
+            ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+          }),
+          [STEP_LABEL]: 'commit',
+        },
         user: ws.user,
         network: 'none',
       });
@@ -2217,6 +2411,8 @@ export class RunExecutor {
    * still wait for their account lease are abandoned, so none takes a lock after the node stopped (task 471).
    */
   async drain(timeoutMs = 5000): Promise<void> {
+    // Where each session's output stands (VM-1661): the next node process re-adopts it from exactly there.
+    await Promise.all([...this.active.values()].map((e) => this.saveAdopt(e)));
     this.closing.abort();
     if (this.executing.size === 0) return;
     let timer: NodeJS.Timeout | undefined;
@@ -2369,6 +2565,9 @@ export class RunExecutor {
     if (entry.postRun) throw postRunError();
     if (entry.stopReason) throw new Error('the run is stopping');
     const steer = entry.adapter?.steer?.bind(entry.adapter);
+    if (entry.adopted && !entry.handle.write) {
+      throw new Error('the session was re-adopted after a node restart: its stdin is closed, so it takes no steer');
+    }
     if (!steer || !entry.input || !entry.handle.write) {
       throw new Error(`${entry.adapter?.name ?? 'this'} sessions take no live input; steer needs a Claude run`);
     }
@@ -2834,6 +3033,7 @@ export class RunExecutor {
    * (controller and chat sessions, task VM-87).
    */
   private arm(entry: ActiveRun, minutes: number | null): void {
+    if (entry.track) entry.track.dirty = true;
     if (entry.timer) clearTimeout(entry.timer);
     entry.timer = undefined;
     const handle = entry.handle;
@@ -2892,7 +3092,7 @@ export class RunExecutor {
     });
   }
 
-  private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
+  private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel, adoption?: Adoption): Promise<void> {
     const adapter = runAdapter(this.opts.adapters, run)!;
     const cli = runCli(run);
     /** An openrouter run of an anthropic/* model through Claude Code (VM-1316). */
@@ -2917,6 +3117,8 @@ export class RunExecutor {
     };
     // The run's system log (task VM-54): one open step at a time; a failure closes it with the error as output.
     let secretValues: string[] = [];
+    /** The session stays on this node for a resume after its usage limit (VM-1677). */
+    let limitKept = false;
     const mask = (text: string) =>
       secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
     let open: { step: RunLogStep; at: number } | null = null;
@@ -2968,547 +3170,619 @@ export class RunExecutor {
     /** Pids the run image's entrypoint reported (VM-758), summed over the session's containers (steer resumes). */
     let endedPids: RuntimeExit['pids'] | undefined;
     let nodeMounts: RuntimeMount[] = [];
-    try {
-      // A resumed interactive run (task 360): its transcript continues after what the master stores.
-      if (run.transcript_after) await channel.continueTranscript?.(run.id, run.transcript_after);
-      // The node's automatic mounts (task VM-135): checked first, so a missing required source refuses the run
-      // before anything is cloned or installed.
-      if (run.node_mounts?.length) {
-        const tools = this.opts.dataDir.path?.('tools');
-        const checked = await checkNodeMounts(run.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
-        if (checked.refused) {
-          report('placement', 'failed', { detail: checked.refused });
-          exit = { ...exit, outcome: 'failed', reason: `${PLACEMENT_REFUSED_PREFIX}${checked.refused}` };
-          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
-          return;
+    /** The session (container, unit) and, for a run this process started, what a steer continuation needs. */
+    let handle: RuntimeHandle;
+    let launched:
+      | {
+          runtime: Runtime;
+          spec: RuntimeSpec;
+          commandSpec: Parameters<ProviderAdapter['command']>[0];
+          stdinOpen: boolean;
         }
-        nodeMounts = checked.mounts;
-        report('placement', checked.skipped.length ? 'warn' : 'info', {
+      | undefined;
+    try {
+      if (adoption) {
+        // VM-1661: the container of a previous node process — no preparation, the session goes on where it is.
+        handle = await this.readopt(run, entry, adoption, report);
+        ws = adoption.ws;
+        Object.assign(tally, adoption.state.tally);
+        codexHome = adoption.state.codexHome;
+        const secrets = adoption.secrets;
+        secretValues = Object.values(secrets).filter((v) => v.length >= 6);
+        credentials = gitCredentials(secrets);
+        remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
+        ssh = await this.sshProxy(secrets);
+        entry.wsDir = ws.dir;
+        entry.git = { run, ws, credentials, remoteCreds, ssh };
+        // Adoptable again by the next node process, from where this one stands.
+        await this.trackAdoption(entry, ws, { ...adoption.state, tally });
+        if (adoption.state.leaseKey) {
+          lease = await this.opts.locks.acquire(adoption.state.leaseKey, run.id, {
+            timeoutMs: this.opts.accountWaitMs ?? 60_000,
+            signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
+            mode: 'session',
+          });
+        }
+      } else {
+        // A resumed interactive run (task 360): its transcript continues after what the master stores.
+        if (run.transcript_after) await channel.continueTranscript?.(run.id, run.transcript_after);
+        // The node's automatic mounts (task VM-135): checked first, so a missing required source refuses the run
+        // before anything is cloned or installed.
+        if (run.node_mounts?.length) {
+          const tools = this.opts.dataDir.path?.('tools');
+          const checked = await checkNodeMounts(run.node_mounts, { dataDir: tools ? dirname(tools) : undefined });
+          if (checked.refused) {
+            report('placement', 'failed', { detail: checked.refused });
+            exit = { ...exit, outcome: 'failed', reason: `${PLACEMENT_REFUSED_PREFIX}${checked.refused}` };
+            this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+            return;
+          }
+          nodeMounts = checked.mounts;
+          report('placement', checked.skipped.length ? 'warn' : 'info', {
+            detail: [
+              nodeMounts.length
+                ? `node mounts: ${nodeMounts.map((m) => `${m.source} → ${m.target} (${m.readonly ? 'ro' : 'rw'})`).join(', ')}`
+                : null,
+              checked.skipped.length ? `skipped: ${checked.skipped.join('; ')}` : null,
+            ]
+              .filter(Boolean)
+              .join('; '),
+          });
+        }
+        // The session env first: it carries the run's git credentials for cloning (task 269).
+        begin('secrets');
+        const secrets = await channel.requestSecrets(run.id);
+        secretValues = Object.values(secrets).filter((v) => v.length >= 6);
+        done('ok', {
+          detail: Object.keys(secrets).length ? `names: ${Object.keys(secrets).sort().join(', ')}` : 'none',
+        });
+        credentials = gitCredentials(secrets);
+        remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
+        ssh = await this.sshProxy(secrets);
+        // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
+        // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
+        // Sessions that are node child processes (a host run; the scripted replay mode, VM-1546) reach the proxy and
+        // clone as the node does.
+        const onHost = entry.host === true || this.opts.sessionsInProcess === true;
+        const proxyBase = readProxyPath(secrets)
+          ? await readProxyBase({
+              masterUrl: this.opts.masterUrl,
+              ca: this.sessionCa(),
+              restricted: run.network.policy !== 'full',
+              host: onHost,
+              certNames: () => this.masterCertNames(),
+              resolve: this.opts.resolveHost ?? resolveHost,
+              ...(onHost ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
+            })
+          : undefined;
+        if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
+        const readProxy = proxyBase ? readProxyUrl(proxyBase.base, secrets) : undefined;
+        if (proxyBase?.tls?.extraHost) proxyHost = proxyBase.tls.extraHost;
+        // The run clones its repos itself (task VM-952, VM-805): with the master's git proxy (the run's own read token)
+        // and a way to run the clone step; else (an older master, a runtime without the run image) the node prepares
+        // them as before.
+        const cloneRunner = this.cloneStepFor(onHost);
+        const prepInput: PrepareInput = {
+          projectSlug: run.project_slug,
+          sessionId: run.id,
+          branch: run.branch,
+          repos: run.repos,
+          asRoot: run.as_root,
+          // The project's commit identity (VM-1337): the session git config's [user].
+          ...(run.git_identity ? { identity: run.git_identity } : {}),
+          ...(readProxy ? { readProxy } : {}),
+          // The master lets the run push its own branch through the proxy (VM-806).
+          ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
+          // The master's proxy serves SSH remotes (VM-960): SSH repos go through it and clone in the run (VM-961).
+          ...(readProxy && secrets[READ_PROXY_SSH_ENV] === '1' ? { readProxySsh: true } : {}),
+          ...(readProxy && proxyBase?.tls ? { readProxyCaFile: await this.proxyCaFile() } : {}),
+          ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
+          ...(credentials ? { credentials } : {}),
+          ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
+          ...(ssh ? { ssh } : {}),
+          ...(readProxy && cloneRunner && this.opts.workspace.afterClone ? { clone: true } : {}),
+        };
+        // The clone container runs the run image: resolved before the workspace when the run clones.
+        let resolvedBase: string | undefined;
+        if (prepInput.clone && !onHost && !run.image) resolvedBase = await this.runImage(run, secrets, report);
+        begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
+        ws = await this.opts.workspace.prepare(prepInput);
+        if (ws.clone && cloneRunner && this.opts.workspace.afterClone) {
+          // No salvage state yet (saved below, once the bases are known): a node that dies during the clone reaps the
+          // half-cloned session at its next start (task 274).
+          const tracker = new CloneStepTracker((state, extra) => {
+            if (state === 'failed') report('workspace', 'failed', extra);
+          });
+          const output: string[] = [];
+          const code = await cloneRunner(
+            {
+              run,
+              ws,
+              secrets,
+              image: resolvedBase ?? run.image ?? this.opts.image,
+              ...(proxyHost ? { extraHost: proxyHost } : {}),
+              signal: entry.abort.signal,
+            },
+            (text) => {
+              if (!tracker.feed(text) && output.length < 40) output.push(text);
+            },
+          );
+          if (tracker.failure || code !== 0) {
+            open = null;
+            const reason = tracker.failure ?? cloneExitReason(code, output);
+            if (!tracker.failure) report('workspace', 'failed', { detail: reason, output: output.join('\n') });
+            exit = { ...exit, outcome: entry.stopReason ? 'stopped' : 'failed', reason: entry.stopReason ?? reason };
+            this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+            return;
+          }
+          if (!tracker.started) {
+            // A run image older than the clone step (VM-951) ran `true` without cloning: the node prepares the repos.
+            this.opts.log?.(
+              `run ${run.id}: the run image ${resolvedBase ?? run.image ?? this.opts.image} has no clone step; the node prepares the repos`,
+            );
+            ws = await this.opts.workspace.prepare({ ...prepInput, clone: false });
+          } else {
+            ws = await this.opts.workspace.afterClone(prepInput, ws, {
+              repos: tracker.repos,
+              warnings: tracker.warnings,
+            });
+          }
+        }
+        done(ws.warnings?.length ? 'warn' : 'ok', {
+          detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
+          ...(ws.warnings?.length ? { output: ws.warnings.join('\n') } : {}),
+          // What the fetch of the other repos brought (task VM-772): the master publishes run.repos_fetched.
+          ...(ws.fetched?.length ? { fetched: ws.fetched } : {}),
+        });
+        entry.wsDir = ws.dir;
+        entry.git = { run, ws, credentials, remoteCreds, ssh };
+        // Bookkeeping for a salvage if this node process dies before post-run git (task VM-155).
+        await this.saveRunState(run, ws).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
+        // What the session lacks (an empty remote, a missing reference branch; task VM-69): the agent hears it too.
+        if (ws.warnings?.length) {
+          prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n${ws.warnings.map((w) => `- ${w}`).join('\n')}\n`;
+        }
+        // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
+        if (run.context && this.opts.worktreeContext) {
+          const added = await this.opts.worktreeContext
+            .gather(
+              run.context,
+              ws.repos.map((r) => ({ name: r.name, dir: r.dir })),
+              { projectId: run.project_id },
+            )
+            .catch((err: Error) => {
+              this.opts.log?.(`run ${run.id}: worktree context failed: ${err.message}`);
+              return null;
+            });
+          if (added?.text) prompt = `${prompt.trimEnd()}\n\n${added.text}\n`;
+          if (added?.sections.length) contextSections = added.sections;
+        }
+        // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
+        // else the node's own with a warning. Resolved before the tool installs: they start helper containers on the
+        // image runs resolved (VM-314), and a fresh node has no `vibemachine-run:latest` of its own.
+        const baseImage =
+          resolvedBase ?? run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
+        // The project's run image (task VM-302): `.vibemachine/Dockerfile` on top of the run image, cached by key,
+        // pulled from or pushed to the registry. A failed build warns and runs the base image; the agent hears why.
+        let image = baseImage;
+        if (!entry.host && this.opts.projectImages) {
+          const project = await this.projectImage(run, ws.dir, baseImage, secrets, entry.abort.signal, begin, done);
+          image = project.image;
+          if (project.note) prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n- ${project.note}\n`;
+        }
+        // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
+        // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
+        begin('tools');
+        if (this.opts.ensureProvider && !run.tools?.[cli]) {
+          try {
+            const installed = await this.opts.ensureProvider(cli);
+            if (installed) this.opts.log?.(`run ${run.id}: installed ${cli} ${installed} (first use)`);
+          } catch (err) {
+            const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
+            exit = {
+              ...exit,
+              outcome: 'failed',
+              reason: `installing ${cli} failed: ${error}`,
+              tool_failure: { tool: cli, error },
+            };
+            this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+            return;
+          }
+        }
+        // Tools the run needs (task 288: Playwright + its Chromium, chrome-devtools-mcp, config `tools.require`).
+        for (const tool of run.needs ?? []) {
+          if (tool === cli || run.tools?.[tool]) continue; // ensured above / pinned below
+          try {
+            if (!this.opts.ensureCurrent) throw new Error('this node cannot install tools');
+            const installed = await this.opts.ensureCurrent(tool);
+            if (installed) this.opts.log?.(`run ${run.id}: installed ${tool} ${installed} (first use)`);
+          } catch (err) {
+            const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
+            exit = {
+              ...exit,
+              outcome: 'failed',
+              reason: `installing ${tool} failed: ${error}`,
+              tool_failure: { tool, error },
+            };
+            this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+            return;
+          }
+        }
+        if (run.account?.node_login) {
+          // `accounts/<id>/`, or `accounts/<name>/` when only that exists (a login made by hand, task 229).
+          const key = await this.accountKey(run.account);
+          // Codex writes its account limits into the session rollout under CODEX_HOME (task 540).
+          if (run.provider === 'codex' && this.opts.dataDir.accountDir) {
+            codexHome = join(this.opts.dataDir.accountDir(key), 'codex');
+          }
+          lease = await this.opts.locks.acquire(key, run.id, {
+            timeoutMs: this.opts.accountWaitMs ?? 60_000,
+            signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
+            // Shared with this node's other sessions (task 486); a device login still waits for all of them.
+            mode: 'session',
+          });
+          // A limited session moved to this account (VM-1677): its CLI state is copied over from the old account's dir
+          // (only read there), so the resume finds it and no two accounts write one session dir (SPEC §17.30).
+          if (run.resume_from_account && run.resume_session && this.opts.dataDir.accountDir && cli !== 'opencode') {
+            const from = await this.accountKey(run.resume_from_account);
+            if (from !== key) {
+              const copied = await copyProviderSession(
+                join(this.opts.dataDir.accountDir(from), cli),
+                join(this.opts.dataDir.accountDir(key), cli),
+                run.resume_session,
+              );
+              this.opts.log?.(
+                `run ${run.id}: session ${run.resume_session} moved from account ${run.resume_from_account.name} to ` +
+                  `${run.account.name} (${copied.length ? `${copied.length} entries copied` : 'nothing to copy'})`,
+              );
+            }
+          }
+        }
+        // MCP servers installed on nodes (task 257): their pinned versions go on the session PATH like pins.
+        const mcpPins: Record<string, string> = {};
+        for (const server of run.mcp_installs ?? []) {
+          try {
+            if (!this.opts.ensureMcp) throw new Error('this node cannot install MCP servers');
+            const r = await this.opts.ensureMcp(server);
+            if (r) {
+              mcpPins[r.tool] = r.version;
+              if (r.installed) this.opts.log?.(`run ${run.id}: installed MCP ${server.name} ${r.version}`);
+            }
+          } catch (err) {
+            const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
+            const tool = `mcp-${server.name}`;
+            exit = {
+              ...exit,
+              outcome: 'failed',
+              reason: `installing MCP ${server.name} failed: ${error}`,
+              tool_failure: { tool, error },
+            };
+            this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+            return;
+          }
+        }
+        // Project pins (task 280): install missing versions first; the session PATH uses them instead of current.
+        const projectPins = run.tools ?? {};
+        for (const [name, version] of Object.entries(projectPins)) {
+          if (!this.opts.ensureTool) throw new Error(`this node cannot install pinned tools (${name} ${version})`);
+          if (await this.opts.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
+        }
+        const pins = { ...mcpPins, ...projectPins };
+        done('ok', {
           detail: [
-            nodeMounts.length
-              ? `node mounts: ${nodeMounts.map((m) => `${m.source} → ${m.target} (${m.readonly ? 'ro' : 'rw'})`).join(', ')}`
+            lease ? 'account login leased' : null,
+            Object.keys(pins).length
+              ? `pins: ${Object.entries(pins)
+                  .map(([k, v]) => `${k} ${v}`)
+                  .join(', ')}`
               : null,
-            checked.skipped.length ? `skipped: ${checked.skipped.join('; ')}` : null,
           ]
             .filter(Boolean)
             .join('; '),
         });
-      }
-      // The session env first: it carries the run's git credentials for cloning (task 269).
-      begin('secrets');
-      const secrets = await channel.requestSecrets(run.id);
-      secretValues = Object.values(secrets).filter((v) => v.length >= 6);
-      done('ok', { detail: Object.keys(secrets).length ? `names: ${Object.keys(secrets).sort().join(', ')}` : 'none' });
-      credentials = gitCredentials(secrets);
-      remoteCreds = remoteCredentials(secrets, (msg) => this.opts.log?.(`run ${run.id}: ${msg}`));
-      ssh = await this.sshProxy(secrets);
-      // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
-      // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
-      // Sessions that are node child processes (a host run; the scripted replay mode, VM-1546) reach the proxy and
-      // clone as the node does.
-      const onHost = entry.host === true || this.opts.sessionsInProcess === true;
-      const proxyBase = readProxyPath(secrets)
-        ? await readProxyBase({
-            masterUrl: this.opts.masterUrl,
-            ca: this.sessionCa(),
-            restricted: run.network.policy !== 'full',
-            host: onHost,
-            certNames: () => this.masterCertNames(),
-            resolve: this.opts.resolveHost ?? resolveHost,
-            ...(onHost ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
-          })
-        : undefined;
-      if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
-      const readProxy = proxyBase ? readProxyUrl(proxyBase.base, secrets) : undefined;
-      if (proxyBase?.tls?.extraHost) proxyHost = proxyBase.tls.extraHost;
-      // The run clones its repos itself (task VM-952, VM-805): with the master's git proxy (the run's own read token)
-      // and a way to run the clone step; else (an older master, a runtime without the run image) the node prepares
-      // them as before.
-      const cloneRunner = this.cloneStepFor(onHost);
-      const prepInput: PrepareInput = {
-        projectSlug: run.project_slug,
-        sessionId: run.id,
-        branch: run.branch,
-        repos: run.repos,
-        asRoot: run.as_root,
-        // The project's commit identity (VM-1337): the session git config's [user].
-        ...(run.git_identity ? { identity: run.git_identity } : {}),
-        ...(readProxy ? { readProxy } : {}),
-        // The master lets the run push its own branch through the proxy (VM-806).
-        ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
-        // The master's proxy serves SSH remotes (VM-960): SSH repos go through it and clone in the run (VM-961).
-        ...(readProxy && secrets[READ_PROXY_SSH_ENV] === '1' ? { readProxySsh: true } : {}),
-        ...(readProxy && proxyBase?.tls ? { readProxyCaFile: await this.proxyCaFile() } : {}),
-        ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
-        ...(credentials ? { credentials } : {}),
-        ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
-        ...(ssh ? { ssh } : {}),
-        ...(readProxy && cloneRunner && this.opts.workspace.afterClone ? { clone: true } : {}),
-      };
-      // The clone container runs the run image: resolved before the workspace when the run clones.
-      let resolvedBase: string | undefined;
-      if (prepInput.clone && !onHost && !run.image) resolvedBase = await this.runImage(run, secrets, report);
-      begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
-      ws = await this.opts.workspace.prepare(prepInput);
-      if (ws.clone && cloneRunner && this.opts.workspace.afterClone) {
-        // No salvage state yet (saved below, once the bases are known): a node that dies during the clone reaps the
-        // half-cloned session at its next start (task 274).
-        const tracker = new CloneStepTracker((state, extra) => {
-          if (state === 'failed') report('workspace', 'failed', extra);
+        const session = await this.opts.dataDir.sessionData({
+          ...(lease ? { account: lease } : {}),
+          // Node logins are Claude's and Codex's (an opencode provider's key comes with the session env).
+          ...(cli === 'claude' || cli === 'codex' ? { provider: cli } : {}),
+          projectId: run.project_id,
+          ...(Object.keys(pins).length ? { pins } : {}),
         });
-        const output: string[] = [];
-        const code = await cloneRunner(
-          {
-            run,
-            ws,
-            secrets,
-            image: resolvedBase ?? run.image ?? this.opts.image,
-            ...(proxyHost ? { extraHost: proxyHost } : {}),
-            signal: entry.abort.signal,
-          },
-          (text) => {
-            if (!tracker.feed(text) && output.length < 40) output.push(text);
-          },
-        );
-        if (tracker.failure || code !== 0) {
-          open = null;
-          const reason =
-            tracker.failure ??
-            `clone failed: the clone step exited with ${code ?? 'a signal'}${output.length ? `: ${output.slice(-5).join(' | ')}` : ''}`;
-          if (!tracker.failure) report('workspace', 'failed', { detail: reason, output: output.join('\n') });
-          exit = { ...exit, outcome: entry.stopReason ? 'stopped' : 'failed', reason: entry.stopReason ?? reason };
-          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
-          return;
+        entry.tools = session.tools;
+        // An interactive session without a node login (vault token/API key, task 404): the CLI keeps its conversation
+        // history in its config dir, which would die with the container — give it one in the kept session dir, so a
+        // resume after idle finds it (removed with the session).
+        if (cli === 'opencode') {
+          // opencode keeps its sessions (and log) under XDG_DATA_HOME (VM-1154): in the kept session dir, so
+          // `--session` of a later run of this session finds the conversation (an unknown id would start an empty one).
+          const dir = join(dirname(ws.metaDir), 'opencode-data');
+          await mkdir(dir, { recursive: true, mode: 0o700 });
+          session.mounts.push({ source: dir, target: dir, readonly: false });
+          session.env.XDG_DATA_HOME = dir;
+        } else if ((run.interactive || run.limit_keep) && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
+          // A work run that may keep its session on a usage limit (VM-1677) too: its resume, on this or another vault
+          // account, finds the conversation there.
+          // By the CLI: an openrouter run through Claude Code (VM-1316) keeps a Claude config dir.
+          const dir = join(dirname(ws.metaDir), `${cli}-config`);
+          await mkdir(dir, { recursive: true, mode: 0o700 });
+          session.mounts.push({ source: dir, target: dir, readonly: false });
+          session.env[cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
+          if (cli === 'codex') codexHome = dir;
         }
-        if (!tracker.started) {
-          // A run image older than the clone step (VM-951) ran `true` without cloning: the node prepares the repos.
-          this.opts.log?.(
-            `run ${run.id}: the run image ${resolvedBase ?? run.image ?? this.opts.image} has no clone step; the node prepares the repos`,
-          );
-          ws = await this.opts.workspace.prepare({ ...prepInput, clone: false });
-        } else {
-          ws = await this.opts.workspace.afterClone(prepInput, ws, {
-            repos: tracker.repos,
-            warnings: tracker.warnings,
-          });
-        }
-      }
-      done(ws.warnings?.length ? 'warn' : 'ok', {
-        detail: ws.repos.map((r) => `${r.name}${r.branch ? ` → ${r.branch}` : ' (read-only)'}`).join(', '),
-        ...(ws.warnings?.length ? { output: ws.warnings.join('\n') } : {}),
-        // What the fetch of the other repos brought (task VM-772): the master publishes run.repos_fetched.
-        ...(ws.fetched?.length ? { fetched: ws.fetched } : {}),
-      });
-      entry.wsDir = ws.dir;
-      entry.git = { run, ws, credentials, remoteCreds, ssh };
-      // Bookkeeping for a salvage if this node process dies before post-run git (task VM-155).
-      await this.saveRunState(run, ws).catch((err: Error) => this.opts.log?.(`run ${run.id}: ${err.message}`));
-      // What the session lacks (an empty remote, a missing reference branch; task VM-69): the agent hears it too.
-      if (ws.warnings?.length) {
-        prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n${ws.warnings.map((w) => `- ${w}`).join('\n')}\n`;
-      }
-      // Worktree context providers (task 164): repo map + code search, appended to the master's prompt.
-      if (run.context && this.opts.worktreeContext) {
-        const added = await this.opts.worktreeContext
-          .gather(
-            run.context,
-            ws.repos.map((r) => ({ name: r.name, dir: r.dir })),
-            { projectId: run.project_id },
-          )
-          .catch((err: Error) => {
-            this.opts.log?.(`run ${run.id}: worktree context failed: ${err.message}`);
-            return null;
-          });
-        if (added?.text) prompt = `${prompt.trimEnd()}\n\n${added.text}\n`;
-        if (added?.sections.length) contextSections = added.sections;
-      }
-      // The run image (task VM-298): the node's settings' one, else the master's (present or pulled from the registry),
-      // else the node's own with a warning. Resolved before the tool installs: they start helper containers on the
-      // image runs resolved (VM-314), and a fresh node has no `vibemachine-run:latest` of its own.
-      const baseImage =
-        resolvedBase ?? run.image ?? (entry.host ? this.opts.image : await this.runImage(run, secrets, report));
-      // The project's run image (task VM-302): `.vibemachine/Dockerfile` on top of the run image, cached by key,
-      // pulled from or pushed to the registry. A failed build warns and runs the base image; the agent hears why.
-      let image = baseImage;
-      if (!entry.host && this.opts.projectImages) {
-        const project = await this.projectImage(run, ws.dir, baseImage, secrets, entry.abort.signal, begin, done);
-        image = project.image;
-        if (project.note) prompt = `${prompt.trimEnd()}\n\n## Workspace notes\n- ${project.note}\n`;
-      }
-      // First use of the provider CLI on this node (task 259): no image carries it; install the latest into the data
-      // dir before taking the account (an install may take minutes). A project pin of the provider installs below.
-      begin('tools');
-      if (this.opts.ensureProvider && !run.tools?.[cli]) {
-        try {
-          const installed = await this.opts.ensureProvider(cli);
-          if (installed) this.opts.log?.(`run ${run.id}: installed ${cli} ${installed} (first use)`);
-        } catch (err) {
-          const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
-          exit = {
-            ...exit,
-            outcome: 'failed',
-            reason: `installing ${cli} failed: ${error}`,
-            tool_failure: { tool: cli, error },
-          };
-          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
-          return;
-        }
-      }
-      // Tools the run needs (task 288: Playwright + its Chromium, chrome-devtools-mcp, config `tools.require`).
-      for (const tool of run.needs ?? []) {
-        if (tool === cli || run.tools?.[tool]) continue; // ensured above / pinned below
-        try {
-          if (!this.opts.ensureCurrent) throw new Error('this node cannot install tools');
-          const installed = await this.opts.ensureCurrent(tool);
-          if (installed) this.opts.log?.(`run ${run.id}: installed ${tool} ${installed} (first use)`);
-        } catch (err) {
-          const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
-          exit = {
-            ...exit,
-            outcome: 'failed',
-            reason: `installing ${tool} failed: ${error}`,
-            tool_failure: { tool, error },
-          };
-          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
-          return;
-        }
-      }
-      if (run.account?.node_login) {
-        // `accounts/<id>/`, or `accounts/<name>/` when only that exists (a login made by hand, task 229).
-        const key = await this.accountKey(run.account);
-        // Codex writes its account limits into the session rollout under CODEX_HOME (task 540).
-        if (run.provider === 'codex' && this.opts.dataDir.accountDir) {
-          codexHome = join(this.opts.dataDir.accountDir(key), 'codex');
-        }
-        lease = await this.opts.locks.acquire(key, run.id, {
-          timeoutMs: this.opts.accountWaitMs ?? 60_000,
-          signal: AbortSignal.any([entry.abort.signal, this.closing.signal]),
-          // Shared with this node's other sessions (task 486); a device login still waits for all of them.
-          mode: 'session',
+        // The project's open browser session (task 358): the run's Playwright MCP attaches to it over CDP.
+        browser = await this.opts.browsers?.attach(run.project_id).catch((err: Error) => {
+          this.opts.log?.(`run ${run.id}: the browser session cannot be attached: ${err.message}`);
+          return null;
         });
-      }
-      // MCP servers installed on nodes (task 257): their pinned versions go on the session PATH like pins.
-      const mcpPins: Record<string, string> = {};
-      for (const server of run.mcp_installs ?? []) {
-        try {
-          if (!this.opts.ensureMcp) throw new Error('this node cannot install MCP servers');
-          const r = await this.opts.ensureMcp(server);
-          if (r) {
-            mcpPins[r.tool] = r.version;
-            if (r.installed) this.opts.log?.(`run ${run.id}: installed MCP ${server.name} ${r.version}`);
-          }
-        } catch (err) {
-          const error = (err instanceof Error ? err.message : String(err)).slice(0, 1500);
-          const tool = `mcp-${server.name}`;
-          exit = {
-            ...exit,
-            outcome: 'failed',
-            reason: `installing MCP ${server.name} failed: ${error}`,
-            tool_failure: { tool, error },
-          };
-          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+        const plan = planRunNetwork({
+          runId: run.id,
+          projectId: run.project_id,
+          policy: run.network.policy,
+          allow: run.network.allow,
+          provider: run.provider,
+          masterUrl: this.opts.masterUrl,
+          ...(this.sessionCa() ? { masterCaPinned: true } : {}),
+          gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
+          ...(browser ? { browser: { host: browser.host, port: browser.port } } : {}),
+        });
+        const visibleSecrets = {
+          ...containerSecrets(secrets),
+          // Claude Code on OpenRouter (VM-1316) sends the OpenRouter key as its ANTHROPIC_AUTH_TOKEN (a Bearer token).
+          ...(onOpenrouterClaude && secrets.OPENROUTER_API_KEY
+            ? { ANTHROPIC_AUTH_TOKEN: secrets.OPENROUTER_API_KEY }
+            : {}),
+          ...(browser ? { [BROWSER_CDP_HEADER_ENV]: browser.header } : {}),
+        };
+        const mcp = runMcpConfig(browser ? attachBrowserMcp(run) : run, {
+          ...ws.env,
+          ...session.env,
+          VIBEM_API: this.opts.masterUrl,
+          ...this.sessionCaEnv(),
+          ...visibleSecrets,
+          ...(plan.env.VIBEM_BROWSER_CDP ? { VIBEM_BROWSER_CDP: plan.env.VIBEM_BROWSER_CDP } : {}),
+        });
+        for (const skipped of mcp?.skipped ?? []) {
+          this.opts.log?.(`run ${run.id}: MCP server ${skipped.name} skipped: ${skipped.reason}`);
+        }
+        const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
+        // Skills of the run (task 145): files in the container, a session plugin for Claude.
+        const skills = skillDelivery(cli, run.skills);
+        // Attachments of the opening/resuming message (task 537): saved into the workspace, images as image input.
+        let images: AgentImage[] = [];
+        if (run.attachments?.length) {
+          const saved = await saveAttachments(ws.dir, run.attachments);
+          images = saved.images;
+          prompt += failedNote(saved.failed);
+        }
+        const commandSpec = {
+          runId: run.id,
+          prompt,
+          ...(images.length ? { images } : {}),
+          model: run.model,
+          effort: run.effort,
+          cwd: ws.dir,
+          root: run.as_root,
+          ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
+          ...(withMcp?.format === 'json' && !withMcp.opencode ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
+          ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
+          ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
+          ...(withMcp?.opencode ? { opencodeConfig: { ...withMcp.opencode } } : {}),
+          // OpenRouter routing (VM-1314): the account's provider order or preset and data collection (deny by default);
+          // opencode's only: Claude Code takes none (VM-1316, refused with harness claude by the integration's settings).
+          ...(run.provider === 'openrouter' && !onOpenrouterClaude
+            ? { providerOptions: openrouterOptions(run.openrouter) }
+            : {}),
+          ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
+        };
+        // Claude Code on OpenRouter (VM-1316): the model as Claude Code names it, OpenRouter's Anthropic API as its base.
+        const command = adapter.command(onOpenrouterClaude ? openrouterClaudeSpec(commandSpec) : commandSpec);
+        const files = {
+          ...skills.files,
+          ...command.files,
+          ...(withMcp?.format === 'json' && !withMcp.opencode ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
+          ...(this.sessionCa() ? { [RUN_MASTER_CA_PATH]: this.sessionCa()! } : {}),
+        };
+        if (entry.abort.signal.aborted) {
+          exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
           return;
         }
-      }
-      // Project pins (task 280): install missing versions first; the session PATH uses them instead of current.
-      const projectPins = run.tools ?? {};
-      for (const [name, version] of Object.entries(projectPins)) {
-        if (!this.opts.ensureTool) throw new Error(`this node cannot install pinned tools (${name} ${version})`);
-        if (await this.opts.ensureTool(name, version)) this.opts.log?.(`installed pinned ${name} ${version}`);
-      }
-      const pins = { ...mcpPins, ...projectPins };
-      done('ok', {
-        detail: [
-          lease ? 'account login leased' : null,
-          Object.keys(pins).length
-            ? `pins: ${Object.entries(pins)
-                .map(([k, v]) => `${k} ${v}`)
-                .join(', ')}`
-            : null,
-        ]
-          .filter(Boolean)
-          .join('; '),
-      });
-      const session = await this.opts.dataDir.sessionData({
-        ...(lease ? { account: lease } : {}),
-        // Node logins are Claude's and Codex's (an opencode provider's key comes with the session env).
-        ...(cli === 'claude' || cli === 'codex' ? { provider: cli } : {}),
-        projectId: run.project_id,
-        ...(Object.keys(pins).length ? { pins } : {}),
-      });
-      entry.tools = session.tools;
-      // An interactive session without a node login (vault token/API key, task 404): the CLI keeps its conversation
-      // history in its config dir, which would die with the container — give it one in the kept session dir, so a
-      // resume after idle finds it (removed with the session).
-      if (cli === 'opencode') {
-        // opencode keeps its sessions (and log) under XDG_DATA_HOME (VM-1154): in the kept session dir, so
-        // `--session` of a later run of this session finds the conversation (an unknown id would start an empty one).
-        const dir = join(dirname(ws.metaDir), 'opencode-data');
-        await mkdir(dir, { recursive: true, mode: 0o700 });
-        session.mounts.push({ source: dir, target: dir, readonly: false });
-        session.env.XDG_DATA_HOME = dir;
-      } else if (run.interactive && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
-        // By the CLI: an openrouter run through Claude Code (VM-1316) keeps a Claude config dir.
-        const dir = join(dirname(ws.metaDir), `${cli}-config`);
-        await mkdir(dir, { recursive: true, mode: 0o700 });
-        session.mounts.push({ source: dir, target: dir, readonly: false });
-        session.env[cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
-        if (cli === 'codex') codexHome = dir;
-      }
-      // The project's open browser session (task 358): the run's Playwright MCP attaches to it over CDP.
-      browser = await this.opts.browsers?.attach(run.project_id).catch((err: Error) => {
-        this.opts.log?.(`run ${run.id}: the browser session cannot be attached: ${err.message}`);
-        return null;
-      });
-      const plan = planRunNetwork({
-        runId: run.id,
-        projectId: run.project_id,
-        policy: run.network.policy,
-        allow: run.network.allow,
-        provider: run.provider,
-        masterUrl: this.opts.masterUrl,
-        ...(this.sessionCa() ? { masterCaPinned: true } : {}),
-        gitUrls: run.repos.map((r) => r.remote).filter((r) => /^https?:\/\//.test(r)),
-        ...(browser ? { browser: { host: browser.host, port: browser.port } } : {}),
-      });
-      const visibleSecrets = {
-        ...containerSecrets(secrets),
-        // Claude Code on OpenRouter (VM-1316) sends the OpenRouter key as its ANTHROPIC_AUTH_TOKEN (a Bearer token).
-        ...(onOpenrouterClaude && secrets.OPENROUTER_API_KEY
-          ? { ANTHROPIC_AUTH_TOKEN: secrets.OPENROUTER_API_KEY }
-          : {}),
-        ...(browser ? { [BROWSER_CDP_HEADER_ENV]: browser.header } : {}),
-      };
-      const mcp = runMcpConfig(browser ? attachBrowserMcp(run) : run, {
-        ...ws.env,
-        ...session.env,
-        VIBEM_API: this.opts.masterUrl,
-        ...this.sessionCaEnv(),
-        ...visibleSecrets,
-        ...(plan.env.VIBEM_BROWSER_CDP ? { VIBEM_BROWSER_CDP: plan.env.VIBEM_BROWSER_CDP } : {}),
-      });
-      for (const skipped of mcp?.skipped ?? []) {
-        this.opts.log?.(`run ${run.id}: MCP server ${skipped.name} skipped: ${skipped.reason}`);
-      }
-      const withMcp = mcp && mcp.servers.length > 0 ? mcp : null;
-      // Skills of the run (task 145): files in the container, a session plugin for Claude.
-      const skills = skillDelivery(cli, run.skills);
-      // Attachments of the opening/resuming message (task 537): saved into the workspace, images as image input.
-      let images: AgentImage[] = [];
-      if (run.attachments?.length) {
-        const saved = await saveAttachments(ws.dir, run.attachments);
-        images = saved.images;
-        prompt += failedNote(saved.failed);
-      }
-      const commandSpec = {
-        runId: run.id,
-        prompt,
-        ...(images.length ? { images } : {}),
-        model: run.model,
-        effort: run.effort,
-        cwd: ws.dir,
-        root: run.as_root,
-        ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
-        ...(withMcp?.format === 'json' && !withMcp.opencode ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
-        ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
-        ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
-        ...(withMcp?.opencode ? { opencodeConfig: { ...withMcp.opencode } } : {}),
-        // OpenRouter routing (VM-1314): the account's provider order or preset and data collection (deny by default);
-        // opencode's only: Claude Code takes none (VM-1316, refused with harness claude by the integration's settings).
-        ...(run.provider === 'openrouter' && !onOpenrouterClaude
-          ? { providerOptions: openrouterOptions(run.openrouter) }
-          : {}),
-        ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
-      };
-      // Claude Code on OpenRouter (VM-1316): the model as Claude Code names it, OpenRouter's Anthropic API as its base.
-      const command = adapter.command(onOpenrouterClaude ? openrouterClaudeSpec(commandSpec) : commandSpec);
-      const files = {
-        ...skills.files,
-        ...command.files,
-        ...(withMcp?.format === 'json' && !withMcp.opencode ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
-        ...(this.sessionCa() ? { [RUN_MASTER_CA_PATH]: this.sessionCa()! } : {}),
-      };
-      if (entry.abort.signal.aborted) {
-        exit = { ...exit, outcome: 'stopped', reason: entry.stopReason ?? 'stopped before start' };
-        return;
-      }
-      // GPUs (task VM-272): the host runtime cannot pass them; the master refuses such runs, an older master may not.
-      const gpus = runGpus(run.devices);
-      if (entry.host && gpus.length) {
-        throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
-      }
-      const stamps = this.versionStamps(cli, session.tools[cli], image);
-      const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
-      // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
-      const dockerMounts: PreparedWorkspace['mounts'] = [];
-      const dockerEnv: Record<string, string> = {};
-      const sessionSocket = join(dirname(ws.dir), 'docker.sock');
-      const dockerSocket = runDockerSocketPath(sessionSocket, this.opts.dataDir.path?.('sock'), run.id);
-      if (run.docker_in_run && !entry.host) {
-        if (!this.opts.dockerInRun) {
-          this.opts.log?.(`run ${run.id}: docker_in_run is on but this node has no Docker socket to offer; skipped`);
-        } else if (!dockerSocket) {
-          this.opts.log?.(
-            `run ${run.id}: docker_in_run skipped: the data dir path is too long for a socket (${sessionSocket})`,
-          );
-        } else {
-          const proxy = new RunDockerProxy({
-            daemonSocket: this.opts.dockerInRun.daemonSocket,
-            socketPath: dockerSocket,
-            run: {
-              runId: run.id,
-              projectId: run.project_id,
-              nodeId: this.opts.nodeId,
+        // GPUs (task VM-272): the host runtime cannot pass them; the master refuses such runs, an older master may not.
+        const gpus = runGpus(run.devices);
+        if (entry.host && gpus.length) {
+          throw new Error('the host runtime has no GPU passthrough: run GPU work with runtime docker');
+        }
+        const stamps = this.versionStamps(cli, session.tools[cli], image);
+        const runtime = entry.host ? this.opts.hostRuntime! : this.opts.runtime;
+        // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
+        const dockerMounts: PreparedWorkspace['mounts'] = [];
+        const dockerEnv: Record<string, string> = {};
+        // In a directory of its own (VM-1661): the container mounts the directory too, so the proxy of a restarted node
+        // (a new socket at the same path) reaches a re-adopted session.
+        const sessionSocket = join(dirname(ws.dir), 'docker', 'docker.sock');
+        const dockerSocket = runDockerSocketPath(sessionSocket, this.opts.dataDir.path?.('sock'), run.id, true);
+        if (run.docker_in_run && !entry.host) {
+          if (!this.opts.dockerInRun) {
+            this.opts.log?.(`run ${run.id}: docker_in_run is on but this node has no Docker socket to offer; skipped`);
+          } else if (!dockerSocket) {
+            this.opts.log?.(
+              `run ${run.id}: docker_in_run skipped: the data dir path is too long for a socket (${sessionSocket})`,
+            );
+          } else {
+            const docker: AdoptDocker = {
+              socketPath: dockerSocket,
               network: plan.egress ? runNetworkName(run.id) : (plan.network ?? 'bridge'),
               restricted: !!plan.egress,
               memLimitMb: run.docker_in_run.mem_limit_mb,
               ...(run.docker_in_run.max_pids ? { maxPids: run.docker_in_run.max_pids } : {}),
-            },
-            runContainer: runContainerName(run.id),
-            log: (m) => this.opts.log?.(`run ${run.id}: ${m}`),
-          });
-          await proxy.start();
-          entry.dockerProxy = proxy;
-          dockerMounts.push({ source: proxy.socketPath, target: '/var/run/docker.sock', readonly: false });
-          // BuildKit sessions are not proxied: builds use the classic builder.
-          Object.assign(dockerEnv, {
-            DOCKER_HOST: 'unix:///var/run/docker.sock',
-            DOCKER_BUILDKIT: '0',
-            COMPOSE_DOCKER_CLI_BUILD: '0',
-            // What the proxy lets the run's sibling containers use (task VM-860): scripts/it-services.mjs refuses a
-            // service that would not fit instead of its pids cap being lowered silently (an exit 134 later).
-            VIBEM_DOCKER_MEM_MB: String(run.docker_in_run.mem_limit_mb),
-            VIBEM_DOCKER_MAX_PIDS: String(Math.max(run.docker_in_run.max_pids ?? 1024, 1024)),
-          });
+            };
+            const proxy = this.runDockerProxy(run, docker);
+            await proxy.start();
+            entry.dockerProxy = proxy;
+            entry.docker = docker;
+            // The socket's directory (DOCKER_HOST) survives a node restart; /var/run/docker.sock is for tools that
+            // ignore DOCKER_HOST, until then (VM-1661).
+            dockerMounts.push({ source: dirname(proxy.socketPath), target: RUN_DOCKER_DIR, readonly: false });
+            dockerMounts.push({ source: proxy.socketPath, target: '/var/run/docker.sock', readonly: false });
+            // BuildKit sessions are not proxied: builds use the classic builder.
+            Object.assign(dockerEnv, {
+              DOCKER_HOST: `unix://${RUN_DOCKER_DIR}/docker.sock`,
+              DOCKER_BUILDKIT: '0',
+              COMPOSE_DOCKER_CLI_BUILD: '0',
+              // What the proxy lets the run's sibling containers use (task VM-860): scripts/it-services.mjs refuses a
+              // service that would not fit instead of its pids cap being lowered silently (an exit 134 later).
+              VIBEM_DOCKER_MEM_MB: String(run.docker_in_run.mem_limit_mb),
+              VIBEM_DOCKER_MAX_PIDS: String(Math.max(run.docker_in_run.max_pids ?? 1024, 1024)),
+            });
+          }
         }
-      }
-      const spec: RuntimeSpec = {
-        runId: run.id,
-        image,
-        argv: command.argv,
-        // Later layers win: worker counts from the CPU limit (VM-1041) < node env (task VM-135) < workspace git env <
-        // node data dir < master env (secrets) < MCP server env < network < the CLI's own. Secrets travel apart from
-        // Env (task 252); a key a later layer sets is left to that layer. The MCP servers' resolved env may hold
-        // secrets (a git token, vault secrets), so it travels with them.
-        ...splitSecretEnv(
-          {
-            ...workerEnv(run.resources.cpus),
-            ...run.node_env,
-            ...ws.env,
-            ...session.env,
-            VIBEM_API: this.opts.masterUrl,
-            ...this.sessionCaEnv(),
+        const spec: RuntimeSpec = {
+          runId: run.id,
+          image,
+          argv: command.argv,
+          // Later layers win: worker counts from the CPU limit (VM-1041) < node env (task VM-135) < workspace git env <
+          // node data dir < master env (secrets) < MCP server env < network < the CLI's own. Secrets travel apart from
+          // Env (task 252); a key a later layer sets is left to that layer. The MCP servers' resolved env may hold
+          // secrets (a git token, vault secrets), so it travels with them.
+          ...splitSecretEnv(
+            {
+              ...workerEnv(run.resources.cpus),
+              ...run.node_env,
+              ...ws.env,
+              ...session.env,
+              VIBEM_API: this.opts.masterUrl,
+              ...this.sessionCaEnv(),
+            },
+            { ...visibleSecrets, ...withMcp?.env },
+            { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
+          ),
+          cwd: ws.dir,
+          ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
+          ...(command.stdinOpen ? { stdinOpen: true } : {}),
+          ...(Object.keys(files).length ? { files } : {}),
+          mounts: [...ws.mounts, ...session.mounts, ...dockerMounts, ...nodeMounts],
+          // Host devices the master granted the run (task 519); the host runtime has no device passthrough.
+          ...(run.devices?.length && !entry.host
+            ? { devices: run.devices.map((d) => ({ path: d.path, readonly: d.protect === 'readonly' })) }
+            : {}),
+          ...(gpus.length ? { gpus } : {}),
+          limits: {
+            memoryMb: run.resources.mem_limit_mb,
+            cpus: run.resources.cpus,
+            pids: run.resources.pids,
+            ...(run.resources.disk_gb ? { diskGb: run.resources.disk_gb } : {}),
+            // Runs die first under host pressure and yield CPU to the host, master and node (task VM-130), as the
+            // node's settings say (task VM-134).
+            ...runPressureLimits(run.resources.mem_limit_mb, run.resources),
+            ...(run.resources.swap_mb ? { swapMb: run.resources.swap_mb } : {}),
           },
-          { ...visibleSecrets, ...withMcp?.env },
-          { ...plan.env, ...dockerEnv, ...deviceEnv(run.devices), ...skills.env, ...command.env },
-        ),
-        cwd: ws.dir,
-        ...(command.stdin !== undefined ? { stdin: command.stdin } : {}),
-        ...(command.stdinOpen ? { stdinOpen: true } : {}),
-        ...(Object.keys(files).length ? { files } : {}),
-        mounts: [...ws.mounts, ...session.mounts, ...dockerMounts, ...nodeMounts],
-        // Host devices the master granted the run (task 519); the host runtime has no device passthrough.
-        ...(run.devices?.length && !entry.host
-          ? { devices: run.devices.map((d) => ({ path: d.path, readonly: d.protect === 'readonly' })) }
-          : {}),
-        ...(gpus.length ? { gpus } : {}),
-        limits: {
-          memoryMb: run.resources.mem_limit_mb,
-          cpus: run.resources.cpus,
-          pids: run.resources.pids,
-          ...(run.resources.disk_gb ? { diskGb: run.resources.disk_gb } : {}),
-          // Runs die first under host pressure and yield CPU to the host, master and node (task VM-130), as the
-          // node's settings say (task VM-134).
-          ...runPressureLimits(run.resources.mem_limit_mb, run.resources),
-          ...(run.resources.swap_mb ? { swapMb: run.resources.swap_mb } : {}),
-        },
-        ...(run.dns?.length ? { dns: run.dns } : {}),
-        ...(run.extra_hosts?.length || proxyHost
-          ? { extraHosts: [...(run.extra_hosts ?? []), ...(proxyHost ? [proxyHost] : [])] }
-          : {}),
-        labels: {
-          'vibem.run': run.id,
-          'vibem.project': run.project_id,
-          'vibem.mode': run.mode,
-          ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
-        },
-        user: entry.host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
-        // Full machine access (task VM-36): sudo on the host, Docker's default capabilities in a container.
-        ...(run.full_access ? { fullAccess: true } : {}),
-        ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
-      };
-      // Host setup scripts (tasks VM-33, VM-35), once per node and script hash before the session: the owner's root
-      // setup as root, the owner's host_setup and the repo's .vibemachine/setup.sh as the run user.
-      if (entry.host && this.opts.hostSetups) {
-        const setups = this.opts.hostSetups;
-        const repoScript = await readRepoSetup(ws.dir);
-        const steps: { kind: HostSetupKind; label: string; setup: { script: string; sha256: string } | undefined }[] = [
-          { kind: 'root', label: 'host root setup script', setup: run.host_root_setup },
-          { kind: 'config', label: 'host setup script', setup: run.host_setup },
-          {
-            kind: 'repo',
-            label: REPO_SETUP_FILE,
-            setup: repoScript?.trim()
-              ? { script: repoScript, sha256: createHash('sha256').update(repoScript).digest('hex') }
-              : undefined,
+          ...(run.dns?.length ? { dns: run.dns } : {}),
+          ...(run.extra_hosts?.length || proxyHost
+            ? { extraHosts: [...(run.extra_hosts ?? []), ...(proxyHost ? [proxyHost] : [])] }
+            : {}),
+          labels: {
+            'vibem.run': run.id,
+            'vibem.project': run.project_id,
+            'vibem.mode': run.mode,
+            ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
           },
-        ];
-        let failed: string | null = null;
-        for (const { kind, label, setup: script } of steps) {
-          if (!script) continue;
-          const as = kind === 'root' || run.as_root ? 'as root' : 'as the run user';
-          begin('tools', `${label} ${script.sha256.slice(0, 12)} (${as})`);
-          const setup = await setups.ensure(run.project_id, script, runtime, spec, kind);
-          // The root setup is audited by the master whenever it actually ran (task VM-35).
-          const audit =
-            kind === 'root' && setup.ran
-              ? { root_setup: { sha256: script.sha256, ok: setup.ok, exit_code: setup.exitCode ?? null } }
-              : {};
-          if (!setup.ok) {
-            done('failed', {
-              detail: `exit ${setup.exitCode ?? '?'}`,
+          user: entry.host && !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : ws.user,
+          // Full machine access (task VM-36): sudo on the host, Docker's default capabilities in a container.
+          ...(run.full_access ? { fullAccess: true } : {}),
+          ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
+        };
+        // Host setup scripts (tasks VM-33, VM-35), once per node and script hash before the session: the owner's root
+        // setup as root, the owner's host_setup and the repo's .vibemachine/setup.sh as the run user.
+        if (entry.host && this.opts.hostSetups) {
+          const setups = this.opts.hostSetups;
+          const repoScript = await readRepoSetup(ws.dir);
+          const steps: { kind: HostSetupKind; label: string; setup: { script: string; sha256: string } | undefined }[] =
+            [
+              { kind: 'root', label: 'host root setup script', setup: run.host_root_setup },
+              { kind: 'config', label: 'host setup script', setup: run.host_setup },
+              {
+                kind: 'repo',
+                label: REPO_SETUP_FILE,
+                setup: repoScript?.trim()
+                  ? { script: repoScript, sha256: createHash('sha256').update(repoScript).digest('hex') }
+                  : undefined,
+              },
+            ];
+          let failed: string | null = null;
+          for (const { kind, label, setup: script } of steps) {
+            if (!script) continue;
+            const as = kind === 'root' || run.as_root ? 'as root' : 'as the run user';
+            begin('tools', `${label} ${script.sha256.slice(0, 12)} (${as})`);
+            const setup = await setups.ensure(run.project_id, script, runtime, spec, kind);
+            // The root setup is audited by the master whenever it actually ran (task VM-35).
+            const audit =
+              kind === 'root' && setup.ran
+                ? { root_setup: { sha256: script.sha256, ok: setup.ok, exit_code: setup.exitCode ?? null } }
+                : {};
+            if (!setup.ok) {
+              done('failed', {
+                detail: `exit ${setup.exitCode ?? '?'}`,
+                ...(setup.tail ? { output: setup.tail } : {}),
+                ...audit,
+              });
+              failed = `${label} failed (exit ${setup.exitCode ?? '?'}): ${(setup.tail ?? '').slice(-1500)}`;
+              break;
+            }
+            done('ok', {
+              detail: setup.ran ? 'ran' : 'already ran on this node',
               ...(setup.tail ? { output: setup.tail } : {}),
               ...audit,
             });
-            failed = `${label} failed (exit ${setup.exitCode ?? '?'}): ${(setup.tail ?? '').slice(-1500)}`;
-            break;
           }
-          done('ok', {
-            detail: setup.ran ? 'ran' : 'already ran on this node',
-            ...(setup.tail ? { output: setup.tail } : {}),
-            ...audit,
+          if (failed) {
+            exit = { ...exit, outcome: 'failed', reason: failed };
+            this.opts.log?.(`run ${run.id}: ${exit.reason}`);
+            return;
+          }
+        }
+        begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
+        entry.handle = await runtime.start(spec);
+        handle = entry.handle;
+        done('ok');
+        if (entry.host) {
+          entry.hostShell = {
+            user: !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : run.as_root ? '0:0' : ws.user,
+            cwd: ws.dir,
+          };
+        }
+        channel.reportRun({
+          type: 'run.status',
+          run_id: run.id,
+          status: 'running',
+          at: new Date(this.now()).toISOString(),
+          // A host run has no image (task 467).
+          image: entry.host ? 'host' : image,
+          ...(await stamps),
+          vibem_cli: session.cli ?? null,
+          ...(contextSections ? { context: contextSections } : {}),
+        });
+        // A stop that raced the start.
+        if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+        launched = { runtime, spec, commandSpec, stdinOpen: command.stdinOpen === true };
+        // A later node process may take the container over (VM-1661) when nothing of the session lives in this one.
+        const notAdoptable = this.notAdoptable(run, entry, runtime, !!browser);
+        if (notAdoptable) {
+          this.opts.log?.(`run ${run.id}: not re-adoptable after a node restart (${notAdoptable})`);
+        } else {
+          await this.trackAdoption(entry, ws, {
+            container: handle.id,
+            run: { ...run, prompt: '', attachments: undefined },
+            startedAt: this.now(),
+            lines: 0,
+            tally,
+            results: 0,
+            stdinOpen: command.stdinOpen === true,
+            ...(lease ? { leaseKey: await this.accountKey(run.account!) } : {}),
+            ...(codexHome ? { codexHome } : {}),
+            ...(entry.docker ? { docker: entry.docker } : {}),
+            savedAt: '',
           });
         }
-        if (failed) {
-          exit = { ...exit, outcome: 'failed', reason: failed };
-          this.opts.log?.(`run ${run.id}: ${exit.reason}`);
-          return;
-        }
       }
-      begin('container', entry.host ? 'host runtime (systemd unit)' : `image ${image}`);
-      entry.handle = await runtime.start(spec);
-      let handle = entry.handle;
-      done('ok');
-      if (entry.host) {
-        entry.hostShell = {
-          user: !run.as_root && this.opts.hostRunUser ? this.opts.hostRunUser : run.as_root ? '0:0' : ws.user,
-          cwd: ws.dir,
-        };
-      }
-      channel.reportRun({
-        type: 'run.status',
-        run_id: run.id,
-        status: 'running',
-        at: new Date(this.now()).toISOString(),
-        // A host run has no image (task 467).
-        image: entry.host ? 'host' : image,
-        ...(await stamps),
-        vibem_cli: session.cli ?? null,
-        ...(contextSections ? { context: contextSections } : {}),
-      });
-      // A stop that raced the start.
-      if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
-      entry.startedAt = this.now();
+      entry.startedAt = adoption ? adoption.state.startedAt : this.now();
       entry.adapter = adapter;
       const liveInput = (written: number): NonNullable<ActiveRun['input']> => ({
         runId: run.id,
@@ -3526,7 +3800,10 @@ export class RunExecutor {
             : (this.opts.leftoverGraceMs ?? DEFAULT_LEFTOVER_GRACE_MS),
         logHold: (detail) => report('session', 'info', { detail }),
       });
-      if (command.stdinOpen && handle.write) entry.input = liveInput(1);
+      if (launched?.stdinOpen && handle.write) entry.input = liveInput(1);
+      // A re-adopted session's stdin is closed (VM-1661): it finishes its turn; its result arms the exit timer.
+      else if (adoption?.state.stdinOpen)
+        entry.input = { ...liveInput(1), open: false, results: adoption.state.results };
       if (run.interactive && entry.input) {
         entry.interactive = {
           idleMs: this.opts.interactiveIdleMs ?? run.interactive.idle_minutes * 60_000,
@@ -3538,20 +3815,30 @@ export class RunExecutor {
         entry.session = run;
         entry.ws = ws;
       }
-      if (run.warn_before_minutes) entry.warn = { minutes: run.warn_before_minutes, sent: false };
-      this.arm(entry, run.max_run_minutes);
-      let threadId: string | undefined;
+      if (run.warn_before_minutes) {
+        entry.warn = { minutes: run.warn_before_minutes, sent: adoption?.state.warnSent === true };
+      }
+      if (adoption && adoption.state.maxRunMinutes !== undefined) {
+        entry.control.max_run_minutes = adoption.state.maxRunMinutes;
+      }
+      this.arm(entry, adoption?.state.maxRunMinutes !== undefined ? adoption.state.maxRunMinutes : run.max_run_minutes);
+      // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).
+      let threadId: string | undefined = run.resume_session ?? undefined;
       let ended: RuntimeExit;
       let continuations = 0;
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
       const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
       for (;;) {
         for await (const line of handle.output()) {
-          if (cloneStep.feed(line)) continue;
+          if (cloneStep.feed(line)) {
+            this.noteLine(entry, threadId);
+            continue;
+          }
           const events = adapter.parse(line);
           await channel.runEvent(run.id, line, events);
           for (const ev of events) if (ev.kind === 'session') threadId = ev.sessionId;
           for (const ev of events) tallyEvent(tally, ev);
+          this.noteLine(entry, threadId);
           if (entry.input?.open) {
             const input = entry.input;
             // VM-338: a batch with only job updates (a completion notification) is not yet the next turn; the last job
@@ -3572,12 +3859,14 @@ export class RunExecutor {
               clearTimeout(entry.input.quiet);
               entry.input.quiet = undefined;
             }
-          } else if (entry.input && !entry.interactive && entry.input.results > 0) {
+          } else if (entry.input && !entry.interactive && (entry.input.results > 0 || entry.adopted)) {
             this.afterFinalResult(entry, events);
           }
         }
         ended = await handle.wait();
         exited = true;
+        // The container is gone: nothing left to re-adopt; a salvage takes what post-run git does not finish.
+        await this.untrack(entry);
         if (ended.pids) {
           const p = ended.pids;
           endedPids = endedPids
@@ -3608,6 +3897,7 @@ export class RunExecutor {
           entry.jobsAbandoned ||
           !threadId ||
           !write ||
+          !launched ||
           continuations >= MAX_STEER_CONTINUATIONS ||
           outcomeOf(ended, tally, undefined).outcome !== 'succeeded'
         ) {
@@ -3618,10 +3908,15 @@ export class RunExecutor {
         report('session', 'info', {
           detail: `resuming the session for ${queued.length} steer message(s) that came after its input closed`,
         });
-        const resume = adapter.command({ ...commandSpec, prompt: '', images: undefined, resumeSessionId: threadId });
+        const resume = adapter.command({
+          ...launched.commandSpec,
+          prompt: '',
+          images: undefined,
+          resumeSessionId: threadId,
+        });
         try {
-          handle = await runtime.start({
-            ...spec,
+          handle = await launched.runtime.start({
+            ...launched.spec,
             argv: resume.argv,
             stdin: queued.map((q) => write(q.message, q.images)).join(''),
             stdinOpen: true,
@@ -3683,6 +3978,18 @@ export class RunExecutor {
             : 'agent finished; background job(s) still running were stopped',
         };
       }
+      // A work run that hit a usage limit after working keeps its session for a resume (VM-1677).
+      if (
+        keepOnLimit(run, exit.outcome, {
+          stopped: !!entry.stopReason,
+          sessionId: threadId,
+          workedMs: entry.startedAt === undefined ? 0 : this.now() - entry.startedAt,
+          host: !!entry.host,
+        })
+      ) {
+        limitKept = true;
+        exit = { ...exit, session_kept: true };
+      }
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         const reason = entry.interactive.sleep ? 'put to sleep' : `idle for ${idleText(entry.interactive.idleMs)}`;
         exit = { ...exit, outcome: 'idle', reason };
@@ -3707,9 +4014,11 @@ export class RunExecutor {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      limitKept = false;
+      const { session_kept: _kept, ...before } = exit;
       exit = entry.stopReason
-        ? { ...exit, outcome: 'stopped', reason: entry.stopReason }
-        : { ...exit, outcome: 'failed', reason: message.slice(0, 2000) };
+        ? { ...before, outcome: 'stopped', reason: entry.stopReason }
+        : { ...before, outcome: 'failed', reason: message.slice(0, 2000) };
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
@@ -3742,7 +4051,7 @@ export class RunExecutor {
       }
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
-      if (exit.outcome === 'idle' && ws && !entry.host) {
+      if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
         const kept: KeptSession = {
           projectId: run.project_id,
           projectSlug: run.project_slug,
@@ -3765,12 +4074,13 @@ export class RunExecutor {
         await this.dropKeptState(run.id);
         await this.closeSessionShells(run.id);
       }
-      if (this.opts.workspace.release && exit.outcome !== 'idle') {
+      if (this.opts.workspace.release && exit.outcome !== 'idle' && !limitKept) {
         await this.opts.workspace
           .release(run.project_slug, run.id, run.repos)
           .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
       }
       this.active.delete(run.id);
+      await this.untrack(entry, false);
       await this.dropRunState(run.id);
       await channel.closeRun(run.id).catch(() => undefined);
       // What it used (task VM-441): the peak the run stats saw (at least the limit for an OOM kill) and the limit.
@@ -4154,6 +4464,8 @@ export interface CloneStepRequest {
   /** `host:ip` of the master's read proxy name (VM-580), as for the run's container. */
   extraHost?: string;
   signal: AbortSignal;
+  /** Set by the runner (VM-1569): the stall snapshot the node's watchdog takes before it stops a stalled step. */
+  probe?: CloneProbe;
 }
 
 /**
@@ -4259,6 +4571,67 @@ interface RunState {
     memory_mb: number;
   };
   ws: PreparedWorkspace;
+  /** Set while the run's Docker container runs and could be re-adopted by a later node process (VM-1661). */
+  adopt?: AdoptState;
+}
+
+/**
+ * What a later node process needs to re-adopt a running Docker run (VM-1661): the container, the run's start message
+ * without prompt and attachments, how many output lines the session's transcript already has and what they told
+ * (result, limit, error, the provider session). No secrets: the master hands the env again (`secrets.request.adopt`).
+ */
+export interface AdoptState {
+  container: string;
+  run: RunStart;
+  /** When the session's container started (ms): the time limit keeps counting from here. */
+  startedAt: number;
+  /** Output lines consumed (sent to the transcript spool); a re-adopting process skips them in the container log. */
+  lines: number;
+  tally: Tally;
+  threadId?: string;
+  /** Results seen and whether the session had live input (an adopted one continues with stdin closed). */
+  results: number;
+  stdinOpen: boolean;
+  /** The account login lease (`accounts/<key>/`) and the Codex home of the session. */
+  leaseKey?: string;
+  codexHome?: string;
+  /** A time limit changed by `run.control` (task 184); undefined = the run's own. */
+  maxRunMinutes?: number | null;
+  warnSent?: boolean;
+  /** Docker-in-run: the proxy a re-adopting process starts again on the same socket path. */
+  docker?: AdoptDocker;
+  savedAt: string;
+}
+
+/** A run's Docker socket proxy settings (task 97), kept for re-adoption (VM-1661). */
+export interface AdoptDocker {
+  socketPath: string;
+  network: string;
+  restricted: boolean;
+  memLimitMb: number;
+  maxPids?: number;
+  /** Tags the run created through the proxy so far (VM-884: untagged at run end). */
+  tags?: string[];
+}
+
+/** How often a running run's adoption state is written (VM-1661): at most this much output repeats after a crash. */
+export const ADOPT_SAVE_MS = 2_000;
+
+/** Bookkeeping of a run that could be re-adopted: the state and a dirty flag the save timer writes. */
+/** A run this process re-adopts (VM-1661): its saved state, checkout and the env the master handed again. */
+interface Adoption {
+  state: AdoptState;
+  ws: PreparedWorkspace;
+  secrets: Record<string, string>;
+}
+
+interface AdoptTracker {
+  state: AdoptState;
+  ws: PreparedWorkspace;
+  dirty: boolean;
+  timer?: NodeJS.Timeout;
+  /** The writes in order (the last one wins); the final drop waits for it. */
+  chain: Promise<void>;
 }
 
 /** Subject of the WIP commit of a run salvaged after a node restart (task VM-155), followed by the run id. */
@@ -4311,6 +4684,22 @@ echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
 
 /** Subject of a workshop chat's per-turn auto-commit (task 439), numbered per branch. */
 const WORKSHOP_TURN_SUBJECT = 'Workshop chat turn';
+
+/**
+ * Whether a run that ended `outcome` keeps its session for a resume after a usage limit (VM-1677): a work run the
+ * master asked it of (`limit_keep`), limited by the provider — not stopped, not interactive (those go idle anyway),
+ * not a host run (its worktree is the node user's) — with a provider session id, that worked at least `after_s` or is
+ * itself a resume (a session that hit the limit again keeps what it has).
+ */
+export function keepOnLimit(
+  run: Pick<RunStart, 'limit_keep' | 'interactive'> & Partial<Pick<RunStart, 'resume_session'>>,
+  outcome: NodeRunExitMessage['outcome'],
+  state: { stopped: boolean; sessionId: string | undefined; workedMs: number; host: boolean },
+): boolean {
+  if (!run.limit_keep || run.interactive || outcome !== 'limited' || state.stopped || state.host) return false;
+  if (!state.sessionId) return false;
+  return !!run.resume_session || state.workedMs >= run.limit_keep.after_s * 1000;
+}
 
 /** "30 min" / "3 s": how long an interactive session waited before it went idle. */
 export function idleText(ms: number): string {
@@ -4619,18 +5008,23 @@ export function deviceEnv(devices: NodeRunStartMessage['run']['devices']): Recor
 /** Longest unix socket path (`sun_path` is 108 bytes with the terminating NUL). */
 const UNIX_SOCKET_MAX = 107;
 
+/** Where a Docker-in-run session finds its proxy socket's directory (VM-1661; `DOCKER_HOST` points into it). */
+export const RUN_DOCKER_DIR = '/run/vibem-docker';
+
 /**
  * Host path of a run's Docker-in-run socket (task VM-109): the session dir when its path fits a unix socket, else
  * `<data dir>/sock/<run>.sock` — deep data dirs (e.g. `~/.local/share/vibemachine/node-prod/workspaces/<project>/
  * sessions/<run>`) are past the limit, which used to skip Docker-in-run without the run noticing. Undefined when
- * neither fits.
+ * neither fits. `ownDir` (a run's socket, VM-1661): `<data dir>/sock/<run>/docker.sock`, a directory of its own.
  */
 export function runDockerSocketPath(
   sessionSocket: string,
   sockDir: string | undefined,
   runId: string,
+  ownDir = false,
 ): string | undefined {
-  const candidates = [sessionSocket, ...(sockDir ? [join(sockDir, `${runId}.sock`)] : [])];
+  const fallback = sockDir ? [ownDir ? join(sockDir, runId, 'docker.sock') : join(sockDir, `${runId}.sock`)] : [];
+  const candidates = [sessionSocket, ...fallback];
   return candidates.find((p) => Buffer.byteLength(p) <= UNIX_SOCKET_MAX);
 }
 

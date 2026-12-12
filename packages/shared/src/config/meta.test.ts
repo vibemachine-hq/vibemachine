@@ -177,21 +177,26 @@ describe('setting metadata (task 546)', () => {
     });
   });
 
-  it('shows parallel.concurrent_test (VM-183): a switch, default off', () => {
-    const entry = settingsIndex().find((e) => e.path === 'parallel.concurrent_test');
-    expect(entry).toMatchObject({ default: false });
-    expect(settingMeta('parallel.concurrent_test')).toMatchObject({ group: 'resources', control: { kind: 'switch' } });
-    expect(DEFAULT_CONFIG.parallel.concurrent_test).toBe(false);
+  it('shows parallel.tests (VM-183, VM-1608): a select, default beside_dev', () => {
+    const entry = settingsIndex().find((e) => e.path === 'parallel.tests');
+    expect(entry).toMatchObject({ default: 'beside_dev' });
+    expect(settingMeta('parallel.tests')).toMatchObject({
+      group: 'cadence',
+      subgroup: 'tests',
+      control: { kind: 'select' },
+    });
+    expect(DEFAULT_CONFIG.parallel.tests).toBe('beside_dev');
+    expect(settingsIndex().some((e) => e.path === 'parallel.concurrent_test')).toBe(false);
   });
 
-  it('shows parallel.max_test_sessions (VM-333): a slider 1–8, default 1', () => {
-    const entry = settingsIndex().find((e) => e.path === 'parallel.max_test_sessions');
+  it('shows parallel.test_sessions (VM-333): a slider 1–8, default 1', () => {
+    const entry = settingsIndex().find((e) => e.path === 'parallel.test_sessions');
     expect(entry).toMatchObject({ default: 1 });
-    expect(settingMeta('parallel.max_test_sessions')).toMatchObject({
-      group: 'resources',
+    expect(settingMeta('parallel.test_sessions')).toMatchObject({
+      group: 'cadence',
       control: { kind: 'slider', min: 1, max: 8 },
     });
-    expect(DEFAULT_CONFIG.parallel.max_test_sessions).toBe(1);
+    expect(DEFAULT_CONFIG.parallel.test_sessions).toBe(1);
   });
 
   it('prefers exact patterns and fills placeholders', () => {

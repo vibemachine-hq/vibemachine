@@ -21,6 +21,7 @@ import { memoryDb } from './db.js';
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 export const RELEASE_YAML = readFileSync(join(ROOT, 'docs/pipelines/release.yaml'), 'utf8');
 export const PROMOTE_YAML = readFileSync(join(ROOT, 'docs/pipelines/nightly-promote.yaml'), 'utf8');
+export const DISPATCH_YAML = readFileSync(join(ROOT, 'docs/pipelines/nightly-dispatch.yaml'), 'utf8');
 export const SET_VERSION_YAML = readFileSync(join(ROOT, 'docs/pipelines/set-version.yaml'), 'utf8');
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'skipped', 'rejected'];
 

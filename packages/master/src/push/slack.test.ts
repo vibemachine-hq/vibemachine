@@ -6,6 +6,7 @@
  */
 import type { InboxItem } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { putConfig } from '../../test/notify-rows.js';
 import type { MasterDatabase } from '../db/index.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService } from '../tasks/index.js';
@@ -26,7 +27,7 @@ beforeEach(() => {
   db = memoryDb();
   slack = fakeSlack({ webhook: 'UnitWebhookSecretNotReal01', bot: { token: BOT, channel: CHANNEL }, app: APP });
   secrets = { SLACK_BOT: BOT, SLACK_APP: APP };
-  db.repos.config.put({
+  putConfig(db.repos, {
     notifications: {
       channels: ['webpush', 'slack'],
       slack: { secret: 'SLACK_BOT', channel_id: CHANNEL, app_token_secret: 'SLACK_APP' },
@@ -180,7 +181,7 @@ describe('Slack channel (task VM-840)', () => {
     });
     expect(await channel.handleFrame(JSON.stringify(unknown), sock)).toBe('refused');
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: {
         channels: ['slack'],
         slack: { secret: 'SLACK_BOT', channel_id: CHANNEL, app_token_secret: 'SLACK_APP' },

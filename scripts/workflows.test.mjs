@@ -179,7 +179,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     }
   });
 
-  it("images.yml: the runs of one commit are serialised and a release commit's main push skips (VM-1474)", () => {
+  it('images.yml: the runs of one commit are serialised; a release tag retags the main build, nothing built (VM-1589)', () => {
     const text = read('images.yml');
     expect(text).toMatch(
       /^concurrency:\n {2}group: images-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
@@ -187,9 +187,21 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(text).toMatch(
       /run: node scripts\/image-release\.mjs \$\{\{ github\.ref == 'refs\/heads\/main' && '--release-tags-from origin' \|\| '' \}\}/,
     );
-    expect(text).toMatch(/^ {6}skip: \$\{\{ steps\.release\.outputs\.skip \}\}$/m);
-    expect(text).toMatch(/^ {4}needs: meta\n {4}if: needs\.meta\.outputs\.skip != 'true'$/m);
-    expect(text).toMatch(/^ {4}needs: \[meta, build\]\n {4}if: needs\.meta\.outputs\.push == 'true'$/m);
+    expect(text).not.toMatch(/outputs\.skip/);
+    expect(text).toMatch(/^ {6}retag: \$\{\{ steps\.release\.outputs\.retag \}\}$/m);
+    expect(text).toMatch(/^ {4}needs: meta\n {4}if: needs\.meta\.outputs\.retag != 'true'$/m);
+    expect(text).toMatch(
+      /^ {4}needs: \[meta, build\]\n {4}if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.retag != 'true'$/m,
+    );
+    const job = text.slice(text.indexOf('\n  retag:\n'), text.indexOf('\n  bundles:\n'));
+    expect(job).toMatch(
+      /^ {4}needs: meta\n {4}if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.retag == 'true'$/m,
+    );
+    expect(job).toMatch(/^ {6}packages: write$/m);
+    expect(job).toContain('git merge-base --is-ancestor "$COMMIT" origin/main');
+    expect(job).toContain('node scripts/image-retag.mjs "$IMAGE" "$SOURCE" $TAGS --commit "$COMMIT"');
+    // No build, no buildx in the release.
+    expect(job).not.toMatch(/build-push-action|imagetools create|setup-buildx/);
   });
 
   it('images.yml: a published nightly becomes a GitHub pre-release with notes, old ones pruned (VM-1476)', () => {
@@ -201,7 +213,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(job).toMatch(/^ {6}contents: write$/m);
     expect(job).toMatch(/^ {10}fetch-depth: 0$/m);
     const order = [
-      'git push -f origin "refs/tags/$TAG"',
+      'git push origin "refs/tags/$TAG"',
       'node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"',
       'run: scripts/github-release.sh release',
       "VIBEM_RELEASE_IMAGES_DONE: '1'",
@@ -209,6 +221,8 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     ].map((s) => job.indexOf(s));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Nightly tags are immutable (VM-1588): never forced.
+    expect(job).not.toMatch(/git tag -f|git push -f|--force/);
     // The moving git tag `nightly` is only removed, never pushed again.
     expect(job).not.toMatch(/git tag -f nightly|refs\/tags\/nightly(?!\s*>|;)/);
     expect(job).toContain('git push origin :refs/tags/nightly');
@@ -218,7 +232,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     const text = read('images.yml');
     const job = text.slice(text.indexOf('\n  bundles:\n'), text.indexOf('\n  prerelease:\n'));
     expect(job).toMatch(
-      /^ {4}needs: \[meta, merge\]\n {4}if: needs\.meta\.outputs\.push == 'true' && \(needs\.meta\.outputs\.release == 'true' \|\| needs\.meta\.outputs\.nightly != ''\)$/m,
+      /^ {4}needs: \[meta, merge, retag\]\n {4}if: >-\n {6}!cancelled\(\) && !failure\(\) && needs\.meta\.outputs\.push == 'true' &&\n {6}\(needs\.meta\.outputs\.release == 'true' \|\| needs\.meta\.outputs\.nightly != ''\)$/m,
     );
     expect(job).toContain(
       'run: scripts/release-bundles.sh build "$NAMESPACE/vibemachine:$IMAGE_TAG" "$VERSION" bundles',

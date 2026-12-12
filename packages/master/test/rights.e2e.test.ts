@@ -40,7 +40,7 @@ const MODE: Record<RunRole, 'dev' | 'test' | 'merge' | 'research' | 'design' | '
 
 let db: MasterDatabase;
 let app: FastifyInstance;
-/** The project every role works in; `ptest` works in `par` (parallel.max_test_sessions = 2 → role parallel_test). */
+/** The project every role works in; `ptest` works in `par` (parallel.test_sessions = 2 → role parallel_test). */
 let project: Project;
 let par: Project;
 let other: Project;
@@ -127,10 +127,10 @@ beforeAll(async () => {
   internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
-  await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { max_test_sessions: 2 } });
-  // The review-queue gate would answer 409 review_queue_full to dev starts and hide the rights behind it.
+  await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { test_sessions: 2 } });
+  // The cycle gate would answer 409 cycle_full to dev starts and hide the rights behind it.
   for (const p of [project, par]) {
-    await ownerCall('PATCH', `/projects/${p.id}/config`, { alternation: { review_gate: false } });
+    await ownerCall('PATCH', `/projects/${p.id}/config`, { cycle: { size: 100 } });
   }
   foreignRun = devRun(other).id;
   const targets = { [project.id]: devRun(project).id, [par.id]: devRun(par).id };
@@ -469,7 +469,7 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
     await check([
       { row: 'lanes.read: list', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/lanes`] },
       {
-        // Controllers pass the rights check and meet the fixture: parallel lanes are off (parallel.max_lanes = 1).
+        // Controllers pass the rights check and meet the fixture: parallel lanes are off (parallel.dev_runs = 1).
         row: 'lanes.edit: open a lane',
         expect: '403 403 403 403 403 403 403 409 409',
         call: (f, r) => [
@@ -895,14 +895,14 @@ describe('run reads: related runs, project runs and inbox, search and audit', ()
     expect((await inject(token, 'GET', `/projects/${internal.id}/tasks`)).status).toBe(200);
     expect((await inject(token, 'GET', `/tasks/${internalTask.id}`)).status).toBe(200);
     expect((await inject(token, 'GET', '/nodes')).status).toBe(200);
-    // Global reads stay the global controller's: other projects, node images, node inspection, the global config.
+    // Global reads stay the global controller's: other projects, registry usage, node inspection, the global config.
     expect([403, 404]).toContain((await inject(token, 'GET', `/projects/${other.id}/tasks`)).status);
     expect([403, 404]).toContain((await inject(token, 'GET', `/tasks/${otherTask.id}`)).status);
-    expect((await inject(token, 'GET', '/registry/node-images')).status).toBe(403);
+    expect((await inject(token, 'GET', '/registry/usage')).status).toBe(403);
     expect((await inject(token, 'GET', `/nodes/${node.id}/history`)).status).toBe(403);
     expect((await inject(token, 'GET', '/config')).status).toBe(403);
     // The global controller itself reads them.
     expect((await inject(tok.gctl, 'GET', `/projects/${other.id}/tasks`)).status).toBe(200);
-    expect((await inject(tok.gctl, 'GET', '/registry/node-images')).status).toBe(200);
+    expect((await inject(tok.gctl, 'GET', '/registry/usage')).status).toBe(200);
   });
 });

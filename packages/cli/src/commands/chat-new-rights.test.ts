@@ -29,7 +29,7 @@ describe('vibem chat new: the rights line (VM-893)', () => {
   it("a chat of the global controller's project is told it is not the global controller", async () => {
     const x = io(true);
     expect(await main(['chat', 'new', '-p', 'p', 'hello'], x)).toBe(0);
-    expect(x.stdout.join('\n')).toMatch(/rights: Chat rights in the global controller's project only, not the global/);
+    expect(x.stdout.join('\n')).toMatch(/rights: Chat rights in the Controller's project only, not the Controller's/);
   });
 
   it('--json prints the run only, without the extra lookup', async () => {

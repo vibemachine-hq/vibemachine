@@ -303,10 +303,11 @@ describe('task status machine (task 19)', () => {
     const h = await call<Task>('POST', `/tasks/${t.key}/handoff`, { text: 'second' }, dev);
     expect(h.body.handoff).toBe('second');
     await call('POST', `/tasks/${t.key}/assumptions`, { text: 'uses port 3100' }, dev);
-    const a = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text: 'English UI' }, dev);
-    // Each assumption carries the marker of its agent-decision inbox item (task VM-97).
+    const a = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text: 'English UI', risky: true }, dev);
+    // Each assumption carries the marker of its agent-decision inbox item (task VM-97); only a risky one is an open
+    // card, the other is recorded confirmed (VM-1621).
     expect(a.body.assumptions).toEqual([
-      expect.stringMatching(/^uses port 3100 \(inbox \w{26}; open until answered\)$/),
+      expect.stringMatching(/^Answered: uses port 3100 \(inbox \w{26}; recorded without a card\)$/),
       expect.stringMatching(/^English UI \(inbox \w{26}; open until answered\)$/),
     ]);
     expect((await call('POST', `/tasks/${t.key}/assumptions`, { text: 'x' })).status).toBe(403);
@@ -502,7 +503,7 @@ describe('owner and controllers edit tasks freely (task VM-344)', () => {
       { status, ...(reason === undefined ? {} : { reason }) },
       bearer,
     );
-  const run = (mode: 'dev' | 'test', status: 'running' | 'queued', taskIds: string[]) =>
+  const run = (mode: 'dev' | 'test' | 'research', status: 'running' | 'queued', taskIds: string[]) =>
     mdb.repos.runs.create({
       project_id: project.id,
       mode,
@@ -641,6 +642,64 @@ describe('owner and controllers edit tasks freely (task VM-344)', () => {
       await setStatus(other.key, 'backlog', 'not now, parked for later', c);
       await new Promise((resolve) => setImmediate(resolve));
       expect(steered.map(([id]) => id).sort()).toEqual([bystander.id, tr.id].sort());
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('a type change hands the task back to the mode that takes it now (VM-1596/VM-1617)', async () => {
+    const steered: [string, string][] = [];
+    const spy = vi.spyOn(RunService.prototype, 'steer').mockImplementation(async (r, text) => {
+      steered.push([r.id, text]);
+      return r;
+    });
+    const retype = (key: string, type: string) => call<Task>('PATCH', `/tasks/${key}`, { type }, ctl());
+    const held = async (title: string, type: string) => {
+      const t = await add({ title, type });
+      mdb.repos.tasks.update(t.id, { status: 'in_progress' });
+      return t;
+    };
+    try {
+      // A running research run whose task became a chore is steered to hand it back; the task stays its own until it
+      // releases it (with its notes in the handoff).
+      const audit = await held('Audit and remove leftovers', 'research');
+      const research = run('research', 'running', [audit.id]);
+      expect((await retype(audit.key, 'chore')).status).toBe(200);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(steered).toEqual([
+        [
+          research.id,
+          `[VibeMachine] The controller changed ${audit.key}'s type from research to chore: a dev run takes it now, ` +
+            'not this research run. Hand it back: commit what you have, write its handoff with your notes so far ' +
+            `(\`vibem handoff ${audit.key} "…"\`), release it (\`vibem task release ${audit.key} -m "type changed from ` +
+            'research to chore: a dev run takes it now"`) and take your next task with `vibem next`.',
+        ],
+      ]);
+      expect(mdb.repos.tasks.get(audit.id)?.status).toBe('in_progress');
+
+      // A research run not running yet drops it, and the task goes back to ready for the dev stream.
+      steered.length = 0;
+      const other = await held('Investigate the cache', 'research');
+      const queued = run('research', 'queued', [other.id]);
+      const res = await retype(other.key, 'chore');
+      expect(res.body).toMatchObject({ type: 'chore', status: 'ready' });
+      expect(mdb.repos.runs.get(queued.id)?.task_ids).toEqual([]);
+      const released = mdb.repos.events
+        .list({ project_id: project.id })
+        .filter((e) => e.type === 'task.released' && e.task_id === other.id);
+      expect(released).toHaveLength(1);
+
+      // A dev run whose task becomes research (research runs take it) hands it back too; chore → bug keeps it.
+      const feature = await held('Compare two caches', 'feature');
+      const dev = run('dev', 'running', [feature.id]);
+      await retype(feature.key, 'bug');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(steered).toEqual([]);
+      await retype(feature.key, 'research');
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(steered.map(([id, text]) => [id, text.split(':')[0]])).toEqual([
+        [dev.id, `[VibeMachine] The controller changed ${feature.key}'s type from bug to research`],
+      ]);
     } finally {
       spy.mockRestore();
     }

@@ -4,6 +4,8 @@
  * (`controls.ts`); `shape.test.ts` fails when the schema changes — rerun it with `VIBEM_UPDATE_CONFIG_SHAPE=1`.
  */
 
+import { MODE_DEFAULT_KEY, modeDefaultGroup } from './mode-defaults.js';
+
 /** Objects by key; `*` = a record (any key); `true` = a leaf. */
 export interface ConfigShape {
   [key: string]: ConfigShape | true;
@@ -13,9 +15,16 @@ export interface ConfigShape {
 export function configShapeAt(path: string, shape: ConfigShape = CONFIG_SHAPE): ConfigShape | true | undefined {
   let cur: ConfigShape | true = shape;
   if (path === '') return cur;
-  for (const seg of path.split('.')) {
+  const segs = path.split('.');
+  for (const [i, seg] of segs.entries()) {
     if (cur === true) return undefined;
-    const next: ConfigShape | true | undefined = Object.hasOwn(cur, seg) && seg !== '*' ? cur[seg] : cur['*'];
+    // A per-mode group's `default` (VM-1664) has the shape of its modes.
+    const group = seg === MODE_DEFAULT_KEY ? modeDefaultGroup(segs.slice(0, i).join('.')) : undefined;
+    const next: ConfigShape | true | undefined = group
+      ? cur[group.modes[0]!]
+      : Object.hasOwn(cur, seg) && seg !== '*'
+        ? cur[seg]
+        : cur['*'];
     if (next === undefined) return undefined;
     cur = next;
   }
@@ -35,33 +44,25 @@ export const CONFIG_SHAPE: ConfigShape = {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true
+      "max_run_minutes": true
     },
     "test": {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true
+      "max_run_minutes": true
     },
     "merge": {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true
+      "max_run_minutes": true
     },
     "research": {
       "provider": true,
       "model": true,
       "effort": true,
       "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true,
       "enabled": true,
       "concurrency": true,
       "max_tasks": true,
@@ -73,8 +74,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "model": true,
       "effort": true,
       "max_run_minutes": true,
-      "min_minutes_for_new_task": true,
-      "warn_before_minutes": true,
       "enabled": true,
       "concurrency": true,
       "max_tasks": true,
@@ -87,17 +86,55 @@ export const CONFIG_SHAPE: ConfigShape = {
   "controller": {
     "provider": true,
     "model": true,
-    "effort": true,
-    "refresh_after": true,
-    "refresh_after_tokens": true
+    "effort": true
   },
-  "alternation": {
-    "test_every_runs": true,
-    "test_max_hours": true,
-    "test_review_threshold": true,
-    "review_gate": true
+  "context_limits": {
+    "dev": {
+      "warn": true,
+      "critical": true
+    },
+    "test": {
+      "warn": true,
+      "critical": true
+    },
+    "merge": {
+      "warn": true,
+      "critical": true
+    },
+    "research": {
+      "warn": true,
+      "critical": true
+    },
+    "design": {
+      "warn": true,
+      "critical": true
+    },
+    "controller": {
+      "warn": true,
+      "critical": true
+    },
+    "chat": {
+      "warn": true,
+      "critical": true
+    },
+    "global_controller": {
+      "warn": true,
+      "critical": true
+    }
+  },
+  "cycle": {
+    "size": true,
+    "max_hours": true
   },
   "require_test_verification": true,
+  "merge": {
+    "pre_gate": {
+      "shared_paths": true,
+      "max_packages": true,
+      "max_tasks": true,
+      "commands": true
+    }
+  },
   "retrospective": {
     "every_tasks": true
   },
@@ -107,16 +144,14 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "duplicates": {
     "enabled": true,
-    "threshold": true,
-    "window_minutes": true
+    "threshold": true
   },
   "stall": {
     "limit": true,
     "cooldown_minutes": true
   },
   "failures": {
-    "auto_diagnose": true,
-    "diagnoses_per_hour": true
+    "auto_diagnose": true
   },
   "limits": {
     "on_limit": true,
@@ -368,20 +403,14 @@ export const CONFIG_SHAPE: ConfigShape = {
   "prompt_builder": {
     "extra": true,
     "dev": {
-      "targeted_tests": true,
       "verification": true,
-      "allow_e2e": true,
-      "full_gate": true,
       "ui_checks": true,
-      "max_tasks": true,
       "subagents": true,
       "forbid": true,
       "extra": true
     },
     "test": {
-      "max_tasks": true,
-      "full_suite": true,
-      "browser_checks": true,
+      "verification": true,
       "may_write_tests": true,
       "focus": true,
       "forbid": true,
@@ -409,8 +438,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "namespace": true,
     "username": true,
     "secret": true,
-    "pull_secret": true,
-    "prebuild_node_images": true
+    "pull_secret": true
   },
   "ui": {
     "send_with": true
@@ -427,12 +455,7 @@ export const CONFIG_SHAPE: ConfigShape = {
   "schedule": {
     "timezone": true,
     "work_windows": true,
-    "quiet_hours": true,
-    "mode_windows": {
-      "dev": true,
-      "test": true,
-      "merge": true
-    }
+    "quiet_hours": true
   },
   "inbox": {
     "auto_resolve_minutes": {
@@ -458,6 +481,7 @@ export const CONFIG_SHAPE: ConfigShape = {
       },
       "assumption": true
     },
+    "assumption_cards": true,
     "pause_in_quiet_hours": true,
     "stale": true,
     "stale_resolve_minutes": true
@@ -474,43 +498,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "digest": true,
     "digest_inbox": true,
-    "telegram": {
-      "bot_token_secret": true,
-      "chat_id": true,
-      "controller_chat": true
-    },
-    "ntfy": {
-      "server": true,
-      "topic": true,
-      "token_secret": true
-    },
-    "discord": {
-      "secret": true,
-      "channel_id": true
-    },
-    "slack": {
-      "secret": true,
-      "channel_id": true,
-      "app_token_secret": true
-    },
-    "matrix": {
-      "homeserver": true,
-      "token_secret": true,
-      "room": true
-    },
-    "smtp": {
-      "server": true,
-      "security": true,
-      "username": true,
-      "password_secret": true,
-      "from": true,
-      "to": true,
-      "allow_self_signed": true
-    },
-    "webhook": {
-      "url": true,
-      "secret": true
-    },
     "ui_url": true,
     "watchdog": {
       "enabled": true,
@@ -602,10 +589,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     "sleep_after_days": true,
     "archive_after_days": true
   },
-  "runs": {
-    "background_hold_minutes": true,
-    "leftover_grace_minutes": true
-  },
   "sessions": {
     "auto_sleep_minutes": {
       "controller": true,
@@ -636,7 +619,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "check": true,
     "channel": true,
     "interval_hours": true,
-    "auto_apply": true
+    "command": true
   },
   "db_health": {
     "growth_mb_per_day": true,
@@ -722,9 +705,9 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "parallel": {
-    "max_lanes": true,
-    "concurrent_test": true,
-    "max_test_sessions": true
+    "dev_runs": true,
+    "tests": true,
+    "test_sessions": true
   },
   "cluster": {
     "max_parallel_runs": true,
@@ -739,6 +722,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "guards": {
+    "level": true,
     "run": {
       "dev": {
         "api_calls": true,

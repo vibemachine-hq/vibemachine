@@ -83,6 +83,41 @@ test(
         await check(page, w, info, 'runs-failed-expander');
       },
     );
+    await step(page, 'screen run context: the meter ticks at warn and critical (VM-1681)', async () => {
+      type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
+      const shop = await api<Item>(page, '/projects/shop');
+      const running = (await api<{ items: R[] }>(page, `/runs?project=${shop.id}&limit=50`)).items.find(
+        (r) => r.status === 'running' && r.mode !== 'controller' && r.mode !== 'chat',
+      )!;
+      expect(running, LIVE_SHOP_RUN).toBeTruthy();
+      // A 200k session past its warning (80 % = 160k; critical 95 % = 190k): yellow, with what happens next.
+      await page.route(`**/api/v1/runs/${running.id}`, async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const res = await route.fetch();
+        const run = (await res.json()) as R;
+        await route.fulfill({
+          response: res,
+          json: {
+            ...run,
+            context_tokens: 170_000,
+            context_window: 200_000,
+            stamps: {
+              ...run.stamps,
+              context_warn: { tokens: 165_000, threshold: 160_000, window: 200_000, at: new Date().toISOString() },
+            },
+          },
+        });
+      });
+      await page.goto(`${base()}/projects/shop/runs/${running.id}`);
+      await settle(page);
+      const meter = page.getByTestId('run-context');
+      await expect(meter).toContainText('context 170k / 200k');
+      await expect(meter).toContainText('warn 160k · critical 190k');
+      await expect(meter).toContainText('past the warning: hands over and ends');
+      await expect(meter.locator('[data-tick="warn"]')).toHaveAttribute('style', /left: ?80%/);
+      await expect(meter.locator('[data-tick="critical"]')).toHaveAttribute('style', /left: ?95%/);
+      await check(page, w, info, 'vm1681-run-context');
+    });
     await step(
       page,
       'failed and lost runs explain themselves: reason without a log, red lost pill, Log tab and Diagnose (VM-390, VM-400)',
@@ -1069,7 +1104,11 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         const advanced = page.getByRole('radio', { name: 'Advanced' });
         if (await advanced.count()) await advanced.first().click();
         await expect(page.getByText('Accounts (design runs)').filter({ visible: true }).first()).toBeVisible();
-        await expect(page.getByText('Accounts (global controller)').filter({ visible: true }).first()).toBeVisible();
+        // Settings v2 (VM-1682): the list folds into its default; design and controller differ, so they stay as rows,
+        // the Controller's (global_controller) equals the default and is offered under "+ exception" instead.
+        await expect(page.getByText('Accounts (controller runs)').filter({ visible: true }).first()).toBeVisible();
+        await expect(page.locator('[data-setting="limits.accounts.default"]').filter({ visible: true })).toHaveCount(1);
+        await expect(page.locator('[data-setting="limits.accounts.global_controller"]')).toHaveCount(0);
         await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
         await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
         await check(page, w, info, 'settings-limits-accounts-per-role');
@@ -1310,7 +1349,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     const scroll = () =>
       page.evaluate(() => {
         const main = document.getElementById('main')!;
-        const list = document.querySelector('section[data-column="todo"] .overflow-y-auto')!;
+        const list = document.querySelector('section[data-column="todo"] [data-testid="column-scroll"]')!;
         return {
           page: main.scrollHeight - main.clientHeight,
           doc: document.documentElement.scrollHeight - document.documentElement.clientHeight,
@@ -1324,7 +1363,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     await check(page, w, info, 'board-long-column');
     // Scrolled half-way and to the end: still no overlap.
     for (const at of [0.5, 1]) {
-      await todo.locator('.overflow-y-auto').evaluate((el, f) => (el.scrollTop = el.scrollHeight * f), at);
+      await todo.getByTestId('column-scroll').evaluate((el, f) => (el.scrollTop = el.scrollHeight * f), at);
       await page.waitForTimeout(100);
       expect((await overlaps()).bad).toBe(0);
     }
@@ -1623,7 +1662,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
         if (r.request().method() !== 'GET') return r.fallback();
         const res = await r.fetch();
         const json = (await res.json()) as { effective?: { parallel?: Record<string, unknown> } };
-        if (json.effective?.parallel) json.effective.parallel.max_lanes = 5;
+        if (json.effective?.parallel) json.effective.parallel.dev_runs = 5;
         await r.fulfill({ response: res, json });
       });
       await page.goto(`${base()}/projects/sync-music/board`);
@@ -1918,7 +1957,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
   );
   await step(
     page,
-    'Lanes tab with lanes off (parallel.max_lanes 1): no + Lane the master would refuse, a link to the setting, no "0 of 1" (VM-1259)',
+    'Lanes tab with lanes off (parallel.dev_runs 1): no + Lane the master would refuse, a link to the setting, no "0 of 1" (VM-1259)',
     async () => {
       await page.goto(`${base()}/`);
       await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/lanes`);
@@ -2245,7 +2284,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       await expect(working).toHaveCount(3);
       await expect(working.and(page.locator('[data-owner-wait]'))).toHaveCount(0);
       const toBottom = async () => {
-        await col.locator('.overflow-y-auto').evaluate((el) => (el.scrollTop = el.scrollHeight));
+        await col.getByTestId('column-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight));
         await page.waitForTimeout(100);
       };
       const note = waiting.getByTestId('owner-wait-note').first();

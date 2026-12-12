@@ -43,10 +43,13 @@ import { gitLinkRepository } from './repositories/git-links.js';
 import { runRepository } from './repositories/runs.js';
 import { mcpCatalogRepository, mcpCheckRepository, scheduleRepository } from './repositories/schedules.js';
 import { pausePointRepository } from './repositories/pause-points.js';
+import { cycleRepository } from './repositories/cycles.js';
+import { flakyTestRepository } from './repositories/flaky-tests.js';
 import { controllerPendingRepository } from './repositories/controller-pending.js';
 import { chatRequestsRepository } from './repositories/chat-requests.js';
 import { usageRepository } from './repositories/usage.js';
 import { usageInsightsRepository } from './repositories/usage-insights.js';
+import { cycleStatsRepository } from './repositories/cycle-stats.js';
 import { artifactRepository } from './repositories/artifacts.js';
 import {
   apiTokenRepository,
@@ -146,6 +149,8 @@ export function createRepositories(base: RepoContext) {
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     pausePoints: pausePointRepository(ctx),
+    cycles: cycleRepository(ctx),
+    flakyTests: flakyTestRepository(ctx),
     controllerPending: controllerPendingRepository(ctx),
     chatRequests: chatRequestsRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),
@@ -166,6 +171,7 @@ export function createRepositories(base: RepoContext) {
     jobs: jobRepository(ctx),
     usage: usageRepository(ctx),
     usageInsights: usageInsightsRepository(ctx),
+    cycleStats: cycleStatsRepository(ctx),
     artifacts: artifactRepository(ctx),
     runbooks: runbookRepository(ctx),
   };

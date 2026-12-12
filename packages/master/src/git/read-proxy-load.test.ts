@@ -14,7 +14,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listenOnTestPort } from '../../test/ports.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { registerGitHttp } from './http.js';
+import type { Run } from '@vibem/shared';
+import { memoryDb } from '../../test/db.js';
+import { Redactor } from '../redact.js';
+import { RunLogService, runLogText } from '../runs/run-log.js';
 import { GitProxyLimiter, type GitProxyLimits } from './proxy-limiter.js';
+import { GitProxyTracer, TRACE_MAX_LINES, TRACE_WINDOW_MS } from './proxy-trace.js';
 import { GitReadProxy, registerGitReadProxy } from './read-proxy.js';
 
 const RUN = '01RUN0000000000000000000001';
@@ -47,9 +52,13 @@ async function listenFastify(build: () => FastifyInstance): Promise<number> {
   });
 }
 
-async function startProxy(upstreamUrl: string): Promise<void> {
+/** The run trace lines of the proxy (VM-1570): `<run> <state> <detail>`. */
+let traced: string[] = [];
+
+async function startProxy(upstreamUrl: string, runId = RUN, sink?: GitProxyTracer): Promise<void> {
   proxy = new GitReadProxy();
-  token = proxy.issue(RUN, 'project').token;
+  token = proxy.issue(runId, 'project').token;
+  const tracer = sink ?? new GitProxyTracer((run, state, detail) => traced.push(`${run} ${state} ${detail}`));
   const port = await listenFastify(() => {
     const app = Fastify();
     registerGitReadProxy(
@@ -60,6 +69,8 @@ async function startProxy(upstreamUrl: string): Promise<void> {
       undefined,
       undefined,
       limiter,
+      undefined,
+      tracer,
     );
     return app;
   });
@@ -146,6 +157,7 @@ beforeEach(async () => {
   tmp = await mkdtemp(join(tmpdir(), 'vibem-proxy-load-'));
   servers = [];
   upstreamPosts = [];
+  traced = [];
   limits = { maxActive: 1, maxQueued: 1, queueWaitMs: 5000, opTimeoutMs: 60_000 };
   limiter = new GitProxyLimiter(() => limits);
 });
@@ -446,5 +458,177 @@ describe('git proxy limit with real git (VM-857)', () => {
     held.release();
     // Free again: the push goes through.
     expect(await push()).toBe('');
+  });
+});
+
+describe("the run's git proxy trace (VM-1570)", () => {
+  const mine = () => traced.map((l) => l.slice(RUN.length + 1));
+
+  it('a ref listing, a transfer queued then admitted, and both ends with their bytes', async () => {
+    await startProxy(await startScriptedUpstream());
+    const refs = await fetch(`${front}/a.git/info/refs?service=git-upload-pack`, {
+      headers: { authorization: auth() },
+    });
+    expect(refs.status).toBe(200);
+    await refs.text();
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const b = post('b');
+    await until(() => limiter.stats().queued === 1);
+    upstreamPosts[0]!.release(3000);
+    await readAll((await a).res);
+    await until(() => upstreamPosts.length === 2);
+    upstreamPosts[1]!.release(10);
+    await readAll((await b).res);
+    await until(() => traced.length === 5);
+    expect(traced.every((l) => l.startsWith(`${RUN} `))).toBe(true);
+    expect(mine()).toEqual([
+      expect.stringMatching(/^info git proxy a: upload-pack ref listing served: HTTP 200 in \d+ ms$/),
+      'info git proxy b: upload-pack queued: position 1, 1 running',
+      expect.stringMatching(/^info git proxy a: upload-pack ended: ok after [\d.]+ m?s, 2\.9 KiB down, 4 B up$/),
+      expect.stringMatching(/^info git proxy b: upload-pack admitted after waiting [\d.]+ m?s$/),
+      expect.stringMatching(/^info git proxy b: upload-pack ended: ok after [\d.]+ m?s, 10 B down, 4 B up$/),
+    ]);
+    // No token anywhere.
+    expect(traced.join('\n')).not.toContain(token);
+  });
+
+  it('a client gone while waiting, a full queue and a too long wait', async () => {
+    limits.maxQueued = 1;
+    limits.queueWaitMs = 300;
+    await startProxy(await startScriptedUpstream());
+    const a = post('a');
+    await until(() => upstreamPosts.length === 1);
+    const req = httpRequest(`${front}/b.git/git-upload-pack`, { method: 'POST', headers: { authorization: auth() } });
+    req.on('error', () => undefined);
+    req.end('0000');
+    await until(() => limiter.stats().queued === 1);
+    // The queue is full: refused at once.
+    await readAll((await post('c')).res);
+    req.destroy();
+    await until(() => limiter.stats().queued === 0);
+    // Waits longer than git.proxy_queue_wait_s.
+    await readAll((await post('d')).res);
+    upstreamPosts[0]!.release(1);
+    await readAll((await a).res);
+    await until(() => mine().some((l) => l.includes('a: upload-pack ended')));
+    const lines = mine();
+    expect(lines).toContain('info git proxy b: upload-pack queued: position 1, 1 running');
+    expect(lines).toContainEqual(
+      expect.stringMatching(/^warn git proxy c: upload-pack refused after \d+ ms: the proxy is busy \(queue full\)$/),
+    );
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /^warn git proxy b: upload-pack given up by the client while waiting [\d.]+ m?s for a slot$/,
+      ),
+    );
+    expect(lines).toContainEqual(
+      expect.stringMatching(
+        /^warn git proxy d: upload-pack refused after [\d.]+ m?s: waited too long for a slot \(git\.proxy_queue_wait_s\)$/,
+      ),
+    );
+    // Nothing else of b, c or d: no ended line for a transfer that never ran.
+    expect(lines.filter((l) => / [bcd]: .*ended/.test(l))).toEqual([]);
+  });
+
+  it('an upstream error and a client gone mid-transfer end with their outcome', async () => {
+    // Nothing listens on port 1: the upstream connection is refused.
+    await startProxy('http://127.0.0.1:1');
+    const refs = await fetch(`${front}/a.git/info/refs?service=git-upload-pack`, {
+      headers: { authorization: auth() },
+    });
+    expect(refs.status).toBe(502);
+    const a = await post('a');
+    expect(a.status).toBe(502);
+    await readAll(a.res);
+    await until(() => traced.length === 3);
+    expect(mine()).toEqual([
+      expect.stringMatching(
+        /^warn git proxy a: upload-pack ref listing failed after \d+ ms: connect ECONNREFUSED 127\.0\.0\.1:1$/,
+      ),
+      expect.stringMatching(/^warn git proxy a: upload-pack upstream error: connect ECONNREFUSED/),
+      expect.stringMatching(
+        /^warn git proxy a: upload-pack ended: error \(connect ECONNREFUSED 127\.0\.0\.1:1\) after \d+ ms, 0 B down, \d B up$/,
+      ),
+    ]);
+    // A client that goes away while the answer streams.
+    traced = [];
+    await startProxy(await startScriptedUpstream());
+    const b = await new Promise<IncomingMessage>((resolve, reject) => {
+      const req = httpRequest(
+        `${front}/b.git/git-upload-pack`,
+        { method: 'POST', headers: { authorization: auth() } },
+        resolve,
+      );
+      req.on('error', reject);
+      req.end('0000');
+      void until(() => upstreamPosts.length === 1).then(() =>
+        upstreamPosts[0]!.release(4 << 20, new Promise(() => undefined)),
+      );
+    });
+    await new Promise((r) => b.once('data', r));
+    b.destroy();
+    await until(() => traced.length === 1);
+    expect(mine()[0]).toMatch(
+      /^warn git proxy b: upload-pack ended: client gone after [\d.]+ m?s, 1\.0 KiB down, 4 B up$/,
+    );
+  });
+
+  it("goes into the run's system log as step git, without the token", async () => {
+    const mdb = memoryDb();
+    try {
+      const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+      const run = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never) as Run;
+      const redactor = new Redactor();
+      const log = new RunLogService({ repos: mdb.repos, redact: (t) => redactor.redactString(t) });
+      const tracer = new GitProxyTracer(
+        (runId, state, detail) => void log.record(runId, { step: 'git', state, source: 'master', detail }),
+      );
+      await startProxy(await startScriptedUpstream(), run.id, tracer);
+      await (
+        await fetch(`${front}/code.git/info/refs?service=git-upload-pack`, { headers: { authorization: auth() } })
+      ).text();
+      const a = post('code');
+      await until(() => upstreamPosts.length === 1);
+      upstreamPosts[0]!.release(100);
+      await readAll((await a).res);
+      await until(() => mdb.repos.runLog.list(run.id).length === 2);
+      const text = runLogText(mdb.repos.runLog.list(run.id));
+      expect(text).toMatch(/git info\s+git proxy code: upload-pack ref listing served: HTTP 200/);
+      expect(text).toMatch(/git info\s+git proxy code: upload-pack ended: ok after .*, 100 B down, 4 B up/);
+      expect(text).not.toContain(token);
+      expect(mdb.repos.runLog.list(run.id).every((e) => e.source === 'master' && e.duration_ms === null)).toBe(true);
+    } finally {
+      mdb.close();
+    }
+  });
+
+  it('at most a few lines per run and repo in a window, then one line says the rest is left out', () => {
+    let now = 0;
+    const lines: string[] = [];
+    const t = new GitProxyTracer(
+      (run, _state, detail) => lines.push(`${run}: ${detail}`),
+      () => now,
+    );
+    for (let i = 0; i < TRACE_MAX_LINES + 5; i++) t.line('r1', 'code', 'info', `line ${i}`);
+    t.line('r1', 'lib', 'info', 'other repo');
+    t.line('r2', 'code', 'info', 'other run');
+    expect(lines).toHaveLength(TRACE_MAX_LINES + 3);
+    expect(lines[TRACE_MAX_LINES]).toBe('r1: git proxy code: more lines left out for 10 min (12 per 10 min)');
+    expect(lines.slice(-2)).toEqual(['r1: git proxy lib: other repo', 'r2: git proxy code: other run']);
+    now += TRACE_WINDOW_MS;
+    t.line('r1', 'code', 'info', 'next window');
+    expect(lines.at(-1)).toBe('r1: git proxy code: next window');
+    // A failing sink never fails the request.
+    const broken = new GitProxyTracer(() => {
+      throw new Error('db closed');
+    });
+    expect(() => broken.line('r1', 'code', 'info', 'x')).not.toThrow();
   });
 });

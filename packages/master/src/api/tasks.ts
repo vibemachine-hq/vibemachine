@@ -1,21 +1,59 @@
-import { filterKinds, NEXT_NOTES_MAX, routes, TASK_FILTERS, type Task, type TaskAction } from '@vibem/shared';
+import {
+  filterKinds,
+  NEXT_NOTES_MAX,
+  routes,
+  TASK_FILTERS,
+  type Run,
+  type Task,
+  type TaskAction,
+  type TaskIntegration,
+} from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
 import type { LaneService } from '../lanes/service.js';
+import { gateHoldRun, pendingPreGates, type IntegrateItem, type MergeService } from '../runs/merge.js';
 import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
+import { projectConfigOf } from '../runs/side-modes.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
-import { checkReviewGate } from '../tasks/review-gate.js';
+import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { approvedDesigns } from '../tasks/design-review.js';
 import { actorOf } from './actor.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
 
 /** `ALPHA-12` → 12 (the per-project key number = the task's `seq`). */
 const keyNumber = (key: string) => Number(key.slice(key.lastIndexOf('-') + 1));
+/** Run statuses during which a dev run's review may merge per task (VM-1603). */
+const RUN_ACTIVE = new Set(['starting', 'running', 'idle']);
+/** How long a review waits for its per-task merge (VM-1603, proposal VM-1592 §4.1: ≤ 2 min). */
+const INTEGRATE_WAIT_MS = 120_000;
+
+/** `promise`, or 503 `merge_pending` after `ms` (the merge goes on in the queue and is recorded when it lands). */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new HttpError(
+            503,
+            'merge_pending',
+            'the merge waits behind other merges of the project; review again in a minute (merged repos are kept)',
+          ),
+        ),
+      ms,
+    );
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 import { registerRoute, type RegisterDeps, type RouteCall } from './register.js';
 
 type ActionRoute = (typeof routes)[
@@ -34,10 +72,14 @@ type ActionRoute = (typeof routes)[
 export function registerTaskRoutes(
   api: FastifyInstance,
   deps: Omit<RegisterDeps, 'repos'> & {
-    repos: RegisterDeps['repos'] & Partial<Pick<Repositories, 'lanes'>>;
+    repos: RegisterDeps['repos'] & Partial<Pick<Repositories, 'lanes' | 'repos' | 'config'>>;
     now?: () => number;
     /** The task's open lane and place in it (VM-1046, `LaneService`); without it tasks carry no `lane`. */
     lanes?: Pick<LaneService, 'placement' | 'taskIdsOf'>;
+    /** Per-task merge on review (task VM-1603); without it `integrate` is answered `skipped`. */
+    merges?: Pick<MergeService, 'integrateTask'> & Partial<Pick<MergeService, 'settleGate'>>;
+    /** How long a review waits for its per-task merge (default 2 min) before answering 503 `merge_pending`. */
+    integrateWaitMs?: number;
   },
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
@@ -138,7 +180,10 @@ export function registerTaskRoutes(
     });
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
-      checkReviewGate(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task?.id ?? null);
+      const run = deps.repos.runs.get(runId) ?? undefined;
+      checkReviewGate(deps.repos, p, run, next.task?.id ?? null);
+      // A session deep into its context window takes no new task (VM-1607).
+      checkContextGuard(deps.repos, run, next.task?.id ?? null);
     }
     // Near its deadline a run takes no new task (task VM-84); its own ones it finishes.
     if (runId && next.task) {
@@ -147,6 +192,13 @@ export function registerTaskRoutes(
     // The task's notes (VM-879), newest first and capped: evidence other runs left on it.
     const notes = next.task ? service.notes(next.task, NEXT_NOTES_MAX) : { items: [], total: 0 };
     const withNotes = notes.total ? { ...next, notes: notes.items, notes_total: notes.total } : next;
+    // Test work (VM-1706): pending pre-merge gates come with the answer, settled before the review tasks.
+    const { repos: repoRows, config } = deps.repos;
+    if (mode === 'test' && repoRows && config) {
+      const all = { ...deps.repos, repos: repoRows, config };
+      const gates = pendingPreGates(all, p.id, projectConfigOf(all, p.id).merge.pre_gate.commands);
+      if (gates.length) return { ...withNotes, pre_gates: gates };
+    }
     // The approved designs the task depends on (VM-218): a dev run matches them.
     if (mode === 'dev' && next.task) {
       const designs = approvedDesigns(deps.repos, next.task);
@@ -176,50 +228,147 @@ export function registerTaskRoutes(
     return { ok: true as const };
   });
 
+  /** One task action (start, review, verify, …) as its route runs it. */
+  const act = (
+    name: TaskAction,
+    { params, body, principal, expectVersion }: RouteCall<ActionRoute>,
+    loaded?: Task,
+  ): Task => {
+    const task = loaded ?? expectVersion(service.load(params.id));
+    const grant = principal?.grant;
+    // A dev run at a full review queue (task VM-88) or near its deadline (task VM-84) starts no new task; its own
+    // ones it finishes.
+    if (name === 'start' && grant?.kind === 'run') {
+      const run = deps.repos.runs.get(grant.run);
+      const project = deps.repos.projects.get(task.project_id);
+      if (project) {
+        checkReviewGate(deps.repos, project, run ?? undefined, task.id);
+        checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
+      }
+    }
+    // A test run verifies a UI task only with a screenshot from the run, or says why not (task VM-161).
+    let note = body.note;
+    if (name === 'verify' && grant?.kind === 'run') {
+      const noBrowser = (body as { no_browser?: boolean }).no_browser;
+      const project = deps.repos.projects.get(task.project_id);
+      if (project) {
+        checkBrowserEvidence(deps.repos, project, deps.repos.runs.get(grant.run) ?? undefined, task, {
+          noBrowser,
+          note,
+        });
+      }
+      if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
+    }
+    // Only `cancel` takes duplicate_of (task VM-243).
+    const duplicateOf = (body as { duplicate_of?: string }).duplicate_of;
+    // A dev run reviews a task it filed itself straight from ready (VM-881): the fix is committed, so start and
+    // review happen in one step (the gate lets it through: the task is the run's own).
+    if (name === 'review' && grant?.kind === 'run' && task.status === 'ready') {
+      const run = deps.repos.runs.get(grant.run);
+      const project = deps.repos.projects.get(task.project_id);
+      if (run?.mode === 'dev' && task.created_by === `run:${run.id}` && project) {
+        checkReviewGate(deps.repos, project, run, task.id);
+        const started = service.act(task, 'start', who(principal));
+        return service.act(started, 'review', who(principal), note);
+      }
+    }
+    return service.act(task, name, who(principal), note, duplicateOf ? { duplicateOf } : {});
+  };
   const action = (route: ActionRoute, name: TaskAction) =>
-    registerRoute<ActionRoute>(api, route, deps, ({ params, body, principal, expectVersion }) => {
-      const task = expectVersion(service.load(params.id));
-      const grant = principal?.grant;
-      // A dev run at a full review queue (task VM-88) or near its deadline (task VM-84) starts no new task; its own
-      // ones it finishes.
-      if (name === 'start' && grant?.kind === 'run') {
-        const run = deps.repos.runs.get(grant.run);
-        const project = deps.repos.projects.get(task.project_id);
-        if (project) {
-          checkReviewGate(deps.repos, project, run ?? undefined, task.id);
-          checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
-        }
+    registerRoute<ActionRoute>(api, route, deps, (call) => act(name, call));
+  const review = (call: RouteCall<ActionRoute>, loaded?: Task) => act('review', call, loaded);
+  /**
+   * `review` with `integrate` (task VM-1603): a dev run's named commits merge into their merge branches first. A
+   * conflict answers 409 `merge_conflict` and leaves the task in progress; merged repos are recorded on the task.
+   */
+  registerRoute(api, routes.reviewTask, deps, async (call) => {
+    const items = call.body.integrate ?? [];
+    if (items.length === 0) return review(call);
+    const grant = call.principal?.grant;
+    const run = grant?.kind === 'run' ? (deps.repos.runs.get(grant.run) as Run | undefined) : undefined;
+    if (!run || run.mode !== 'dev' || !RUN_ACTIVE.has(run.status)) {
+      throw new HttpError(400, 'bad_request', 'integrate is for active dev runs (vibem task review inside a run)', {
+        field: 'integrate',
+      });
+    }
+    const task = call.expectVersion(service.load(call.params.id));
+    // Only work that may go to review merges now; the review below answers the transition error otherwise.
+    const own = task.status === 'ready' && task.created_by === `run:${run.id}`;
+    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own)) return review(call);
+    let integration: TaskIntegration[];
+    if (!deps.merges) {
+      integration = items.map((i) => ({
+        repo: i.repo,
+        status: 'skipped' as const,
+        message: 'per-task merge is not available here; the work merges when the run ends',
+      }));
+    } else {
+      integration = await within(
+        deps.merges.integrateTask(run, task, items as IntegrateItem[]),
+        deps.integrateWaitMs ?? INTEGRATE_WAIT_MS,
+      );
+    }
+    const conflicts = integration.filter((i) => i.status === 'conflict');
+    if (conflicts.length) {
+      const first = conflicts[0]!;
+      throw new HttpError(
+        409,
+        'merge_conflict',
+        `${task.key}: ${conflicts.map((c) => `${c.repo}`).join(', ')} does not merge cleanly into its merge branch ` +
+          `(another task merged first). Merge the merge branch into the run branch, resolve, re-run the tests of the ` +
+          `touched files, commit, push and review again; repos merged already are kept.`,
+        {
+          repo: first.repo,
+          files: first.files ?? [],
+          conflicts: conflicts.map((c) => ({ repo: c.repo, files: c.files ?? [] })),
+          integration,
+        },
+      );
+    }
+    // The merge record bumped the task's version: review the current one.
+    const reviewed = review({ ...call, expectVersion: <T>(t: T) => t }, service.load(task.id));
+    return { ...reviewed, integration };
+  });
+  /**
+   * The pre-merge gate's result on a gate hold task (task VM-1704): the owner, or a test run of the project. A
+   * controller cannot pass a gate (it could merge what no test ran on); other runs neither.
+   */
+  registerRoute(api, routes.reportPreGate, deps, async (call) => {
+    const task = service.load(call.params.id);
+    const grant = call.principal?.grant;
+    let by: Parameters<MergeService['settleGate']>[2];
+    if (grant?.kind === 'run') {
+      const run = deps.repos.runs.get(grant.run) as Run | undefined;
+      if (!run || run.mode !== 'test' || run.project_id !== task.project_id || !RUN_ACTIVE.has(run.status)) {
+        throw new HttpError(403, 'forbidden', 'only an active test run of the project (or the owner) reports a gate');
       }
-      // A test run verifies a UI task only with a screenshot from the run, or says why not (task VM-161).
-      let note = body.note;
-      if (name === 'verify' && grant?.kind === 'run') {
-        const noBrowser = (body as { no_browser?: boolean }).no_browser;
-        const project = deps.repos.projects.get(task.project_id);
-        if (project) {
-          checkBrowserEvidence(deps.repos, project, deps.repos.runs.get(grant.run) ?? undefined, task, {
-            noBrowser,
-            note,
-          });
-        }
-        if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
-      }
-      // Only `cancel` takes duplicate_of (task VM-243).
-      const duplicateOf = (body as { duplicate_of?: string }).duplicate_of;
-      // A dev run reviews a task it filed itself straight from ready (VM-881): the fix is committed, so start and
-      // review happen in one step (the gate lets it through: the task is the run's own).
-      if (name === 'review' && grant?.kind === 'run' && task.status === 'ready') {
-        const run = deps.repos.runs.get(grant.run);
-        const project = deps.repos.projects.get(task.project_id);
-        if (run?.mode === 'dev' && task.created_by === `run:${run.id}` && project) {
-          checkReviewGate(deps.repos, project, run, task.id);
-          const started = service.act(task, 'start', who(principal));
-          return service.act(started, 'review', who(principal), note);
-        }
-      }
-      return service.act(task, name, who(principal), note, duplicateOf ? { duplicateOf } : {});
-    });
+      by = { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: 'test' };
+    } else if (call.principal?.scope === 'owner') {
+      by = { kind: 'owner', actor: 'owner' };
+    } else {
+      throw new HttpError(403, 'forbidden', 'only the owner or a test run reports a pre-merge gate');
+    }
+    if (!gateHoldRun(task)) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `${task.key} is not a pending pre-merge gate hold (a backlog merge task labelled pre-gate)`,
+      );
+    }
+    if (!deps.merges?.settleGate) throw new HttpError(503, 'unavailable', 'merging is not available here');
+    const out = await deps.merges.settleGate(task, call.body, by);
+    return {
+      task: service.load(task.id),
+      merges: out.merges.map((m) => ({
+        repo: m.repo,
+        base: m.base,
+        status: m.result.status,
+        ...('message' in m.result ? { message: m.result.message } : {}),
+      })),
+      rejected: out.rejected,
+    };
+  });
   action(routes.startTask, 'start');
-  action(routes.reviewTask, 'review');
   action(routes.verifyTask, 'verify');
   action(routes.completeTask, 'done');
   action(routes.rejectTask, 'reject');
@@ -247,11 +396,12 @@ export function registerTaskRoutes(
   registerRoute(api, routes.getTaskNotes, deps, ({ params }) => ({
     items: service.notes(service.load(params.id)).items,
   }));
-  // Every assumption also becomes a low-urgency `assumption` inbox item (task VM-97) when the inbox is wired.
+  // Every assumption also becomes an `assumption` inbox item (task VM-97) when the inbox is wired: a card when risky or
+  // per `inbox.assumption_cards`, else recorded as confirmed (task VM-1621).
   registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) => {
     const task = expectVersion(service.load(params.id));
     return inbox
-      ? inbox.recordAssumption(task, body.text, who(principal)).task
+      ? inbox.recordAssumption(task, body.text, who(principal), { risky: body.risky === true }).task
       : service.addAssumption(task, body.text, who(principal));
   });
   registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>

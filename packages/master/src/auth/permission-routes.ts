@@ -94,6 +94,12 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getAccountUsage: 'activity.history',
   getNodeUsage: 'nodes.inspect',
   getProjectMemoryStats: 'activity.history',
+  getCycleStats: 'activity.read',
+  getModelScorecard: 'activity.read',
+  getProjectCycle: 'activity.read',
+  // The flaky-test registry (VM-1669): reading it like tasks, reporting like a note on a task.
+  listFlakyTests: 'tasks.read',
+  reportFlakyTest: 'tasks.note',
   // Lanes and milestones
   listLanes: 'lanes.read',
   getLane: 'lanes.read',
@@ -163,7 +169,6 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   updateNode: 'nodes.manage',
   nodeDiskGc: 'nodes.manage',
   pruneNode: 'nodes.manage',
-  buildNodeImage: 'nodes.manage',
   updateNodeImage: 'nodes.manage',
   addNodeMount: 'nodes.manage',
   removeNodeMount: 'nodes.manage',
@@ -177,10 +182,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   checkNodeTools: 'nodes.manage',
   createNodeJoinToken: 'nodes.manage',
   createProvisionToken: 'nodes.manage',
-  getNodeImages: 'nodes.manage',
   getRegistryUsage: 'nodes.manage',
   cleanupRegistry: 'nodes.manage',
-  prebuildNodeImages: 'nodes.manage',
   testRegistry: 'nodes.manage',
   // Config and prompts
   getProjectConfig: 'config.read',
@@ -324,9 +327,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   runGc: 'system.manage',
   getHeldToolUpdates: 'system.manage',
   applyUpdates: 'system.manage',
-  // VM-1344: check now and Update now (the self-update pipeline).
+  // VM-1344: check now (VM-1582: no Update now, the owner runs the update command).
   checkMasterUpdate: 'system.manage',
-  applyMasterUpdate: 'system.manage',
   checkPreviewDns: 'system.manage',
 };
 

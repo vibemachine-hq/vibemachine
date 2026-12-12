@@ -31,6 +31,9 @@ import {
   PUSH_REFUSED,
   openrouterHarness,
   openrouterRouting,
+  runTimings,
+  RUN_BACKGROUND_HOLD_MINUTES,
+  RUN_LEFTOVER_GRACE_MINUTES,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -57,6 +60,7 @@ import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } fro
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
+import { fullCycle } from '../tasks/review-gate.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
@@ -67,7 +71,7 @@ import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
 import { outsideWritePaths, projectConfigOf } from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
-import { nodeInstallable, usableWithGit } from '../mcp/service.js';
+import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -81,6 +85,7 @@ import type { DeviceService } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
 import { READ_PROXY_PREFIX, type GitReadProxy } from '../git/read-proxy.js';
+import { sweepStaleMemory } from '../memory/stale.js';
 import {
   claimedByOtherTests,
   supersededMerge,
@@ -120,6 +125,8 @@ export interface NodeRunDispatcherOptions {
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
   runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested'>>;
+  /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
+  limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
   events?: EventBus;
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
@@ -174,6 +181,27 @@ export function sleepAfterMinutes(
 }
 
 /** Controller and chat sessions, and work runs the owner took over (task 81), are interactive. */
+/** The reason of a work run kept on a usage limit (VM-1677); {@link isLimitKept} reads such runs. */
+export function limitKeptReason(run: Pick<Run, 'provider'>, why: string): string {
+  const limit = why.replace(/\s+/g, ' ').trim().slice(0, 1500);
+  return (
+    `${LIMIT_KEPT_PREFIX}${limit ? ` (${limit})` : ''} — the session is kept and resumes after the reset or on ` +
+    `another ${run.provider} account`
+  );
+}
+
+/** The reason prefix of a work run kept on a usage limit (VM-1677). */
+export const LIMIT_KEPT_PREFIX = 'usage limit';
+
+/**
+ * A work run that hit a usage limit after working this long keeps its session on its node (VM-1677): earlier ends are
+ * quick ends (VM-1655) whose new run loses little; later ones would re-read the task and redo the work.
+ */
+export const LIMIT_KEEP_AFTER_S = 300;
+
+/** The end reason of a work run that ended itself after its context warning (VM-1679). */
+export const CONTEXT_LIMIT_REASON = 'context limit';
+
 export function isInteractive(run: Pick<Run, 'mode' | 'takeover'>): boolean {
   return INTERACTIVE_MODES.has(run.mode) || run.takeover === true;
 }
@@ -422,13 +450,20 @@ export class NodeRunDispatcher implements RunDispatcher {
    * Resumes an idle interactive run on its node (task 360): `run.start` with the provider session id, the message as
    * the prompt and the transcript seq to continue after; the node reuses the kept session dir and branch.
    */
-  async resume(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void> {
+  async resume(
+    run: Run,
+    text: string,
+    attachments?: NodeAttachment[],
+    /** The node-login account whose CLI state holds the session, when it moves to `run.account_id` (VM-1677). */
+    fromAccount?: { id: string; name: string },
+  ): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!run.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
     const { payload } = this.payload(run);
     payload.prompt = text;
     if (attachments?.length) payload.attachments = attachments;
     payload.resume_session = run.session_ref;
+    if (fromAccount && fromAccount.id !== run.account_id) payload.resume_from_account = fromAccount;
     delete payload.context;
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
     if (after > 0) payload.transcript_after = after;
@@ -643,12 +678,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     const reason =
       msg.outcome === 'stopped' && requested
         ? requested
-        : msg.reason ||
-          (interactive && msg.outcome === 'succeeded'
-            ? 'the session ended by itself'
-            : msg.outcome === 'stopped'
-              ? 'stopped on its node'
-              : msg.reason);
+        : // A work run that ended itself after its context warning (VM-1679): the reason the run stats group by.
+          !interactive && msg.outcome === 'succeeded' && run.stamps?.context_warn
+          ? CONTEXT_LIMIT_REASON
+          : msg.reason ||
+            (interactive && msg.outcome === 'succeeded'
+              ? 'the session ended by itself'
+              : msg.outcome === 'stopped'
+                ? 'stopped on its node'
+                : msg.reason);
     // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
     // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
     const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;
@@ -693,6 +731,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
     if (msg.outcome === 'idle' && this.opts.runs.idle) {
       this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
+      return;
+    }
+    // A work run whose node kept its session on a usage limit (VM-1677): it waits idle, LimitedSessions resumes it
+    // after the reset or on another account of the provider (no new run re-reading the task, no merge yet).
+    if (msg.outcome === 'limited' && msg.session_kept && run.session_ref && this.opts.runs.idle) {
+      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`);
       return;
     }
     // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.
@@ -868,13 +912,37 @@ export class NodeRunDispatcher implements RunDispatcher {
         );
       }
     }
+    // Work runs kept there on a usage limit (VM-1677) cannot resume elsewhere: their tasks go back to the queue now,
+    // what they pushed at the limit is merged (controller/chat sessions resume elsewhere on their next message).
+    for (const run of this.opts.repos.runs.list({ node_id: node.id, status: 'idle' }) as Run[]) {
+      if (isInteractive(run)) continue;
+      const ended = this.opts.runs.end(
+        run,
+        'lost',
+        `node ${node.name} unreachable for ${minutes} min; the session kept on its usage limit is gone`,
+        'system',
+      );
+      if (run.branches && Object.keys(run.branches).length > 0) this.mergeEnded(ended);
+    }
   }
 
   /**
    * Session env added by the master for a run (a `SessionSecretSource`): a fresh run-scoped API token (older tokens of
    * the run are revoked, so a re-request does not pile them up) and the run's identity.
    */
-  sessionEnv(run: { id: string; project_id: string; node_id: string }): Record<string, string> {
+  sessionEnv(run: { id: string; project_id: string; node_id: string; adopt?: boolean }): Record<string, string> {
+    // A restarted node re-adopts the running session (VM-1661): it keeps the token it holds; the node gets the rest
+    // (git credentials, identity) for post-run git and redaction.
+    if (run.adopt) {
+      const project = this.opts.repos.projects.get(run.project_id);
+      const global = this.opts.repos.runs.get(run.id)?.mode === 'controller' && project?.internal === true;
+      return {
+        ...this.gitEnv.get(run.id),
+        VIBEM_RUN_ID: run.id,
+        VIBEM_NODE: run.node_id,
+        ...(project && !global ? { VIBEM_PROJECT: project.slug } : {}),
+      };
+    }
     this.opts.tokens.revokeRunTokens(run.id);
     // A project controller acts with the controller scope of its project (SPEC §10, task 76), the global controller
     // (the internal project's controller, task 77) with `controller:global`; other runs are run-scoped.
@@ -888,15 +956,15 @@ export class NodeRunDispatcher implements RunDispatcher {
         : `run:${run.id}`;
     const { secret } = this.opts.tokens.create({ scope, name: `run ${run.id}` });
     this.addOwnSecret(run.id, secret);
-    // Dev runs verify without e2e (task VM-1031): the run image's entrypoint preloads the e2e guard into every Node
-    // process, unless the owner allowed e2e in dev runs (prompt_builder.dev.allow_e2e).
+    // Dev runs below verification `full` run no e2e (tasks VM-1031, VM-1602): the run image's entrypoint preloads the
+    // e2e guard into every Node process. At `full` they run the full gate including e2e per task.
     const guardE2e =
       mode === 'dev' &&
       project !== undefined &&
-      !resolveConfig({
+      resolveConfig({
         global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
         project: project.config_overrides as ConfigOverrides,
-      }).config.prompt_builder.dev.allow_e2e;
+      }).config.prompt_builder.dev.verification !== 'full';
     return {
       ...this.gitEnv.get(run.id),
       VIBEM_TOKEN: secret,
@@ -1346,7 +1414,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       run,
       project,
       config.context.dynamic_budget_tokens,
-      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.prompt_builder.test.max_tasks,
+      // A test pass verifies at most one work cycle (VM-1606).
+      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.cycle.size,
       INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
       // The danger session's "Host admin" rules (task VM-474).
       danger
@@ -1404,6 +1473,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
       ...(isInteractive(run) ? { interactive: { idle_minutes: sleepAfterMinutes(run, config) } } : {}),
+      // Work runs keep their session on a usage limit after working a while (VM-1677): resumed, not restarted.
+      ...(isInteractive(run) ? {} : { limit_keep: { after_s: this.opts.limitKeepAfterS ?? LIMIT_KEEP_AFTER_S } }),
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
       ...(run.mode === 'chat' && project.kind === 'workshop' ? { autocommit: true } : {}),
       // The project's commit identity (task VM-1337): the session's git [user] and its auto-commits.
@@ -1411,14 +1482,14 @@ export class NodeRunDispatcher implements RunDispatcher {
       branch,
       // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
       max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,
-      // Time-left warning (task VM-169): at most a quarter of the limit; 0 = none.
+      // Time-left warning (task VM-169): derived from the limit (VM-1601); 0 = none.
       ...(INTERACTIVE_MODES.has(run.mode) || !warnBefore(config.modes[mode])
         ? {}
         : { warn_before_minutes: warnBefore(config.modes[mode]) }),
       // Work runs wait for a pending background job at most this long after a result (task VM-338).
-      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { background_hold_minutes: config.runs.background_hold_minutes }),
+      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { background_hold_minutes: RUN_BACKGROUND_HOLD_MINUTES }),
       // A finished session that does not exit is stopped with its leftovers this long after its result (task VM-966).
-      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { leftover_grace_minutes: config.runs.leftover_grace_minutes }),
+      ...(INTERACTIVE_MODES.has(run.mode) ? {} : { leftover_grace_minutes: RUN_LEFTOVER_GRACE_MINUTES }),
       // Docker limits of the run (task 212), resolved for its node at placement (VM-130); runs from before carry none
       // and use the current config (automatic limits as the fixed defaults of that time).
       resources: (({ memory_mb, cpus, pids, disk_gb }) => ({ mem_limit_mb: memory_mb, cpus, pids, disk_gb }))(
@@ -1514,8 +1585,10 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Enabled MCP entries of the run's mode it may use (provider, project scope). */
   private mcpServers(run: Run, projectId: string, mcp: readonly string[]): McpServer[] {
+    // The default list's repo host server follows the project's repo host (VM-1666).
+    const names = repoHostMcp(run.mode, mcp, this.git(projectId)?.name).names;
     return (
-      [...new Set(mcp)]
+      [...new Set(names)]
         .map((name) => this.opts.repos.mcpCatalog?.get(name))
         .filter((e): e is McpServer => !!e && e.enabled && mcpServesProvider(e.providers, run.provider))
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)
@@ -1588,7 +1661,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     budget: number,
     /** Most tasks of a test run's review queue (task 532) or of a merge run's batch (VM-327). */
     queueMaxTasks = 10,
-    limits: { max_run_minutes: number; min_minutes_for_new_task: number } | null = null,
+    limits: { max_run_minutes: number } | null = null,
     /** Appended to the harness: the danger session's "Host admin" block (task VM-474). */
     hostAdmin: string | null = null,
   ): AssembledContext & { task: Task | null } {
@@ -1645,16 +1718,33 @@ export class NodeRunDispatcher implements RunDispatcher {
     let answers: InboxItem[] = [];
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
-    if (task && run.mode === 'merge' && task.status === 'ready' && this.opts.startTask) {
+    // A merge run's task is started at dispatch (VM-195); so is a dev run's first task while the work cycle has room
+    // (VM-1606): a queued run holds its slot, and parallel runs never overshoot the cycle.
+    const startNow =
+      task?.status === 'ready' &&
+      (run.mode === 'merge' ||
+        (run.mode === 'dev' && !step && run.task_ids.length === 0 && fullCycle(repos, project) === null));
+    if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
       } catch (err) {
-        this.opts.log?.('starting the merge task failed', {
+        this.opts.log?.(`starting the ${run.mode} task failed`, {
           run_id: run.id,
           task: task.key,
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
+    // Entries whose subject is over (or whose expiry passed) go stale first and stay out of the prompt (VM-1595).
+    if (repos.memory && repos.lanes) {
+      sweepStaleMemory(
+        {
+          repos: { memory: repos.memory, tasks: repos.tasks, lanes: repos.lanes },
+          now: () => this.now(),
+          ...(this.opts.events ? { events: this.opts.events } : {}),
+        },
+        project.id,
+      );
     }
     const memory = repos.memory?.list(project.id, { current_only: true }) ?? [];
     // A test run sees the whole review queue (task 532), oldest first, so one session verifies all of it — beside dev
@@ -1701,10 +1791,7 @@ export class NodeRunDispatcher implements RunDispatcher {
             deadline: {
               at: new Date(this.now() + limits.max_run_minutes * 60_000).toISOString(),
               limit_minutes: limits.max_run_minutes,
-              min_minutes_for_new_task: Math.min(
-                limits.min_minutes_for_new_task,
-                Math.floor(limits.max_run_minutes / 4),
-              ),
+              min_minutes_for_new_task: runTimings(limits.max_run_minutes).min_minutes_for_new_task,
             },
           }
         : {}),
@@ -1855,9 +1942,9 @@ export function taskFilesNote(key: string, { files, skipped }: TaskFiles): strin
   return lines.join('\n');
 }
 
-/** The time-left warning of a work run (task VM-169): the setting, at most a quarter of the limit; 0 = none. */
-export function warnBefore(mode: { max_run_minutes: number; warn_before_minutes: number }): number {
-  return Math.min(mode.warn_before_minutes, Math.floor(mode.max_run_minutes / 4));
+/** The time-left warning of a work run (task VM-169): `min(15, ⌊limit / 4⌋)` (VM-1601); 0 = none. */
+export function warnBefore(mode: { max_run_minutes: number }): number {
+  return runTimings(mode.max_run_minutes).warn_before_minutes;
 }
 
 /** The session branch of a run (a manual chat works on its own branch, task 80; else the workspace repo's pattern). */

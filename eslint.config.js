@@ -59,6 +59,13 @@ export default tseslint.config(
     },
   },
   {
+    // Design runs' tool scripts (VM-1615): Node scripts whose page.evaluate callbacks run in the browser. Their
+    // `/* global document, window */` comments stay valid (no redeclare error for a built-in global).
+    files: ['docs/design/**/*.{js,mjs}'],
+    languageOptions: { globals: { ...globals.node, ...globals.browser } },
+    rules: { 'no-redeclare': ['error', { builtinGlobals: false }] },
+  },
+  {
     // The PWA service worker (task 85).
     files: ['packages/web/public/sw.js'],
     languageOptions: { globals: { ...globals.serviceworker } },

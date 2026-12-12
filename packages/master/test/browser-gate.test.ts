@@ -1,5 +1,5 @@
 // Browser-check gate (task VM-161): a test run verifies a UI task only with a screenshot of the run linked to it, or
-// with `no_browser` and a reason (recorded in the task history); non-UI tasks, the owner and `browser_checks: never`
+// with `no_browser` and a reason (recorded in the task history); non-UI tasks and the owner
 // are unaffected. The test run's summary gets a "UI checks" line.
 import type { Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
@@ -134,14 +134,14 @@ describe('browser-check gate on verify (task VM-161)', () => {
     expect(ev?.summary).toContain('(verify) — no browser check: no Chromium in this container');
   });
 
-  it('the owner and projects with browser_checks never are not gated', async () => {
+  it('the owner is not gated; a retired browser_checks never no longer switches the gate off (VM-1602)', async () => {
     const t = await inReview('Owner verifies', ['ui']);
     expect((await call(`/tasks/${t.id}/verify`, {})).status).toBe(200);
     mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { test: { browser_checks: 'never' } } },
     } as never);
-    const u = await inReview('No UI project', ['ui']);
-    expect((await call(`/tasks/${u.id}/verify`, {}, run('test').token)).status).toBe(200);
+    const u = await inReview('Once a no-UI project', ['ui']);
+    expect((await call(`/tasks/${u.id}/verify`, {}, run('test').token)).status).toBe(409);
   });
 
   it('the test run summary gets a UI checks line', async () => {

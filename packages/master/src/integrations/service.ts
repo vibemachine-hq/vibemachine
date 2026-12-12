@@ -292,6 +292,7 @@ export function settingsFields(
     placeholder: f.placeholder ?? null,
     required: f.required ?? false,
     ...(f.options ? { options: [...f.options] } : {}),
+    ...(f.boolean ? { boolean: true } : {}),
   }));
   if (!schema) return out;
   let json: {
@@ -306,7 +307,7 @@ export function settingsFields(
   const required = Array.isArray(json.required) ? (json.required as unknown[]) : [];
   for (const [key, prop] of Object.entries(json.properties ?? {})) {
     if (
-      prop.type !== 'string' ||
+      (prop.type !== 'string' && prop.type !== 'boolean') ||
       prop.deprecated === true ||
       INTEGRATION_RESERVED_SETTINGS.includes(key) ||
       out.some((f) => f.key === key)
@@ -324,6 +325,8 @@ export function settingsFields(
       ...(Array.isArray(prop.enum) && prop.enum.length && prop.enum.every((v) => typeof v === 'string')
         ? { options: prop.enum as string[] }
         : {}),
+      // A boolean (VM-1692): a checkbox in the dialog.
+      ...(prop.type === 'boolean' ? { boolean: true } : {}),
     });
   }
   return out;

@@ -76,7 +76,6 @@ describe('registry setting over the API (task VM-206)', () => {
       username: null,
       secret: null,
       pull_secret: null,
-      prebuild_node_images: true,
     });
     const res = await api('POST', '/registry/test', {});
     expect(res.statusCode).toBe(409);
@@ -349,7 +348,6 @@ describe('built-in registry kind (task VM-292)', () => {
       secret: null,
       origin: BUILTIN_REGISTRY_ORIGIN,
     });
-    expect(svc.nodeImageRepository()).toBe('vibemachine/vibemachine');
     expect(svc.target()).toMatchObject({ kind: 'builtin', secret: '' });
   });
 
@@ -365,23 +363,6 @@ describe('built-in registry kind (task VM-292)', () => {
       access: null,
       reason: 'not_configured',
     });
-    expect(none.nodeImagePull('amd64')).toBeNull();
-  });
-
-  it('a join pull: the host the machine reached, a pull-only token for the node image, the CA flag', () => {
-    const pull = service().nodeImagePull('amd64', '1.2.3', 'master.example.com:3100')!;
-    expect(pull).toMatchObject({
-      image: 'master.example.com:3100/vibemachine/vibemachine:1.2.3-amd64',
-      registry: 'master.example.com:3100',
-      username: expect.stringMatching(/^vibem-{0,2}$/),
-      scheme: 'https',
-      ca: true,
-    });
-    const claims = tokens.verify(pull.password!)!;
-    expect(claims.repos).toEqual(['vibemachine/vibemachine']);
-    expect(claims.actions).toEqual(['pull']);
-    // A Host header that is not a plain host:port is not used.
-    expect(service().nodeImagePull('amd64', '1.2.3', '../etc')!.registry).toBe('10.0.1.5:3100');
   });
 
   it("a project's image access: push and pull of its own repositories and the run base image only", () => {
@@ -408,15 +389,11 @@ describe('built-in registry kind (task VM-292)', () => {
       if (header.length % 4 !== 0 || !/^[A-Za-z0-9_-]*={0,2}$/.test(header)) return null;
       return JSON.parse(Buffer.from(header, 'base64url').toString()) as Record<string, string>;
     };
-    const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const projects = ['shop', 'shops', 'shopsx'].map((slug) => db.repos.projects.create({ slug, name: slug }));
     const remainders = new Set<number>();
     for (const host of ['10.0.1.5:3200', '10.0.1.50:3200', '10.0.1.150:3200', 'vm.example.com:443', 'a:1']) {
       const svc = service(host);
-      const logins = [
-        svc.nodeImagePull('amd64', '0.4.0-3c1a7385', undefined, ['vibemachine', 'vibemachine-run'])!,
-        svc.nodeImagePull('arm64', '1.2.3', host)!,
-        svc.imageAccess(project).access!,
-      ];
+      const logins = projects.map((p) => svc.imageAccess(p).access!);
       for (const login of logins) {
         remainders.add(
           JSON.stringify({ username: 'vibem', password: login.password, serveraddress: login.registry }).length % 3,

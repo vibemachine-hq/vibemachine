@@ -140,28 +140,6 @@ describe('Scheduler (task 48)', () => {
     expect((await scheduler().tick()).started.map((x) => x.project)).toEqual(['day']);
   });
 
-  it('mode windows (VM-188): dev outside its window starts a test run; every mode closed starts nothing', async () => {
-    node('pi', 5);
-    const p = project('modes');
-    mdb.repos.tasks.create({ project_id: p.id, title: 'to verify', status: 'review' } as never);
-    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
-    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
-    const closed = [`${hh}:00-${hh2}:00`];
-    const windows = (mode_windows: object) =>
-      mdb.repos.projects.update(p.id, {
-        config_overrides: { schedule: { timezone: 'UTC', mode_windows } },
-      } as never);
-    windows({ dev: closed, test: closed });
-    const s = scheduler();
-    expect((await s.tick()).started).toEqual([]);
-    expect(s.status().projects.find((x) => x.slug === 'modes')?.reason).toMatch(
-      new RegExp(`test outside its work windows \\(${hh}:00-${hh2}:00\\); dev outside its work windows`),
-    );
-    windows({ dev: closed });
-    expect((await s.tick()).started).toMatchObject([{ project: 'modes', mode: 'test' }]);
-    expect(mdb.repos.runs.list({ project_id: p.id }).map((r) => r.mode)).toEqual(['test']);
-  });
-
   it('review tasks behind a held merge (VM-1540): no test run starts, the status says why; after the merge it does', async () => {
     node('pi', 5);
     const p = project('held', { work: false });
@@ -188,8 +166,8 @@ describe('Scheduler (task 48)', () => {
     for (const title of ['A', 'B', 'C', 'D', 'E']) {
       mdb.repos.tasks.create({ project_id: p.id, title, status: 'review', depends_on: [hold.id] } as never);
     }
-    for (const concurrent_test of [false, true]) {
-      mdb.repos.projects.update(p.id, { config_overrides: { parallel: { concurrent_test } } } as never);
+    for (const tests of ['exclusive', 'beside_dev']) {
+      mdb.repos.projects.update(p.id, { config_overrides: { parallel: { tests } } } as never);
       const s = scheduler();
       expect((await s.tick()).started).toEqual([]);
       expect(s.status().projects.find((x) => x.slug === 'held')?.reason).toContain(
@@ -200,23 +178,6 @@ describe('Scheduler (task 48)', () => {
     // The owner merges: the hold task is done and the next pass starts the test session.
     mdb.repos.tasks.update(hold.id, { status: 'done' });
     expect((await scheduler().tick()).started).toMatchObject([{ project: 'held', mode: 'test' }]);
-  });
-
-  it('mode windows (VM-188): concurrent testing starts no explicit dev run while dev is closed', async () => {
-    node('pi', 5);
-    const p = project('conc');
-    mdb.repos.tasks.create({ project_id: p.id, title: 'to verify', status: 'review' } as never);
-    const hh = new Date(now + 3 * HOUR).toISOString().slice(11, 13);
-    const hh2 = new Date(now + 4 * HOUR).toISOString().slice(11, 13);
-    const config_overrides = {
-      parallel: { concurrent_test: true },
-      schedule: { timezone: 'UTC', mode_windows: { dev: [`${hh}:00-${hh2}:00`] } },
-    };
-    mdb.repos.projects.update(p.id, { config_overrides } as never);
-    expect((await scheduler().tick()).started.map((x) => x.mode)).toEqual(['test']);
-    // Dev open again: the dev stream starts beside the running test session.
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { concurrent_test: true } } } as never);
-    expect((await scheduler().tick()).started.map((x) => x.mode)).toEqual(['dev']);
   });
 
   it('orders by priority, then least recently run; respects per-node max_runs', async () => {
@@ -615,7 +576,7 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
       ofTask: (t: never) => lanes.laneOfTask(t),
     };
     p = project('lanes', { work: false });
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     for (const name of ['web', 'node', 'docs']) {
       tasks[name] = mdb.repos.tasks.create({ project_id: p.id, title: `${name} work`, status: 'ready' } as never).id;
@@ -689,13 +650,16 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect([nextOf('A'), nextOf('B')]).toEqual([undefined, 'node 2']);
     expect(service.next(p.id, 'dev', { lane: null }).task).toBeNull();
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    // The template database's clock is far behind the scheduler's: the cycle must not close early here (VM-1606).
+    const overrides = mdb.repos.projects.get(p.id)!.config_overrides;
+    mdb.repos.projects.update(p.id, { config_overrides: { ...overrides, cycle: { max_hours: 100_000 } } } as never);
     const pass = await laneScheduler().tick();
     expect(pass.started).toHaveLength(1);
     expect(active().map(laneKeyOf)).toEqual(['B']);
   });
 
-  it('parallel.max_lanes caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 2 } } } as never);
+  it('parallel.dev_runs caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 2 } } } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(2);
     expect(active().map(laneKeyOf).sort()).toEqual(['A', 'B']);
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
@@ -703,7 +667,11 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     const a = mdb.repos.lanes.getByKey(p.id, 'A')!;
     mdb.repos.lanes.update(a.id, { paused: { reason: 'merge conflict', task_id: null, at: new Date().toISOString() } });
     mdb.repos.tasks.update(tasks.node!, { status: 'review' } as never);
-    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 99, test_review_threshold: 99 } });
+    setGlobal({
+      cluster: { max_parallel_runs: 8 },
+      alternation: { test_every_runs: 99, test_review_threshold: 99 },
+      parallel: { tests: 'exclusive' },
+    });
     expect((await laneScheduler().tick()).started).toHaveLength(1);
     expect(active().map(laneKeyOf)).toEqual(['main']);
   });
@@ -727,12 +695,12 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
   });
 
   it.each([false, true])(
-    'a merge task while a dev run holds the main stream and review is full starts the merge run (VM-506, concurrent_test %s)',
+    'a merge task while a dev run holds the main stream and review is full starts the merge run (VM-506, beside dev %s)',
     async (concurrent) => {
       setGlobal({
         cluster: { max_parallel_runs: 8 },
         alternation: { test_review_threshold: 2 },
-        parallel: { concurrent_test: concurrent },
+        parallel: { tests: concurrent ? 'beside_dev' : 'exclusive' },
       });
       // An owner-started dev run on the main stream (the lanes' tasks are done).
       mdb.repos.tasks.update(tasks.web!, { status: 'done' } as never);
@@ -805,8 +773,11 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(st.streams!.map((x) => [x.stream, x.state])).toEqual([
       ['A', 'running'],
       ['B', 'running'],
-      ['main', 'running'],
+      // dev_runs 3: the main stream is the auto stream (VM-1644), full now.
+      ['auto', 'running'],
+      ['auto', 'waiting'],
     ]);
+    expect(st.streams![3]!.reason).toBe('parallel.dev_runs reached (3 dev runs)');
     expect(JSON.stringify(st)).not.toContain('a test is due');
   });
 
@@ -835,8 +806,10 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(streams.map((x) => [x.stream, x.state])).toEqual([
       ['A', 'waiting'],
       ['B', 'idle'],
-      ['main', 'running'],
+      ['auto', 'running'],
+      ['auto', 'waiting'],
     ]);
+    expect(streams[3]!.reason).toBe('a queued auto run picks its task first');
     expect(streams[0]!.reason).toMatch(/^cannot start: .*small: at its run limit \(capacity\.max_runs 1\)/);
     expect(streams[1]!.reason).toMatch(/^no ready dev task in this lane/);
     expect(streams[2]!.reason).toMatch(/^dev run [0-9A-Z]{6}$/);
@@ -878,16 +851,22 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(s.status().projects.find((x) => x.slug === 'lanes')!.state).toBe('ready');
   });
 
-  it('a due test session waits until the dev lanes are done, then runs alone', async () => {
-    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_every_runs: 2, test_review_threshold: 99 } });
+  it('exclusive: a due test session waits until the dev lanes are done, then runs alone', async () => {
+    setGlobal({
+      cluster: { max_parallel_runs: 8 },
+      alternation: { test_review_threshold: 2 },
+      parallel: { tests: 'exclusive' },
+    });
     expect((await laneScheduler().tick()).started).toHaveLength(3);
     // The runs started (only started runs count for the alternation).
     for (const r of active())
       mdb.repos.runs.update(r.id, { status: 'running', started_at: new Date(now).toISOString() });
-    // Two dev runs end: a test is due (test_every_runs 2) — the third dev run still works, so nothing starts.
+    // Two dev runs end with two tasks in review: a test is due (threshold 2) — the third dev run still works, so
+    // nothing starts.
     const [first, second] = active();
     runs.end(first!, 'succeeded', 'done', 'test');
     runs.end(second!, 'succeeded', 'done', 'test');
+    for (const title of ['r1', 'r2']) mdb.repos.tasks.create({ project_id: p.id, title, status: 'review' } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(0);
     runs.end(active()[0]!, 'succeeded', 'done', 'test');
     const pass = await laneScheduler().tick();
@@ -1658,7 +1637,7 @@ describe('design variants (VM-504)', () => {
   });
 });
 
-describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
+describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
   let p: Project;
   const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
   const modes = () =>
@@ -1669,7 +1648,7 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_review_threshold: 1 },
-      parallel: { concurrent_test: on },
+      parallel: { tests: on ? 'beside_dev' : 'exclusive' },
       ...extra,
     });
   const review = (title: string) =>
@@ -1710,7 +1689,7 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
     const first = await s.tick();
     // The test is due and dev work is ready: both start in one pass.
     expect(first.started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
-    expect(s.status().projects[0]!.reason).toContain('test running beside dev (concurrent_test)');
+    expect(s.status().projects[0]!.reason).toContain('test running beside dev (parallel.tests: beside_dev)');
     // The dev run ends; the test session still runs: the next dev run starts beside it, never a second test.
     runs.end(
       active().find((r) => r.mode === 'dev')!,
@@ -1753,7 +1732,7 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
 
   it('on, with lanes: lane and main-stream dev runs start beside a running test session', async () => {
     concurrent(true);
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const lanes = new LaneService({
@@ -1840,7 +1819,7 @@ describe('test sessions beside dev (parallel.concurrent_test, VM-183)', () => {
   });
 });
 
-describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
+describe('parallel test sessions (parallel.test_sessions, VM-333)', () => {
   let p: Project;
   const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
   const tests = () => active().filter((r) => r.mode === 'test');
@@ -1848,7 +1827,7 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_review_threshold: 1 },
-      parallel: { max_test_sessions: max },
+      parallel: { test_sessions: max, tests: 'exclusive' },
       ...extra,
     });
   const review = (title: string) =>
@@ -1919,7 +1898,7 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     expect(tests()).toHaveLength(3);
   });
 
-  it('never beside a merge run or while a merge is in flight; with concurrent_test off never beside dev', async () => {
+  it('never beside a merge run or while a merge is in flight; exclusive never beside dev', async () => {
     configure(2);
     for (let i = 0; i < 4; i += 1) review(`r${i}`);
     let merging = true;
@@ -1928,26 +1907,28 @@ describe('parallel test sessions (parallel.max_test_sessions, VM-333)', () => {
     expect((await s.tick()).started).toHaveLength(0);
     merging = false;
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test', 'test']);
-    // Ready dev work waits: test sessions stay exclusive against dev without concurrent_test.
+    // Ready dev work waits: test sessions stay exclusive against dev with parallel.tests exclusive.
     mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
     expect((await s.tick()).started).toHaveLength(0);
     expect(active().map((r) => r.mode)).toEqual(['test', 'test']);
     // A merge run of the project: no test session starts beside it.
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
     await runs.start(p, { mode: 'merge' }, 'owner');
-    configure(2, { parallel: { max_test_sessions: 2, concurrent_test: true } });
+    configure(2, { parallel: { test_sessions: 2, tests: 'beside_dev' } });
     expect((await s.tick()).started).toHaveLength(0);
   });
 
-  it('with concurrent_test on: parallel sessions start beside dev, and further ones beside a running session', async () => {
-    configure(2, { parallel: { max_test_sessions: 2, concurrent_test: true } });
+  it('beside dev: parallel sessions start beside dev, and further ones beside a running session', async () => {
+    configure(2, { parallel: { test_sessions: 2, tests: 'beside_dev' } });
     for (let i = 0; i < 3; i += 1) review(`r${i}`);
     mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
     const s = sched();
     expect((await s.tick()).started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
     review('r3');
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
-    expect(s.status().projects[0]!.reason).toBe('2 test sessions, dev run — test running beside dev (concurrent_test)');
+    expect(s.status().projects[0]!.reason).toBe(
+      '2 test sessions, dev run — test running beside dev (parallel.tests: beside_dev)',
+    );
   });
 });
 
@@ -1959,7 +1940,7 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
 
   beforeEach(() => {
     p = project('shop', { work: false });
-    setGlobal({ parallel: { max_test_sessions: 3 } });
+    setGlobal({ parallel: { test_sessions: 3 } });
     for (let i = 0; i < 9; i += 1)
       mdb.repos.tasks.create({ project_id: p.id, title: `r${i}`, status: 'review' } as never);
   });
@@ -2031,7 +2012,7 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
     expect(svc.next(p.id, 'test', { runId: b.id }).task).toBeNull();
   });
 
-  it('max_test_sessions 1: next does not claim and two test runs may see the same task (unchanged)', () => {
+  it('test_sessions 1: next does not claim and two test runs may see the same task (unchanged)', () => {
     setGlobal({});
     const [a, b] = [testRun(), testRun()];
     const svc = new TaskService({ db: mdb });
@@ -2101,5 +2082,86 @@ describe('merge runs and in-flight merges (VM-195)', () => {
     const second = mdb.repos.runs.list({ project_id: p.id, mode: 'merge' }).find((r) => r.id !== run.id)!;
     expect(svc.next(p.id, 'merge', { runId: second.id }).task?.id).toBe(b.id);
     expect(mdb.repos.inbox.list({ project_id: p.id })).toHaveLength(0);
+  });
+});
+
+describe('automatic parallelism: the auto stream (VM-1644, proposal VM-1592 §4.2)', () => {
+  let p: Project;
+  const service = () => new TaskService({ db: mdb });
+  const autoScheduler = () =>
+    scheduler({
+      lanes: {
+        open: () => [],
+        hasDevWork: (id, lane) => service().next(id, 'dev', { lane }).task !== null,
+        whyIdle: (id, lane) => service().next(id, 'dev', { lane, explain: true }).reason ?? null,
+      },
+    });
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  /** What dispatch does (VM-1606): a queued dev run's first task is chosen by `tasks/next` and started. */
+  const dispatch = () => {
+    for (const r of active().filter((x) => x.mode === 'dev' && x.task_ids.length === 0)) {
+      const t = service().next(p.id, 'dev', { runId: r.id }).task;
+      if (!t) continue;
+      mdb.repos.tasks.update(t.id, { status: 'in_progress' } as never);
+      mdb.repos.runs.update(r.id, { task_ids: [t.id], status: 'running' } as never);
+    }
+  };
+  const held = () =>
+    active()
+      .flatMap((r) => r.task_ids)
+      .map((id) => mdb.repos.tasks.get(id)!.title)
+      .sort();
+  const add = (title: string, priority: number, extra: object = {}) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', priority, ...extra } as never);
+
+  beforeEach(() => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    p = project('auto', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+  });
+
+  it('A and B (disjoint) run in parallel; C (overlaps A) waits until A left in progress', async () => {
+    const a = add('A web board', 0, { paths: ['packages/web/src/pages/board/**'] });
+    add('C board scroller in packages/web/src/pages/board/BoardPage.tsx', 1);
+    add('B cli', 2, { paths: ['packages/cli/**'] });
+    const s = autoScheduler();
+    // One new auto run per pass: a queued run reserves the next task until dispatch started it.
+    expect((await s.tick()).started).toHaveLength(1);
+    expect((await s.tick()).started).toHaveLength(0);
+    dispatch();
+    expect(held()).toEqual(['A web board']);
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    expect(held()).toEqual(['A web board', 'B cli']);
+    // C overlaps A: nothing more starts though dev_runs has room, and the status says why.
+    expect((await s.tick()).started).toHaveLength(0);
+    const auto = s.status().projects.find((x) => x.slug === 'auto')!.streams!;
+    expect(auto.map((x) => [x.stream, x.state])).toEqual([
+      ['auto', 'running'],
+      ['auto', 'running'],
+      ['auto', 'idle'],
+    ]);
+    expect(auto[2]!.reason).toContain(`overlaps ${a.key} in progress (packages/web/src/pages/**`);
+    // A is merged and in review (per-task merge, VM-1603): C may start now.
+    mdb.repos.tasks.update(a.id, { status: 'review' } as never);
+    const first = active().find((r) => r.task_ids.includes(a.id))!;
+    runs.end(first, 'succeeded', 'done', 'test');
+    // A test session for A starts beside dev (parallel.tests beside_dev) and one more auto run.
+    expect((await s.tick()).started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
+    dispatch();
+    expect(held()).toEqual(['B cli', 'C board scroller in packages/web/src/pages/board/BoardPage.tsx']);
+  });
+
+  it('dev_runs 1 keeps one stream: no second dev run beside a busy one', async () => {
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 1 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+    add('A', 0, { paths: ['packages/web/**'] });
+    add('B', 1, { paths: ['packages/cli/**'] });
+    const s = autoScheduler();
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    expect((await s.tick()).started).toHaveLength(0);
   });
 });

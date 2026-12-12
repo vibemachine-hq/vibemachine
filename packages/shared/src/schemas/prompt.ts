@@ -158,6 +158,18 @@ export const PromptPreview = named(
         tokens: z.int().min(0),
       })
       .optional(),
+    /**
+     * The mode's run length and the timings derived from it (VM-1601): no new task with fewer than
+     * `min_minutes_for_new_task` minutes left (`min(30, ⌊max_run_minutes / 4⌋)`), the time-left warning
+     * `warn_before_minutes` before the limit (`min(15, ⌊max_run_minutes / 4⌋)`); 0 = none.
+     */
+    timings: z
+      .object({
+        max_run_minutes: z.int(),
+        min_minutes_for_new_task: z.int().min(0),
+        warn_before_minutes: z.int().min(0),
+      })
+      .optional(),
   }),
 );
 export type PromptPreview = z.infer<typeof PromptPreview>;

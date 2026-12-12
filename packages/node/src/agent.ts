@@ -55,11 +55,9 @@ import {
   WATCHDOG_PROTOCOL,
   NODE_LOG_PROTOCOL,
   TEST_MACHINE_COPY_CHUNK_BYTES,
-  API_PREFIX,
 } from '@vibem/shared/node';
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
-import { masterDownload, nodeChannelUrl } from './join.js';
-import type { ImageBuildContext, ImageBuildInput } from './image-build.js';
+import { nodeChannelUrl } from './join.js';
 import type { NodeExecInput, NodeExecOutput } from './node-exec.js';
 import type { TestMachineCreateInput } from './test-machines.js';
 import type {
@@ -113,7 +111,6 @@ import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
 import type { GcInput, GcResult } from './disk.js';
 import type {
-  NodeImageBuildResult,
   NodeRegistryTestResult,
   NodeSessionsPruneMessage,
   NodeSessionsPruneResult,
@@ -260,13 +257,6 @@ export interface NodeAgentOptions {
   diskGc?: (input: GcInput) => Promise<GcResult>;
   /** `registry.test` (protocol 29, task VM-206): login, push and pull through a registry; else `unsupported`. */
   registryTest?: (input: RegistryTestInput) => Promise<NodeRegistryTestResult>;
-  /**
-   * `image.build` (protocol 30, task VM-277): builds and pushes the node image; progress goes out as
-   * `command.progress`. Else `unsupported`.
-   */
-  imageBuild?: (input: ImageBuildInput, ctx: ImageBuildContext) => Promise<NodeImageBuildResult>;
-  /** The master's pinned internal CA (PEM) for HTTPS downloads from the master (task VM-277); absent = system CAs. */
-  masterCa?: string;
   /**
    * Makes the host's Docker trust the master's CA for its built-in registry (`welcome.registry_ca_host`, task VM-292);
    * absent = the node does nothing about it.
@@ -418,6 +408,9 @@ export interface NodeAgentOptions {
 }
 
 /** Why a session env could not be fetched (`code`: `insecure`, `disconnected`, `timeout`, or the master's code). */
+/** The master protocol that answers `secrets.request.adopt` (VM-1661). */
+export const ADOPT_PROTOCOL = 47;
+
 export class SecretsError extends Error {
   constructor(
     readonly code: string,
@@ -514,8 +507,6 @@ export class NodeAgent {
   /** The newest node log line the master got on this connection (task VM-470). */
   private logSent = 0;
   private tunnel: TunnelHandler | undefined;
-  /** Running `image.build`s by request id (task VM-277): cancelled by the master or when the connection closes. */
-  private readonly imageBuilds = new Map<string, AbortController>();
   /** Running `node.exec`s by request id (task VM-347): cancelled by the master or when the connection closes. */
   private readonly execs = new Map<string, AbortController>();
   /** Running `test_machine.exec`s by request id (task VM-534). */
@@ -1035,38 +1026,6 @@ export class NodeAgent {
       );
       return;
     }
-    if (msg.type === 'image.build') {
-      const build = this.opts.imageBuild;
-      const { type: _t, request_id: requestId, registry_ca_host: caHost, ...input } = msg;
-      const abort = new AbortController();
-      const ctx: ImageBuildContext = {
-        signal: abort.signal,
-        progress: (percent, lines) => {
-          if (this.ws === ws && ws.readyState === OPEN) {
-            this.send({ type: 'command.progress', request_id: requestId, percent, lines });
-          }
-        },
-        fetchSource: (dest, signal) =>
-          masterDownload(`${this.opts.master.replace(/\/+$/, '')}${API_PREFIX}/nodes/source.tar.gz`, dest, {
-            token: this.opts.token,
-            ...(this.opts.masterCa ? { ca: this.opts.masterCa } : {}),
-            signal,
-            timeoutMs: 120_000,
-          }).then(() => undefined),
-      };
-      if (build) this.imageBuilds.set(requestId, abort);
-      void this.command(
-        ws,
-        requestId,
-        build &&
-          (() =>
-            this.trustFirst(caHost, (line) => ctx.progress(null, [line]))
-              .then(() => build(input, ctx))
-              .finally(() => this.imageBuilds.delete(requestId))),
-        'this node cannot build images',
-      );
-      return;
-    }
     if (msg.type === 'node.exec') {
       const exec = this.opts.exec;
       const { type: _t, request_id: requestId, ...input } = msg;
@@ -1105,10 +1064,6 @@ export class NodeAgent {
     }
     if (msg.type === 'node.exec_cancel') {
       this.execs.get(msg.request_id)?.abort('cancel');
-      return;
-    }
-    if (msg.type === 'image.build_cancel') {
-      this.imageBuilds.get(msg.request_id)?.abort('cancel');
       return;
     }
     if (msg.type === 'disk.gc') {
@@ -1435,7 +1390,7 @@ export class NodeAgent {
    * Throws {@link SecretsError}: `insecure` (plain ws:// to a non-loopback master without the opt-in), `disconnected`,
    * `timeout`, or the master's refusal (`not_found`, `forbidden`).
    */
-  async requestSecrets(runId: string): Promise<Record<string, string>> {
+  async requestSecrets(runId: string, opts: { adopt?: boolean } = {}): Promise<Record<string, string>> {
     if (!this.opts.allowInsecureSecrets && !secureMasterUrl(this.opts.master)) {
       throw new SecretsError(
         'insecure',
@@ -1446,6 +1401,13 @@ export class NodeAgent {
     if (this._state !== 'connected' || !ws || ws.readyState !== OPEN) {
       throw new SecretsError('disconnected', 'the node is not connected to the master');
     }
+    // A re-adopted run (VM-1661) must keep its run token: an older master would revoke it and mint a new one.
+    if (opts.adopt && this.proto < ADOPT_PROTOCOL) {
+      throw new SecretsError(
+        'unsupported',
+        `the master (protocol ${this.proto}) cannot hand a re-adopted run its env without a new run token (protocol ${ADOPT_PROTOCOL})`,
+      );
+    }
     const requestId = `s${++this.requestSeq}-${runId}`.slice(0, 64);
     const res = await new Promise<NodeSecretsResultMessage>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1454,7 +1416,12 @@ export class NodeAgent {
       }, this.opts.secretsTimeoutMs ?? 30_000);
       timer.unref?.();
       this.secretWaits.set(requestId, { resolve, reject, timer });
-      this.send({ type: 'secrets.request', request_id: requestId, run_id: runId });
+      this.send({
+        type: 'secrets.request',
+        request_id: requestId,
+        run_id: runId,
+        ...(opts.adopt ? { adopt: true } : {}),
+      });
     });
     if (!res.ok || !res.env) {
       throw new SecretsError(
@@ -1485,6 +1452,11 @@ export class NodeAgent {
     const spool = this.requireSpool();
     await spool.append(runId, line, events);
     this.flush(runId);
+  }
+
+  /** A run this node re-adopts after a restart (VM-1661): its transcript continues with the next seq. */
+  adoptTranscript(runId: string): void {
+    this.requireSpool().reopen(runId);
   }
 
   /** A resumed run continues its transcript after the seq the master already stores (task 360). */
@@ -1785,9 +1757,6 @@ export class NodeAgent {
     // Tunnel streams belong to one connection: the master fails its side when the socket closes.
     this.tunnel?.closeAll();
     this.tunnel = undefined;
-    // Image builds answer on their connection only: the master's job has failed with it, so stop the work too.
-    for (const build of this.imageBuilds.values()) build.abort('disconnected');
-    this.imageBuilds.clear();
     for (const exec of this.execs.values()) exec.abort('disconnected');
     this.execs.clear();
     for (const exec of this.tmExecs.values()) exec.abort('disconnected');

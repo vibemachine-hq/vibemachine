@@ -1,5 +1,5 @@
 /** SPEC §12 owner credentials and login sessions. Hashing happens in the auth service; this layer stores hashes. */
-import { desc, eq, lte, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, lte, ne } from 'drizzle-orm';
 import { owner, sessions } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -9,6 +9,13 @@ export interface OwnerRecord {
   password_hash: string;
   created_at: string;
   updated_at: string;
+}
+
+/** The install's setup time and its first succeeded run (VM-1657). */
+export interface FirstRunRecord {
+  setup_at: string;
+  run_id: string | null;
+  run_at: string | null;
 }
 
 /** The owner password (single row). */
@@ -29,6 +36,26 @@ export function ownerRepository({ db, now }: RepoContext) {
         .insert(owner)
         .values({ id: OWNER_ROW_ID, password_hash, created_at: ts, updated_at: ts })
         .onConflictDoNothing()
+        .run();
+      return res.changes === 1;
+    },
+
+    /** Setup time and the first succeeded run, once recorded (VM-1657); undefined before setup. */
+    firstRun(): FirstRunRecord | undefined {
+      const row = db
+        .select({ setup_at: owner.created_at, run_id: owner.first_run_id, run_at: owner.first_run_at })
+        .from(owner)
+        .where(eq(owner.id, OWNER_ROW_ID))
+        .get();
+      return row;
+    },
+
+    /** Records the first succeeded run once (VM-1657); false when one is recorded already or there is no owner yet. */
+    recordFirstRun(runId: string, at: string): boolean {
+      const res = db
+        .update(owner)
+        .set({ first_run_id: runId, first_run_at: at })
+        .where(and(eq(owner.id, OWNER_ROW_ID), isNull(owner.first_run_at)))
         .run();
       return res.changes === 1;
     },

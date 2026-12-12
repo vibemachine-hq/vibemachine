@@ -1,6 +1,6 @@
 /**
  * Matrix channel (task VM-840): routed notifications are posted as `m.notice` messages into one Matrix room
- * (`notifications.matrix`: homeserver, the vault secret holding the posting account's access token, the room id or
+ * (its `matrix` integration row, VM-1693: homeserver, the vault secret holding the posting account's access token, the room id or
  * alias). It sends through the `matrix` integration adapter's `notify` facet. Matrix has no buttons, so inbox items
  * list their options and link to the item in VibeMachine (`notifications.ui_url`), where they are answered.
  */
@@ -8,10 +8,11 @@ import type { IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/sh
 import type { Repositories } from '../db/index.js';
 import { MatrixIntegrationAdapter } from '../integrations/notify-matrix.js';
 import { notificationSettings } from './answer-links.js';
+import { channelSettings } from './channel-rows.js';
 import type { PushUrgency } from './webpush.js';
 
 export interface MatrixDeps {
-  repos: Pick<Repositories, 'config'>;
+  repos: Pick<Repositories, 'config' | 'integrations'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   /** The `matrix` integration adapter (default: one over fetch). */
   adapter?: IntegrationAdapter;
@@ -34,7 +35,7 @@ export class MatrixChannel {
   /** Homeserver, token and room while the channel is on (`matrix` in channels, all three set, the secret readable). */
   configured(): { homeserver: string; token: string; room: string; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
-    const m = n.matrix;
+    const m = channelSettings(this.deps.repos, 'matrix');
     if (!n.channels.includes('matrix') || !m.homeserver || !m.token_secret || !m.room) return null;
     if (!this.deps.vault?.get(m.token_secret)) return null;
     try {

@@ -3,7 +3,13 @@
  * edited layer's `prompt_builder` (global or project), the merge patch that saves it, and versions/diffs from history.
  * Pure helpers, tested without a DOM.
  */
-import { SCHEDULED_MODES, type ConfigLayer, type HistoryEntry, type ScheduledMode } from '@vibem/shared';
+import {
+  SCHEDULED_MODES,
+  type ConfigLayer,
+  type HistoryEntry,
+  type PromptPreview,
+  type ScheduledMode,
+} from '@vibem/shared';
 
 /** Every unattended mode has builder options: the work modes and the side modes (VM-262). */
 export type BuilderMode = ScheduledMode;
@@ -46,26 +52,18 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     {
       title: 'Testing',
       options: [
-        { key: 'targeted_tests', label: 'Run the covering tests before each commit', kind: 'bool' },
-        // VM-1031 settings, on this page too (VM-1123).
+        // One level since VM-1602 (proposal VM-1592 §4.6); below `full` the run container refuses e2e.
         {
           key: 'verification',
-          label: 'What the run verifies',
+          label: 'What the run verifies before review',
           kind: 'enum',
+          hint:
+            'Minimal: typecheck, lint and the tests the task added. Targeted: + the tests covering the change. ' +
+            'Full: + the full quality gate with e2e. Below Full, e2e is left to test runs.',
           choices: [
-            ['targeted', 'Touched code only'],
-            ['full', 'Full unit suite too'],
-          ],
-        },
-        { key: 'allow_e2e', label: 'Allow e2e tests (off: test runs run them)', kind: 'bool' },
-        {
-          key: 'full_gate',
-          label: 'Full quality gate at session end',
-          kind: 'enum',
-          choices: [
-            ['always', 'Always'],
-            ['if_code_changed', 'If code changed'],
-            ['never', 'Never'],
+            ['minimal', 'Minimal'],
+            ['targeted', 'Targeted'],
+            ['full', 'Full (gate + e2e)'],
           ],
         },
         {
@@ -82,10 +80,7 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     { title: 'Allowed actions', options: [FORBID] },
     {
       title: 'Session',
-      options: [
-        { key: 'max_tasks', label: 'Tasks per run', kind: 'count', max: 100, none: 'while there is work' },
-        { key: 'subagents', label: 'Parallel subagents', kind: 'count', max: 8, none: 'not mentioned' },
-      ],
+      options: [{ key: 'subagents', label: 'Parallel subagents', kind: 'count', max: 8, none: 'not mentioned' }],
     },
   ],
   test: [
@@ -93,32 +88,19 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
       title: 'Testing',
       options: [
         {
-          key: 'full_suite',
-          label: 'Full suites',
+          key: 'verification',
+          label: 'What a test pass runs',
           kind: 'enum',
+          hint:
+            'Queue only: each task in review, its covering tests and named e2e specs, its changed pages. Full: + the ' +
+            'full suites and gate, browser checks of the app and the exploratory focus.',
           choices: [
-            ['every_session', 'Every session'],
-            ['when_review', 'When tasks wait in review'],
-          ],
-        },
-        {
-          key: 'browser_checks',
-          label: 'Browser checks',
-          kind: 'enum',
-          choices: [
-            ['always', 'Always'],
-            ['never', 'Never'],
+            ['queue', 'Queue only'],
+            ['full', 'Full'],
           ],
         },
         { key: 'may_write_tests', label: 'May add or fix tests (never product code)', kind: 'bool' },
         { key: 'focus', label: 'Exploratory focus', kind: 'list', hint: 'One area per line.' },
-        {
-          key: 'max_tasks',
-          label: 'Review tasks per run',
-          kind: 'count',
-          max: 100,
-          hint: 'One test run verifies this many tasks in review, oldest first.',
-        },
       ],
     },
     { title: 'Allowed actions', options: [FORBID] },
@@ -324,4 +306,18 @@ export function reflow(text: string): string {
 export function blockLayer(sources: readonly { source: string }[]): 'default' | 'global' | 'project' {
   const s = new Set(sources.map((x) => x.source));
   return s.has('project') ? 'project' : s.has('global') ? 'global' : 'default';
+}
+
+/**
+ * The run length and what is derived from it (VM-1601): when a run stops taking tasks and when it hears how much time
+ * is left. The run's "Run context" block says the same with the run's own deadline.
+ */
+export function timingsLine(t: NonNullable<PromptPreview['timings']>): string {
+  const last = t.min_minutes_for_new_task
+    ? `no new task in the last ${t.min_minutes_for_new_task} min`
+    : 'new tasks until the end';
+  const warn = t.warn_before_minutes
+    ? `a time-left warning ${t.warn_before_minutes} min before`
+    : 'no time-left warning';
+  return `Run length ${t.max_run_minutes} min: ${last}, ${warn} (derived from the run length).`;
 }

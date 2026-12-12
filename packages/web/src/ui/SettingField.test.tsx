@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { EDITABLE_CONTROLLER_KEYS, isReadOnly, type ConfigRow } from './config.js';
 import { PROJECTS_KEY } from './projects.js';
 import {
+  derivedHint,
   describeCron,
   firstValue,
   resolveSetting,
@@ -65,7 +66,8 @@ describe('SettingInput over the metadata registry', () => {
       );
     expect(at('require_test_verification')).toContain('role="switch"');
     expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
-    expect(at('controller.refresh_after')).toContain('type="range"');
+    expect(at('cycle.size')).toContain('type="range"');
+    expect(at('context_limits.dev.warn')).toContain('type="number"');
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
     expect(at('notifications.digest')).toContain('type="time"');
     expect(at('schedule.quiet_hours')).toContain('type="time"');
@@ -134,6 +136,20 @@ describe('SettingField', () => {
         <SettingField row={r} layer={layer} edit={undefined} onEdit={() => undefined} onUndo={() => undefined} />
       </ul>,
     );
+
+  it('a run length shows the timings derived from it, an unsaved edit included (VM-1601)', () => {
+    expect(field(row({ path: 'modes.dev.max_run_minutes', value: 120 }))).toContain(
+      'Derived: no new task in the last 30 min · time-left warning 15 min before the end',
+    );
+    expect(derivedHint('modes.merge.max_run_minutes', 30)).toBe(
+      'Derived: no new task in the last 7 min · time-left warning 7 min before the end',
+    );
+    expect(derivedHint('modes.test.max_run_minutes', 3)).toBe(
+      'Derived: new tasks until the end (too short for a margin) · no time-left warning',
+    );
+    expect(derivedHint('modes.dev.effort', 'high')).toBeNull();
+    expect(field(row({ path: 'modes.dev.effort', value: 'high' }))).not.toContain('Derived:');
+  });
 
   it('an invalid staged value stays in its box with the message and Undo (VM-282)', () => {
     const html = wrap(

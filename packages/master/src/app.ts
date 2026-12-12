@@ -1,4 +1,5 @@
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
+import { cycleRunEvent } from './tasks/cycles.js';
 import { NodeAgentMemoryMonitor } from './nodes/agent-memory.js';
 import {
   TEST_NODE_LABEL,
@@ -8,10 +9,8 @@ import {
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
   MASTER_LOG_KEEP_LINES,
-  IMAGE_BUILD_PROTOCOL,
   PROTOCOL_VERSION,
   buildIdent,
-  buildTag,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
   REGISTRY_KEEP_DEFAULT,
@@ -48,21 +47,13 @@ import {
   type ConfigRefKind,
   nodeSetting,
   isSideMode,
-  imageTag,
   publishedImage,
+  masterUpdateHowTo,
 } from '@vibem/shared';
-import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
-import {
-  NODE_IMAGE_BUILD_JOB,
-  NodeImageBuilds,
-  RUN_IMAGE_BUILD_PROTOCOL,
-  runImageTag,
-} from './registry/node-image-build.js';
+import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
-import { NodeImageStatus } from './registry/node-images.js';
-import { NodeImagePrebuild, PREBUILD_FIRST_DELAY_MS, PREBUILD_INTERVAL_MS } from './registry/node-image-prebuild.js';
 import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN, inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
@@ -70,15 +61,11 @@ import type { BuiltinRegistryDeps } from './registry/facet.js';
 import type { WebpushDeps } from './integrations/notify-webpush.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
-import { NodeImageBootstrapper } from './registry/build-script.js';
-import { registerBuildScriptRoutes } from './api/build-script.js';
 import { projectConfigOf } from './runs/side-modes.js';
 import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
 import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
 import { LimitDrift } from './runs/limit-drift.js';
-import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
-import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -86,6 +73,8 @@ import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import { FollowupService } from './tasks/followups.js';
 import { DiagnosisService } from './runs/diagnoses.js';
 import { registerDiagnosisRoutes } from './api/diagnoses.js';
+import { registerFlakyTestRoutes } from './api/flaky-tests.js';
+import { FlakyTestService } from './tasks/flaky-tests.js';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -146,6 +135,7 @@ import { ProviderSync, remoteName } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
 import { CiLogAttacher } from './git/ci-log-attach.js';
 import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
+import { sweepConfigLayers } from './config/migrate.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
@@ -158,7 +148,7 @@ import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
-import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
+import { AccountProbes, AccountService, SetupTokens, type AccountMode } from './accounts/index.js';
 import {
   attachmentArtifacts,
   ENDED_RUN_STATUSES,
@@ -190,7 +180,7 @@ import {
   toolUpdateJob,
   toolUpdateRunner,
 } from './tools/updates.js';
-import { DockerEngine, npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
+import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
@@ -206,6 +196,7 @@ import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
 import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
+import { sweepStaleMemory } from './memory/stale.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
@@ -318,6 +309,7 @@ import {
   registerGitReadProxy,
 } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
+import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import {
@@ -328,6 +320,8 @@ import {
   MIRROR_GATE,
   MIRROR_SCAN_GATE,
   MIRROR_SCAN_OPTIONS,
+  MIRROR_RESET_GATE,
+  MIRROR_RESET_OPTIONS,
   MIRROR_PUSH_JOB,
   mirrorPushRunner,
   mirrorScanConfig,
@@ -380,12 +374,7 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import {
-  registerDeviceRoutes,
-  registerNodeHistoryRoute,
-  registerNodeRoutes,
-  registerNodeSourceRoute,
-} from './api/nodes.js';
+import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
@@ -397,9 +386,7 @@ import {
   type ReleaseSource,
   type UpdatesConfig,
 } from './updates/release-check.js';
-import { MasterUpdater, masterUpdateStatus } from './updates/apply.js';
-import { ensureSelfUpdatePipeline } from './updates/self-update-pipeline.js';
-import { SelfTarget } from './pipelines/targets/self.js';
+import { masterUpdateStatus } from './updates/status.js';
 import { GitTarget } from './pipelines/targets/git.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
@@ -419,9 +406,10 @@ import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService, requiredDevices } from './nodes/devices.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
-import { dockerNodeImageSource, normalArch, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
+import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
+import { LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -526,8 +514,6 @@ export interface AppDeps {
   nixpkgsSource?: NixpkgsSource;
   /** DNS lookups of the preview Check DNS action (tests: a fake; task 271). */
   previewResolver?: DnsResolver;
-  /** Tag lookups in the container registry (tests: a fake; task VM-279); HTTP when omitted. */
-  registryTags?: RegistryTagLookup;
   /** The master's build stamp (tests: a build of a known commit, VM-533); `dist/build-info.json` when omitted. */
   buildInfo?: BuildInfo;
   /**
@@ -537,8 +523,6 @@ export interface AppDeps {
   releaseSource?: ReleaseSource;
   /** File for what the update check found (`server.ts`: `<data dir>/update-check.json`); in memory when omitted. */
   releaseStateFile?: string;
-  /** Multi-arch manifest writer of node image builds (VM-456); tests pass a fake. */
-  registryManifestLists?: RegistryManifestLists;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
   registryCatalog?: RegistryCatalog;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
@@ -662,11 +646,9 @@ export async function buildApp({
   nixpkgsSource,
   nodeImageSource,
   previewResolver,
-  registryTags,
   buildInfo,
   releaseSource,
   releaseStateFile,
-  registryManifestLists,
   registryCatalog,
   scheduler: schedulerEnabled = false,
   sampleMaster = false,
@@ -691,8 +673,6 @@ export async function buildApp({
 }: AppDeps): Promise<FastifyInstance> {
   // The master's build stamp, read once (VM-533: tags and "current" follow its commit).
   const masterBuildInfo = buildInfo ?? loadBuildInfo();
-  // The tag stem of the master's node images: `<version>-<short sha>`, the bare version without a commit (VM-533).
-  const masterNodeTag = buildTag(masterBuildInfo) ?? masterBuildInfo.version;
   const startedAt = now();
   const tlsMaterial = nodeTls?.ensure();
   let polyglot: PolyglotServer | undefined;
@@ -817,8 +797,6 @@ export async function buildApp({
   // The master update check (task VM-1334): a newer release of the master itself, shown in Settings and the digest.
   const updatesConfig = (): UpdatesConfig =>
     resolveConfig({ global: (db?.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.updates;
-  // "Update now" (the self-update pipeline); set once the pipeline executor exists further down.
-  let masterUpdaterRef: MasterUpdater | undefined;
   const releaseCheck = db
     ? new MasterReleaseCheck({
         config: updatesConfig,
@@ -833,15 +811,6 @@ export async function buildApp({
             app.log.warn({ err }, 'updates digest');
           }
         },
-        onRelease: async (release) => {
-          if (!masterUpdaterRef?.info().configured) return;
-          const { run } = masterUpdaterRef.apply(
-            release.tag,
-            { kind: 'system', actor: 'system:auto-update' },
-            release.digest,
-          );
-          app.log.info({ tag: release.tag, run: run.id, status: run.status }, 'master update started (auto_apply)');
-        },
         log: (msg, err) => app.log.warn({ err }, msg),
       })
     : undefined;
@@ -851,9 +820,16 @@ export async function buildApp({
         repos: db.repos,
         events: bus,
         now,
+        masterCommit: masterBuildInfo.commit,
         master: () => {
           const release = releaseCheck?.available();
-          return release ? { current: masterBuildInfo.version, release } : null;
+          if (!release) return null;
+          const how = masterUpdateHowTo({
+            command: updatesConfig().command,
+            install: env.install ?? null,
+            tag: release.tag,
+          });
+          return { current: masterBuildInfo.version, release, command: how.command };
         },
       })
     : undefined;
@@ -937,18 +913,20 @@ export async function buildApp({
   const permissionService = db ? new PermissionService(db.repos) : undefined;
   app.decorate('permissions', permissionService);
   let registryServiceRef: RegistryService | undefined;
-  // Manual node updates (task VM-448) check and build images through these.
-  let nodeImagesRef: NodeImageStatus | undefined;
-  let imageBuildsRef: NodeImageBuilds | undefined;
   if (provision) {
     // The node image for provisioned machines without a registry (task 514).
     registerBootstrapRoutes(app, provision, {
       name: nodeImageName,
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
-      // The registry service is built further down (it needs the git providers); read when a machine asks.
-      // The image of the master's own commit (`<version>-<short sha>-<arch>`, VM-533), never a moving alias.
-      registryPull: (arch, host) => registryServiceRef?.nodeImagePull(arch, masterNodeTag, host) ?? null,
+      // A joining machine pulls the published image the master runs (VM-1581: multi-arch, anonymous, no CA); a master
+      // on a local build has none to offer — the script then loads the image from the master or pulls.
+      registryPull: () => {
+        const published = publishedImage(masterBuildInfo.image);
+        return published
+          ? { image: published.ref, registry: published.registry, username: null, password: null }
+          : null;
+      },
       ...(bus ? { events: bus } : {}),
     });
   }
@@ -1365,19 +1343,8 @@ export async function buildApp({
     registerBuiltinRegistry(app, {
       ...builtinRegistry,
       apiGrant: (secret) => tokenService?.resolve(secret)?.grant,
-      nodeImageRepo: () => registryServiceRef?.nodeImageRepository() ?? `${BUILTIN_NAMESPACE}/vibemachine`,
       log: (msg, data) => app.log.info(data, msg),
     });
-  }
-  // The owner's node image build line (VM-292): the script and the build context for its token.
-  let nodeImageBootstrapRef: NodeImageBootstrapper | undefined;
-  if (builtinRegistry) {
-    registerBuildScriptRoutes(
-      app,
-      () => nodeImageBootstrapRef,
-      () => nodeSourceTarball(process.env),
-      bus,
-    );
   }
   // The master's own registry clients reach the built-in registry in process, with a short-lived token of their own.
   const registryFetch = inProcessFetch(
@@ -1394,12 +1361,6 @@ export async function buildApp({
       origin: BUILTIN_REGISTRY_ORIGIN,
     };
   }
-  // Multi-arch manifests of node and run images (VM-456): the master writes them itself, so its token may push.
-  const registryPushFetch = inProcessFetch(
-    () => (builtinRegistry ? app : undefined),
-    () =>
-      `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'push'], ttlMs: 300_000 })}`,
-  );
   // Read-only git proxy (tasks VM-236/VM-237/VM-804): every run fetches its project's repos (the global controller:
   // every project's) through the master with a per-run read token; provider and repo credentials stay here.
   const gitReadProxy = db ? new GitReadProxy() : undefined;
@@ -1480,6 +1441,11 @@ export async function buildApp({
           void knownHosts?.recheck(remote, repo?.project ?? null);
         },
       }),
+      // The run's own trace of its clones, fetches and pushes (VM-1570): `vibem run log <run> --system`, step git.
+      new GitProxyTracer(
+        (runId, state, detail) => void runLog?.record(runId, { step: 'git', state, source: 'master', detail }),
+        now,
+      ),
     );
   }
   const outbox =
@@ -1499,6 +1465,17 @@ export async function buildApp({
   if (guardService && bus) {
     // An ended run's guard counters go (VM-688).
     const off = bus.subscribe((event) => guardService.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
+  if (db && bus) {
+    // The install's first succeeded work run (VM-1657): recorded once, local only; Settings › About shows the time
+    // from setup to it.
+    const off = bus.subscribe((event) => {
+      if (event.type !== 'run.ended') return;
+      const run = (event.data as { run?: Run | null } | undefined)?.run;
+      if (run?.status !== 'succeeded' || run.mode === 'controller' || run.mode === 'chat') return;
+      db.repos.owner.recordFirstRun(run.id, run.ended_at ?? new Date(now()).toISOString());
+    });
     app.addHook('onClose', async () => void off());
   }
   if (outbox) {
@@ -1920,6 +1897,22 @@ export async function buildApp({
               app.log.warn({ err }, 'mirror scan item could not be created');
             }
           }),
+        // A diverged mirror branch (task VM-1561): an owner-only item offering the reset.
+        askReset: ({ project_id, title, context }) =>
+          queueMicrotask(() => {
+            try {
+              inboxService?.raiseInternalApproval({
+                projectId: project_id,
+                title,
+                context,
+                actor: 'system',
+                gate: MIRROR_RESET_GATE,
+                options: MIRROR_RESET_OPTIONS,
+              });
+            } catch (err) {
+              app.log.warn({ err }, 'mirror reset item could not be created');
+            }
+          }),
         fileTask: (projectId, input) =>
           mirrorTaskService?.create(
             projectId,
@@ -2069,7 +2062,8 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
         stopRun: async (run, reason) => {
           if (!runService) return;
-          await runService.stop(run, 'system', reason);
+          // A soft stop (VM-1656): the run gets 2 minutes to commit and hand off.
+          await runService.softStop(run, 'budget', 'system', reason);
         },
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -2135,6 +2129,7 @@ export async function buildApp({
     ? new McpService({
         repos: db.repos,
         ...(integrationMcp ? { generated: integrationMcp } : {}),
+        repoHost: (projectId) => projectGit.forProject(projectId)?.name,
         allowInsecureSecrets: env.nodeSecretsInsecure === true,
         now,
         ...(secretVault ? { vault: secretVault } : {}),
@@ -2393,7 +2388,12 @@ export async function buildApp({
                         : []),
                       // Run token and identity (task 268); `runDispatcher` exists by the time a node asks.
                       // An automation script (no run row, task 356) gets only its git credentials, no run token.
-                      (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
+                      (run: {
+                        id: string;
+                        project_id: string;
+                        node_id: string;
+                        adopt?: boolean;
+                      }): Record<string, string> =>
                         !db.repos.runs.get(run.id)
                           ? { ...nodeScripts?.sessionEnv(run.id), ...terminalService?.sessionEnv(run.id) }
                           : runDispatcher
@@ -2423,7 +2423,10 @@ export async function buildApp({
                         : []),
                     ],
                   });
-                  return (nodeId: string, runId: string, channel: NodeChannelInfo) => {
+                  return (nodeId: string, runId: string, channel: NodeChannelInfo, opts?: { adopt?: boolean }) => {
+                    // A restarted node re-adopts a running run (VM-1661): the env without a new run token or MCP
+                    // tokens (the session keeps its own), after the same checks as a start.
+                    if (opts?.adopt) return sessions.forRun(nodeId, runId, channel, { adopt: true });
                     // A limits refresh of an account (task 541): only that account's credential.
                     if (accountProbes?.has(runId)) return accountProbes.sessionEnv(nodeId, runId, channel);
                     // A workspace terminal a restarted node salvages (task 498) gets fresh git tokens first.
@@ -2745,6 +2748,9 @@ export async function buildApp({
         ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       })
     : undefined;
+  // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
+  if (guardService && runService)
+    guardService.setStopper((run, why) => runService.softStop(run, 'guard', 'system', why));
   // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
   // node, so it runs nowhere, yet it held its project's stream, a max_parallel_runs slot and its tasks for ever. Every
   // queued run in the database now is such a run (this process has created none yet): it ends `lost` (tasks released
@@ -2888,19 +2894,24 @@ export async function buildApp({
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
           repos: db.repos,
+          // A test master may keep limited sessions sooner (VM-1677, cluster IT).
+          ...(limitKeepTesting(process.env).afterS !== undefined
+            ? { limitKeepAfterS: limitKeepTesting(process.env).afterS }
+            : {}),
           // The danger session's repo credentials (task VM-548).
           ...(secretVault ? { vault: secretVault } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) =>
             new TaskService({ db, laneScope, pausedLanes }).next(projectId, mode, { runId }),
-          // A merge run's task is started when the run is dispatched (VM-195), held by the run.
+          // A merge run's task (VM-195) and a dev run's first one while the cycle has room (VM-1606) are started when the run
+          // is dispatched, held by the run.
           startTask: (task, run) =>
             new TaskService({ db, laneScope, ...(bus ? { events: bus } : {}) }).act(
               task,
               'start',
               { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode },
-              'started by the master when the merge run was dispatched',
+              `started by the master when the ${run.mode} run was dispatched`,
             ),
           nodes: nodeService,
           runs: runService,
@@ -2943,6 +2954,7 @@ export async function buildApp({
           // (task 333).
           merges: (runMerges = new MergeService({
             repos: db.repos,
+            now,
             ...(runLog ? { runLog } : {}),
             git: gitProvider,
             gitFor: projectGit,
@@ -2965,8 +2977,14 @@ export async function buildApp({
                     mergeScan.check(run, repo, branch, allow),
                   // The held merge's card (VM-856) shows the diff stat from the scan's branch cache.
                   diffStat: (repo: Repo, branch: string) => mergeScan.diffStat(repo, branch),
+                  // The paths a per-task merge changes (VM-1603), from the same cache.
+                  changedPaths: (repo: Repo, branch: string, sha: string) => mergeScan.changedPaths(repo, branch, sha),
+                  // The pre-merge gate of a run-end merge (VM-1702): the paths of the whole branch.
+                  branchPaths: (repo: Repo, branch: string) => mergeScan.branchPaths(repo, branch),
                 }
               : {}),
+            // The project's pre-merge gate (VM-1696/VM-1702), read per merge.
+            preGate: (projectId: string) => projectConfigOf(db.repos, projectId).merge.pre_gate,
             // A run that worked on untrusted input waits for the owner (VM-856): an owner-only card.
             hold: ({ project_id, title, context, task_ids }) =>
               queueMicrotask(() => {
@@ -3353,6 +3371,34 @@ export async function buildApp({
     app.addHook('onReady', async () => watch.start());
     app.addHook('preClose', async () => watch.stop());
   }
+  // Stored config layers with retired settings are rewritten once, with a notice per layer (VM-1601): at start, before
+  // the scheduler reads them.
+  if (db) {
+    app.addHook('onReady', async () => {
+      try {
+        const swept = sweepConfigLayers({
+          repos: db.repos,
+          events: bus,
+          transaction: db.transaction,
+          now,
+        });
+        if (swept.length) {
+          app.log.info(
+            {
+              layers: swept.map((l) => ({
+                layer: l.layer,
+                project_id: l.project_id,
+                keys: l.changes.map((c) => c.key),
+              })),
+            },
+            'config layers migrated',
+          );
+        }
+      } catch (err) {
+        app.log.warn({ err }, 'config migration sweep failed');
+      }
+    });
+  }
   // Stored idempotent responses that hold a token (written before task VM-325 kept secrets out) go at start.
   if (db) {
     app.addHook('onReady', async () => {
@@ -3684,7 +3730,7 @@ export async function buildApp({
   if (db && runService && projectService) {
     const sleep = new WorkshopSleep({
       repos: db.repos,
-      stopRun: (run, actor, why) => runService.stop(run, actor, why),
+      stopRun: (run, actor, why) => runService.softStop(run, 'system', actor, why),
       archive: (project, actor) => projectService.act(project, 'archive', actor),
       ...(bus ? { events: bus } : {}),
       now,
@@ -3732,10 +3778,72 @@ export async function buildApp({
         void runService
           ?.expireSleeping()
           .catch((err: unknown) => app.log.warn({ err }, 'expiring sleeping sessions failed'));
+        // Soft stops whose 2 minutes are over end hard (VM-1656).
+        void runService
+          ?.finishSoftStops()
+          .catch((err: unknown) => app.log.warn({ err }, 'finishing soft stops failed'));
       }, WAKEUP_TICK_MS);
       wakeTimer.unref();
     });
     app.addHook('onClose', async () => clearInterval(wakeTimer));
+  }
+  // Context thresholds of work runs (VM-1679): checked when the transcript reports the session's context.
+  if (runService && bus) {
+    const runs = runService;
+    const checking = new Set<string>();
+    const off = bus.subscribe((event) => {
+      if (event.type !== 'run.event') return;
+      // An ephemeral event: the run is in its data, not on the envelope.
+      const data = event.data as { run_id?: string; entries?: { events?: { kind?: string }[] }[] } | undefined;
+      const runId = data?.run_id;
+      if (!runId || checking.has(runId)) return;
+      if (!data.entries?.some((e) => e.events?.some((ev) => ev.kind === 'context'))) return;
+      const run = db?.repos.runs.get(runId) as Run | undefined;
+      if (!run) return;
+      checking.add(runId);
+      void runs
+        .checkContext(run)
+        .catch((err: unknown) => app.log.warn({ err, run_id: runId }, 'checking the context thresholds failed'))
+        .finally(() => checking.delete(runId));
+    });
+    app.addHook('onClose', async () => void off());
+  }
+  // Work runs kept on a usage limit resume after the reset or on another account of the provider (VM-1677).
+  if (db && runService && accountService && nodeService) {
+    const runs = runService;
+    const accounts = accountService;
+    const nodes = nodeService;
+    const query = (run: Run) => ({
+      provider: run.provider,
+      projectId: run.project_id,
+      nodeId: run.node_id ?? '',
+      mode: run.mode as AccountMode,
+    });
+    const limited = new LimitedSessions({
+      idle: () => db.repos.runs.list({ status: 'idle' }) as Run[],
+      account: (id) => db.repos.accounts.get(id),
+      usable: (account, run) => accounts.usable(account, query(run)),
+      another: (run, current) =>
+        accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' }) ?? null,
+      connected: (nodeId) => nodes.connected(nodeId),
+      resume: async (run, message, moveTo) => {
+        await runs.resumeLimited(run, message, 'system', moveTo);
+      },
+      expire: async (run, reason) => {
+        await runs.endLimitKept(run, reason, 'system');
+      },
+      now,
+      log: (msg, data) => app.log.warn(data, msg),
+    });
+    let limitTimer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      limitTimer = setInterval(
+        () => void limited.tick().catch((err: unknown) => app.log.warn({ err }, 'resuming limited sessions failed')),
+        limitKeepTesting(process.env).tickMs ?? LIMIT_RESUME_TICK_MS,
+      );
+      limitTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(limitTimer));
   }
   // The global controller (task 77): one pinned session in the master's internal project.
   const globalController =
@@ -3832,9 +3940,21 @@ export async function buildApp({
               resolve: (choice: string | readonly string[] | undefined) =>
                 preinstallList(choice ?? env.setupTools ?? 'recommended'),
               apply: (list: string[]) => configService!.patchGlobal({ tools: { preinstall: list } }, 'owner'),
+              // First-run defaults (VM-1658): the browser's time zone, the address it opened, the scheduler switch.
+              defaults: (d: { timezone?: string; ui_url?: string; scheduler?: 'on' | 'off' }) =>
+                configService!.patchGlobal(
+                  {
+                    ...(d.timezone ? { schedule: { timezone: d.timezone } } : {}),
+                    ...(d.ui_url ? { notifications: { ui_url: d.ui_url } } : {}),
+                    ...(d.scheduler ? { cluster: { scheduler: d.scheduler } } : {}),
+                  },
+                  'owner',
+                ),
               info: () => ({
                 tools: toolCatalog(db.repos).tools,
                 default_tools: preinstallList(env.setupTools ?? 'recommended'),
+                scheduler: resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
+                  .cluster.scheduler,
                 git: {
                   provider: (gitProviders?.default() ?? gitProvider).name,
                   choices: gitProviders?.setupChoices() ?? [],
@@ -4007,7 +4127,11 @@ export async function buildApp({
           db,
           ...(bus ? { events: bus } : {}),
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
-          taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
+          taskSettled: (projectId, actor) => {
+            lanes.refresh(projectId, actor);
+            // Decisions whose tasks are all finished go stale (VM-1595); lane closes sweep on their own.
+            sweepStaleMemory({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }, projectId, actor);
+          },
           laneScope,
           pausedLanes,
           // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
@@ -4280,6 +4404,7 @@ export async function buildApp({
             git: gitProvider,
             gitFor: projectGit,
             identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            now,
             ...(bus ? { events: bus } : {}),
           }),
           taskService,
@@ -4320,7 +4445,13 @@ export async function buildApp({
         app.decorate('followups', followups);
         registerTaskRoutes(
           api,
-          { repos: db.repos, now, ...(laneService ? { lanes: laneService } : {}) },
+          {
+            repos: db.repos,
+            now,
+            ...(laneService ? { lanes: laneService } : {}),
+            // Per-task merge on review (VM-1603).
+            ...(runMerges ? { merges: runMerges } : {}),
+          },
           taskService,
           inbox,
           ownerCheckBuilds,
@@ -4343,6 +4474,17 @@ export async function buildApp({
         app.addHook('onClose', async () => diagnoses.stop());
         app.decorate('diagnoses', diagnoses);
         registerDiagnosisRoutes(api, { repos: db.repos }, diagnoses);
+        // The flaky-test registry (VM-1669); open flaky-labelled tasks are linked once at start.
+        const flakyTests = new FlakyTestService({ repos: db.repos, tasks: taskService });
+        app.addHook('onReady', async () => {
+          try {
+            const linked = flakyTests.linkExisting();
+            if (linked) app.log.info({ linked }, 'flaky tasks linked to the flaky-test registry');
+          } catch (err) {
+            app.log.warn({ err }, 'linking flaky tasks failed');
+          }
+        });
+        registerFlakyTestRoutes(api, { repos: db.repos }, flakyTests);
         // Automations (SPEC §17.11, task 159): an outbox consumer acting through the same services as the API.
         const automationActions: AutomationActions = {
           createTask: (projectId, input, actor) => taskService.create(projectId, input, { kind: 'owner', actor }),
@@ -4569,7 +4711,7 @@ export async function buildApp({
                 get: (id) => db.repos.runs.get(id),
                 stop: async (id, why) => {
                   const run = db.repos.runs.get(id);
-                  if (run) await runService.stop(run, 'pipeline', why);
+                  if (run) await runService.softStop(run, 'system', 'pipeline', why);
                 },
                 summary: (run) => runSummaries?.find(run)?.body ?? null,
                 maxTokenCap: (projectId) =>
@@ -4598,17 +4740,6 @@ export async function buildApp({
               }),
             }
           : {};
-        // The self-update of an install.sh install on the master's own Docker (VM-1345); tests replace it.
-        const selfTarget = new SelfTarget({
-          install: env.install ?? null,
-          docker: new DockerEngine(),
-          backup: backups ? (log) => backups.backupNow('self-update', log) : undefined,
-          currentTag: () => imageTag(masterBuildInfo.image),
-          currentDigest: () => publishedImage(masterBuildInfo.image)?.digest ?? null,
-          selfContainer: process.env.HOSTNAME,
-          helperImage: process.env.VIBEM_SELF_UPDATE_HELPER_IMAGE?.trim() || undefined,
-          rawUrl: process.env.VIBEM_SELF_UPDATE_RAW_URL?.trim() || undefined,
-        });
         // Git steps (VM-1359): merge, tag and CI checks on the master through the project's repo host integration.
         const gitTarget = integrationOps
           ? {
@@ -4623,7 +4754,6 @@ export async function buildApp({
         stepTargets = {
           ...agentTarget,
           ...gitTarget,
-          self: selfTarget,
           ...(pipelineTargets ??
             (() => {
               const onNodes = nodeScripts ? nodeTargets(nodeScripts) : {};
@@ -4744,26 +4874,6 @@ export async function buildApp({
           registerPipelineHooks(api, pipelineTriggers);
         }
         registerPipelineRoutes(api, { repos: db.repos }, pipelines, pipelineRuns);
-        // "Update now" of the master (task VM-1334): the global self-update pipeline with TAG.
-        masterUpdaterRef = new MasterUpdater({ repos: db.repos, runs: pipelineRuns, install: env.install ?? null });
-        // An install.sh install gets that pipeline by itself (VM-1345): `self` steps, no SSH.
-        if (releaseCheck) {
-          app.addHook('onReady', async () => {
-            try {
-              const done = ensureSelfUpdatePipeline({
-                pipelines,
-                exists: () => !!db.repos.pipelines.getByName(null, 'self-update'),
-                install: env.install,
-                port: env.port,
-                createdBefore: () => releaseCheck.state().pipeline_created === true,
-                markCreated: () => releaseCheck.markPipelineCreated(),
-              });
-              if (done === 'created') app.log.info({ dir: env.install?.dir }, 'self-update pipeline created');
-            } catch (err) {
-              app.log.warn({ err }, 'self-update pipeline');
-            }
-          });
-        }
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,
@@ -4966,9 +5076,15 @@ export async function buildApp({
         }
         if (bus) {
           const off = bus.subscribe((event) => {
-            if (event.type !== 'run.ended') return;
+            if (event.type !== 'run.ended' && event.type !== 'run.started') return;
             const run = (event.data as { run?: Run } | undefined)?.run;
-            if (run) runbooks.onRunEnded(run);
+            // Test passes start and end their work cycle (VM-1607).
+            try {
+              cycleRunEvent(db.repos, event.type, run, Date.now());
+            } catch (err) {
+              app.log.warn({ err }, 'cycle bookkeeping failed');
+            }
+            if (run && event.type === 'run.ended') runbooks.onRunEnded(run);
           });
           app.addHook('onClose', async () => void off());
         }
@@ -5036,6 +5152,7 @@ export async function buildApp({
               automations,
               ...(skillService ? { skills: skillService } : {}),
               prompts: promptService,
+              tasks: taskService,
             });
             registerTemplateRoutes(api, { repos: db.repos }, templateService);
           }
@@ -5080,20 +5197,6 @@ export async function buildApp({
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
-        // Node images per architecture in the registry (task VM-279).
-        const nodeImages = new NodeImageStatus({
-          registry: registryService,
-          lookup: registryTags ?? httpTagLookup({ fetch: registryFetch }),
-          ...(secretVault ? { vault: secretVault } : {}),
-          nodes: { list: () => db.repos.nodes.list() },
-          jobs: db.repos.jobs ?? { list: () => [] },
-          build: () => masterBuildInfo,
-          runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
-        });
-        nodeImagesRef = nodeImages;
-        registerRoute(api, routes.getNodeImages, { repos: db.repos }, ({ query }) =>
-          nodeImages.status(query.target ?? 'node'),
-        );
         // Registry cleanup and usage (task VM-317): project images beyond current + previous, daily at 03:30.
         const registryCleanup = new RegistryCleanup({
           repos: db.repos,
@@ -5107,34 +5210,6 @@ export async function buildApp({
         registerRoute(api, routes.getRegistryUsage, { repos: db.repos }, ({ query }) =>
           registryCleanup.usage(query.refresh === true),
         );
-        if (builtinRegistry && nodeTls) {
-          const bootstrapper = new NodeImageBootstrapper({
-            registry: registryService,
-            tokens: builtinRegistry.tokens,
-            ca: () => (tlsMaterial ? nodeTls.ca() : null),
-            sourceTarball: () => nodeSourceTarball(process.env),
-            build: masterBuildInfo,
-            address: {
-              runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
-              publicHosts: env.publicHosts,
-              listenPort: env.port,
-              certHosts: () => (tlsMaterial ? nodeTls.addressNames() : []),
-            },
-            now,
-          });
-          nodeImageBootstrapRef = bootstrapper;
-          registerRoute(api, routes.createNodeImageBootstrap, { repos: db.repos }, ({ request, principal }) => {
-            const created = bootstrapper.create(request.headers.host);
-            bus?.publish({
-              type: 'registry.build_line_created',
-              actor: actorOf(principal),
-              summary: `node image build line created (expires ${created.expires_at})`,
-              data: { image: created.image, expires_at: created.expires_at },
-            });
-            const { warning: _w, ...line } = created;
-            return line;
-          });
-        }
         registerRoute(api, routes.cleanupRegistry, { repos: db.repos }, ({ body, principal }) => {
           if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
           return registryCleanup.request(jobs, body, actorOf(principal));
@@ -5165,115 +5240,6 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => clearInterval(cleanupTimer));
         }
-        if (nodeService) {
-          // Node image build job (task VM-277): build on a node, push to the registry.
-          const sourceTarball = () => nodeSourceTarball(process.env);
-          const imageBuilds = new NodeImageBuilds({
-            registry: registryService,
-            nodes: nodeService,
-            ...(secretVault ? { vault: secretVault } : {}),
-            sourceTarball,
-            build: masterBuildInfo,
-            ...(env.runImage ? { runImage: env.runImage } : {}),
-            // A node refused for its protocol builds its own update image over a build-only connection (VM-531).
-            buildOnlyNode: (id, want) => {
-              const node = nodeService.load(id);
-              const channel = nodeService.buildChannel(node.id);
-              if (!channel) {
-                throw HttpError.conflict(`node ${node.name} has no build-only connection`, {
-                  reason: 'node_unavailable',
-                });
-              }
-              if (channel.proto < want.minProto) {
-                throw HttpError.conflict(
-                  `node ${node.name} speaks protocol ${channel.proto}; update it to ${want.what}`,
-                  {
-                    reason: 'node_outdated',
-                  },
-                );
-              }
-              if (want.credentials && env.nodeSecretsInsecure !== true && !nodeService.channelSecure(node.id)) {
-                throw HttpError.conflict(
-                  `node ${node.name} is connected over plain ws://; registry credentials only travel over TLS or loopback`,
-                  { reason: 'insecure' },
-                );
-              }
-              return node;
-            },
-            manifestLists: registryManifestLists ?? httpManifestLists({ fetch: registryPushFetch }),
-          });
-          imageBuildsRef = imageBuilds;
-          if (jobs) jobs.register(NODE_IMAGE_BUILD_JOB, imageBuilds.runner());
-          registerNodeSourceRoute(api, sourceTarball, bus);
-          registerRoute(api, routes.buildNodeImage, { repos: db.repos }, ({ params, body, principal }) => {
-            if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
-            return imageBuilds.enqueue(jobs, params.id, body, actorOf(principal));
-          });
-          // Prebuild of the master's images for every joined arch after a deploy (task VM-553).
-          const prebuildOn = () => {
-            const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
-            return resolveConfig({ global }).config.registry.prebuild_node_images;
-          };
-          const prebuild = jobs
-            ? new NodeImagePrebuild({
-                nodes: () => db.repos.nodes.list(),
-                inProcess: (id) => nodeService.inProcess(id),
-                builders: (arch, target) =>
-                  nodeService
-                    .connectedNodes()
-                    .filter(
-                      (n) =>
-                        normalArch(n.arch) === arch &&
-                        (nodeService.protocolOf(n.id) ?? 0) >=
-                          (target === 'run' ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL) &&
-                        (env.nodeSecretsInsecure === true || nodeService.channelSecure(n.id)),
-                    ),
-                exists: async (repo, tag) => {
-                  const l = await nodeImages.exists(repo, tag);
-                  return l.error ? { found: null, error: l.error } : { found: l.info !== null };
-                },
-                jobs: db.repos.jobs ?? { list: () => [] },
-                enqueue: (nodeId, body, actor, opts) => imageBuilds.enqueue(jobs, nodeId, body, actor, opts),
-                build: () => masterBuildInfo,
-                runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
-                now,
-              })
-            : null;
-          registerRoute(api, routes.prebuildNodeImages, { repos: db.repos }, async ({ principal }) => {
-            if (!prebuild) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
-            const pass = await prebuild.pass(actorOf(principal));
-            return { automatic: prebuildOn(), ...pass };
-          });
-          if (prebuild) {
-            const prebuildTick = async () => {
-              if (!prebuildOn()) return;
-              try {
-                const pass = await prebuild.pass();
-                const queued = pass.items.filter((i) => i.state === 'queued');
-                if (queued.length) {
-                  app.log.info(
-                    { images: queued.map((i) => `${i.image} on ${i.node_name}`) },
-                    'node image prebuild queued',
-                  );
-                }
-              } catch (err) {
-                app.log.warn({ err }, 'node image prebuild failed');
-              }
-            };
-            let prebuildFirst: NodeJS.Timeout | undefined;
-            let prebuildTimer: NodeJS.Timeout | undefined;
-            app.addHook('onReady', async () => {
-              prebuildFirst = setTimeout(() => void prebuildTick(), PREBUILD_FIRST_DELAY_MS);
-              prebuildFirst.unref();
-              prebuildTimer = setInterval(() => void prebuildTick(), PREBUILD_INTERVAL_MS);
-              prebuildTimer.unref();
-            });
-            app.addHook('onClose', async () => {
-              clearTimeout(prebuildFirst);
-              clearInterval(prebuildTimer);
-            });
-          }
-        }
       }
       if (db && nodeService) {
         const masterBuild = masterBuildInfo;
@@ -5282,80 +5248,32 @@ export async function buildApp({
           repos: db.repos,
           nodes: nodeService,
           build: () => masterBuild,
-          pull: (arch, version) => registryServiceRef?.nodeImagePull(arch, version) ?? null,
           ...(bus ? { events: bus } : {}),
-          allowInsecure: env.nodeSecretsInsecure === true,
           ...(updateDigest ? { digest: updateDigest } : {}),
+          // follow_master (VM-1593): the node.update job (drain, swap, smoke, rollback); the service exists below.
+          ...(jobs
+            ? {
+                updateJobs: {
+                  latestJob: (nodeId: string) => nodeUpdates.latestJob(nodeId),
+                  enqueueAuto: (nodeId: string, target: { version: string; commit: string }) =>
+                    nodeUpdates.enqueueAuto(jobs, nodeId, target),
+                },
+              }
+            : {}),
         });
-        // Manual node update (task VM-448): images via the registry, self-replace, verify.
+        // Manual node update (task VM-448): the master's published images (VM-1581), self-replace, verify.
         const allowInsecure = env.nodeSecretsInsecure === true;
         const nodeUpdates = new NodeUpdates({
           repos: db.repos,
           nodes: nodeService,
           build: () => ({ ...masterBuild, version: masterBuild.version ?? VERSION }),
           ...(env.runImage ? { runImage: env.runImage } : {}),
-          refs: (arch) => {
-            // A master on a published release image (VM-1333): the node moves to the same published images.
-            const published = publishedNodeRefs(masterBuildInfo.image, env.runImage);
-            if (published) return published;
-            // The master's commit tag (VM-533): an update pulls exactly the master's build, never a moving alias.
-            const pull = registryServiceRef?.nodeImagePull(arch, masterNodeTag, undefined, [
-              'vibemachine',
-              'vibemachine-run',
-            ]);
-            if (!pull) return null;
-            const runImage = env.runImage
-              ? pull.image.replace(/\/vibemachine:[^/]*$/, `/vibemachine-run:${runImageTag(env.runImage)}-${arch}`)
-              : null;
-            return {
-              image: pull.image,
-              run_image: runImage ? runImage.toLowerCase() : null,
-              run_image_local: env.runImage ?? null,
-              registry: pull.registry,
-              username: pull.username,
-              password: pull.password,
-            };
-          },
-          exists: async (repo, tag) => {
-            if (!nodeImagesRef) return { found: null, error: 'no registry' };
-            const l = await nodeImagesRef.exists(repo, tag);
-            return l.error ? { found: null, error: l.error } : { found: l.info !== null };
-          },
-          buildImage: async (target, nodeId, ctx, opts) => {
-            if (!imageBuildsRef) throw new Error('node image builds are not available on this master');
-            const node = nodeService.load(nodeId);
-            const r = (await imageBuildsRef.runner()({
-              ...ctx,
-              params: {
-                node_id: nodeId,
-                push: true,
-                manifest: false,
-                arches: [normalArch(nodeService.mismatchOf(nodeId)?.arch ?? node.arch)],
-                ...(target === 'run' ? { target: 'run' } : {}),
-                ...(opts?.buildOnly ? { build_only: true } : {}),
-              },
-            })) as { image?: unknown } | undefined;
-            if (typeof r?.image !== 'string') throw new Error('the image build returned no image');
-            return r.image;
-          },
-          builders: (arch, target) =>
-            nodeService
-              .connectedNodes()
-              .filter(
-                (n) =>
-                  normalArch(n.arch) === arch &&
-                  (nodeService.protocolOf(n.id) ?? 0) >=
-                    (target === 'run' ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL) &&
-                  (allowInsecure || nodeService.channelSecure(n.id)),
-              ),
+          // A master on a published release image (VM-1333): the node moves to the same published images; a local
+          // build has nothing to update to (VM-1581).
+          refs: () => publishedNodeRefs(masterBuildInfo.image, env.runImage),
           ...(bus ? { events: bus } : {}),
+          ...(updateDigest ? { digest: updateDigest } : {}),
           allowInsecure,
-          // Test only (cluster tests, task VM-466): nodes there have no Docker to build or pull the images.
-          assumeImagesPresent:
-            process.env.VIBEM_TESTING === '1' && process.env.VIBEM_TEST_NODE_UPDATE_IMAGES === 'present',
-          ...(process.env.VIBEM_TESTING === '1' && process.env.VIBEM_TEST_NODE_UPDATE_MISSING_ARCH?.trim()
-            ? { testMissingArch: normalArch(process.env.VIBEM_TEST_NODE_UPDATE_MISSING_ARCH) }
-            : {}),
           now,
         });
         // Runs in the node update queue (VM-1130); `jobs` hands the registration and the enqueues to it.
@@ -5367,7 +5285,7 @@ export async function buildApp({
           autoUpdater.tick(tz).catch((err: unknown) => api.log.warn({ err }, 'node auto-update failed'));
         };
         api.addHook('onReady', async () => {
-          autoUpdateTimer = setInterval(autoUpdateTick, 60_000);
+          autoUpdateTimer = setInterval(autoUpdateTick, autoUpdateTickMs(process.env));
           autoUpdateTimer.unref();
         });
         api.addHook('onClose', async () => clearInterval(autoUpdateTimer));
@@ -5530,33 +5448,19 @@ export async function buildApp({
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
-        // The master update check and Update now (task VM-1334).
+        // The master update check and the command that installs a release (task VM-1334, VM-1582).
         if (releaseCheck) {
-          const updater = () =>
-            masterUpdaterRef ?? new MasterUpdater({ repos: db.repos, install: env.install ?? null });
           const status = () =>
             masterUpdateStatus({
               config: updatesConfig(),
               build: masterBuildInfo,
               check: releaseCheck,
-              apply: updater().info(),
+              install: env.install ?? null,
             });
           registerRoute(api, routes.getMasterUpdate, { repos: db.repos }, () => status());
           registerRoute(api, routes.checkMasterUpdate, { repos: db.repos }, async () => {
             await releaseCheck.check();
             return status();
-          });
-          registerRoute(api, routes.applyMasterUpdate, { repos: db.repos }, ({ body, principal }) => {
-            const tag = body.tag ?? releaseCheck.available()?.tag;
-            if (!tag) {
-              throw HttpError.conflict(
-                'no newer release is available (check first, or give the tag: vibem system update apply --tag <tag>)',
-              );
-            }
-            const kind = principal?.grant.kind === 'owner' ? 'owner' : 'controller';
-            // The digest the check found for that tag (VM-62): the pipeline deploys exactly that image.
-            const result = updater().apply(tag, { kind, actor: actorOf(principal) }, releaseCheck.digestOf(tag));
-            return { tag, ...result };
           });
         }
         if (dbStats) {
@@ -6061,3 +5965,27 @@ function setupPollMinutes(repos: Pick<Repositories, 'config'>): number {
 
 /** `2.1 GB` (stuck-placement items, VM-948). */
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+
+/**
+ * Test knobs of kept limited sessions (VM-1677, cluster IT), only on a test master (`VIBEM_TESTING=1`):
+ * `VIBEM_TEST_LIMIT_KEEP_AFTER_S` (how long a run works before a limit keeps it) and `VIBEM_TEST_LIMIT_RESUME_TICK_MS`
+ * (≥ 1000; how often the master looks for kept sessions to resume).
+ */
+export function limitKeepTesting(processEnv: NodeJS.ProcessEnv): { afterS?: number; tickMs?: number } {
+  if (processEnv.VIBEM_TESTING !== '1') return {};
+  const after = Number(processEnv.VIBEM_TEST_LIMIT_KEEP_AFTER_S);
+  const tick = Number(processEnv.VIBEM_TEST_LIMIT_RESUME_TICK_MS);
+  return {
+    ...(processEnv.VIBEM_TEST_LIMIT_KEEP_AFTER_S && Number.isInteger(after) && after >= 0 ? { afterS: after } : {}),
+    ...(Number.isFinite(tick) && tick >= 1000 ? { tickMs: tick } : {}),
+  };
+}
+
+/**
+ * The node auto-update tick: every minute; a test master (`VIBEM_TESTING=1`) may shorten it with
+ * `VIBEM_TEST_AUTO_UPDATE_TICK_MS` (≥ 1000; cluster IT of VM-1593).
+ */
+export function autoUpdateTickMs(processEnv: NodeJS.ProcessEnv): number {
+  const ms = Number(processEnv.VIBEM_TEST_AUTO_UPDATE_TICK_MS);
+  return processEnv.VIBEM_TESTING === '1' && Number.isFinite(ms) && ms >= 1000 ? ms : 60_000;
+}

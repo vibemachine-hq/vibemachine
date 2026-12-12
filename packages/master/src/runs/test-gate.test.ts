@@ -24,7 +24,7 @@ let steered: { run: string; text: string }[];
 
 const sessions = (n: number) =>
   mdb.repos.projects.update(project.id, {
-    config_overrides: { parallel: { max_test_sessions: n } },
+    config_overrides: { parallel: { test_sessions: n } },
   } as never) as Project;
 
 beforeEach(() => {
@@ -112,7 +112,7 @@ describe('gate session of parallel test sessions (VM-657)', () => {
     expect((await startTest()).test_role).toBe('gate');
   });
 
-  it('max_test_sessions = 1: no role, the prompt is unchanged', async () => {
+  it('test_sessions = 1: no role, the prompt is unchanged', async () => {
     sessions(1);
     const a = await startTest();
     expect(a.test_role ?? null).toBeNull();

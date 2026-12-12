@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SCHEDULED_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
+import { SCHEDULED_MODES, SESSION_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
 import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
@@ -13,8 +13,12 @@ export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
-/** `prompt_builder.dev.verification` (task VM-1031). */
-export const DEV_VERIFICATION = ['targeted', 'full'] as const;
+/** `prompt_builder.dev.verification` (tasks VM-1031, VM-1602): weakest first. */
+export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
+/** `prompt_builder.test.verification` (task VM-1602). */
+export const TEST_VERIFICATION = ['queue', 'full'] as const;
+/** `parallel.tests` (VM-1608): test passes beside dev runs, or alone (dev waits while one runs). */
+export const PARALLEL_TESTS = ['beside_dev', 'exclusive'] as const;
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
@@ -89,6 +93,8 @@ export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
+/** Guard levels (VM-1684): the built-in run guards, or the strict table. */
+export const GUARD_LEVELS = ['normal', 'strict'] as const;
 /** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
@@ -181,6 +187,10 @@ export const RUNTIME_MAPPED_FORBID = [
   'sudo',
   'system_packages',
 ] as const satisfies readonly (typeof PROMPT_FORBIDDABLE)[number][];
+/** The session kinds with context thresholds (task VM-1679): every session mode plus the global controller. */
+export const CONTEXT_KINDS = [...SESSION_MODES, 'global_controller'] as const;
+/** One kind's context thresholds (task VM-1679): tokens, or a share of the context window when ≤ 1. */
+const contextThreshold = z.strictObject({ warn: z.number().positive(), critical: z.number().positive().nullable() });
 /** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value, research: value, design: value } satisfies Record<
@@ -245,17 +255,11 @@ function build() {
     provider,
     model: z.string().min(1),
     effort: z.enum(EFFORTS),
+    /**
+     * The run's limit. Derived from it (VM-1601, `runTimings`): no new task in the last `min(30, ⌊limit / 4⌋)` minutes
+     * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
+     */
     max_run_minutes: z.number().int().positive(),
-    /**
-     * Task VM-84: with fewer minutes than this left before the run's limit, `task next`/`task start` of a new task
-     * answer 409 `too_late_in_run` (the run finishes and hands over its own tasks instead); 0 = never.
-     */
-    min_minutes_for_new_task: z.number().int().min(0).max(1440),
-    /**
-     * Task VM-169: this many minutes before the run's limit the node writes "N minutes left: …" into the live session
-     * (at most a quarter of the limit); 0 = no warning.
-     */
-    warn_before_minutes: z.number().int().min(0).max(240),
   });
   const labels = z.record(z.string(), z.string());
   const count = z.number().int().positive();
@@ -330,26 +334,51 @@ function build() {
       provider,
       model: z.string().min(1),
       effort: z.enum(EFFORTS),
-      /**
-       * Automatic refresh threshold (task VM-78): ≤ 1 = a share of the session's context window (default 0.8), > 1 =
-       * absolute tokens. Without a known window a share falls back to {@link REFRESH_FALLBACK_TOKENS}.
-       */
-      refresh_after: z.number().positive(),
-      /** Absolute threshold of before VM-78; when set it still wins over `refresh_after`. */
-      refresh_after_tokens: z.number().int().positive().nullable(),
     }),
-    alternation: obj({
-      /** Count trigger (null = off, the default): a test run every N dev runs even while dev work waits (task 532). */
-      test_every_runs: z.number().int().positive().nullable(),
-      test_max_hours: z.number().positive(),
-      test_review_threshold: z.number().int().positive(),
-      /**
-       * Review-queue gate (VM-88, switch VM-305): at the threshold a dev run that already claimed a task takes no new
-       * one and ends. false = the threshold only picks the next work run (a test run); running dev runs keep going.
-       */
-      review_gate: z.boolean(),
+    /**
+     * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
+     * context, or a share of its context window when ≤ 1. A work run past `warn` is told to finish its step, hand
+     * over and end (no new task; it ends succeeded "context limit"); past `critical` it gets a soft stop. A
+     * controller is refreshed past `warn` once idle and right after the turn past `critical`. An absolute threshold
+     * never exceeds 80 % (`warn`) / 95 % (`critical`) of a known window; `critical` null = none. See
+     * {@link contextThresholds}.
+     */
+    context_limits: z.strictObject({
+      dev: contextThreshold,
+      test: contextThreshold,
+      merge: contextThreshold,
+      research: contextThreshold,
+      design: contextThreshold,
+      controller: contextThreshold,
+      chat: contextThreshold,
+      global_controller: contextThreshold,
+    } satisfies Record<ContextKind, typeof contextThreshold>),
+    /**
+     * Work cycles (task VM-1606, proposal VM-1592 §4.5): a cycle is a batch of at most `size` tasks dev runs take and
+     * one test pass verifies. Room = `size` − the tasks in the filling cycle (dev tasks in progress or in review, not
+     * verified yet); without room `tasks/next` and `start` answer 409 `cycle_full` and the next work run is a test
+     * run. A cycle closes early `max_hours` after its oldest task reached review.
+     */
+    cycle: obj({
+      size: z.number().int().min(1).max(100),
+      max_hours: z.number().positive(),
     }),
     require_test_verification: z.boolean(),
+    /**
+     * Pre-merge gate (task VM-1696): a branch whose changed paths touch a shared area (`shared_paths`: a file, a
+     * directory ending in `/`, or a glob with `*` within a path segment and `**` across them), more than
+     * `max_packages` packages (`packages/<name>`, `apps/<name>`, `libs/<name>`, `services/<name>`) or carries more than
+     * `max_tasks` tasks gets `commands` run on it, merged with the current `merge_to`, before it merges. No commands =
+     * off (the default). See `preGateDecision` (`merge-gate.ts`).
+     */
+    merge: obj({
+      pre_gate: obj({
+        shared_paths: z.array(z.string().trim().min(1).max(300)).max(200),
+        max_packages: z.number().int().min(1).max(100).nullable(),
+        max_tasks: z.number().int().min(1).max(100).nullable(),
+        commands: z.array(z.string().trim().min(1).max(1000)).max(20),
+      }),
+    }),
     /**
      * Retrospectives (task VM-15): after this many tasks reached `done` since the previous retrospective, the master
      * files a research task that analyses the period's failures and files proposals. null = off (the default).
@@ -373,23 +402,21 @@ function build() {
      * Duplicate tasks (task VM-1021): a create through the API is compared with the project's open tasks — a normalised
      * exact title, or a lexical similarity (title trigrams, description words; no LLM) from `threshold` on (null = exact
      * titles only). Runs are refused (`duplicate_task`), the owner and controllers warned (`possible_duplicate`,
-     * `allow_duplicate` proceeds); a run repeating a create of the same title within `window_minutes` gets its first
-     * task back (0 = off).
+     * `allow_duplicate` proceeds); a run repeating a create of the same title within `DUPLICATES_WINDOW_MINUTES` (10)
+     * gets its first task back.
      */
     duplicates: obj({
       enabled: z.boolean(),
       threshold: z.number().min(0.5).max(1).nullable(),
-      window_minutes: z.number().int().min(0).max(1440),
     }),
     stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
     /**
      * Automatic failure diagnosis (task VM-1022): a failed run or merge problem goes to the controller (`act`), only
-     * to the owner as a notice (`notify`), or nowhere (`off`); at most `diagnoses_per_hour` new causes per project
+     * to the owner as a notice (`notify`), or nowhere (`off`); at most `DIAGNOSES_PER_HOUR` (6) new causes per project
      * reach the controller, the rest go to the owner.
      */
     failures: obj({
       auto_diagnose: z.enum(AUTO_DIAGNOSE_MODES),
-      diagnoses_per_hour: z.number().int().min(1).max(100),
     }),
     limits: obj({
       on_limit: z.enum(ON_LIMIT_POLICIES),
@@ -430,6 +457,8 @@ function build() {
               providers: z.array(provider).optional(),
               types: z.array(z.string().min(1)).optional(),
               labels: z.array(z.string().min(1)).optional(),
+              /** Task sizes (VM-1659): S/M/L. */
+              sizes: z.array(z.enum(['S', 'M', 'L'])).optional(),
               min_attempts: z.number().int().nonnegative().optional(),
               /** Share of `budget.daily_usd` spent today, 0–100. */
               min_budget_pct: z.number().min(0).max(100).optional(),
@@ -714,21 +743,16 @@ function build() {
     prompt_builder: obj({
       extra: extraText,
       dev: obj({
-        /** Run the tests covering the change before each commit. */
-        targeted_tests: z.boolean(),
         /**
-         * What a dev run verifies (task VM-1031, owner 2026-12-06): `targeted` = typecheck, the tests of the touched files
-         * and packages, lint of the changed files; `full` = also the full unit suite once before finishing. Never e2e.
+         * What a dev run verifies before each task goes to review (tasks VM-1031, VM-1602, proposal VM-1592 §4.6):
+         * `minimal` = typecheck/build of the touched packages, lint of the changed files and only the tests the task
+         * added or changed; `targeted` = also the tests covering the touched files and packages; `full` = also the
+         * project's full quality gate including e2e (skipped for docs-only changes). Below `full` the run container
+         * refuses e2e (the e2e guard); test runs run it.
          */
         verification: z.enum(DEV_VERIFICATION),
-        /** e2e/Playwright in dev runs (VM-1031): off by default, the run container refuses it; test runs run e2e. */
-        allow_e2e: z.boolean(),
-        /** The project's full quality gate before finishing (`never` by default since VM-1031: test runs run it). */
-        full_gate: z.enum(['always', 'if_code_changed', 'never']),
         /** Real-browser checks of changed pages. */
         ui_checks: z.enum(['changed_pages', 'off']),
-        /** Most tasks per run (null = while there is work). */
-        max_tasks: z.number().int().min(1).max(100).nullable(),
         /** Parallel subagents the agent may use (null = not mentioned, 0 = none). */
         subagents: z.number().int().min(0).max(8).nullable(),
         /** Actions the agent must not take. */
@@ -736,11 +760,13 @@ function build() {
         extra: extraText,
       }),
       test: obj({
-        /** Most review tasks a test run verifies, oldest first (task 532). */
-        max_tasks: z.number().int().min(1).max(100),
-        /** Full suites every test run, or only when tasks wait in review. */
-        full_suite: z.enum(['every_session', 'when_review']),
-        browser_checks: z.enum(['always', 'never']),
+        /**
+         * What one test pass runs (task VM-1602): `queue` = per task its acceptance, the tests covering its changes, the
+         * e2e specs its handoff names plus the affected tier and browser checks of the pages it changed; `full` = also
+         * the full suites and quality gate once per pass, browser checks of the app and exploration of `focus`.
+         * Projects without a web UI skip the browser checks.
+         */
+        verification: z.enum(TEST_VERIFICATION),
         /** Test runs may add or fix tests (never product code). */
         may_write_tests: z.boolean(),
         /** Areas for exploratory testing. */
@@ -797,18 +823,13 @@ function build() {
         .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
         .nullable(),
       /**
-       * A read-only token (vault secret) machines that join use to pull the node image (task VM-268); null = they pull
-       * anonymously (public packages).
+       * A read-only token (vault secret) for pulls from the registry (task VM-268); null = anonymous pulls (public
+       * packages).
        */
       pull_secret: z
         .string()
         .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
         .nullable(),
-      /**
-       * Build the master's node and run images for every joined architecture right after a deploy, while the nodes
-       * are still connected on the previous protocol (task VM-553): the registry then has them when a node updates.
-       */
-      prebuild_node_images: z.boolean(),
     }),
     /** Owner UI preferences (task 529). */
     ui: obj({
@@ -836,15 +857,6 @@ function build() {
       /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
       work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
       quiet_hours: z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM').nullable(),
-      /**
-       * Work windows per work mode (`HH:MM-HH:MM`, task VM-188), inside the project's `work_windows`; empty = any time.
-       * The mode choice skips a mode outside its windows, so the next mode with work may run.
-       */
-      mode_windows: obj({
-        dev: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
-        test: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
-        merge: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
-      }),
     }),
     /**
      * Inbox auto-resolve (SPEC §17.24): minutes until the default option applies, per type and urgency; null = never.
@@ -862,6 +874,12 @@ function build() {
          */
         assumption: minutesOrNever,
       }),
+      /**
+       * Which agent decisions (`vibem assume`) become an inbox card (task VM-1621): `risky_only` = only those the run
+       * marks `--risky` (risky or hard to undo), `all` = every one, `off` = none. The others are recorded confirmed
+       * (Archive, reviewable), on the task and in the daily digest.
+       */
+      assumption_cards: z.enum(['off', 'risky_only', 'all']),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
       /**
@@ -896,128 +914,8 @@ function build() {
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
       /** The morning digest as an inbox item (task VM-200): an overnight summary built by code; off = push only. */
       digest_inbox: z.boolean(),
-      /**
-       * Telegram bot (task 88): the vault secret holding the bot token and the chat it writes to (the owner's chat
-       * with the bot).
-       */
-      telegram: obj({
-        bot_token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        chat_id: z
-          .string()
-          .regex(/^-?\d{1,20}$/, 'a numeric chat id')
-          .nullable(),
-        /**
-         * Two-way chat with the global controller (task VM-842): messages in the chat that answer no item go to the
-         * global controller and its replies come back. Approvals it asks for are answered in VibeMachine only.
-         */
-        controller_chat: z.boolean(),
-      }),
-      /**
-       * ntfy (task 289, decision 48): server (public ntfy.sh or self-hosted), topic, optional access token secret.
-       * Answer buttons call the master's signed answer URL, so the phone must reach `ui_url`.
-       */
-      ntfy: obj({
-        server: z.url().refine((u) => /^https?:\/\//.test(u), 'an http(s) URL'),
-        topic: z
-          .string()
-          .regex(/^[A-Za-z0-9_-]{1,64}$/, 'letters, digits, _ and -')
-          .nullable(),
-        token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-      }),
-      /**
-       * Discord (task VM-839): the vault secret holding a channel webhook's URL — or a bot token, then with the
-       * channel id the bot posts to. Messages link to the item in VibeMachine; Discord has no answer buttons.
-       */
-      discord: obj({
-        secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        channel_id: z
-          .string()
-          .regex(/^\d{5,25}$/, 'a numeric channel id')
-          .nullable(),
-      }),
-      /**
-       * Slack (task VM-840): the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`), then with
-       * the channel id the bot posts to — and optionally an app-level token (`xapp-…`, Socket Mode) that brings the
-       * answer buttons: presses arrive over Slack's WebSocket, so the master needs no public address.
-       */
-      slack: obj({
-        secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        channel_id: z
-          .string()
-          .regex(/^[CDG][A-Z0-9]{6,20}$/, 'a Slack channel id (C…, G… or D…)')
-          .nullable(),
-        app_token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-      }),
-      /**
-       * Matrix (task VM-840): homeserver URL, the vault secret holding the access token of the account that posts, and
-       * the room (`!id:server` or `#alias:server`) it has joined. Messages link to the item; no answer buttons.
-       */
-      matrix: obj({
-        homeserver: z
-          .url()
-          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
-          .nullable(),
-        token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        room: z
-          .string()
-          .regex(/^[!#][^:\s]{1,200}:[^\s]{1,250}$/, 'a room id (!id:server) or alias (#name:server)')
-          .nullable(),
-      }),
-      /**
-       * Email (task VM-841): the SMTP server as `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
-       * TLS, 465); `security` overrides (`none` for a local relay); the login and the vault secret with its password;
-       * sender and recipients. Digests arrive as one message.
-       */
-      smtp: obj({
-        server: z
-          .string()
-          .regex(/^smtps?:\/\/[^\s/:]+(?::\d{1,5})?\/?$/, 'smtp://host[:port] or smtps://host[:port]')
-          .nullable(),
-        security: z.enum(['starttls', 'tls', 'none']).nullable(),
-        username: z.string().min(1).max(200).nullable(),
-        password_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        from: z
-          .string()
-          .regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/, 'an email address')
-          .nullable(),
-        to: z.array(z.string().regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/, 'an email address')).max(20),
-        allow_self_signed: z.boolean(),
-      }),
-      /**
-       * Signed generic webhook (task VM-841): the receiver's URL and the vault secret that signs every delivery
-       * (`X-VibeMachine-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`).
-       */
-      webhook: obj({
-        url: z
-          .url()
-          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
-          .nullable(),
-        secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-      }),
+      // The channels' own settings (telegram, ntfy, discord, slack, matrix, smtp, webhook) live on their integration
+      // rows since Settings v2 (VM-1693); the stored keys are dropped with a notice (`migrateConfigLayer`).
       /**
        * Where the owner opens VibeMachine (e.g. http://192.0.2.10:3100): "Open" links in Telegram and ntfy and the
        * address ntfy answer buttons call; null = no links or buttons.
@@ -1223,20 +1121,6 @@ function build() {
       /** Days a workshop stays dormant before it is archived; null = never. */
       archive_after_days: z.number().int().positive().nullable(),
     }),
-    /** Work runs (dev/test/merge/research) on the node (task VM-338). */
-    runs: obj({
-      /**
-       * After a work run's result with a background job still pending (Claude `run_in_background`, `Monitor`), the
-       * session's stdin stays open at most this long for the job's notification turn; 0 = never hold for jobs.
-       */
-      background_hold_minutes: z.number().int().min(0).max(240),
-      /**
-       * After a work run's final result (stdin closed, nothing held) the session should exit; leftover background
-       * commands keep it alive. After this long the node stops it with what it left and ends the run normally (task
-       * VM-966).
-       */
-      leftover_grace_minutes: z.number().int().min(1).max(240),
-    }),
     /** Controller and chat sessions (task VM-957). */
     sessions: obj({
       /**
@@ -1308,14 +1192,14 @@ function build() {
      * `vX.Y.Z-rc.N` and nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, VM-1360; `main`, its old name, is read as
      * `prerelease` by {@link normalizeConfigLayer})
      * and the GitHub release notes, shows it in Settings › Updates & backups and in the Updates
-     * inbox item. `auto_apply` starts the self-update pipeline by itself (off: notify only). Master-wide: only the
-     * global value counts.
+     * inbox item with `command` (`{tag}` = the release's image tag; empty: the `install.sh --update` line of an
+     * install.sh install). Nothing installs by itself (VM-1582). Master-wide: only the global value counts.
      */
     updates: obj({
       check: z.boolean(),
       channel: z.enum(['stable', 'prerelease']),
       interval_hours: z.number().int().min(1).max(168),
-      auto_apply: z.boolean(),
+      command: z.string().max(500).nullable(),
     }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     /**
@@ -1383,17 +1267,23 @@ function build() {
       >,
     ),
     parallel: obj({
-      max_lanes: z.number().int().min(1).max(8),
       /**
-       * Test sessions run beside dev runs (task VM-183, owner 2026-11-30): false (default) = a test session runs alone;
-       * true = dev runs keep starting while one runs and it starts while dev runs are active. Owner-only.
+       * Dev runs of the project at once, lanes included (VM-1642, was `dev_runs`, decision 57; proposal VM-1592 §4.2):
+       * 1 (default) = one stream of work; more = open lanes and automatic parallel runs up to this many. Owner-only.
        */
-      concurrent_test: z.boolean(),
+      dev_runs: z.number().int().min(1).max(8),
       /**
-       * Test sessions of the project at once (task VM-333, owner 2026-12-01): 1 (default) = one; more split the review
-       * queue between concurrent test runs, each started only when enough unclaimed review tasks wait. Owner-only.
+       * Test passes beside dev (VM-1608, was `concurrent_test`, VM-183): `beside_dev` (default) = the next work cycle
+       * fills while the previous one is tested; `exclusive` = a test pass runs alone, dev waits until it ends.
+       * Owner-only.
        */
-      max_test_sessions: z.number().int().min(1).max(8),
+      tests: z.enum(PARALLEL_TESTS),
+      /**
+       * Test sessions of the project at once (VM-1608, was `max_test_sessions`, VM-333): 1 (default) = one; more split
+       * the cycle's review tasks between concurrent test runs, each started only when enough unclaimed tasks wait.
+       * Owner-only.
+       */
+      test_sessions: z.number().int().min(1).max(8),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1414,6 +1304,11 @@ function build() {
       agent: obj({ max_token_cap: z.number().int().min(1000).max(10_000_000) }),
     }),
     guards: obj({
+      /**
+       * Guard level (VM-1684, Settings v2): `strict` takes {@link STRICT_RUN_GUARDS} for every run guard no layer sets
+       * (about half the creations and calls, no own raise); `normal` the built-in numbers. A value a layer sets wins.
+       */
+      level: z.enum(GUARD_LEVELS),
       /** Work runs by mode. */
       run: byMode(runGuardLimits),
       /** Controller and chat runs (higher limits). */
@@ -1497,24 +1392,18 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
-      min_minutes_for_new_task: 30,
-      warn_before_minutes: 15,
     },
     test: {
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
-      min_minutes_for_new_task: 15,
-      warn_before_minutes: 15,
     },
     merge: {
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
-      min_minutes_for_new_task: 0,
-      warn_before_minutes: 15,
     },
     research: {
       enabled: true,
@@ -1522,8 +1411,6 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
-      min_minutes_for_new_task: 20,
-      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -1536,8 +1423,6 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
-      min_minutes_for_new_task: 20,
-      warn_before_minutes: 15,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['design'],
@@ -1550,16 +1435,25 @@ export const DEFAULT_CONFIG: Config = {
     provider: 'claude',
     model: 'claude-opus-5-5',
     effort: 'medium',
-    refresh_after: 0.8,
-    refresh_after_tokens: null,
   },
-  alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true },
+  context_limits: {
+    dev: { warn: 300_000, critical: 600_000 },
+    test: { warn: 300_000, critical: 600_000 },
+    merge: { warn: 300_000, critical: 600_000 },
+    research: { warn: 400_000, critical: 700_000 },
+    design: { warn: 400_000, critical: 700_000 },
+    controller: { warn: 400_000, critical: 700_000 },
+    chat: { warn: 400_000, critical: 700_000 },
+    global_controller: { warn: 400_000, critical: 700_000 },
+  },
+  cycle: { size: 10, max_hours: 4 },
   require_test_verification: true,
+  merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
-  duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 },
+  duplicates: { enabled: true, threshold: 0.85 },
   stall: { limit: 3, cooldown_minutes: 60 },
-  failures: { auto_diagnose: 'act', diagnoses_per_hour: 6 },
+  failures: { auto_diagnose: 'act' },
   limits: {
     on_limit: 'wait',
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
@@ -1602,19 +1496,15 @@ export const DEFAULT_CONFIG: Config = {
         reason: 'architecture task: more effort',
       },
       {
-        when: { modes: ['dev'], types: ['chore'], providers: ['claude'] },
-        set: { model: 'claude-sonnet-5-5', effort: 'low' },
-        reason: 'chore: cheaper model',
-      },
-      {
-        when: { modes: ['dev'], labels: ['small'], providers: ['claude'] },
+        // Size S (VM-1659; replaces the `small` label rule, whose tasks the migration made size S).
+        when: { modes: ['dev'], sizes: ['S'], providers: ['claude'] },
         set: { model: 'claude-sonnet-5-5' },
-        reason: 'small task: cheaper model',
+        reason: 'size S: cheaper model',
       },
       {
-        when: { min_budget_pct: 80, providers: ['claude'] },
-        set: { model: 'claude-sonnet-5-5', effort: 'low' },
-        reason: '80 % of the daily budget spent: cheaper model',
+        when: { modes: ['dev'], sizes: ['L'] },
+        set: { effort: 'high' },
+        reason: 'size L: more effort',
       },
     ],
     providers: {
@@ -1754,20 +1644,14 @@ export const DEFAULT_CONFIG: Config = {
   prompt_builder: {
     extra: null,
     dev: {
-      targeted_tests: true,
       verification: 'targeted',
-      allow_e2e: false,
-      full_gate: 'never',
       ui_checks: 'changed_pages',
-      max_tasks: 10,
       subagents: null,
       forbid: [],
       extra: null,
     },
     test: {
-      max_tasks: 10,
-      full_suite: 'every_session',
-      browser_checks: 'always',
+      verification: 'full',
       may_write_tests: true,
       focus: [],
       forbid: [],
@@ -1785,7 +1669,6 @@ export const DEFAULT_CONFIG: Config = {
     username: null,
     secret: null,
     pull_secret: null,
-    prebuild_node_images: true,
   },
   ui: { send_with: 'enter' },
   attachments: {
@@ -1801,7 +1684,6 @@ export const DEFAULT_CONFIG: Config = {
     timezone: null,
     work_windows: [],
     quiet_hours: '23:00-08:00',
-    mode_windows: { dev: [], test: [], merge: [] },
   },
   inbox: {
     auto_resolve_minutes: {
@@ -1811,6 +1693,7 @@ export const DEFAULT_CONFIG: Config = {
       blocked: { low: null, normal: null, urgent: null },
       assumption: 2880,
     },
+    assumption_cards: 'risky_only',
     pause_in_quiet_hours: false,
     stale: 'auto',
     stale_resolve_minutes: 60,
@@ -1822,21 +1705,6 @@ export const DEFAULT_CONFIG: Config = {
     allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
     digest: '08:30',
     digest_inbox: true,
-    telegram: { bot_token_secret: null, chat_id: null, controller_chat: false },
-    ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
-    discord: { secret: null, channel_id: null },
-    slack: { secret: null, channel_id: null, app_token_secret: null },
-    matrix: { homeserver: null, token_secret: null, room: null },
-    smtp: {
-      server: null,
-      security: null,
-      username: null,
-      password_secret: null,
-      from: null,
-      to: [],
-      allow_self_signed: false,
-    },
-    webhook: { url: null, secret: null },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {
@@ -1910,14 +1778,13 @@ export const DEFAULT_CONFIG: Config = {
   },
   config_sync: { enabled: false, milestones: false },
   workshop: { sleep_after_days: 14, archive_after_days: null },
-  runs: { background_hold_minutes: 10, leftover_grace_minutes: 5 },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   activity: { retention_days: 180 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
   whats_new: { smoke_check: false },
-  updates: { check: true, channel: 'stable', interval_hours: 6, auto_apply: false },
+  updates: { check: true, channel: 'stable', interval_hours: 6, command: null },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },
@@ -1945,10 +1812,11 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
+  parallel: { dev_runs: 1, tests: 'beside_dev', test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {
+    level: 'normal',
     run: {
       dev: {
         api_calls: 3000,
@@ -2003,21 +1871,51 @@ export const DEFAULT_CONFIG: Config = {
   history: { retention_days: { task: 90, project: null, milestone: null, config: null } },
 };
 
-/** Threshold when the share cannot be applied: no context window known for the session's model (task VM-78). */
-export const REFRESH_FALLBACK_TOKENS = 150_000;
+/** A share threshold without a known context window: the window assumed (task VM-78/VM-1679). */
+export const CONTEXT_FALLBACK_WINDOW = 200_000;
+/** An absolute threshold never goes past this share of a known window (task VM-1679). */
+export const CONTEXT_CAP = { warn: 0.8, critical: 0.95 } as const;
+
+/** A session kind with context thresholds (task VM-1679). */
+export type ContextKind = (typeof CONTEXT_KINDS)[number];
+
+/** The thresholds of a session kind: the project controller of the internal project is the global controller. */
+export function contextKind(mode: string, internal = false): ContextKind {
+  if (mode === 'controller' && internal) return 'global_controller';
+  return (CONTEXT_KINDS as readonly string[]).includes(mode) ? (mode as ContextKind) : 'chat';
+}
 
 /**
- * The controller's automatic refresh threshold for a session (task VM-78): the legacy absolute
- * `refresh_after_tokens` when set, else `refresh_after` (a share of `window`, or absolute tokens when > 1); a share
- * without a known window falls back to {@link REFRESH_FALLBACK_TOKENS}.
+ * A session's context thresholds in tokens (task VM-1679): a value ≤ 1 is a share of `window` (of
+ * {@link CONTEXT_FALLBACK_WINDOW} when unknown), above 1 absolute tokens capped at {@link CONTEXT_CAP} of a known
+ * window, so a 400k threshold still applies to a 200k session. `critical` is never below `warn`; null = none.
  */
-export function refreshThreshold(
-  c: { refresh_after?: number | undefined; refresh_after_tokens?: number | null | undefined },
+export function contextThresholds(
+  t: { warn: number; critical: number | null },
   window: number | null | undefined,
-): { tokens: number; source: 'tokens' | 'share' | 'fallback' } {
-  if (c.refresh_after_tokens) return { tokens: c.refresh_after_tokens, source: 'tokens' };
-  const r = c.refresh_after ?? 0.8;
-  if (r > 1) return { tokens: Math.round(r), source: 'tokens' };
-  if (window && window > 0) return { tokens: Math.round(window * r), source: 'share' };
-  return { tokens: REFRESH_FALLBACK_TOKENS, source: 'fallback' };
+): { warn: number; critical: number | null } {
+  const known = window && window > 0 ? window : null;
+  const at = (v: number, cap: number): number =>
+    v <= 1 ? Math.round((known ?? CONTEXT_FALLBACK_WINDOW) * v) : Math.round(known ? Math.min(v, known * cap) : v);
+  const warn = at(t.warn, CONTEXT_CAP.warn);
+  const critical = t.critical === null ? null : Math.max(warn, at(t.critical, CONTEXT_CAP.critical));
+  return { warn, critical };
 }
+
+/**
+ * The run guards of `guards.level: strict` (VM-1684): half the built-in limits of each mode (at least 1) and no own
+ * task-limit raise.
+ */
+export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
+    mode,
+    {
+      api_calls: Math.max(1, Math.floor(g.api_calls / 2)),
+      tasks_created: Math.max(1, Math.floor(g.tasks_created / 2)),
+      inbox_items: Math.max(1, Math.floor(g.inbox_items / 2)),
+      prompt_edits: Math.max(1, Math.floor(g.prompt_edits / 2)),
+      memory_entries: Math.max(1, Math.floor(g.memory_entries / 2)),
+      self_raise_max: null,
+    },
+  ]),
+) as Config['guards']['run'];

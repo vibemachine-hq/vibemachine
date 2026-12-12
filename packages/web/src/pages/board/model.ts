@@ -4,7 +4,17 @@
  * form ↔ request bodies and the create / edit / move flows over the typed client (If-Match on every write).
  */
 import type { QueryClient } from '@tanstack/react-query';
-import type { InboxItem, LaneView, Task, TaskAction, TaskCreate, TaskPatch, TaskStatus, TaskType } from '@vibem/shared';
+import type {
+  InboxItem,
+  LaneView,
+  Task,
+  TaskAction,
+  TaskCreate,
+  TaskPatch,
+  TaskSize,
+  TaskStatus,
+  TaskType,
+} from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
@@ -71,6 +81,23 @@ export const NOTE_ACTIONS: ReadonlySet<TaskAction> = new Set(['block', 'reject']
 export function legalActions(task: Pick<Task, 'status' | 'owner_review'>): TaskAction[] {
   const order: TaskAction[] = ['start', 'review', 'verify', 'done', 'reject', 'reopen', 'unready', 'block', 'cancel'];
   return order.filter((a) => ACTION_FROM[a].includes(task.status) && (a !== 'verify' || task.owner_review));
+}
+
+/** The phone drawer's action bar picks from these first (VM-1629, design VM-1598 §3), the rest go to its ⋯ sheet. */
+const BAR_FIRST: readonly TaskAction[] = ['start', 'review', 'verify', 'done', 'reject', 'reopen'];
+
+/**
+ * Phones (VM-1630): the task drawer's sticky action bar — the run button when there is one to offer (start / refused /
+ * held), then the status's primary actions (two without a run button, one with it); every other legal action goes to
+ * the ⋯ sheet, Cancel last.
+ */
+export function barActions(
+  task: Pick<Task, 'status' | 'owner_review'>,
+  run: 'start' | 'refused' | 'held' | null,
+): { run: 'start' | 'refused' | 'held' | null; actions: TaskAction[]; rest: TaskAction[] } {
+  const legal = legalActions(task);
+  const actions = BAR_FIRST.filter((a) => legal.includes(a)).slice(0, run ? 1 : 2);
+  return { run, actions, rest: legal.filter((a) => !actions.includes(a)) };
 }
 
 export type Move = { ok: true; action: TaskAction; note: boolean } | { ok: false; reason: string };
@@ -353,7 +380,18 @@ export interface Flag {
   tone: FlagTone;
 }
 
-/** Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review. */
+/** `merged 1a2b3c4` (the newest repo merge; `+N` more repos) or `not merged yet` (VM-1647). */
+export function mergedFlag(t: Pick<Task, 'merged'>): Flag {
+  const merges = Object.values(t.merged ?? {}).sort((a, b) => (a.at < b.at ? 1 : -1));
+  if (!merges.length) return { label: 'not merged yet', tone: 'tx2' };
+  const more = merges.length > 1 ? ` +${merges.length - 1}` : '';
+  return { label: `merged ${merges[0]!.sha.slice(0, 7)}${more}`, tone: 'green' };
+}
+
+/**
+ * Card flags (DESIGN TaskCard): blocked, waiting, verified, rejected (attempts > 0 while open), owner review, merged /
+ * not merged yet on review cards.
+ */
 export function taskFlags(t: Task): Flag[] {
   const flags: Flag[] = [];
   if (t.status === 'blocked') flags.push({ label: 'blocked', tone: 'ac' });
@@ -365,6 +403,8 @@ export function taskFlags(t: Task): Flag[] {
   if (t.owner_review && t.status !== 'done' && t.status !== 'cancelled') {
     flags.push({ label: 'owner review', tone: 'yellow' });
   }
+  // Workflow v2 per-task merge (VM-1647): a review card says whether its work is on the merge branch yet.
+  if (t.status === 'review') flags.push(mergedFlag(t));
   // Untrusted external content (VM-844): until approved it never becomes work for a run.
   if (t.untrusted) flags.push({ label: 'untrusted', tone: t.trust_approved_by ? 'yellow' : 'red' });
   return flags;
@@ -474,6 +514,8 @@ export interface BoardFilter {
   /** Only blocked / waiting tasks (`?stuck=1`, task 535). */
   stuck: boolean;
   showCancelled: boolean;
+  /** Tasks of one work cycle (`?cycle=14`, VM-1647); null = all. */
+  cycle: number | null;
 }
 
 export const NO_FILTER: BoardFilter = {
@@ -485,14 +527,16 @@ export const NO_FILTER: BoardFilter = {
   q: '',
   stuck: false,
   showCancelled: false,
+  cycle: null,
 };
 
-/** Board filter from the URL (`?milestone=&source=&label=&mode=&type=&q=&stuck=1&cancelled=1`). */
+/** Board filter from the URL (`?milestone=&source=&label=&mode=&type=&q=&stuck=1&cancelled=1&cycle=`). */
 export function parseFilter(params: URLSearchParams): BoardFilter {
   const get = (k: string) => params.get(k) || null;
   const source = get('source');
   const mode = get('mode');
   const type = get('type');
+  const cycle = Number(get('cycle'));
   return {
     milestone: get('milestone'),
     source: source && (SOURCE_KINDS as readonly string[]).includes(source) ? source : null,
@@ -502,6 +546,7 @@ export function parseFilter(params: URLSearchParams): BoardFilter {
     q: params.get('q') ?? '',
     stuck: params.get('stuck') === '1',
     showCancelled: params.get('cancelled') === '1',
+    cycle: Number.isInteger(cycle) && cycle > 0 ? cycle : null,
   };
 }
 
@@ -513,18 +558,19 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
   if (f.mode && t.mode !== f.mode) return false;
   if (f.type && t.type !== f.type) return false;
   if (f.stuck && t.status !== 'blocked' && t.status !== 'waiting') return false;
+  if (f.cycle !== null && t.cycle_seq !== f.cycle) return false;
   const q = f.q.trim().toLowerCase();
   if (q && !`${t.key} ${t.title} ${t.description}`.toLowerCase().includes(q)) return false;
   return true;
 }
 
 export function isFiltered(f: BoardFilter): boolean {
-  return Boolean(f.milestone || f.source || f.label || f.mode || f.type || f.stuck || f.q.trim());
+  return Boolean(f.milestone || f.source || f.label || f.mode || f.type || f.stuck || f.cycle !== null || f.q.trim());
 }
 
 /** One active filter as a removable chip (VM-1441): its URL key and its text ("Milestone: M5"). */
 export interface ActiveFilter {
-  key: 'milestone' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
+  key: 'milestone' | 'cycle' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
   text: string;
 }
 
@@ -539,6 +585,7 @@ export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>
       key: 'milestone',
       text: f.milestone === 'none' ? 'No milestone' : `Milestone: ${msKey.get(f.milestone) ?? '?'}`,
     });
+  if (f.cycle !== null) out.push({ key: 'cycle', text: `Cycle ${f.cycle}` });
   if (f.source) out.push({ key: 'source', text: `Source: ${f.source}` });
   if (f.label) out.push({ key: 'label', text: `Label: ${f.label}` });
   if (f.mode) out.push({ key: 'mode', text: `Mode: ${f.mode}` });
@@ -549,13 +596,20 @@ export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>
 }
 
 /** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */
-export const FILTER_KEYS = ['milestone', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
+export const FILTER_KEYS = ['milestone', 'cycle', 'source', 'label', 'mode', 'type', 'q', 'stuck'] as const;
 
 /** The board's search params without any filter (task 336: one update, not one per key from stale params). */
 export function clearedFilters(params: URLSearchParams): URLSearchParams {
   const next = new URLSearchParams(params);
   for (const k of FILTER_KEYS) next.delete(k);
   return next;
+}
+
+/** The work cycles the project's tasks belong to, newest first (VM-1647). */
+export function allCycles(tasks: readonly Task[]): number[] {
+  return [...new Set(tasks.flatMap((t) => (typeof t.cycle_seq === 'number' ? [t.cycle_seq] : [])))].sort(
+    (a, b) => b - a,
+  );
 }
 
 /** Every label used in the project, sorted. */
@@ -573,9 +627,13 @@ export interface TaskForm {
   acceptance: string;
   type: TaskType;
   priority: number;
+  /** S/M/L (VM-1659). */
+  size: TaskSize;
   milestone_id: string;
   /** Comma-separated. */
   labels: string;
+  /** Repo paths the task will change (VM-1643), one glob per line. */
+  paths: string;
   mode: 'dev' | 'test' | 'any';
   owner_review: boolean;
   /** Comma- or space-separated task keys. */
@@ -593,8 +651,10 @@ export const EMPTY_FORM: TaskForm = {
   acceptance: '',
   type: 'feature',
   priority: 2,
+  size: 'M',
   milestone_id: '',
   labels: '',
+  paths: '',
   mode: 'any',
   owner_review: false,
   depends_on: '',
@@ -630,8 +690,10 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     acceptance: t.acceptance.join('\n'),
     type: t.type,
     priority: t.priority,
+    size: t.size ?? 'M',
     milestone_id: t.milestone_id ?? '',
     labels: t.labels.join(', '),
+    paths: (t.paths ?? []).join('\n'),
     mode: t.mode,
     owner_review: t.owner_review,
     depends_on: t.depends_on.map((id) => keyOf(id) ?? id).join(', '),
@@ -666,6 +728,7 @@ export function createBody(f: TaskForm): TaskCreate {
     title: f.title.trim(),
     type: f.type,
     priority: f.priority,
+    ...(f.size !== 'M' ? { size: f.size } : {}),
     mode: f.mode,
     status: f.status,
     source: 'owner',
@@ -677,6 +740,8 @@ export function createBody(f: TaskForm): TaskCreate {
   if (f.milestone_id) body.milestone_id = f.milestone_id;
   const labels = labelList(f.labels);
   if (labels.length) body.labels = labels;
+  const paths = lines(f.paths);
+  if (paths.length) body.paths = paths;
   const deps = list(f.depends_on);
   if (deps.length) body.depends_on = deps;
   if (f.parent.trim()) body.parent_id = f.parent.trim();
@@ -693,9 +758,12 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (acc.join('\n') !== lines(before.acceptance).join('\n')) p.acceptance = acc;
   if (after.type !== before.type) p.type = after.type;
   if (after.priority !== before.priority) p.priority = after.priority;
+  if (after.size !== before.size) p.size = after.size;
   if (after.milestone_id !== before.milestone_id) p.milestone_id = after.milestone_id || null;
   const labels = labelList(after.labels);
   if (labels.join('\n') !== labelList(before.labels).join('\n')) p.labels = labels;
+  const paths = lines(after.paths);
+  if (paths.join('\n') !== lines(before.paths).join('\n')) p.paths = paths;
   if (after.mode !== before.mode) p.mode = after.mode;
   if (after.owner_review !== before.owner_review) p.owner_review = after.owner_review;
   const deps = list(after.depends_on).map((d) => d.toUpperCase());
@@ -874,4 +942,30 @@ export function assumptionText(text: string): string {
   const rest = m[1]!;
   const head = body.slice(0, m.index);
   return /^changed\b/.test(rest) ? `${head} — ${rest}` : head;
+}
+
+/** Done on phones (VM-1628): folded to its header; then the latest N; then all ("Older…"). */
+export const PHONE_DONE_FIRST = 20;
+export type PhoneDone = 'folded' | 'latest' | 'all';
+
+/**
+ * The phone Kanban's groups (design VM-1598 Q2, task VM-1628): one column grouped in the order of what moves — In
+ * progress, Review, then the other columns as they are (To do, or Classic's backlog/ready/blocked/waiting), Done and
+ * Cancelled last.
+ */
+export function phoneGroups<V extends { column: Pick<BoardColumn, 'id' | 'target'> }>(views: readonly V[]): V[] {
+  const rank = (v: V, i: number) =>
+    v.column.target === 'in_progress'
+      ? -2
+      : v.column.target === 'review'
+        ? -1
+        : v.column.target === 'done'
+          ? 1000
+          : v.column.target === 'cancelled'
+            ? 1001
+            : i;
+  return views
+    .map((v, i) => [v, rank(v, i)] as const)
+    .sort((a, b) => a[1] - b[1])
+    .map(([v]) => v);
 }

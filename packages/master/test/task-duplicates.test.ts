@@ -115,15 +115,6 @@ describe('same-run repeated creates are idempotent', () => {
     const r = await create({ title: 'Flaky e2e: inbox swipe' }, runToken());
     expect(r.body.error.details?.duplicate_of).toBe(first.key);
   });
-
-  it('outside the window the repeat is a duplicate like any other (window_minutes 0 = off)', async () => {
-    configure({ window_minutes: 0 });
-    const dev = runToken();
-    const first = await add({ title: 'Flaky e2e: inbox swipe' }, dev);
-    const r = await create({ title: 'Flaky e2e: inbox swipe' }, dev);
-    expect(r.status).toBe(409);
-    expect(r.body.error.details?.duplicate_of).toBe(first.key);
-  });
 });
 
 describe('owner and controllers: a warning with candidates, allow_duplicate proceeds', () => {

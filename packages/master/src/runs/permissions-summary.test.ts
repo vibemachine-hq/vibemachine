@@ -35,7 +35,7 @@ describe('permissionsSummary (task VM-902)', () => {
 
   it('controllers: live, the role to show', () => {
     const text = permissionsSummary('global_controller', effectivePermissions({}, 'global_controller'), { live: true });
-    expect(text).toContain('## Your permissions (Global controller)\nAs configured now');
+    expect(text).toContain('## Your permissions (Controller)\nAs configured now');
     expect(text).toContain('`vibem permissions show --role global_controller`');
   });
 

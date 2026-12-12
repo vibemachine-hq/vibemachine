@@ -55,7 +55,7 @@ describe('test run continuation nudge (task VM-511)', () => {
     expect(nudges(run)[0]!.data).toMatchObject({
       waiting: 2,
       settled: 1,
-      max_tasks: DEFAULT_CONFIG.prompt_builder.test.max_tasks,
+      max_tasks: DEFAULT_CONFIG.cycle.size,
     });
 
     // Once per run: a second summary ends the run.
@@ -77,9 +77,9 @@ describe('test run continuation nudge (task VM-511)', () => {
     expect(testContinuation(deps(), testRun({ mode: 'dev' } as Partial<Run>), minutes(10))).toBeNull();
     expect(testContinuation(deps(), testRun({ status: 'succeeded' }), minutes(10))).toBeNull();
 
-    // max_tasks reached (project config prompt_builder.test.max_tasks = 1).
+    // The cycle size reached (project config cycle.size = 1; prompt_builder.test.max_tasks before VM-1606).
     mdb.repos.projects.update(projectId, {
-      config_overrides: { prompt_builder: { test: { max_tasks: 1 } } },
+      config_overrides: { cycle: { size: 1 } },
     } as never);
     const capped = testRun();
     tasks.act(a, 'verify', as(capped), 'ok');

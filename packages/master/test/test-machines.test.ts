@@ -95,6 +95,8 @@ class FakeMachines implements TestMachineHandler {
   archive = Buffer.alloc(0);
   calls: string[] = [];
   reaped: string[][] = [];
+  /** Lets the `slow` script print and end (VM-1562). */
+  release: (() => void) | undefined;
   async create(input: { id: string; run_id: string; memory_mb: number; expires_at: string }) {
     this.calls.push(`create ${input.id} ${input.memory_mb}`);
     const tm: NodeTestMachine = {
@@ -120,7 +122,11 @@ class FakeMachines implements TestMachineHandler {
     out: (stream: 'stdout' | 'stderr', lines: string[]) => void,
   ): Promise<NodeExecResult> {
     this.calls.push(`exec ${input.id} ${input.script}`);
-    if (input.script === 'long') {
+    if (input.script === 'slow') {
+      // VM-1562: output only once the test lets it go.
+      await new Promise<void>((resolve) => (this.release = resolve));
+      out('stdout', ['late']);
+    } else if (input.script === 'long') {
       // The node cuts a long output line into 4000-character pieces (LineSink); the master adds `out| ` (VM-1398).
       out('stdout', [LONG.slice(0, 4000), LONG.slice(4000, 8000), LONG.slice(8000)]);
     } else {
@@ -403,6 +409,50 @@ describe('test machines (task VM-534)', () => {
         (e.data as { command: string }).command !== 'long',
     )!;
     expect(ex.data).toMatchObject({ id, command: 'systemctl is-active docker; docker info | grep Server' });
+  });
+
+  it('following a script long-polls: one request waits for output or the end, not a poll every half second (VM-1562)', async () => {
+    const fake = new FakeMachines();
+    await connectNode('deck', fake);
+    await enable();
+    const run = newRun();
+    const id = `${run.id.slice(-8).toLowerCase()}-1`;
+    expect((await api('POST', `/runs/${run.id}/test-machines`, { node: 'deck' }, run.token)).status).toBe(201);
+    const exec = await api<JobAccepted>(
+      'POST',
+      `/runs/${run.id}/test-machines/${id}/exec`,
+      { script: 'slow' },
+      run.token,
+    );
+    expect(exec.status).toBe(202);
+    const url = (q: string) => `/runs/${run.id}/test-machines/${id}/exec/${exec.body.job_id}?${q}`;
+    await until(() => fake.release !== undefined);
+    // Nothing new: the request is held for wait_s, then answers with the running job and no lines.
+    const after =
+      (await api<TestMachineExecLog>('GET', url('after=0'), undefined, run.token)).body.lines.at(-1)?.seq ?? 0;
+    let t0 = Date.now();
+    const quiet = await api<TestMachineExecLog>('GET', url(`after=${after}&wait_s=1`), undefined, run.token);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
+    expect(quiet.body.lines).toEqual([]);
+    expect(quiet.body.job.status).toBe('running');
+    // Output while it waits: answered at once with it, long before wait_s.
+    t0 = Date.now();
+    const pending = api<TestMachineExecLog>('GET', url(`after=${after}&wait_s=20`), undefined, run.token);
+    setTimeout(() => fake.release!(), 300);
+    const woke = await pending;
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(woke.body.lines.map((l) => l.line)).toContain('out| late');
+    // An ended job answers at once; wait_s is capped at 30.
+    await until(
+      async () =>
+        (await api<TestMachineExecLog>('GET', url('after=0'), undefined, run.token)).body.job.status === 'succeeded',
+    );
+    t0 = Date.now();
+    const last = woke.body.lines.at(-1)!.seq;
+    const ended = await api<TestMachineExecLog>('GET', url(`after=${last + 1000}&wait_s=20`), undefined, run.token);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(ended.body.job.status).toBe('succeeded');
+    expect((await api('GET', url('wait_s=31'), undefined, run.token)).status).toBe(400);
   });
 
   it('removes the run’s machines when the run ends and reaps inactive runs’ machines on connect', async () => {

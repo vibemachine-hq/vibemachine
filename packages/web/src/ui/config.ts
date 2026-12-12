@@ -5,7 +5,7 @@
  * stores null).
  */
 import { settingMeta, type ConfigDocument } from '@vibem/shared';
-import { EXPLICIT_NULL } from '@vibem/shared/light';
+import { EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
 
@@ -30,7 +30,7 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
   {
     key: 'models',
     label: 'Modes & models',
-    prefixes: ['modes', 'controller', 'model_policy', 'alternation', 'require_test_verification', 'parallel'],
+    prefixes: ['modes', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'parallel'],
   },
   { key: 'limits', label: 'Limits & budget', prefixes: ['limits', 'budget', 'stall', 'resources', 'guards'] },
   {
@@ -59,7 +59,7 @@ export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
   {
     key: 'models',
     label: 'Models & policy',
-    prefixes: ['modes', 'controller', 'model_policy', 'alternation', 'require_test_verification', 'stall'],
+    prefixes: ['modes', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'stall'],
   },
   { key: 'limits', label: 'Limits & budgets', prefixes: ['limits', 'budget', 'resources', 'guards'] },
   { key: 'notifications', label: 'Notifications', prefixes: ['notifications'] },
@@ -336,4 +336,89 @@ export function configFieldErrors(details: unknown): Map<string, string> {
     if (!out.has(key)) out.set(key, message);
   }
   return out;
+}
+
+/** A per-mode key folded into its default (VM-1682): the modes that equal it, offered as "+ exception". */
+export interface FoldedDefault {
+  /** `<group>.<mode>[.<key>]` rows that equal the default and are not shown. */
+  hidden: { mode: string; row: ConfigRow }[];
+  /** Every mode's row, by mode (for following the default when it changes). */
+  modes: { mode: string; row: ConfigRow }[];
+}
+
+const json = (v: unknown) => JSON.stringify(v ?? null);
+
+/**
+ * Settings v2 (VM-1682, design `docs/design/settings-v2.md`): each per-mode key of a group in `MODE_DEFAULT_GROUPS`
+ * (`run_as.<mode>`, `network.<mode>.allow`, `guards.run.<mode>.api_calls`, …) shows as one `<group>.default[.<key>]`
+ * row — the value most modes have — plus a row for each mode that differs or has a pending edit. A key is folded only
+ * when every mode of its group has a row. `pending` values count as the mode's value. Returns the rows in place of
+ * the mode rows and, per default path, the modes it stands for.
+ */
+export function foldModeRows(
+  rows: readonly ConfigRow[],
+  pending: ReadonlyMap<string, PendingEdit> = new Map(),
+  /** A mode row that stays shown (a `?setting=` deep link to it). */
+  reveal: string | null = null,
+): { rows: ConfigRow[]; folded: Map<string, FoldedDefault> } {
+  const valueOf = (r: ConfigRow) => {
+    const p = pending.get(r.path);
+    return p?.kind === 'set' ? p.value : p?.kind === 'reset' ? (r.overridden.at(-1)?.value ?? r.value) : r.value;
+  };
+  // Every mode row of a group, keyed by `<group>.default[.<key>]`.
+  const sets = new Map<string, { mode: string; row: ConfigRow }[]>();
+  const keyOf = new Map<string, string>();
+  for (const r of rows) {
+    for (const g of MODE_DEFAULT_GROUPS) {
+      if (!r.path.startsWith(`${g.path}.`)) continue;
+      const rest = r.path.slice(g.path.length + 1);
+      const mode = rest.split('.')[0]!;
+      if (!g.modes.includes(mode)) continue;
+      const key = `${g.path}.${MODE_DEFAULT_KEY}${rest.slice(mode.length)}`;
+      sets.set(key, [...(sets.get(key) ?? []), { mode, row: r }]);
+      keyOf.set(r.path, key);
+      break;
+    }
+  }
+  const folded = new Map<string, FoldedDefault>();
+  const defaults = new Map<string, ConfigRow>();
+  const shown = new Set<string>();
+  for (const [key, list] of sets) {
+    const g = MODE_DEFAULT_GROUPS.find((x) => key.startsWith(`${x.path}.${MODE_DEFAULT_KEY}`))!;
+    if (list.length !== g.modes.length) {
+      for (const m of list) shown.add(m.row.path);
+      continue;
+    }
+    // The default: the value most modes have (the first such mode wins a tie); a pending default edit wins.
+    const counts = new Map<string, number>();
+    for (const m of list) counts.set(json(valueOf(m.row)), (counts.get(json(valueOf(m.row))) ?? 0) + 1);
+    const own = pending.get(key);
+    const top = list.reduce((best, m) =>
+      (counts.get(json(valueOf(m.row))) ?? 0) > (counts.get(json(valueOf(best.row))) ?? 0) ? m : best,
+    );
+    const value = own?.kind === 'set' ? own.value : valueOf(top.row);
+    const sources = new Set(list.filter((m) => json(valueOf(m.row)) === json(value)).map((m) => m.row.source));
+    defaults.set(key, {
+      path: key,
+      value,
+      source: sources.size === 1 ? [...sources][0]! : top.row.source,
+      overridden: [],
+    });
+    const hidden = list.filter(
+      (m) => json(valueOf(m.row)) === json(value) && !pending.has(m.row.path) && m.row.path !== reveal,
+    );
+    for (const m of list) if (!hidden.includes(m)) shown.add(m.row.path);
+    folded.set(key, { hidden, modes: list });
+  }
+  const out: ConfigRow[] = [];
+  const placed = new Set<string>();
+  for (const r of rows) {
+    const key = keyOf.get(r.path);
+    if (key && defaults.has(key) && !placed.has(key)) {
+      out.push(defaults.get(key)!);
+      placed.add(key);
+    }
+    if (!key || shown.has(r.path)) out.push(r);
+  }
+  return { rows: out, folded };
 }

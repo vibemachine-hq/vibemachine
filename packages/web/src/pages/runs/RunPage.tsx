@@ -5,12 +5,12 @@
  * active runs: control bar, processes, ports, child containers; tab Log (VM-55, `RunLog.tsx`: the system log, default
  * for failed runs); tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Node, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
-import { ChevronLeft, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
@@ -44,9 +44,11 @@ import {
   startFact,
   costText,
   liveTitle,
+  taskMergeLines,
 } from './model.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { OomRetryPills } from './OomRetry.js';
+import { ContextBar } from './RunContext.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView, useRunLog } from './RunLog.js';
@@ -55,7 +57,9 @@ import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
-import { useMediaQuery } from '../../ui/media.js';
+import { usePageStatus, useStatusStripOn } from '../../ui/StatusStrip.js';
+import { STATUS_ORDER } from '../../ui/status.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 
@@ -90,6 +94,8 @@ type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
   const [params, setParams] = useLiveSearchParams();
   const raw = params.get('tab');
+  // The phone frame's status strip (VM-1626) takes the read-only banner and the node-offline line.
+  const inStrip = useStatusStripOn();
   const q = useQuery({
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
@@ -109,6 +115,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   // Wide screens (the side column shows, lg) put the read-only banner beside the transcript, not above it (VM-1235):
   // the transcript column keeps its height at 1280×800.
   const wide = useMediaQuery(SIDE_QUERY);
+  const phone = useMediaQuery(PHONE_QUERY);
   const artifacts = useRunArtifacts(runId);
   const retry = useOomRetry(q.data);
   const laneId = q.data?.lane_id ?? null;
@@ -138,7 +145,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
   const down = names.nodeDown(run);
-  const banner = live && !run.takeover ? <ReadOnlyBanner run={run} down={down} /> : null;
+  const banner = live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} down={down} /> : null;
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const session = sessionLink(run, project);
@@ -154,8 +161,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
     );
   };
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <header className="flex flex-col gap-1.5">
+    <div className="flex min-w-0 flex-col gap-3 max-md:gap-2">
+      <header className="flex flex-col gap-1.5 max-md:gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <Link
             to={back}
@@ -216,17 +223,26 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             </span>
           ) : null}
         </div>
-        <RunMeta run={run} names={names} />
-        {down ? (
+        <PhoneFacts on={phone} run={run} project={project} names={names}>
+          <RunMeta run={run} names={names} />
+          {run.started_at ? <TimeBar run={run} project={project} /> : null}
+          {run.started_at ? <ContextBar run={run} project={project} /> : null}
+        </PhoneFacts>
+        {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
+        {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
             {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
           </p>
         ) : null}
-        {run.started_at ? <TimeBar run={run} project={project} /> : null}
-        {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{runReasonText(run)}</p> : null}
+        {run.reason || run.stamps?.soft_stop ? (
+          <p data-testid="run-reason" className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">
+            {run.reason ? runReasonText(run) : softStopText(run)}
+          </p>
+        ) : null}
         <RunActivityBlock run={run} />
       </header>
-      <div>
+      {/* Phones (VM-1632): 40 px tabs that stay on screen while the page scrolls. */}
+      <div className="max-md:sticky max-md:top-[calc(var(--vm-head,0px)-12px)] max-md:z-[5] max-md:bg-bg max-md:[&_button]:min-h-10">
         <Segmented<RunTab>
           fill
           label="Run view"
@@ -373,6 +389,58 @@ function SteerBox({ run, down }: { run: Run; down: Node | null }) {
 }
 
 /** Labelled run facts under the title (task 382): node, account, model · effort, image, tokens, cost, time, commits. */
+/**
+ * Phones (VM-1632): the run's facts and time bar fold into one 36 px line — node · model · minutes — so the transcript
+ * starts high on the screen; elsewhere they show as they are.
+ */
+function PhoneFacts({
+  on,
+  run,
+  project,
+  names,
+  children,
+}: {
+  on: boolean;
+  run: Run;
+  project: Project;
+  names: ReturnType<typeof useRunNames>;
+  children: ReactNode;
+}) {
+  const { limit } = useRunLimit(run, project);
+  if (!on) return <>{children}</>;
+  return (
+    <details data-testid="run-facts" className="group min-w-0">
+      <summary className="flex h-9 cursor-pointer list-none items-center gap-1.5 text-[12px] text-tx2 select-none [&::-webkit-details-marker]:hidden">
+        <ChevronRight
+          size={14}
+          className="shrink-0 text-tx3 transition-transform group-open:rotate-90"
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1 truncate font-mono">{factsLine(run, names.node(run.node_id), limit)}</span>
+      </summary>
+      <div className="flex flex-col gap-1.5 pb-1">{children}</div>
+    </details>
+  );
+}
+
+/** The folded facts line of a run on phones (VM-1632): node · model · used / limit min (or the duration). */
+export function factsLine(
+  run: Pick<Run, 'model' | 'started_at' | 'ended_at' | 'status'>,
+  node: string,
+  limit: number | null | undefined,
+  now = Date.now(),
+): string {
+  const parts: string[] = [];
+  if (node) parts.push(node);
+  if (run.model) parts.push(run.model);
+  if (run.started_at) {
+    const end = run.ended_at && !LIVE_STATUSES.has(run.status) ? Date.parse(run.ended_at) : now;
+    const used = Math.max(0, Math.floor((end - Date.parse(run.started_at)) / 60_000));
+    parts.push(limit && LIVE_STATUSES.has(run.status) ? `${used} / ${limit} min` : `${used} min`);
+  }
+  return parts.join(' · ');
+}
+
 function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunNames> }) {
   const dur = runDuration(run);
   const image = run.stamps?.image ?? null;
@@ -491,8 +559,6 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
  * the agent's session has started it says when Take over becomes available.
  */
 function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
-  const takeover = canTakeover(run);
-  const work = ['dev', 'test', 'merge'].includes(run.mode);
   return (
     <p
       data-testid="read-only-banner"
@@ -500,21 +566,59 @@ function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
     >
       <Lock size={13} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <span>
-        <b className="font-semibold text-tx">Read-only:</b> this run is driven by the project loop. Send a note below to
-        steer it{' '}
-        {down
-          ? `once node ${down.name} reports again (it is offline: a note cannot reach the agent now)`
-          : '(the agent reads it at its next turn)'}
-        {takeover
-          ? ', or Take over to continue its session yourself.'
-          : work && run.status !== 'running'
-            ? '. Take over becomes available once the run is running and its agent session has started.'
-            : work
-              ? '. Take over becomes available once the agent session has started.'
-              : '.'}
+        <b className="font-semibold text-tx">Read-only:</b> {readOnlyText(run, down)}
       </span>
     </p>
   );
+}
+
+/** The read-only banner's words after "Read-only:". */
+export function readOnlyText(run: Run, down: Pick<Node, 'name'> | null): string {
+  const takeover = canTakeover(run);
+  const work = ['dev', 'test', 'merge'].includes(run.mode);
+  return `this run is driven by the project loop. Send a note below to steer it ${
+    down
+      ? `once node ${down.name} reports again (it is offline: a note cannot reach the agent now)`
+      : '(the agent reads it at its next turn)'
+  }${
+    takeover
+      ? ', or Take over to continue its session yourself.'
+      : work && run.status !== 'running'
+        ? '. Take over becomes available once the run is running and its agent session has started.'
+        : work
+          ? '. Take over becomes available once the agent session has started.'
+          : '.'
+  }`;
+}
+
+/** The run's items in the phone status strip (VM-1626): its node offline, read-only. */
+function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readOnly: boolean }) {
+  usePageStatus(`run:${run.id}`, [
+    ...(down
+      ? [
+          {
+            key: 'run-node',
+            tone: 'red' as const,
+            short: `${down.name} offline`,
+            text: `${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`,
+            order: STATUS_ORDER.node,
+            action: { kind: 'link' as const, label: 'Open node', to: `/nodes/${encodeURIComponent(down.id)}` },
+          },
+        ]
+      : []),
+    ...(readOnly
+      ? [
+          {
+            key: 'run-read-only',
+            tone: 'blue' as const,
+            short: 'Read-only',
+            text: `Read-only: ${readOnlyText(run, down)}`,
+            order: STATUS_ORDER.readOnly,
+          },
+        ]
+      : []),
+  ]);
+  return null;
 }
 
 /** The run's prompt as the first transcript row: builder blocks and hash (the text itself is not stored). */
@@ -667,7 +771,48 @@ function RunBranches({ run }: { run: Run }) {
           {`Read from the session ${ago(q.data.at)}`}
         </p>
       ) : null}
+      <TaskMerges run={run} />
     </Card>
+  );
+}
+
+/**
+ * Per-task merges of the run (VM-1648, workflow v2): each task's repo merged into its merge branch on review, with
+ * the short sha, the changed path count and when. Nothing for a run that merged no task on review.
+ */
+function TaskMerges({ run }: { run: Run }) {
+  const tasks = useQueries({
+    queries: run.task_ids.map((id) => ({
+      queryKey: taskKey(id),
+      queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+      staleTime: 60_000,
+    })),
+  });
+  const lines = taskMergeLines(
+    run.id,
+    tasks.flatMap((q) => (q.data ? [q.data] : [])),
+  );
+  if (lines.length === 0) return null;
+  return (
+    <div className="border-t border-bd px-4 py-2.5" data-testid="run-task-merges">
+      <p className="mb-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase">Merged per task</p>
+      <ul className="flex flex-col gap-1 text-[12px]">
+        {lines.map((l) => (
+          <li key={`${l.key}:${l.repo}`} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            <span className="font-mono text-tx2">{l.key}</span>
+            <span className="text-tx3">{l.repo}</span>
+            <span className="text-tx3">→</span>
+            <span className="min-w-0 truncate text-tx2">{l.base}</span>
+            <span className="font-mono text-green" title={l.sha}>
+              {l.sha.slice(0, 7)}
+            </span>
+            <span className="text-[11.5px] text-tx3" title={fullTime(l.at)}>
+              {`${l.paths ? `${l.paths} file${l.paths === 1 ? '' : 's'} · ` : ''}${ago(l.at)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -774,7 +919,28 @@ export function FailedEmpty({ run, hasLog }: { run: Run; hasLog: boolean }) {
   );
 }
 
-export function runReasonText(run: Pick<Run, 'reason' | 'mode'>): string {
+/**
+ * A soft stop (VM-1656): while it runs, when the hard stop comes; once ended, how many commits the run saved —
+ * `stopped (guard): 2 commits saved`. Null without one.
+ */
+export function softStopText(run: Pick<Run, 'status'> & Partial<Pick<Run, 'stamps' | 'commits'>>): string | null {
+  const soft = run.stamps?.soft_stop;
+  if (!soft) return null;
+  if (run.status === 'running' || run.status === 'starting') {
+    const at = new Date(soft.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    return `stopping (${soft.kind}) at ${at}: asked to commit and hand off — ${soft.reason}`;
+  }
+  const n = run.commits?.length ?? 0;
+  const saved = `${n} ${n === 1 ? 'commit' : 'commits'} saved`;
+  return run.status === 'stopped' ? `stopped (${soft.kind}): ${saved}` : `ended during a ${soft.kind} stop: ${saved}`;
+}
+
+export function runReasonText(
+  run: Pick<Run, 'reason' | 'mode'> & Partial<Pick<Run, 'status' | 'stamps' | 'commits'>>,
+): string {
+  // An ended soft stop (VM-1656): `stopped (guard): 2 commits saved — <reason>`.
+  const soft = run.status ? softStopText({ ...run, status: run.status }) : null;
+  if (soft && run.status !== 'running' && run.status !== 'starting') return `${soft} — ${run.reason ?? ''}`;
   const reason = run.reason ?? '';
   const m = /^refreshed \((.*)\)$/.exec(reason);
   if (!m) return reason;
@@ -803,6 +969,8 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
             ))}
           </ul>
         )}
+        {/* Also here (VM-1648): phones show no Branches card. */}
+        <TaskMerges run={run} />
       </Card>
       <Card>
         <CardHeader title="Commits" right={<span className="font-mono">{run.commits.length || ''}</span>} />
@@ -911,7 +1079,17 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
         <Card>
           <CardHeader title="Setup" />
           <dl className="py-2">
-            {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
+            {s?.model_reason ? (
+              <Row label="Why this model">
+                <span className="block break-words">{s.model_reason}</span>
+                {/* The deciding rule (VM-1674): its conditions and change, as the settings list it. */}
+                {s.model_rule ? (
+                  <span className="block font-mono text-[11px] break-words text-tx3" data-testid="model-rule">
+                    {s.model_rule}
+                  </span>
+                ) : null}
+              </Row>
+            ) : null}
             {s?.account_reason ? (
               <Row label="Account choice">
                 {/* One candidate per line (VM-968): `<chosen> by <strategy>: <a> … · <b> …; run ≈ $x`. */}

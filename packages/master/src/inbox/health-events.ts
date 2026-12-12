@@ -13,9 +13,10 @@
  *   lives in memory (a restart starts counting again; an open item stays open in the database).
  * - OOM kill (VM-167): a run ending with reason `oom…` (the node saw the kernel kill it) → key `oom:<project>`; the
  *   project's next succeeded run resolves it.
- * - Usage-limit wait (VM-167): a work run ending `limited` → low-urgency "Runs of <project> wait for <provider>
- *   limits", key `limit-wait:<project>:<provider>`, unless the project already has an open `limit` question (policy
- *   `ask`, accounts/limits.ts); the next run of that provider that is not limited resolves it.
+ * - Usage-limit wait (VM-167): a work run ending `limited` → low-urgency "Runs wait for <provider> usage limits", one
+ *   item per provider and episode (VM-1672; key `limit-wait:<provider>`, was one per project) listing the waiting
+ *   projects, unless the project already has an open `limit` question (policy `ask`, accounts/limits.ts). A project
+ *   leaves the list when its next run of that provider is not limited; the item resolves when none is left.
  */
 import { WORK_MODES, type InboxItem, type Job, type Node, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -34,7 +35,13 @@ export const CRASH_LOOP_JOBS = 3;
 export const crashLoopKey = (projectId: string) => `crash-loop:${projectId}`;
 export const jobLoopKey = (kind: string, projectId: string | null) => `job-loop:${kind}@${projectId ?? 'global'}`;
 export const oomKey = (projectId: string) => `oom:${projectId}`;
-export const limitWaitKey = (projectId: string, provider: string) => `limit-wait:${projectId}:${provider}`;
+export const limitWaitKey = (provider: string) => `limit-wait:${provider}`;
+/** The per-project key before VM-1672: an item still open under it is resolved by the project's next good run. */
+const legacyLimitWaitKey = (projectId: string, provider: string) => `limit-wait:${projectId}:${provider}`;
+/** The waiting projects of a limit-wait item: `<!-- vibem-limit-wait <project id> … -->`. */
+const WAITING = /<!-- vibem-limit-wait ([^>]*) -->/;
+const waitingOf = (item: InboxItem | undefined) =>
+  (item ? (WAITING.exec(item.context)?.[1] ?? '') : '').split(' ').filter(Boolean);
 
 const WORK = new Set<string>(WORK_MODES);
 
@@ -107,13 +114,11 @@ export class HealthEvents {
       const done = [
         this.health.resolve(crashLoopKey(p), `run ${run.id} succeeded`),
         this.health.resolve(oomKey(p), `run ${run.id} succeeded`),
-        this.health.resolve(limitWaitKey(p, run.provider), `a ${run.provider} run got through`),
+        this.limitThrough(run),
       ];
       return done.find((x) => x) ?? null;
     }
-    if (run.status !== 'limited' && run.status !== 'queued') {
-      this.health.resolve(limitWaitKey(p, run.provider), `a ${run.provider} run got through`);
-    }
+    if (run.status !== 'limited' && run.status !== 'queued') this.limitThrough(run);
     if (run.status === 'limited') return this.limitWait(run);
     if (run.status !== 'failed') return null;
     if (/^oom\b/i.test(run.reason ?? '')) {
@@ -173,29 +178,63 @@ export class HealthEvents {
   }
 
   private limitWait(run: Run): InboxItem | null {
-    const p = run.project_id;
+    const p = run.project_id!;
     // The `ask` policy already asks the owner with a `limit` item: no second item about the same wait.
     const asked = this.deps.repos.inbox
       .list({ project_id: p, status: 'open', type: 'limit' })
       .some((i) => i.context.includes(`vibem-limit:${run.provider}:`));
     if (asked) return null;
-    const resets = (this.deps.repos.accounts?.list({ provider: run.provider }) ?? [])
-      .filter((a) => a.allowed_projects.length === 0 || a.allowed_projects.includes(p))
-      .filter((a) => a.state === 'limited' && a.limited_until && Date.parse(a.limited_until) > this.now())
-      .map((a) => a.limited_until!)
-      .sort();
-    const name = this.projectName(p);
+    const key = limitWaitKey(run.provider);
+    const open = this.health.open(key);
+    const waiting = waitingOf(open);
+    if (open && waiting.includes(p)) return open;
+    const context = this.limitWaitContext(run.provider, [...waiting, p], run.id);
+    if (open) return this.health.refresh(key, context);
     return this.health.raise({
-      key: limitWaitKey(p, run.provider),
-      project_id: p,
-      title: `Runs of ${name} wait for ${run.provider} usage limits`,
-      context:
-        `Every ${run.provider} account ${name} may use hit its usage limit (run ${run.id}); runs wait` +
-        `${resets[0] ? ` until the earliest reset at ${resets[0]}` : ' for the reset'} (policy \`limits.on_limit\`).` +
-        '\n\nNothing to do unless the wait is too long: add an account, or set `limits.on_limit: fallback` to use ' +
-        'the fallback provider meanwhile.\n\nThis item resolves itself when a run of that provider gets through.',
+      key,
+      title: `Runs wait for ${run.provider} usage limits`,
+      context,
       urgency: 'low',
     }).item;
+  }
+
+  /**
+   * A run of the provider that was not limited: its project leaves the provider's wait item, which resolves when no
+   * project is left (VM-1672). Returns the resolved item, else null.
+   */
+  private limitThrough(run: Run): InboxItem | null {
+    const p = run.project_id!;
+    const note = `a ${run.provider} run got through`;
+    const legacy = this.health.resolve(legacyLimitWaitKey(p, run.provider), note);
+    const key = limitWaitKey(run.provider);
+    const waiting = waitingOf(this.health.open(key));
+    if (!waiting.includes(p)) return legacy;
+    const left = waiting.filter((x) => x !== p);
+    if (!left.length) return this.health.resolve(key, note) ?? legacy;
+    this.health.refresh(key, this.limitWaitContext(run.provider, left, run.id, `${this.projectName(p)} got through`));
+    return legacy;
+  }
+
+  /** The wait item's text: each waiting project with the earliest reset of the accounts it may use. */
+  private limitWaitContext(provider: Run['provider'], projects: string[], runId: string, latest?: string): string {
+    const accounts = (this.deps.repos.accounts?.list({ provider }) ?? []).filter(
+      (a) => a.state === 'limited' && a.limited_until && Date.parse(a.limited_until) > this.now(),
+    );
+    const lines = projects.map((p) => {
+      const reset = accounts
+        .filter((a) => a.allowed_projects.length === 0 || a.allowed_projects.includes(p))
+        .map((a) => a.limited_until!)
+        .sort()[0];
+      return `- ${this.projectName(p)}: ${reset ? `until the earliest reset at ${reset}` : 'until the reset'}`;
+    });
+    return (
+      `Every ${provider} account these projects may use hit its usage limit; their runs wait ` +
+      `(policy \`limits.on_limit\`; latest: ${latest ?? `run ${runId}`}):\n${lines.join('\n')}` +
+      '\n\nNothing to do unless the wait is too long: add an account, or set `limits.on_limit: fallback` to use ' +
+      'the fallback provider meanwhile.\n\nA project leaves this list when its next run of that provider gets ' +
+      'through; the item resolves itself when none is left.' +
+      `\n\n<!-- vibem-limit-wait ${projects.join(' ')} -->`
+    );
   }
 
   private jobFinished(job: Job | undefined): InboxItem | null {

@@ -1,8 +1,8 @@
 /**
  * The panels the Integrations tabs took over (task VM-1038, SPEC §17.44.7): until the adapters move (M14–M17) the
  * legacy records stay the source of truth, so each tab hosts the page that edits them — Git: git providers, remote
- * test, SSH host keys and the `git.*` keys; Registry: the registry setting, usage and node images; Notifications: web
- * push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Config cards share one Save bar.
+ * test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage; Notifications: web
+ * push devices and the built-in channels' switches and tests (their settings are integrations since VM-1693); AI: the Accounts page; MCP: the MCP catalog. Config cards share one Save bar.
  */
 import type { ReactNode } from 'react';
 import { errorMessage } from '../../lib/api.js';
@@ -14,7 +14,6 @@ import { AccountsPage } from '../AccountsPage.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { GitSettings } from '../settings/GitSettings.js';
 import { ConfigGroup, useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
-import { NodeImagesCard } from '../settings/NodeImagesCard.js';
 import { NotificationChannels } from '../settings/NotificationsSettings.js';
 import { RegistrySettings } from '../settings/RegistrySettings.js';
 import { RegistryUsageCard } from '../settings/RegistryUsageCard.js';
@@ -55,14 +54,16 @@ export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void })
             <>
               <RegistrySettings rows={rows} editing={editing} layer="global" />
               <RegistryUsageCard />
-              <NodeImagesCard />
-              <NodeImagesCard target="run" />
             </>
           )}
         </ConfigPanel>
       );
     case 'notifications':
-      return <ConfigPanel>{(rows, editing) => <NotificationChannels rows={rows} editing={editing} />}</ConfigPanel>;
+      return (
+        <ConfigPanel>
+          {(rows, editing) => <NotificationChannels rows={rows} editing={editing} onAdd={onAdd} />}
+        </ConfigPanel>
+      );
     case 'ai':
       return <AccountsPage />;
     case 'mcp':

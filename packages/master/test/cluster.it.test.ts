@@ -6,7 +6,7 @@ import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 
 const env = process.env;
 const enabled = env.VIBEM_IT_CLUSTER === '1';
@@ -265,20 +265,14 @@ interface NodeRow {
 }
 
 describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', () => {
-  // The automatic prebuild (VM-553) would queue image builds on the nodes 2 min after the master starts and every
-  // 10 min once a registry is set — at random points of the other scenarios. Its scenario runs a pass by hand.
-  // The master runs one job at a time: a scenario's node.update or image build that is still waiting (up to 30 min for
+  // The master runs one job at a time: a scenario's node.update that is still waiting (up to 30 min for
   // an offer and the reconnect) would hold the queue and fail every later scenario that needs a job (VM-976).
   afterEach(async () => {
     const left = (await api<{ items: { id: string; kind: string; status: string }[] }>('GET', '/jobs?limit=100')).body
       .items;
     for (const j of left.filter((j) => j.status === 'queued' || j.status === 'running')) {
-      if (j.kind === 'node.update' || j.kind === 'node.image_build') await api('POST', `/jobs/${j.id}/cancel`);
+      if (j.kind === 'node.update') await api('POST', `/jobs/${j.id}/cancel`);
     }
-  });
-  beforeAll(async () => {
-    const off = await api('PATCH', '/config', { registry: { prebuild_node_images: false } });
-    expect(off.status, JSON.stringify(off.body)).toBe(200);
   });
 
   it(
@@ -763,8 +757,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
   );
 
   it(
-    'scripted replay: a dev run on a joined node commits, pushes through the git proxy and sends its task to review; the branch merges and a test run verifies it (VM-1546)',
-    { timeout: 420_000 },
+    'scripted replay: a dev run on a joined node commits, pushes through the git proxy and sends its task to review; the branch merges and a test run verifies it (VM-1546); concurrent clones of one repo (VM-1560)',
+    { timeout: 720_000 },
     async () => {
       const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-scripted' });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -906,6 +900,186 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(testEnd.node_id).toBe(node.id);
       const done = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
       expect(done.status, await transcript(testRun.id)).toBe('done');
+
+      // VM-1560: two runs cloning the same repo on the node at once both get their workspace, and a third right after.
+      const cloneRun = async (title: string) => {
+        const t = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title, allow_duplicate: true });
+        expect(t.status, JSON.stringify(t.body)).toBe(201);
+        const r = await api<RunRow>('POST', `/projects/${slug}/runs`, {
+          mode: 'dev',
+          task: t.body.key,
+          node: 'it-scripted',
+        });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return r.body.id;
+      };
+      const clonedOk = async (id: string) => {
+        const end = await ended(id);
+        const log = JSON.stringify((await api('GET', `/runs/${id}/log?format=text`)).body);
+        expect(end.reason ?? '', log.slice(-3000)).not.toMatch(/clone/);
+        expect(log).toMatch(/workspace (ok|warn)/);
+        expect(end.status, `${end.reason}\n${await transcript(id)}`).toBe('succeeded');
+      };
+      const pair = await Promise.all([cloneRun('Concurrent clone A'), cloneRun('Concurrent clone B')]);
+      for (const id of pair) await clonedOk(id);
+      await clonedOk(await cloneRun('Clone after the pair'));
+      removeContainer(container);
+    },
+  );
+
+  it(
+    'kept limited session (VM-1677): a dev run limited mid-task resumes its session after the reset on its account, then one moves to the next node login of the provider with its session copied',
+    { timeout: 720_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-limit' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // Scripted sessions (VM-1546) of the scenario that hits its usage limit after a commit and finishes once resumed.
+      const container = startNode(
+        'limit',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME=scripted', 'VIBEM_TEST_SCRIPTED_DEV=replay-dev-limit'],
+        '512m',
+      );
+      const node = await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          const n = r.body.items.find((i) => i.name === 'it-limit');
+          return n?.status === 'ready' ? n : undefined;
+        },
+        () => logs(container),
+      );
+      await ignoreHostLoad(node.id);
+      expect((await api('PATCH', `/nodes/${node.id}`, { labels: { limited: '1' } })).status).toBe(200);
+      // Two Codex node logins on this node (their credential file is all the node checks; the mock CLI needs no more).
+      execFileSync('docker', [
+        'exec',
+        container,
+        'sh',
+        '-c',
+        'for a in codex-limit-a codex-limit-b; do mkdir -p "$HOME/.local/share/vibemachine/node/accounts/$a/codex" && echo "{}" > "$HOME/.local/share/vibemachine/node/accounts/$a/codex/auth.json"; done',
+      ]);
+      // The node scans its logins every 5 min: a restart reports them in its first heartbeat.
+      execFileSync('docker', ['restart', '-t', '5', container], { stdio: 'ignore' });
+      const ids: Record<string, string> = {};
+      for (const name of ['codex-limit-a', 'codex-limit-b']) {
+        const acc = await api<{ id: string }>('POST', '/accounts', { provider: 'codex', name, kind: 'subscription' });
+        expect(acc.status, JSON.stringify(acc.body)).toBe(201);
+        ids[name] = acc.body.id;
+      }
+      await until(
+        async () => {
+          const r = await api<{ items: { name: string; nodes: string[] }[] }>('GET', '/accounts');
+          const on = r.body.items.filter((a) => a.name.startsWith('codex-limit-') && a.nodes.includes(node.id));
+          return on.length === 2 ? true : undefined;
+        },
+        async () =>
+          `node logins never reported: ${JSON.stringify((await api('GET', '/accounts')).body)}\n${logs(container)}`,
+      );
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Limited', key_prefix: 'LIM' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      const profile = { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 };
+      const onNode = { require: { limited: '1' }, prefer: {} };
+      const config = (accounts: string[]) =>
+        api('PATCH', `/projects/${slug}/config`, {
+          modes: { dev: profile },
+          mcp: { dev: [] },
+          placement: { dev: onNode },
+          resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+          limits: { account_strategy: 'order', accounts: { dev: accounts } },
+        });
+      const runOf = async (title: string) => {
+        const task = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title });
+        expect(task.status, JSON.stringify(task.body)).toBe(201);
+        const run = await api<RunRow & { account_id: string }>('POST', `/projects/${slug}/runs`, {
+          mode: 'dev',
+          task: task.body.key,
+          node: 'it-limit',
+        });
+        expect(run.status, JSON.stringify(run.body)).toBe(201);
+        return { task: task.body.key, run: run.body };
+      };
+      const get = async (id: string) => (await api<RunRow & { account_id: string }>('GET', `/runs/${id}`)).body;
+      const transcript = async (id: string) =>
+        JSON.stringify((await api('GET', `/runs/${id}/transcript?format=raw`)).body);
+      // `waits`: the session waits idle for the reset (seen by polling); a move to another account resumes it within a
+      // tick, too fast to poll — the one transcript with both turns shows it was kept.
+      const keptThenEnded = async (id: string, waits: boolean) => {
+        if (waits) {
+          const kept = await until(
+            async () => {
+              const r = await get(id);
+              if (['succeeded', 'failed', 'stopped', 'lost', 'limited'].includes(r.status)) {
+                throw new Error(`ended without being kept: ${r.status} ${r.reason}\n${logs(container)}`);
+              }
+              return r.status === 'idle' ? r : undefined;
+            },
+            () => logs(container),
+            180_000,
+          );
+          expect(kept.reason).toMatch(/^usage limit .*the session is kept and resumes/);
+        }
+        const ended = await until(
+          async () => {
+            const r = await get(id);
+            return ['queued', 'starting', 'running', 'idle'].includes(r.status) ? undefined : r;
+          },
+          async () => `${JSON.stringify(await get(id))}\n${logs(container)}`,
+          300_000,
+        );
+        expect(ended.status, `${ended.reason}\n${(await transcript(id)).slice(-4000)}`).toBe('succeeded');
+        // One transcript: the turn before the limit and the resumed one, no new run re-reading the task.
+        const text = await transcript(id);
+        expect(text).toContain('limited mid-task');
+        expect(text).toContain('Resumed after the usage limit');
+        return ended;
+      };
+
+      // 1. Only codex-limit-a may run dev: the session waits for its reset and resumes there.
+      expect((await config(['codex-limit-a'])).status).toBe(200);
+      const first = await runOf('Limited mid-task, same account');
+      const firstEnd = await keptThenEnded(first.run.id, true);
+      expect(firstEnd.account_id).toBe(ids['codex-limit-a']);
+      const devRuns = (
+        (await api<{ items: RunRow[] }>('GET', `/runs?project=${slug}&mode=dev`)).body.items ?? []
+      ).filter((r) => r.mode === 'dev');
+      expect(devRuns.map((r) => r.id)).toEqual([first.run.id]);
+      await until(async () => {
+        const t = (await api<{ status: string }>('GET', `/tasks/${first.task}`)).body;
+        return ['review', 'done'].includes(t.status) ? t : undefined;
+      });
+
+      // 2. With codex-limit-b too: the limited session moves there at once; the node copies its CLI state from a's login
+      // (the mock CLI refuses an unknown session, so a finished run proves the copy).
+      expect((await config(['codex-limit-a', 'codex-limit-b'])).status).toBe(200);
+      const second = await runOf('Limited mid-task, next account');
+      expect(second.run.account_id).toBe(ids['codex-limit-a']);
+      const secondEnd = await keptThenEnded(second.run.id, false);
+      expect(secondEnd.account_id).toBe(ids['codex-limit-b']);
+      // The session's Codex rollout from before the limit was copied into b's login under its own name (and stays in
+      // a's: read there, never moved or shared). The scripted mode keeps the mock CLI's resume state in one shared dir,
+      // so the rollout is what proves the copy.
+      const thread = (await api<{ session_ref: string | null }>('GET', `/runs/${second.run.id}`)).body.session_ref;
+      expect(thread).toBeTruthy();
+      const rollouts = (account: string) =>
+        execFileSync(
+          'docker',
+          [
+            'exec',
+            container,
+            'sh',
+            '-c',
+            `find "$HOME/.local/share/vibemachine/node/accounts/${account}/codex/sessions" -name "rollout-*-${thread}.jsonl" -printf '%P\\n'`,
+          ],
+          { encoding: 'utf8' },
+        )
+          .split('\n')
+          .filter(Boolean)
+          .sort();
+      const before = rollouts('codex-limit-a');
+      expect(before.length, logs(container)).toBe(1);
+      expect(rollouts('codex-limit-b')).toContain(before[0]);
       removeContainer(container);
     },
   );
@@ -1105,9 +1279,6 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(refused.update!.reason).toMatch(/^cordoned: protocol 30 ≠ \d+$/);
       expect(logs(container)).toMatch(/master refused the node/);
 
-      // The built-in registry needs the address nodes reach the master by (the image refs name it).
-      const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
-      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
       const accepted = JSON.parse(vibem('node', 'update', 'it-old', '--json')) as { job_id: string };
       const jobLines = async () =>
         (await api<{ items: { line: string }[] }>('GET', `/jobs/${accepted.job_id}/logs?limit=200`)).body.items
@@ -1130,8 +1301,11 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           encoding: 'utf8',
         }),
       ) as { image: string; registry: string; password_set: boolean };
-      expect(asked.image).toMatch(/\/vibemachine:[^:]+-(amd64|arm64)$/);
-      expect(asked.image.startsWith(`${asked.registry}/`)).toBe(true);
+      // The published ref the master runs (VM-1581), anonymously: nothing was looked up or built in a registry.
+      expect(asked.image).toBe(env.VIBEM_IT_CLUSTER_PUBLISHED);
+      expect(asked.image).toMatch(/^ghcr\.io\/vibemachine-hq\/vibemachine:[^:@]+@sha256:[0-9a-f]{64}$/);
+      expect(asked).toMatchObject({ registry: 'ghcr.io', password_set: false });
+      expect(await jobLines()).toMatch(/published images: the node pulls them from ghcr\.io/);
       // The update helper would start the new container now; the updated node speaks the master's protocol.
       execFileSync('docker', ['start', container], { stdio: 'ignore' });
       interface JobRow {
@@ -1165,181 +1339,6 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(inbox.body.items.map((i) => i.title)).toContainEqual(
         expect.stringMatching(/^it-old updated 30 → \d+, smoke ok$/),
       );
-    },
-  );
-
-  it(
-    'node update: a refused node that is the only one of its arch builds its own image over a build-only connection, then takes the offer (VM-531)',
-    { timeout: 400_000 },
-    async () => {
-      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-build' });
-      expect(created.status, JSON.stringify(created.body)).toBe(201);
-      // Protocol 30 (image builds, no current protocol), the only s390x node (the master's test knob makes s390x images
-      // missing), a fake image build and container swap.
-      const container = startNode(
-        'build',
-        { token: created.body.secret, ca: created.body.ca_fingerprint! },
-        undefined,
-        [
-          'VIBEM_TEST_PROTOCOL=30',
-          'VIBEM_TEST_FAKE_SELF_UPDATE=1',
-          'VIBEM_TEST_ARCH=s390x',
-          'VIBEM_TEST_FAKE_IMAGE_BUILD=1',
-          'VIBEM_NODE_DATA=/data/node',
-        ],
-      );
-      const state = (c: string) =>
-        execFileSync('docker', ['inspect', '-f', '{{.State.Status}}', c], { encoding: 'utf8' }).trim();
-      const nodeRow = async () =>
-        (await api<{ items: (NodeRow & { arch?: string })[] }>('GET', '/nodes')).body.items.find(
-          (n) => n.name === 'it-build',
-        );
-      await until(
-        async () => ((await nodeRow())?.status === 'cordoned' && state(container) === 'exited' ? true : undefined),
-        () => logs(container),
-      );
-      const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
-      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
-      const accepted = JSON.parse(vibem('node', 'update', 'it-build', '--json')) as { job_id: string };
-      interface JobRow {
-        status: string;
-        error: string | null;
-        result: { result: string; built: { target: string; image: string; on: string }[] } | null;
-      }
-      let jobLog = '';
-      const jobState = async () => {
-        const j = (await api<JobRow>('GET', `/jobs/${accepted.job_id}`)).body;
-        const lines = (await api<{ items: { line: string }[] }>('GET', `/jobs/${accepted.job_id}/logs?limit=200`)).body;
-        jobLog = `${JSON.stringify({ ...j, result: undefined })}\n${lines.items.map((l) => l.line).join('\n')}`;
-        return j;
-      };
-      // The image is missing and no other s390x node is connected: the job waits for the node's next hello.
-      await until(
-        async () => {
-          await jobState();
-          return /builds it itself when it connects again/.test(jobLog) ? true : undefined;
-        },
-        async () => `job:\n${jobLog}\n${await jobQueue()}`,
-      );
-      // Its restart policy would bring it back: the master holds the refused connection open for the build, then
-      // closes it with 4426 and the node stops again.
-      execFileSync('docker', ['start', container], { stdio: 'ignore' });
-      await until(
-        async () => {
-          await jobState();
-          return state(container) === 'exited' && /built its images; it reconnects for the update offer/.test(jobLog)
-            ? true
-            : undefined;
-        },
-        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
-      );
-      expect(jobLog).toMatch(/over its build-only connection/);
-      // The node's progress lines reach the job log (command.progress).
-      expect(jobLog).toMatch(/fake image build of \S+\/vibemachine:\S+-s390x/);
-      expect(logs(container)).toMatch(/building the node's update image on it first/);
-      // Next hello: the update offer (the fake swap records it), then the "updated" node on the current protocol.
-      execFileSync('docker', ['start', container], { stdio: 'ignore' });
-      await until(
-        () => (state(container) === 'exited' && /update offer: helper/.test(logs(container)) ? true : undefined),
-        () => logs(container),
-      );
-      const asked = JSON.parse(
-        execFileSync('sh', ['-c', `docker cp ${container}:/data/node/test-self-update.json - | tar -xO`], {
-          encoding: 'utf8',
-        }),
-      ) as { image: string };
-      expect(asked.image).toMatch(/\/vibemachine:[^:]+-s390x$/);
-      execFileSync('docker', ['start', container], { stdio: 'ignore' });
-      const job = await until(
-        async () => {
-          const j = await jobState();
-          return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
-        },
-        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
-        240_000,
-      );
-      expect(job.status, `${job.error ?? ''}\n${jobLog}\n${logs(container)}`).toBe('succeeded');
-      expect(job.result!.result).toBe('updated');
-      expect(job.result!.built).toContainEqual(
-        expect.objectContaining({ target: 'node', on: 'it-build', image: asked.image }),
-      );
-      expect((await nodeRow())?.status).toBe('ready');
-    },
-  );
-
-  it(
-    'prebuild: a pass queues the node image of the master commit on a connected node of each joined arch, once per build (VM-553)',
-    { timeout: 300_000 },
-    async () => {
-      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-prebuild' });
-      expect(created.status, JSON.stringify(created.body)).toBe(201);
-      // The only riscv64 node (its hello claims the arch) on the current protocol, with a fake image build.
-      const container = startNode(
-        'prebuild',
-        { token: created.body.secret, ca: created.body.ca_fingerprint! },
-        undefined,
-        ['VIBEM_TEST_ARCH=riscv64', 'VIBEM_TEST_FAKE_IMAGE_BUILD=1'],
-      );
-      await until(
-        async () =>
-          (await api<{ items: NodeRow[] }>('GET', '/nodes')).body.items.find(
-            (n) => n.name === 'it-prebuild' && n.status === 'ready' && n.arch === 'riscv64',
-          ),
-        () => logs(container),
-      );
-      const reg = await api('PATCH', '/config', { registry: { url: `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100` } });
-      expect(reg.status, JSON.stringify(reg.body)).toBe(200);
-      interface Item {
-        target: string;
-        arch: string;
-        image: string;
-        state: string;
-        job_id: string | null;
-        node_name: string | null;
-        reason: string | null;
-      }
-      interface Pass {
-        automatic: boolean;
-        skipped: string | null;
-        items: Item[];
-      }
-      const riscv = (p: Pass) => p.items.find((i) => i.target === 'node' && i.arch === 'riscv64');
-      // `vibem node image build --all-arches` runs the pass the master runs after a deploy.
-      const first = JSON.parse(vibem('node', 'image', 'build', '--all-arches', '--json')) as Pass;
-      expect(first.skipped, JSON.stringify(first)).toBeNull();
-      expect(first.automatic).toBe(false);
-      const item = riscv(first);
-      expect(item, JSON.stringify(first)).toMatchObject({ state: 'queued', node_name: 'it-prebuild' });
-      // The master's commit names the tag (pnpm build stamps it): vibemachine:<version>-<short sha>[-dirty]-riscv64.
-      expect(item!.image).toMatch(/^vibemachine:\S+-[0-9a-f]{7,}(-dirty)?-riscv64$/);
-      // The text form (another pass): one line per image, a summary that says the automatic prebuild is off.
-      expect(vibem('node', 'image', 'build', '--all-arches')).toMatch(
-        /vibemachine:\S+-riscv64 {2}\S[\s\S]*automatic prebuild after a deploy is off/,
-      );
-      // A second pass right away queues nothing more for riscv64 (the build is active or done for this commit).
-      const again = (await api<Pass>('POST', '/registry/node-images/prebuild', {})).body;
-      expect(riscv(again)?.state, JSON.stringify(again)).not.toBe('queued');
-      interface JobRow {
-        status: string;
-        error: string | null;
-      }
-      let jobLog = '';
-      const job = await until(
-        async () => {
-          const j = (await api<JobRow>('GET', `/jobs/${item!.job_id}`)).body;
-          const lines = (await api<{ items: { line: string }[] }>('GET', `/jobs/${item!.job_id}/logs?limit=200`)).body;
-          jobLog = `${JSON.stringify(j)}\n${lines.items.map((l) => l.line).join('\n')}`;
-          return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
-        },
-        async () => `job:\n${jobLog}\nnode:\n${logs(container)}\n${await jobQueue()}`,
-      );
-      expect(job.status, jobLog).toBe('succeeded');
-      expect(jobLog).toContain(`/${item!.image} (VIBEM_TEST_FAKE_IMAGE_BUILD)`);
-      // Built once for this commit: a later pass does not build it again (the fake build pushed nothing, so the
-      // registry still lacks the tag and the pass says so).
-      const later = (await api<Pass>('POST', '/registry/node-images/prebuild', {})).body;
-      expect(riscv(later), JSON.stringify(later)).toMatchObject({ state: 'failed' });
-      expect(riscv(later)!.reason).toMatch(/built before for this build/);
     },
   );
 
@@ -1438,6 +1437,280 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(again.status, JSON.stringify(again.body)).toBe(201);
       expect(again.body.node_id).toBe(node.id);
       await api('POST', `/runs/${again.body.id}/stop`, {});
+    },
+  );
+  it(
+    'node agent restart: a running run is re-adopted, its transcript continues after the restart and it ends normally (VM-1661)',
+    { timeout: 300_000 },
+    async () => {
+      // Its own node, project and account: runnable alone (VIBEM_IT_CLUSTER_FILTER=re-adopted). The replayed session
+      // prints a line every 4 s and lives in the node's data dir, like a run container beside the node process.
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-adopt' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const container = startNode(
+        'adopt',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=2000', 'VIBEM_TEST_FAKE_RUNTIME_LINE_MS=4000'],
+      );
+      const node = await until(
+        async () =>
+          (await api<{ items: (NodeRow & { last_heartbeat: unknown })[] }>('GET', '/nodes')).body.items.find(
+            (n) => n.name === 'it-adopt' && n.status === 'ready' && n.last_heartbeat,
+          ),
+        () => logs(container),
+      );
+      await ignoreHostLoad(node.id);
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Adopt', key_prefix: 'ADP' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/adopt.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const account = await api('POST', '/accounts', {
+        provider: 'codex',
+        name: 'codex-adopt',
+        kind: 'api_key',
+        credential: 'replay-not-a-real-key',
+      });
+      expect(account.status, JSON.stringify(account.body)).toBe(201);
+      const run = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        node: 'it-adopt',
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      expect(run.body.node_id).toBe(node.id);
+      const raw = async () =>
+        (await api<{ items: { seq: number; line?: string }[] }>('GET', `/runs/${run.body.id}/transcript?format=raw`))
+          .body.items;
+      // Two lines in: the session is mid-way when the node agent restarts (SIGTERM, then a fresh process).
+      await until(
+        async () => ((await raw()).length >= 2 ? true : undefined),
+        () => logs(container),
+        60_000,
+      );
+      execFileSync('docker', ['restart', '-t', '5', container], { stdio: 'ignore' });
+      const ended = await until(
+        async () => {
+          const r = (await api<RunRow>('GET', `/runs/${run.body.id}`)).body;
+          return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+        },
+        () => logs(container),
+        120_000,
+      );
+      expect(ended.status, `${ended.reason ?? ''}\n${logs(container)}`).toBe('succeeded');
+      expect(logs(container)).toMatch(/re-adopted 1 run\(s\) of the previous node process/);
+      // The transcript has every line of the recording once, in order: the node saved where it stood on its way down.
+      const fixture = readFileSync(
+        join(import.meta.dirname, '../../agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl'),
+        'utf8',
+      )
+        .split('\n')
+        .filter((l) => l.trim());
+      const items = await raw();
+      expect(items.map((i) => i.seq)).toEqual(fixture.map((_l, i) => i + 1));
+      expect(items.map((i) => i.line)).toEqual(fixture);
+      // The run log says so.
+      const log = await api<{ items: { step: string; state: string; detail: string | null }[] }>(
+        'GET',
+        `/runs/${run.body.id}/log`,
+      );
+      expect(log.body.items.some((e) => e.step === 'session' && /re-adopted/.test(e.detail ?? ''))).toBe(true);
+    },
+  );
+
+  it(
+    'follow_master: an outdated idle node updates itself, a busy one waits for its run, a failing smoke rolls back with one item and no retry (VM-1593)',
+    { timeout: 600_000 },
+    async () => {
+      // The nodes claim an older build (VIBEM_TEST_BUILD_COMMIT) until updated; the fake swap writes the marker and the
+      // test restarts the container as the update helper would. The master ticks auto-update every 5 s here.
+      const OLD = '0'.repeat(40);
+      const marker = '/data/node/test-self-update.json';
+      const knobs = [
+        `VIBEM_TEST_BUILD_COMMIT=${OLD}`,
+        'VIBEM_TEST_FAKE_SELF_UPDATE=1',
+        'VIBEM_NODE_DATA=/data/node',
+        'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=40000',
+        // Runs the node does not re-adopt (like host runs, VM-1661): an update waits for them.
+        'VIBEM_TEST_FAKE_RUNTIME_ADOPT=0',
+      ];
+      interface FollowRow extends NodeRow {
+        build: string | null;
+        auto_update?: { channel: string; update_available: boolean; reason: string };
+      }
+      interface JobRow {
+        id: string;
+        kind: string;
+        status: string;
+        node_id: string | null;
+        params: Record<string, unknown>;
+        error: string | null;
+        created_by: string;
+      }
+      const row = async (name: string) =>
+        (await api<{ items: FollowRow[] }>('GET', '/nodes')).body.items.find((n) => n.name === name);
+      const updateJobs = async (nodeId: string) =>
+        (await api<{ items: JobRow[] }>('GET', '/jobs?limit=100')).body.items.filter(
+          (j) => j.kind === 'node.update' && j.node_id === nodeId,
+        );
+      const jobLines = async (id: string) =>
+        (await api<{ items: { line: string }[] }>('GET', `/jobs/${id}/logs?limit=300`)).body.items
+          .map((l) => l.line)
+          .join('\n');
+      const swapped = (c: string) => spawnSync('docker', ['exec', c, 'test', '-f', marker]).status === 0;
+      const restart = (c: string) => execFileSync('docker', ['restart', '-t', '2', c], { stdio: 'ignore' });
+      const ended = (id: string, c: string) =>
+        until(
+          async () => {
+            const j = (await api<JobRow>('GET', `/jobs/${id}`)).body;
+            return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
+          },
+          async () => `job ${id}:\n${await jobLines(id)}\nnode:\n${logs(c)}\n${await jobQueue()}`,
+          240_000,
+        );
+      const openItems = async () =>
+        (await api<{ items: { title: string; status: string }[] }>('GET', '/inbox?limit=100')).body.items;
+
+      // 1. Idle: joined behind the master, the default channel queues the update job at once; no item on success.
+      const t1 = await api<Created>('POST', '/nodes/tokens', { name: 'it-follow' });
+      expect(t1.status, JSON.stringify(t1.body)).toBe(201);
+      const c = startNode('follow', { token: t1.body.secret, ca: t1.body.ca_fingerprint! }, undefined, knobs);
+      const node = await until(
+        () => row('it-follow'),
+        () => logs(c),
+      );
+      const job1 = await until(
+        async () => (await updateJobs(node.id))[0],
+        async () => `${JSON.stringify(await row('it-follow'))}\n${logs(c)}\n${await jobQueue()}`,
+      );
+      expect(job1.params).toMatchObject({ auto: true, force: false });
+      expect(job1.created_by).toBe('system');
+      await until(
+        () => (swapped(c) ? true : undefined),
+        async () => `${await jobLines(job1.id)}\n${logs(c)}`,
+      );
+      restart(c);
+      const done1 = await ended(job1.id, c);
+      expect(done1.status, `${done1.error ?? ''}\n${await jobLines(job1.id)}`).toBe('succeeded');
+      // A success is a line of the updates digest (an item resolved from the start), no open item.
+      const items1 = (await openItems()).filter((i) => i.title.includes('it-follow'));
+      expect(items1.filter((i) => i.status === 'open')).toEqual([]);
+      expect(items1.map((i) => i.title)).toContainEqual(expect.stringMatching(/\(follows the master\) on it-follow$/));
+      const after1 = await row('it-follow');
+      expect(after1?.status).toBe('ready');
+      expect(after1?.auto_update).toMatchObject({ channel: 'follow_master', update_available: false });
+
+      // 2. Busy: back on the old build with auto-update off, a run on it, then follow_master again: the job cordons
+      // the node, waits for the run and swaps only after it ended.
+      vibem('node', 'set', 'it-follow', '--set', 'maintenance.auto_update=off');
+      execFileSync('docker', ['exec', c, 'rm', '-f', marker]);
+      restart(c);
+      await until(
+        async () => {
+          const n = await row('it-follow');
+          return n?.status === 'ready' && n.build?.includes(OLD.slice(0, 8)) ? n : undefined;
+        },
+        () => logs(c),
+      );
+      await ignoreHostLoad(node.id);
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Follow', key_prefix: 'FLW' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/follow.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const account = await api('POST', '/accounts', {
+        provider: 'codex',
+        name: 'codex-follow',
+        kind: 'api_key',
+        credential: 'replay-not-a-real-key',
+      });
+      expect(account.status, JSON.stringify(account.body)).toBe(201);
+      const run = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        node: 'it-follow',
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      await until(
+        async () =>
+          (await api<{ status: string }>('GET', `/runs/${run.body.id}`)).body.status === 'running' ? true : undefined,
+        () => logs(c),
+      );
+      vibem('node', 'set', 'it-follow', '--set', 'maintenance.auto_update=follow_master');
+      const job2 = await until(async () => (await updateJobs(node.id)).find((j) => j.id !== job1.id), jobQueue);
+      await until(
+        async () => (/waiting for 1 active run\(s\) to end/.test(await jobLines(job2.id)) ? true : undefined),
+        async () => `${await jobLines(job2.id)}\n${await jobQueue()}`,
+      );
+      expect((await api<NodeRow & { cordon_reason: string }>('GET', `/nodes/${node.id}`)).body).toMatchObject({
+        status: 'cordoned',
+        cordon_reason: 'image_update',
+      });
+      expect(swapped(c)).toBe(false);
+      const runEnd = await until(async () => {
+        const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${run.body.id}`)).body;
+        return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+      });
+      expect(runEnd.status, runEnd.reason ?? '').toBe('succeeded');
+      await until(
+        () => (swapped(c) ? true : undefined),
+        async () => `${await jobLines(job2.id)}\n${logs(c)}`,
+      );
+      restart(c);
+      const done2 = await ended(job2.id, c);
+      expect(done2.status, `${done2.error ?? ''}\n${await jobLines(job2.id)}`).toBe('succeeded');
+      expect((await row('it-follow'))?.status).toBe('ready');
+
+      // 3. A failing smoke: the old container is restored (back on the old build), exactly one item, not retried.
+      const t3 = await api<Created>('POST', '/nodes/tokens', { name: 'it-follow-bad' });
+      const bad = startNode('follow-bad', { token: t3.body.secret, ca: t3.body.ca_fingerprint! }, undefined, [
+        ...knobs,
+        'VIBEM_TEST_FAIL_SMOKE=1',
+      ]);
+      const badNode = await until(
+        () => row('it-follow-bad'),
+        () => logs(bad),
+      );
+      const job3 = await until(async () => (await updateJobs(badNode.id))[0], jobQueue);
+      await until(
+        () => (swapped(bad) ? true : undefined),
+        async () => `${await jobLines(job3.id)}\n${logs(bad)}`,
+      );
+      restart(bad);
+      await until(
+        async () => (/restoring the old container/.test(await jobLines(job3.id)) ? true : undefined),
+        async () => `${await jobLines(job3.id)}\n${logs(bad)}`,
+      );
+      // The update helper would bring the old container back now: the node claims its old build again.
+      restart(bad);
+      const done3 = await ended(job3.id, bad);
+      expect(done3.status).toBe('failed');
+      expect(done3.error).toMatch(/smoke failed: hello run/);
+      const failures = (await openItems()).filter(
+        (i) => i.status === 'open' && /^Automatic update of it-follow-bad to .+ failed$/.test(i.title),
+      );
+      expect(failures).toHaveLength(1);
+      // Several ticks later: no second job for the same build, the node view says why.
+      await new Promise((r) => setTimeout(r, 20_000));
+      expect(await updateJobs(badNode.id)).toHaveLength(1);
+      const badRow = await row('it-follow-bad');
+      expect(badRow?.auto_update?.update_available).toBe(false);
+      expect(badRow?.auto_update?.reason).toMatch(/^the automatic update to .+ failed \(job /);
     },
   );
 });

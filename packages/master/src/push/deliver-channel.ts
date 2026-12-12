@@ -1,27 +1,28 @@
 /**
  * A deliver-only notification channel over an integration adapter's `notify` facet (task VM-841: `smtp` email and the
- * signed `webhook`): its `notifications.<channel>` settings are turned into an integration config (secrets revealed
+ * signed `webhook`): its integration row's settings (VM-1693) are turned into an integration config (secrets revealed
  * from the vault) while the channel is on; inbox items list their options and link to the item in VibeMachine
  * (`notifications.ui_url`), where they are answered — these channels have no answer buttons.
  */
-import type { Config, IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/shared';
+import type { IntegrationAdapter, IntegrationConfig, InboxItem } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { notificationSettings } from './answer-links.js';
+import { channelSettings, type ChannelViews } from './channel-rows.js';
 import type { PushUrgency } from './webpush.js';
 
 export interface DeliverChannelDeps {
-  repos: Pick<Repositories, 'config'>;
+  repos: Pick<Repositories, 'config' | 'integrations'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   adapter: IntegrationAdapter;
 }
 
-export interface DeliverChannelSpec {
+export interface DeliverChannelSpec<C extends 'smtp' | 'webhook' = 'smtp' | 'webhook'> {
   /** The channel name in `notifications.channels` and routes (= the provider). */
-  name: string;
+  name: C;
   /** Human name for messages ("Email"). */
   label: string;
-  /** The integration config of the settings, null while something is missing. `reveal` reads a vault secret. */
-  config(n: Config['notifications'], reveal: (secret: string | null) => string | null): IntegrationConfig | null;
+  /** The integration config of the channel's row, null while something is missing. `reveal` reads a vault secret. */
+  config(s: ChannelViews[C], reveal: (secret: string | null) => string | null): IntegrationConfig | null;
   /** What the test answers while the channel is not set up. */
   notSetUp: string;
 }
@@ -52,7 +53,7 @@ export class DeliverChannel {
   configured(): { cfg: IntegrationConfig; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
     if (!(n.channels as readonly string[]).includes(this.spec.name)) return null;
-    const cfg = this.spec.config(n, this.reveal);
+    const cfg = this.spec.config(channelSettings(this.deps.repos, this.spec.name), this.reveal);
     return cfg ? { cfg, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null } : null;
   }
 
@@ -97,13 +98,12 @@ export class DeliverChannel {
   }
 }
 
-/** Email (`notifications.smtp`) as the `smtp` integration config. */
-export const SMTP_CHANNEL: DeliverChannelSpec = {
+/** Email (the `smtp` row) as the `smtp` integration config. */
+export const SMTP_CHANNEL: DeliverChannelSpec<'smtp'> = {
   name: 'smtp',
   label: 'Email',
   notSetUp: 'Email is not set up: set the server, sender and recipients (and the login), and enable the channel',
-  config(n, reveal) {
-    const s = n.smtp;
+  config(s, reveal) {
     if (!s.server || !s.from || !s.to.length) return null;
     const password = s.username ? reveal(s.password_secret) : null;
     if (s.username && !password) return null;
@@ -126,13 +126,12 @@ export const SMTP_CHANNEL: DeliverChannelSpec = {
   },
 };
 
-/** The signed webhook (`notifications.webhook`) as the `webhook` integration config. */
-export const WEBHOOK_CHANNEL: DeliverChannelSpec = {
+/** The signed webhook (the `webhook` row) as the `webhook` integration config. */
+export const WEBHOOK_CHANNEL: DeliverChannelSpec<'webhook'> = {
   name: 'webhook',
   label: 'The webhook',
   notSetUp: 'The webhook is not set up: set the receiver URL and the signing secret, and enable the channel',
-  config(n, reveal) {
-    const w = n.webhook;
+  config(w, reveal) {
     const secret = reveal(w.secret);
     if (!w.url || !secret) return null;
     return {

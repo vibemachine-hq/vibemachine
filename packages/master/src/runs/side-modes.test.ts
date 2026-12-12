@@ -98,6 +98,16 @@ describe('sideRoutes / path guard / harness', () => {
     ).toMatchSnapshot();
   });
 
+  it('both harnesses carry the rule for code a task asks for: analyse, file dev tasks, hand over (VM-1596)', () => {
+    for (const mode of ['research', 'design'] as const) {
+      const text = SIDE_MODE_HARNESS[mode]({ writePaths: DEFAULT_CONFIG.modes[mode].write_paths, maxTasks: 3 });
+      expect(text, mode).toContain('(VM-1596)');
+      expect(text, mode).toMatch(/file the implementation as dev tasks/);
+      expect(text, mode).toContain('implementation filed as');
+      expect(text, mode).toContain('is handed back (you get a steer)');
+    }
+  });
+
   it('design harness (snapshot, VM-521): docs/design/ only, every state at 1280/390, review not done', () => {
     const text = SIDE_MODE_HARNESS.design({ writePaths: DEFAULT_CONFIG.modes.design.write_paths, maxTasks: 3 });
     expect(text).toContain('`docs/design/**`');

@@ -31,8 +31,8 @@ beforeEach(async () => {
     tokens,
     now: () => clock,
   });
-  // The review-queue gate would answer 409 review_queue_full to starts and hide the rights behind it.
-  await call('PATCH', `/projects/${project.id}/config`, { alternation: { review_gate: false } });
+  // The cycle gate would answer 409 cycle_full to starts and hide the rights behind it.
+  await call('PATCH', `/projects/${project.id}/config`, { cycle: { size: 100 } });
 });
 afterEach(async () => {
   await app.close();
@@ -131,7 +131,15 @@ describe('start limited to the run mode (tasks.start)', () => {
     expect(refused.body.error?.details).toMatchObject({ mode: 'merge', types: ['merge'] });
     expect((await start(newTask({ status: 'ready', type: 'merge' }), merge.token)).status).toBe(200);
 
-    expect((await start(newTask({ status: 'ready', type: 'bug' }), research.token)).status).toBe(403);
+    const bug = await start(newTask({ status: 'ready', type: 'bug' }), research.token);
+    expect(bug.status).toBe(403);
+    // The side harnesses' rule (VM-1596): the research run files the code as dev tasks and hands over.
+    expect(bug.body.error?.message).toMatch(
+      /a research run starts only research tasks; .* is a bug task — take your work with `vibem next`; if your research task needs this work, finish your analysis, file the implementation as dev tasks/,
+    );
+    expect(bug.body.error?.details).toMatchObject({ hint: expect.stringContaining('implementation filed as <KEYS>') });
+    // A merge run gets no such hint.
+    expect(refused.body.error?.details).not.toHaveProperty('hint');
     expect((await start(newTask({ status: 'ready', type: 'design' }), research.token)).status).toBe(403);
     expect((await start(newTask({ status: 'ready', type: 'research' }), research.token)).status).toBe(200);
     expect((await start(newTask({ status: 'ready', type: 'feature' }), design.token)).status).toBe(403);

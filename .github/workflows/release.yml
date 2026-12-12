@@ -1,5 +1,5 @@
 # GitHub Release of a vX.Y.Z tag (tasks VM-1335, VM-1477, docs/RELEASING.md). A pushed tag `v<package.json version>`
-# builds and publishes the images (images.yml, same push); this workflow checks the tag against package.json
+# publishes the commit's tested main images as the release (images.yml, same push: a retag, no build, VM-1589); this workflow checks the tag against package.json
 # (scripts/release.mjs assets), waits for that Images run to succeed and creates the GitHub Release with install.sh,
 # docker-compose.yml, docker-compose.release.yml and SHA256SUMS as assets (scripts/github-release.sh). Its notes are
 # the version's CHANGELOG.md section when one was written by hand, else what changed since the previous release
@@ -33,7 +33,7 @@ jobs:
   release:
     name: GitHub Release
     runs-on: ubuntu-24.04
-    # Waits for the Images workflow (both arches, smoke tests) of the same tag: up to 120 min.
+    # Waits for the Images workflow of the same tag (a retag and the native bundles, VM-1589).
     timeout-minutes: 150
     permissions:
       contents: write

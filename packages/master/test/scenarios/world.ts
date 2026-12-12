@@ -245,6 +245,11 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
         return {
           VIBEM_MOCK_SCENARIO: chosen ?? world.queue.shift() ?? world.byMode[mode] ?? 'happy',
           VIBEM_MOCK_STATE_DIR: join(tmp, 'mock-state'),
+          // Mock runs cost fractions of a cent: with the mocks' default 16 % / 12 % window a world's second run measured
+          // a "$0.00" 5 h capacity and VM-1655's room check refused the account. 5 % is below the utilization a
+          // capacity is measured from (CAPACITY_MIN_UTILIZATION), like a fresh account; the check itself is unchanged.
+          VIBEM_MOCK_UTILIZATION: '0.05',
+          VIBEM_MOCK_CODEX_USED: '5',
         };
       },
     });

@@ -68,6 +68,8 @@ export interface IntegrationSettingFieldDef {
   required?: boolean;
   /** The allowed values (VM-1340): the dialog offers a select instead of a text field. */
   options?: readonly string[];
+  /** An on/off setting (VM-1692): the dialog offers a checkbox; stored as `true`, absent when off. */
+  boolean?: boolean;
 }
 
 const OWNER_HELP = "Organization or user that holds the projects' repositories; empty = the token's own user.";
@@ -85,6 +87,14 @@ export interface IntegrationExtraSecretFieldDef {
 
 /** Extra secrets the dialog offers per provider (VM-1210); keys are the ones the adapters read. */
 export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly IntegrationExtraSecretFieldDef[]>> = {
+  // Socket Mode answer buttons (VM-840, VM-1692): the same app's app-level token, read as `auth.extra.app_token`.
+  slack: [
+    {
+      key: 'app_token',
+      label: 'App-level token',
+      help: 'Only for answer buttons: an app-level token (xapp-…, scope connections:write) of the same Slack app with Socket Mode on. Presses arrive over Slack’s WebSocket, so the master needs no public address.',
+    },
+  ],
   github: [
     {
       key: 'app_private_key',
@@ -161,6 +171,30 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
   dockerhub: [
     { key: 'namespace', label: 'Namespace', help: 'Docker Hub user or organization; empty = the sign-in user.' },
   ],
+  // Telegram and Discord ids are numbers or strings in the adapter schemas (not offered from them), VM-1692.
+  telegram: [
+    {
+      key: 'chat_id',
+      label: 'Chat id',
+      help: 'The chat the bot writes to: send your bot a message, then @userinfobot tells your chat id.',
+      placeholder: '123456789',
+      required: true,
+    },
+    {
+      key: 'controller_chat',
+      label: 'Chat with the Controller',
+      help: 'Messages in the chat that answer no item go to the Controller and its replies come back; approvals it asks for are answered in VibeMachine only.',
+      boolean: true,
+    },
+  ],
+  discord: [
+    {
+      key: 'channel_id',
+      label: 'Channel id (bot)',
+      help: 'Only with a bot token: the channel the bot posts to. Empty = the secret is a channel webhook URL.',
+      placeholder: '123456789012345678',
+    },
+  ],
   slack: [
     {
       key: 'channel_id',
@@ -203,6 +237,12 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       label: 'Security',
       help: 'starttls, tls or none; empty = from the address (smtp:// STARTTLS, smtps:// TLS).',
       placeholder: 'starttls',
+    },
+    {
+      key: 'allow_self_signed',
+      label: 'Accept a self-signed certificate',
+      help: 'Only for your own mail server with a certificate no public authority signed.',
+      boolean: true,
     },
   ],
 };
@@ -290,11 +330,14 @@ export const IntegrationName = named(
 
 const ProviderName = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, 'expected a provider such as gitea or ntfy');
 
-/** A service base URL: http(s), no user/password (credentials are secret refs). */
+/**
+ * A service base URL: http(s) — or smtp(s) for a mail server (the `smtp` adapter, VM-841/VM-1693; each adapter checks
+ * its own scheme) —, no user/password (credentials are secret refs).
+ */
 const IntegrationUrl = z
   .url()
   .max(500)
-  .refine((u) => /^https?:\/\//i.test(u), { message: 'expected an http(s) URL' })
+  .refine((u) => /^(?:https?|smtps?):\/\//i.test(u), { message: 'expected an http(s) URL (smtp(s) for a mail server)' })
   .refine(
     (u) => {
       try {
@@ -725,6 +768,8 @@ export const IntegrationProviderInfo = named(
           required: z.boolean(),
           /** The allowed values (VM-1340, an enum in the adapter schema): a select in the dialog; absent = free text. */
           options: z.array(z.string()).optional(),
+          /** An on/off setting (VM-1692, a boolean in the adapter schema): a checkbox, stored as `true`. */
+          boolean: z.boolean().optional(),
         }),
       )
       .optional(),

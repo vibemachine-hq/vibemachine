@@ -93,7 +93,7 @@ beforeEach(async () => {
     ).status,
   ).toBe(201);
   expect(
-    (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { targeted_tests: false } } })).status,
+    (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { verification: 'minimal' } } })).status,
   ).toBe(200);
 });
 
@@ -121,7 +121,7 @@ describe('config as code', () => {
     expect(status).toMatchObject({ enabled: true, status: 'ok', action: 'committed', branch: 'main' });
     const doc = fileDoc();
     expect(doc.version).toBe(1);
-    expect(doc.config).toEqual({ prompt_builder: { dev: { targeted_tests: false } } });
+    expect(doc.config).toEqual({ prompt_builder: { dev: { verification: 'minimal' } } });
     expect(doc.automations).toEqual([
       expect.objectContaining({
         name: 'follow up',
@@ -142,13 +142,13 @@ describe('config as code', () => {
     await enable();
     const before = db.repos.projects.get(project.id)!.version;
     push((doc) => {
-      (doc.config as any).prompt_builder.dev.targeted_tests = true;
+      (doc.config as any).prompt_builder.dev.verification = 'targeted';
       (doc.config as any).prompt_builder.dev.extra = 'Keep the changelog current.';
     });
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'ok', action: 'applied' });
     const cfg = await config();
-    expect(cfg.prompt_builder.dev).toEqual({ targeted_tests: true, extra: 'Keep the changelog current.' });
+    expect(cfg.prompt_builder.dev).toEqual({ verification: 'targeted', extra: 'Keep the changelog current.' });
     expect(cfg.config_sync).toEqual({ enabled: true });
     expect(db.repos.projects.get(project.id)!.version).toBeGreaterThan(before);
     const history = await call<{ items: { actor: string }[] }>('GET', `/history?entity=project&id=shop`);
@@ -162,25 +162,25 @@ describe('config as code', () => {
       delete (doc.config as any).prompt_builder.dev.extra;
     });
     expect((await sync()).body.action).toBe('applied');
-    expect((await config()).prompt_builder.dev).toEqual({ targeted_tests: true });
+    expect((await config()).prompt_builder.dev).toEqual({ verification: 'targeted' });
   });
 
   it('commits a change made in VibeMachine to the repo', async () => {
     await enable();
-    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 4 } } })).status).toBe(
+    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 4 } } })).status).toBe(
       200,
     );
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'ok', action: 'committed' });
-    expect((fileDoc().config as any).prompt_builder.dev).toEqual({ targeted_tests: false, max_tasks: 4 });
+    expect((fileDoc().config as any).prompt_builder.dev).toEqual({ verification: 'minimal', subagents: 4 });
   });
 
   it('raises an inbox conflict item for simultaneous edits; the answer decides', async () => {
     await enable();
     push((doc) => {
-      (doc.config as any).prompt_builder.dev.max_tasks = 2;
+      (doc.config as any).prompt_builder.dev.subagents = 2;
     });
-    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } })).status).toBe(
+    expect((await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 7 } } })).status).toBe(
       200,
     );
     const res = await sync();
@@ -189,16 +189,16 @@ describe('config as code', () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ type: 'decision', id: res.body.item_id });
     expect(items[0]!.options.map((o) => o.key)).toEqual(['db', 'git', 'wait']);
-    expect(items[0]!.context).toContain('prompt_builder.dev.max_tasks');
+    expect(items[0]!.context).toContain('prompt_builder.dev.subagents');
     // Neither side moved; a second sync raises no second item.
-    expect((fileDoc().config as any).prompt_builder.dev.max_tasks).toBe(2);
-    expect((await config()).prompt_builder.dev.max_tasks).toBe(7);
+    expect((fileDoc().config as any).prompt_builder.dev.subagents).toBe(2);
+    expect((await config()).prompt_builder.dev.subagents).toBe(7);
     await sync();
     expect(openItems()).toHaveLength(1);
     // The owner takes the repo's version.
     expect((await answer(items[0]!, 'git')).status).toBe(200);
     await settle();
-    expect((await config()).prompt_builder.dev.max_tasks).toBe(2);
+    expect((await config()).prompt_builder.dev.subagents).toBe(2);
     const after = (await call<ConfigSyncStatus>('GET', '/projects/shop/config-sync')).body;
     expect(after).toMatchObject({ status: 'ok', item_id: null });
   });
@@ -207,20 +207,20 @@ describe('config as code', () => {
   it('an owner edit made while the sync reads the file is a conflict, never overwritten by the file', async () => {
     await enable();
     push((doc) => {
-      (doc.config as any).prompt_builder.dev.max_tasks = 2;
+      (doc.config as any).prompt_builder.dev.subagents = 2;
     });
     const readFile = git.readFile.bind(git);
     let once = true;
     git.readFile = async (input) => {
       if (once) {
         once = false;
-        const res = await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } });
+        const res = await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 7 } } });
         expect(res.status).toBe(200);
       }
       return readFile(input);
     };
     const res = await sync();
-    expect((await config()).prompt_builder.dev.max_tasks).toBe(7);
+    expect((await config()).prompt_builder.dev.subagents).toBe(7);
     expect(res.body).toMatchObject({ status: 'conflict', action: 'waiting' });
     expect(openItems()).toHaveLength(1);
   });
@@ -228,13 +228,13 @@ describe('config as code', () => {
   it('keeps VibeMachine’s version when the owner says so (the file is overwritten)', async () => {
     await enable();
     push((doc) => {
-      (doc.config as any).prompt_builder.dev.max_tasks = 2;
+      (doc.config as any).prompt_builder.dev.subagents = 2;
     });
-    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } });
+    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 7 } } });
     const item = (await sync()).body.item_id!;
     expect((await answer(db.repos.inbox.get(item)!, 'db')).status).toBe(200);
     await settle();
-    expect((fileDoc().config as any).prompt_builder.dev.max_tasks).toBe(7);
+    expect((fileDoc().config as any).prompt_builder.dev.subagents).toBe(7);
     expect((await sync()).body).toMatchObject({ status: 'ok', action: 'none' });
   });
 
@@ -340,7 +340,7 @@ describe('config as code', () => {
     expect(bad.body.error).toMatch(/not valid YAML/);
     expect(openItems()).toHaveLength(1);
     // A DB change is not committed over the broken file.
-    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 3 } } });
+    await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { subagents: 3 } } });
     await sync();
     expect(file()).toBe('config: [unclosed\n');
     expect(openItems()).toHaveLength(1);
@@ -361,7 +361,7 @@ describe('config as code', () => {
     // The owner overwrites the file with VibeMachine's config.
     expect((await answer(openItems()[0]!, 'db')).status).toBe(200);
     await settle();
-    expect((fileDoc().config as any).prompt_builder.dev.max_tasks).toBe(3);
+    expect((fileDoc().config as any).prompt_builder.dev.subagents).toBe(3);
   });
 
   it('never commits a registered secret value', async () => {

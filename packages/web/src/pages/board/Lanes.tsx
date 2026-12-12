@@ -17,6 +17,7 @@ import { ago } from '../../ui/format.js';
 import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 
@@ -79,19 +80,19 @@ export function useLanesById(projectId: string, enabled = true): ReadonlyMap<str
   return useMemo(() => new Map((q.data ?? []).map((l) => [l.id, l])), [q.data]);
 }
 
-/** The project's effective `parallel.max_lanes` (owner-set; 1 = one stream). */
+/** The project's effective `parallel.dev_runs` (owner-set; 1 = one stream). */
 export function useMaxLanes(projectId: string): number {
   const config = useQuery({
     queryKey: ['config', 'project', projectId, 'effective'],
     queryFn: async () =>
       (
         (await api.ops.getProjectConfig({ params: { id: projectId }, query: { effective: true } as never })) as {
-          effective?: { parallel?: { max_lanes?: number }; modes?: unknown };
+          effective?: { parallel?: { dev_runs?: number }; modes?: unknown };
         }
       ).effective ?? null,
     staleTime: 60_000,
   });
-  return (config.data as { parallel?: { max_lanes?: number } } | null)?.parallel?.max_lanes ?? 1;
+  return (config.data as { parallel?: { dev_runs?: number } } | null)?.parallel?.dev_runs ?? 1;
 }
 
 /** Recent runs of a project (lane grouping and live run pills). */
@@ -224,7 +225,7 @@ export function pausedTaskKey(lane: Pick<LaneView, 'paused'>, tasks: readonly Pi
 
 /**
  * The lane counter chip (VM-1259): `N of M parallel lanes` in the accent while lanes are allowed; with
- * `parallel.max_lanes` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
+ * `parallel.dev_runs` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
  * style instead of suggesting one lane is free.
  */
 export function LanesChip({ open, maxLanes }: { open: number; maxLanes: number }) {
@@ -250,12 +251,12 @@ export function lanesChipStyle(maxLanes: number): { className: string; style?: {
     : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
 }
 
-/** Where the owner raises `parallel.max_lanes`: the project's Models settings. */
+/** Where the owner raises `parallel.dev_runs`: the project's Models settings. */
 export const maxLanesHref = (project: Pick<Project, 'slug'>) => `/projects/${project.slug}/settings?section=models`;
 
 /**
  * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per
- * open lane, details of one lane on click, Change max lanes…, + Lane and the dialogs), the board's active filter
+ * open lane, details of one lane on click, Change parallel dev runs…, + Lane and the dialogs), the board's active filter
  * `chips`, then the limit ("3 of 4 parallel lanes") linked to Board › Lanes. Without lanes (off and none open) only
  * the chips. It was a strip of its own above the toolbar (VM-481).
  */
@@ -358,9 +359,9 @@ export function LanesPanel({
               to={maxLanesHref(project)}
               className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
             >
-              Change max lanes…
+              Change parallel dev runs…
             </Link>
-            {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none, so no + Lane; Change max lanes… is the way. */}
+            {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none, so no + Lane; Change parallel dev runs… is the way. */}
             {maxLanes > 1 ? (
               <Button onClick={() => setOpening(true)} disabled={full}>
                 {full ? '+ Lane (limit reached)' : '+ Lane'}
@@ -715,7 +716,7 @@ export function OpenLaneDialog({
       <form onSubmit={submit} className="flex flex-col gap-3">
         <p className="text-[12px] text-tx3">
           A lane runs its own dev run beside the others. Its tasks may not depend on another lane&apos;s, and its owned
-          paths may not overlap theirs; the justification is recorded as a decision.
+          paths may not overlap theirs; the justification is kept in the lane history.
         </p>
         <label className="flex flex-col gap-1">
           <span className="text-tx3">Name</span>
@@ -876,6 +877,16 @@ export function blockerKey(reason: string | undefined | null): string | null {
 }
 
 /**
+ * An idle reason as the phone lane card's short tail (VM-1641, design VM-1598 06): "no actionable dev task in this lane:
+ * VM-1195 waits for VM-1219 (cancelled)" → "waits: VM-1195 needs VM-1219 (cancelled)"; other reasons stay as they are.
+ */
+export function idleShort(reason: string): string {
+  const blockers = /^no actionable \w+ task[^:]*: (.+)$/s.exec(reason)?.[1];
+  if (blockers) return `waits: ${blockers.replace(/ waits for /g, ' needs ')}`;
+  return /^no actionable \w+ task in this lane$/.test(reason) ? 'nothing ready' : reason;
+}
+
+/**
  * Board › Lanes (VM-1458, design VM-1426 artboard 03): one `Swimlane` per open lane — a compact header, the blocker
  * line, per-lane Kanban columns with done folded (an ordered lane: its numbered drag list instead) — then the main
  * stream's swimlane. Live tasks (a running run's task) get an accent border.
@@ -1000,20 +1011,25 @@ function Swimlane({
   const tag = lane ? orderTag(lane) : null;
   const pct = lane && lane.progress.total > 0 ? Math.round((lane.progress.done / lane.progress.total) * 100) : 0;
   const blocker = lane && !lane.paused && !run ? blockerKey(lane.idle_reason) : null;
+  // Rendered on phones only, not hidden by CSS: the desktop header says the same, and twice would be two matches.
+  const phone = useMediaQuery(PHONE_QUERY);
   return (
     <section
       aria-label={lane ? `Lane ${lane.key}: ${lane.name}` : 'Main stream'}
       className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1"
     >
       <header
-        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-md:flex-wrap max-md:py-1"
+        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-md:flex-wrap max-md:gap-y-0 max-md:py-0 max-md:pr-0"
         style={{ borderLeft: `3px solid ${color}` }}
       >
         <LaneBadge lane={lane} />
         <h3 className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1" title={lane?.name}>
           {lane ? lane.name : 'Tasks outside every lane'}
         </h3>
-        <span className="flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 max-md:order-3 max-md:w-full max-md:flex-wrap max-md:pb-1">
+        {lane && phone ? <PhoneLaneLine lane={lane} run={run} blocker={blocker} taskHref={taskHref} /> : null}
+        <span
+          className={`flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 ${lane ? 'max-md:hidden' : ''}`}
+        >
           {lane ? (
             <>
               <LaneState lane={lane} run={run} />
@@ -1032,7 +1048,9 @@ function Swimlane({
                 title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
               >{`${lane.progress.done}/${lane.progress.total} done`}</span>
               {tag ? (
-                <span className="rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2">{tag}</span>
+                <span className="rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2 max-md:hidden">
+                  {tag}
+                </span>
               ) : null}
             </>
           ) : (
@@ -1044,20 +1062,21 @@ function Swimlane({
           <Link
             to={settingsHref}
             aria-label={`Settings of lane ${lane.key}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:size-11 max-md:justify-center max-md:px-0"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:hidden"
           >
             <Settings size={13} aria-hidden="true" />
             <span className="max-md:sr-only">Settings</span>
           </Link>
         ) : null}
-        {lane ? <LaneMenu project={project} lane={lane} /> : null}
+        {lane ? <LaneMenu project={project} lane={lane} settingsHref={settingsHref} /> : null}
       </header>
       {lane?.paused ? (
         <BlockerLine>
           <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
         </BlockerLine>
       ) : lane && !run && lane.idle_reason ? (
-        <BlockerLine>
+        // Phones carry it in the lane card's second line (VM-1641).
+        <BlockerLine className="max-md:hidden">
           <span className="min-w-0 break-words" data-testid="lane-idle-reason">
             {lane.idle_reason}
           </span>
@@ -1080,17 +1099,81 @@ function Swimlane({
 }
 
 /** The line under a lane's header that says why it does not move (design VM-1426: "waits for VM-1219 · Open"). */
-function BlockerLine({ children }: { children: ReactNode }) {
+function BlockerLine({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5 border-b border-bd bg-s2 px-3 py-1.5 text-[12px] text-tx2">
+    <div
+      className={`flex min-w-0 items-center gap-1.5 border-b border-bd bg-s2 px-3 py-1.5 text-[12px] text-tx2 ${className}`}
+    >
       <AlertTriangle size={13} className="shrink-0 text-yellow" aria-hidden="true" />
       {children}
     </div>
   );
 }
 
+/**
+ * A lane card's second line on phones (VM-1641, design VM-1598 06): state · done/total · the short idle reason and
+ * "Open <blocker>", one line under the name (the desktop header shows the progress bar and a blocker row instead).
+ * Only rendered on phones (attempt 2: a CSS-hidden copy doubled "paused · stuck" for desktop locators).
+ */
+export function PhoneLaneLine({
+  lane,
+  run,
+  blocker,
+  taskHref,
+}: {
+  lane: LaneView;
+  run: Run | undefined;
+  blocker: string | null;
+  taskHref: (key: string) => string;
+}) {
+  const reason = !lane.paused && !run && lane.idle_reason ? lane.idle_reason : null;
+  return (
+    <span
+      className="order-3 flex w-full min-w-0 items-center gap-1.5 pr-3 pb-0.5 text-[12px] whitespace-nowrap text-tx3"
+      data-testid="lane-phone-line"
+    >
+      {run ? (
+        <Link to={`/runs/${run.id}`} className="shrink-0 text-blue hover:underline">
+          {runLabel(run)}
+        </Link>
+      ) : (
+        <span className={`shrink-0 ${lane.paused ? (lane.stuck ? 'text-red' : 'text-yellow') : 'text-tx2'}`}>
+          {lane.paused ? (lane.stuck ? 'paused · stuck' : 'paused') : reason ? 'idle' : 'open'}
+        </span>
+      )}
+      <span aria-hidden="true">·</span>
+      <span
+        className="shrink-0 font-mono text-[11px]"
+        title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
+      >{`${lane.progress.done}/${lane.progress.total} done`}</span>
+      {reason ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="min-w-0 truncate" title={reason}>
+            {idleShort(reason)}
+          </span>
+        </>
+      ) : null}
+      {reason && blocker ? (
+        <Link to={taskHref(blocker)} className="shrink-0 text-blue hover:underline">
+          {`Open ${blocker}`}
+        </Link>
+      ) : null}
+    </span>
+  );
+}
+
 /** A lane's ⋮ menu: Run in this order (or back to by priority) and Close lane…. */
-function LaneMenu({ project, lane }: { project: Project; lane: LaneView }) {
+function LaneMenu({
+  project,
+  lane,
+  settingsHref,
+}: {
+  project: Project;
+  lane: LaneView;
+  /** Phones (VM-1633): the lane's Settings move from the header into this menu. */
+  settingsHref?: string | undefined;
+}) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -1127,6 +1210,11 @@ function LaneMenu({ project, lane }: { project: Project; lane: LaneView }) {
       </button>
       {open ? (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+          {settingsHref ? (
+            <Link to={settingsHref} role="menuitem" className={`${item} md:hidden`} onClick={() => setOpen(false)}>
+              Lane settings
+            </Link>
+          ) : null}
           <button
             type="button"
             role="menuitem"
@@ -1187,7 +1275,10 @@ function SwimColumns({
               ? b.updated_at.localeCompare(a.updated_at)
               : Number(a.status === 'backlog') - Number(b.status === 'backlog') || a.priority - b.priority,
           );
-        const max = unfolded.has(c.status) ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
+        const open = unfolded.has(c.status);
+        const max = open ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
+        // Phones fold done to its header with "Show" (VM-1641, design VM-1598 06); desktop shows its first cards.
+        const phoneFolded = c.status === 'done' && !open && cell.length > 0;
         return (
           <div
             key={c.status}
@@ -1202,6 +1293,16 @@ function SwimColumns({
               <span className="size-2 rounded-[2px]" style={{ background: c.color }} />
               {c.label}
               <span className="font-mono font-normal">{cell.length}</span>
+              {phoneFolded ? (
+                <button
+                  type="button"
+                  onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
+                  aria-label={`Show ${cell.length} done`}
+                  className="ml-auto min-h-11 px-2 font-normal tracking-normal text-blue normal-case md:hidden"
+                >
+                  Show
+                </button>
+              ) : null}
             </div>
             {cell.length === 0 ? <span className="text-[12px] text-tx3">—</span> : null}
             {cell.slice(0, max).map((t) => (
@@ -1209,7 +1310,7 @@ function SwimColumns({
                 key={t.id}
                 type="button"
                 onClick={() => onOpen(t)}
-                className="flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3"
+                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
                 style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
               >
                 <span className="line-clamp-2 max-w-full text-[13px] font-medium break-words">
@@ -1232,7 +1333,7 @@ function SwimColumns({
               <button
                 type="button"
                 onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
-                className="rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11"
+                className={`rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11 ${phoneFolded ? 'max-md:hidden' : ''}`}
               >{`+ ${cell.length - max} more`}</button>
             ) : null}
           </div>

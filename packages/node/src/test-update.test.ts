@@ -38,24 +38,37 @@ describe('test update knobs (VM-466)', () => {
     expect(k.protocol()).toBeNull();
   });
 
-  it('claim another arch and fake the image build (VM-531)', async () => {
+  it('claims another arch (VM-531)', () => {
     expect(testUpdateKnobs({ VIBEM_TEST_ARCH: 's390x' }, '/x')).toBeInstanceOf(Error);
-    expect(testUpdateKnobs({ VIBEM_TEST_FAKE_IMAGE_BUILD: '1' }, '/x')).toBeInstanceOf(Error);
     expect(testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_ARCH: 's390x; rm' }, '/x')).toBeInstanceOf(Error);
-    const k = testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_ARCH: 's390x', VIBEM_TEST_FAKE_IMAGE_BUILD: '1' }, '/x');
+    const k = testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_ARCH: 's390x' }, '/x');
     if (k instanceof Error) throw k;
     expect(k.arch).toBe('s390x');
-    const lines: string[] = [];
-    const r = await k.imageBuild!({ image: 'reg/ns/vibemachine', version: '0.4.0-3ecb144f', push: true } as never, {
-      progress: (_p, l) => lines.push(...l),
-      fetchSource: () => Promise.resolve(),
-      signal: new AbortController().signal,
-    });
-    expect(r).toMatchObject({ image: 'reg/ns/vibemachine:0.4.0-3ecb144f-s390x', arch: 's390x', pushed: true });
-    expect(lines.join('\n')).toMatch(/fake image build of reg\/ns\/vibemachine:0.4.0-3ecb144f-s390x/);
     const off = testUpdateKnobs({}, '/x');
     if (off instanceof Error) throw off;
     expect(off.arch).toBeNull();
-    expect(off.imageBuild).toBeNull();
+  });
+
+  it('claim an older build until updated; a failing smoke restore goes back to it (VM-1593)', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'vibem-tu-'));
+    expect(testUpdateKnobs({ VIBEM_TEST_BUILD_COMMIT: 'abc1234' }, dir)).toBeInstanceOf(Error);
+    expect(testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_BUILD_COMMIT: 'not a sha' }, dir)).toBeInstanceOf(Error);
+    const k = testUpdateKnobs(
+      {
+        VIBEM_TESTING: '1',
+        VIBEM_TEST_BUILD_COMMIT: 'abc1234',
+        VIBEM_TEST_FAKE_SELF_UPDATE: '1',
+        VIBEM_TEST_FAIL_SMOKE: '1',
+      },
+      dir,
+    );
+    if (k instanceof Error) throw k;
+    expect(k.buildCommit()).toBe('abc1234');
+    expect(k.failSmoke).toBe(true);
+    await k.selfUpdate!({ image: 'ghcr.io/x/vibemachine:v1', registry: null, username: null, password: null });
+    expect(k.buildCommit()).toBeNull();
+    expect(k.finish(true).action).toBe('nothing');
+    expect(k.finish(false)).toMatchObject({ action: 'restoring' });
+    expect(k.buildCommit()).toBe('abc1234');
   });
 });

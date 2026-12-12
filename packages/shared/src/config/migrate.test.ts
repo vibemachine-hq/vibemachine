@@ -1,0 +1,380 @@
+// Retired settings of workflow v2 (VM-1601): every layer reads them as their mapping and names each change.
+import { describe, expect, it } from 'vitest';
+import { runTimings } from '../constants.js';
+import {
+  migrateConfigLayer,
+  normalizeConfigLayer,
+  RETIRED_MODEL_RULES,
+  resolveConfig,
+  validateConfigOverrides,
+} from './merge.js';
+
+describe('runTimings (VM-1601)', () => {
+  it('derives min(30, ⌊limit/4⌋) and min(15, ⌊limit/4⌋)', () => {
+    expect(runTimings(120)).toEqual({ min_minutes_for_new_task: 30, warn_before_minutes: 15 });
+    expect(runTimings(60)).toEqual({ min_minutes_for_new_task: 15, warn_before_minutes: 15 });
+    expect(runTimings(180)).toEqual({ min_minutes_for_new_task: 30, warn_before_minutes: 15 });
+    expect(runTimings(30)).toEqual({ min_minutes_for_new_task: 7, warn_before_minutes: 7 });
+    expect(runTimings(90)).toEqual({ min_minutes_for_new_task: 22, warn_before_minutes: 15 });
+    expect(runTimings(3)).toEqual({ min_minutes_for_new_task: 0, warn_before_minutes: 0 });
+  });
+});
+
+describe('migrateConfigLayer (VM-1601)', () => {
+  it('drops every retired key with a note naming its value and why', () => {
+    const layer = {
+      alternation: { test_every_runs: 3, review_gate: false, test_review_threshold: 20 },
+      schedule: { mode_windows: { test: ['22:00-06:00'], dev: [] }, work_windows: ['08:00-23:00'] },
+      modes: {
+        dev: { min_minutes_for_new_task: 40, warn_before_minutes: 10, effort: 'high' },
+        test: { max_run_minutes: 180, min_minutes_for_new_task: 15 },
+        merge: { warn_before_minutes: 15 },
+      },
+      duplicates: { window_minutes: 20 },
+      runs: { background_hold_minutes: 20, leftover_grace_minutes: 3 },
+      failures: { diagnoses_per_hour: 2, auto_diagnose: 'notify' },
+    };
+    const { doc, changes } = migrateConfigLayer(layer);
+    expect(doc).toEqual({
+      cycle: { size: 20 },
+      schedule: { work_windows: ['08:00-23:00'] },
+      modes: { dev: { effort: 'high' }, test: { max_run_minutes: 180 } },
+      failures: { auto_diagnose: 'notify' },
+    });
+    expect(changes.map((c) => c.note)).toEqual([
+      '`alternation.test_every_runs` 3 dropped: the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
+      '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
+      '`schedule.mode_windows.dev` [] dropped: mode windows are gone; `schedule.work_windows` still applies',
+      '`schedule.mode_windows.test` [22:00-06:00] dropped: mode windows are gone; `schedule.work_windows` still applies',
+      '`modes.dev.min_minutes_for_new_task` 40 dropped: derived from the run length (now 30)',
+      '`modes.dev.warn_before_minutes` 10 dropped: derived from the run length (now 15)',
+      // The layer's own run length counts: test 180 → 30.
+      '`modes.test.min_minutes_for_new_task` 15 dropped: derived from the run length (now 30)',
+      '`modes.merge.warn_before_minutes` 15 dropped: derived from the run length (now 7)',
+      '`duplicates.window_minutes` 20 dropped: now fixed at 10',
+      '`runs.background_hold_minutes` 20 dropped: now fixed at 10',
+      '`runs.leftover_grace_minutes` 3 dropped: now fixed at 5',
+      '`failures.diagnoses_per_hour` 2 dropped: now fixed at 6',
+      '`alternation.test_review_threshold` 20 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+    ]);
+    expect(changes.find((c) => c.key === 'schedule.mode_windows.test')).toMatchObject({
+      value: ['22:00-06:00'],
+      use: 'schedule.work_windows',
+    });
+    expect(changes.find((c) => c.key === 'alternation.review_gate')?.use).toBeNull();
+    expect(changes.find((c) => c.key === 'modes.dev.warn_before_minutes')?.use).toBe('modes.dev.max_run_minutes');
+    // The input is not modified; a second pass changes nothing.
+    expect(layer.alternation.review_gate).toBe(false);
+    expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
+  });
+
+  it('keeps a layer without retired keys as it is (same object), objects stored empty included', () => {
+    const layer = { failures: {}, modes: { dev: { effort: 'low' } } };
+    const r = migrateConfigLayer(layer);
+    expect(r.doc).toBe(layer);
+    expect(r.changes).toEqual([]);
+    expect(migrateConfigLayer(null)).toEqual({ doc: null, changes: [] });
+  });
+
+  it('names the older mappings too: legacy resources, the main channel, retired registry/update keys', () => {
+    const { doc, changes } = migrateConfigLayer({
+      resources: { mem_limit_mb: 2048, cpus: 2, limits: { cpus: 4 } },
+      updates: { channel: 'main', auto_apply: true },
+      registry: { prebuild_node_images: false },
+      schedule: { mode_windows: { $null: true } },
+    });
+    expect(doc).toEqual({ resources: { limits: { cpus: 4, memory_mb: 2048 } }, updates: { channel: 'prerelease' } });
+    expect(changes.map((c) => c.note)).toEqual([
+      '`registry.prebuild_node_images` false dropped: nodes no longer build images (VM-1581)',
+      '`updates.auto_apply` true dropped: the self-update pipeline is gone (VM-1582)',
+      '`schedule.mode_windows` null dropped: the setting is gone',
+      '`updates.channel` main → prerelease (renamed, VM-1360)',
+      '`resources.mem_limit_mb` 2048 → `resources.limits.memory_mb`',
+      '`resources.cpus` 2 dropped: `resources.limits.cpus` is set in the same layer',
+    ]);
+  });
+
+  it("drops the notification channels' own settings: they live on their integration rows (VM-1693)", () => {
+    const { doc, changes } = migrateConfigLayer({
+      notifications: {
+        channels: ['webpush', 'telegram'],
+        telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
+        smtp: { server: null },
+      },
+    });
+    expect(doc).toEqual({ notifications: { channels: ['webpush', 'telegram'] } });
+    expect(changes.map((c) => c.note)).toEqual([
+      "`notifications.telegram` dropped: the channel's settings moved to its `telegram` integration (Integrations › Notifications)",
+      "`notifications.smtp` dropped: the channel's settings moved to its `smtp` integration (Integrations › Notifications)",
+    ]);
+  });
+
+  it('every layer reads a stored layer with retired keys (global, project, mode, task)', () => {
+    const old = { alternation: { review_gate: false }, schedule: { mode_windows: { dev: ['09:00-17:00'] } } };
+    expect(validateConfigOverrides(old)).toEqual({ ok: true, value: {} });
+    expect(normalizeConfigLayer(old)).toEqual({});
+    const { config } = resolveConfig({
+      global: old,
+      project: { modes: { dev: { min_minutes_for_new_task: 5 } } },
+      mode: { runs: { leftover_grace_minutes: 9 } },
+      task: { duplicates: { window_minutes: 1 } },
+    } as never);
+    expect(config.cycle).toEqual({ size: 10, max_hours: 4 });
+    expect(config.modes.dev).not.toHaveProperty('min_minutes_for_new_task');
+    expect(config).not.toHaveProperty('runs');
+  });
+});
+
+describe('work cycle settings (VM-1606, proposal VM-1592 §4.5)', () => {
+  it('alternation becomes cycle; dev/test max_tasks are dropped with notes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      alternation: { test_review_threshold: 20, test_max_hours: 2, test_every_runs: 3 },
+      prompt_builder: { dev: { max_tasks: null, ui_checks: 'off' }, test: { max_tasks: 5 } },
+    });
+    expect(doc).toEqual({ cycle: { size: 20, max_hours: 2 }, prompt_builder: { dev: { ui_checks: 'off' } } });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['alternation.test_every_runs', 'cycle.size'],
+      ['prompt_builder.dev.max_tasks', 'cycle.size'],
+      ['prompt_builder.test.max_tasks', 'cycle.size'],
+      ['alternation.test_review_threshold', 'cycle.size'],
+      ['alternation.test_max_hours', 'cycle.max_hours'],
+    ]);
+    expect(changes[3]!.note).toBe(
+      '`alternation.test_review_threshold` 20 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+    );
+    expect(changes[2]!.note).toMatch(/a test pass verifies at most `cycle.size` tasks of its cycle/);
+  });
+
+  it('a cycle key set in the same layer wins; an emptied alternation goes silently', () => {
+    expect(migrateConfigLayer({ alternation: { test_review_threshold: 3 }, cycle: { size: 7 } }).changes[0]!.note).toBe(
+      '`alternation.test_review_threshold` 3 dropped: `cycle.size` is set in the same layer',
+    );
+    expect(migrateConfigLayer({ alternation: { test_review_threshold: 3 }, cycle: { size: 7 } }).doc).toEqual({
+      cycle: { size: 7 },
+    });
+    expect(migrateConfigLayer({ alternation: { review_gate: true } }).doc).toEqual({});
+    // vibe-machine's layer: size 20, max_hours 2.
+    const { config } = resolveConfig({
+      project: { alternation: { test_review_threshold: 20, test_max_hours: 2 } },
+    } as never);
+    expect(config.cycle).toEqual({ size: 20, max_hours: 2 });
+  });
+});
+
+describe('verification levels (VM-1602): the mapping table of proposal VM-1592 §4.6', () => {
+  const dev = (old: Record<string, unknown>) => migrateConfigLayer({ prompt_builder: { dev: old } });
+  const test = (old: Record<string, unknown>) => migrateConfigLayer({ prompt_builder: { test: old } });
+
+  it('dev: the strongest old setting of the layer wins', () => {
+    const level = (old: Record<string, unknown>) =>
+      (dev(old).doc as { prompt_builder: { dev: Record<string, unknown> } }).prompt_builder.dev;
+    expect(level({ allow_e2e: true })).toEqual({ verification: 'full' });
+    expect(level({ full_gate: 'always' })).toEqual({ verification: 'full' });
+    expect(level({ full_gate: 'if_code_changed', targeted_tests: false })).toEqual({ verification: 'full' });
+    expect(level({ targeted_tests: false })).toEqual({ verification: 'minimal' });
+    // The old defaults set no level: the Documents template's no covering tests + no gate stays minimal.
+    expect(level({ targeted_tests: false, full_gate: 'never', ui_checks: 'off' })).toEqual({
+      verification: 'minimal',
+      ui_checks: 'off',
+    });
+    expect(level({ targeted_tests: true, verification: 'targeted', full_gate: 'never', allow_e2e: false })).toEqual({
+      verification: 'targeted',
+    });
+    // vibe-machine (proposal §6): an explicit `full_gate: never` → targeted.
+    expect(level({ full_gate: 'never', subagents: 2 })).toEqual({ verification: 'targeted', subagents: 2 });
+    expect(level({ verification: 'full', full_gate: 'never' })).toEqual({ verification: 'full' });
+  });
+
+  it('dev: every old key gets a note; the one that set the level names it, full says it now includes e2e', () => {
+    expect(dev({ allow_e2e: true, targeted_tests: true }).changes).toEqual([
+      {
+        key: 'prompt_builder.dev.targeted_tests',
+        value: true,
+        use: 'prompt_builder.dev.verification',
+        note: '`prompt_builder.dev.targeted_tests` true merged into `prompt_builder.dev.verification` full',
+      },
+      {
+        key: 'prompt_builder.dev.allow_e2e',
+        value: true,
+        use: 'prompt_builder.dev.verification',
+        note:
+          '`prompt_builder.dev.allow_e2e` true → `prompt_builder.dev.verification` full (the full gate including e2e, ' +
+          'before each task goes to review)',
+      },
+    ]);
+    expect(dev({ verification: 'full', full_gate: 'never' }).changes.map((c) => c.note)).toEqual([
+      '`prompt_builder.dev.full_gate` never merged into `prompt_builder.dev.verification` full',
+      '`prompt_builder.dev.verification` full now means the full gate including e2e before each task goes to review ' +
+        '(was: the unit suite once)',
+    ]);
+    expect(dev({ targeted_tests: false }).changes.map((c) => c.note)).toEqual([
+      '`prompt_builder.dev.targeted_tests` false → `prompt_builder.dev.verification` minimal',
+    ]);
+  });
+
+  it('test: full_suite and browser_checks merge into test.verification full, with the notes of the table', () => {
+    const r = test({ full_suite: 'when_review', browser_checks: 'never', may_write_tests: false });
+    expect(r.doc).toEqual({ prompt_builder: { test: { may_write_tests: false, verification: 'full' } } });
+    expect(r.changes.map((c) => c.note)).toEqual([
+      '`prompt_builder.test.full_suite` when_review merged into `prompt_builder.test.verification` full (a test pass ' +
+        'always has tasks to verify now, so when_review equals every_session)',
+      '`prompt_builder.test.browser_checks` never merged into `prompt_builder.test.verification` full (browser ' +
+        'checks run only when the project has a web UI)',
+    ]);
+    expect(test({ browser_checks: 'always' }).changes[0]!.note).toBe(
+      '`prompt_builder.test.browser_checks` always merged into `prompt_builder.test.verification` full',
+    );
+    // An explicit new level in the same layer stays.
+    expect(test({ full_suite: 'every_session', verification: 'queue' }).doc).toEqual({
+      prompt_builder: { test: { verification: 'queue' } },
+    });
+  });
+
+  it('layers without old keys are untouched; the result validates and migrating again changes nothing', () => {
+    const fresh = { prompt_builder: { dev: { verification: 'minimal' }, test: { verification: 'queue' } } };
+    expect(migrateConfigLayer(fresh)).toEqual({ doc: fresh, changes: [] });
+    const once = migrateConfigLayer({
+      prompt_builder: { dev: { allow_e2e: true }, test: { full_suite: 'every_session' } },
+    }).doc;
+    expect(validateConfigOverrides(once)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(once).changes).toEqual([]);
+    const { config } = resolveConfig({ project: { prompt_builder: { dev: { targeted_tests: false } } } } as never);
+    expect(config.prompt_builder.dev.verification).toBe('minimal');
+    expect(config.prompt_builder.test.verification).toBe('full');
+  });
+});
+
+describe('tests beside dev (VM-1608, proposal VM-1592 §4.3)', () => {
+  it('concurrent_test false → exclusive, true → beside_dev; max_test_sessions → test_sessions, with notes', () => {
+    const off = migrateConfigLayer({ parallel: { dev_runs: 2, concurrent_test: false, max_test_sessions: 3 } });
+    expect(off.doc).toEqual({ parallel: { dev_runs: 2, tests: 'exclusive', test_sessions: 3 } });
+    expect(off.changes.map((c) => [c.key, c.use, c.note])).toEqual([
+      [
+        'parallel.concurrent_test',
+        'parallel.tests',
+        '`parallel.concurrent_test` false → `parallel.tests` exclusive (dev waits while a test pass runs; beside_dev ' +
+          'is the new default)',
+      ],
+      [
+        'parallel.max_test_sessions',
+        'parallel.test_sessions',
+        '`parallel.max_test_sessions` 3 → `parallel.test_sessions`',
+      ],
+    ]);
+    expect(migrateConfigLayer({ parallel: { concurrent_test: true } }).doc).toEqual({
+      parallel: { tests: 'beside_dev' },
+    });
+  });
+
+  it('a new key in the same layer wins; the result validates and migrating again changes nothing', () => {
+    const r = migrateConfigLayer({
+      parallel: { concurrent_test: false, tests: 'beside_dev', max_test_sessions: 2, test_sessions: 4 },
+    });
+    expect(r.doc).toEqual({ parallel: { tests: 'beside_dev', test_sessions: 4 } });
+    expect(r.changes.map((c) => c.note)).toEqual([
+      '`parallel.concurrent_test` false dropped: `parallel.tests` is set in the same layer',
+      '`parallel.max_test_sessions` 2 dropped: `parallel.test_sessions` is set in the same layer',
+    ]);
+    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
+    // A layer that never set it gets the new default.
+    expect(resolveConfig({ project: { parallel: { dev_runs: 2 } } } as never).config.parallel.tests).toBe('beside_dev');
+  });
+});
+
+describe('automatic parallelism (VM-1642, proposal VM-1592 §4.2)', () => {
+  it('parallel.max_lanes → parallel.dev_runs, the value as it is, with a note; dev_runs in the same layer wins', () => {
+    const r = migrateConfigLayer({ parallel: { max_lanes: 8, tests: 'exclusive' } });
+    expect(r.doc).toEqual({ parallel: { dev_runs: 8, tests: 'exclusive' } });
+    expect(r.changes.map((c) => [c.key, c.use, c.note])).toEqual([
+      [
+        'parallel.max_lanes',
+        'parallel.dev_runs',
+        '`parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
+      ],
+    ]);
+    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
+    const both = migrateConfigLayer({ parallel: { max_lanes: 3, dev_runs: 4 } });
+    expect(both.doc).toEqual({ parallel: { dev_runs: 4 } });
+    expect(both.changes.map((c) => c.note)).toEqual([
+      '`parallel.max_lanes` 3 dropped: `parallel.dev_runs` is set in the same layer',
+    ]);
+    // Read through the layers: an old project layer still sets the effective value.
+    expect(resolveConfig({ project: { parallel: { max_lanes: 5 } } } as never).config.parallel.dev_runs).toBe(5);
+    expect(resolveConfig({} as never).config.parallel.dev_runs).toBe(1);
+  });
+});
+
+describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
+  it('drops stored copies of the chore and 80 % budget rules with a note each; own rules stay in order', () => {
+    const own = { when: { types: ['chore'] }, set: { effort: 'low' }, reason: 'my chores' };
+    const sizeS = {
+      when: { modes: ['dev'], sizes: ['S'], providers: ['claude'] },
+      set: { model: 'claude-sonnet-5-5' },
+      reason: 'size S: cheaper model',
+    };
+    const layer = {
+      model_policy: { rules: [RETIRED_MODEL_RULES[0]!.rule, own, sizeS, RETIRED_MODEL_RULES[1]!.rule] },
+    };
+    const { doc, changes } = migrateConfigLayer(layer);
+    expect(doc).toEqual({ model_policy: { rules: [own, sizeS] } });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['model_policy.rules', null],
+      ['model_policy.rules', null],
+    ]);
+    expect(changes[0]!.note).toBe(
+      'the built-in model rule "chore: cheaper model" dropped: it also caught large chores; size S tasks get the cheaper model (VM-1659) (VM-1660)',
+    );
+    expect(changes[1]!.note).toMatch(/"80 % of the daily budget spent: cheaper model" dropped: inert without/);
+    // A rule that only looks alike (another reason or change) is the owner's: kept. Idempotent.
+    const edited = { ...RETIRED_MODEL_RULES[0]!.rule, set: { model: 'claude-sonnet-5-5', effort: 'medium' } };
+    const kept = { model_policy: { rules: [edited] } };
+    expect(migrateConfigLayer(kept)).toEqual({ doc: kept, changes: [] });
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+  });
+
+  it('the defaults no longer hold them', () => {
+    const reasons = resolveConfig({}).config.model_policy.rules.map((r) => r.reason);
+    expect(reasons).not.toContain('chore: cheaper model');
+    expect(reasons).not.toContain('80 % of the daily budget spent: cheaper model');
+    expect(reasons).toContain('size S: cheaper model');
+  });
+});
+
+describe('context thresholds (VM-1679)', () => {
+  it('controller.refresh_after(_tokens) → the controllers context warning, tokens first, with notes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      controller: { refresh_after: 0.7, refresh_after_tokens: 250_000, effort: 'high' },
+    });
+    expect(doc).toEqual({
+      controller: { effort: 'high' },
+      context_limits: { controller: { warn: 250_000 }, global_controller: { warn: 250_000 } },
+    });
+    expect(changes.map((c) => c.key)).toEqual(['controller.refresh_after', 'controller.refresh_after_tokens']);
+    expect(changes[0]!.note).toContain('superseded');
+    expect(changes[1]!.note).toContain('`context_limits.controller.warn`, `context_limits.global_controller.warn`');
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+  });
+
+  it('a share alone moves as the share; a warn set in the same layer wins; an emptied controller goes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      controller: { refresh_after: 0.6 },
+      context_limits: { controller: { warn: 0.5 } },
+    });
+    expect(doc).toEqual({ context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.6 } } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]!.note).toContain('`context_limits.global_controller.warn`');
+    const both = migrateConfigLayer({
+      controller: { refresh_after: 0.6 },
+      context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.4 } },
+    });
+    expect(both.doc).toEqual({ context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.4 } } });
+    expect(both.changes[0]!.note).toContain('is set in the same layer');
+    expect(resolveConfig({ global: doc as never }).config.context_limits.global_controller).toEqual({
+      warn: 0.6,
+      critical: 700_000,
+    });
+  });
+});

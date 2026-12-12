@@ -270,8 +270,12 @@ describe('AccountService selection (SPEC §9)', () => {
     // Limited until a future reset → skipped; once the reset passed it is usable again.
     mdb.repos.accounts.update(nodeAcc.id, { state: 'limited', limited_until: '2026-11-25T13:00:00.000Z' });
     expect(svc.select(q)?.name).toBe('b-vault');
+    // A kept limited session moves only within its login kind (VM-1677): a node login's has no vault account.
+    expect(svc.select({ ...q, login: 'node' })).toBeUndefined();
+    expect(svc.select({ ...q, login: 'vault' })?.name).toBe('b-vault');
     clock = Date.parse('2026-11-25T13:00:01.000Z');
     expect(svc.select(q)?.name).toBe('a-node');
+    expect(svc.select({ ...q, login: 'node' })?.name).toBe('a-node');
     // invalid/exhausted never; allowed_projects restricts.
     mdb.repos.accounts.update(nodeAcc.id, { state: 'invalid' });
     svc.update(svc.load(vaultAcc.id), { allowed_projects: [other.slug] }, 'owner');
@@ -752,7 +756,8 @@ describe('AccountService provider-reported full windows (VM-738)', () => {
   it('below 100 %, a past reset or a model-only window does not limit', () => {
     const acc = vaultAccount('claude-o');
     svc.recordProviderLimits(acc.id, [
-      { name: 'five_hour', utilization: 0.99, resetsAt: '2026-11-25T14:00:00.000Z' },
+      // Below the 98 % near-limit line (VM-1655).
+      { name: 'five_hour', utilization: 0.97, resetsAt: '2026-11-25T14:00:00.000Z' },
       { name: 'seven_day', utilization: 1, resetsAt: '2026-11-25T11:00:00.000Z' },
       { name: 'seven_day_opus', utilization: 1, resetsAt: weekly },
     ]);
@@ -1397,5 +1402,92 @@ describe('usage windows never lose counted usage (VM-1163)', () => {
     mdb.repos.accounts.update(acc.id, { usage_windows: { ...w, weekly: win(weekStart - 4 * H, 50, 4) } });
     bare.recordUsage(acc.id, iso(NOW), { input: 1, output: 1, cache_read: 0, cache_write: 0, cost_usd: 2 });
     expect(bare.load(acc.id).usage_windows.weekly).toMatchObject({ window_start: iso(weekStart), cost_usd: 52 });
+  });
+});
+
+describe('limit-aware placement (VM-1655)', () => {
+  const H = 3_600_000;
+  const iso = (t: number) => new Date(t).toISOString();
+  const weekly = '2026-11-29T09:00:00.000Z';
+  const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1', mode: 'dev' as const });
+  const ended = (accountId: string, cost: number) => {
+    const r = runOf(accountId);
+    mdb.repos.runs.update(r.id, {
+      status: 'succeeded',
+      ended_at: iso(clock),
+      usage: { ...r.usage, cost_usd: cost },
+    } as never);
+  };
+
+  it('two starts right after a limit report are both refused (the 2026-12-03 22:47 race)', () => {
+    const acc = vaultAccount('claude-w');
+    const first = runOf(acc.id);
+    expect(svc.select(q())?.id).toBe(acc.id);
+    // 22:47:32: the running dev run reports the weekly limit ...
+    svc.observe(first, { kind: 'limit', message: 'weekly usage limit reached', reason: 'usage', resetAt: weekly });
+    // ... 22:47:42 and 22:47:43: two more starts on the same account.
+    clock += 10_000;
+    expect(svc.select(q())).toBeUndefined();
+    clock += 1_000;
+    expect(svc.choose(q())).toBeUndefined();
+    expect(svc.explain(q())).toBe(`claude-w limited until ${weekly}`);
+  });
+
+  it('a window at 98 % or reported limited takes no new run; the reset frees it', () => {
+    const acc = vaultAccount('claude-n');
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.985, resetsAt: iso(NOW + H) }]);
+    expect(svc.load(acc.id).state).toBe('ok'); // not a limit yet, only no new run
+    expect(svc.select(q())).toBeUndefined();
+    expect(svc.explain(q())).toBe(`claude-n at its limit until ${iso(NOW + H)} (five_hour 99%)`);
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.4, resetsAt: iso(NOW + H), status: 'rejected' },
+    ]);
+    expect(svc.select(q())).toBeUndefined();
+    clock = NOW + H;
+    expect(svc.select(q())?.id).toBe(acc.id);
+    // A model-only window near its limit still leaves the account usable.
+    svc.recordProviderLimits(acc.id, [{ name: 'seven_day_opus', utilization: 0.99, resetsAt: weekly }]);
+    expect(svc.select(q())?.id).toBe(acc.id);
+  });
+
+  it('skips an account whose 5 h window has less room than the run is expected to cost (VM-969 estimates)', () => {
+    const tight = vaultAccount('claude-tight');
+    const roomy = vaultAccount('claude-roomy');
+    mdb.repos.config.put({ limits: { account_order: ['claude-tight', 'claude-roomy'], account_strategy: 'order' } });
+    // Our 5 h window counted $8 at 80 % → capacity $10, $2 left; the other: $2 at 20 % → $10, $8 left.
+    const window = (id: string, u: number, cost: number) =>
+      mdb.repos.accounts.update(id, {
+        provider_limits: {
+          windows: [{ name: 'five_hour', utilization: u, resets_at: iso(NOW + H), status: null, window_minutes: null }],
+          updated_at: iso(NOW),
+        },
+        usage_windows: {
+          ...svc.load(id).usage_windows,
+          five_hour: { ...svc.load(id).usage_windows.five_hour, window_start: iso(NOW - 4 * H), cost_usd: cost },
+        },
+      });
+    window(tight.id, 0.8, 8);
+    window(roomy.id, 0.2, 2);
+    // No cost history: nothing to compare, the order decides.
+    expect(svc.select(q())?.id).toBe(tight.id);
+    // Dev runs cost $3 each: $2 left is too little.
+    for (const cost of [2.5, 3, 3.5]) ended(roomy.id, cost);
+    expect(svc.select(q())?.id).toBe(roomy.id);
+    // Both too full: none, and explain says why.
+    window(roomy.id, 0.9, 9);
+    expect(svc.select(q())).toBeUndefined();
+    expect(svc.explain(q())).toContain(
+      'claude-tight 5h window too full for the run (about $2.00 of $10.00 left, run about $3.00)',
+    );
+    // Cheaper runs fit again.
+    for (const cost of [0.5, 0.5, 0.5, 0.5, 0.5]) ended(roomy.id, cost);
+    expect(svc.select(q())?.id).toBe(tight.id);
+  });
+
+  it('an account without a measured capacity is not skipped for room', () => {
+    const acc = vaultAccount('claude-new');
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.9, resetsAt: iso(NOW + H) }]);
+    for (const cost of [5, 5, 5]) ended(acc.id, cost);
+    expect(svc.select(q())?.id).toBe(acc.id);
   });
 });

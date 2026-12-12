@@ -2,7 +2,7 @@ import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
-import { MasterUpdateApplyRequest, MasterUpdateApplyResult, MasterUpdateStatus } from '../schemas/master-release.js';
+import { MasterUpdateStatus } from '../schemas/master-release.js';
 import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
 import {
   INTEGRATION_SOURCES,
@@ -46,7 +46,7 @@ import {
   AuthSetupGitTest,
   AuthSetupInfo,
 } from '../schemas/auth.js';
-import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
+import { listOf, NonEmptyString, OkResponse, QueryFlag, Timestamp, Ulid } from '../schemas/common.js';
 import {
   ChatRequest,
   ChatRequestAnswerBody,
@@ -239,14 +239,9 @@ import {
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
 import { NodeUpdateRequest } from '../schemas/node.js';
 import {
-  NodeImageBuildRequest,
-  NodeImagesStatus,
-  NodeImagePrebuildResult,
   RegistryCleanupRequest,
   RegistryTestRequest,
   RegistryTestResult,
-  NodeImageBootstrap,
-  NodeImageBootstrapRequest,
   RegistryUsage,
 } from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
@@ -310,6 +305,8 @@ import {
   RepoPushToken,
   RepoPushTokenDelete,
 } from '../schemas/repo.js';
+import { CycleStats, ModelScorecard, ProjectCycles } from '../schemas/cycle.js';
+import { FlakyTest, FlakyTestPatch, FlakyTestReport, FlakyTestReportResult } from '../schemas/flaky.js';
 import {
   Run,
   RunListQuery,
@@ -402,6 +399,10 @@ import {
   TaskActionBody,
   TaskCancelBody,
   TaskVerifyBody,
+  TaskPreGateBody,
+  TaskPreGateAnswer,
+  TaskReviewBody,
+  TaskReviewAnswer,
   TaskBulkRequest,
   TaskLookupQuery,
   TaskLookupResult,
@@ -412,6 +413,7 @@ import {
   TaskNextQuery,
   TaskPatch,
   TextBody,
+  AssumptionBody,
   TaskNote,
   TaskNoteList,
   WaitOwnerBody,
@@ -475,6 +477,8 @@ const MilestoneParams = z.object({
   mid: described(NonEmptyString, 'Milestone ULID or key'),
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
+/** `/projects/:id/flaky-tests/:fid` (task VM-1669). */
+const FlakyTestParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug'), fid: Ulid });
 const IdParams = z.object({ id: Ulid });
 /** `/runs/:id/inputs/:input_id` (task VM-172). */
 const RunInputParams = z.object({ id: Ulid, input_id: Ulid });
@@ -1036,11 +1040,22 @@ const coreRoutes = defineRoutes({
   pushRepoMirror: {
     method: 'POST',
     path: '/projects/:id/repos/:repo/mirrors/:mirror/push',
-    summary: 'Push a branch (default merge_to) of a repo to one of its mirrors, as a job (owner only, task 335)',
+    summary:
+      'Push a branch (default merge_to) of a repo to one of its mirrors, as a job; `reset_from` overwrites a diverged mirror branch (owner only, tasks 335/VM-1561)',
     tags: ['repos'],
     scopes: [O],
     params: RepoParams.extend({ mirror: z.string().min(1).max(63) }),
-    body: z.object({ branch: z.string().min(1).max(255).optional() }),
+    body: z.object({
+      branch: z.string().min(1).max(255).optional(),
+      /**
+       * Reset a diverged mirror branch (task VM-1561): the mirror head the owner saw (the failed push lists it with
+       * the commits it drops). The push overwrites the mirror's branch only while it is still at this commit.
+       */
+      reset_from: z
+        .string()
+        .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, 'expected a full commit hash')
+        .optional(),
+    }),
     response: JobAccepted,
     status: 202,
   },
@@ -1466,12 +1481,12 @@ const coreRoutes = defineRoutes({
   reviewTask: {
     method: 'POST',
     path: '/tasks/:id/review',
-    summary: 'in_progress → review: dev claims done (dev runs)',
+    summary: 'in_progress → review: dev claims done (dev runs); `integrate` merges the named commits first (VM-1603)',
     tags: ['tasks'],
     scopes: [O, C, R],
     params: TaskParams,
-    body: TaskActionBody,
-    response: Task,
+    body: TaskReviewBody,
+    response: TaskReviewAnswer,
   },
   verifyTask: {
     method: 'POST',
@@ -1482,6 +1497,18 @@ const coreRoutes = defineRoutes({
     params: TaskParams,
     body: TaskVerifyBody,
     response: Task,
+  },
+  reportPreGate: {
+    method: 'POST',
+    path: '/tasks/:id/pre-gate',
+    summary:
+      'Result of the pre-merge gate on a gate hold task (VM-1704): passed merges the held branches, failed sends the ' +
+      "run's review tasks back (owner or a test run)",
+    tags: ['tasks'],
+    scopes: [O, R],
+    params: TaskParams,
+    body: TaskPreGateBody,
+    response: TaskPreGateAnswer,
   },
   completeTask: {
     method: 'POST',
@@ -1607,11 +1634,11 @@ const coreRoutes = defineRoutes({
   addAssumption: {
     method: 'POST',
     path: '/tasks/:id/assumptions',
-    summary: 'Record an assumption to be reviewed',
+    summary: 'Record an assumption (an inbox card when risky or per inbox.assumption_cards)',
     tags: ['tasks'],
     scopes: [R],
     params: TaskParams,
-    body: TextBody,
+    body: AssumptionBody,
     response: Task,
   },
   lookupTasks: {
@@ -1754,7 +1781,7 @@ const coreRoutes = defineRoutes({
   openLane: {
     method: 'POST',
     path: '/projects/:id/lanes',
-    summary: 'Open a parallel lane (needs parallel.max_lanes > 1; disjoint tasks and paths)',
+    summary: 'Open a parallel lane (needs parallel.dev_runs > 1; disjoint tasks and paths)',
     tags: ['lanes'],
     scopes: [O, C],
     params: ProjectParams,
@@ -2465,6 +2492,92 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     query: z.object({ last: z.coerce.number().int().min(1).max(500).default(50) }),
     response: ProjectMemoryStats,
+  },
+  getCycleStats: {
+    method: 'GET',
+    path: '/projects/:id/cycle/stats',
+    summary:
+      'Work cycle measures over the last `days` (default 7) up to `until` (default now; task VM-1600, proposal ' +
+      'VM-1592 §8): merge runs, run-end merges and conflicts by run group and dev run length, review → verified, ' +
+      'tasks and context per dev run, gate-session failures, tasks released after failed runs; workflow v2 ' +
+      'measures not recorded yet are null',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: z.object({
+      days: z.coerce.number().min(1).max(90).default(7),
+      until: Timestamp.optional(),
+    }),
+    response: CycleStats,
+  },
+  getModelScorecard: {
+    method: 'GET',
+    path: '/projects/:id/cycle/models',
+    summary:
+      'Model scorecard over the last `days` (default 30) up to `until` (task VM-1659): per mode × model × effort the ' +
+      'ended runs, failed runs, median cost, median share of the 5 h window, rejection and reopen rates; findings name ' +
+      'cheaper profiles judged like dearer ones over at least `min_verdicts` verdicts',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: z.object({
+      days: z.coerce.number().min(1).max(90).default(30),
+      until: Timestamp.optional(),
+    }),
+    response: ModelScorecard,
+  },
+  getProjectCycle: {
+    method: 'GET',
+    path: '/projects/:id/cycle',
+    summary:
+      'The filling work cycle and the one a test pass verifies (task VM-1607): seq, state, size, when it opened, ' +
+      'filled, started testing and ended, and its tasks in progress, in review and verified',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    response: ProjectCycles,
+  },
+  listFlakyTests: {
+    method: 'GET',
+    path: '/projects/:id/flaky-tests',
+    summary:
+      "The project's flaky-test registry (task VM-1669): one record per test that failed and passed on the rerun, " +
+      'with occurrences, runs, its task and quarantine; most recently seen first',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: listQuery({
+      quarantined: 'boolean',
+      file: 'string',
+      name: 'string',
+      occurrences: 'number',
+      last_seen_at: 'time',
+    }),
+    response: listOf(FlakyTest),
+  },
+  reportFlakyTest: {
+    method: 'POST',
+    path: '/projects/:id/flaky-tests',
+    summary:
+      'Report a test that failed and passed on the rerun (task VM-1669, `vibem test flaky`): the second occurrence ' +
+      'opens or updates the one task of the test (label flaky)',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    body: FlakyTestReport,
+    response: FlakyTestReportResult,
+  },
+  updateFlakyTest: {
+    method: 'PATCH',
+    path: '/projects/:id/flaky-tests/:fid',
+    summary:
+      "The owner's quarantine of a flaky test (task VM-1669): the gate still runs and reports it but does not fail " +
+      'on it',
+    tags: ['runs'],
+    scopes: [O],
+    params: FlakyTestParams,
+    body: FlakyTestPatch,
+    response: FlakyTest,
   },
   getRun: {
     method: 'GET',
@@ -3949,8 +4062,8 @@ const coreRoutes = defineRoutes({
     path: '/system/update',
     summary:
       'The master update check (task VM-1334): the running build, the newest release of the channel on GHCR with its ' +
-      'release notes, whether it is newer, the last and next check and how Update now applies it (the global ' +
-      'self-update pipeline and its newest run)',
+      'release notes, whether it is newer, the last and next check and the command that installs it (`how`: config ' +
+      '`updates.command`, or the install.sh --update line; VM-1582: the master never updates itself)',
     tags: ['system'],
     scopes: [O, CG, C],
     response: MasterUpdateStatus,
@@ -3964,20 +4077,6 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O, CG],
     response: MasterUpdateStatus,
-  },
-  applyMasterUpdate: {
-    method: 'POST',
-    path: '/system/update/apply',
-    summary:
-      'Update the master (task VM-1334): starts the global self-update pipeline (VM-1025: backup, update, health, ' +
-      'rollback) with `TAG` = the given tag or the available release. The owner starting it is the approval; the ' +
-      "global controller's run waits for the owner's approval card. 409 when no release is available and no tag is " +
-      'given, or no enabled self-update pipeline exists',
-    tags: ['system'],
-    scopes: [O, CG],
-    body: MasterUpdateApplyRequest,
-    response: MasterUpdateApplyResult,
-    status: 202,
   },
   getDbStats: {
     method: 'GET',
@@ -4297,29 +4396,15 @@ const nodeRoutes = defineRoutes({
     params: NodeParams,
     response: NodeAccountsWiped,
   },
-  buildNodeImage: {
-    method: 'POST',
-    path: '/nodes/:id/image-build',
-    summary:
-      "Build the node image natively on this node from the master's build context and push " +
-      '<registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-277); optionally the ' +
-      'multi-arch manifest <version> once every architecture is there. 409 node_outdated for nodes before protocol 30',
-    tags: ['nodes'],
-    scopes: [O, CG],
-    params: NodeParams,
-    body: NodeImageBuildRequest,
-    response: JobAccepted,
-    status: 202,
-  },
   updateNodeImage: {
     method: 'POST',
     path: '/nodes/:id/image-update',
     summary:
-      "Update the node to the master's image, as a job node.update (task VM-448): the node and run images for its arch " +
-      'from the registry (built on a node of that arch when missing), drain (unless force), the node replaces its own ' +
-      'container — also a node cordoned for a protocol mismatch, through the update offer on its next connect — then ' +
-      "the job waits for it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), " +
-      'in_process, not_connected, update_running',
+      "Update the node to the master's image, as a job node.update (task VM-448): the published node and run images " +
+      'the master runs (VM-1581: never built), drain (unless force), the node replaces its own container — also a ' +
+      'node cordoned for a protocol mismatch, through the update offer on its next connect — then the job waits for ' +
+      "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), in_process, " +
+      'not_connected, update_running, local_build (the master runs an unpublished build)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -4337,43 +4422,6 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     body: RegistryTestRequest,
     response: RegistryTestResult,
-  },
-  createNodeImageBootstrap: {
-    method: 'POST',
-    returnsSecret: true,
-    path: '/registry/node-image-bootstrap',
-    summary:
-      'A line the owner runs on a machine that is not a node (e.g. the first amd64 one): it builds the node image ' +
-      "natively from the master's source and pushes it into the built-in registry with a scoped token valid 2 h " +
-      '(task VM-292); 409 when the registry is not the built-in one or the master has no build context',
-    tags: ['nodes'],
-    scopes: [O],
-    body: NodeImageBootstrapRequest,
-    response: NodeImageBootstrap,
-    status: 201,
-  },
-  getNodeImages: {
-    method: 'GET',
-    path: '/registry/node-images',
-    summary:
-      'The node image of every architecture (amd64, arm64 and those of joined nodes) for this version in the platform ' +
-      'registry: current, missing, building or failed, with the latest build job and the nodes that can build it ' +
-      "(task VM-279); `target=run`: the master's run image `vibemachine-run:<tag of VIBEM_RUN_IMAGE>` instead (VM-314)",
-    tags: ['nodes'],
-    scopes: [O, CG],
-    query: z.object({ target: z.enum(['node', 'run']).optional() }),
-    response: NodeImagesStatus,
-  },
-  prebuildNodeImages: {
-    method: 'POST',
-    path: '/registry/node-images/prebuild',
-    summary:
-      "Queue the builds of the master's node image (and run image) for every architecture of a joined node that lacks " +
-      'them in the registry, each on a connected node of that arch, as node.image_build jobs (task VM-553); the master ' +
-      'also does this after it starts and every 10 min while registry.prebuild_node_images is on',
-    tags: ['nodes'],
-    scopes: [O, CG],
-    response: NodeImagePrebuildResult,
   },
   getRegistryUsage: {
     method: 'GET',

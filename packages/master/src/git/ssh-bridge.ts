@@ -242,7 +242,7 @@ export class SshBridge {
       if (HOST_KEY_FAILURE.test(text)) this.opts.onHostKeyFailure?.(up.remote);
       if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' });
       res.end(`${text}\n${sshFailureHint(text)}\n`);
-      slot?.release('error');
+      slot?.release('error', text.split('\n')[0]);
       options.done?.(false, `${text.split('\n')[0]} (${sshFailureHint(text)})`);
     };
     return (async () => {

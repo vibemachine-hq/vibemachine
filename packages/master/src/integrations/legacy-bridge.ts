@@ -26,8 +26,8 @@ import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
-import { gitlabRegistryNamespace, gitlabRegistryOrigin } from '../git/gitlab-registry.js';
 import type { GitProviderService } from '../git/providers.js';
+import { registryOfRow } from '../registry/of-row.js';
 import { roleMatchesLegacy, syncLegacyIntegrations } from './legacy.js';
 
 export interface LegacyBridge {
@@ -55,15 +55,6 @@ const ACCOUNT_PROVIDERS = new Set(['claude', 'codex', 'gemini', 'openrouter']);
 const GIT_PROVIDERS = new Set(['gitea', 'github', 'gitlab']);
 /** Providers whose integrations may be created as legacy records (accounts, git providers; VM-819). */
 export const LEGACY_CREATE_PROVIDERS: ReadonlySet<string> = new Set([...ACCOUNT_PROVIDERS, ...GIT_PROVIDERS]);
-const SETTING_OF: Record<string, string> = {
-  'notifications.ntfy': 'notifications.ntfy.*',
-  'notifications.telegram': 'notifications.telegram.*',
-  'notifications.discord': 'notifications.discord.*',
-  'notifications.slack': 'notifications.slack.*',
-  'notifications.matrix': 'notifications.matrix.*',
-  'notifications.smtp': 'notifications.smtp.*',
-  'notifications.webhook': 'notifications.webhook.*',
-};
 
 const secretName = (s: SecretInput): string | undefined =>
   typeof s === 'string' ? s : 'secret' in s ? s.secret : undefined;
@@ -78,8 +69,8 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
     repos.integrations.list().find((r) => r.migrated_table === table && r.migrated_key === key);
 
   const settingConflict = (row: IntegrationRow): never => {
-    const key = row.migrated_key ?? '';
-    const setting = SETTING_OF[key] ?? 'registry.*';
+    // Only the registry is still mirrored from a setting (notification channels moved onto their rows, VM-1693).
+    const setting = 'registry.*';
     throw HttpError.conflict(
       `integration ${row.name} mirrors the setting ${setting} until its provider gets an adapter: change it there ` +
         `(vibem config set ${setting.replace('.*', '.<key>')} …)`,
@@ -224,33 +215,9 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
       if (roleMatchesLegacy(db, 'registry', roles.registry)) want = undefined;
       else if (roles.registry === null) want = { kind: 'none' };
       else {
+        // The row the role names, as the setting it means (VM-1694); an unknown name or a row that is no registry: unchanged.
         const row = rowNamed(roles.registry);
-        if (row?.source === 'builtin' && row.provider === 'vibemachine') want = { kind: 'builtin' };
-        else if (row?.migrated_table === 'git_providers' && row.provider === 'gitea') {
-          want = { kind: 'gitea', provider: row.migrated_key };
-        } else if (row?.provider === 'gitlab' && row.kinds.includes('registry')) {
-          // GitLab's container registry (VM-837): its own address and the group's projects, the git token.
-          const url = gitlabRegistryOrigin(row);
-          if (url) {
-            want = {
-              kind: 'external',
-              url,
-              username: row.auth.username ?? 'vibemachine',
-              secret: row.auth.secret ?? null,
-              namespace: gitlabRegistryNamespace(row),
-              ...(row.auth.extra.pull_secret ? { pull_secret: row.auth.extra.pull_secret } : {}),
-            };
-          }
-        } else if (row && row.kinds.includes('registry') && row.url) {
-          want = {
-            kind: 'external',
-            url: row.url,
-            username: row.auth.username ?? null,
-            secret: row.auth.secret ?? null,
-            namespace: typeof row.settings.namespace === 'string' ? row.settings.namespace : null,
-            ...(row.auth.extra.pull_secret ? { pull_secret: row.auth.extra.pull_secret } : {}),
-          };
-        }
+        want = row ? registryOfRow(row) : undefined;
       }
       if (want && Object.entries(want).some(([k, v]) => reg[k] !== v)) patch.registry = want as JsonObject;
       if (Object.keys(patch).length) deps.patchGlobal(patch, actor);

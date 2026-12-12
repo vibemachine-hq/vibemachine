@@ -4,7 +4,7 @@
  * internal TLS at `GET /bootstrap/node-image/<arch>`, with the machine's single-use node join token as the credential
  * (not used up: the node joins with it afterwards). The node-service script loads it when the machine lacks the image.
  * Only the daemon's own architecture is available; a machine of another architecture pulls its image from the
- * registry (task VM-268) — it never builds it itself (owner decision 2026-11-30, VM-181).
+ * registry or from the published image the master runs (VM-1581) — it never builds it itself (VM-181).
  */
 import { existsSync } from 'node:fs';
 import type { Readable } from 'node:stream';
@@ -30,13 +30,4 @@ export function normalArch(arch: string): string {
   if (a === 'x86_64' || a === 'x64') return 'amd64';
   if (a === 'aarch64' || a === 'arm64v8') return 'arm64';
   return a;
-}
-
-/** The master's own build context, baked into its image (Dockerfile stage `source`); nodes build from it (VM-277). */
-export const NODE_SOURCE_TARBALL = '/app/node-source.tar.gz';
-
-/** Where this master's build context is (`VIBEM_NODE_SOURCE_TARBALL`), or null when it has none. */
-export function nodeSourceTarball(env: Record<string, string | undefined>): string | null {
-  const path = env.VIBEM_NODE_SOURCE_TARBALL?.trim() || NODE_SOURCE_TARBALL;
-  return existsSync(path) ? path : null;
 }

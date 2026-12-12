@@ -5,7 +5,7 @@
  * an "update available" pill; the node page a banner on every tab and, on System, the latest update job with its log.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Job, JobLogLine, Node } from '@vibem/shared';
+import { updatesItself, type Job, type JobLogLine, type Node } from '@vibem/shared';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -36,6 +36,8 @@ export function UpdatePill({ node: n }: { node: Node }) {
   const u = n.update;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
+  // A follow_master node about to update itself (VM-1593) needs nothing from the owner.
+  if (!running && updatesItself(n.auto_update, Date.now())) return null;
   return (
     <span
       className="inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[11px] font-[550] text-blue"
@@ -86,9 +88,9 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
         <p>
           {u.protocol_mismatch
             ? `The master refused this node (protocol ${u.protocol_mismatch.proto} ≠ ${u.protocol_mismatch.master_proto}). The update reaches it when it connects again — within a minute when its container restarts by itself.`
-            : 'The node is cordoned, pulls the new images from the registry and replaces its own container; its data and settings stay.'}{' '}
-          Missing images are built first on a node of this architecture. Afterwards the job checks that the node is back
-          on the master&apos;s version, Docker works and the run image is there.
+            : 'The node is cordoned, pulls the published images the master runs and replaces its own container; its data and settings stay.'}{' '}
+          Afterwards the job checks that the node is back on the master&apos;s version, Docker works and the run image
+          is there.
         </p>
         {runs > 0 ? (
           <p className="text-yellow">
@@ -120,6 +122,7 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
   const u = n.update;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
+  if (!running && updatesItself(n.auto_update, Date.now())) return null;
   const summary = updateSummary(u);
   return (
     <div

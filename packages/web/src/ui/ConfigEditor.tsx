@@ -13,12 +13,14 @@ import { Button } from '../pages/controls.js';
 import {
   buildPatch,
   displayValue,
+  foldModeRows,
   keyLabel,
   configFieldErrors,
   invalidEdits,
   invalidEditsMessage,
   showValue,
   type ConfigRow,
+  type FoldedDefault,
   type PendingEdit,
 } from './config.js';
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
@@ -125,7 +127,10 @@ export function ConfigTable({
   dangerHref,
   inheritHref,
   explainInline = false,
+  reveal = null,
 }: {
+  /** A per-mode row shown even when it equals its group's default (a `?setting=` deep link, VM-1682). */
+  reveal?: string | null;
   /** The selected key's explain panel opens under its row (pages without a side panel, VM-405). */
   explainInline?: boolean;
   dangerHref?: string | undefined;
@@ -148,6 +153,42 @@ export function ConfigTable({
   saving?: boolean;
 }) {
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
+  // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ.
+  const { rows: shown, folded } = foldModeRows(rows, pending, reveal);
+  const editRow = (path: string, edit: PendingEdit) => {
+    const f = folded.get(path);
+    onEdit(path, edit);
+    // The modes this layer sets to the old default follow the new one (the layer keeps only the differences).
+    if (f) for (const m of f.hidden) if (m.row.source === layer) onEdit(m.row.path, { kind: 'reset' });
+  };
+  const undoRow = (path: string) => {
+    onUndo(path);
+    const f = folded.get(path);
+    if (f) for (const m of f.hidden) if (pending.get(m.row.path)?.kind === 'reset') onUndo(m.row.path);
+  };
+  const defaultOf = new Map<string, { key: string; value: unknown }>();
+  for (const [key, f] of folded) {
+    const value = shown.find((r) => r.path === key)?.value;
+    for (const m of f.modes) defaultOf.set(m.row.path, { key, value });
+  }
+  const modeHint = (r: ConfigRow): ReactNode => {
+    const f = folded.get(r.path);
+    if (f) return <AddException folded={f} onAdd={(row) => onEdit(row.path, { kind: 'set', value: row.value })} />;
+    const d = defaultOf.get(r.path);
+    if (!d) return undefined;
+    // An exception: back to the default (removed from this layer, or set to the default where a lower layer sets it).
+    return (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline"
+        onClick={() =>
+          onEdit(r.path, r.source === layer ? { kind: 'reset' } : { kind: 'set', value: structuredClone(d.value) })
+        }
+      >
+        {`Use the default (${displayValue(r.path, d.value)})`}
+      </button>
+    );
+  };
   const ctx: SettingContext = {
     valueOf: (path) => {
       const p = pending.get(path);
@@ -159,7 +200,7 @@ export function ConfigTable({
   };
   return (
     <ul className="@container divide-y divide-bd" aria-label="Config keys">
-      {rows.map((r) => (
+      {shown.map((r) => (
         <SettingField
           key={r.path}
           row={r}
@@ -168,10 +209,10 @@ export function ConfigTable({
           serverError={pending.has(r.path) ? errors?.get(r.path) : undefined}
           selected={selected === r.path}
           onSelect={() => onSelect(selected === r.path ? null : r.path)}
-          onEdit={(edit) => onEdit(r.path, edit)}
-          onUndo={() => onUndo(r.path)}
+          onEdit={(edit) => editRow(r.path, edit)}
+          onUndo={() => undoRow(r.path)}
           ctx={ctx}
-          hint={hints?.[r.path]}
+          hint={hints?.[r.path] ?? modeHint(r)}
           {...(dangerHref ? { dangerHref } : {})}
           inheritHref={inheritHref}
           explain={explainInline ? <ExplainPanel row={r} compact /> : undefined}
@@ -179,6 +220,29 @@ export function ConfigTable({
         />
       ))}
     </ul>
+  );
+}
+
+/** "+ exception for <mode>" under a group's default row (VM-1682): stages the mode with the default value. */
+function AddException({ folded, onAdd }: { folded: FoldedDefault; onAdd: (row: ConfigRow) => void }) {
+  if (folded.hidden.length === 0) return null;
+  return (
+    <select
+      aria-label="Add an exception for a mode"
+      className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-blue max-md:h-11"
+      value=""
+      onChange={(e) => {
+        const m = folded.hidden.find((x) => x.mode === e.target.value);
+        if (m) onAdd(m.row);
+      }}
+    >
+      <option value="">+ exception for…</option>
+      {folded.hidden.map((m) => (
+        <option key={m.mode} value={m.mode}>
+          {m.mode.replace(/_/g, ' ')}
+        </option>
+      ))}
+    </select>
   );
 }
 

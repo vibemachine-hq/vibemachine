@@ -37,6 +37,21 @@ export const Memory = named(
     source: MemorySource,
     created_at: Timestamp,
     superseded_by: Ulid.nullable(),
+    /**
+     * VM-1595: when the entry went stale (null = current). A stale entry is out of run prompts and relevant memory
+     * but still listed with `include_stale` and found by search. Set by VibeMachine (its linked tasks finished, its
+     * lane closed, its `until` passed) or by hand.
+     */
+    stale_at: Timestamp.nullable(),
+    stale_reason: z.string().nullable(),
+    /** Never goes stale by itself (set when the owner or a controller un-stales it, or at creation). */
+    keep: z.boolean(),
+    /** Expiry: the entry goes stale at this time. */
+    until: Timestamp.nullable(),
+    /** Expiry: the entry goes stale once this task is done or cancelled. */
+    until_task_id: Ulid.nullable(),
+    /** The lane the entry is about: a decision goes stale when the lane closes. */
+    lane_id: Ulid.nullable(),
   }),
   'A structured project memory entry (SPEC §4.10)',
 );
@@ -44,6 +59,11 @@ export type Memory = z.infer<typeof Memory>;
 
 /** Tags of a memory entry: one-line labels, at most 50 (normalised to lower case, duplicates dropped). */
 const MemoryTags = z.array(LabelText).max(50);
+/**
+ * An expiry (VM-1595): a date (`2026-12-31`, the end of that day UTC), a timestamp or a task (`VM-12`, its id) — the
+ * entry goes stale at that time or once that task is done or cancelled.
+ */
+const MemoryUntil = z.string().trim().min(1).max(64);
 /** Longest project state document (SPEC §6.3: the state is compact, it goes into every prompt). */
 export const STATE_MAX_CHARS = 16_384;
 
@@ -60,6 +80,12 @@ export const MemoryCreate = named(
     source: MemorySource.optional(),
     /** An entry of the same project this one replaces (its `superseded_by` is set to the new entry). */
     supersedes: Ulid.optional(),
+    /** A lane of the project (key or id) the entry is about: a decision goes stale when it closes (VM-1595). */
+    lane: z.string().trim().min(1).max(64).optional(),
+    /** Expiry (VM-1595): a date, a timestamp or a task key. */
+    until: MemoryUntil.optional(),
+    /** Never goes stale by itself (durable decisions linked to the task that made them). */
+    keep: z.boolean().optional(),
   }),
 );
 export type MemoryCreate = z.input<typeof MemoryCreate>;
@@ -74,6 +100,14 @@ export const MemoryPatch = named(
       tags: MemoryTags,
       task_ids: z.array(TaskRef).max(100),
       superseded_by: Ulid.nullable(),
+      /** Lane (key or id) or null (VM-1595). */
+      lane: z.string().trim().min(1).max(64).nullable(),
+      /** Expiry (date, timestamp or task key) or null (VM-1595). */
+      until: MemoryUntil.nullable(),
+      /** `true` marks the entry stale by hand; `false` makes it current again and keeps it so (VM-1595). */
+      stale: z.boolean(),
+      /** Never goes stale by itself (VM-1595); `stale: false` sets it too. */
+      keep: z.boolean(),
     })
     .partial(),
 );
@@ -82,7 +116,16 @@ export type MemoryPatch = z.input<typeof MemoryPatch>;
 /** `GET /projects/:id/memory` */
 export const MemoryListQuery = listQuery(
   // `id` (VM-697): one entry by id, superseded or not, however old (memory links, `?entry=`), without a 404.
-  { id: 'string', kind: 'enum', title: 'string', tags: 'array', task_ids: 'array', source: 'enum', created_at: 'time' },
+  {
+    id: 'string',
+    kind: 'enum',
+    title: 'string',
+    tags: 'array',
+    task_ids: 'array',
+    source: 'enum',
+    created_at: 'time',
+    lane_id: 'string',
+  },
   {
     kind: MemoryKind.optional(),
     tag: z.string().optional(),
@@ -90,6 +133,10 @@ export const MemoryListQuery = listQuery(
     q: z.string().max(500).optional(),
     /** Also list entries that have been superseded (hidden by default). */
     include_superseded: QueryFlag.optional(),
+    /** Also list stale entries (VM-1595: hidden by default; a search with `q` includes them anyway). */
+    include_stale: QueryFlag.optional(),
+    /** Only superseded or stale entries (VM-1595); implies both include flags. */
+    retired: QueryFlag.optional(),
   },
 );
 export type MemoryListQuery = z.input<typeof MemoryListQuery>;

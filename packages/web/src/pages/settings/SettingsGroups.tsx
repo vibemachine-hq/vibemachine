@@ -1,12 +1,13 @@
 /**
  * Platform settings by intent (task 548, owner feedback 531): the config keys in the metadata's intent groups
- * (`SETTING_GROUPS`: How agents work, Testing and merging cadence, Limits …), each key a `SettingField`. **Basic**
+ * (`SETTING_GROUPS`: How agents work, Work cycle, Limits …), each key a `SettingField`. **Basic**
  * (default) shows the handful of keys most owners change; **Advanced** (`?advanced=1`, so links and search can open
  * it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
  * (scheduler state, account order, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
- * there instead of repeating.
+ * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
+ * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
  */
-import { SETTING_GROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
+import { SETTING_GROUPS, SETTING_SUBGROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
@@ -16,6 +17,7 @@ import { holdInView } from '../../ui/scroll.js';
 import { Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { runLengthHint } from './WorkCycle.js';
 
 /** Keys edited in their own settings section, with where. */
 export const DEDICATED: readonly { prefix: string; section: string; label: string }[] = [
@@ -39,30 +41,30 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    hint: 'test when 10 tasks wait or every 4 h',
+    hint: 'cycles of 10 tasks, closed after 4 h',
     values: {
-      'alternation.test_review_threshold': 10,
-      'alternation.test_max_hours': 4,
+      'cycle.size': 10,
+      'cycle.max_hours': 4,
       require_test_verification: true,
     },
   },
   {
     id: 'thorough',
     label: 'Thorough',
-    hint: 'test when 3 tasks wait or every 2 h — faster feedback, more test runs',
+    hint: 'cycles of 3 tasks, closed after 2 h — faster feedback, more test passes',
     values: {
-      'alternation.test_review_threshold': 3,
-      'alternation.test_max_hours': 2,
+      'cycle.size': 3,
+      'cycle.max_hours': 2,
       require_test_verification: true,
     },
   },
   {
     id: 'cheap',
     label: 'Cheap',
-    hint: 'test when 20 tasks wait or every 12 h — fewer, fuller test runs',
+    hint: 'cycles of 20 tasks, closed after 12 h — fewer, fuller test passes',
     values: {
-      'alternation.test_review_threshold': 20,
-      'alternation.test_max_hours': 12,
+      'cycle.size': 20,
+      'cycle.max_hours': 12,
       require_test_verification: true,
     },
   },
@@ -96,8 +98,9 @@ export function groupRows(
   };
   const by = new Map<SettingGroup, { shown: ConfigRow[]; hidden: number }>();
   for (const r of rows) {
-    if (DEDICATED.some((d) => under(r.path, d.prefix))) continue;
     const m = metaOf(r.path);
+    // A dedicated section's key shows here only when a subgroup lists it (VM-1646).
+    if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
     if (advanced || m?.basic) slot.shown.push(r);
@@ -113,6 +116,7 @@ export function SettingsGroups({
   extras = {},
   replaced = [],
   hints,
+  subgroupNotes = {},
   advancedByDefault = false,
   layer = 'global',
   sectionHref = (section: string) => `/settings/${section}`,
@@ -135,6 +139,8 @@ export function SettingsGroups({
   extras?: Partial<Record<SettingGroup, ReactNode>>;
   /** Keys an `extras` card edits (VM-361): their generic row is left out, so a key has one editor. */
   replaced?: readonly string[];
+  /** A line under a subgroup's title, by subgroup id (VM-1646: the live cycle line, the parallelism note). */
+  subgroupNotes?: Readonly<Record<string, ReactNode>>;
 }) {
   const [params, setParams] = useLiveSearchParams();
   // The key whose provenance is open under its row (VM-405).
@@ -179,6 +185,34 @@ export function SettingsGroups({
   const shown = groups.reduce((n, g) => n + g.shown.length, 0);
   const total = groups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
+  // Each run length says what it means for the end of a run (VM-1646), next to the hints the page passes.
+  const allHints: Record<string, ReactNode> = { ...hints };
+  for (const r of rows) {
+    if (!/^modes\.[^.]+\.max_run_minutes$/.test(r.path) || allHints[r.path]) continue;
+    const line = runLengthHint(valueOf(r.path));
+    if (line) allHints[r.path] = <span className="text-[12px] text-tx3">{line}</span>;
+  }
+  const table = (list: ConfigRow[]) => (
+    <ConfigTable
+      rows={list}
+      allRows={rows}
+      layer={layer}
+      dangerHref={dangerHref}
+      inheritHref={inheritHref}
+      pending={editing.pending}
+      // The label opens the key's provenance under its row (VM-405): no button that does nothing.
+      selected={explained}
+      onSelect={setExplained}
+      explainInline
+      reveal={target}
+      onEdit={editing.edit}
+      onUndo={editing.undo}
+      errors={editing.fieldErrors}
+      saving={editing.saving}
+      hints={allHints}
+    />
+  );
+  const metaByPath = new Map(settingsIndex().map((e) => [e.path, e.meta]));
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -296,24 +330,16 @@ export function SettingsGroups({
                   }}
                 />
               ) : null}
-              {list.length ? (
-                <ConfigTable
-                  rows={list}
-                  allRows={rows}
-                  layer={layer}
-                  dangerHref={dangerHref}
-                  inheritHref={inheritHref}
-                  pending={editing.pending}
-                  // The label opens the key's provenance under its row (VM-405): no button that does nothing.
-                  selected={explained}
-                  onSelect={setExplained}
-                  explainInline
-                  onEdit={editing.edit}
-                  onUndo={editing.undo}
-                  errors={editing.fieldErrors}
-                  saving={editing.saving}
-                  hints={hints}
+              {list.length && SETTING_SUBGROUPS[group] ? (
+                <Subgroups
+                  subgroups={SETTING_SUBGROUPS[group]}
+                  list={list}
+                  subgroupOf={(path) => metaByPath.get(path)?.subgroup}
+                  notes={subgroupNotes}
+                  table={table}
                 />
+              ) : list.length ? (
+                table(list)
               ) : null}
             </Card>
             {extra}
@@ -321,6 +347,60 @@ export function SettingsGroups({
         );
       })}
     </div>
+  );
+}
+
+/**
+ * A group's rows split by subgroup in the subgroups' order (VM-1646); rows without one come last. A subgroup with no
+ * row shown is left out (Basic shows only a few keys).
+ */
+export function splitBySubgroup<R extends { path: string }>(
+  subgroups: readonly { id: string; title: string }[],
+  list: readonly R[],
+  subgroupOf: (path: string) => string | undefined,
+): { id: string | null; title: string | null; rows: R[] }[] {
+  const known = new Set(subgroups.map((g) => g.id));
+  const parts = subgroups.map((g) => ({ id: g.id as string | null, title: g.title as string | null, rows: [] as R[] }));
+  const rest: R[] = [];
+  for (const r of list) {
+    const id = subgroupOf(r.path);
+    if (id && known.has(id)) parts.find((p) => p.id === id)!.rows.push(r);
+    else rest.push(r);
+  }
+  return [...parts, { id: null, title: null, rows: rest }].filter((p) => p.rows.length > 0);
+}
+
+function Subgroups({
+  subgroups,
+  list,
+  subgroupOf,
+  notes,
+  table,
+}: {
+  subgroups: readonly { id: string; title: string }[];
+  list: ConfigRow[];
+  subgroupOf: (path: string) => string | undefined;
+  notes: Readonly<Record<string, ReactNode>>;
+  table: (rows: ConfigRow[]) => ReactNode;
+}) {
+  return (
+    <>
+      {splitBySubgroup(subgroups, list, subgroupOf).map((p) => (
+        <div
+          key={p.id ?? 'other'}
+          data-subgroup={p.id ?? 'other'}
+          className="min-w-0 border-b border-bd last:border-b-0"
+        >
+          {p.title ? (
+            <div className="bg-s1 px-4 pt-2.5 pb-1.5">
+              <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">{p.title}</h3>
+              {p.id && notes[p.id] ? <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3">{notes[p.id]}</p> : null}
+            </div>
+          ) : null}
+          {table(p.rows)}
+        </div>
+      ))}
+    </>
   );
 }
 

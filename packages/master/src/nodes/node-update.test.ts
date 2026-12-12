@@ -7,7 +7,7 @@ import type { HttpError } from '../errors.js';
 import type { JobContext, JobService } from '../jobs/service.js';
 import { memoryDb } from '../../test/db.js';
 import {
-  NODE_UPDATE_JOB,
+  LOCAL_BUILD_MESSAGE,
   NodeUpdates,
   buildLabel,
   nodeRunImages,
@@ -19,9 +19,9 @@ import type { ProtocolMismatch } from './service.js';
 
 const C_OLD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const C_NEW = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-// The master's commit tag (VM-533): `<version>-<short sha>-<arch>`.
-const IMAGE = 'reg.example/vibemachine/vibemachine:0.4.0-bbbbbbbb-amd64';
-const RUN = 'reg.example/vibemachine/vibemachine-run:prod-bbbb-amd64';
+// The published images the master runs (VM-1333, VM-1581): what the node pulls.
+const IMAGE = 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0';
+const RUN = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.4.0';
 const RUN_LOCAL = 'vibemachine-run:prod-bbbb';
 const master = { version: '0.4.0', commit: C_NEW, dirty: false };
 
@@ -50,6 +50,20 @@ describe('updateOffer', () => {
     });
     expect(s.reason).toContain('build aaaaaaaa ≠ bbbbbbbb');
     expect(s.reason).toContain(`protocol ${PROTOCOL_VERSION - 1}`);
+  });
+
+  it('a nightly master (VM-1616): its nodes report X.Y.Z, the commit decides', () => {
+    const nightly = { ...master, version: '0.4.0-nightly.20261211' };
+    expect(updateOffer({ ...base, master: nightly })).toMatchObject({ available: false, reason: 'up to date' });
+    // An abbreviated stamp of the same commit is the same build.
+    const short = { ...base, live: { ...base.live, commit: C_NEW.slice(0, 12) } };
+    expect(updateOffer({ ...short, master: nightly })).toMatchObject({ available: false, reason: 'up to date' });
+    const older = updateOffer({ ...base, master: nightly, live: { ...base.live, commit: C_OLD } });
+    expect(older.available).toBe(true);
+    expect(older.reason).toBe('build aaaaaaaa ≠ bbbbbbbb');
+    expect(updateOffer({ ...base, master: { ...nightly, version: '0.5.0-nightly.20261211' } }).reason).toBe(
+      'version 0.4.0 ≠ 0.5.0-nightly.20261211',
+    );
   });
 
   it('offers the run image alone when the node lacks the master run image', () => {
@@ -102,20 +116,37 @@ describe('updateOffer', () => {
     expect(nodeRunImages({ images: [inv.images[0]!] }, RUN_LOCAL)?.hasMaster).toBe(false);
     expect(nodeRunImages(null, RUN_LOCAL)).toBeNull();
   });
+
+  it('finds a digest-pinned master run image by its digest (VM-1578)', () => {
+    const hex = 'a'.repeat(64);
+    const pinned = `ghcr.io/x/vibemachine-run:v1.2.3@sha256:${hex}`;
+    const pulled = {
+      tags: ['ghcr.io/x/vibemachine-run:v1.2.3'],
+      digests: [`ghcr.io/x/vibemachine-run@sha256:${hex}`],
+      labels: {},
+    };
+    expect(nodeRunImages({ images: [pulled] }, pinned)?.hasMaster).toBe(true);
+    // A digest-pinned pull may leave no tag at all.
+    expect(nodeRunImages({ images: [{ ...pulled, tags: [] }] }, pinned)?.hasMaster).toBe(true);
+    // Same tag, other digest: not the master's image.
+    const other = { ...pulled, digests: [`ghcr.io/x/vibemachine-run@sha256:${'b'.repeat(64)}`] };
+    expect(nodeRunImages({ images: [other] }, pinned)?.hasMaster).toBe(false);
+    // A node older than VM-1578 reports no digests: its tag decides.
+    expect(nodeRunImages({ images: [{ tags: pulled.tags, labels: {} }] }, pinned)?.hasMaster).toBe(true);
+  });
 });
 
 describe('NodeUpdates job', () => {
+  let masterBuild: typeof master;
   let mdb: MasterDatabase;
   let node: Node;
   let conn: { proto: number; commit: string | null; at: number; secure: boolean; inProcess: boolean } | null;
   let mismatch: ProtocolMismatch | null;
   let selfUpdates: Record<string, unknown>[];
   let offers: Record<string, unknown>[];
-  let registry: Map<string, boolean>;
-  let builds: { target: string; nodeId: string }[];
-  let builders: Node[];
+  let localBuild: boolean;
   let events: { type: string; summary: string; data: Record<string, unknown> }[];
-  let inventoryImages: { tags: string[]; labels: Record<string, string> }[];
+  let inventoryImages: { tags: string[]; digests?: string[]; labels: Record<string, string> }[];
   let clock: number;
   let step: number;
   let onSelfUpdate: () => void;
@@ -125,8 +156,6 @@ describe('NodeUpdates job', () => {
   let smokeRuns: (string | null)[];
   let canSmoke: boolean;
   let smokeResult: () => NodeSmokeRunResult;
-  /** The build-only connection (VM-531): held, open, ended. */
-  let channel: { held: number; open: boolean; ended: number; buildsOnIt: string[] };
   const hello = (over: Partial<NodeSmokeRunResult> = {}): NodeSmokeRunResult => ({
     ok: true,
     runtime: 'docker',
@@ -147,7 +176,6 @@ describe('NodeUpdates job', () => {
       liveBuild: () => (conn ? { commit: conn.commit } : null),
       mismatchOf: () => mismatch,
       inProcess: () => conn?.inProcess === true,
-      channelSecure: () => conn?.secure === true,
       helloAt: () => conn?.at ?? null,
       selfUpdate: async (_id, input) => {
         selfUpdates.push(input as never);
@@ -162,16 +190,6 @@ describe('NodeUpdates job', () => {
         inventoryImages.push({ tags: [RUN_LOCAL], labels: { 'vibem.run-image': 'prod-bbbb' } });
       },
       withdrawOffer: () => undefined,
-      // The node connects again and the master holds the refused connection for its builds (VM-531).
-      holdForBuild: async () => {
-        channel.held++;
-        channel.open = true;
-      },
-      buildChannel: () => (channel.open ? { proto: mismatch?.proto ?? 30 } : null),
-      endBuildChannel: () => {
-        if (channel.open) channel.ended++;
-        channel.open = false;
-      },
       canFinishUpdate: () => conn !== null,
       updateFinish: async (_id, ok) => {
         finishes.push(ok);
@@ -199,26 +217,9 @@ describe('NodeUpdates job', () => {
         }) as never,
       refreshInventory: async () => conn !== null,
     },
-    build: () => master,
+    build: () => masterBuild,
     runImage: RUN_LOCAL,
-    refs: () => ({
-      image: IMAGE,
-      run_image: RUN,
-      run_image_local: RUN_LOCAL,
-      registry: 'reg.example',
-      username: 'pull',
-      password: 'pw',
-    }),
-    exists: async (repo, tag) => ({ found: registry.get(`${repo}:${tag}`) ?? false }),
-    buildImage: async (target, nodeId, _ctx, opts) => {
-      builds.push({ target, nodeId });
-      if (opts?.buildOnly) {
-        expect(channel.open).toBe(true);
-        channel.buildsOnIt.push(target);
-      }
-      return target === 'node' ? IMAGE : RUN;
-    },
-    builders: () => builders,
+    refs: () => (localBuild ? null : { image: IMAGE, run_image: RUN, registry: 'ghcr.io' }),
     events: {
       publish: (e) => (
         events.push({ type: e.type, summary: e.summary ?? '', data: e.data as Record<string, unknown> }),
@@ -242,17 +243,8 @@ describe('NodeUpdates job', () => {
     };
   };
 
-  /** A succeeded node image build of the master's commit, so the node image counts as present. */
-  const builtNodeImage = () => {
-    const job = mdb.repos.jobs.create({ kind: 'node.image_build', scope: 'node', created_by: 'owner' });
-    mdb.repos.jobs.update(job.id, {
-      status: 'succeeded',
-      result: { pushed: true, arch: 'amd64', image: IMAGE, commit: C_NEW } as never,
-    });
-    registry.set('vibemachine:0.4.0-bbbbbbbb-amd64', true);
-  };
-
   beforeEach(() => {
+    masterBuild = master;
     mdb = memoryDb();
     node = mdb.repos.nodes.create({ name: 'deck', arch: 'amd64' });
     node = mdb.repos.nodes.update(node.id, { vibem_version: '0.4.0' })!;
@@ -262,9 +254,7 @@ describe('NodeUpdates job', () => {
     mismatch = null;
     selfUpdates = [];
     offers = [];
-    registry = new Map([['vibemachine-run:prod-bbbb-amd64', true]]);
-    builds = [];
-    builders = [];
+    localBuild = false;
     events = [];
     inventoryImages = [];
     finishes = [];
@@ -273,7 +263,6 @@ describe('NodeUpdates job', () => {
     smokeRuns = [];
     canSmoke = true;
     smokeResult = () => hello();
-    channel = { held: 0, open: false, ended: 0, buildsOnIt: [] };
     // The node comes back on the new build shortly after the helper started.
     onSelfUpdate = () => {
       clock += 5;
@@ -283,23 +272,21 @@ describe('NodeUpdates job', () => {
   });
   afterEach(() => mdb.close());
 
-  it('updates a connected node: images present, self-update with the run image, back on the build, smoke ok', async () => {
-    builtNodeImage();
+  it('updates a connected node: self-update with the published images, back on the build, smoke ok', async () => {
     const updates = new NodeUpdates(deps());
     const c = ctx({ node_id: node.id, force: false });
     const result = (await updates.runner()(c)) as Record<string, unknown>;
     expect(selfUpdates).toEqual([
       {
         image: IMAGE,
-        registry: 'reg.example',
-        username: 'pull',
-        password: 'pw',
+        registry: 'ghcr.io',
+        username: null,
+        password: null,
         run_image: RUN,
-        run_image_local: RUN_LOCAL,
+        run_image_local: RUN,
         keep_old: true,
       },
     ]);
-    expect(builds).toEqual([]);
     // The smoke passed: the node removes the old container it kept (VM-465).
     expect(finishes).toEqual([true]);
     expect(selfUpdates[0]).toMatchObject({ keep_old: true });
@@ -329,102 +316,101 @@ describe('NodeUpdates job', () => {
     expect(items[0]?.node_id).toBe(node.id);
   });
 
-  it('a master on published images hands the node its own refs: no registry lookup, no build (VM-1333)', async () => {
-    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0';
-    const ghcrRun = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.4.0';
-    expect(publishedNodeRefs('vibemachine:dev', ghcrRun)).toBeNull();
-    const refs = publishedNodeRefs(ghcr, ghcrRun)!;
-    expect(refs).toEqual({
-      image: ghcr,
-      run_image: ghcrRun,
-      run_image_local: ghcrRun,
-      registry: 'ghcr.io',
-      username: null,
-      password: null,
-      published: true,
-    });
-    onSelfUpdate = () => {
-      clock += 5;
-      conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
-      inventoryImages.push({ tags: [ghcrRun], labels: {} });
+  it('a nightly master (VM-1616): the node back on its commit passes the build smoke check', async () => {
+    masterBuild = { ...master, version: '0.4.0-nightly.20261211' };
+    const result = (await new NodeUpdates(deps()).runner()(ctx({ node_id: node.id, force: false }))) as {
+      result: string;
+      smoke: { name: string; ok: boolean }[];
     };
-    let lookups = 0;
-    const updates = new NodeUpdates({
-      ...deps(),
-      runImage: ghcrRun,
-      refs: () => refs,
-      exists: async () => {
-        lookups++;
-        return { found: false };
-      },
+    expect(result.smoke.find((s) => s.name === 'build')?.ok).toBe(true);
+    expect(result.result).toBe('updated');
+    expect(finishes).toEqual([true]);
+  });
+
+  it('takes the published refs the master runs; a local build has none (VM-1333, VM-1581)', async () => {
+    const ghcr = `ghcr.io/vibemachine-hq/vibemachine:v0.4.0@sha256:${'1'.repeat(64)}`;
+    const ghcrRun = `ghcr.io/vibemachine-hq/vibemachine-run:v0.4.0@sha256:${'2'.repeat(64)}`;
+    expect(publishedNodeRefs(ghcr, ghcrRun)).toEqual({ image: ghcr, run_image: ghcrRun, registry: 'ghcr.io' });
+    expect(publishedNodeRefs(ghcr, 'vibemachine-run:prod-1')).toEqual({
+      image: ghcr,
+      run_image: null,
+      registry: 'ghcr.io',
     });
-    const result = (await updates.runner()(ctx({ node_id: node.id }))) as Record<string, unknown>;
-    expect(lookups).toBe(0);
-    expect(builds).toEqual([]);
-    expect(selfUpdates).toEqual([
-      {
-        image: ghcr,
-        registry: 'ghcr.io',
-        username: null,
-        password: null,
-        run_image: ghcrRun,
-        run_image_local: ghcrRun,
-        keep_old: true,
-      },
-    ]);
-    expect(result).toMatchObject({ images: { node: ghcr, run: ghcrRun } });
+    expect(publishedNodeRefs('vibemachine:dev', ghcrRun)).toBeNull();
+    expect(publishedNodeRefs(null, null)).toBeNull();
   });
 
-  it('builds a missing image on a node of the arch (the node itself first)', async () => {
-    const other = mdb.repos.nodes.create({ name: 'other', arch: 'amd64' });
-    builders = [other, node];
+  it('a master on a local build refuses the update (409 local_build) and the job fails without building', async () => {
+    localBuild = true;
     const updates = new NodeUpdates(deps());
-    const result = (await updates.runner()(ctx({ node_id: node.id }))) as { built: unknown[] };
-    expect(builds).toEqual([{ target: 'node', nodeId: node.id }]);
-    expect(result.built).toEqual([{ target: 'node', image: IMAGE, on: 'deck' }]);
-    // The next update finds the image the previous job built.
-    const job = mdb.repos.jobs.create({ kind: NODE_UPDATE_JOB, scope: 'node', node_id: node.id, created_by: 'o' });
-    mdb.repos.jobs.update(job.id, { status: 'succeeded', result: result as never });
-    registry.set('vibemachine:0.4.0-bbbbbbbb-amd64', true);
-    conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock, secure: true, inProcess: false };
-    builds = [];
-    await updates.runner()(ctx({ node_id: node.id }));
-    expect(builds).toEqual([]);
-  });
-
-  it('a moving alias of another build is not the master build (VM-533): the update builds the commit image', async () => {
-    registry.set('vibemachine:0.4.0-amd64', true);
-    registry.set('vibemachine:latest-amd64', true);
-    builders = [node];
-    const updates = new NodeUpdates(deps());
-    const c = ctx({ node_id: node.id });
-    await updates.runner()(c);
-    expect(builds).toEqual([{ target: 'node', nodeId: node.id }]);
-    expect(c.lines).toContain(`node image ${IMAGE} is not in the registry: building it on deck`);
-    expect(selfUpdates[0]).toMatchObject({ image: IMAGE });
-  });
-
-  it('fails with "no <arch> builder" and the push hint when nobody can build the missing image', async () => {
-    const updates = new NodeUpdates(deps());
-    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/no amd64 builder.*docker push/s);
+    expect(updates.state(node)).toMatchObject({
+      available: false,
+      reason: 'the master runs a local build, not a published image: update nodes with the deploy scripts',
+    });
+    const jobs = { enqueue: () => ({ job: { id: 'J' } }) } as unknown as JobService;
+    let err: HttpError | undefined;
+    try {
+      updates.enqueue(jobs, node.id, { force: true }, 'owner');
+    } catch (e) {
+      err = e as HttpError;
+    }
+    expect(err?.details).toMatchObject({ reason: 'local_build' });
+    expect(err?.message).toBe(LOCAL_BUILD_MESSAGE);
+    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/runs a local build/);
     expect(selfUpdates).toEqual([]);
     expect(mdb.repos.inbox.list({})[0]?.title).toBe('Update of deck failed');
     expect(events.find((e) => e.type === 'node.update')?.data).toMatchObject({ result: 'failed' });
+  });
+
+  it('smoke on a digest-pinned published run image matches it by digest (VM-1578)', async () => {
+    const hex = 'c'.repeat(64);
+    const ghcr = `ghcr.io/x/vibemachine:v1.2.3@sha256:${'d'.repeat(64)}`;
+    const ghcrRun = `ghcr.io/x/vibemachine-run:v1.2.3@sha256:${hex}`;
+    const run = async (image: { tags: string[]; digests: string[] }) => {
+      onSelfUpdate = () => {
+        clock += 5;
+        conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
+        inventoryImages.push({ ...image, labels: {} });
+      };
+      onFinish = (ok) => {
+        if (!ok) conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock + 1, secure: true, inProcess: false };
+      };
+      const updates = new NodeUpdates({ ...deps(), runImage: ghcrRun, refs: () => publishedNodeRefs(ghcr, ghcrRun)! });
+      return updates.runner()(ctx({ node_id: node.id }));
+    };
+    // The node pulled the pinned ref: Docker keeps the plain tag and the digest, never `tag@digest`.
+    const result = (await run({
+      tags: ['ghcr.io/x/vibemachine-run:v1.2.3'],
+      digests: [`ghcr.io/x/vibemachine-run@sha256:${hex}`],
+    })) as Record<string, unknown>;
+    expect(result.smoke).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'run image', ok: true })]));
+    expect(finishes).toEqual([true]);
+
+    inventoryImages = [];
+    finishes = [];
+    await expect(
+      run({
+        tags: ['ghcr.io/x/vibemachine-run:v1.2.3'],
+        digests: [`ghcr.io/x/vibemachine-run@sha256:${'e'.repeat(64)}`],
+      }),
+    ).rejects.toThrow(/smoke failed: run image .* missing/);
+    expect(finishes).toEqual([false]);
   });
 
   it('keeps one open outcome item per node: a retry closes the earlier failure, a success closes it too (VM-532)', async () => {
     // An item from before the key (same node, the failure title) is closed too; other node items are not.
     const legacy = mdb.repos.inbox.create({ type: 'node', node_id: node.id, title: 'Update of deck failed' });
     const joined = mdb.repos.inbox.create({ type: 'node', node_id: node.id, title: 'deck joined' });
+    localBuild = true;
     const updates = new NodeUpdates(deps());
-    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/no amd64 builder/);
+    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/runs a local build/);
     expect(mdb.repos.inbox.get(legacy.id)?.status).toBe('resolved');
-    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/no amd64 builder/);
+    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/runs a local build/);
     const failures = mdb.repos.inbox.list({}).filter((i) => i.title === 'Update of deck failed' && i.id !== legacy.id);
     expect(failures.map((i) => i.status)).toEqual(['open', 'resolved']);
     expect(failures[1]!.context).toMatch(/Resolved: superseded by a later update attempt\.$/);
     expect(events.filter((e) => e.type === 'inbox.resolved')).toHaveLength(2);
-    builtNodeImage();
+    localBuild = false;
     await updates.runner()(ctx({ node_id: node.id, force: false }));
     expect(mdb.repos.inbox.list({ status: 'open' }).map((i) => i.title)).toEqual([
       `deck updated ${PROTOCOL_VERSION} → ${PROTOCOL_VERSION}, smoke ok`,
@@ -434,8 +420,84 @@ describe('NodeUpdates job', () => {
     expect(mdb.repos.inbox.get(joined.id)?.status).toBe('open');
   });
 
+  it('automatic update (VM-1593): waits for active runs, success is a digest line, not an item', async () => {
+    const applied: string[][] = [];
+    const digest = { applied: (_n: unknown, lines: readonly string[]) => (applied.push([...lines]), null) };
+    const updates = new NodeUpdates({ ...deps(), digest });
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const run = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    mdb.repos.runs.update(run.id, { node_id: node.id, status: 'running' } as never);
+    let busyAtSwap: boolean | null = null;
+    const back = onSelfUpdate;
+    onSelfUpdate = () => {
+      busyAtSwap = mdb.repos.runs.get(run.id)!.status === 'running';
+      back();
+    };
+    const c = { ...ctx({ node_id: node.id, force: false, auto: true }), job: { id: 'JOB1' } as Job };
+    const done = updates.runner()(c);
+    // Drained: cordoned (no new runs), the swap waits for the run.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mdb.repos.nodes.get(node.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'image_update' });
+    expect(selfUpdates).toEqual([]);
+    mdb.repos.runs.update(run.id, { status: 'succeeded' } as never);
+    await done;
+    expect(busyAtSwap).toBe(false);
+    expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
+    expect(mdb.repos.inbox.list({})).toEqual([]);
+    expect(applied).toEqual([
+      [
+        `node agent 0.4.0 (aaaaaaaa, protocol ${PROTOCOL_VERSION}) → 0.4.0 (bbbbbbbb, protocol ${PROTOCOL_VERSION}) (follows the master)`,
+      ],
+    ]);
+    expect(events.find((e) => e.type === 'node.update')?.data).toMatchObject({ result: 'updated', auto: true });
+  });
+
+  it('runs the node re-adopts after its restart (VM-1661) go on across the update; the others are waited for', async () => {
+    const updates = new NodeUpdates(deps());
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const mk = () => {
+      const r = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+      mdb.repos.runs.update(r.id, { node_id: node.id, status: 'running' } as never);
+      return r;
+    };
+    const docker = mk();
+    const host = mk();
+    // The node's heartbeat names the runs it would re-adopt (its Docker runs; not host units, chats, Docker-in-run).
+    mdb.repos.nodes.update(node.id, { last_heartbeat: { adoptable_runs: [docker.id] } as never });
+    const c = ctx({ node_id: node.id, force: false });
+    const done = updates.runner()(c);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(selfUpdates).toEqual([]);
+    expect(c.lines.join('\n')).toContain('1 run(s) go on across the update');
+    mdb.repos.runs.update(host.id, { status: 'succeeded' } as never);
+    await done;
+    expect(selfUpdates).toHaveLength(1);
+    expect(mdb.repos.runs.get(docker.id)?.status).toBe('running');
+  });
+
+  it('automatic update (VM-1593): a failed smoke restores the old container and raises one item per node and build', async () => {
+    onSelfUpdate = () => {
+      clock += 5;
+      conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
+    };
+    onFinish = (ok) => {
+      if (!ok) conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock + 1, secure: true, inProcess: false };
+    };
+    const updates = new NodeUpdates(deps());
+    const auto = () => ({ ...ctx({ node_id: node.id, auto: true, target_commit: C_NEW }), job: { id: 'JOB2' } as Job });
+    await expect(updates.runner()(auto())).rejects.toThrow(/smoke failed/);
+    expect(finishes).toEqual([false]);
+    const items = () => mdb.repos.inbox.list({ status: 'open' });
+    expect(items().map((i) => i.title)).toEqual(['Automatic update of deck to 0.4.0 failed']);
+    expect(items()[0]!.context).toContain(
+      'This was an automatic update (`maintenance.auto_update: follow_master`, job JOB2)',
+    );
+    // The same build failing again (a manual retry, say) adds no second item.
+    await expect(updates.runner()(auto())).rejects.toThrow(/smoke failed/);
+    expect(items()).toHaveLength(1);
+  });
+
   it('reaches a node refused for its protocol through the update offer and lifts the cordon', async () => {
-    builtNodeImage();
     conn = null;
     mismatch = { proto: 30, vibem_version: '0.3.9', commit: C_OLD, arch: 'amd64', at: 'x' };
     mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'protocol_mismatch' });
@@ -443,7 +505,7 @@ describe('NodeUpdates job', () => {
     expect(updates.state(mdb.repos.nodes.get(node.id)!).available).toBe(true);
     const result = (await updates.runner()(ctx({ node_id: node.id }))) as { from: unknown; result: string };
     expect(offers).toEqual([
-      expect.objectContaining({ v: 1, image: IMAGE, run_image: RUN, run_image_local: RUN_LOCAL, password: 'pw' }),
+      expect.objectContaining({ v: 1, image: IMAGE, run_image: RUN, run_image_local: RUN, password: null }),
     ]);
     expect(selfUpdates).toEqual([]);
     expect(result).toMatchObject({ result: 'updated', from: { version: '0.3.9', proto: 30 } });
@@ -451,30 +513,7 @@ describe('NodeUpdates job', () => {
     expect(mdb.repos.inbox.list({})[0]?.title).toBe(`deck updated 30 → ${PROTOCOL_VERSION}, smoke ok`);
   });
 
-  it('the only node of its arch, refused for its protocol, builds its own images over a build-only connection (VM-531)', async () => {
-    conn = null;
-    mismatch = { proto: PROTOCOL_VERSION - 2, vibem_version: '0.4.0', commit: C_OLD, arch: 'amd64', at: 'x' };
-    mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'protocol_mismatch' });
-    registry.delete('vibemachine-run:prod-bbbb-amd64');
-    builders = [];
-    const updates = new NodeUpdates(deps());
-    const c = ctx({ node_id: node.id });
-    const result = (await updates.runner()(c)) as { result: string; built: unknown[] };
-    // One hold for both images, then the channel ends and the offer goes out on the next hello.
-    expect(channel).toEqual({ held: 1, open: false, ended: 1, buildsOnIt: ['node', 'run'] });
-    expect(result.built).toEqual([
-      { target: 'node', image: IMAGE, on: 'deck' },
-      { target: 'run', image: RUN, on: 'deck' },
-    ]);
-    expect(offers).toEqual([expect.objectContaining({ image: IMAGE })]);
-    expect(result.result).toBe('updated');
-    expect(c.lines.some((l) => l.includes(`(refused for protocol ${PROTOCOL_VERSION - 2}) builds it itself`))).toBe(
-      true,
-    );
-  });
-
   it("keeps the owner's cordon: the update lifts only its own (VM-450)", async () => {
-    builtNodeImage();
     mdb.repos.nodes.update(node.id, { status: 'cordoned', cordon_reason: 'owner' });
     const updates = new NodeUpdates(deps());
     expect(await updates.runner()(ctx({ node_id: node.id, force: true }))).toMatchObject({ result: 'updated' });
@@ -482,7 +521,6 @@ describe('NodeUpdates job', () => {
   });
 
   it('fails when a forced update does not bring the node back, and uncordons it', async () => {
-    builtNodeImage();
     onSelfUpdate = () => {
       step = 60_000; // never back on the new build: a minute per poll
     };
@@ -514,7 +552,6 @@ describe('NodeUpdates job', () => {
   });
 
   it('restores the old container when the smoke fails and waits for it to come back (VM-465)', async () => {
-    builtNodeImage();
     // Back on the new build, but without the run image: the smoke fails.
     onSelfUpdate = () => {
       clock += 5;
@@ -535,7 +572,6 @@ describe('NodeUpdates job', () => {
   });
 
   it("fails the smoke on a failed hello run, restores, and puts the failed container's log into the item (VM-468)", async () => {
-    builtNodeImage();
     smokeResult = () => hello({ ok: false, exit_code: 127, output: ['sh: echo: not found'], error: 'exit 127' });
     logTail = ['2026-12-02T10:00:00Z state connected', 'boom: ```weird``` line'];
     onFinish = (ok) => {
@@ -558,7 +594,6 @@ describe('NodeUpdates job', () => {
   });
 
   it('falls back to the node log the master stored when the node sends no log of its own (VM-468)', async () => {
-    builtNodeImage();
     smokeResult = () => hello({ ok: false, output: [], error: 'it did not print hello' });
     onFinish = () => (step = 60_000); // the old container does not come back either
     mdb.repos.nodeLogs.append(
@@ -575,7 +610,6 @@ describe('NodeUpdates job', () => {
   });
 
   it("puts the node's log since the swap into the item when the node does not come back (VM-468)", async () => {
-    builtNodeImage();
     onSelfUpdate = () => {
       step = 60_000;
       mdb.repos.nodeLogs.append(
@@ -594,7 +628,6 @@ describe('NodeUpdates job', () => {
   });
 
   it('skips the hello run on a node that had no Docker before, or that cannot start one', async () => {
-    builtNodeImage();
     mdb.repos.nodes.update(node.id, { last_heartbeat: { docker_ok: false } as never });
     smokeResult = () => hello({ ok: false, error: 'the hello run did not start: connect ENOENT' });
     const updates = new NodeUpdates(deps());
@@ -614,13 +647,5 @@ describe('NodeUpdates job', () => {
     conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock, secure: true, inProcess: false };
     const older = (await updates.runner()(ctx({ node_id: node.id }))) as typeof result;
     expect(older.smoke.find((c) => c.name === 'hello run')).toMatchObject({ ok: true, detail: /^skipped/ });
-  });
-
-  it('refuses to send registry credentials over plain ws://', async () => {
-    builtNodeImage();
-    conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: 1, secure: false, inProcess: false };
-    const updates = new NodeUpdates(deps());
-    await expect(updates.runner()(ctx({ node_id: node.id }))).rejects.toThrow(/plain ws:\/\//);
-    expect(selfUpdates).toEqual([]);
   });
 });

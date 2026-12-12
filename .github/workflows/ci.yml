@@ -1,6 +1,6 @@
 # Quality gate on GitHub (task VM-60): scripts/gate.sh in CI mode (VIBEM_GATE_CI=1) — frozen install, tree files,
-# prettier, lint, typecheck, unit tests, licence check, secret scan, public-tree deny-list, migrations, build and the
-# dependency audit (warn only). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
+# prettier, lint, typecheck, unit tests, licence check, secret scan, public-tree deny-list, migrations, docs UI paths,
+# build and the dependency audit (warn only). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
 # host/Docker integration suites (scripts/*-it.sh) stay with the gate on the owner's machines.
 # Parallel jobs (task VM-1497): the static checks + build and the unit tests run side by side (VIBEM_GATE_STEPS picks
 # each job's gate steps); the final job `Gate` — the check name — is red when either failed, was cancelled or skipped.
@@ -46,7 +46,7 @@ jobs:
         run: scripts/gate.sh
         env:
           VIBEM_GATE_CI: '1'
-          VIBEM_GATE_STEPS: install,files,format,lint,typecheck,licence,secrets,public-tree,migrations,build,audit
+          VIBEM_GATE_STEPS: install,files,format,lint,typecheck,licence,secrets,public-tree,migrations,docs-paths,build,audit
 
   test:
     name: Unit tests

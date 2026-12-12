@@ -179,3 +179,17 @@ describe('step details and sessions (VM-623)', () => {
     expect(emptyLogText({ status: 'stopped', mode: 'dev' })).toBe('No system log was recorded for this run.');
   });
 });
+
+describe('per-task merge steps in the run log (VM-1648)', () => {
+  it('shows each task’s merge as a Merge row naming the task', () => {
+    const html = render(<RunLogView run={{ id: R, status: 'running', mode: 'dev' } as Run} />, [
+      e({ step: 'merge', state: 'ok', detail: 'SHO-7: vibem/run-x (workspace) merged into develop (fast-forward)' }),
+      e({ step: 'merge', state: 'warn', detail: 'SHO-8: vibem/run-x (workspace) conflicts with develop (2 files)' }),
+    ]);
+    const text = html.replace(/<[^>]+>/g, '');
+    expect(html.match(/data-step="merge"/g)).toHaveLength(2);
+    expect(text).toContain('Mergeok');
+    expect(text).toContain('SHO-7: vibem/run-x (workspace) merged into develop (fast-forward)');
+    expect(text).toContain('SHO-8: vibem/run-x (workspace) conflicts with develop (2 files)');
+  });
+});

@@ -11,8 +11,8 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
 It downloads the release's bundle for this machine (`vibemachine-<version>-linux-<arch>.tar.gz`, its own Node.js
 inside), checks its `.sha256`, installs Docker Engine for the run containers (Debian/Ubuntu `docker.io`; `--no-docker`
 skips it: runs then use the host runtime, systemd units with weaker isolation) and installs and starts
-`vibemachine-master` (the master with its in-process node, port 3100). The setup code is in
-`journalctl -u vibemachine-master`. Options, paths, upgrades and `vibem self-update`:
+`vibemachine-master` (the master with its in-process node, port 3100), then prints its address and the one-time setup
+code (later: `journalctl -u vibemachine-master | grep 'setup code'`). Options, paths, upgrades and `vibem self-update`:
 [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md). Releases carry bundles since v0.5.1.
 
 **With Docker Compose:** the master and its node as containers.
@@ -28,15 +28,15 @@ never installs Docker itself; without it, it prints how. [`install.sh`](../insta
 first if you like. Options (after `sh -s --`): `--version vX.Y.Z` (or `main`), `--dir`, `--port`, `--host` (the
 address browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start`
 (write the files only), `--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag
-points elsewhere now; Update now uses it), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
+points elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
 ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe: `.env` (lines
 below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
 Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
 [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings › Updates & backups and
-the Updates inbox item, checked on GHCR every 6 hours; it never updates by itself unless you turn that on): **Update
-now** there backs the master up, runs the release's install.sh and rolls back if the new version does not become
-healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). From a shell, `install.sh --update` does the same
-for either kind of install ([Updating](#updating)).
+the Updates inbox item, checked on GHCR every 6 hours) with the line to run: `install.sh --update --version <tag>`
+backs the master up, installs the release and rolls back if the new version does not become healthy, for either kind
+of install ([Updating](#updating)). The master never updates itself ([`OPERATIONS.md`](OPERATIONS.md) "Knowing when to
+upgrade").
 
 The rest of this page does the same by hand, with every setting explained.
 
@@ -147,14 +147,14 @@ Released images (pulls the images of `VIBEM_TAG`, builds nothing):
 
 ```sh
 docker compose -p vibem --profile master up -d
-docker compose -p vibem logs master 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'setup code'
 ```
 
 From source (builds the `vibemachine:dev` image first):
 
 ```sh
 docker compose -p vibem --profile master up -d --build
-docker compose -p vibem logs master 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'setup code'
 ```
 
 Either way the container is `vibem-master-1` (memory limit 512 MB, `VIBEM_MEM_LIMIT`). The log line shows the one-time
@@ -176,9 +176,11 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
 2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
 3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
    remotes.
-4. Add a provider account (Accounts): sign in with a Claude or Codex subscription in the browser, or paste an API key.
-5. Create the first project (Projects › New project), add its repos and a few tasks, then start a run from the project
-   page — or let the scheduler start runs when tasks are ready.
+4. Add a provider account: sign in with a Claude or Codex subscription in the browser, or paste an API key (the
+   wizard's step 5; skippable, later in Integrations › AI).
+5. Create the first project: new, or an existing repository URL with its credential, optionally with the template's
+   sample task (the wizard's step 6; skippable, later in Projects › New › Product). The dashboard's checklist then
+   leads to the first run with **Start the first run** — or the scheduler starts runs when tasks are ready.
 
 The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
 example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout
@@ -273,7 +275,7 @@ release of `--channel stable` (default). It prints `from → to` first; already 
   backup`, the path is printed, inside the data volume), runs the target release's install.sh on the install (your
   `.env` lines, port, registry and extra compose files are kept) and waits for the master to become healthy. When the
   new version does not start, it installs the previous version again (pinned to its old digest), restores the backup
-  and starts it. The same steps as **Update now** in Settings › Updates.
+  and starts it. Settings › Updates & backups shows this line with the available release's tag.
 - **Standalone:** downloads the release's bundle for this machine, checks its `.sha256`, then runs
   [`vibem self-update`](INSTALL-NATIVE.md#vibem-self-update): backup, the new release next to the old one in
   `/opt/vibemachine/releases/` (`current` switched, `previous` kept), units restarted, health check; a failure points
@@ -296,11 +298,11 @@ master's built-in git server is the bundled git host. An install that ran the pr
   stay. The admin token is in the vault already (`GITEA_ADMIN_TOKEN`).
 - On its first start without the profile the master turns the `gitea` git provider into an added, external Gitea with
   the same URL (`http://gitea:3000`), owner and token secret. Projects on it and the default provider stay as they
-  were; Settings › Integrations shows it.
+  were; Integrations › Git shows it.
 - Keep Gitea: give it a home of its own, so a `docker compose down` cannot take its network away — stop the orphan
   (`docker stop <project>-gitea-1`), start Gitea from the same data volume as a container or compose project of your
-  own with a memory limit and a published port, and set the provider's URL to that address in Settings ›
-  Integrations (or `vibem git provider set gitea --url http://<host>:<port>`).
+  own with a memory limit and a published port, and set the provider's URL to that address in
+  Integrations › Git (or `vibem git provider set gitea --url http://<host>:<port>`).
 - Or move to the built-in server: for each project push its repos to the built-in server, point their remotes there
   (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first);
   make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the

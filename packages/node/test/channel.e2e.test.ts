@@ -788,7 +788,7 @@ describe('built-in registry trust (task VM-292)', () => {
     expect(trusted).toEqual([`vm.example.com:${loadEnv({ VIBEM_ROLE: 'master' }).port}`]);
   });
 
-  it('registry.test and image.build name the built-in registry: the node trusts the CA first (VM-451)', async () => {
+  it('registry.test names the built-in registry: the node trusts the CA first (VM-451)', async () => {
     const { mkdtempSync, rmSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
     const { join } = await import('node:path');
@@ -830,24 +830,11 @@ describe('built-in registry trust (task VM-292)', () => {
       heartbeat: () => ({ cpu: 1, load: [0, 0, 0], ram: { total_mb: 1, free_mb: 1 }, running_runs: [] }),
       trustRegistry: (h) => {
         events.push(`trust ${h}`);
-        // A failing install does not stop the operation; it shows as a progress line.
-        return events.length > 3 ? Promise.reject(new Error('no helper image')) : Promise.resolve();
+        return Promise.resolve();
       },
       registryTest: (input) => {
         events.push(`test ${input.registry} ${'registry_ca_host' in input}`);
         return Promise.resolve({ verdict: 'ok', steps: [] });
-      },
-      imageBuild: (input) => {
-        events.push(`build ${input.registry} ${'registry_ca_host' in input}`);
-        return Promise.resolve({
-          image: `${input.image}:${input.version}-amd64`,
-          arch: 'amd64',
-          pushed: false,
-          digest: null,
-          manifest: { status: 'not_requested', image: null, reason: null },
-          build_ms: 1,
-          push_ms: null,
-        });
       },
     });
     cleanups.push(() => agent.stop());
@@ -860,29 +847,6 @@ describe('built-in registry trust (task VM-292)', () => {
     await nodes.registryTest(nodeId, { ...test, registry: host });
     // Another registry: nothing to trust.
     await nodes.registryTest(nodeId, { ...test, registry: 'registry.example.com' });
-    const lines: string[] = [];
-    await nodes.imageBuild(
-      nodeId,
-      {
-        image: `${host}/vibemachine/vibemachine`,
-        version: '1.0.0',
-        commit: '',
-        push: false,
-        registry: host,
-        username: null,
-        password: null,
-        manifest_arches: null,
-      },
-      { onProgress: (_p, l) => lines.push(...l) },
-    );
-    expect(events).toEqual([
-      `trust ${host}`,
-      `trust ${host}`,
-      `test ${host} false`,
-      'test registry.example.com false',
-      `trust ${host}`,
-      `build ${host} false`,
-    ]);
-    expect(lines.join('\n')).toMatch(/could not install the master's CA .*no helper image/);
+    expect(events).toEqual([`trust ${host}`, `trust ${host}`, `test ${host} false`, 'test registry.example.com false']);
   });
 });

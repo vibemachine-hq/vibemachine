@@ -5,6 +5,7 @@
  */
 import type { InboxItem } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { putConfig } from '../../test/notify-rows.js';
 import type { MasterDatabase } from '../db/index.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService } from '../tasks/index.js';
@@ -21,7 +22,7 @@ beforeEach(() => {
   calls = [];
   updates = [];
   nextMessageId = 100;
-  db.repos.config.put({
+  putConfig(db.repos, {
     notifications: {
       channels: ['webpush', 'telegram'],
       telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
@@ -160,7 +161,7 @@ describe('Telegram channel (task 88)', () => {
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
     expect(msg('sendMessage').at(-1)!.body.text).toBe('Answer an approval with its buttons.');
     // Turned off for Telegram: no buttons, and a button sent earlier no longer answers.
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: {
         channels: ['webpush', 'telegram'],
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
@@ -181,7 +182,7 @@ describe('Telegram channel (task 88)', () => {
     await tg.poll();
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
     // Global switch off, Telegram override on: the override wins and the button answers.
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: {
         channels: ['webpush', 'telegram'],
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
@@ -196,7 +197,7 @@ describe('Telegram channel (task 88)', () => {
   });
 
   it('is off until enabled and set up; the test message says why', async () => {
-    db.repos.config.put({ notifications: { channels: ['webpush'] } });
+    putConfig(db.repos, { notifications: { channels: ['webpush'] } });
     const { tg } = setup();
     expect(tg.configured()).toBeNull();
     expect(await tg.test()).toMatchObject({ ok: false });

@@ -453,8 +453,12 @@ export class FakeGitProvider implements GitProvider {
     );
   }
 
-  async commitChecks(repo: string, ref: string): Promise<BranchChecks | null> {
+  /** `history` is recorded in {@link historyReads} (the fake keeps every check it was given either way). */
+  readonly historyReads: string[] = [];
+
+  async commitChecks(repo: string, ref: string, opts: { history?: boolean } = {}): Promise<BranchChecks | null> {
     this.guard(`commitChecks:${repo}:${ref}`);
+    if (opts.history) this.historyReads.push(`${repo}:${ref}`);
     const sha = this.commitOf(repo, ref);
     return sha ? { sha, checks: this.checks.get(`${repo}:${sha}`) ?? [] } : null;
   }

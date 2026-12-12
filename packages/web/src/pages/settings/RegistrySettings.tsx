@@ -5,7 +5,7 @@
  * adds" while the kind is none, and Test: login → push → pull of a tiny image through a node, with its result.
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import type { Node, NodeImagesStatus, RegistryTestResult } from '@vibem/shared';
+import type { Node, RegistryTestResult, RegistryUsage } from '@vibem/shared';
 import { CircleCheck, CircleMinus, CircleX, LoaderCircle, PlugZap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
@@ -14,7 +14,7 @@ import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
-import { NODE_IMAGES_KEY } from './NodeImagesCard.js';
+import { REGISTRY_USAGE_KEY } from './RegistryUsageCard.js';
 
 const KIND_HINT: Record<string, string> = {
   builtin:
@@ -122,8 +122,8 @@ export function RegistrySettings({
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
         <span className="block max-w-[72ch]">
           {layer === 'project'
-            ? "Where this project's images live. Override the platform registry to send them elsewhere; the node image always stays in the platform registry."
-            : 'Where built images live: project run images, environment-deploy images and the node image per architecture.'}
+            ? "Where this project's images live. Override the platform registry to send them elsewhere."
+            : "Where built images live: project run images and images that pipelines build and deploy; VibeMachine's own images come from GHCR."}
         </span>
       </p>
       <ConfigTable
@@ -174,20 +174,20 @@ export function RegistrySettings({
 
 /** The built-in registry (task VM-292): its address and how machines trust it; no credentials to manage. */
 function BuiltinInfo() {
-  const images = useQuery({
-    queryKey: NODE_IMAGES_KEY,
-    queryFn: () => api.ops.getNodeImages({}) as Promise<NodeImagesStatus>,
+  // The address from the usage (VM-1581), the same query as the usage card below.
+  const usage = useQuery({
+    queryKey: REGISTRY_USAGE_KEY,
+    queryFn: () => api.ops.getRegistryUsage({ query: {} }) as Promise<RegistryUsage>,
   });
-  const repo = images.data?.repository ?? null;
-  const address = repo ? repo.split('/')[0]! : null;
+  const address = usage.data?.address ?? null;
   return (
     <div className="border-t border-bd px-4 py-2.5 text-[13px]" data-testid="registry-builtin">
       <div className="mb-1 flex flex-wrap items-baseline gap-x-2">
         <span className="text-tx">Address</span>
         {address ? (
           <span className="font-mono text-[12px] break-all text-tx2">{address}</span>
-        ) : images.data && !images.data.configured ? (
-          <span className="text-[12px] text-red">{images.data.message}</span>
+        ) : usage.data && !usage.data.configured ? (
+          <span className="text-[12px] text-red">{usage.data.message}</span>
         ) : (
           <span className="text-[12px] text-tx3">…</span>
         )}
@@ -195,8 +195,8 @@ function BuiltinInfo() {
       <p className="max-w-[72ch] text-[12px] text-tx3">
         The master serves the registry itself (no extra container). Machines that join and the nodes put the master's CA
         into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change, no
-        Docker restart. Nodes and joining machines get short-lived tokens from the master; there is no token to paste.
-        Images do not move when you switch kinds: build the node image again for the new registry.
+        Docker restart. Nodes get short-lived tokens from the master; there is no token to paste. It holds the images
+        projects build; VibeMachine's own images come from GHCR. Images do not move when you switch kinds.
       </p>
     </div>
   );
@@ -208,11 +208,7 @@ function WhatItAdds() {
       <h3 className="mb-1.5 text-[13px] font-semibold">What a registry adds</h3>
       <ul className="list-disc space-y-1 pl-4.5 text-tx2">
         <li>A node pulls a project's run image that another node built, instead of building it again.</li>
-        <li>
-          Machines of another architecture can join: the <span className="font-mono">vibemachine</span> node image for
-          amd64 / arm64 lives there.
-        </li>
-        <li>Environment deploys pull the exact image that was tested; images survive a node reinstall.</li>
+        <li>Pipeline deploys pull the exact image that was tested; images survive a node reinstall.</li>
       </ul>
       <p className="mt-2 text-[12px] text-tx3">
         Without one nothing changes: every node builds and keeps its own images. The built-in registry needs no setup —
