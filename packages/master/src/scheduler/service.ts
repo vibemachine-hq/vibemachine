@@ -316,7 +316,10 @@ export class Scheduler {
       // Test sessions run exclusively by default (SPEC §17.35): beside one only further test sessions start
       // (`parallel.test_sessions`, task VM-333).
       const testsOnly = !concurrent && testing;
-      if (!concurrent && !testing && lanes.length === 0 && running.length > 0) continue; // one stream: busy
+      // One stream: busy — unless automatic parallelism (VM-1644) lets more dev runs join the active ones.
+      const auto = config.parallel.dev_runs > 1;
+      const allDev = running.every((r) => r.mode === 'dev');
+      if (!concurrent && !testing && lanes.length === 0 && running.length > 0 && !(auto && allDev)) continue;
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
@@ -344,7 +347,7 @@ export class Scheduler {
         const planned = this.concurrentStarts(project, config, choice, lanes, running);
         starts = planned.starts;
         if (planned.idle) this.refuse(result, project, planned.idle);
-      } else if (lanes.length > 0) {
+      } else if (lanes.length > 0 || auto) {
         const planned = this.laneStarts(project, config, choice, lanes, running);
         starts = planned.starts;
         if (planned.idle) this.refuse(result, project, planned.idle);
@@ -871,7 +874,9 @@ export class Scheduler {
     full: boolean,
   ): void {
     const lanes = this.opts.lanes?.open(project.id) ?? [];
-    if (lanes.length === 0) return;
+    // Automatic parallelism (VM-1644): the main stream is the auto stream, shown also without lanes.
+    const auto = config.parallel.dev_runs > 1;
+    if ((lanes.length === 0 && !auto) || !this.opts.lanes) return;
     const concurrent = config.parallel.tests === 'beside_dev';
     const devRuns = running.filter((r) => r.mode === 'dev');
     const testing = running.some((r) => r.mode === 'test');
@@ -881,10 +886,22 @@ export class Scheduler {
     for (const lane of [...lanes, null]) {
       const id = lane?.id ?? null;
       const push = (state: SchedulerProjectState, reason: string) =>
-        streams.push({ stream: lane?.key ?? 'main', lane_id: id, state, reason });
-      const own = running.find((r) => r.lane_id === id && (r.mode === 'dev' || (id === null && r.mode === 'merge')));
-      if (own) {
-        push('running', runRef(own));
+        streams.push({ stream: lane?.key ?? (auto ? 'auto' : 'main'), lane_id: id, state, reason });
+      const own = running.filter((r) => r.lane_id === id && (r.mode === 'dev' || (id === null && r.mode === 'merge')));
+      for (const r of own) push('running', runRef(r));
+      if (own.length > 0) {
+        // The auto stream (VM-1644) may add runs beside its running ones: say whether the next one starts.
+        if (id !== null || !auto) continue;
+        const main = own.filter((r) => r.mode === 'dev');
+        if (own.some((r) => r.mode === 'merge')) push('waiting', 'a merge run is active: no further auto run');
+        else if (devRuns.length >= config.parallel.dev_runs) {
+          push('waiting', `parallel.dev_runs reached (${devRuns.length} dev runs)`);
+        } else if (main.some((r) => r.task_ids.length === 0)) {
+          push('waiting', 'a queued auto run picks its task first');
+        } else if (!this.opts.lanes!.hasDevWork(project.id, null)) {
+          push('idle', this.opts.lanes!.whyIdle?.(project.id, null) ?? 'no dev task can run beside the running ones');
+        } else if (full) push('waiting', 'waits for a free slot (max_parallel_runs)');
+        else push('ready', 'another auto run starts on the next pass');
         continue;
       }
       if (lane?.paused) {
@@ -1040,22 +1057,27 @@ export class Scheduler {
     running: readonly Run[],
   ): { starts: Candidate['starts']; idle?: string } {
     const mode = choice.mode;
-    if (mode === 'test') return { starts: running.length === 0 ? [{ body: {}, lane: null }] : [] };
+    // Without open lanes (automatic parallelism, VM-1644) starts name no lane.
+    const laneOpt = (lane: Lane | null) => (lanes.length > 0 ? { lane } : {});
+    if (mode === 'test') return { starts: running.length === 0 ? [{ body: {}, ...laneOpt(null) }] : [] };
     const starts: Candidate['starts'] = [];
-    const mainBusy = running.some((r) => r.lane_id === null);
     // A merge run works on its own branch: it starts beside dev runs, also a main-stream one (VM-506), and serializes
     // only against another merge run and test sessions.
-    if (mode === 'merge' && mergeBlocker(running) === null) starts.push({ body: {}, lane: null });
-    let room = config.parallel.dev_runs - running.filter((r) => r.mode === 'dev').length;
+    if (mode === 'merge' && mergeBlocker(running) === null) starts.push({ body: {}, ...laneOpt(null) });
+    const devRuns = running.filter((r) => r.mode === 'dev');
+    let room = config.parallel.dev_runs - devRuns.length;
     const busyLanes = new Set(running.map((r) => r.lane_id).filter((id): id is string => id !== null));
-    const hasWork = (lane: string | null) => this.opts.lanes?.hasDevWork(project.id, lane) ?? false;
+    const hasWork = (lane: string | null) =>
+      this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? mode === 'dev');
     for (const lane of lanes) {
       if (room <= 0) break;
       if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
       starts.push({ body: { mode: 'dev' }, lane });
       room -= 1;
     }
-    if (mode === 'dev' && room > 0 && !mainBusy && hasWork(null)) starts.push({ body: {}, lane: null });
+    if (mode === 'dev' && room > 0 && this.mainCanStart(config, devRuns, running, hasWork)) {
+      starts.push({ body: {}, ...laneOpt(null) });
+    }
     if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
     // Something to verify (tasks in review, dev runs since the last test) — not merely ready `any`-mode tasks, which
     // could be the paused lane's own work.
@@ -1103,7 +1125,6 @@ export class Scheduler {
     const devRuns = running.filter((r) => r.mode === 'dev');
     let room = config.parallel.dev_runs - devRuns.length;
     const busyLanes = new Set(devRuns.map((r) => r.lane_id).filter((id): id is string => id !== null));
-    const mainBusy = devRuns.some((r) => r.lane_id === null);
     const hasWork = (lane: string | null) =>
       this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? mode === 'dev');
     for (const lane of lanes) {
@@ -1112,7 +1133,9 @@ export class Scheduler {
       starts.push({ body: { mode: 'dev' }, lane });
       room -= 1;
     }
-    if (room > 0 && !mainBusy && hasWork(null)) starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
+    if (room > 0 && this.mainCanStart(config, devRuns, running, hasWork)) {
+      starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
+    }
     if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
     // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
     const verify = canVerify(choice);
@@ -1124,6 +1147,26 @@ export class Scheduler {
         ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
         : 'no stream can start its dev work',
     };
+  }
+
+  /**
+   * Whether a main-stream dev run starts now (VM-1644, proposal VM-1592 §4.2): the first one when the stream has dev
+   * work; with `parallel.dev_runs` > 1 one more per pass (the auto stream) while no merge run is active, every active
+   * main-stream dev run already holds its task (a queued one picks its task at dispatch: it reserves the next one, so
+   * N runs never overshoot) and a task is left that may run beside theirs (`tasks/next` for the main stream applies the
+   * dependency and footprint filter).
+   */
+  private mainCanStart(
+    config: Config,
+    devRuns: readonly Run[],
+    running: readonly Run[],
+    hasWork: (lane: string | null) => boolean,
+  ): boolean {
+    const main = devRuns.filter((r) => r.lane_id === null);
+    if (main.length === 0) return hasWork(null);
+    if (config.parallel.dev_runs <= 1 || running.some((r) => r.mode === 'merge')) return false;
+    if (main.some((r) => r.task_ids.length === 0)) return false;
+    return hasWork(null);
   }
 
   /**

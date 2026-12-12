@@ -155,6 +155,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '523bc4ef2f4dbb353654166918d89c5f7610beb3ef0746f383be47c377d5b629', // task VM-1310 (secret-scan: allow marker on fake test values)
     'e4700c54f40003ce863f90a02c0995ead0e1688ca23a89be946e9025504225d2', // task VM-1604 (task review syncs merge_to, pushes and merges the task)
     'c68e710605373d131b1fef1c8c3f86eaf5b64bc1ce368306330947912faa049a', // task VM-1606 (cycle_full ends the run; no per-run task cap)
+    '5e4061b7679da95193e62dc8d341b30efa746a47e857b6344d9c2334d7a439a0', // task VM-1644 (new tasks carry --paths)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

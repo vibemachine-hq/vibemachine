@@ -773,8 +773,11 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(st.streams!.map((x) => [x.stream, x.state])).toEqual([
       ['A', 'running'],
       ['B', 'running'],
-      ['main', 'running'],
+      // dev_runs 3: the main stream is the auto stream (VM-1644), full now.
+      ['auto', 'running'],
+      ['auto', 'waiting'],
     ]);
+    expect(st.streams![3]!.reason).toBe('parallel.dev_runs reached (3 dev runs)');
     expect(JSON.stringify(st)).not.toContain('a test is due');
   });
 
@@ -803,8 +806,10 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(streams.map((x) => [x.stream, x.state])).toEqual([
       ['A', 'waiting'],
       ['B', 'idle'],
-      ['main', 'running'],
+      ['auto', 'running'],
+      ['auto', 'waiting'],
     ]);
+    expect(streams[3]!.reason).toBe('a queued auto run picks its task first');
     expect(streams[0]!.reason).toMatch(/^cannot start: .*small: at its run limit \(capacity\.max_runs 1\)/);
     expect(streams[1]!.reason).toMatch(/^no ready dev task in this lane/);
     expect(streams[2]!.reason).toMatch(/^dev run [0-9A-Z]{6}$/);
@@ -2077,5 +2082,86 @@ describe('merge runs and in-flight merges (VM-195)', () => {
     const second = mdb.repos.runs.list({ project_id: p.id, mode: 'merge' }).find((r) => r.id !== run.id)!;
     expect(svc.next(p.id, 'merge', { runId: second.id }).task?.id).toBe(b.id);
     expect(mdb.repos.inbox.list({ project_id: p.id })).toHaveLength(0);
+  });
+});
+
+describe('automatic parallelism: the auto stream (VM-1644, proposal VM-1592 §4.2)', () => {
+  let p: Project;
+  const service = () => new TaskService({ db: mdb });
+  const autoScheduler = () =>
+    scheduler({
+      lanes: {
+        open: () => [],
+        hasDevWork: (id, lane) => service().next(id, 'dev', { lane }).task !== null,
+        whyIdle: (id, lane) => service().next(id, 'dev', { lane, explain: true }).reason ?? null,
+      },
+    });
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  /** What dispatch does (VM-1606): a queued dev run's first task is chosen by `tasks/next` and started. */
+  const dispatch = () => {
+    for (const r of active().filter((x) => x.mode === 'dev' && x.task_ids.length === 0)) {
+      const t = service().next(p.id, 'dev', { runId: r.id }).task;
+      if (!t) continue;
+      mdb.repos.tasks.update(t.id, { status: 'in_progress' } as never);
+      mdb.repos.runs.update(r.id, { task_ids: [t.id], status: 'running' } as never);
+    }
+  };
+  const held = () =>
+    active()
+      .flatMap((r) => r.task_ids)
+      .map((id) => mdb.repos.tasks.get(id)!.title)
+      .sort();
+  const add = (title: string, priority: number, extra: object = {}) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', priority, ...extra } as never);
+
+  beforeEach(() => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    p = project('auto', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+  });
+
+  it('A and B (disjoint) run in parallel; C (overlaps A) waits until A left in progress', async () => {
+    const a = add('A web board', 0, { paths: ['packages/web/src/pages/board/**'] });
+    add('C board scroller in packages/web/src/pages/board/BoardPage.tsx', 1);
+    add('B cli', 2, { paths: ['packages/cli/**'] });
+    const s = autoScheduler();
+    // One new auto run per pass: a queued run reserves the next task until dispatch started it.
+    expect((await s.tick()).started).toHaveLength(1);
+    expect((await s.tick()).started).toHaveLength(0);
+    dispatch();
+    expect(held()).toEqual(['A web board']);
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    expect(held()).toEqual(['A web board', 'B cli']);
+    // C overlaps A: nothing more starts though dev_runs has room, and the status says why.
+    expect((await s.tick()).started).toHaveLength(0);
+    const auto = s.status().projects.find((x) => x.slug === 'auto')!.streams!;
+    expect(auto.map((x) => [x.stream, x.state])).toEqual([
+      ['auto', 'running'],
+      ['auto', 'running'],
+      ['auto', 'idle'],
+    ]);
+    expect(auto[2]!.reason).toContain(`overlaps ${a.key} in progress (packages/web/src/pages/**`);
+    // A is merged and in review (per-task merge, VM-1603): C may start now.
+    mdb.repos.tasks.update(a.id, { status: 'review' } as never);
+    const first = active().find((r) => r.task_ids.includes(a.id))!;
+    runs.end(first, 'succeeded', 'done', 'test');
+    // A test session for A starts beside dev (parallel.tests beside_dev) and one more auto run.
+    expect((await s.tick()).started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
+    dispatch();
+    expect(held()).toEqual(['B cli', 'C board scroller in packages/web/src/pages/board/BoardPage.tsx']);
+  });
+
+  it('dev_runs 1 keeps one stream: no second dev run beside a busy one', async () => {
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 1 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+    add('A', 0, { paths: ['packages/web/**'] });
+    add('B', 1, { paths: ['packages/cli/**'] });
+    const s = autoScheduler();
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    expect((await s.tick()).started).toHaveLength(0);
   });
 });

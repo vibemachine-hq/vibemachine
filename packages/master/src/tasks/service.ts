@@ -1,8 +1,11 @@
 import {
   DUPLICATES_WINDOW_MINUTES,
   DEFAULT_MAX_ATTEMPTS,
+  footprintOverlap,
   isSideMode,
   normTaskPaths,
+  taskFootprint,
+  type Footprint,
   type CrossProjectRequest,
   type CrossProjectRequestResult,
   type GpuRequest,
@@ -86,7 +89,7 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
   Partial<
     Pick<
       Repositories,
-      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events'
+      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events' | 'lanes'
     >
   >;
 
@@ -575,6 +578,14 @@ export class TaskService {
         if (page.length < CANDIDATE_PAGE) return;
       }
     }
+    // Automatic parallelism (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 a main-stream dev run (and
+    // the scheduler asking for the main stream) skips tasks linked to or overlapping a task in progress in another run.
+    const parallel =
+      mode === 'dev' &&
+      (run ? run.mode === 'dev' && run.lane_id === null : context.lane === null) &&
+      this.devRuns(projectId) > 1
+        ? this.parallelGuard(projectId, run?.id ?? null)
+        : null;
     // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
     const actionable = (t: Task) =>
       (!testScope || testScope(t)) &&
@@ -588,7 +599,8 @@ export class TaskService {
       (!context.hardware || requiredDevices(t).length > 0 || !!t.requirements?.gpu) &&
       devicesReady(t) &&
       gpusReady(t) &&
-      placeable(t, context);
+      placeable(t, context) &&
+      (!parallel || parallel(t) === null);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
       if (testScope && !testScope(t))
@@ -618,7 +630,7 @@ export class TaskService {
         return `${t.key} needs devices ${requiredDevices(t).join(', ')} (none free on a ready node)`;
       if (!gpusReady(t)) return `${t.key} needs GPUs no ready node can give now`;
       if (!placeable(t, context)) return `${t.key}: no node meets its requirements`;
-      return null;
+      return parallel?.(t) ?? null;
     };
     const outside = (c: Task) => (scope && !inScope(c.id) ? (scope.only ? ', outside the lane' : ', in a lane') : '');
     // An ordered lane (VM-863) walks its list instead of the ranked candidates: the first task not finished (nor in
@@ -805,6 +817,72 @@ export class TaskService {
       ),
     );
     return children;
+  }
+
+  /** `parallel.dev_runs` of the project (VM-1642); 1 without a config repository. */
+  private devRuns(projectId: string): number {
+    const config = this.repos.config;
+    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.dev_runs : 1;
+  }
+
+  /**
+   * The auto stream's filter (VM-1644, proposal VM-1592 §4.2): why a dev candidate may not run beside the tasks in
+   * progress in the project's other active runs, or null. Blocked: linked to one of them by `depends_on` (transitively,
+   * either way) or as parent/child, or a footprint ({@link taskFootprint}: its lane's owned paths, its `paths`, the
+   * paths in its text) overlapping one of theirs. A task without a footprint overlaps nothing.
+   */
+  private parallelGuard(projectId: string, runId: string | null): (t: Task) => string | null {
+    const repos = this.repos;
+    const held = new Set<string>();
+    for (const r of repos.runs.list({ project_id: projectId })) {
+      if (r.id === runId || r.ended_at || !(ACTIVE_RUN as readonly string[]).includes(r.status)) continue;
+      for (const id of r.task_ids) held.add(id);
+    }
+    const others = [...held]
+      .map((id) => repos.tasks.get(id))
+      .filter((t): t is Task => !!t && t.status === 'in_progress');
+    if (others.length === 0) return () => null;
+    // The lane globs of a task in an open lane (lanes own their paths).
+    const lanes = repos.lanes?.list(projectId, { status: 'open' }) ?? [];
+    const laneGlobs = (t: Task) =>
+      lanes.find((l) => this.opts.laneScope?.(projectId, l.id)?.only?.has(t.id))?.owned_paths ?? null;
+    const prints = new Map<string, Footprint>();
+    const footprint = (t: Task) => {
+      let f = prints.get(t.id);
+      if (!f) prints.set(t.id, (f = taskFootprint(t, { laneGlobs: laneGlobs(t) })));
+      return f;
+    };
+    // depends_on closure of a task (its prerequisites, transitively).
+    const upstream = (t: Task) => {
+      const seen = new Set<string>();
+      const todo = [...t.depends_on];
+      while (todo.length && seen.size < 500) {
+        const id = todo.pop()!;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        todo.push(...(repos.tasks.get(id)?.depends_on ?? []));
+      }
+      return seen;
+    };
+    const ups = new Map(others.map((o) => [o.id, upstream(o)]));
+    return (t) => {
+      const mine = upstream(t);
+      for (const o of others) {
+        if (o.id === t.id) continue;
+        if (mine.has(o.id) || ups.get(o.id)!.has(t.id)) {
+          return `${t.key} is linked to ${o.key} in progress in another run (depends_on)`;
+        }
+        if (t.parent_id === o.id || o.parent_id === t.id) {
+          return `${t.key} is linked to ${o.key} in progress in another run (parent/subtask)`;
+        }
+        const pair = footprintOverlap(footprint(t), footprint(o))[0];
+        if (pair) {
+          const where = pair[0] === pair[1] ? pair[0] : `${pair[0]} / ${pair[1]}`;
+          return `${t.key} overlaps ${o.key} in progress (${where})`;
+        }
+      }
+      return null;
+    };
   }
 
   /** `parallel.test_sessions` of the project (task VM-333); 1 without a config repository. */

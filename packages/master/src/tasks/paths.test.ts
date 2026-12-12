@@ -9,6 +9,7 @@ import { buildApp } from '../app.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
+import { TaskService } from './service.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -84,5 +85,63 @@ describe('task paths (VM-1643)', () => {
     const set = await call('PATCH', `/tasks/${own.key}`, { paths: ['packages/master/src/tasks/**'] }, bearer);
     expect(set.status, JSON.stringify(set.body)).toBe(200);
     expect(set.body.paths).toEqual(['packages/master/src/tasks/**']);
+  });
+});
+
+describe('the auto stream filter of tasks/next (VM-1644)', () => {
+  const svc = () => new TaskService({ db: mdb });
+  const make = (title: string, priority: number, extra: object = {}) =>
+    mdb.repos.tasks.create({ project_id: auto.id, title, status: 'ready', priority, ...extra } as never);
+  let auto: Project;
+  /** A dev run of the project holding `task` in progress. */
+  const holding = (task: Task) => {
+    mdb.repos.tasks.update(task.id, { status: 'in_progress' } as never);
+    const r = mdb.repos.runs.create({
+      project_id: auto.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    mdb.repos.runs.update(r.id, { task_ids: [task.id], status: 'running' } as never);
+    return r;
+  };
+
+  beforeAll(() => {
+    auto = mdb.repos.projects.create({ slug: 'auto', name: 'Auto' });
+    mdb.repos.projects.update(auto.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+  });
+
+  it('skips tasks overlapping or linked to another run’s task in progress and says why; dev_runs 1 does not', () => {
+    const web = make('Web', 0, { paths: ['packages/web/**'] });
+    const child = make('Web part', 1, { parent_id: web.id });
+    const overlap = make('Fix packages/web/src/pages/board/BoardPage.tsx', 2);
+    // `later` depends on `prereq` and was started by the owner: `prereq` must not run beside it.
+    const prereq = make('Prereq', 3);
+    const later = make('Later', 9, { depends_on: [prereq.id] });
+    const free = make('CLI', 4, { paths: ['packages/cli/**'] });
+    holding(web);
+    holding(later);
+    const run = mdb.repos.runs.create({
+      project_id: auto.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    expect(svc().next(auto.id, 'dev', { runId: run.id }).task?.id).toBe(free.id);
+    expect(svc().next(auto.id, 'dev', { lane: null }).task?.id).toBe(free.id);
+    mdb.repos.tasks.update(free.id, { status: 'done' } as never);
+    const why = svc().next(auto.id, 'dev', { lane: null, explain: true });
+    expect(why.task).toBeNull();
+    expect(why.reason).toContain(`${child.key} is linked to ${web.key} in progress in another run (parent/subtask)`);
+    expect(why.reason).toContain(
+      `${overlap.key} overlaps ${web.key} in progress (packages/web/src/pages/** / packages/web/**)`,
+    );
+    expect(why.reason).toContain(`${prereq.key} is linked to ${later.key} in progress in another run (depends_on)`);
+    // The owner's unscoped `vibem next` and dev_runs 1 apply no filter.
+    expect(svc().next(auto.id, 'dev').task?.id).toBe(child.id);
+    mdb.repos.projects.update(auto.id, { config_overrides: { parallel: { dev_runs: 1 } } } as never);
+    expect(svc().next(auto.id, 'dev', { runId: run.id }).task?.id).toBe(child.id);
   });
 });

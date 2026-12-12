@@ -4858,4 +4858,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test treats as overlapping everything. A path within two levels below its package root stays as written (a file or
   a glob), so `docs/SPEC.md` and `packages/master/src/scheduler/service.ts` are not widened to their directory. The
   CLI prints paths space-separated and splits `--paths` on commas outside braces (`packages/{web,cli}/**`).
+- 2026-12-12 (task VM-1644, workflow v2, proposal VM-1592 §4.2; part 3 of VM-1609): **the auto stream reserves by
+  dispatch, not by a scheduler-side pick.** The proposal starts each auto run with its task chosen at dispatch;
+  dispatch already chooses and starts a dev run's first task (VM-1606), so the scheduler adds at most one auto run per
+  pass and none while a queued main-stream dev run holds no task yet. That keeps the room check and the task start in
+  dispatch's one transaction and never lets two queued runs race for the same task, at the cost of one pass (seconds)
+  per extra run. The filter lives in `tasks/next` (main-stream dev runs, and the scheduler's `lane: null` question)
+  so the scheduler, the dispatch pick and a run's own `vibem next` agree; it only looks at tasks `in_progress` in other
+  active runs, so a task in review whose work is merged per task no longer blocks overlapping work. The owner's
+  unscoped `vibem next` stays unfiltered (it is a look, not a pick).
 

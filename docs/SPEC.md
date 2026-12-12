@@ -5674,7 +5674,19 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
   `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`. Hot files (lockfiles anywhere,
   `docs/CONFIG.md`) are never part of one. Two footprints overlap by the lanes' segment-wise glob test (below); a task
-  without a footprint overlaps nothing. The scheduler's auto stream uses it (VM-1644); learned footprints are VM-1610.
+  without a footprint overlaps nothing. Learned footprints are VM-1610.
+- **Auto stream** (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 the main stream holds up to that
+  many dev runs (lanes count toward it, lanes start first, one run each). A pass adds at most one auto run, and only
+  while no merge run is active and every active main-stream dev run already holds its task — a queued run picks and
+  starts its first task at dispatch (VM-1606), so a run that has not yet reserves the next one and N runs never
+  overshoot — and while `tasks/next` for the main stream finds a task that may run beside theirs. A main-stream dev
+  run's `tasks/next` (and the scheduler's question for the main stream) skips every task linked to a task in progress
+  in another active run of the project — by `depends_on`, transitively in either direction, or as parent/subtask — or
+  whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
+  (packages/web/src/pages/** / packages/web/**)"). With only such tasks left a run gets none and ends, and the
+  scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
+  merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `dev_runs` 1 apply no such filter. The dev harness
+  asks runs to give the tasks they file `--paths`. `GET /scheduler` shows the stream as `auto`.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
   node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
   repo map, §17.17) and records it as a decision; overlapping paths are refused.

@@ -231,9 +231,9 @@ ${step3}
    task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
    commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
 ${OWNER_CHECK}
-5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
-   than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
-   on its own — do not send it to review. A question to investigate, not code:
+5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
+   Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
+   parent then waits for them and completes on its own — do not send it to review. A question to investigate, not code:
    \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
