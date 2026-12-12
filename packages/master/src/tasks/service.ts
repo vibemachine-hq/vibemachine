@@ -590,7 +590,8 @@ export class TaskService {
       placeable(t, context);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
-      if (testScope && !testScope(t)) return `${t.key} reached review after this session started`;
+      if (testScope && !testScope(t))
+        return `${t.key} waits for the next test pass (it reached review after this session started or belongs to the next work cycle)`;
       if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
       if (variantHeld(t)) {
         return isVariant(t)
@@ -805,12 +806,10 @@ export class TaskService {
     return children;
   }
 
-  /** `parallel.max_test_sessions` of the project (task VM-333); 1 without a config repository. */
+  /** `parallel.test_sessions` of the project (task VM-333); 1 without a config repository. */
   private maxTestSessions(projectId: string): number {
     const config = this.repos.config;
-    return config
-      ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.max_test_sessions
-      : 1;
+    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.test_sessions : 1;
   }
 
   /** The project's enabled side modes (VM-112). */

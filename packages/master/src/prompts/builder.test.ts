@@ -221,7 +221,10 @@ describe('effectiveHarness (task 142)', () => {
     } as never);
     const edited = effectiveHarness(mdb.repos, p, 'test');
     expect(edited.base).toEqual({ scope: 'project', version: 1 });
-    expect(edited.text).toMatch(/^# Our test run\n\n## Additional instructions \(global\)/);
+    // Option blocks (tests beside dev by default, VM-1608) follow the edited base, then the layered instructions.
+    expect(edited.text).toMatch(
+      /^# Our test run\n\n## Dev runs work beside this test run\n[\s\S]*\n## Additional instructions \(global\)/,
+    );
   });
 
   it('full machine access (VM-36): every action allowed, its own block, for every work mode', () => {
@@ -240,21 +243,22 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, null, 'dev').text).not.toContain('Full machine access');
   });
 
-  it('a test run beside dev (VM-183) is told others merge meanwhile and to pull before committing; only with the flag', () => {
+  it('a test run beside dev (VM-183, default since VM-1608) is told others merge meanwhile and to pull; not when exclusive', () => {
     const project = mdb.repos.projects.create({ slug: 'beside', name: 'Beside' });
-    expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('Dev runs work beside this test run');
-    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { concurrent_test: true } } } as never);
-    const p = mdb.repos.projects.get(project.id)!;
-    const test = effectiveHarness(mdb.repos, p, 'test').text;
+    const test = effectiveHarness(mdb.repos, project, 'test').text;
     expect(test).toContain('## Dev runs work beside this test run');
+    expect(test).toContain('`parallel.tests` is beside_dev');
     expect(test).toContain('git pull --rebase');
-    expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Dev runs work beside this test run');
+    expect(effectiveHarness(mdb.repos, project, 'dev').text).not.toContain('Dev runs work beside this test run');
+    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { tests: 'exclusive' } } } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    expect(effectiveHarness(mdb.repos, p, 'test').text).not.toContain('Dev runs work beside this test run');
   });
 
   it('parallel test sessions (VM-333): a test run is told to take tasks only through vibem next; only above 1', () => {
     const project = mdb.repos.projects.create({ slug: 'shared', name: 'Shared' });
     expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('Other test runs share the review queue');
-    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+    mdb.repos.projects.update(project.id, { config_overrides: { parallel: { test_sessions: 2 } } } as never);
     const p = mdb.repos.projects.get(project.id)!;
     expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('## Other test runs share the review queue');
     expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Other test runs share the review queue');

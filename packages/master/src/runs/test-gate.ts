@@ -1,6 +1,6 @@
 /**
  * One full quality gate per pass of parallel test sessions (task VM-657, SPEC §17.35): with
- * `parallel.max_test_sessions` > 1 the first test session of a pass is its **gate session** (`run.test_role = 'gate'`,
+ * `parallel.test_sessions` > 1 the first test session of a pass is its **gate session** (`run.test_role = 'gate'`,
  * its prompt keeps the full suites and gate); the others (`tasks`) verify their tasks with targeted checks. A pass is
  * the stretch in which test sessions of the project overlap. A gate session that ends without succeeding hands the role
  * to the oldest other active session; a session starting later in the pass takes it when no gate session is active and

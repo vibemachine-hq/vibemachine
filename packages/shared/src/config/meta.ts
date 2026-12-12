@@ -19,6 +19,7 @@ import {
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
   DEV_VERIFICATION,
+  PARALLEL_TESTS,
   TEST_VERIFICATION,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
@@ -1384,22 +1385,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'immediate',
     },
-    'parallel.concurrent_test': {
-      label: 'Test sessions beside dev',
+    'parallel.tests': {
+      label: 'Tests beside dev',
       description:
-        'off = a test session runs alone: dev runs wait until it ends. on = dev runs keep starting while a test ' +
-        'session runs and a test session starts while dev runs are active (one test session per project at a ' +
-        'time); it verifies only the tasks merged before it started.',
-      control: sw,
+        'beside_dev = the next work cycle fills while the previous one is tested: dev runs keep starting while a ' +
+        'test pass runs (it verifies the tasks merged before it started). exclusive = a test pass runs alone and ' +
+        'dev runs wait until it ends — for small single nodes where both do not fit.',
+      control: sel(PARALLEL_TESTS),
       risk: 'careful',
       effect: 'immediate',
+      related: ['parallel.test_sessions', 'cycle.size'],
     },
-    'parallel.max_test_sessions': {
+    'parallel.test_sessions': {
       label: 'Parallel test sessions',
       description:
-        'How many test sessions of one project may verify its review queue at once. 1 = one session takes the ' +
-        'whole queue; more split it (each review task goes to one session) and start only when at least 2 ' +
-        'unclaimed review tasks wait per session. Each session takes a run slot, node resources and an account.',
+        'How many test sessions of one project may verify a work cycle at once. 1 = one session takes the whole ' +
+        'cycle; more split it (each review task goes to one session) and start only when at least 2 unclaimed ' +
+        'review tasks wait per session. Each session takes a run slot, node resources and an account.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
       risk: 'careful',
       effect: 'immediate',

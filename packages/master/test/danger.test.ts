@@ -324,13 +324,10 @@ describe('danger switches (task 319)', () => {
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
-  it('parallel.concurrent_test defaults to false and is owner-only (VM-183)', async () => {
-    const view = await call<{ effective: { parallel: { concurrent_test: boolean } } }>(
-      'GET',
-      '/projects/shop/config?effective=1',
-    );
-    expect(view.body.effective.parallel.concurrent_test).toBe(false);
-    const on = { parallel: { concurrent_test: true } };
+  it('parallel.tests defaults to beside_dev and is owner-only (VM-183, VM-1608)', async () => {
+    const view = await call<{ effective: { parallel: { tests: string } } }>('GET', '/projects/shop/config?effective=1');
+    expect(view.body.effective.parallel.tests).toBe('beside_dev');
+    const on = { parallel: { tests: 'exclusive' } };
     expect((await call('PATCH', '/config', on, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', on, runSecret)).status).toBe(403);
@@ -342,19 +339,19 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/config', on)).status).toBe(200);
   });
 
-  it('parallel.max_test_sessions defaults to 1 and is owner-only (VM-333)', async () => {
-    const view = await call<{ effective: { parallel: { max_test_sessions: number } } }>(
+  it('parallel.test_sessions defaults to 1 and is owner-only (VM-333)', async () => {
+    const view = await call<{ effective: { parallel: { test_sessions: number } } }>(
       'GET',
       '/projects/shop/config?effective=1',
     );
-    expect(view.body.effective.parallel.max_test_sessions).toBe(1);
-    const two = { parallel: { max_test_sessions: 2 } };
+    expect(view.body.effective.parallel.test_sessions).toBe(1);
+    const two = { parallel: { test_sessions: 2 } };
     expect((await call('PATCH', '/config', two, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', two, runSecret)).status).toBe(403);
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
     expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_test_sessions: 9 } })).status).toBe(400);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { test_sessions: 9 } })).status).toBe(400);
     expect((await call('PATCH', '/projects/shop/config', two)).status).toBe(200);
     expect((await call('PATCH', '/config', two)).status).toBe(200);
   });

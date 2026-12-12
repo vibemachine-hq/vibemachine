@@ -419,7 +419,7 @@ describe('merge conflicts and parallel lanes (task 475)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, concurrent_test: false, max_test_sessions: 1 } }),
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, tests: 'exclusive', test_sessions: 1 } }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
@@ -471,7 +471,7 @@ describe('paused lanes resume when the merge run lands (VM-480)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, concurrent_test: false, max_test_sessions: 1 } }),
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, tests: 'exclusive', test_sessions: 1 } }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);
@@ -555,7 +555,7 @@ describe('a lost merge run does not leave its lane paused (VM-632)', () => {
     const lanes = new LaneService({
       db: mdb,
       events,
-      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, concurrent_test: false, max_test_sessions: 1 } }),
+      config: () => ({ ...DEFAULT_CONFIG, parallel: { max_lanes: 3, tests: 'exclusive', test_sessions: 1 } }),
     });
     const project = mdb.repos.projects.get(projectId)!;
     const t = (title: string) => mdb.repos.tasks.create({ project_id: projectId, title, status: 'ready' } as never);

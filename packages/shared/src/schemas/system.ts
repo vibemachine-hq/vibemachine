@@ -213,7 +213,7 @@ export const SchedulerStatus = named(
             }),
           )
           .optional(),
-        /** Active test sessions of the project (task VM-333: several with `parallel.max_test_sessions`); absent at 0. */
+        /** Active test sessions of the project (task VM-333: several with `parallel.test_sessions`); absent at 0. */
         test_sessions: z.number().int().nonnegative().optional(),
         /**
          * The side slots (VM-112, task VM-224): per enabled side mode (`research`) whether its runs are active, would

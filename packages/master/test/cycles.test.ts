@@ -192,6 +192,32 @@ describe('work cycles (VM-1607)', () => {
     expect((await call('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).status).not.toBe(409);
   });
 
+  it('a test session takes only its cycle: review tasks of the cycle filling beside the pass wait (VM-1608)', async () => {
+    const one = mdb.repos.cycles.open(project.id, 3);
+    mdb.repos.cycles.update(one.id, { state: 'testing', test_started_at: mdb.repos.cycles.now() });
+    mdb.repos.cycles.open(project.id, 3);
+    const review = (title: string, cycle: number | null) => {
+      const t = mdb.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
+      return mdb.repos.tasks.update(t.id, { cycle_seq: cycle } as never)!;
+    };
+    const later = review('later', 2);
+    const mine = review('mine', 1);
+    const legacy = review('legacy', null);
+    const test = startRun('test');
+    const next = async () =>
+      (await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).body;
+    const offered: (string | undefined)[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const n = await next();
+      offered.push(n.task?.title);
+      if (n.task) await act(n.task, 'verify', test.token, { note: 'ok' });
+      else expect(n.reason).toContain(`${later.key} waits for the next test pass`);
+    }
+    expect(offered.sort()).toEqual([undefined, 'legacy', 'mine'].sort());
+    expect(mdb.repos.tasks.get(later.id)!.status).toBe('review');
+    expect([mine, legacy].map((t) => mdb.repos.tasks.get(t.id)!.status)).toEqual(['done', 'done']);
+  });
+
   it('projectCycles without the repository reports nothing', () => {
     expect(projectCycles({ tasks: mdb.repos.tasks, projects: mdb.repos.projects }, project.id)).toEqual({
       filling: null,

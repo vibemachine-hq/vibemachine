@@ -222,3 +222,43 @@ describe('verification levels (VM-1602): the mapping table of proposal VM-1592 �
     expect(config.prompt_builder.test.verification).toBe('full');
   });
 });
+
+describe('tests beside dev (VM-1608, proposal VM-1592 §4.3)', () => {
+  it('concurrent_test false → exclusive, true → beside_dev; max_test_sessions → test_sessions, with notes', () => {
+    const off = migrateConfigLayer({ parallel: { max_lanes: 2, concurrent_test: false, max_test_sessions: 3 } });
+    expect(off.doc).toEqual({ parallel: { max_lanes: 2, tests: 'exclusive', test_sessions: 3 } });
+    expect(off.changes.map((c) => [c.key, c.use, c.note])).toEqual([
+      [
+        'parallel.concurrent_test',
+        'parallel.tests',
+        '`parallel.concurrent_test` false → `parallel.tests` exclusive (dev waits while a test pass runs; beside_dev ' +
+          'is the new default)',
+      ],
+      [
+        'parallel.max_test_sessions',
+        'parallel.test_sessions',
+        '`parallel.max_test_sessions` 3 → `parallel.test_sessions`',
+      ],
+    ]);
+    expect(migrateConfigLayer({ parallel: { concurrent_test: true } }).doc).toEqual({
+      parallel: { tests: 'beside_dev' },
+    });
+  });
+
+  it('a new key in the same layer wins; the result validates and migrating again changes nothing', () => {
+    const r = migrateConfigLayer({
+      parallel: { concurrent_test: false, tests: 'beside_dev', max_test_sessions: 2, test_sessions: 4 },
+    });
+    expect(r.doc).toEqual({ parallel: { tests: 'beside_dev', test_sessions: 4 } });
+    expect(r.changes.map((c) => c.note)).toEqual([
+      '`parallel.concurrent_test` false dropped: `parallel.tests` is set in the same layer',
+      '`parallel.max_test_sessions` 2 dropped: `parallel.test_sessions` is set in the same layer',
+    ]);
+    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
+    // A layer that never set it gets the new default.
+    expect(resolveConfig({ project: { parallel: { max_lanes: 2 } } } as never).config.parallel.tests).toBe(
+      'beside_dev',
+    );
+  });
+});

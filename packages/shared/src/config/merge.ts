@@ -260,6 +260,47 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
   return Object.keys(cycle).length || 'cycle' in rest ? { ...rest, cycle } : rest;
 }
 
+/**
+ * Tests beside dev as one setting (VM-1608, proposal VM-1592 §4.3): `parallel.concurrent_test` true → `parallel.tests`
+ * beside_dev, false → exclusive (the old default, kept where a layer set it); `parallel.max_test_sessions` →
+ * `parallel.test_sessions`. A new key set in the same layer wins.
+ */
+function migrateParallel(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const par = out.parallel;
+  if (!isPlainObject(par) || !('concurrent_test' in par || 'max_test_sessions' in par)) return out;
+  const { concurrent_test: concurrent, max_test_sessions: sessions, ...next } = par;
+  if ('concurrent_test' in par) {
+    const key = 'parallel.concurrent_test';
+    const use = 'parallel.tests';
+    const value = concurrent === true ? 'beside_dev' : 'exclusive';
+    const kept = !('tests' in next);
+    if (kept) next.tests = value;
+    changes.push({
+      key,
+      value: concurrent,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(concurrent)} → \`${use}\` ${value}${value === 'exclusive' ? ' (dev waits while a test pass runs; beside_dev is the new default)' : ''}`
+        : `\`${key}\` ${shown(concurrent)} dropped: \`${use}\` is set in the same layer`,
+    });
+  }
+  if ('max_test_sessions' in par) {
+    const key = 'parallel.max_test_sessions';
+    const use = 'parallel.test_sessions';
+    const kept = !('test_sessions' in next);
+    if (kept) next.test_sessions = sessions;
+    changes.push({
+      key,
+      value: sessions,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(sessions)} → \`${use}\``
+        : `\`${key}\` ${shown(sessions)} dropped: \`${use}\` is set in the same layer`,
+    });
+  }
+  return { ...out, parallel: next };
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -304,6 +345,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   }
   out = migrateVerification(out, changes);
   out = migrateCycle(out, changes);
+  out = migrateParallel(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({

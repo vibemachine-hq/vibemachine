@@ -694,8 +694,8 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "parallel": {
     "max_lanes": true,
-    "concurrent_test": true,
-    "max_test_sessions": true
+    "tests": true,
+    "test_sessions": true
   },
   "cluster": {
     "max_parallel_runs": true,

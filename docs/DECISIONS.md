@@ -4830,3 +4830,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cycle closes the filling cycle (`closed_by: pause`). The `context_full` guard (above 60 % of the window, dev runs,
   `tasks/next` only, the run's own tasks exempt) is a constant, not a setting, as the proposal says. `cycle_time_hours`
   is first start → done of the tasks done in the window.
+- 2026-12-12 (task VM-1608, workflow v2, proposal VM-1592 §4.3, owner decision 3): **`parallel.tests: beside_dev |
+  exclusive` (default beside_dev) replaces `parallel.concurrent_test`; `parallel.max_test_sessions` is
+  `parallel.test_sessions`.** Choices made here: the layer migration writes `exclusive` where a layer set
+  `concurrent_test: false` (the old default chosen explicitly is kept) and `beside_dev` for `true`; layers that never
+  chose get the new default. The "default changed" notice is a one-shot SQL migration (`0132`) instead of part of the
+  start sweep: it fires once, only on databases that already had runs and whose global layer never chose, so fresh
+  installs and test databases get none, without a marker table. A test session takes only its cycle's tasks: while a
+  cycle is `testing`, review tasks of a later cycle (`tasks.cycle_seq`, VM-1607) are out of its scope; tasks without
+  a cycle (before VM-1607, owner starts) stay in scope. The prompt block ids (`concurrent_test`, `parallel_tests`)
+  were kept so stored previews and tests that name them still match; their text names the new keys. The merge
+  service now gets the app's clock (`merged.at` and run times on one clock).

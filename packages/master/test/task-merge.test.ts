@@ -324,6 +324,8 @@ describe('POST /tasks/:id/review with integrate (VM-1603)', () => {
       db: mdb,
       tokens,
       git,
+      // One clock for the app and the rows (merged.at vs run.created_at, VM-1608: tests run beside dev by default).
+      now: mdb.clock,
     });
   });
   afterEach(async () => {

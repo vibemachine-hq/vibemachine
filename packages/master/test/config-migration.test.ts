@@ -1,6 +1,7 @@
 // Config migration (VM-1601, proposal VM-1592 §6): stored layers with retired settings are rewritten at master start
 // as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
 // keys are applied as their mapping and answer `deprecated`.
+import { readFileSync } from 'node:fs';
 import type { ConfigDocument } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -208,5 +209,54 @@ describe('at master start and in patches (VM-1601)', () => {
     const plain = await patch('/projects/shop/config', { cycle: { max_hours: 2 } });
     expect(plain.status).toBe(200);
     expect(plain.body).not.toHaveProperty('deprecated');
+  });
+});
+
+describe('parallel.tests default change (VM-1608, migration 0132)', () => {
+  const SQL = readFileSync(new URL('../drizzle/0132_tests_default_notice.sql', import.meta.url), 'utf8');
+  const notices = (db: MasterDatabase) =>
+    db.repos.inbox.list({}).filter((i) => i.dedup_key === 'config-default:parallel.tests');
+  const setup = (global: object | null, withRun: boolean) => {
+    const db = memoryDb();
+    if (global) db.repos.config.put(global as never);
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    if (withRun) db.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    return db;
+  };
+
+  it('fresh databases get no notice (the migration ran before any run)', () => {
+    const db = memoryDb();
+    expect(notices(db)).toEqual([]);
+    db.close();
+  });
+
+  it('an installation with runs whose global layer never chose gets one notice, once', () => {
+    const db = setup({ parallel: { max_lanes: 2 } }, true);
+    db.sqlite.exec(SQL);
+    db.sqlite.exec(SQL);
+    const [item, ...more] = notices(db);
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({
+      type: 'notice',
+      urgency: 'low',
+      status: 'open',
+      project_id: null,
+      title: 'Default changed: tests now run beside dev',
+      options: [{ key: 'ok', label: 'OK' }],
+      default_option: 'ok',
+      task_ids: [],
+      thread: [],
+    });
+    expect(item!.context).toContain('Set `parallel.tests: exclusive`');
+    expect(Date.parse(item!.auto_resolve_at!)).toBeGreaterThan(Date.now());
+    db.close();
+  });
+
+  it('none when the global layer set concurrent_test (the sweep writes exclusive) or there are no runs', () => {
+    for (const db of [setup({ parallel: { concurrent_test: false } }, true), setup(null, false)]) {
+      db.sqlite.exec(SQL);
+      expect(notices(db)).toEqual([]);
+      db.close();
+    }
   });
 });

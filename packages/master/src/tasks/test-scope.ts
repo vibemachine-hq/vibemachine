@@ -1,20 +1,25 @@
 /**
- * What a test session beside dev verifies (task VM-183, SPEC §17.35): with `parallel.concurrent_test` on, dev runs keep
+ * What a test session beside dev verifies (task VM-183, SPEC §17.35): with `parallel.tests` beside_dev (VM-1608), dev runs keep
  * working and merging while a test session runs, so the session verifies `merge_to` as of its start. It takes only the
  * tasks in `review` that reached review before it was created and whose runs had ended by then (the scheduler starts
  * it only when no merge of an ended run is in flight, so their work is on `merge_to`). Tasks that reach review later
  * stay in `review` for the next test session — they are not skipped, only not offered to this one.
  *
- * The same rule holds for parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): there a review task
+ * The same rule holds for parallel test sessions (`parallel.test_sessions` > 1, task VM-333): there a review task
  * also goes to one session only — {@link claimedByOtherTests} names the tasks other active test sessions hold.
  *
- * With both settings off nothing else of the project runs beside a test session and every review task is in scope.
+ * A session takes only its work cycle's tasks (VM-1608): while a cycle is testing, review tasks of a later cycle (the
+ * one dev runs fill beside the pass) wait for the next pass.
+ *
+ * With `parallel.tests` exclusive and one session nothing else of the project runs beside a test session and every
+ * review task is in scope.
  */
 import type { Run, Task } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 
-type ScopeRepos = Pick<Repositories, 'runs' | 'projects'> & Partial<Pick<Repositories, 'history' | 'config'>>;
+type ScopeRepos = Pick<Repositories, 'runs' | 'projects'> &
+  Partial<Pick<Repositories, 'history' | 'config' | 'cycles'>>;
 
 const ACTIVE = new Set(['queued', 'starting', 'running', 'idle']);
 /** Runs created longer ago than this before the test session are not looked at (a work run lasts hours at most). */
@@ -38,7 +43,7 @@ export function reviewSince(repos: Pick<ScopeRepos, 'history'>, task: Pick<Task,
 export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: Task) => boolean) | null {
   if (!run || run.mode !== 'test' || !repos.config) return null;
   const config = projectConfigOf({ config: repos.config, projects: repos.projects }, run.project_id);
-  if (!config.parallel.concurrent_test && config.parallel.max_test_sessions <= 1) return null;
+  if (config.parallel.tests !== 'beside_dev' && config.parallel.test_sessions <= 1) return null;
   const start = run.created_at;
   const startMs = Date.parse(start);
   // Tasks of work runs that had not ended when the test session started: their work was not on `merge_to` yet.
@@ -49,8 +54,10 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
     const open = r.ended_at ? r.ended_at > start : ACTIVE.has(r.status);
     if (open) for (const id of r.task_ids) unmerged.add(id);
   }
+  const testing = repos.cycles?.list(run.project_id, ['testing'])[0];
   return (task) => {
     if (task.status !== 'review') return true;
+    if (testing && task.cycle_seq && task.cycle_seq > testing.seq) return false;
     // Merged on review before the session started (VM-1603): its work is in the session's checkout.
     const mergedBefore = Object.values(task.merged ?? {}).some((m) => m.at <= start);
     if (unmerged.has(task.id) && !mergedBefore) return false;

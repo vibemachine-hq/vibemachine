@@ -903,7 +903,7 @@ export class RunService {
     const run = this.atomic(() => {
       // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
       const testRole =
-        runMode === 'test' && !opts.pipelineStep && config.parallel.max_test_sessions > 1
+        runMode === 'test' && !opts.pipelineStep && config.parallel.test_sessions > 1
           ? testRoleFor(this.opts.repos.runs.list({ project_id: project.id, mode: 'test' }) as Run[])
           : null;
       const created = this.opts.repos.runs.create({

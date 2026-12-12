@@ -40,7 +40,7 @@ const MODE: Record<RunRole, 'dev' | 'test' | 'merge' | 'research' | 'design' | '
 
 let db: MasterDatabase;
 let app: FastifyInstance;
-/** The project every role works in; `ptest` works in `par` (parallel.max_test_sessions = 2 → role parallel_test). */
+/** The project every role works in; `ptest` works in `par` (parallel.test_sessions = 2 → role parallel_test). */
 let project: Project;
 let par: Project;
 let other: Project;
@@ -127,7 +127,7 @@ beforeAll(async () => {
   internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
-  await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { max_test_sessions: 2 } });
+  await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { test_sessions: 2 } });
   // The cycle gate would answer 409 cycle_full to dev starts and hide the rights behind it.
   for (const p of [project, par]) {
     await ownerCall('PATCH', `/projects/${p.id}/config`, { cycle: { size: 100 } });

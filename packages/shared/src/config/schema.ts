@@ -17,6 +17,8 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
+/** `parallel.tests` (VM-1608): test passes beside dev runs, or alone (dev waits while one runs). */
+export const PARALLEL_TESTS = ['beside_dev', 'exclusive'] as const;
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
@@ -1353,15 +1355,17 @@ function build() {
     parallel: obj({
       max_lanes: z.number().int().min(1).max(8),
       /**
-       * Test sessions run beside dev runs (task VM-183, owner 2026-11-30): false (default) = a test session runs alone;
-       * true = dev runs keep starting while one runs and it starts while dev runs are active. Owner-only.
+       * Test passes beside dev (VM-1608, was `concurrent_test`, VM-183): `beside_dev` (default) = the next work cycle
+       * fills while the previous one is tested; `exclusive` = a test pass runs alone, dev waits until it ends.
+       * Owner-only.
        */
-      concurrent_test: z.boolean(),
+      tests: z.enum(PARALLEL_TESTS),
       /**
-       * Test sessions of the project at once (task VM-333, owner 2026-12-01): 1 (default) = one; more split the review
-       * queue between concurrent test runs, each started only when enough unclaimed review tasks wait. Owner-only.
+       * Test sessions of the project at once (VM-1608, was `max_test_sessions`, VM-333): 1 (default) = one; more split
+       * the cycle's review tasks between concurrent test runs, each started only when enough unclaimed tasks wait.
+       * Owner-only.
        */
-      max_test_sessions: z.number().int().min(1).max(8),
+      test_sessions: z.number().int().min(1).max(8),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1895,7 +1899,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  parallel: { max_lanes: 1, concurrent_test: false, max_test_sessions: 1 },
+  parallel: { max_lanes: 1, tests: 'beside_dev', test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {

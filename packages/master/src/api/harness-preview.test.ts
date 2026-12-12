@@ -90,7 +90,7 @@ describe('harness draft preview routes (task 143)', () => {
     expect(harness.json().text).not.toContain('Your permissions');
     expect(harness.json().permissions.role).toBe('dev');
     // A test run among parallel test sessions has its own role.
-    mdb.repos.projects.update(shop.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+    mdb.repos.projects.update(shop.id, { config_overrides: { parallel: { test_sessions: 2 } } } as never);
     const test = (await post('/projects/shop/harness/preview', { mode: 'test', prompt_builder: null })).body
       .permissions as Perm;
     expect(test.role).toBe('parallel_test');

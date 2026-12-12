@@ -59,8 +59,8 @@ export function effectiveHarness(
   const { text, blocks } = renderHarness(mode, {
     options: withFullAccess(resolved.config).prompt_builder,
     fullAccess: resolved.config.full_access,
-    concurrentTest: resolved.config.parallel.concurrent_test,
-    parallelTests: resolved.config.parallel.max_test_sessions > 1,
+    concurrentTest: resolved.config.parallel.tests === 'beside_dev',
+    parallelTests: resolved.config.parallel.test_sessions > 1,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
@@ -81,7 +81,7 @@ export function effectiveHarness(
   const role = permissionRoleOf({
     kind: 'run',
     mode,
-    parallelTest: mode === 'test' && resolved.config.parallel.max_test_sessions > 1,
+    parallelTest: mode === 'test' && resolved.config.parallel.test_sessions > 1,
   });
   const permissions = role
     ? (() => {

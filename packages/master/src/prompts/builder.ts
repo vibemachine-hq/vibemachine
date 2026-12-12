@@ -117,9 +117,9 @@ export interface HarnessInput {
   maxTasks?: number;
   /** The project has full machine access (decision 67, task VM-36): every action allowed, a block says so. */
   fullAccess?: boolean;
-  /** Test sessions run beside dev runs (`parallel.concurrent_test`, task VM-183): a test run's block says so. */
+  /** Test sessions run beside dev runs (`parallel.tests` beside_dev, tasks VM-183, VM-1608): a test run's block says so. */
   concurrentTest?: boolean;
-  /** Parallel test sessions (`parallel.max_test_sessions` > 1, task VM-333): a test run's block says so. */
+  /** Parallel test sessions (`parallel.test_sessions` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
   /**
    * The test run's role in its pass of parallel test sessions (task VM-657): `gate` keeps the full suites and gate,
@@ -132,7 +132,7 @@ export interface HarnessInput {
 
 /** The block of a test run beside dev runs (task VM-183). */
 export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
-\`parallel.concurrent_test\` is on: development runs keep working and merging into \`merge_to\` while you test.
+\`parallel.tests\` is beside_dev: development runs fill the next work cycle and merge into \`merge_to\` while you test.
 - You verify \`merge_to\` as of this run's start: \`vibem next\` and the run context offer only the tasks whose work was
   merged when it started. Tasks that reach review later wait for the next test run — leave them alone.
 - Before you commit a fix, \`git pull --rebase\` the merge branch so you build on the latest work; your branch is
@@ -142,7 +142,7 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
 
 /** The block of a test run that may share the review queue with other test runs (task VM-333). */
 export const PARALLEL_TESTS_BLOCK = `## Other test runs share the review queue
-\`parallel.max_test_sessions\` is above 1: several test runs of this project may verify the review queue at once.
+\`parallel.test_sessions\` is above 1: several test runs of this project may verify the work cycle at once.
 - Take tasks only through \`vibem next\`: it hands each review task to one test run. A task listed in your run context
   may go to another run first — then \`vibem next\` skips it; verify or reject only the tasks it gave you.
 - Commit fixes on your own branch as usual; every test run's branch is merged through the same queue.`;
@@ -270,7 +270,7 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
     );
   } else if (role === 'tasks') {
     // Another session of the pass runs the full gate (VM-657).
-    options.push('parallel.max_test_sessions');
+    options.push('parallel.test_sessions');
     step1 = step(
       1,
       "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
@@ -355,15 +355,15 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const forbid = input.fullAccess ? [] : o[mode].forbid;
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (mode === 'test' && input.concurrentTest) {
-    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.concurrent_test'] });
+    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.tests'] });
   }
   if (mode === 'test' && input.parallelTests) {
-    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.max_test_sessions'] });
+    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.test_sessions'] });
     if (input.testRole) {
       out.push({
         id: 'test_role',
         text: testRoleBlock(input.testRole, input.gateRunId),
-        options: ['parallel.max_test_sessions'],
+        options: ['parallel.test_sessions'],
       });
     }
   }

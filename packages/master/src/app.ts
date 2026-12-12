@@ -2923,6 +2923,7 @@ export async function buildApp({
           // (task 333).
           merges: (runMerges = new MergeService({
             repos: db.repos,
+            now,
             ...(runLog ? { runLog } : {}),
             git: gitProvider,
             gitFor: projectGit,

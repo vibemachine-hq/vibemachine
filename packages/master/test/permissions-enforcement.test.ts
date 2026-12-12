@@ -43,7 +43,7 @@ beforeEach(() => {
   project = mdb.repos.projects.create({ slug: `demo-${suffix}`, name: 'Demo' });
   other = mdb.repos.projects.create({ slug: `other-${suffix}`, name: 'Other' });
   parallel = mdb.repos.projects.create({ slug: `par-${suffix}`, name: 'Parallel' });
-  mdb.repos.projects.update(parallel.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+  mdb.repos.projects.update(parallel.id, { config_overrides: { parallel: { test_sessions: 2 } } } as never);
   workshop = mdb.repos.projects.create({ slug: `shop-${suffix}`, name: 'Workshop', kind: 'workshop' });
 });
 afterEach(() => {
