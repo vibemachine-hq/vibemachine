@@ -727,7 +727,7 @@ without a milestone (count + newest keys).
 **Duplicates (VM-1021):** the platform, not the agent, catches duplicate tasks. Every create through the API (single,
 bulk, so CLI and MCP too) is compared with the project's open tasks: a normalised exact title, or a lexical similarity
 (title trigrams, description words; no LLM) from `duplicates.threshold`. A run is refused with 409 `duplicate_task`
-naming the existing key; a run repeating the same title within `duplicates.window_minutes` gets its first task back.
+naming the existing key; a run repeating the same title within 10 minutes (`DUPLICATES_WINDOW_MINUTES`, a setting until VM-1601) gets its first task back.
 The owner and controllers get 409 `possible_duplicate` with the candidates and confirm with `allow_duplicate`
 (`--allow-duplicate`, the task form's "Create anyway"). Bulk create ops are checked against each other too. Internal
 creates (merge tasks, retrospectives, automations, webhooks) skip the check. `duplicates.enabled: false` turns it off.
@@ -1541,28 +1541,25 @@ modes:
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
   research: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,   # side mode §6.2.1
-              min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [research],
+              concurrency: 1, max_tasks: 3, task_types: [research],
               write_paths: ["docs/proposals/**", "docs/research/**"] }
   design: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,     # side mode §6.2.1
-            min_minutes_for_new_task: 20, concurrency: 1, max_tasks: 3, task_types: [design],
+            concurrency: 1, max_tasks: 3, task_types: [design],
             write_paths: ["docs/design/**"] }
 # every per-mode key below (placement, run_as, runtime, network, limits.fallback, guards.run, mcp, skills,
 #   vibem_mcp.tools, model_policy `when.modes`) has a `research` and a `design` entry too (defaults: dev's; mcp
 #   research [context7], design [playwright]; skills research [vibem-protocol], design [vibem-protocol, ui-testing]);
 #   prompt_builder.research / .design: { forbid, extra } — the steps are built in (§6.2.1)
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
-# min_minutes_for_new_task (task VM-84; defaults dev 30, test 15, merge 0): no new task with less left, at most a
-#   quarter of max_run_minutes
-# warn_before_minutes (task VM-169; default 15 in every mode, 0 = off): the time-left warning, at most a quarter of
-#   max_run_minutes
+# derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
+#   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
+#   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
-alternation: { test_every_runs: null, test_max_hours: 4, test_review_threshold: 10, review_gate: true }   # null = count trigger off (task 532); review_gate §6.2 (VM-305)
+alternation: { test_max_hours: 4, test_review_threshold: 10 }   # the review-queue gate at the threshold is always on (§6.2, VM-1601)
 require_test_verification: true
-duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
+duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
-runs: { background_hold_minutes: 10,     # work runs: longest wait for a still-running background job after a result, 0 = none (VM-338)
-        leftover_grace_minutes: 5 }      # work runs: a finished session that does not exit is stopped with its leftovers (VM-966)
 sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
   on_limit: wait                 # wait | fallback | ask
@@ -1607,7 +1604,7 @@ controllers: { allow_approvals: false, allow_approvals_until: null, allow_securi
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
-schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00", mode_windows: { dev: [], test: [], merge: [] } }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host; mode_windows: per work mode (§6.2, VM-188)
+schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
                           proposal|blocked: { low: null, normal: null, urgent: null },
@@ -1679,6 +1676,26 @@ Advanced when needed). A search box on both pages and the Ctrl K palette search 
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
+
+**Retired settings (task VM-1601, workflow v2, owner 2026-12-11; proposal VM-1592 §4.4, §6).** Gone:
+`alternation.test_every_runs`, `alternation.review_gate` (the review-queue gate is always on, §6.2) and
+`schedule.mode_windows.{dev,test,merge}` (use `schedule.work_windows`). Derived from `modes.<m>.max_run_minutes` for
+all five modes (`runTimings`): `min_minutes_for_new_task` = min(30, ⌊max_run_minutes / 4⌋) and `warn_before_minutes`
+= min(15, ⌊max_run_minutes / 4⌋) (dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15);
+the prompt preview (`PromptPreview.timings`) and the run-length row in Settings show the derived values. Constants
+(today's defaults, `packages/shared/src/constants.ts`): `duplicates.window_minutes` 10, `runs.background_hold_minutes`
+10, `runs.leftover_grace_minutes` 5, `failures.diagnoses_per_hour` 6. Migration — **nothing is silently
+reinterpreted**: (1) every layer (global, project, mode and task overrides) is read through `migrateConfigLayer`
+(`packages/shared/src/config/merge.ts`), each on its own so inheritance keeps its meaning, which maps renamed keys
+(an explicit new key in the same layer wins) and drops retired ones, naming each change; (2) at every master start
+the sweep (`packages/master/src/config/migrate.ts`) rewrites each stored layer (global config, project overrides)
+that still holds such keys as a new config version (history and revert work as for any change), publishes
+`config.migrated {layer, paths, changes[{key, use, note}], notice_id}` and sends one low-urgency notice per changed
+layer with one line per change (`` `runs.background_hold_minutes` 20 dropped: now fixed at 10 ``); a rewritten layer
+holds no retired key, so the next start changes nothing; (3) a config patch naming old keys is applied as their
+mapping and answers `deprecated: [{key, use, note}]` (the CLI prints it) for one release; later such keys are refused.
+The older mappings (pre-212 resource keys, `updates.channel: main`, `registry.prebuild_node_images`,
+`updates.auto_apply`) go through the same path. Later workflow v2 tasks add their rows to the same table.
 
 ## 6. Runs
 
@@ -1851,11 +1868,10 @@ scheduler's reason then reads "the project is paused — pause point reached: <l
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
 `merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
-VM-506) → `test` if forced, or every `test_every_runs` dev runs (count trigger, off by default
-since task 532), or `test_max_hours` after the oldest untested dev run ended, or ≥ `test_review_threshold` tasks in
+VM-506) → `test` if forced, or `test_max_hours` after the oldest untested dev run ended, or ≥ `test_review_threshold` tasks in
 `review`, or no dev task available but review tasks exist → otherwise `dev`. Owner can force a mode once (`vibem run
-start --mode test`). Task 47: counters come from the run history; count/time-based tests need a dev run since the
-last test. VM-771: only dev runs that **ended** after the last test run started count (a running one has produced
+start --mode test`). Task 47: counters come from the run history; a time-based test needs a dev run since the last
+test (the count trigger `test_every_runs` is gone, VM-1601). VM-771: only dev runs that **ended** after the last test run started count (a running one has produced
 nothing to test), and the time trigger counts from the end of the oldest of them (`inputs.untested_since`), not from
 the last test — "untested work is never older than `test_max_hours`", so after an idle gap the first dev run does not
 make a test due at once and hold the other streams (reason `oldest untested run ended 2 h ago (max 2 h)`); a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
@@ -1864,18 +1880,14 @@ reason names what ready dev tasks wait for (`no work in any mode; ready dev task
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
 **Review tasks no test run can take (task VM-1540):** when tasks wait in review but none is test work (each waits for
 a merge held for the owner's review — its hold task, VM-856 —, an unmerged branch or a pending dependency), no test is
-due on the counters (threshold, count, hours) and no verify fallback starts one: such a run would end at once, and
+due on the counters (threshold, hours) and no verify fallback starts one: such a run would end at once, and
 repeated empty runs raised "runs without progress" items. `inputs.test_held` and the reason (`dev task ready; test
 waits: review tasks wait for the owner's merge review VM-1532`; without dev work `no work in any mode; test waits: …`)
 say why, also in `GET /scheduler`; the held-merge approval card stays the one inbox item. Once the owner merges (the
 hold task is done) the next pass starts the test. Parallel test sessions (VM-333) count only review tasks a test run
 can take. An owner-forced test (`--mode test`) still runs.
-**Mode windows (task VM-188):** `schedule.mode_windows.{dev,test,merge}` (`HH:MM-HH:MM` lists in the owner time zone,
-inside the project's `work_windows`; empty = any time). The choice skips a mode outside its windows — a waiting merge
-task or a due test does not hold the project, the next mode with work runs (e.g. tests only at night, dev by day); with
-every mode that has work outside its windows the choice is none (`dev outside its work windows (09:00-18:00)`), so the
-scheduler waits. The scheduler also starts no explicit-mode run (parallel test sessions, lane dev runs) of a closed
-mode. An owner-forced mode (`--mode`) is not held; a manual start without a mode still runs dev.
+**Mode windows** (task VM-188, `schedule.mode_windows.{dev,test,merge}`) were removed by workflow v2 (VM-1601):
+`schedule.work_windows` holds every mode of a project; stored values are dropped with a notice (§5 "Retired settings").
 **Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
 whose dependencies are in review and merged is ready, VM-923) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
 done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
@@ -1884,17 +1896,14 @@ inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only t
 prompt states the loop (task VM-511): take a task with `vibem next`, verify or reject it, call `vibem next` again; end
 only when it has no task, `max_tasks` are settled or it answers `too_late_in_run`, and say which in the summary. A test
 run that writes its summary while tasks still wait for it and time is left is told once to continue (the `continue`
-answer of `POST /runs/:id/summary`, event `run.continue_nudge`); run stats count the tasks per test run (`test_tasks`). With the count trigger
-off, a test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
+answer of `POST /runs/:id/summary`, event `run.continue_nudge`); run stats count the tasks per test run (`test_tasks`). A test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
 `test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
 list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task
 VM-88):** once the review queue reaches `test_review_threshold`, a dev run that already claimed a task takes no new
 one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
 `review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
 end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
-dev run still works); test runs and the owner are not gated. A task the run filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). **Switch (VM-305):** `alternation.review_gate` (default
-true) turns the gate off: the threshold still makes the next work run a test run, but dev runs already running (main
-stream and lanes) keep taking tasks and their prompt has no "end the run" line (the preview names the key).
+dev run still works); test runs and the owner are not gated. A task the run filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
 
 **Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
 pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over
@@ -1913,7 +1922,7 @@ still runs and Cancel; resuming a draining project (`vibem project resume`, Canc
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
 same list (`SIDE_MODES`) with their own config, task type, paths and harness.
-- **Config** `modes.<side>`: provider/model/effort, `max_run_minutes`, `min_minutes_for_new_task`, `enabled`,
+- **Config** `modes.<side>`: provider/model/effort, `max_run_minutes` (no new task in its last min(30, ¼) minutes), `enabled`,
   `concurrency` (side runs of the mode per project at once, default 1), `max_tasks` (per run, default 3),
   `task_types` (default `[research]`), `write_paths` (globs, default `docs/proposals/**`, `docs/research/**`).
 - **Slot.** After its work pass the scheduler starts, per active project (same pause, takeover, cooldown, setup-hold
@@ -2222,7 +2231,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
 - **Failure diagnosis** (task VM-1022, owner 2026-12-06; config `failures.auto_diagnose` `act` (default) | `notify` |
-  `off`, `failures.diagnoses_per_hour` 6; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
+  `off`; at most 6 per hour, `DIAGNOSES_PER_HOUR`, a setting until VM-1601; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
   the owner to find in the morning digest. These count: a run that ended `failed` or `lost` (not `stopped`, `limited`
   or `yielded`, not a chat, not a run the OOM retry starts again), a failed merge (`run.merge_failed`), and a merge
   run's own conflict (`run.merge_conflict` of a `merge`-mode run). A first conflict is not one: it becomes a merge
@@ -2239,7 +2248,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
     to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
     "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
     owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
-    failed run's tasks and the ref. At most `failures.diagnoses_per_hour` new causes per project go to a controller
+    failed run's tasks and the ref. At most 6 (`DIAGNOSES_PER_HOUR`) new causes per project go to a controller
     in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
     back to it) are `held`: the owner gets their facts as a notice instead.
   - `notify`: every new cause is `held` (the facts as a notice, no controller turn). `off`: nothing; the morning
@@ -2398,7 +2407,7 @@ the run page's message box, `vibem run say`) resume the same provider session in
   `inbox.answered`, `project.created|resumed|updated`, `config.changed`, `node.*` (coalesced; passes never overlap).
   Free slots = `max_parallel_runs` − active (queued/starting/running) dev/test/merge runs. Candidates: active
   projects without an active run (one run per project), not cooling down (hook for §6.4 stalls, task 49), inside
-  `schedule.work_windows` (owner time zone), whose §6.2 choice has work (the choice honours `schedule.mode_windows`). Order: yielding projects last when others
+  `schedule.work_windows` (owner time zone), whose §6.2 choice has work. Order: yielding projects last when others
   wait (a *stretch* of back-to-back runs — gaps < 10 min — reached `slice_hours`), then project priority, then least
   recently run (never-run first). Starts go through the normal run start (actor `scheduler`, placement + accounts)
   and additionally respect each node's `capacity.max_runs` (manual starts do not); a project that cannot be placed is
@@ -2975,8 +2984,8 @@ event's `data.placement`.
   **Handing over before the limit** (task VM-84, part A): a work run's prompt says when it ends (run context: "Time
   limit: N min — this run ends at <UTC time>", computed at dispatch) and that it keeps its tasks' handoffs current —
   after every commit and before every long step (gate, builds, e2e, image builds): done with SHAs, left, how to
-  verify, gate status. With less than `modes.<mode>.min_minutes_for_new_task` left (capped at a quarter of the limit;
-  the owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
+  verify, gate status. With less than min(30, ⌊limit / 4⌋) minutes left (derived from the run's limit, VM-1601; the
+  owner's live `time_limit` counts) `task next` / `task start` of a task the run has not claimed answer 409
   `too_late_in_run {minutes_left, threshold}`, so it finishes and hands over instead. The richer automatic handoff
   is task VM-170 (above, §16 rules).
   **The limit is fixed at start** (task VM-171, part D): dispatch stamps `stamps.max_run_minutes` (the mode's
@@ -2988,8 +2997,8 @@ event's `data.placement`.
   that mode. The run header shows `used / limit min · ends <time> · config at start` (`; config now N min — next runs`
   when it differs, `set by the owner` after a live change). Extending a running run stays the owner's `time_limit`
   control (+30 min).
-  **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (`modes.<mode>
-  .warn_before_minutes`, at most a quarter of the limit; none for controller/chat or 0). The node arms it with the
+  **Time-left warning** (task VM-169, part B): `run.start` carries `warn_before_minutes` (min(15, ⌊limit /
+  4⌋), derived from the mode's `max_run_minutes` since VM-1601; none for controller/chat or 0). The node arms it with the
   time-limit timer (an owner `time_limit` change re-arms both; a limit already closer warns at once; once per run) and
   writes `[VibeMachine] N minutes left in this run: update the handoffs of your tasks now, start no long steps, finish or
   hand over.` into a session with live input (Claude: a plain user message, which also starts the next turn of a session
@@ -4828,8 +4837,8 @@ The owner can see **everything a run has started right now** and control it by h
   after a result when a message stays unanswered (folded into the running turn), so sessions never hang on open
   input. **Waiting sessions (VM-213):** a turn that scheduled a wake-up (Claude `ScheduleWakeup`) or started a
   background job (`Bash` with `run_in_background`, `Monitor`) leaves the session alive; stdin then stays open until
-  the next turn starts (bounded: the wake-up time + 5 min, a background job `runs.background_hold_minutes`, default
-  10), so a steer starts the next turn at once and steer works in the woken turn too. **VM-338:** the node tracks each
+  the next turn starts (bounded: the wake-up time + 5 min, a background job 10 min, `RUN_BACKGROUND_HOLD_MINUTES`,
+  a setting until VM-1601), so a steer starts the next turn at once and steer works in the woken turn too. **VM-338:** the node tracks each
   job by its call id from the adapter's `background_task` events (started/running → pending; the
   `<task-notification>` completion, failure or kill, or a `KillShell`/`TaskStop` call naming it → done) and holds only
   while one is still pending: a job that finished before the result never holds; when the last one completes during a
@@ -4845,7 +4854,7 @@ The owner can see **everything a run has started right now** and control it by h
   transcript ("no process left…"), and the run log gets the `session` info step "finished, waiting for N leftover
   background command(s) (…) (kills at HH:MM UTC…)"; a `leftover` transcript event (`state: waiting`, `until`,
   `commands`) puts the same on the run page and in `vibem run top`/`show` (activity `leftover {until, commands,
-  killed_at}`). `runs.leftover_grace_minutes` (default 5) after the close the node stops the session and everything
+  killed_at}`). 5 minutes (`RUN_LEFTOVER_GRACE_MINUTES`, a setting until VM-1601) after the close the node stops the session and everything
   in it — run-log step "killed leftover background: <commands>", the open jobs `killed` in the transcript, `leftover`
   `state: killed` — and the run ends `succeeded` ("agent finished; leftover background commands were stopped …")
   when its last result was ok, with the usual push and merge. Foreground Bash calls the CLI moved to the background

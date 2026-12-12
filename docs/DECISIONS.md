@@ -4739,3 +4739,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`global_controller`, `controller:global`, the `global-controller` project), agent prompts and API docs keep their
   names. It is the first sidebar entry and the first row of the phone's More page. A run another controller stopped
   now reads "stopped by project controller" next to "stopped by Controller".
+- 2026-12-12 (task VM-1601, workflow v2, owner decision 4 of 2026-12-11, proposal VM-1592 §4.4/§6): **fewer cycle
+  settings; retired ones are migrated with a note, never silently reinterpreted.** Removed: `alternation.test_every_runs`
+  (off since task 532), `alternation.review_gate` (the review-queue gate is always on; its VM-305 switch is gone) and
+  `schedule.mode_windows.{dev,test,merge}` (VM-188; `schedule.work_windows` stays). Derived from
+  `modes.<m>.max_run_minutes` for all five modes: `min_minutes_for_new_task` = min(30, ⌊limit/4⌋), `warn_before_minutes`
+  = min(15, ⌊limit/4⌋) — today's dev and test defaults; merge goes 0/15 → 7/7, research/design 20/15 → 22/15.
+  Constants: `duplicates.window_minutes` 10, `runs.background_hold_minutes` 10, `runs.leftover_grace_minutes` 5,
+  `failures.diagnoses_per_hour` 6. The migration framework later v2 tasks reuse: `migrateConfigLayer` reads every layer
+  on its own (renames mapped, an explicit new key in the same layer wins; retired keys dropped) and names each change;
+  an idempotent sweep at every master start rewrites stored layers as a new version with `config.migrated` and one
+  low-urgency notice per layer listing every change; patches with old keys are accepted and mapped for one release
+  with `deprecated: [{key, use, note}]` in the answer (the CLI prints it), then refused. The sweep runs at every start
+  rather than as a one-time data migration, so layers arriving later (project import, config as code) are swept too
+  and each later v2 task only adds its rows. The older silent mappings (pre-212 resource keys, `updates.channel: main`,
+  `registry.prebuild_node_images`, `updates.auto_apply`) now go through the same path and get a notice too.

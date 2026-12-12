@@ -40,6 +40,7 @@ import {
   type BuilderVersion,
   type Draft,
   type OptionDef,
+  timingsLine,
 } from './model.js';
 
 // Inputs on --s1 like every form (VM-733, DESIGN §2).
@@ -310,6 +311,9 @@ export function PromptBuilder({
                       {reflow(preview.data.permissions.text)}
                     </pre>
                   </section>
+                ) : null}
+                {preview.data.timings ? (
+                  <p className="text-[12px] text-tx3">{timingsLine(preview.data.timings)}</p>
                 ) : null}
                 <p className="text-[12px] text-tx3">
                   {`Then per run: ${(preview.data.context ?? [])

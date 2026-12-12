@@ -1,0 +1,165 @@
+// Config migration (VM-1601, proposal VM-1592 §6): stored layers with retired settings are rewritten at master start
+// as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
+// keys are applied as their mapping and answer `deprecated`.
+import type { ConfigDocument } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import { sweepConfigLayers } from '../src/config/migrate.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
+import { memoryDb } from './db.js';
+
+const OLD_GLOBAL = {
+  alternation: { review_gate: false, test_review_threshold: 20 },
+  runs: { background_hold_minutes: 20 },
+};
+const OLD_PROJECT = {
+  schedule: { mode_windows: { test: ['22:00-06:00'] } },
+  modes: { merge: { min_minutes_for_new_task: 0 } },
+  failures: { diagnoses_per_hour: 2, auto_diagnose: 'notify' },
+};
+
+describe('sweepConfigLayers (VM-1601)', () => {
+  it('rewrites each layer with retired keys as a new version, publishes config.migrated and one notice per layer', () => {
+    const db = memoryDb();
+    const bus = new EventBus({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    db.repos.config.put(OLD_GLOBAL as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.projects.update(shop.id, { config_overrides: OLD_PROJECT } as never);
+    const clean = db.repos.projects.create({ slug: 'clean', name: 'Clean' });
+    db.repos.projects.update(clean.id, { config_overrides: { modes: { dev: { effort: 'high' } } } } as never);
+    const cleanVersion = db.repos.projects.get(clean.id)!.version;
+    const globalVersion = db.repos.config.get()!.version;
+    const deps = { repos: db.repos, events: bus, transaction: db.transaction, now: () => Date.now() };
+
+    const swept = sweepConfigLayers(deps);
+    expect(swept.map((l) => [l.layer, l.project_id, l.changes.map((c) => c.key)])).toEqual([
+      ['global', null, ['alternation.review_gate', 'runs.background_hold_minutes']],
+      [
+        'project',
+        shop.id,
+        ['schedule.mode_windows.test', 'modes.merge.min_minutes_for_new_task', 'failures.diagnoses_per_hour'],
+      ],
+    ]);
+    // New versions with the history entry; the clean project is untouched.
+    expect(db.repos.config.get()).toMatchObject({
+      data: { alternation: { test_review_threshold: 20 } },
+      version: globalVersion + 1,
+    });
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
+    expect(db.repos.projects.get(clean.id)!.version).toBe(cleanVersion);
+    expect(db.repos.history.list('config', 'global').map((h) => h.version)).toContain(globalVersion + 1);
+
+    // One low-urgency notice per layer, every change on its own line.
+    const notices = db.repos.inbox.list({ type: 'notice' });
+    expect(notices).toHaveLength(2);
+    const global = notices.find((n) => n.project_id === null)!;
+    expect(global).toMatchObject({ urgency: 'low', title: 'Settings of the global config were migrated (2 changes)' });
+    expect(global.context).toContain(
+      '- `alternation.review_gate` false dropped: dev runs always stop at a full review queue',
+    );
+    expect(global.context).toContain('- `runs.background_hold_minutes` 20 dropped: now fixed at 10');
+    const project = notices.find((n) => n.project_id === shop.id)!;
+    expect(project.title).toBe('Settings of project Shop were migrated (3 changes)');
+    expect(project.context).toContain(
+      '- `schedule.mode_windows.test` [22:00-06:00] dropped: mode windows are gone; `schedule.work_windows` still applies',
+    );
+    expect(project.context).toContain(
+      '- `modes.merge.min_minutes_for_new_task` 0 dropped: derived from the run length (now 7)',
+    );
+    const events = db.repos.events.list({ type: 'config.migrated' });
+    expect(events.map((e) => [e.project_id, e.data.layer, e.data.notice_id])).toEqual(
+      expect.arrayContaining([
+        [null, 'global', global.id],
+        [shop.id, 'project', project.id],
+      ]),
+    );
+    expect(events.find((e) => e.project_id === shop.id)!.data.paths).toEqual([
+      'schedule.mode_windows.test',
+      'modes.merge.min_minutes_for_new_task',
+      'failures.diagnoses_per_hour',
+    ]);
+
+    // A second start changes nothing.
+    const versions = [db.repos.config.get()!.version, db.repos.projects.get(shop.id)!.version];
+    expect(sweepConfigLayers(deps)).toEqual([]);
+    expect([db.repos.config.get()!.version, db.repos.projects.get(shop.id)!.version]).toEqual(versions);
+    expect(db.repos.inbox.list({ type: 'notice' })).toHaveLength(2);
+    db.close();
+  });
+});
+
+describe('at master start and in patches (VM-1601)', () => {
+  let db: MasterDatabase;
+  let app: FastifyInstance;
+  let owner: string;
+  let shopId: string;
+  beforeAll(async () => {
+    db = memoryDb();
+    db.repos.config.put(OLD_GLOBAL as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    shopId = shop.id;
+    db.repos.projects.update(shop.id, { config_overrides: OLD_PROJECT } as never);
+    owner = new TokenService({ repos: db.repos }).create({ scope: 'owner' }).secret;
+    app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db });
+    await app.ready();
+  });
+  afterAll(async () => {
+    await app.close();
+    db.close();
+  });
+  const patch = async (url: string, body: object) => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${owner}` },
+      payload: body,
+    });
+    return { status: res.statusCode, body: res.json() as ConfigDocument };
+  };
+
+  it('the start sweeps stored layers', () => {
+    expect(db.repos.config.get()!.data).toEqual({ alternation: { test_review_threshold: 20 } });
+    expect(db.repos.projects.get(shopId)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
+    expect(db.repos.events.list({ type: 'config.migrated' })).toHaveLength(2);
+  });
+
+  it('a patch with old keys is applied as their mapping and names them in `deprecated`', async () => {
+    const r = await patch('/projects/shop/config', {
+      alternation: { review_gate: false, test_review_threshold: 3 },
+      modes: { dev: { warn_before_minutes: 5, max_run_minutes: 60 } },
+    });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.data).toEqual({
+      failures: { auto_diagnose: 'notify' },
+      alternation: { test_review_threshold: 3 },
+      modes: { dev: { max_run_minutes: 60 } },
+    });
+    expect(r.body.deprecated).toEqual([
+      {
+        key: 'alternation.review_gate',
+        use: null,
+        note: '`alternation.review_gate` false dropped: dev runs always stop at a full review queue',
+      },
+      {
+        key: 'modes.dev.warn_before_minutes',
+        use: 'modes.dev.max_run_minutes',
+        note: '`modes.dev.warn_before_minutes` 5 dropped: derived from the run length (now 15)',
+      },
+    ]);
+    const g = await patch('/config', { schedule: { mode_windows: { dev: ['09:00-17:00'] } } });
+    expect(g.status).toBe(200);
+    expect(g.body.deprecated).toEqual([
+      expect.objectContaining({ key: 'schedule.mode_windows.dev', use: 'schedule.work_windows' }),
+    ]);
+    expect(g.body.data).toEqual({ alternation: { test_review_threshold: 20 } });
+    // Only old keys: nothing changes, still answered. A patch without them has no `deprecated`.
+    const plain = await patch('/projects/shop/config', { alternation: { test_max_hours: 2 } });
+    expect(plain.status).toBe(200);
+    expect(plain.body).not.toHaveProperty('deprecated');
+  });
+});

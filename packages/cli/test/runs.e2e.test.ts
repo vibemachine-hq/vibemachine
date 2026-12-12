@@ -331,7 +331,7 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(none.code, none.err.join('\n')).toBe(0);
     expect(none.out).toEqual([
       'none  no work in any mode',
-      'work: none  review: 0/10  dev runs since test: 0/off  last test: never  oldest untested: none (max 4 h)',
+      'work: none  review: 0/10  dev runs since test: 0  last test: never  oldest untested: none (max 4 h)',
     ]);
     for (const title of ['A', 'B', 'C', 'D', 'E']) {
       m.db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);

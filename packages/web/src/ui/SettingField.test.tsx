@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { EDITABLE_CONTROLLER_KEYS, isReadOnly, type ConfigRow } from './config.js';
 import { PROJECTS_KEY } from './projects.js';
 import {
+  derivedHint,
   describeCron,
   firstValue,
   resolveSetting,
@@ -134,6 +135,20 @@ describe('SettingField', () => {
         <SettingField row={r} layer={layer} edit={undefined} onEdit={() => undefined} onUndo={() => undefined} />
       </ul>,
     );
+
+  it('a run length shows the timings derived from it, an unsaved edit included (VM-1601)', () => {
+    expect(field(row({ path: 'modes.dev.max_run_minutes', value: 120 }))).toContain(
+      'Derived: no new task in the last 30 min · time-left warning 15 min before the end',
+    );
+    expect(derivedHint('modes.merge.max_run_minutes', 30)).toBe(
+      'Derived: no new task in the last 7 min · time-left warning 7 min before the end',
+    );
+    expect(derivedHint('modes.test.max_run_minutes', 3)).toBe(
+      'Derived: new tasks until the end (too short for a margin) · no time-left warning',
+    );
+    expect(derivedHint('modes.dev.effort', 'high')).toBeNull();
+    expect(field(row({ path: 'modes.dev.effort', value: 'high' }))).not.toContain('Derived:');
+  });
 
   it('an invalid staged value stays in its box with the message and Undo (VM-282)', () => {
     const html = wrap(

@@ -3,7 +3,13 @@
  * edited layer's `prompt_builder` (global or project), the merge patch that saves it, and versions/diffs from history.
  * Pure helpers, tested without a DOM.
  */
-import { SCHEDULED_MODES, type ConfigLayer, type HistoryEntry, type ScheduledMode } from '@vibem/shared';
+import {
+  SCHEDULED_MODES,
+  type ConfigLayer,
+  type HistoryEntry,
+  type PromptPreview,
+  type ScheduledMode,
+} from '@vibem/shared';
 
 /** Every unattended mode has builder options: the work modes and the side modes (VM-262). */
 export type BuilderMode = ScheduledMode;
@@ -324,4 +330,18 @@ export function reflow(text: string): string {
 export function blockLayer(sources: readonly { source: string }[]): 'default' | 'global' | 'project' {
   const s = new Set(sources.map((x) => x.source));
   return s.has('project') ? 'project' : s.has('global') ? 'global' : 'default';
+}
+
+/**
+ * The run length and what is derived from it (VM-1601): when a run stops taking tasks and when it hears how much time
+ * is left. The run's "Run context" block says the same with the run's own deadline.
+ */
+export function timingsLine(t: NonNullable<PromptPreview['timings']>): string {
+  const last = t.min_minutes_for_new_task
+    ? `no new task in the last ${t.min_minutes_for_new_task} min`
+    : 'new tasks until the end';
+  const warn = t.warn_before_minutes
+    ? `a time-left warning ${t.warn_before_minutes} min before`
+    : 'no time-left warning';
+  return `Run length ${t.max_run_minutes} min: ${last}, ${warn} (derived from the run length).`;
 }

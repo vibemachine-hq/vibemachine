@@ -12,6 +12,7 @@ import {
   mergePatch,
   sourceOf,
   withValue,
+  timingsLine,
 } from './model.js';
 
 const entry = (seq: number, version: number, pb: object | undefined, layer: 'global' | 'project' = 'project') =>
@@ -152,5 +153,16 @@ describe('preview blocks (VM-733)', () => {
     expect(blockLayer([{ source: 'default' }])).toBe('default');
     expect(blockLayer([{ source: 'default' }, { source: 'global' }])).toBe('global');
     expect(blockLayer([{ source: 'global' }, { source: 'project' }])).toBe('project');
+  });
+});
+
+describe('timingsLine (VM-1601)', () => {
+  it('names the run length and the derived timings', () => {
+    expect(timingsLine({ max_run_minutes: 120, min_minutes_for_new_task: 30, warn_before_minutes: 15 })).toBe(
+      'Run length 120 min: no new task in the last 30 min, a time-left warning 15 min before (derived from the run length).',
+    );
+    expect(timingsLine({ max_run_minutes: 3, min_minutes_for_new_task: 0, warn_before_minutes: 0 })).toBe(
+      'Run length 3 min: new tasks until the end, no time-left warning (derived from the run length).',
+    );
   });
 });

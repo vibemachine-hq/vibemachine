@@ -288,6 +288,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // A stored layer rewritten at master start: its retired settings in their current form (VM-1601).
+  .define(
+    v1(
+      'config.migrated',
+      loose({
+        layer: z.enum(['global', 'project']),
+        paths: z.array(z.string()),
+        changes: z.array(loose({ key: z.string(), use: z.string().nullable(), note: z.string() })),
+        notice_id: Ulid,
+      }),
+    ),
+  )
   // Who changed which role's permissions, with expiries and the dangerous grants (task VM-900).
   .define(
     v1(

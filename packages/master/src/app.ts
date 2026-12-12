@@ -132,6 +132,7 @@ import { ProviderSync, remoteName } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
 import { CiLogAttacher } from './git/ci-log-attach.js';
 import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
+import { sweepConfigLayers } from './config/migrate.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
@@ -3329,6 +3330,34 @@ export async function buildApp({
     });
     app.addHook('onReady', async () => watch.start());
     app.addHook('preClose', async () => watch.stop());
+  }
+  // Stored config layers with retired settings are rewritten once, with a notice per layer (VM-1601): at start, before
+  // the scheduler reads them.
+  if (db) {
+    app.addHook('onReady', async () => {
+      try {
+        const swept = sweepConfigLayers({
+          repos: db.repos,
+          events: bus,
+          transaction: db.transaction,
+          now,
+        });
+        if (swept.length) {
+          app.log.info(
+            {
+              layers: swept.map((l) => ({
+                layer: l.layer,
+                project_id: l.project_id,
+                keys: l.changes.map((c) => c.key),
+              })),
+            },
+            'config layers migrated',
+          );
+        }
+      } catch (err) {
+        app.log.warn({ err }, 'config migration sweep failed');
+      }
+    });
   }
   // Stored idempotent responses that hold a token (written before task VM-325 kept secrets out) go at start.
   if (db) {

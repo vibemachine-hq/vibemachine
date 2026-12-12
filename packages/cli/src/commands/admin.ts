@@ -446,7 +446,13 @@ async function patchConfig(ctx: Context, patch: Record<string, unknown>): Promis
     ? await ctx.call('patchConfig', { body: patch, ...query } as never)
     : await ctx.call('patchProjectConfig', { params: { id: ctx.project() }, body: patch, ...query } as never);
   for (const w of doc.warnings ?? []) ctx.io.err(`warning: ${w}`);
+  for (const line of deprecatedLines(doc)) ctx.io.err(line);
   ctx.print(doc, () => [`${doc.layer} config v${doc.version}`, ...configLines(doc, ctx)]);
+}
+
+/** Retired keys a patch named (VM-1601): applied as their mapping for one release; each with what to use now. */
+export function deprecatedLines(doc: Pick<ConfigDocument, 'deprecated'>): string[] {
+  return (doc.deprecated ?? []).map((d) => `deprecated: ${d.note}${d.use ? ` — use ${d.use}` : ''}`);
 }
 
 /**

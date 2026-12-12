@@ -30,6 +30,7 @@ import {
   expiredKeys,
   PERMISSION_ROLES,
   roleDocHas,
+  migrateConfigLayer,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
   SECRET_VALUE_MAX,
@@ -573,6 +574,9 @@ export class ConfigService {
       const stored = this.repos.config.get();
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
+      // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
+      const migrated = deprecatedKeys(patch);
+      patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
       const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
@@ -619,7 +623,7 @@ export class ConfigService {
         if (permissionAudit) this.auditPermissions(before as JsonObject, next, permissionAudit, actor, null);
       }
       const doc = this.global(view);
-      return warnings.length ? { ...doc, warnings } : doc;
+      return withNotes(doc, warnings, migrated.deprecated);
     });
   }
 
@@ -806,6 +810,9 @@ export class ConfigService {
       checkVersion(current, ifMatch);
       const before = current.config_overrides;
       const global = this.globalData();
+      // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
+      const migrated = deprecatedKeys(patch);
+      patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
       if (this.opts.rolePatch) {
         patch = this.opts.rolePatch(
@@ -878,7 +885,7 @@ export class ConfigService {
         }
       }
       const doc = this.project(updated, view);
-      return warnings.length ? { ...doc, warnings } : doc;
+      return withNotes(doc, warnings, migrated.deprecated);
     });
   }
 
@@ -1060,6 +1067,24 @@ export class ConfigService {
     }
     return doc as JsonObject;
   }
+}
+
+/** A patch with its retired keys mapped (VM-1601) and what the answer names for them. */
+function deprecatedKeys(patch: JsonObject): {
+  patch: JsonObject;
+  deprecated: NonNullable<ConfigDocument['deprecated']>;
+} {
+  const { doc, changes } = migrateConfigLayer(patch);
+  return { patch: doc as JsonObject, deprecated: changes.map((c) => ({ key: c.key, use: c.use, note: c.note })) };
+}
+
+/** A patch answer with its warnings and deprecated keys, each only when there are any. */
+function withNotes(
+  doc: ConfigDocument,
+  warnings: string[],
+  deprecated: NonNullable<ConfigDocument['deprecated']>,
+): ConfigDocument {
+  return { ...doc, ...(warnings.length ? { warnings } : {}), ...(deprecated.length ? { deprecated } : {}) };
 }
 
 function withActor([patch, change]: [JsonObject, DangerChange]) {

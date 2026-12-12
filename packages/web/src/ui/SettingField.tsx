@@ -15,6 +15,7 @@ import {
   PROVIDER_EFFORTS,
   PROVIDERS,
   providerOptions,
+  runTimings,
   settingMeta,
   settingNullable,
   validateSetting,
@@ -1547,6 +1548,22 @@ export type SettingEdit = { kind: 'set'; value: unknown; invalid?: string } | { 
  * Save bar); a value the schema refuses is staged as `invalid` with the schema's message: the control keeps the typed
  * text and the Save bar refuses to save until it is fixed or undone (task VM-282).
  */
+/**
+ * What a setting's value derives (VM-1601): a run length's last minutes without new tasks and its time-left warning,
+ * from the value shown (an unsaved edit included); null for every other key.
+ */
+export function derivedHint(path: string, value: unknown): string | null {
+  if (!/^modes\.[^.]+\.max_run_minutes$/.test(path) || typeof value !== 'number' || value <= 0) return null;
+  const t = runTimings(value);
+  const last = t.min_minutes_for_new_task
+    ? `no new task in the last ${t.min_minutes_for_new_task} min`
+    : 'new tasks until the end (too short for a margin)';
+  const warn = t.warn_before_minutes
+    ? `time-left warning ${t.warn_before_minutes} min before the end`
+    : 'no time-left warning';
+  return `Derived: ${last} · ${warn}`;
+}
+
 export function SettingField({
   row,
   layer,
@@ -1746,7 +1763,9 @@ export function SettingField({
           )}
         </div>
       </div>
-      {hint ? <p className="max-w-[72ch] text-[12px] text-tx3">{hint}</p> : null}
+      {(hint ?? derivedHint(row.path, value)) ? (
+        <p className="max-w-[72ch] text-[12px] text-tx3">{hint ?? derivedHint(row.path, value)}</p>
+      ) : null}
       {dangling.length ? (
         <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
       ) : null}
