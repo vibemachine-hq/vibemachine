@@ -446,7 +446,8 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await expect(groups.nth(1)).toHaveAttribute('data-column', 'review');
       const xs = await groups.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
       expect(new Set(xs).size, 'groups stacked in one column').toBe(1);
-      const first = await page.locator('[data-drag-item]').first().boundingBox();
+      // A board card: the sidebar's project rows (hidden on phones) are drag items too (VM-1640).
+      const first = await groups.locator('[data-drag-item]').first().boundingBox();
       expect(first!.y, 'first card from the top').toBeLessThanOrEqual(230);
       // Done is folded to its header; its chip jumps there and shows the latest cards (at most 20).
       const done = page.locator('section[data-column="done"]');
