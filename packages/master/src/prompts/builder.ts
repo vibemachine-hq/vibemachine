@@ -237,7 +237,9 @@ function devSteps(o: Builder['dev']): HarnessBlock {
 1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 ${step3}
-4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
+   task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
+   commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
 ${OWNER_CHECK}
 5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
    than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes

@@ -12,6 +12,7 @@ import type {
   TaskLane,
 } from '@vibem/shared';
 import {
+  ApiError,
   codeChangeHint,
   formatTaskNext,
   formatTaskNote,
@@ -23,6 +24,7 @@ import {
   type SideModeRouting,
 } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
+import { fileAttempts, hostGit, readPlan, reviewInRun, writableRepos } from '../review-sync.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
@@ -377,6 +379,16 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
           },
         }
       : {}),
+    ...(action === 'review'
+      ? {
+          'no-merge': {
+            type: 'boolean' as const,
+            description:
+              'dev runs: hand over without merging now; the work merges when the run ends (task VM-1604; default: ' +
+              'sync merge_to, push and merge the task first)',
+          },
+        }
+      : {}),
     ...(action === 'verify'
       ? {
           'no-browser': {
@@ -396,6 +408,11 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
     const noBrowser = action === 'verify' && ctx.flag('no-browser');
     if (noBrowser && !note?.trim()) throw new UsageError('--no-browser needs a reason: -m "<why>"', ctx.command);
     if (action === 'release' && !note?.trim()) throw new UsageError('release needs a reason: -m "<why>"', ctx.command);
+    // Inside a dev run, review merges the task first (VM-1604): sync merge_to, push, integrate.
+    if (action === 'review') {
+      const code = await reviewWithMerge(ctx, ctx.arg('key') as string, note);
+      if (code !== null) return code;
+    }
     // Every action op shares params, body and response; one member keeps the generic call cheap to type-check.
     const op = ACTION_OPS[action] as 'startTask';
     const t = await ctx.call(op, {
@@ -409,6 +426,57 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
     ctx.print(t, () => [taskLine(t)]);
   },
 }));
+
+/**
+ * `vibem task review` inside a dev run (task VM-1604): the per-task merge loop of `review-sync.ts`. Null = not a dev
+ * run session (no push branch, another mode, no clone plan): review as before.
+ */
+async function reviewWithMerge(ctx: Context, key: string, note: string | undefined): Promise<number | null> {
+  const env = ctx.io.env;
+  const branch = env.VIBEM_GIT_PUSH_BRANCH;
+  const runId = env.VIBEM_RUN_ID;
+  if (!branch || !runId) return null;
+  const run = await ctx.call('getRun', { params: { id: runId } });
+  if (run.mode !== 'dev') return null;
+  const plan = await readPlan(env, process.cwd());
+  if (!plan) return null;
+  const workspace = plan.repos.find((r) => r.role === 'workspace');
+  const attempts = fileAttempts(
+    workspace ? `${workspace.dir}/.git/vibem-review-attempts.json` : `/tmp/vibem-review-attempts-${runId}.json`,
+  );
+  let last: Task | null = null;
+  const code = await reviewInRun({
+    git: hostGit,
+    repos: writableRepos(plan),
+    branch,
+    key,
+    attempts,
+    noMerge: ctx.flag('no-merge'),
+    out: (l) => ctx.io.err(l),
+    err: (l) => ctx.io.err(l),
+    review: async (integrate) => {
+      try {
+        const t = await ctx.call('reviewTask', {
+          params: { id: key },
+          body: { ...(note !== undefined ? { note } : {}), ...(integrate ? { integrate } : {}) },
+        });
+        last = t;
+        return { conflict: null, ...(t.integration ? { integration: t.integration } : {}) };
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'merge_conflict') {
+          const d = (err.details ?? {}) as { repo?: string; files?: string[] };
+          return { conflict: { repo: d.repo ?? '?', files: d.files ?? [] } };
+        }
+        throw err;
+      }
+    },
+  });
+  if (last) {
+    const t: Task = last;
+    ctx.print(t, () => [taskLine(t)]);
+  }
+  return code;
+}
 
 /** `vibem handoff|assume <key> <text>` */
 const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({

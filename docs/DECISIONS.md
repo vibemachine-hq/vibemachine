@@ -4783,3 +4783,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   does nothing while the run is active (`mergeAgain` merges ended runs only); the run-end merge scans again and asks
   again (follow-up task). The CLI side (`vibem task review` sync/push loop, 3 attempts,
   `--no-merge`) is VM-1604.
+- 2026-12-12 (task VM-1604, workflow v2, proposal VM-1592 §4.1): **`vibem task review` syncs, pushes and integrates
+  in dev runs.** The CLI merges `origin/<merge_to>` into the run branch, stops with exit 3 `behind_merge_to` on a
+  conflict or on files changed on both sides (a clean textual merge of overlapping files may still break behaviour, so
+  the agent re-runs the touched tests first), pushes and calls the review with `integrate`. Choices made here: the
+  attempt counter lives in the workspace's `.git/vibem-review-attempts.json` (survives the agent's process, not
+  committed, gone with the workspace); an attempt is a stop (exit 3) or a 409 `merge_conflict`; after 3 the task goes
+  to review unmerged (the run-end merge as before). Repos come from the run's clone plan; a repo with nothing beyond
+  `merge_to` is not integrated. The MCP review tool gets `integrate` from the route schema but does no git sync (it
+  runs outside the workspace's git); the harness teaches the CLI. The acceptance's scripted cluster IT with two merged
+  tasks was not run in the dev run (the cluster IT runs only for node work and needs Docker); the scripted `replay-dev`
+  scenario already calls `vibem task review`, so it exercises the new path with one task.

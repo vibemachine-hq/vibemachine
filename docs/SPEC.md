@@ -2340,6 +2340,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   takes it when it merged before the session started). The run-end merge below carries the leftovers and deletes the
   branch; a run-end conflict's merge task is not added to tasks whose work in that repo merged on review, and
   `run.integrated` counts the per-task merges, so "deploy after merges" still fires once per run.
+- **`vibem task review` in a dev run (task VM-1604, proposal VM-1592 §4.1 steps 1–2):** inside a dev run
+  (`VIBEM_GIT_PUSH_BRANCH` and `VIBEM_RUN_ID` set, the run's mode `dev`) the command walks the writable repos of the
+  run's clone plan (`VIBEM_CLONE_PLAN`, else `meta/clone-plan.json` beside the workspace; reference repos and repos
+  without push rights are skipped) that have commits not in `merge_to`: `git fetch origin <merge_to>`; when it is not in
+  `HEAD`, `git merge --no-edit origin/<merge_to>`. A conflict, or a clean merge where a file changed on both sides,
+  stops with exit 3 `behind_merge_to` naming the files (resolve, re-run the touched tests, commit, review again).
+  Otherwise it pushes `HEAD` to the run branch (through the git proxy) and reviews with `integrate: [{repo, sha}]`.
+  A 409 `merge_conflict` (another task merged in between) syncs again. Each stop or conflict counts as an attempt of
+  that task (`.git/vibem-review-attempts.json` in the workspace); after 3 failed attempts, or with `--no-merge`, the
+  task goes to review unmerged and its work merges when the run ends. Outside runs, in other run modes and without a
+  clone plan the command is the plain review as before. The dev harness's hand-over step teaches the loop. The MCP
+  `review_task` tool exposes `integrate` but runs no git: agents on MCP only use the CLI for this step.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request

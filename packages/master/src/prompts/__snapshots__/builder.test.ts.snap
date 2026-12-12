@@ -8,7 +8,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    (or build) the packages you touched, lint the changed files and run only the tests you added or changed, one test
    command at a time in the foreground. The full quality gate and e2e/Playwright tests are the test runs' job (the
    run container refuses e2e). In the handoff list what you ran and which e2e specs the test run should cover.
-4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
+   task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
+   commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
    (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
    owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
@@ -35,7 +37,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    lint of the changed files, one test command at a time in the foreground. The full quality gate and e2e/Playwright
    tests are the test runs' job (the run container refuses e2e). In the handoff list what you ran and which e2e
    specs the test run should cover.
-4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
+   task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
+   commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
    (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
    owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
@@ -62,7 +66,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    lint of the changed files, one test command at a time in the foreground. Before you send a task to review, also
    run the project's full quality gate including its e2e tests and fix what it finds (skip it for docs-only
    changes); if you cannot, say so in the handoff. In the handoff list what you ran.
-4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
+   task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
+   commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
    (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
    owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
