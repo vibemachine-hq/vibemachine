@@ -106,6 +106,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   startTask: { operationId: 'startTask', method: 'POST', path: '/tasks/:id/start', body: true },
   reviewTask: { operationId: 'reviewTask', method: 'POST', path: '/tasks/:id/review', body: true },
   verifyTask: { operationId: 'verifyTask', method: 'POST', path: '/tasks/:id/verify', body: true },
+  reportPreGate: { operationId: 'reportPreGate', method: 'POST', path: '/tasks/:id/pre-gate', body: true },
   completeTask: { operationId: 'completeTask', method: 'POST', path: '/tasks/:id/done', body: true },
   rejectTask: { operationId: 'rejectTask', method: 'POST', path: '/tasks/:id/reject', body: true },
   blockTask: { operationId: 'blockTask', method: 'POST', path: '/tasks/:id/block', body: true },

@@ -2504,10 +2504,16 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `gate: [reasons]`, and the owner-only card `Merge held for review: run <id> needs the pre-merge gate` with the
   reasons, commits, diff stat and handoffs; **Merge** merges without a second gate, **Decline** sends the review
   tasks back. Untrusted input takes precedence (one card, its own reasons); an owner-approved merge is not gated
-  again. **Planned (VM-1703):** the hold task becomes test work: the next test run runs the commands once for every
-  held branch of the batch, merged together onto the current `merge_to`; a pass merges them, a failure merges none
-  and rejects the owning task(s) with the failing tests (a fix task when none can be told); results are cached per
-  (`merge_to` sha, branch sha); the card stays the owner's override. The values planned for this repo (VM-1701): shared paths
+  again. **Result (VM-1704):** `POST /tasks/:id/pre-gate` (`vibem task pre-gate <hold> passed|failed`, the owner or
+  an active test run of the project) settles the hold: `passed` completes the hold task and merges the held branches
+  (queued, secret scan, no second gate); `failed` merges nothing, cancels the hold task and sends every review task
+  of the held run back to `ready` with the failures (the ones naming the task first) and the unmerged branch to
+  continue from; both publish `run.pre_gate`. Every review task goes back, not only those a failure names, because
+  none of the run's work is on the merge branch and a review task without its work would be verified against code
+  that is not there; the failures say whose test broke, so no extra fix task is filed. **Planned (VM-1705):** the
+  hold task becomes test work: the next test run merges every held branch of the batch onto the current
+  `merge_to`, runs the commands once and reports; results are cached per (`merge_to` sha, branch sha); the card
+  stays the owner's override. The values planned for this repo (VM-1701): shared paths
   `packages/shared/src/config/`, `packages/master/src/config/`, `packages/web/src/pages/settings/` (settings and
   config), `packages/web/src/pages/FirstRunChecklist.tsx`, `packages/web/src/auth/` (setup and first
   run), `packages/master/src/scheduler/`,

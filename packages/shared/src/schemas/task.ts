@@ -397,6 +397,44 @@ export const TaskReviewAnswer = named(
 );
 export type TaskReviewAnswer = z.infer<typeof TaskReviewAnswer>;
 
+/**
+ * `POST /tasks/:id/pre-gate` (task VM-1704): the result of the pre-merge gate (`merge.pre_gate.commands`) on the
+ * branches a gate hold task holds (VM-1702). `passed` merges them; `failed` merges nothing and sends the run's review
+ * tasks back with the failures (`task` = the task key a failure belongs to, when the reporter can tell).
+ */
+export const TaskPreGateBody = named(
+  'TaskPreGateBody',
+  z.object({
+    result: z.enum(['passed', 'failed']),
+    tests: z.object({ passed: z.int().min(0), failed: z.int().min(0) }).optional(),
+    failures: z
+      .array(
+        z.object({
+          test: z.string().trim().min(1).max(500),
+          task: TaskKey.optional(),
+          message: z.string().max(2000).optional(),
+        }),
+      )
+      .max(100)
+      .optional(),
+    note: BodyText.optional(),
+  }),
+);
+export type TaskPreGateBody = z.input<typeof TaskPreGateBody>;
+
+/** The answer of `pre-gate`: the hold task, what merged (passed) and the tasks sent back (failed). */
+export const TaskPreGateAnswer = named(
+  'TaskPreGateAnswer',
+  z.object({
+    task: Task,
+    merges: z.array(
+      z.object({ repo: z.string(), base: z.string(), status: z.string(), message: z.string().optional() }),
+    ),
+    rejected: z.array(TaskKey),
+  }),
+);
+export type TaskPreGateAnswer = z.infer<typeof TaskPreGateAnswer>;
+
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
 /**
  * `POST /tasks/:id/wait-owner` (task VM-113): `steps` = exact steps/commands for the owner and what to look for;

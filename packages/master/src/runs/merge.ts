@@ -42,7 +42,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
-import type { TaskService } from '../tasks/service.js';
+import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { RunLogService } from './run-log.js';
 
 /** Project prompt merge runs get (agent-editable: merge runs refine it, every edit is a version). */
@@ -86,6 +86,23 @@ export const MERGE_HOLD_OPTIONS = [
 ];
 /** Title of a held run's approval card; the run id in it is read back by the answer. */
 export const holdTitle = (runId: string) => `Merge held for review: run ${runId} worked on untrusted input`;
+/** Title of the hold task of a merge held for the pre-merge gate (VM-1702); {@link gateHoldRun} reads it back. */
+export const gateHoldTaskTitle = (runId: string) => `Pre-merge gate before merging run ${runId}`;
+const GATE_HOLD_TASK = /^Pre-merge gate before merging run ([0-9A-HJKMNP-TV-Z]{26})$/;
+/** The run whose merge a pre-gate hold task holds (VM-1704); undefined = not a pending gate hold. */
+export function gateHoldRun(task: Pick<Task, 'title' | 'type' | 'labels' | 'status'>): string | undefined {
+  if (task.type !== 'merge' || !task.labels.includes('pre-gate') || task.status !== 'backlog') return undefined;
+  return GATE_HOLD_TASK.exec(task.title)?.[1];
+}
+
+/** A gate result reported on a hold task (VM-1704, `POST /tasks/:id/pre-gate`). */
+export interface PreGateReport {
+  result: 'passed' | 'failed';
+  tests?: { passed: number; failed: number };
+  failures?: { test: string; task?: string; message?: string }[];
+  note?: string;
+}
+
 /** Title of the card of a merge held for the pre-merge gate (VM-1702); read back like {@link holdTitle}. */
 export const gateHoldTitle = (runId: string) => `Merge held for review: run ${runId} needs the pre-merge gate`;
 const HOLD_TITLE = /^Merge held for review: run ([0-9A-HJKMNP-TV-Z]{26}) /;
@@ -478,9 +495,7 @@ export class MergeService {
     const hold = this.opts.tasks.create(
       run.project_id,
       {
-        title: gated
-          ? `Pre-merge gate before merging run ${run.id}`
-          : `Owner review before merging run ${run.id} (untrusted input)`,
+        title: gated ? gateHoldTaskTitle(run.id) : `Owner review before merging run ${run.id} (untrusted input)`,
         type: 'merge',
         priority: 0,
         status: 'backlog',
@@ -627,6 +642,87 @@ export class MergeService {
       );
     }
     return parts.join('\n\n');
+  }
+
+  /**
+   * Settles a pre-gate hold (task VM-1704) with the gate's result: `passed` completes the hold task and merges the
+   * run's held branches (queued like the owner's Merge; the secret scan still runs, no second gate); `failed` merges
+   * nothing, cancels the hold task and sends the run's review tasks back with the failures (those naming the task
+   * first) and where the unmerged work is. Publishes `run.pre_gate`. `by` = who reported (owner or `run:<id>`).
+   */
+  async settleGate(
+    hold: Task,
+    report: PreGateReport,
+    by: Extract<TaskActor, { kind: 'owner' | 'run' }>,
+  ): Promise<{ merges: RepoMerge[]; rejected: string[] }> {
+    const { repos } = this.opts;
+    const runId = gateHoldRun(hold);
+    const run = runId ? (repos.runs.get(runId) as Run | undefined) : undefined;
+    if (!run) throw new Error(`${hold.key} is not a pending pre-merge gate hold`);
+    const failures = report.failures ?? [];
+    const counts = report.tests ? ` (${report.tests.passed} passed, ${report.tests.failed} failed)` : '';
+    const summary = `pre-merge gate of run ${run.id}: ${report.result}${counts}`;
+    this.opts.events?.publish({
+      type: 'run.pre_gate',
+      actor: by.kind === 'owner' ? 'owner' : by.actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      task_id: hold.id,
+      summary: `${hold.key}: ${summary}`,
+      data: {
+        hold: hold.key,
+        result: report.result,
+        ...(report.tests ? { tests: report.tests } : {}),
+        failures: failures.slice(0, 100),
+        by: by.actor,
+      } as unknown as JsonObject,
+    });
+    const act = (task: Task, action: 'done' | 'cancel' | 'reject', text: string) => {
+      try {
+        // As the system: the reporter (a test run) holds neither the hold task nor every review task of the run.
+        this.opts.tasks.act?.(task, action, SYSTEM, `${text}\n\n(reported by ${by.actor})`);
+      } catch (err) {
+        this.opts.log?.(`pre-merge gate: could not ${action} ${task.key}`, {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    };
+    const heldRepos = repos.repos
+      .list(run.project_id)
+      .filter((r) => run.branches?.[r.name] && (run.commits ?? []).some((c) => c.repo === r.name))
+      .map((r) => r.name);
+    if (report.result === 'passed') {
+      act(hold, 'done', `The ${summary}${report.note ? `\n\n${report.note}` : ''}`);
+      const prev = this.queue.get(run.project_id) ?? Promise.resolve();
+      const next = prev.then(() => this.merge(run, { repos: heldRepos, allow: [], approved: true }));
+      const settled = next.catch(() => undefined);
+      this.queue.set(run.project_id, settled);
+      void settled.then(() => {
+        if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
+      });
+      return { merges: await next, rejected: [] };
+    }
+    const line = (f: (typeof failures)[number]) => `- ${f.test}${f.message ? `: ${f.message.split('\n')[0]}` : ''}`;
+    const branches = heldRepos.map((r) => `\`${run.branches![r]}\` (${r})`).join(', ');
+    act(hold, 'cancel', `The ${summary}: nothing merged.`);
+    const rejected: string[] = [];
+    for (const id of run.task_ids) {
+      const t = repos.tasks.get(id);
+      if (!t || (t.status !== 'review' && t.status !== 'verified')) continue;
+      const own = failures.filter((f) => f.task === t.key);
+      const rest = failures.filter((f) => f.task !== t.key);
+      const text =
+        `The ${summary}, so the work of run ${run.id} was not merged. It is still on ${branches || 'the run branch'}: ` +
+        'fetch and merge it to continue from it, fix what the gate found and review again.' +
+        (own.length ? `\n\nFailures of this task:\n${own.map(line).join('\n')}` : '') +
+        (rest.length
+          ? `\n\n${own.length ? 'Other failures' : 'Failures'}:\n${rest.slice(0, 30).map(line).join('\n')}`
+          : '') +
+        (report.note ? `\n\n${report.note}` : '');
+      act(t, 'reject', text);
+      rejected.push(t.key);
+    }
+    return { merges: [], rejected };
   }
 
   /**

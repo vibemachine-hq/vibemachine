@@ -399,6 +399,8 @@ import {
   TaskActionBody,
   TaskCancelBody,
   TaskVerifyBody,
+  TaskPreGateBody,
+  TaskPreGateAnswer,
   TaskReviewBody,
   TaskReviewAnswer,
   TaskBulkRequest,
@@ -1495,6 +1497,18 @@ const coreRoutes = defineRoutes({
     params: TaskParams,
     body: TaskVerifyBody,
     response: Task,
+  },
+  reportPreGate: {
+    method: 'POST',
+    path: '/tasks/:id/pre-gate',
+    summary:
+      'Result of the pre-merge gate on a gate hold task (VM-1704): passed merges the held branches, failed sends the ' +
+      "run's review tasks back (owner or a test run)",
+    tags: ['tasks'],
+    scopes: [O, R],
+    params: TaskParams,
+    body: TaskPreGateBody,
+    response: TaskPreGateAnswer,
   },
   completeTask: {
     method: 'POST',

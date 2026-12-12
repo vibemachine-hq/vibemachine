@@ -54,6 +54,8 @@ describe('route capabilities (VM-898)', () => {
       'rejectTask',
       'cancelTask',
       'releaseTask',
+      // The pre-merge gate result (VM-1704): the owner or a test run, checked by its handler.
+      'reportPreGate',
       'putPrompt',
       'getPermissions',
       'getProject',

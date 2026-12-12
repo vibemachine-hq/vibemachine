@@ -13,7 +13,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
 import type { LaneService } from '../lanes/service.js';
-import type { IntegrateItem, MergeService } from '../runs/merge.js';
+import { gateHoldRun, type IntegrateItem, type MergeService } from '../runs/merge.js';
 import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
@@ -76,7 +76,7 @@ export function registerTaskRoutes(
     /** The task's open lane and place in it (VM-1046, `LaneService`); without it tasks carry no `lane`. */
     lanes?: Pick<LaneService, 'placement' | 'taskIdsOf'>;
     /** Per-task merge on review (task VM-1603); without it `integrate` is answered `skipped`. */
-    merges?: Pick<MergeService, 'integrateTask'>;
+    merges?: Pick<MergeService, 'integrateTask'> & Partial<Pick<MergeService, 'settleGate'>>;
     /** How long a review waits for its per-task merge (default 2 min) before answering 503 `merge_pending`. */
     integrateWaitMs?: number;
   },
@@ -320,6 +320,45 @@ export function registerTaskRoutes(
     // The merge record bumped the task's version: review the current one.
     const reviewed = review({ ...call, expectVersion: <T>(t: T) => t }, service.load(task.id));
     return { ...reviewed, integration };
+  });
+  /**
+   * The pre-merge gate's result on a gate hold task (task VM-1704): the owner, or a test run of the project. A
+   * controller cannot pass a gate (it could merge what no test ran on); other runs neither.
+   */
+  registerRoute(api, routes.reportPreGate, deps, async (call) => {
+    const task = service.load(call.params.id);
+    const grant = call.principal?.grant;
+    let by: Parameters<MergeService['settleGate']>[2];
+    if (grant?.kind === 'run') {
+      const run = deps.repos.runs.get(grant.run) as Run | undefined;
+      if (!run || run.mode !== 'test' || run.project_id !== task.project_id || !RUN_ACTIVE.has(run.status)) {
+        throw new HttpError(403, 'forbidden', 'only an active test run of the project (or the owner) reports a gate');
+      }
+      by = { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: 'test' };
+    } else if (call.principal?.scope === 'owner') {
+      by = { kind: 'owner', actor: 'owner' };
+    } else {
+      throw new HttpError(403, 'forbidden', 'only the owner or a test run reports a pre-merge gate');
+    }
+    if (!gateHoldRun(task)) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `${task.key} is not a pending pre-merge gate hold (a backlog merge task labelled pre-gate)`,
+      );
+    }
+    if (!deps.merges?.settleGate) throw new HttpError(503, 'unavailable', 'merging is not available here');
+    const out = await deps.merges.settleGate(task, call.body, by);
+    return {
+      task: service.load(task.id),
+      merges: out.merges.map((m) => ({
+        repo: m.repo,
+        base: m.base,
+        status: m.result.status,
+        ...('message' in m.result ? { message: m.result.message } : {}),
+      })),
+      rejected: out.rejected,
+    };
   });
   action(routes.startTask, 'start');
   action(routes.verifyTask, 'verify');

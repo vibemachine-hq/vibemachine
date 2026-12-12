@@ -1007,6 +1007,60 @@ export const taskCommands: Command[] = [
     },
   },
   {
+    path: ['task', 'pre-gate'],
+    summary:
+      'the pre-merge gate result on a gate hold task (test runs, owner; VM-1704): passed merges the held branches, failed sends the run’s review tasks back with the failures',
+    args: [
+      { name: 'key', required: true },
+      { name: 'result', required: true },
+    ],
+    options: {
+      failure: {
+        type: 'string',
+        multiple: true,
+        value: '<test[ :: KEY][ :: message]>',
+        description: 'a failing test, optionally the task it belongs to and the first error line (repeatable)',
+      },
+      passed: { type: 'string', value: '<n>', description: 'tests passed' },
+      failed: { type: 'string', value: '<n>', description: 'tests failed' },
+      message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note (the commands run, logs)' },
+    },
+    write: true,
+    async run(ctx) {
+      const result = ctx.arg('result');
+      if (result !== 'passed' && result !== 'failed') {
+        throw new UsageError('result is passed or failed', ctx.command);
+      }
+      const failures = ctx.strs('failure').map((f) => {
+        const [test = '', task, ...rest] = f.split(' :: ').map((x) => x.trim());
+        if (!test) throw new UsageError(`--failure "${f}": the test name comes first`, ctx.command);
+        const key = task && /^[A-Za-z][A-Za-z0-9]*-\d+$/.test(task) ? task : undefined;
+        const message = [...(key || !task ? [] : [task]), ...rest].join(' :: ');
+        return { test, ...(key ? { task: key } : {}), ...(message ? { message } : {}) };
+      });
+      const passed = intOpt(ctx, 'passed', 0);
+      const failed = intOpt(ctx, 'failed', 0);
+      if ((passed === undefined) !== (failed === undefined)) {
+        throw new UsageError('--passed and --failed go together', ctx.command);
+      }
+      const note = await textArg(ctx, ctx.str('message'));
+      const r = await ctx.call('reportPreGate', {
+        params: { id: ctx.arg('key') as string },
+        body: {
+          result,
+          ...(passed !== undefined && failed !== undefined ? { tests: { passed, failed } } : {}),
+          ...(failures.length ? { failures } : {}),
+          ...(note?.trim() ? { note } : {}),
+        },
+      });
+      ctx.print(r, () => [
+        `pre-merge gate ${result}: ${taskLine(r.task)}`,
+        ...r.merges.map((m) => `  ${m.repo} → ${m.base}: ${m.status}${m.message ? ` (${m.message})` : ''}`),
+        ...(r.rejected.length ? [`  sent back: ${r.rejected.join(', ')}`] : []),
+      ]);
+    },
+  },
+  {
     path: ['summary'],
     summary: "write this run's summary before it ends (runs; text, - for stdin or @file)",
     args: [{ name: 'text', required: true }],

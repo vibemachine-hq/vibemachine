@@ -12,7 +12,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
 import { FakeGitProvider } from '../src/git/index.js';
-import { MergeService } from '../src/runs/merge.js';
+import { gateHoldTaskTitle, MergeService } from '../src/runs/merge.js';
 import { TaskService } from '../src/tasks/service.js';
 import { unmergedReview } from '../src/tasks/test-scope.js';
 import { memoryDb } from './db.js';
@@ -468,5 +468,143 @@ describe('the pre-merge gate on review (VM-1702)', () => {
     git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: SHA2 });
     const res = await merges.integrateTask(run, task, [{ repo: 'lib', sha: SHA2 }]);
     expect(res).toEqual([{ repo: 'lib', status: 'fast_forward', sha: SHA2 }]);
+  });
+});
+
+describe('POST /tasks/:id/pre-gate (VM-1704)', () => {
+  let app: FastifyInstance;
+  let tokens: TokenService;
+  let owner: string;
+  beforeEach(async () => {
+    await setup();
+    tokens = new TokenService({ repos: mdb.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git,
+      now: mdb.clock,
+    });
+  });
+  afterEach(async () => {
+    await app.close();
+    mdb.close();
+  });
+
+  const post = async <T>(url: string, payload: object, bearer = owner) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${bearer}` },
+      payload,
+    });
+    return { status: res.statusCode, body: res.json() as T };
+  };
+  type Answer = { task: Task; merges: { repo: string; status: string }[]; rejected: string[] };
+  type Err = { error: { code: string; message: string } };
+
+  /** A dev run whose run-end merge the gate held (VM-1702): two review tasks waiting for the hold task. */
+  function heldRun() {
+    const a = mdb.repos.tasks.create({ project_id: project.id, title: 'Settings A' } as never);
+    const b = mdb.repos.tasks.create({ project_id: project.id, title: 'Settings B' } as never);
+    const r = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [a.id, b.id],
+    } as never);
+    const run = mdb.repos.runs.update(r.id, {
+      status: 'succeeded',
+      branches: { workspace: `vibem/run-${r.id}` },
+      commits: [{ repo: 'workspace', sha: SHA, message: 'work' }],
+    } as never) as Run;
+    const hold = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: gateHoldTaskTitle(run.id),
+      type: 'merge',
+      priority: 0,
+      status: 'backlog',
+      untrusted: true,
+      labels: ['merge', 'pre-gate'],
+    } as never);
+    for (const t of [a, b]) mdb.repos.tasks.update(t.id, { status: 'review', depends_on: [hold.id] });
+    return { run, hold, a, b };
+  }
+  const runToken = (mode: 'test' | 'dev') => {
+    const r = mdb.repos.runs.create({
+      project_id: project.id,
+      mode,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    return tokens.create({ scope: `run:${r.id}` }).secret;
+  };
+
+  it('a test run reports passed: the held branches merge and the hold task is done', async () => {
+    const { run, hold, a } = heldRun();
+    const res = await post<Answer>(
+      `/tasks/${hold.key}/pre-gate`,
+      { result: 'passed', tests: { passed: 812, failed: 0 } },
+      runToken('test'),
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.task.status).toBe('done');
+    expect(res.body.merges).toEqual([{ repo: 'workspace', base: 'main', status: 'merged' }]);
+    expect(res.body.rejected).toEqual([]);
+    expect(git.merges.at(-1)).toMatchObject({ head: `vibem/run-${run.id}`, base: 'main' });
+    // The review tasks no longer wait: their work is on the merge branch.
+    expect(mdb.repos.tasks.get(a.id)!.status).toBe('review');
+    const ev = mdb.repos.events.list({ type: 'run.pre_gate' })[0]!;
+    expect(ev.summary).toBe(`${hold.key}: pre-merge gate of run ${run.id}: passed (812 passed, 0 failed)`);
+    // Settled: a second report is refused.
+    const again = await post<Err>(`/tasks/${hold.key}/pre-gate`, { result: 'passed' });
+    expect(again.status).toBe(409);
+  });
+
+  it('failed: nothing merges, the hold is cancelled, the review tasks go back with the failures', async () => {
+    const { run, hold, a, b } = heldRun();
+    const res = await post<Answer>(`/tasks/${hold.key}/pre-gate`, {
+      result: 'failed',
+      tests: { passed: 810, failed: 2 },
+      failures: [
+        { test: 'e2e/screens-settings.spec.ts › guard level', task: a.key, message: 'expected 1 row\nstack' },
+        { test: 'packages/web/src/x.test.ts › renders' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.task.status).toBe('cancelled');
+    expect(res.body.merges).toEqual([]);
+    expect(res.body.rejected.sort()).toEqual([a.key, b.key].sort());
+    expect(git.merges).toEqual([]);
+    const backA = mdb.repos.tasks.get(a.id)!;
+    expect(backA.status).toBe('ready');
+    expect(backA.handoff).toContain(`It is still on \`vibem/run-${run.id}\` (workspace)`);
+    expect(backA.handoff).toContain(
+      'Failures of this task:\n- e2e/screens-settings.spec.ts › guard level: expected 1 row',
+    );
+    expect(backA.handoff).toContain('Other failures:\n- packages/web/src/x.test.ts › renders');
+    expect(mdb.repos.tasks.get(b.id)!.handoff).toContain('Failures:\n- e2e/screens-settings.spec.ts › guard level');
+  });
+
+  it('only the owner or an active test run of the project; only on a pending gate hold', async () => {
+    const { hold } = heldRun();
+    for (const bearer of [
+      runToken('dev'),
+      tokens.create({ scope: 'controller:p' }).secret,
+      tokens.create({ scope: 'controller:global' }).secret,
+    ]) {
+      expect((await post<Err>(`/tasks/${hold.key}/pre-gate`, { result: 'passed' }, bearer)).status).toBe(403);
+    }
+    const other = mdb.repos.tasks.create({ project_id: project.id, title: 'Plain' } as never);
+    const res = await post<Err>(`/tasks/${other.key}/pre-gate`, { result: 'passed' });
+    expect(res.status).toBe(409);
+    expect(res.body.error.message).toContain('is not a pending pre-merge gate hold');
+    expect(git.merges).toEqual([]);
   });
 });

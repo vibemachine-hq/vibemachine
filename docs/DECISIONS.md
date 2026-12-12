@@ -5038,3 +5038,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   verifies work that is not on the merge branch) and gives the owner Merge and Decline. So a gated run is usable from
   the first step; the gate run (VM-1703) settles the same hold task. The run-end decision looks at the whole branch
   and the run's task count; the per-task merge at the commit's paths, so the rest of a run still merges on review.
+- 2026-12-12 (task VM-1704): **a failed pre-merge gate sends every review task of the held run back, with the
+  failures, and files no fix task.** The task asked for rejecting the owning tasks, or a fix task when the owner
+  cannot be told. But nothing of a held run is on the merge branch, so a review task left in review would be verified
+  against code that is not there, and a fix task would fix work no branch carries. Each task's note lists the
+  failures that name it first, then the rest, and the branch to continue from. Only the owner and test runs report
+  a gate: a controller passing it would merge what no test ran on. The hold task's transitions are made as the
+  system, because the reporting test run holds neither it nor the run's review tasks.

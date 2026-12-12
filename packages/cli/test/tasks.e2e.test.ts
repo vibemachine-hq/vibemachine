@@ -639,3 +639,56 @@ describe('the mode that takes a task type (VM-1617)', () => {
     ]);
   });
 });
+
+describe('vibem task pre-gate (VM-1704)', () => {
+  it('a test run reports a failed gate with its failures; the run’s review tasks go back', async () => {
+    const p = await project('Gate Proj');
+    const t = m.db.repos.tasks.create({ project_id: p.id, title: 'Settings change' } as never);
+    const run = m.db.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      task_ids: [t.id],
+    } as never);
+    m.db.repos.runs.update(run.id, { status: 'succeeded' } as never);
+    const hold = m.db.repos.tasks.create({
+      project_id: p.id,
+      title: `Pre-merge gate before merging run ${run.id}`,
+      type: 'merge',
+      status: 'backlog',
+      untrusted: true,
+      labels: ['merge', 'pre-gate'],
+    } as never);
+    m.db.repos.tasks.update(t.id, { status: 'review', depends_on: [hold.id] });
+    const env = { VIBEM_TOKEN: runToken(p, 'test') };
+    expect((await vibem(['task', 'pre-gate', hold.key, 'maybe'], { env })).code).toBe(2);
+    expect((await vibem(['task', 'pre-gate', hold.key, 'failed', '--passed', '3'], { env })).code).toBe(2);
+    const res = await vibem(
+      [
+        'task',
+        'pre-gate',
+        hold.key,
+        'failed',
+        '--failure',
+        `e2e/a.spec.ts › rows :: ${t.key} :: expected 1 row`,
+        '--failure',
+        'b.test.ts › renders :: Error: boom',
+        '--passed',
+        '3',
+        '--failed',
+        '2',
+      ],
+      { env },
+    );
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out[0]).toMatch(/^pre-merge gate failed: .* {2}cancelled {2}/);
+    expect(res.out).toContain(`  sent back: ${t.key}`);
+    const back = m.db.repos.tasks.get(t.id)!;
+    expect(back.status).toBe('ready');
+    expect(back.handoff).toContain('pre-merge gate of run');
+    expect(back.handoff).toContain('Failures of this task:\n- e2e/a.spec.ts › rows: expected 1 row');
+    expect(back.handoff).toContain('Other failures:\n- b.test.ts › renders: Error: boom');
+  });
+});
