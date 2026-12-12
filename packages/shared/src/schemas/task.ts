@@ -19,6 +19,7 @@ import {
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
+import { LaneGlob } from './lane.js';
 import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
 
@@ -178,6 +179,11 @@ export const Task = named(
     merged: z.record(z.string(), TaskMerge).nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
+    /**
+     * Repo-relative globs the task will change (VM-1643): its footprint when it is in no lane, so automatic parallel
+     * dev runs keep overlapping work apart (proposal VM-1592 §4.2). Empty = not given (the text's paths count).
+     */
+    paths: z.array(z.string()).optional(),
     /** The open lane the task is in (VM-1046): only on `GET /tasks/:id` and the create answer; absent when none. */
     lane: TaskLane.optional(),
   }),
@@ -220,6 +226,9 @@ export type TaskPreview = z.infer<typeof TaskPreview>;
 export const TaskLookupResult = named('TaskLookupResult', z.object({ items: z.array(TaskPreview) }));
 export type TaskLookupResult = z.infer<typeof TaskLookupResult>;
 
+/** A task's paths (VM-1643): repo-relative globs like a lane's owned paths, at most 50. */
+export const TaskPaths = z.array(LaneGlob).max(50);
+
 /** `POST /projects/:id/tasks` */
 export const TaskCreate = named(
   'TaskCreate',
@@ -256,6 +265,8 @@ export const TaskCreate = named(
     model_override: ModelOverride.optional(),
     owner_review: z.boolean().optional(),
     max_attempts: z.int().min(1).optional(),
+    /** Repo-relative globs the task will change (VM-1643): `packages/web/src/pages/**`, `docs/SPEC.md`. */
+    paths: TaskPaths.optional(),
     /**
      * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
@@ -303,6 +314,8 @@ export const TaskPatch = named(
       model_override: ModelOverride,
       owner_review: z.boolean(),
       max_attempts: z.int().min(1),
+      /** Replaces the task's paths (VM-1643); [] clears them. */
+      paths: TaskPaths,
     })
     .partial(),
 );

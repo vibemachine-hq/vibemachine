@@ -419,6 +419,10 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   (the status it asks for); without it a side run files tasks outside its mode's task types as `backlog` whatever
   status it asked for (VM-880; before, 403). A side run never sends `allow_tasks: true`, and no run changes it on an
   existing task (403).
+- `paths` (VM-1643, `vibem task add|set --paths <glob,…>`, `none` clears): repo-relative globs the task will change,
+  its footprint for automatic parallel dev runs (SPEC §17.35). Like a lane's owned paths: relative, no `..`, no
+  backslashes, at most 50 of 200 characters; stored trimmed without `./` and trailing slashes, duplicates dropped;
+  `[]` in a patch clears them; tasks without them read `[]`. Runs may set them on the tasks they file and work on.
 - `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
   may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
   `parent_id`; dependencies on aliases created later are applied after all ops — if they fail, the created task is

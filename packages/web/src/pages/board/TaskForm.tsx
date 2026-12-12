@@ -331,6 +331,20 @@ export function TaskFormDialog({
               {...invalidProps('labels')}
             />
           </Row>
+          <Row
+            label="Paths"
+            htmlFor={f('paths')}
+            hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
+          >
+            <textarea
+              id={f('paths')}
+              value={form.paths}
+              onChange={(e) => set('paths', e.target.value)}
+              rows={2}
+              placeholder="packages/web/src/pages/**"
+              className={`${input} resize-y font-mono`}
+            />
+          </Row>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
             <Row label="Depends on" htmlFor={f('deps')} hint="Task keys, e.g. SH-3, SH-7 (any project).">
               <input

@@ -4849,3 +4849,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `lanes_disabled` / `lane_limit` carry `details.dev_runs` instead of `details.max_lanes`. Until the auto stream
   (VM-1644) lands the scheduler behaves as before: open lanes plus one main-stream dev run, together at most
   `dev_runs`.
+- 2026-12-12 (task VM-1643, workflow v2, proposal VM-1592 §4.2; part 2 of VM-1609): **task `paths` and footprints.**
+  `paths` validates like a lane's owned glob and is open to runs (they are asked to set it on the tasks they file);
+  it is not run-locked. The footprint module is pure (`@vibem/shared`), so the scheduler, `tasks/next` and the UI can
+  share it. Choices made here: text paths need a file name, a wildcard, a trailing slash or a usual repo directory as
+  first segment, so prose like `API/CLI/MCP` or `beside_dev/exclusive` is no path; bare file names (`BoardPage.tsx`)
+  are not used, because without a repo map their only glob would be `**/BoardPage.tsx`, which the conservative glob
+  test treats as overlapping everything. A path within two levels below its package root stays as written (a file or
+  a glob), so `docs/SPEC.md` and `packages/master/src/scheduler/service.ts` are not widened to their directory. The
+  CLI prints paths space-separated and splits `--paths` on commas outside braces (`packages/{web,cli}/**`).
+

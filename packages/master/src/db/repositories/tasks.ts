@@ -39,6 +39,8 @@ export interface TaskInput {
   model_override?: ModelOverride;
   owner_review?: boolean;
   max_attempts?: number;
+  /** Repo-relative globs the task will change (VM-1643). */
+  paths?: string[];
   /** Default: the source. */
   created_by?: string;
 }
@@ -147,6 +149,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             updated_at: ts,
             started_at: null,
             done_at: null,
+            paths: input.paths ?? [],
           })
           .returning()
           .get();

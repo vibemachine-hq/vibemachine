@@ -593,6 +593,8 @@ export interface TaskForm {
   milestone_id: string;
   /** Comma-separated. */
   labels: string;
+  /** Repo paths the task will change (VM-1643), one glob per line. */
+  paths: string;
   mode: 'dev' | 'test' | 'any';
   owner_review: boolean;
   /** Comma- or space-separated task keys. */
@@ -612,6 +614,7 @@ export const EMPTY_FORM: TaskForm = {
   priority: 2,
   milestone_id: '',
   labels: '',
+  paths: '',
   mode: 'any',
   owner_review: false,
   depends_on: '',
@@ -649,6 +652,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     priority: t.priority,
     milestone_id: t.milestone_id ?? '',
     labels: t.labels.join(', '),
+    paths: (t.paths ?? []).join('\n'),
     mode: t.mode,
     owner_review: t.owner_review,
     depends_on: t.depends_on.map((id) => keyOf(id) ?? id).join(', '),
@@ -694,6 +698,8 @@ export function createBody(f: TaskForm): TaskCreate {
   if (f.milestone_id) body.milestone_id = f.milestone_id;
   const labels = labelList(f.labels);
   if (labels.length) body.labels = labels;
+  const paths = lines(f.paths);
+  if (paths.length) body.paths = paths;
   const deps = list(f.depends_on);
   if (deps.length) body.depends_on = deps;
   if (f.parent.trim()) body.parent_id = f.parent.trim();
@@ -713,6 +719,8 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (after.milestone_id !== before.milestone_id) p.milestone_id = after.milestone_id || null;
   const labels = labelList(after.labels);
   if (labels.join('\n') !== labelList(before.labels).join('\n')) p.labels = labels;
+  const paths = lines(after.paths);
+  if (paths.join('\n') !== lines(before.paths).join('\n')) p.paths = paths;
   if (after.mode !== before.mode) p.mode = after.mode;
   if (after.owner_review !== before.owner_review) p.owner_review = after.owner_review;
   const deps = list(after.depends_on).map((d) => d.toUpperCase());

@@ -156,6 +156,8 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
         : '',
     ],
     ['labels', t.labels],
+    // Space-separated: a brace glob holds commas (`packages/{web,cli}/**`).
+    ['paths', t.paths?.length ? t.paths.join(' ') : undefined],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -283,6 +285,12 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   type: { type: 'string', value: `<${TYPES.join('|')}>`, description: 'task type' },
   priority: { type: 'string', value: '<0-3>', description: 'priority (0 = urgent)' },
   label: { type: 'string', multiple: true, value: '<label,…>', description: 'labels (repeatable)' },
+  paths: {
+    type: 'string',
+    multiple: true,
+    value: '<glob,…>',
+    description: 'repo paths it will change, e.g. packages/web/src/pages/** (repeatable; none clears)',
+  },
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
   parent: { type: 'string', value: '<KEY>', description: 'parent task' },
@@ -316,6 +324,15 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   const priority = intOpt(ctx, 'priority', 0, 3);
   if (priority !== undefined) body.priority = priority;
   if (ctx.strs('label').length) body.labels = listOpt(ctx, 'label');
+  if (ctx.strs('paths').length) {
+    // Commas inside braces belong to the glob (`packages/{web,cli}/**`).
+    const paths = ctx
+      .strs('paths')
+      .flatMap((v) => v.split(/,(?![^{]*\})/))
+      .map((v) => v.trim())
+      .filter(Boolean);
+    body.paths = paths.length === 1 && paths[0] === 'none' ? [] : paths;
+  }
   const mode = oneOf(ctx, 'mode', MODES);
   if (mode) body.mode = mode;
   const milestone = ctx.str('milestone');

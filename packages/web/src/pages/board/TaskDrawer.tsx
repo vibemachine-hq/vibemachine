@@ -677,6 +677,17 @@ export function DrawerBody({
               <span className="text-tx3">none</span>
             )}
           </DrawerField>
+          {task.paths?.length ? (
+            <DrawerField label="Paths">
+              <span className="flex min-w-0 flex-col gap-0.5 font-mono text-[12px]">
+                {task.paths.map((p) => (
+                  <span key={p} className="break-all">
+                    {p}
+                  </span>
+                ))}
+              </span>
+            </DrawerField>
+          ) : null}
           <DrawerField label="Owner review">{task.owner_review ? 'required' : 'no'}</DrawerField>
           <DrawerField label="Model override">
             <ModelOverrideField task={task} />

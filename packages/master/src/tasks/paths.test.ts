@@ -1,0 +1,88 @@
+// Task paths (VM-1643, proposal VM-1592 §4.2): the optional globs a task will change round-trip through the API,
+// normalized, validated like lane globs; runs may set them on the tasks they file.
+import type { Project, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { memoryDb } from '../../test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let project: Project;
+
+beforeAll(async () => {
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db: mdb, tokens });
+});
+afterAll(async () => {
+  await app.close();
+  mdb.close();
+});
+
+type Reply = Task & { error?: { code: string; message: string } };
+async function call(method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, bearer = owner) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as Reply };
+}
+
+describe('task paths (VM-1643)', () => {
+  it('created normalized, read back, replaced and cleared by a patch', async () => {
+    const created = await call('POST', '/projects/shop/tasks', {
+      title: 'Board scroller',
+      paths: ['./packages/web/src/pages/', 'packages/{web,cli}/src/**', 'packages/web/src/pages'],
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.paths).toEqual(['packages/web/src/pages', 'packages/{web,cli}/src/**']);
+    expect((await call('GET', `/tasks/${created.body.key}`)).body.paths).toEqual(created.body.paths);
+    const patched = await call('PATCH', `/tasks/${created.body.key}`, { paths: ['docs/SPEC.md'] });
+    expect(patched.body.paths).toEqual(['docs/SPEC.md']);
+    expect((await call('PATCH', `/tasks/${created.body.key}`, { paths: [] })).body.paths).toEqual([]);
+    // A task without them reads [].
+    expect((await call('POST', '/projects/shop/tasks', { title: 'Plain' })).body.paths).toEqual([]);
+  });
+
+  it('refuses absolute and parent paths and more than 50', async () => {
+    for (const paths of [['/etc/**'], ['packages/../x'], ['a\\b'], Array.from({ length: 51 }, (_, i) => `p${i}`)]) {
+      const r = await call('POST', '/projects/shop/tasks', { title: 'Bad', paths });
+      expect(r.status, JSON.stringify(paths)).toBe(400);
+    }
+  });
+
+  it('a dev run sets them on a task it files and on its own task', async () => {
+    const own = mdb.repos.tasks.create({ project_id: project.id, title: 'Own', status: 'in_progress' });
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    mdb.repos.runs.update(run.id, { task_ids: [own.id] });
+    const bearer = tokens.create({ scope: `run:${run.id}` }).secret;
+    const filed = await call(
+      'POST',
+      '/projects/shop/tasks',
+      { title: 'Follow-up', paths: ['packages/cli/**'] },
+      bearer,
+    );
+    expect(filed.status, JSON.stringify(filed.body)).toBe(201);
+    expect(filed.body.paths).toEqual(['packages/cli/**']);
+    const set = await call('PATCH', `/tasks/${own.key}`, { paths: ['packages/master/src/tasks/**'] }, bearer);
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect(set.body.paths).toEqual(['packages/master/src/tasks/**']);
+  });
+});

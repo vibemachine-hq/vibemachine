@@ -715,7 +715,8 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
 id, key, project_id, title, description, acceptance (list of strings), type (feature|bug|chore|research|design|test|merge|request),
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
-ids, may be cross-project), labels[], mode (dev|test|any), requirements (placement constraints, devices),
+ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
+parallelism — VM-1643, §17.35), mode (dev|test|any), requirements (placement constraints, devices),
 model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
@@ -5664,6 +5665,16 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   or CLI/UI by hand; it is an owner-only key like the security keys, controllers cannot change it). Once the owner
   allows more than 1, the controller (or owner) may open lanes up to that number; without lanes everything stays in
   one stream.
+- **Task footprint** (VM-1643, proposal VM-1592 §4.2; `footprint.ts` in `@vibem/shared`): the path globs a task is
+  expected to change, from the first source that gives one — the owned paths of its open lane, its `paths` field
+  (`vibem task add|set --paths <glob,…>`, `none` clears; the task form and drawer; MCP `create_task`/`update_task`),
+  then the repo paths named in its title, description and acceptance (a token counts when its last segment is a file
+  name, it has a wildcard or ends with `/`, or it starts with a usual repo directory such as `packages/`, `docs/`,
+  `scripts/`, `e2e/`; URLs, host names, absolute and `..` paths and `a/b` word pairs do not), cut to two directory
+  levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
+  `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`. Hot files (lockfiles anywhere,
+  `docs/CONFIG.md`) are never part of one. Two footprints overlap by the lanes' segment-wise glob test (below); a task
+  without a footprint overlaps nothing. The scheduler's auto stream uses it (VM-1644); learned footprints are VM-1610.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
   node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
   repo map, §17.17) and records it as a decision; overlapping paths are refused.

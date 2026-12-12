@@ -359,6 +359,8 @@ export const tasks = sqliteTable(
     merged: json<Record<string, TaskMerge>>('merged'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
+    /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
+    paths: json<string[]>('paths').notNull().default([]),
   },
   (t) => [
     uniqueIndex('tasks_project_seq_uq').on(t.project_id, t.seq),

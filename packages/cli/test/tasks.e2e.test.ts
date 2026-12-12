@@ -175,6 +175,25 @@ describe('vibem task', () => {
       allow_tasks: false,
     });
     expect((await vibem(['task', 'rm', k4])).code).toBe(0);
+    // VM-1643: paths round-trip; commas inside braces stay in the glob; none clears.
+    const k5 = keyOf(
+      (
+        await vibem(
+          ['task', 'add', 'Paths', '--paths', './packages/{web,cli}/src/**,docs/SPEC.md', '--paths', 'e2e/x.spec.ts'],
+          { env },
+        )
+      ).out,
+    );
+    expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([
+      'packages/{web,cli}/src/**',
+      'docs/SPEC.md',
+      'e2e/x.spec.ts',
+    ]);
+    expect((await vibem(['task', 'show', k5])).out).toContain('paths: packages/{web,cli}/src/** docs/SPEC.md e2e/x.spec.ts');
+    expect((await vibem(['task', 'set', k5, '--paths', 'none'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([]);
+    expect((await vibem(['task', 'add', 'Bad', '--paths', '../etc/**'], { env })).code).not.toBe(0);
+    expect((await vibem(['task', 'rm', k5])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');

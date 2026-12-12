@@ -372,6 +372,18 @@ describe('task form (task 63)', () => {
       priority: 0,
     });
   });
+
+  it('paths (VM-1643): one glob per line in the form; created and patched only when changed', () => {
+    expect(createBody({ ...EMPTY_FORM, title: 'x', paths: ' packages/{web,cli}/** \n\ndocs/SPEC.md' }).paths).toEqual([
+      'packages/{web,cli}/**',
+      'docs/SPEC.md',
+    ]);
+    expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('paths');
+    const before = formOf(task({ paths: ['docs/SPEC.md'] }));
+    expect(before.paths).toBe('docs/SPEC.md');
+    expect(patchBody(before, { ...before, paths: 'docs/SPEC.md\n' })).toEqual({});
+    expect(patchBody(before, { ...before, paths: '' })).toEqual({ paths: [] });
+  });
 });
 
 describe('create / edit / move flows against a fake master (task 63)', () => {
