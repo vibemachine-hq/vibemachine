@@ -293,6 +293,16 @@ export class MergeService {
   mergeAgain(runId: string, repo: string, allow: readonly string[]): Promise<RepoMerge[]> {
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
     if (!run) return Promise.resolve([]);
+    // An active run's block came from a per-task merge (VM-1603): the scan accepts the allowance for this run's later
+    // merges of the repo (VM-1635), so the task's next review or the run-end merge takes it, without a second card.
+    if (!MERGED_OUTCOMES.has(run.status)) {
+      this.opts.runLog?.record(run.id, {
+        step: 'merge',
+        state: 'ok',
+        detail: `${repo}: the owner allowed the secret scan's findings; merged with the next review or at the run end`,
+      });
+      return Promise.resolve([]);
+    }
     // Reached only after the owner saw the run (a held merge is approved before its secret scan runs).
     return this.enqueue(run.project_id, () => this.merge(run, { repos: [repo], allow, approved: true }));
   }

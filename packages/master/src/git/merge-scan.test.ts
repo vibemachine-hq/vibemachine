@@ -10,6 +10,7 @@ import { startHttpGit, type HttpGitServer } from '../../../node/test/http-git.js
 import { memoryDb } from '../../test/db.js';
 import { listenOnTestPort } from '../../test/ports.js';
 import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
 import {
   blockedTitle,
   MERGE_SCAN_ALLOW_ONCE,
@@ -139,8 +140,9 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-function scanner(gitleaks: GitleaksRunner = fakeGitleaks) {
+function scanner(gitleaks: GitleaksRunner = fakeGitleaks, events?: EventBus) {
   return new MergeSecretScan({
+    ...(events ? { events } : {}),
     repos: mdb.repos,
     git: {},
     vault: { reveal: (name) => (name === 'CODE' ? 'u:pw' : '') },
@@ -259,5 +261,35 @@ describe('secret scan before the merge (VM-1133)', () => {
     s.afterAnswer(item(MERGE_SCAN_FALSE_POSITIVE));
     expect(allowed).toEqual([[fp]]);
     expect(again).toHaveLength(2);
+  });
+
+  it('allow once answered while the run is active holds for its later merges: no second card (VM-1635)', async () => {
+    setMode('block');
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const s = scanner(fakeGitleaks, events);
+    // A per-task merge (VM-1603) of the active run is blocked; the owner allows it once.
+    expect(await s.check(run, repo, LEAKY)).toMatchObject({ merge: false });
+    s.afterAnswer({
+      type: 'approval',
+      gate: MERGE_SCAN_GATE,
+      project_id: projectId,
+      title: blocks[0]!.title,
+      context: blocks[0]!.context,
+      answer: { option: MERGE_SCAN_ALLOW_ONCE, by: 'owner' },
+    } as unknown as Partial<InboxItem>);
+    // The run-end merge (or the task's next review) scans the same commits again: accepted, no new card.
+    expect(await s.check(run, repo, LEAKY)).toMatchObject({ merge: true });
+    expect(blocks).toHaveLength(1);
+    // Only that run's repo: another run with the same commits is still blocked.
+    const other = mdb.repos.runs.create({
+      project_id: projectId,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    }) as Run;
+    expect(await s.check(other, repo, LEAKY)).toMatchObject({ merge: false });
+    expect(await s.check(run, { ...repo, name: 'docs' }, LEAKY)).toMatchObject({ merge: false });
+    expect(blocks).toHaveLength(3);
   });
 });

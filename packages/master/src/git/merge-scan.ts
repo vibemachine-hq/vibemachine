@@ -73,7 +73,7 @@ export const warnKey = (runId: string, repo: string) => `secret-scan:${runId}:${
 export type MergeScanVerdict = { merge: true; note?: string } | { merge: false; message: string; findings: number };
 
 export interface MergeSecretScanOptions {
-  repos: Pick<Repositories, 'projects' | 'config' | 'inbox'>;
+  repos: Pick<Repositories, 'projects' | 'config' | 'inbox'> & Partial<Pick<Repositories, 'events'>>;
   git: Pick<GitProvider, 'gitCredential'>;
   gitFor?: Pick<ProjectGit, 'forProject'>;
   vault?: { reveal(name: string): string };
@@ -136,7 +136,8 @@ export class MergeSecretScan {
     const block = settings.secret_scan === 'block';
     let scan: MirrorScan;
     try {
-      scan = await this.scan(repo, branch, [...settings.secret_scan_allow, ...allowOnce]);
+      const earlier = this.allowedOnce(run.id, repo.name);
+      scan = await this.scan(repo, branch, [...settings.secret_scan_allow, ...allowOnce, ...earlier]);
     } catch (err) {
       const why = `secret scan could not run: ${err instanceof Error ? err.message : String(err)}`.slice(0, 500);
       this.opts.log?.(`${repo.name} ${branch}: ${why}`);
@@ -150,6 +151,21 @@ export class MergeSecretScan {
       return { merge: true, note: scanSummary(scan) };
     }
     return this.blocked(run, repo, branch, scan, scanSummary(scan));
+  }
+
+  /**
+   * Fingerprints the owner allowed once for this run's repo (VM-1635): an allowance answered while the run was active
+   * (a per-task merge's block, VM-1603) holds for the run's later merges of the same commits — its next reviews and
+   * the run-end merge — instead of raising a second card. Read from the `run.merge_scan_allowed` events.
+   */
+  private allowedOnce(runId: string, repo: string): string[] {
+    const events = this.opts.repos.events?.list({ type: 'run.merge_scan_allowed', run_id: runId }) ?? [];
+    return events.flatMap((e) => {
+      const data = (e.data ?? {}) as { repo?: unknown; fingerprints?: unknown };
+      return data.repo === repo && Array.isArray(data.fingerprints)
+        ? data.fingerprints.filter((f): f is string => typeof f === 'string')
+        : [];
+    });
   }
 
   /**

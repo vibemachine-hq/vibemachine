@@ -2327,7 +2327,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
   <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
   this once** merges that repo of the run again with exactly these findings accepted. **Mark false positive** also adds
-  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. **Leave unmerged**
+  them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. An allowance
+  answered while the run is still active (a per-task merge's block, VM-1603) merges nothing at once: the scan accepts
+  the fingerprints allowed for that run and repo in every later merge of it — the task's next review and the run-end
+  merge — so no second card opens (VM-1635; run log note). **Leave unmerged**
   does nothing. A scan that cannot run (no gitleaks on the master, a non-http(s) remote, a failed fetch) is a run-log
   note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
 - **Merges held for untrusted input (task VM-856):** a run that worked on an untrusted task (§17.13 "Untrusted external
