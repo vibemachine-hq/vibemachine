@@ -140,78 +140,67 @@ export function ProjectGroupView({
       ) : null}
     </span>
   );
-  if (flat) {
-    return (
-      <section
-        aria-label={`Project ${name}`}
-        data-testid="inbox-project"
-        data-group={group.key}
-        className="flex min-w-0 flex-col gap-1"
-      >
-        {/* The head's counts for screen readers: each task line names the project. */}
-        <span className="sr-only">{counts}</span>
-        {children}
-      </section>
-    );
-  }
-  if (bare) {
-    return (
-      <section
-        aria-label={`Project ${name}`}
-        data-testid="inbox-project"
-        data-group={group.key}
-        className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl"
-      >
-        <div id={bodyId} className="flex min-w-0 flex-col [&>*:first-child]:border-t-0">
-          {children}
-        </div>
-      </section>
-    );
-  }
+  // One tree for every layout (VM-1651): the body sits at the same place whether the head is the card's, the screen
+  // reader's counts (phones) or none (bare), so crossing the phone breakpoint keeps the cards — an open card's picked
+  // option and typed answer — instead of remounting them.
   return (
     <section
       aria-label={`Project ${name}`}
       data-testid="inbox-project"
       data-group={group.key}
-      className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl"
+      className={flat ? 'min-w-0' : 'min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl'}
     >
-      <div className="flex min-w-0 items-center gap-2 bg-s2 pr-2 max-md:pr-1">
-        {check ? <span className="-mr-2 pl-1">{check}</span> : null}
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-controls={bodyId}
-          onClick={onToggle}
-          className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-2 pl-3 text-left max-md:min-h-12"
-        >
-          <Chevron open={open} />
-          {platform ? (
-            <Server size={14} aria-hidden className="shrink-0 text-tx2" />
-          ) : (
-            <span className="size-2 shrink-0 rounded-full" style={{ background: toneVar('green') }} aria-hidden />
-          )}
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 max-md:flex-col max-md:items-start">
-            <span className="max-w-full min-w-0 truncate text-[14px] font-semibold" title={name}>
-              {name}
-            </span>
-            {counts}
-          </span>
-        </button>
-        <span className="shrink-0 max-md:hidden">{okAll}</span>
-        {inboxHref ? (
-          <Link
-            to={inboxHref}
-            aria-label={`Open the ${name} inbox`}
-            title={`Only ${name}: the project's inbox`}
-            data-testid="project-inbox-link"
-            className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s3 hover:text-tx max-md:size-11"
+      {flat ? (
+        // The head's counts for screen readers: each task line names the project.
+        <span className="sr-only">{counts}</span>
+      ) : bare ? null : (
+        <div className="flex min-w-0 items-center gap-2 bg-s2 pr-2 max-md:pr-1">
+          {check ? <span className="-mr-2 pl-1">{check}</span> : null}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={onToggle}
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-2 pl-3 text-left max-md:min-h-12"
           >
-            <ArrowUpRight size={15} aria-hidden />
-          </Link>
-        ) : null}
-      </div>
-      {open ? (
-        <div id={bodyId} className="flex min-w-0 flex-col">
+            <Chevron open={open} />
+            {platform ? (
+              <Server size={14} aria-hidden className="shrink-0 text-tx2" />
+            ) : (
+              <span className="size-2 shrink-0 rounded-full" style={{ background: toneVar('green') }} aria-hidden />
+            )}
+            <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 max-md:flex-col max-md:items-start">
+              <span className="max-w-full min-w-0 truncate text-[14px] font-semibold" title={name}>
+                {name}
+              </span>
+              {counts}
+            </span>
+          </button>
+          <span className="shrink-0 max-md:hidden">{okAll}</span>
+          {inboxHref ? (
+            <Link
+              to={inboxHref}
+              aria-label={`Open the ${name} inbox`}
+              title={`Only ${name}: the project's inbox`}
+              data-testid="project-inbox-link"
+              className="grid size-8 shrink-0 place-items-center rounded-md text-tx3 hover:bg-s3 hover:text-tx max-md:size-11"
+            >
+              <ArrowUpRight size={15} aria-hidden />
+            </Link>
+          ) : null}
+        </div>
+      )}
+      {flat || bare || open ? (
+        <div
+          id={bodyId}
+          className={
+            flat
+              ? 'flex min-w-0 flex-col gap-1'
+              : bare
+                ? 'flex min-w-0 flex-col [&>*:first-child]:border-t-0'
+                : 'flex min-w-0 flex-col'
+          }
+        >
           {children}
         </div>
       ) : null}
