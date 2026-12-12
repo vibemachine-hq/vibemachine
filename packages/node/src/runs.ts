@@ -490,8 +490,9 @@ interface ActiveRun {
   wsDir?: string;
   /** The leftover commit of an interactive session once started (task 501). */
   leftovers?: Promise<void>;
-  /** The run's Docker socket proxy (task 97). */
+  /** The run's Docker socket proxy (task 97) and what it was made with (re-adoption, VM-1661). */
   dockerProxy?: RunDockerProxy;
+  docker?: AdoptDocker;
   /** What a push on demand needs (task VM-154): the checkout and the node's credentials (never in the container). */
   git?: RunGit;
   /** The session's container exited: post-run git owns the repos now (task VM-154). */
@@ -986,6 +987,16 @@ export class RunExecutor {
     const handle = await this.opts.runtime.adopt!(state.container, { skipLines: state.lines });
     entry.handle = handle;
     entry.adopted = true;
+    // Docker-in-run: a new proxy on the same socket path; the session sees it through its mounted directory.
+    if (state.docker) {
+      if (!this.opts.dockerInRun)
+        throw new Error('this node offers no Docker-in-run any more; the session cannot go on');
+      const proxy = this.runDockerProxy(run, state.docker);
+      proxy.adoptTags(state.docker.tags ?? []);
+      await proxy.start();
+      entry.dockerProxy = proxy;
+      entry.docker = state.docker;
+    }
     const since = Date.parse(state.savedAt);
     const down = Number.isFinite(since) ? `${Math.max(0, Math.round((this.now() - since) / 1000))} s` : 'a while';
     report('session', 'warn', {
@@ -1002,13 +1013,32 @@ export class RunExecutor {
     return handle;
   }
 
+  /** The Docker-in-run socket proxy of a run (task 97). */
+  private runDockerProxy(run: RunStart, docker: AdoptDocker): RunDockerProxy {
+    return new RunDockerProxy({
+      daemonSocket: this.opts.dockerInRun!.daemonSocket,
+      socketPath: docker.socketPath,
+      run: {
+        runId: run.id,
+        projectId: run.project_id,
+        nodeId: this.opts.nodeId,
+        network: docker.network,
+        restricted: docker.restricted,
+        memLimitMb: docker.memLimitMb,
+        ...(docker.maxPids ? { maxPids: docker.maxPids } : {}),
+      },
+      runContainer: runContainerName(run.id),
+      log: (m) => this.opts.log?.(`run ${run.id}: ${m}`),
+    });
+  }
+
   /** Why a later node process could not take this run's session over (VM-1661), or null when it could. */
   private notAdoptable(run: RunStart, entry: ActiveRun, runtime: Runtime, browser: boolean): string | null {
     if (!this.opts.runStateDir) return 'no run state dir';
     if (entry.host) return 'host runtime: its systemd unit is not re-adopted yet';
     if (typeof runtime.adopt !== 'function') return `the ${runtime.name} runtime's sessions end with the node process`;
     if (run.interactive) return 'an interactive session resumes from idle instead';
-    if (entry.dockerProxy) return 'its Docker-in-run socket proxy lives in the node process';
+    if (entry.dockerProxy && !entry.docker) return 'its Docker-in-run socket proxy lives in the node process';
     if (browser) return 'its browser session lives in the node process';
     return null;
   }
@@ -1033,6 +1063,7 @@ export class RunExecutor {
     st.results = entry.input?.results ?? st.results;
     if (typeof entry.control.max_run_minutes === 'number') st.maxRunMinutes = entry.control.max_run_minutes;
     if (entry.warn?.sent) st.warnSent = true;
+    if (st.docker && entry.dockerProxy) st.docker = { ...st.docker, tags: [...entry.dockerProxy.createdTags] };
     const snapshot: AdoptState = { ...st, tally: { ...st.tally }, savedAt: new Date(this.now()).toISOString() };
     track.chain = track.chain
       .then(() => this.saveRunState(st.run, track.ws, snapshot))
@@ -3543,8 +3574,10 @@ export class RunExecutor {
         // Docker-in-run (task 97): a filtered socket of its own, in the session dir, as the container's docker.sock.
         const dockerMounts: PreparedWorkspace['mounts'] = [];
         const dockerEnv: Record<string, string> = {};
-        const sessionSocket = join(dirname(ws.dir), 'docker.sock');
-        const dockerSocket = runDockerSocketPath(sessionSocket, this.opts.dataDir.path?.('sock'), run.id);
+        // In a directory of its own (VM-1661): the container mounts the directory too, so the proxy of a restarted node
+        // (a new socket at the same path) reaches a re-adopted session.
+        const sessionSocket = join(dirname(ws.dir), 'docker', 'docker.sock');
+        const dockerSocket = runDockerSocketPath(sessionSocket, this.opts.dataDir.path?.('sock'), run.id, true);
         if (run.docker_in_run && !entry.host) {
           if (!this.opts.dockerInRun) {
             this.opts.log?.(`run ${run.id}: docker_in_run is on but this node has no Docker socket to offer; skipped`);
@@ -3553,27 +3586,24 @@ export class RunExecutor {
               `run ${run.id}: docker_in_run skipped: the data dir path is too long for a socket (${sessionSocket})`,
             );
           } else {
-            const proxy = new RunDockerProxy({
-              daemonSocket: this.opts.dockerInRun.daemonSocket,
+            const docker: AdoptDocker = {
               socketPath: dockerSocket,
-              run: {
-                runId: run.id,
-                projectId: run.project_id,
-                nodeId: this.opts.nodeId,
-                network: plan.egress ? runNetworkName(run.id) : (plan.network ?? 'bridge'),
-                restricted: !!plan.egress,
-                memLimitMb: run.docker_in_run.mem_limit_mb,
-                ...(run.docker_in_run.max_pids ? { maxPids: run.docker_in_run.max_pids } : {}),
-              },
-              runContainer: runContainerName(run.id),
-              log: (m) => this.opts.log?.(`run ${run.id}: ${m}`),
-            });
+              network: plan.egress ? runNetworkName(run.id) : (plan.network ?? 'bridge'),
+              restricted: !!plan.egress,
+              memLimitMb: run.docker_in_run.mem_limit_mb,
+              ...(run.docker_in_run.max_pids ? { maxPids: run.docker_in_run.max_pids } : {}),
+            };
+            const proxy = this.runDockerProxy(run, docker);
             await proxy.start();
             entry.dockerProxy = proxy;
+            entry.docker = docker;
+            // The socket's directory (DOCKER_HOST) survives a node restart; /var/run/docker.sock is for tools that
+            // ignore DOCKER_HOST, until then (VM-1661).
+            dockerMounts.push({ source: dirname(proxy.socketPath), target: RUN_DOCKER_DIR, readonly: false });
             dockerMounts.push({ source: proxy.socketPath, target: '/var/run/docker.sock', readonly: false });
             // BuildKit sessions are not proxied: builds use the classic builder.
             Object.assign(dockerEnv, {
-              DOCKER_HOST: 'unix:///var/run/docker.sock',
+              DOCKER_HOST: `unix://${RUN_DOCKER_DIR}/docker.sock`,
               DOCKER_BUILDKIT: '0',
               COMPOSE_DOCKER_CLI_BUILD: '0',
               // What the proxy lets the run's sibling containers use (task VM-860): scripts/it-services.mjs refuses a
@@ -3726,6 +3756,7 @@ export class RunExecutor {
             stdinOpen: command.stdinOpen === true,
             ...(lease ? { leaseKey: await this.accountKey(run.account!) } : {}),
             ...(codexHome ? { codexHome } : {}),
+            ...(entry.docker ? { docker: entry.docker } : {}),
             savedAt: '',
           });
         }
@@ -4531,7 +4562,20 @@ export interface AdoptState {
   /** A time limit changed by `run.control` (task 184); undefined = the run's own. */
   maxRunMinutes?: number | null;
   warnSent?: boolean;
+  /** Docker-in-run: the proxy a re-adopting process starts again on the same socket path. */
+  docker?: AdoptDocker;
   savedAt: string;
+}
+
+/** A run's Docker socket proxy settings (task 97), kept for re-adoption (VM-1661). */
+export interface AdoptDocker {
+  socketPath: string;
+  network: string;
+  restricted: boolean;
+  memLimitMb: number;
+  maxPids?: number;
+  /** Tags the run created through the proxy so far (VM-884: untagged at run end). */
+  tags?: string[];
 }
 
 /** How often a running run's adoption state is written (VM-1661): at most this much output repeats after a crash. */
@@ -4912,18 +4956,23 @@ export function deviceEnv(devices: NodeRunStartMessage['run']['devices']): Recor
 /** Longest unix socket path (`sun_path` is 108 bytes with the terminating NUL). */
 const UNIX_SOCKET_MAX = 107;
 
+/** Where a Docker-in-run session finds its proxy socket's directory (VM-1661; `DOCKER_HOST` points into it). */
+export const RUN_DOCKER_DIR = '/run/vibem-docker';
+
 /**
  * Host path of a run's Docker-in-run socket (task VM-109): the session dir when its path fits a unix socket, else
  * `<data dir>/sock/<run>.sock` — deep data dirs (e.g. `~/.local/share/vibemachine/node-prod/workspaces/<project>/
  * sessions/<run>`) are past the limit, which used to skip Docker-in-run without the run noticing. Undefined when
- * neither fits.
+ * neither fits. `ownDir` (a run's socket, VM-1661): `<data dir>/sock/<run>/docker.sock`, a directory of its own.
  */
 export function runDockerSocketPath(
   sessionSocket: string,
   sockDir: string | undefined,
   runId: string,
+  ownDir = false,
 ): string | undefined {
-  const candidates = [sessionSocket, ...(sockDir ? [join(sockDir, `${runId}.sock`)] : [])];
+  const fallback = sockDir ? [ownDir ? join(sockDir, runId, 'docker.sock') : join(sockDir, `${runId}.sock`)] : [];
+  const candidates = [sessionSocket, ...fallback];
   return candidates.find((p) => Buffer.byteLength(p) <= UNIX_SOCKET_MAX);
 }
 

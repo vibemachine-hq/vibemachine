@@ -1862,9 +1862,13 @@ levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` a
    attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session takes no steer or live input; its turn's
    result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
    grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
-   gets the run stopped and finished normally (post-run git). Not adopted, and reaped + salvaged as before: host runs
-   (systemd units), interactive sessions (they resume from idle), runs with Docker-in-run (the socket proxy lives in
-   the node process) or an attached browser session, and runs whose container is gone. The heartbeat lists the
+   gets the run stopped and finished normally (post-run git). Docker-in-run (task 97): the proxy socket lives in a
+   directory of its own (`<session>/docker/docker.sock`, else `<data>/sock/<run>/docker.sock`) that the container
+   mounts at `/run/vibem-docker` (`DOCKER_HOST=unix:///run/vibem-docker/docker.sock`; the socket file is also mounted
+   at `/var/run/docker.sock` for tools that ignore `DOCKER_HOST`, which loses it at a restart): a re-adopting node
+   starts the run's proxy again on the same path, with the tags the run created (VM-884). Not adopted, and reaped +
+   salvaged as before: host runs (systemd units), interactive sessions (they resume from idle), runs with an attached
+   browser session, and runs whose container is gone. The heartbeat lists the
    adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.

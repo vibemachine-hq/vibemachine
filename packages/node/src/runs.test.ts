@@ -2993,7 +2993,7 @@ describe('idle sessions survive a node restart (VM-288)', () => {
 });
 
 describe('RunExecutor docker-in-run (task 97)', () => {
-  it('a run with docker_in_run gets its proxy socket as /var/run/docker.sock; it is gone when the run ends', async () => {
+  it('a run with docker_in_run gets its proxy socket (its directory too, VM-1661); it is gone when the run ends', async () => {
     const make = (dockerInRun?: { daemonSocket: string }) =>
       new RunExecutor({
         ...(executor as unknown as { opts: RunExecutorOptions }).opts,
@@ -3016,11 +3016,17 @@ describe('RunExecutor docker-in-run (task 97)', () => {
     runtime.script({ output: codexFixture('recorded-tool-call'), hang: true });
     await ex.start(run({ docker_in_run: { mem_limit_mb: 512 } }));
     await until(() => runtime.started.length === 1);
-    const socket = join(tmp, 'sessions', RUN, 'docker.sock');
+    const socket = join(tmp, 'sessions', RUN, 'docker', 'docker.sock');
     const spec = runtime.started[0]!;
     expect(spec.mounts).toContainEqual({ source: socket, target: '/var/run/docker.sock', readonly: false });
+    // The directory survives a node restart: a re-adopting node's proxy listens there again (VM-1661).
+    expect(spec.mounts).toContainEqual({
+      source: join(tmp, 'sessions', RUN, 'docker'),
+      target: '/run/vibem-docker',
+      readonly: false,
+    });
     expect(spec.env).toMatchObject({
-      DOCKER_HOST: 'unix:///var/run/docker.sock',
+      DOCKER_HOST: 'unix:///run/vibem-docker/docker.sock',
       DOCKER_BUILDKIT: '0',
       // The siblings' budget for scripts/it-services.mjs (VM-860).
       VIBEM_DOCKER_MEM_MB: '512',
@@ -3041,11 +3047,13 @@ describe('RunExecutor docker-in-run (task 97)', () => {
     expect(runtime.started[1]!.env.DOCKER_HOST).toBeUndefined();
   });
 
-  it('a session dir too deep for a unix socket uses <data dir>/sock/<run>.sock instead of skipping (VM-109)', () => {
+  it('a session dir too deep for a unix socket uses <data dir>/sock/<run>/docker.sock instead of skipping (VM-109)', () => {
     const runId = '01M8Q5W7YTDX8S36AZC951VYXJ';
-    const deep = `/home/vibem/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/${runId}/docker.sock`;
+    const deep = `/home/vibem/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/${runId}/docker/docker.sock`;
     expect(Buffer.byteLength(deep)).toBeGreaterThan(107);
     const sockDir = '/home/vibem/.local/share/vibemachine/node-prod/sock';
+    expect(runDockerSocketPath(deep, sockDir, runId, true)).toBe(`${sockDir}/${runId}/docker.sock`);
+    // A pipeline step's deploy socket keeps the flat name.
     expect(runDockerSocketPath(deep, sockDir, runId)).toBe(`${sockDir}/${runId}.sock`);
     // A short session dir keeps its own socket; nothing fits → undefined (logged and skipped by the executor).
     expect(runDockerSocketPath('/data/sessions/x/docker.sock', sockDir, runId)).toBe('/data/sessions/x/docker.sock');
@@ -4944,6 +4952,53 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
       expect(second.activeRuns()).toEqual([]);
       expect(order).toContain(`push ${RUN} workspace ${branch} salvage-push`);
       expect(existsSync(stateFile())).toBe(false);
+    });
+
+    it('Docker-in-run: the restarted node starts the socket proxy of the run again where the session mounted it', async () => {
+      const boxes = new Containers();
+      const sessions = join(tmp, 'dir-sessions');
+      const withDocker = (extra: Partial<RunExecutorOptions> = {}) => {
+        const ex = executorWith(boxes, { adoptSaveMs: 5, adoptRetryMs: 5, ...extra });
+        const opts = (ex as unknown as { opts: RunExecutorOptions }).opts;
+        const prepare = opts.workspace.prepare.bind(opts.workspace);
+        return new RunExecutor({
+          ...opts,
+          dockerInRun: { daemonSocket: join(tmp, 'no-daemon.sock') },
+          workspace: {
+            ...opts.workspace,
+            prepare: async (input) => ({ ...(await prepare(input)), dir: join(sessions, input.sessionId, 'ws') }),
+          },
+        });
+      };
+      const first = withDocker();
+      first.attach(channel);
+      await first.start(run({ repos: [repo, ref], docker_in_run: { mem_limit_mb: 512 } }));
+      const socket = join(sessions, RUN, 'docker', 'docker.sock');
+      await until(() => boxes.boxes.size === 1 && existsSync(socket));
+      await until(() => adoptState() !== undefined);
+      expect(JSON.parse(readFileSync(stateFile(), 'utf8')).adopt.docker).toMatchObject({
+        socketPath: socket,
+        memLimitMb: 512,
+      });
+      die(first, boxes);
+      // The dead process's listener is gone; its socket file stays behind.
+      await (first as unknown as { active: Map<string, { dockerProxy?: { close(): Promise<void> } }> }).active
+        .get(RUN)!
+        .dockerProxy!.close();
+      expect(existsSync(socket)).toBe(false);
+      const second = withDocker();
+      const reported: (NodeRunStatusMessage | NodeRunExitMessage)[] = [];
+      second.attach({
+        ...channel,
+        requestSecrets: () => Promise.resolve(freshCreds),
+        reportRun: (msg) => (msg.type === 'run.exit' ? reported.push(msg) : undefined),
+      });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      await until(() => existsSync(socket));
+      expect(second.adoptableRuns()).toEqual([RUN]);
+      boxes.finish('c1', 0);
+      await until(() => reported.length === 1);
+      expect(existsSync(socket)).toBe(false);
     });
 
     it('a container that is gone is not adopted (salvaged by the reaping), and runtimes without adoption record none', async () => {

@@ -10,7 +10,7 @@
  */
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type Socket } from 'node:net';
-import { chmod, mkdir, rm } from 'node:fs/promises';
+import { chmod, mkdir, rm, rmdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
 import {
@@ -117,11 +117,18 @@ export class RunDockerProxy {
     for (const s of this.sockets) s.destroy();
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(this.opts.socketPath, { force: true });
+    // Its own directory (VM-1661) goes too when empty; a shared one (an older layout) stays.
+    await rmdir(dirname(this.opts.socketPath)).catch(() => undefined);
   }
 
   /** Tags the run created through the proxy (normalized). */
   get createdTags(): ReadonlySet<string> {
     return this.tags;
+  }
+
+  /** Tags the run created through the previous node process's proxy (VM-1661): untagged at run end too. */
+  adoptTags(tags: Iterable<string>): void {
+    for (const t of tags) this.tags.add(t);
   }
 
   /** Removes everything the run created through the proxy (run end). Never throws. */

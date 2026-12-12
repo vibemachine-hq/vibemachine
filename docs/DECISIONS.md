@@ -4922,8 +4922,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run's tokens and would break the session's own `vibem` calls; that answer is also the check that the master still
   lists the run as active. The output offset is a line count of what reached the transcript spool, saved every 2 s and
   on a clean stop, and the container's whole log is read again and skipped up to it: Docker's attach has no timestamps,
-  and following the log instead of attaching for every run would split long lines (16 KB log entries). Runs whose
-  session needs the node process (Docker-in-run's socket proxy, a browser session, host units, interactive sessions)
-  are not adopted yet and are still drained before an update; the node says which runs it can adopt in its heartbeat
+  and following the log instead of attaching for every run would split long lines (16 KB log entries). Docker-in-run
+  is adopted too, because most of this project's own runs use it: its socket moved into a directory of its own that the
+  container mounts (`/run/vibem-docker`, `DOCKER_HOST`), since a bind-mounted socket file keeps pointing at the dead
+  listener of the old process. Runs whose session needs the node process (a browser session, host units, interactive
+  sessions) are not adopted yet and are still drained before an update; the node says which runs it can adopt in its heartbeat
   (`adoptable_runs`), so the master need not guess. The cluster test's replay runtime keeps its sessions on disk and
   driven by the clock, so a restarted node container re-adopts them like containers.

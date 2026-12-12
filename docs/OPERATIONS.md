@@ -47,7 +47,7 @@ Nodes follow a master on published images by themselves (node setting `maintenan
 default): after the master's version changes, each node is cordoned (no new runs), waits for its active runs, pulls the
 master's images, swaps its container and is smoke-tested. Docker runs do not hold an update back: the restarted node
 re-adopts their containers and they continue (the run log marks the restart; such a session takes no steer afterwards).
-Only host runs, chat/controller sessions and runs with Docker-in-run are waited for; a failed smoke restores the old container and opens one
+Only host runs, chat/controller sessions and runs with a browser session are waited for; a failed smoke restores the old container and opens one
 inbox item ("Automatic update of <node> to <version> failed") with the job. That build is not tried again by itself:
 update the node by hand to retry, or it tries with the next master version. A node whose update waits more than 2 h
 for its runs shows "Behind the master". Set `maintenance.auto_update` to `off` on a node to update it only by hand
