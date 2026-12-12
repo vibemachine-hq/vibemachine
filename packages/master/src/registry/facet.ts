@@ -153,14 +153,14 @@ export const BUILTIN_NAMESPACE = 'vibemachine';
 /**
  * The built-in registry's facet (the `vibemachine` adapter): no stored credential — every login is a token the master
  * signs for the asked repositories (pull + push, or pull only) and lifetime; the catalog is read in process.
- * `cfg.url` overrides the address nodes use (`registry.url`), `settings.namespace` the namespace.
+ * `cfg.url` overrides the address nodes use (the built-in row's URL), `settings.namespace` the namespace.
  */
 export function builtinRegistryFacet(cfg: IntegrationConfig, deps: BuiltinRegistryDeps): RegistryFacet {
   const host = cfg.url ? registryAddress(cfg.url).host : deps.host();
   if (!host) {
     throw new CatalogError(
       'failed',
-      'the address of the built-in registry is unknown: set registry.url to https://<master host>:<port>',
+      'the address of the built-in registry is unknown: set the URL of its integration (Integrations › builtin) to https://<master host>:<port>',
     );
   }
   const namespace = str(cfg.settings.namespace) ?? BUILTIN_NAMESPACE;

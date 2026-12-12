@@ -149,6 +149,14 @@ const DROPPED: readonly {
   // Retired before (dropped silently until VM-1601): `registry.prebuild_node_images` went with the node image builds
   // (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
   { path: ['registry', 'prebuild_node_images'], use: null, why: () => 'nodes no longer build images (VM-1581)' },
+  // Settings v2 (VM-1695): the registry is the `registry` role's integration row; the master's data migration moved
+  // the stored values (kind, URL, namespace, login, secrets) onto the row and set the role before this sweep drops them.
+  {
+    path: ['registry'],
+    use: 'integrations.roles.registry',
+    why: () => 'the registry is the `registry` role and its integration (Settings › Registry, Integrations › Registry)',
+    hideValue: true,
+  },
   { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone (VM-1582)' },
   // Settings v2 (VM-1693): a channel's own settings live on its integration row; the master's data migration moved the
   // stored values there before this sweep drops them.
@@ -457,6 +465,11 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   for (const d of DROPPED) {
     const [next, value] = without(out, d.path);
     if (value === undefined) continue;
+    // An object a drop above emptied (`registry` once its `prebuild_node_images` went) goes without a second notice.
+    if (isPlainObject(value) && Object.keys(value).length === 0) {
+      out = next;
+      continue;
+    }
     const key = d.path.join('.');
     const was = d.hideValue ? '' : ` ${shown(value)}`;
     changes.push({ key, value, use: d.use, note: `\`${key}\`${was} dropped: ${d.why(doc)}` });

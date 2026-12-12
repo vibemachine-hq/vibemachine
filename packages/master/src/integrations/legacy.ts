@@ -4,8 +4,9 @@
  * Git providers, the registry setting, notification channels, accounts and the built-in `gitea` MCP entry become
  * integration rows (`source` builtin / env / migrated, `migrated_from {table, key}`), and the legacy settings pin the
  * project roles (`integrations.roles.*`). Until the adapters move (M14–M17) the platform still runs on the legacy
- * records — runs, merges, registry pushes, notifications and account selection read them exactly as before — so this
- * module also keeps the rows in step with them: the master calls {@link syncLegacyIntegrations} at start and after
+ * records — runs, merges and account selection read them exactly as before — so this
+ * module also keeps the rows in step with them (the registry setting and the notification channels' settings moved
+ * onto their rows and left the mirror: VM-1695, VM-1693): the master calls {@link syncLegacyIntegrations} at start and after
  * every write through the old paths (`/git/providers*`, `/accounts*`, config).
  *
  * Idempotent: rows are matched by `migrated_from`; each legacy record's (and each pinned role's) fingerprint is kept in
@@ -56,7 +57,7 @@ export interface LegacySyncReport {
   deleted: string[];
   /** Name clashes resolved with a suffix (§17.44.1), recorded as `integration.renamed`. */
   renamed: { id: string; from: string; to: string }[];
-  /** Roles written: `global:repo_host`, `<project slug>:registry`, … */
+  /** Roles written: `global:repo_host`, `<project slug>:notify`, … */
   roles: string[];
 }
 
@@ -78,13 +79,6 @@ export const fingerprint = (v: unknown): string =>
     .update(JSON.stringify(v ?? null))
     .digest('hex')
     .slice(0, 32);
-
-const slugOf = (s: string): string =>
-  s
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40) || 'project';
 
 /** Registry provider guessed from an external registry's host (§17.44.8). */
 export function registryProviderFor(url: string | null): string {
@@ -139,30 +133,6 @@ function setPath(doc: JsonObject, path: string[], value: unknown): JsonObject {
   return out;
 }
 
-/** Legacy registry settings → what the registry role names (`ref`) and the rows it needs. */
-interface RegistryView {
-  kind: string;
-  provider: string | null;
-  url: string | null;
-  namespace: string | null;
-  username: string | null;
-  secret: string | null;
-  pull_secret: string | null;
-}
-
-const registryOf = (c: Effective): RegistryView => {
-  const r = c.registry as unknown as RegistryView;
-  return {
-    kind: r.kind,
-    provider: r.provider ?? null,
-    url: r.url ?? null,
-    namespace: r.namespace ?? null,
-    username: r.username ?? null,
-    secret: r.secret ?? null,
-    pull_secret: r.pull_secret ?? null,
-  };
-};
-
 /**
  * Whether the database holds records the migration converts: a project, an account, an added git provider or saved
  * global settings. A fresh install has none (env-made providers are re-derived from the environment), so the
@@ -184,7 +154,8 @@ export function hasLegacyRecords(db: MasterDatabase): boolean {
  * providers panel) leaves the row too; the row's other settings stay.
  */
 const LEGACY_SETTING_KEYS: Readonly<Record<string, readonly string[]>> = {
-  git_providers: ['owner', 'registry_namespace'],
+  // `registry_namespace` is the row's own since VM-1695 (the registry role's values live on the row).
+  git_providers: ['owner'],
   accounts: ['account_kind'],
 };
 
@@ -203,6 +174,8 @@ function keptAuth(current: IntegrationAuth, x: { table: string; auth: Integratio
   if (x.table !== 'git_providers') return x.auth;
   return {
     ...x.auth,
+    // The registry login on a Gitea's row is the row's own (VM-1695); the git record has no username.
+    username: x.auth.username ?? current.username,
     method: current.method === 'app' && x.auth.secret ? 'app' : x.auth.method,
     extra: { ...current.extra, ...x.auth.extra },
   };
@@ -307,55 +280,15 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     return gitDerived.has(name) ? name : null;
   };
 
-  // Registry (§17.44.8): builtin → builtin; gitea → that provider gains `registry`; external → `registry[-<slug>]`.
-  const registryRef = (r: RegistryView, project?: ProjectView): string | null => {
-    if (r.kind === 'builtin') return 'builtin';
-    if (r.kind === 'none') return null;
-    if (r.kind === 'gitea') {
-      const name = r.provider ?? defaultProvider;
-      const git = name ? gitDerived.get(name) : undefined;
-      if (!git) return null;
-      if (!git.kinds.includes('registry')) git.kinds = [...git.kinds, 'registry'];
-      if (!project) {
-        // Registry values that differ from the git ones become its registry settings/auth.
-        if (r.namespace && r.namespace !== git.settings.owner) git.settings.registry_namespace = r.namespace;
-        if (r.username) git.auth = { ...git.auth, username: r.username };
-        if (r.secret && r.secret !== git.auth.secret)
-          git.auth = { ...git.auth, extra: { ...git.auth.extra, registry: r.secret } };
-        if (r.pull_secret) git.auth = { ...git.auth, extra: { ...git.auth.extra, pull_secret: r.pull_secret } };
-      }
-      return git.name;
-    }
-    // external
-    const name = project ? `registry-${slugOf(project.slug)}` : 'registry';
-    const extra: Record<string, string> = {};
-    if (r.pull_secret) extra.pull_secret = r.pull_secret;
-    derived.push({
-      table: 'config',
-      key: project ? `registry:${project.id}` : 'registry',
-      name,
-      provider: registryProviderFor(r.url),
-      kinds: ['registry'],
-      url: r.url ? r.url.replace(/\/+$/, '') : null,
-      auth: { method: r.secret ? 'basic' : 'none', secret: r.secret, username: r.username, extra },
-      settings: r.namespace ? { namespace: r.namespace } : {},
-      allowed_projects: project ? [project.id] : [],
-      enabled: true,
-      source: 'migrated',
-    });
-    return name;
-  };
-
   // Legacy role values: computed per layer; only a layer that sets the legacy key pins a role there.
   const roleValues: {
     scope: string;
     project?: ProjectView;
-    role: 'repo_host' | 'registry' | 'notify';
+    role: 'repo_host' | 'notify';
     value: unknown;
   }[] = [];
   if (global) {
     roleValues.push({ scope: 'global', role: 'repo_host', value: gitIntegration(defaultProvider) });
-    roleValues.push({ scope: 'global', role: 'registry', value: registryRef(registryOf(global)) });
     roleValues.push({ scope: 'global', role: 'notify', value: [...global.notifications.channels] });
   }
   for (const p of projectList) {
@@ -363,15 +296,10 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
     // repo_host is pinned per project (projects keep their provider, decision 59): `none` → null.
     if (p.git_provider)
       roleValues.push({ scope: p.id, project: p, role: 'repo_host', value: gitIntegration(p.git_provider) });
-    if (hasPath(overrides, ['registry']) || hasPath(overrides, ['notifications', 'channels'])) {
+    if (hasPath(overrides, ['notifications', 'channels'])) {
       const eff = effective(globalData, overrides);
       if (!eff) continue;
-      if (hasPath(overrides, ['registry'])) {
-        roleValues.push({ scope: p.id, project: p, role: 'registry', value: registryRef(registryOf(eff), p) });
-      }
-      if (hasPath(overrides, ['notifications', 'channels'])) {
-        roleValues.push({ scope: p.id, project: p, role: 'notify', value: [...eff.notifications.channels] });
-      }
+      roleValues.push({ scope: p.id, project: p, role: 'notify', value: [...eff.notifications.channels] });
     }
   }
 
@@ -507,7 +435,8 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
       ...(name !== row.name ? { name } : {}),
       provider: x.provider,
       kinds: [...new Set([...row.kinds, ...x.kinds])],
-      url: x.url,
+      // The built-in row's URL is the address nodes reach its registry by: the row's own (VM-1695).
+      url: x.table === 'builtin' ? row.url : x.url,
       auth: keptAuth(row.auth, x),
       settings: { ...withoutLegacyKeys(row.settings, x.table), ...x.settings },
       allowed_projects: x.allowed_projects ?? row.allowed_projects,

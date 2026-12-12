@@ -86,7 +86,26 @@ export interface IntegrationExtraSecretFieldDef {
 }
 
 /** Extra secrets the dialog offers per provider (VM-1210); keys are the ones the adapters read. */
+/** A read-only pull token of a container registry (VM-268, on the row since VM-1695): `auth.extra.pull_secret`. */
+const PULL_SECRET: IntegrationExtraSecretFieldDef = {
+  key: 'pull_secret',
+  label: 'Registry pull token',
+  help: 'A read-only token nodes and deploys pull with; empty = anonymous pulls (public packages). The write token never leaves the master for a pull.',
+};
+
 export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly IntegrationExtraSecretFieldDef[]>> = {
+  // A Gitea's Packages registry (VM-1695): its own write token (empty = the git token) and a pull token.
+  gitea: [
+    {
+      key: 'registry',
+      label: 'Registry token',
+      help: 'Only when this Gitea is the container registry: a token with read:package and write:package; empty = the git token.',
+    },
+    PULL_SECRET,
+  ],
+  oci: [PULL_SECRET],
+  ghcr: [PULL_SECRET],
+  dockerhub: [PULL_SECRET],
   // Socket Mode answer buttons (VM-840, VM-1692): the same app's app-level token, read as `auth.extra.app_token`.
   slack: [
     {
@@ -110,7 +129,24 @@ export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly I
  * are the ones the adapters read; `events`/`poll_seconds` have their own controls (VM-859).
  */
 export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly IntegrationSettingFieldDef[]>> = {
-  gitea: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
+  gitea: [
+    { key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' },
+    {
+      key: 'registry_namespace',
+      label: 'Registry namespace',
+      help: 'Only when this Gitea is the container registry: the user or organization the images go under; empty = the owner.',
+      placeholder: 'my-org',
+    },
+  ],
+  // The built-in row (VM-1695): only the registry's namespace (and its address, the URL) change.
+  vibemachine: [
+    {
+      key: 'namespace',
+      label: 'Registry namespace',
+      help: 'User or organization the images go under in the built-in registry; empty = vibemachine.',
+      placeholder: 'vibemachine',
+    },
+  ],
   forgejo: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
   github: [
     { key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' },

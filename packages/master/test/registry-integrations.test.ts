@@ -31,6 +31,7 @@ import { OciRegistryAdapter } from '../src/registry/oci-adapter.js';
 import { RegistryService, type RegistryNodes } from '../src/registry/service.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
+import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const noNetwork = () => Promise.reject(new Error('no network in this test'));
 
@@ -56,6 +57,14 @@ beforeEach(() => {
   vault.put({ name: 'REG', value: 'reg-pass' });
   vault.put({ name: 'REG_PULL', value: 'reg-pull-only' });
   project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  // The Gitea's git row is its registry (VM-1695).
+  db.repos.gitProviders.create({
+    name: gitea.name,
+    kind: 'gitea',
+    url: gitea.url,
+    owner: gitea.owner,
+    token_secret: gitea.token_secret,
+  });
   dir = mkdtempSync(join(tmpdir(), 'vibem-registry-integrations-'));
   tokens = new RegistryTokens({ dir: join(dir, 'registry') });
 });
@@ -64,7 +73,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const setGlobal = (registry: object) => db.repos.config.put({ registry } as never);
+const setGlobal = (registry: object) => setRegistry(db, registry as RegistryInput);
 
 /** The master's adapters, each `registry` facet call counted per provider. */
 function adapters(builtin?: BuiltinRegistryDeps) {

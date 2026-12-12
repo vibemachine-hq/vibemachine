@@ -67,7 +67,7 @@ const base: Integration = {
   name: 'gitea-lab',
   version: 1,
   provider: 'gitea',
-  kinds: ['git', 'registry', 'tracker'],
+  kinds: ['git', 'tracker'],
   url: 'https://lab.example.com',
   auth: { method: 'token', secret: 'LAB_TOKEN', username: null, extra: {} },
   settings: {},
@@ -362,9 +362,13 @@ describe('integrations model (VM-1037)', () => {
     );
     expect(healthText({ ...base, health: { ...base.health, state: 'unknown' } })).toBe('not checked');
     expect(managedElsewhere(base)).toBeNull();
-    expect(managedElsewhere({ source: 'env', migrated_from: null })).toMatch(/environment/);
-    expect(managedElsewhere({ source: 'migrated', migrated_from: { table: 'config', key: 'registry' } })).toMatch(
-      /Registry/,
+    expect(managedElsewhere({ source: 'env', migrated_from: null, provider: 'gitea' })).toMatch(/environment/);
+    expect(
+      managedElsewhere({ source: 'migrated', migrated_from: { table: 'config', key: 'registry' }, provider: 'oci' }),
+    ).toMatch(/retired setting/);
+    // The built-in registry's address and namespace change on its card (VM-1695).
+    expect(managedElsewhere({ source: 'builtin', migrated_from: null, provider: 'vibemachine' })).toMatch(
+      /Container registry card/,
     );
     const roles = (role: string, source: 'project' | 'global'): ProjectIntegrations => ({
       project_id: projects[0]!.id,
@@ -783,7 +787,11 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
     const gh = providerChoices('git').find((c) => c.id === 'github.com')!;
     expect(gh.settings.map((f) => f.key)).toEqual(['owner', 'app_id', 'app_installation_id']);
     expect(gh.extraSecrets).toEqual([expect.objectContaining({ key: 'app_private_key', multiline: true })]);
-    expect(providerChoices('git').find((c) => c.provider === 'gitea')?.extraSecrets).toEqual([]);
+    // A Gitea's further secrets are its registry's (VM-1695); a Gitea that is a registry keeps a card for them.
+    const giteaChoice = providerChoices('git').find((c) => c.provider === 'gitea');
+    expect((giteaChoice?.extraSecrets ?? []).map((f) => f.key)).toEqual(['registry', 'pull_secret']);
+    expect(needsIntegrationCard(base)).toBe(false);
+    expect(needsIntegrationCard({ ...base, kinds: ['git', 'registry'] })).toBe(true);
     // The master's list wins.
     expect(
       extraSecretFieldsOf({

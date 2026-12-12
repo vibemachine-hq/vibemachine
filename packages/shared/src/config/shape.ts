@@ -431,15 +431,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "extra": true
     }
   },
-  "registry": {
-    "kind": true,
-    "provider": true,
-    "url": true,
-    "namespace": true,
-    "username": true,
-    "secret": true,
-    "pull_secret": true
-  },
   "ui": {
     "send_with": true
   },

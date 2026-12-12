@@ -6,7 +6,6 @@
 import {
   REGISTRY_TEST_PROTOCOL,
   resolveConfig,
-  type Config,
   type ConfigOverrides,
   type GitProviderEntry,
   type IntegrationAdapter,
@@ -15,6 +14,7 @@ import {
   type NodeRegistryTestResult,
   type Project,
   type RegistryAccess,
+  type RegistryKind,
   type RegistryTestRequest,
   type RegistryTestResult,
   type RegistryTestVerdict,
@@ -31,6 +31,7 @@ import type { RegistryTokens } from './builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from './builtin/http.js';
 import { gitlabRegistryOrigin, gitlabUrlOfRegistry } from '../git/gitlab-registry.js';
 import { registryProviderFor } from '../integrations/legacy.js';
+import { NO_REGISTRY, registryOfRow, type RegistrySetting } from './of-row.js';
 import { CatalogError, httpRegistryCatalog, type RegistryCatalog } from './catalog.js';
 import {
   BUILTIN_NAMESPACE,
@@ -70,7 +71,7 @@ export interface RegistryServiceDeps {
    * and behaves like `none`.
    */
   builtin?: {
-    /** `host:port` nodes reach the master by (its TLS port), when `registry.url` does not say; null = unknown. */
+    /** `host:port` nodes reach the master by (its TLS port), when the built-in row's URL does not say; null = unknown. */
     host(): string | null;
     tokens: RegistryTokens;
     /** The master's in-process catalog of its own registry (default: plain HTTP to the in-process origin). */
@@ -93,7 +94,7 @@ const BUILTIN_SECRET = '';
 export const REGISTRY_TEST_IMAGE = 'vibem-registry-test:latest';
 
 export interface RegistryTarget {
-  kind: Config['registry']['kind'];
+  kind: RegistryKind;
   source: 'default' | 'global' | 'project';
   /** Host (and port), e.g. `gitea.example.com`. */
   registry: string;
@@ -132,15 +133,40 @@ export class RegistryService {
     this.now = deps.now ?? Date.now;
   }
 
-  /** The effective registry setting of a project (or the platform's) and where it comes from. */
-  effective(project?: Project): { registry: Config['registry']; source: RegistryTarget['source'] } {
+  /**
+   * The effective registry of a project (or the platform's) and where it comes from (Settings v2, VM-1695): the row the
+   * `registry` role names — the project layer's over the global one, by default the built-in registry — as the setting
+   * it means ({@link registryOfRow}). 409 when the role names a row that is gone, disabled or no registry.
+   */
+  effective(project?: Project): { registry: RegistrySetting; source: RegistryTarget['source'] } {
     const global = (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides;
     const own = (project?.config_overrides ?? {}) as ConfigOverrides;
-    const registry = resolveConfig({ global, ...(project ? { project: own } : {}) }).config.registry;
-    // The retired prebuild switch (VM-553, gone with VM-1581) a stored layer may still hold is not part of where it is.
-    const has = (o: ConfigOverrides) =>
-      Object.keys((o as { registry?: object }).registry ?? {}).some((k) => k !== 'prebuild_node_images');
-    return { registry, source: project && has(own) ? 'project' : has(global) ? 'global' : 'default' };
+    const name = resolveConfig({ global, ...(project ? { project: own } : {}) }).config.integrations.roles.registry;
+    const sets = (o: ConfigOverrides) => {
+      const roles = (o as { integrations?: { roles?: object } }).integrations?.roles;
+      return !!roles && 'registry' in roles;
+    };
+    const source = project && sets(own) ? 'project' : sets(global) ? 'global' : 'default';
+    if (name === null) return { registry: NO_REGISTRY, source };
+    const row = this.deps.repos.integrations?.byName(name);
+    // The default names the built-in row, which the integrations mirror makes at start: before it (or on a master
+    // without integrations) the built-in registry with its defaults.
+    if (!row && name === 'builtin') return { registry: { ...NO_REGISTRY, kind: 'builtin' }, source };
+    if (!row) {
+      throw conflict(
+        `the registry role names the integration ${name}, which does not exist (Settings › Registry)`,
+        'not_configured',
+      );
+    }
+    if (!row.enabled) throw conflict(`the registry integration ${name} is disabled (Integrations)`, 'not_configured');
+    const registry = registryOfRow(row);
+    if (!registry) {
+      throw conflict(
+        `the integration ${name} is no container registry with an address (Integrations › ${name})`,
+        'incomplete',
+      );
+    }
+    return { registry, source };
   }
 
   /** Host, namespace and username of the effective setting (no credentials); 409 with a reason when incomplete. */
@@ -176,7 +202,7 @@ export class RegistryService {
       const own = r.url ? new URL(r.url).host : builtin.host();
       if (!own) {
         throw conflict(
-          'the address of the built-in registry is unknown: set registry.url to https://<master host>:<port>',
+          'the address of the built-in registry is unknown: set the URL of its integration (Integrations › builtin) to https://<master host>:<port>',
           'incomplete',
         );
       }
@@ -210,15 +236,15 @@ export class RegistryService {
       username = r.username ?? entry.owner;
       secret = r.secret ?? entry.token_secret;
     } else {
-      if (!r.url) throw conflict('registry.url is not set', 'incomplete');
+      if (!r.url) throw conflict('the registry integration has no URL', 'incomplete');
       host = new URL(r.url).host;
       origin = new URL(r.url).origin;
       namespace = r.namespace;
       username = r.username;
       secret = r.secret;
     }
-    if (!namespace) throw conflict('registry.namespace is not set', 'incomplete');
-    if (!username) throw conflict('registry.username is not set', 'incomplete');
+    if (!namespace) throw conflict('the registry integration has no namespace', 'incomplete');
+    if (!username) throw conflict('the registry integration has no username', 'incomplete');
     return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret, origin };
   }
 
@@ -325,9 +351,9 @@ export class RegistryService {
   target(project?: Project): RegistryTarget {
     const { pullSecret: _p, secret, ...where } = this.location(project);
     if (where.kind === 'builtin') return { ...where, secret: BUILTIN_SECRET };
-    if (!secret) throw conflict('no registry token: set registry.secret', 'credentials_missing');
+    if (!secret) throw conflict('no registry token: set the secret of the registry integration', 'credentials_missing');
     if (this.deps.vault && !this.deps.vault.get(secret)) {
-      throw conflict(`the vault has no secret ${secret} (registry.secret)`, 'credentials_missing');
+      throw conflict(`the vault has no secret ${secret} (the registry integration's secret)`, 'credentials_missing');
     }
     return { ...where, secret };
   }
@@ -351,7 +377,11 @@ export class RegistryService {
     });
     // Only the built-in registry has a pull-only login of its own here; elsewhere the write secret, as before.
     const password = facet.login({ ...use, pullOnly: target.kind === 'builtin' && use.pullOnly === true }).password;
-    if (!password) throw conflict(`the vault has no secret ${target.secret} (registry.secret)`, 'credentials_missing');
+    if (!password)
+      throw conflict(
+        `the vault has no secret ${target.secret} (the registry integration's secret)`,
+        'credentials_missing',
+      );
     return password;
   }
 

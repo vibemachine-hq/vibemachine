@@ -1,50 +1,48 @@
 /**
- * Settings › Registry and Project › Settings › Registry (task VM-206, design docs/design/proposals/VM-248, SPEC
- * §17.40): the `registry.*` keys as `SettingField` rows (the Kind switcher is a `Segmented` as wide as its options;
- * provenance, Reset and the shared Save bar as everywhere), the token as an inline `SecretField`, "What a registry
- * adds" while the kind is none, and Test: login → push → pull of a tiny image through a node, with its result.
+ * Settings › Registry (Integrations › Registry) and Project › Settings › Registry (task VM-206, design
+ * docs/design/proposals/VM-248, SPEC §17.40; Settings v2 VM-1695): the `registry` role picks the integration row images
+ * go to — the built-in registry, a Gitea's Packages, any OCI registry row, or none — staged into the page's Save bar
+ * like every setting. The row holds the address, namespace and credentials (edited on Integrations › Registry; the
+ * built-in registry's address and namespace here). "What a registry adds" while none is picked, and Test: login → push
+ * → pull of a tiny image through a node, with its result.
  */
-import { useMutation, useQuery } from '@tanstack/react-query';
-import type { Node, RegistryTestResult, RegistryUsage } from '@vibem/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Integration, Node, RegistryTestResult, RegistryUsage } from '@vibem/shared';
 import { CircleCheck, CircleMinus, CircleX, LoaderCircle, PlugZap } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
+import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Pill, type Tone } from '../../ui/kit.js';
 import { Button } from '../controls.js';
+import { candidates, SOURCE_LABEL, stagesOverride } from '../integrations/ProjectRoles.js';
+import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
+import { providerLabel } from '../integrations/model.js';
+import { configValue } from './GeneralSettings.js';
 import { REGISTRY_USAGE_KEY } from './RegistryUsageCard.js';
 
-const KIND_HINT: Record<string, string> = {
+/** The role this card sets. */
+export const REGISTRY_ROLE = 'integrations.roles.registry';
+
+/** What kind of registry a row is (the registry service's mapping, VM-1694): builtin, gitea, external; none = no row. */
+export type RegistryKindOf = 'builtin' | 'none' | 'gitea' | 'external';
+
+export function registryKindOf(i: Pick<Integration, 'provider'> | null | undefined): RegistryKindOf {
+  if (!i) return 'none';
+  if (i.provider === 'vibemachine') return 'builtin';
+  return i.provider === 'gitea' ? 'gitea' : 'external';
+}
+
+const KIND_HINT: Record<RegistryKindOf, string> = {
   builtin:
     "VibeMachine's own registry, served by the master on its port over TLS with its internal CA: nothing to set up, and no machine needs insecure-registries.",
-  none: "Each node keeps the images it builds in its own Docker store (today's behaviour).",
-  gitea: 'The container registry of a Gitea git provider (Gitea Packages).',
-  external: 'Any OCI registry: GHCR, Docker Hub, Harbor, a self-hosted registry…',
-};
-
-/** The keys shown for each kind (the token is its own row). */
-const KEYS: Record<string, readonly string[]> = {
-  builtin: ['registry.kind', 'registry.url', 'registry.namespace'],
-  none: ['registry.kind'],
-  // The tokens are setting rows like the others (VM-732), the same for both kinds; the pull token is global only.
-  gitea: [
-    'registry.kind',
-    'registry.provider',
-    'registry.namespace',
-    'registry.username',
-    'registry.secret',
-    'registry.pull_secret',
-  ],
-  external: [
-    'registry.kind',
-    'registry.url',
-    'registry.namespace',
-    'registry.username',
-    'registry.secret',
-    'registry.pull_secret',
-  ],
+  none: 'Each node keeps the images it builds in its own Docker store.',
+  gitea:
+    "The container registry of a Gitea git provider (Gitea Packages): its namespace, login and tokens are set on the Gitea's integration.",
+  external:
+    'An OCI registry (GHCR, Docker Hub, Harbor, GitLab, a self-hosted one): its URL, namespace, login and tokens are set on its integration.',
 };
 
 export const VERDICT: Record<RegistryTestResult['verdict'], { label: string; tone: Tone; note: string }> = {
@@ -94,60 +92,92 @@ export function RegistrySettings({
   editing,
   layer,
   project,
-  inheritHref,
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   layer: 'global' | 'project';
-  /** Project id (project page): the test uses the project's effective setting. */
+  /** Project id (project page): the role picks among the rows allowed for it, and the test uses its registry. */
   project?: string;
-  inheritHref?: ((path: string) => string) | undefined;
 }) {
-  const staged = editing.pending.get('registry.kind');
-  const stored = rows.find((r) => r.path === 'registry.kind');
-  const kind = String(
-    staged?.kind === 'set' ? staged.value : staged?.kind === 'reset' ? stored?.overridden.at(-1)?.value : stored?.value,
+  const integrations = useIntegrations();
+  const all = integrations.data ?? [];
+  const row = rows.find((r) => r.path === REGISTRY_ROLE);
+  const pending = editing.pending.get(REGISTRY_ROLE);
+  const value = configValue(rows, editing, REGISTRY_ROLE);
+  const name = typeof value === 'string' && value ? value : null;
+  const selected = name ? all.find((i) => i.name === name) : undefined;
+  const kind = name ? registryKindOf(selected ?? { provider: name === 'builtin' ? 'vibemachine' : '' }) : 'none';
+  const options = candidates({ kind: 'registry' }, all, project ?? '').filter(
+    (n) => project || all.find((i) => i.name === n)?.allowed_projects.length === 0,
   );
-  const shown = (KEYS[kind] ?? KEYS.none!)
-    .filter((p) => layer === 'global' || p !== 'registry.pull_secret')
-    .map((p) => rows.find((r) => r.path === p))
-    .filter((r): r is ConfigRow => !!r);
-  const dirty = [...editing.pending.keys()].some((p) => p.startsWith('registry.'));
-  const urlRow = rows.find((r) => r.path === 'registry.url');
-  const stagedUrl = editing.pending.get('registry.url');
-  const httpHost = httpRegistryHost(stagedUrl?.kind === 'set' ? stagedUrl.value : urlRow?.value);
+  const shown = [...new Set([...options, ...(name ? [name] : [])])];
+  const projectSet = pending ? pending.kind === 'set' : row?.source === 'project';
+  const inherited = layer === 'project' && !projectSet;
+  const pick = (v: string) => {
+    if (v === '__default') {
+      if (pending) editing.undo(REGISTRY_ROLE);
+      if (row?.source === 'project') editing.edit(REGISTRY_ROLE, { kind: 'reset' });
+      return;
+    }
+    const next = v === '__none' ? null : v;
+    if (layer === 'project' ? stagesOverride(row, next) : JSON.stringify(row?.value ?? null) !== JSON.stringify(next))
+      editing.edit(REGISTRY_ROLE, { kind: 'set', value: next });
+    else editing.undo(REGISTRY_ROLE);
+  };
+  const httpHost = kind === 'external' ? httpRegistryHost(selected?.url) : null;
+  const source = pending ? null : (row?.source ?? 'default');
   return (
     <Card>
       <CardHeader title="Container registry" right={<Pill tone="tx3">owner-only</Pill>} />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
         <span className="block max-w-[72ch]">
           {layer === 'project'
-            ? "Where this project's images live. Override the platform registry to send them elsewhere."
+            ? "Where this project's images live. Pick another registry to send them elsewhere."
             : "Where built images live: project run images and images that pipelines build and deploy; VibeMachine's own images come from GHCR."}
         </span>
       </p>
-      <ConfigTable
-        rows={shown}
-        allRows={rows}
-        layer={layer}
-        pending={editing.pending}
-        selected={editing.selected}
-        onSelect={editing.select}
-        explainInline
-        onEdit={editing.edit}
-        onUndo={editing.undo}
-        errors={editing.fieldErrors}
-        saving={editing.saving}
-        hints={{
-          'registry.kind': KIND_HINT[kind],
-          'registry.secret':
-            kind === 'gitea'
-              ? "Empty: the git provider's own token. A token with read:package and write:package is enough."
-              : 'For GHCR a token with write:packages; for Docker Hub an access token.',
-        }}
-        inheritHref={inheritHref}
-      />
-      {kind === 'external' && httpHost ? (
+      <div className="flex flex-col gap-2 px-4 py-3" data-setting={REGISTRY_ROLE}>
+        <label className="flex min-w-0 flex-col gap-1.5 md:flex-row md:items-center md:gap-3">
+          <span className="text-[13px] font-[650] md:w-40 md:shrink-0">Registry</span>
+          <select
+            aria-label="Container registry"
+            data-testid="registry-role"
+            className="h-9 w-full max-w-sm min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx max-md:h-11"
+            value={inherited ? '__default' : name === null ? '__none' : name}
+            disabled={editing.saving}
+            onChange={(e) => pick(e.target.value)}
+          >
+            {layer === 'project' ? (
+              <option value="__default">{`Use the default (${inheritedName(row) ?? 'none'})`}</option>
+            ) : null}
+            {shown.map((n) => {
+              const i = all.find((x) => x.name === n);
+              return (
+                <option key={n} value={n}>
+                  {i ? `${n} · ${i.provider === 'vibemachine' ? 'built-in' : providerLabel(i.provider)}` : n}
+                </option>
+              );
+            })}
+            <option value="__none">none: each node keeps its images</option>
+          </select>
+          <span className="flex flex-wrap items-center gap-1.5">
+            {source ? (
+              <Pill tone={source === 'project' ? 'ac' : 'tx3'}>
+                {SOURCE_LABEL[source as keyof typeof SOURCE_LABEL] ?? source}
+              </Pill>
+            ) : null}
+            {pending ? <Pill tone="yellow">unsaved</Pill> : null}
+          </span>
+        </label>
+        <p className="max-w-[72ch] text-[12px] text-tx3">{KIND_HINT[kind]}</p>
+        {name && integrations.data && !selected ? (
+          <p className="text-[12px] text-yellow" role="note">
+            {`No integration is named ${name}: pick a registry, or add it on Integrations › Registry.`}
+          </p>
+        ) : null}
+        {selected && kind !== 'builtin' ? <RowSummary i={selected} /> : null}
+      </div>
+      {httpHost ? (
         <p
           role="note"
           data-testid="registry-http-note"
@@ -158,22 +188,54 @@ export function RegistrySettings({
       ) : null}
       {kind === 'none' ? (
         <WhatItAdds />
-      ) : kind === 'builtin' ? (
-        <>
-          <BuiltinInfo />
-          <RegistryTest project={project} dirty={dirty} />
-        </>
       ) : (
         <>
-          <RegistryTest project={project} dirty={dirty} />
+          {kind === 'builtin' ? (
+            <BuiltinInfo row={layer === 'global' && selected?.source === 'builtin' ? selected : undefined} />
+          ) : null}
+          <RegistryTest project={project} dirty={!!pending} />
         </>
       )}
     </Card>
   );
 }
 
-/** The built-in registry (task VM-292): its address and how machines trust it; no credentials to manage. */
-function BuiltinInfo() {
+/** The value a project inherits: the layer below its own (the global default or the platform's). */
+function inheritedName(row: ConfigRow | undefined): string | null {
+  const below = row?.source === 'project' ? row.overridden[0]?.value : row?.value;
+  return typeof below === 'string' && below ? below : null;
+}
+
+/** Address, namespace and login of the picked row (read-only here; edited on its integration). */
+function RowSummary({ i }: { i: Integration }) {
+  const ns = i.settings.registry_namespace ?? i.settings.namespace ?? i.settings.owner ?? i.settings.project;
+  const parts: [string, string][] = [
+    ['URL', i.url ?? '—'],
+    ['Namespace', typeof ns === 'string' && ns ? ns : 'default'],
+    ['Login', i.auth.username ?? 'from the token'],
+  ];
+  return (
+    <div className="flex flex-col gap-1 text-[12px]" data-testid="registry-row">
+      <dl className="grid max-w-[720px] grid-cols-[96px_minmax(0,1fr)] gap-x-2 gap-y-0.5">
+        {parts.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-tx3">{k}</dt>
+            <dd className="min-w-0 font-mono break-all text-tx2">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <Link to="/integrations/registry" className="text-blue hover:underline">
+        {`Edit ${i.name} on Integrations › Registry`}
+      </Link>
+    </div>
+  );
+}
+
+/**
+ * The built-in registry (task VM-292): its address and how machines trust it; no credentials to manage. On the global
+ * card (`row`) the address nodes reach it by and the namespace are edited on the built-in row (VM-1695).
+ */
+function BuiltinInfo({ row }: { row?: Integration | undefined }) {
   // The address from the usage (VM-1581), the same query as the usage card below.
   const usage = useQuery({
     queryKey: REGISTRY_USAGE_KEY,
@@ -196,8 +258,67 @@ function BuiltinInfo() {
         The master serves the registry itself (no extra container). Machines that join and the nodes put the master's CA
         into <span className="font-mono">/etc/docker/certs.d/&lt;address&gt;/ca.crt</span> — no daemon.json change, no
         Docker restart. Nodes get short-lived tokens from the master; there is no token to paste. It holds the images
-        projects build; VibeMachine's own images come from GHCR. Images do not move when you switch kinds.
+        projects build; VibeMachine's own images come from GHCR. Images do not move when you pick another registry.
       </p>
+      {row ? <BuiltinEditor row={row} /> : null}
+    </div>
+  );
+}
+
+/** The built-in row's registry address (empty = the master URL nodes use) and namespace (empty = vibemachine). */
+function BuiltinEditor({ row }: { row: Integration }) {
+  const qc = useQueryClient();
+  const ns = typeof row.settings.namespace === 'string' ? row.settings.namespace : '';
+  const [url, setUrl] = useState(row.url ?? '');
+  const [namespace, setNamespace] = useState(ns);
+  const save = useMutation({
+    mutationFn: () =>
+      api.ops.patchIntegration(
+        {
+          params: { ref: row.id },
+          body: { url: url.trim() || null, settings: namespace.trim() ? { namespace: namespace.trim() } : {} },
+        },
+        { ifVersion: row.version },
+      ),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
+      await qc.invalidateQueries({ queryKey: REGISTRY_USAGE_KEY });
+    },
+  });
+  const changed = url.trim() !== (row.url ?? '') || namespace.trim() !== ns;
+  const field = 'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx max-md:h-11';
+  return (
+    <div className="mt-2.5 flex max-w-[720px] flex-col gap-2" data-testid="registry-builtin-edit">
+      <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
+        <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Address nodes use</span>
+        <input
+          className={field}
+          value={url}
+          placeholder="the master URL nodes use"
+          aria-label="Built-in registry address"
+          onChange={(e) => setUrl(e.target.value)}
+        />
+      </label>
+      <label className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-3">
+        <span className="text-[12px] text-tx2 md:w-40 md:shrink-0">Namespace</span>
+        <input
+          className={field}
+          value={namespace}
+          placeholder="vibemachine"
+          aria-label="Built-in registry namespace"
+          onChange={(e) => setNamespace(e.target.value)}
+        />
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={!changed || save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? 'Saving…' : 'Save address'}
+        </Button>
+        {save.error ? (
+          <span className="text-[12px] text-red" role="alert">
+            {errorMessage(save.error)}
+          </span>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -212,7 +333,7 @@ function WhatItAdds() {
       </ul>
       <p className="mt-2 text-[12px] text-tx3">
         Without one nothing changes: every node builds and keeps its own images. The built-in registry needs no setup —
-        choose builtin; a Gitea git provider has a registry too — choose gitea to use it.
+        pick builtin; a Gitea git provider has a registry too — pick its integration.
       </p>
     </div>
   );

@@ -26,6 +26,7 @@ import {
   notifyChannelsNeeded,
   NOTIFY_CHANNELS_MIGRATION_ID,
 } from '../integrations/notify-channels-migration.js';
+import { migrateRegistry, registryMigrationNeeded, REGISTRY_MIGRATION_ID } from '../integrations/registry-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
@@ -116,6 +117,19 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: notifyChannelsNeeded,
     up: (db) => {
       migrateNotifyChannels(db);
+    },
+  },
+  {
+    // Settings v2 (VM-1695): the registry setting (`registry.*` of every stored layer) moves onto the rows the
+    // `registry` role names and the role; the mirrored registry rows leave the legacy mirror; the config sweep then
+    // drops the keys with a notice. Reads the raw stored layers, so it runs before the app (and its sweep) starts.
+    id: REGISTRY_MIGRATION_ID,
+    title: 'The registry setting (kind, URL, namespace, login, secrets) moves to the registry role and its integration',
+    infrastructure: true,
+    tables: ['integrations', 'integration_legacy_state', 'config', 'projects'],
+    needed: registryMigrationNeeded,
+    up: (db) => {
+      migrateRegistry(db);
     },
   },
 ];

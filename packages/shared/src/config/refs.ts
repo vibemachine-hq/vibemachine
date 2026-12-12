@@ -23,8 +23,6 @@ export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'limits.accounts.*', kind: 'account', onUnknown: 'reject' },
   { path: 'limits.reserved_accounts', kind: 'account', onUnknown: 'reject' },
   { path: 'gate_hooks.*.secret', kind: 'secret', onUnknown: 'warn' },
-  { path: 'registry.secret', kind: 'secret', onUnknown: 'warn' },
-  { path: 'registry.pull_secret', kind: 'secret', onUnknown: 'warn' },
   { path: 'controllers.danger_companion_credential', kind: 'secret', onUnknown: 'warn' },
   // Project slugs (VM-561): a deleted project's slug stays harmless (no checkout), so a warning, not a refusal.
   { path: 'controllers.danger_repos', kind: 'project', onUnknown: 'warn' },

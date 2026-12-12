@@ -21,6 +21,7 @@ import { memoryDb } from './db.js';
 import { startFakeDockerhub, startFakeGhcr, type FakeService } from './fake-cloud-registries.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
 import { describeRegistryFacetContract } from './registry-contract.js';
+import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const refused: FetchLike = () =>
   Promise.reject(Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }));
@@ -254,15 +255,13 @@ describe('external registry settings on ghcr.io and docker.io go through their a
       adapters.registerBuiltin('adapter', new OciRegistryAdapter({ fetch: refused }));
       const svc = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, adapters });
 
-      db.repos.config.put({
-        registry: {
-          kind: 'external',
-          url: 'https://ghcr.io',
-          namespace: 'vibem-org',
-          username: 'vibem-bot',
-          secret: 'GH',
-        },
-      } as never);
+      setRegistry(db, {
+        kind: 'external',
+        url: 'https://ghcr.io',
+        namespace: 'vibem-org',
+        username: 'vibem-bot',
+        secret: 'GH',
+      } as RegistryInput);
       expect(svc.imageAccess(project).access).toMatchObject({
         registry: 'ghcr.io',
         prefix: 'ghcr.io/vibem-org/shop-',
@@ -274,15 +273,13 @@ describe('external registry settings on ghcr.io and docker.io go through their a
         'GET api.github.com/orgs/vibem-org/packages?package_type=container&per_page=100&page=1',
       );
 
-      db.repos.config.put({
-        registry: {
-          kind: 'external',
-          url: 'https://docker.io',
-          namespace: 'vibembot',
-          username: HUB_USER,
-          secret: 'HUB',
-        },
-      } as never);
+      setRegistry(db, {
+        kind: 'external',
+        url: 'https://docker.io',
+        namespace: 'vibembot',
+        username: HUB_USER,
+        secret: 'HUB',
+      } as RegistryInput);
       expect(svc.imageAccess(project).access).toMatchObject({
         registry: 'docker.io',
         prefix: 'docker.io/vibembot/shop-',

@@ -745,10 +745,17 @@ channels, an external registry setting (`registry`, per project `registry-<slug>
 platform still runs on the legacy records until the provider milestones, so: the master mirrors them into the rows at
 start and after old-path writes (a value is re-applied only when its legacy record changed — integration-side edits
 stay, a row the owner deleted is not recreated); writes on a row from `accounts` or `git_providers` (and creating a
-`claude`/`codex` or `gitea`/`github`/`gitlab` integration) go to the account / git provider; rows mirrored from a
-setting (ntfy, Telegram, external registry) answer 409 `legacy_setting` to url/auth/settings/name/allowed-project
-edits and deletes (change the setting); global roles the owner sets go back to the default git provider,
-`notifications.channels` and `registry.*`. Old routes stay as aliases with `Deprecation`, `Sunset` and `Link:
+`claude`/`codex` or `gitea`/`github`/`gitlab` integration) go to the account / git provider; the global `repo_host`
+role the owner sets goes back to the default git provider. Settings v2 retired the settings that rows mirrored: the
+notification channels' (VM-1693) and `registry.*` (VM-1695; data migration `VM-1695-registry`) — their rows are their
+own records (edited like any integration), a config patch carrying the old keys drops them with a notice, and the
+registry is `integrations.roles.registry` (default `builtin`, null = none) naming the row `RegistryService` reads
+(`POST /registry/test`, `/registry/usage|cleanup` and run image access unchanged; a role naming a row that is gone,
+disabled or no registry answers 409 `not_configured`/`incomplete`). The built-in row (`builtin`, provider
+`vibemachine`) takes `PATCH /integrations/builtin {url?, settings?: {namespace?}}` only (the address nodes reach its
+registry by and the namespace; anything else 409 `builtin`). A Gitea row's registry values sit beside the git ones:
+`settings.registry_namespace`, `auth.username`, `auth.extra.registry` (the registry token; empty = the git token) and
+`auth.extra.pull_secret`; registry rows take `auth.extra.pull_secret` (read-only pulls). Old routes stay as aliases with `Deprecation`, `Sunset` and `Link:
 </api/v1/integrations…>; rel="successor-version"` headers (docs/COMPATIBILITY.md): `GET /git/provider`,
 `GET|POST /git/providers`, `PATCH|DELETE /git/providers/:name`, `POST /git/providers/:name/default`, `POST /accounts`,
 `DELETE /accounts/:id`.

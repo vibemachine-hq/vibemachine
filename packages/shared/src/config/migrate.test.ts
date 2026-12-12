@@ -109,6 +109,24 @@ describe('migrateConfigLayer (VM-1601)', () => {
     ]);
   });
 
+  it('drops registry.* with one notice and no values: the registry is the role and its row (VM-1695)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      registry: { kind: 'external', url: 'https://ghcr.io', secret: 'GHCR_TOKEN' },
+      integrations: { roles: { registry: 'registry' } },
+    });
+    expect(doc).toEqual({ integrations: { roles: { registry: 'registry' } } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ key: 'registry', use: 'integrations.roles.registry' });
+    expect(changes[0]!.note).toBe(
+      '`registry` dropped: the registry is the `registry` role and its integration (Settings › Registry, Integrations › Registry)',
+    );
+    expect(changes[0]!.note).not.toContain('GHCR_TOKEN');
+    // The retired prebuild switch keeps its own notice; the emptied object goes without a second one.
+    const prebuild = migrateConfigLayer({ registry: { prebuild_node_images: false } });
+    expect(prebuild.doc).toEqual({});
+    expect(prebuild.changes.map((c) => c.key)).toEqual(['registry.prebuild_node_images']);
+  });
+
   it('every layer reads a stored layer with retired keys (global, project, mode, task)', () => {
     const old = { alternation: { review_gate: false }, schedule: { mode_windows: { dev: ['09:00-17:00'] } } };
     expect(validateConfigOverrides(old)).toEqual({ ok: true, value: {} });

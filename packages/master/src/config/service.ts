@@ -163,15 +163,11 @@ function permissionChanges(before: JsonObject, next: JsonObject): JsonObject[] {
 export { SECRET_SETTING_PATHS, secretSettingPaths } from '../secrets/inline.js';
 
 /**
- * The auto-created secret's name for a setting: `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`, `registry.secret` → `REGISTRY_TOKEN`, `registry.pull_secret` → `REGISTRY_PULL_TOKEN`.
+ * The auto-created secret's name for a setting: `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`.
  */
 export function settingSecretName(path: string): string {
   const parts = path.split('.');
   if (parts[0] === 'gate_hooks') return secretNameFrom(`GATE_${parts[1] ?? ''}_HMAC`);
-  // `registry.secret` → `REGISTRY_TOKEN` (task VM-206), `registry.pull_secret` → `REGISTRY_PULL_TOKEN` (VM-268).
-  if (parts[0] === 'registry' && parts.length === 2 && /(^|_)secret$/.test(parts[1]!)) {
-    return secretNameFrom(`registry_${parts[1]!.replace(/_?secret$/, '')}_token`);
-  }
   const tail = (parts.length > 1 ? parts.slice(1) : parts).join('_').replace(/_secret$/i, '');
   return secretNameFrom(tail);
 }

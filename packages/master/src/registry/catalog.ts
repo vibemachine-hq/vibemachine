@@ -113,7 +113,7 @@ export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } 
     } else if (ch?.scheme === 'basic' && creds) {
       auth = creds;
     } else {
-      throw new CatalogError('unauthorized', 'the registry needs credentials (registry.secret)');
+      throw new CatalogError('unauthorized', 'the registry needs credentials (the secret of its integration)');
     }
     tokens.set(key, auth);
     res = await send(url, { method, headers: { ...headers, authorization: auth } });

@@ -133,7 +133,7 @@ export function registryClient(opts: { fetch?: Fetch; timeoutMs?: number } = {})
     } else if (ch?.scheme === 'basic' && creds) {
       auth = creds;
     } else {
-      throw new TagLookupError('unauthorized', 'the registry needs credentials (registry.pull_secret)');
+      throw new TagLookupError('unauthorized', 'the registry needs credentials (the pull secret of its integration)');
     }
     return call(req.url, init({ authorization: auth }));
   };

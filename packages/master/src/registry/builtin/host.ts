@@ -1,5 +1,5 @@
 /**
- * The address of the built-in registry (task VM-292) when `registry.url` does not set one: the master's own port
+ * The address of the built-in registry (task VM-292) when its integration row's URL does not set one: the master's own port
  * (its TLS side) under the name nodes reach it by — the host of `VIBEM_RUN_MASTER_URL` (deploy scripts set the LAN
  * address there; it is in the internal certificate, VM-81), else the first `VIBEM_PUBLIC_HOSTS` entry. Docker names a
  * registry `host:port`, so the port is always there. Null when neither is set (a join still uses the host the

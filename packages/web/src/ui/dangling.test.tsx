@@ -15,7 +15,13 @@ const check: ConfigCheck = {
   dangling: [
     { layer: 'global', project_id: null, path: 'mcp.dev', kind: 'mcp', names: ['ghost-mcp'] },
     { layer: 'global', project_id: null, path: 'skills.dev', kind: 'skill', names: ['old-skill'] },
-    { layer: 'global', project_id: null, path: 'registry.secret', kind: 'secret', names: ['REG_TOKEN'] },
+    {
+      layer: 'global',
+      project_id: null,
+      path: 'controllers.danger_companion_credential',
+      kind: 'secret',
+      names: ['REG_TOKEN'],
+    },
     { layer: 'global', project_id: null, path: 'limits.account_order', kind: 'account', names: ['claude-old'] },
     { layer: 'shop', project_id: PROJECT, path: 'mcp.dev', kind: 'mcp', names: ['shop-only'] },
   ],
@@ -62,7 +68,7 @@ describe('dangling references in settings (VM-235)', () => {
     const skill = render(field(row('skills.dev', ['old-skill'])));
     expect(skill).toContain('missing skill');
     expect(skill).toContain('href="/settings/skills"');
-    const secret = render(field(row('registry.secret', 'REG_TOKEN')));
+    const secret = render(field(row('controllers.danger_companion_credential', 'REG_TOKEN')));
     expect(secret).toContain('missing secret');
     expect(secret).toContain('href="/settings/secrets"');
     const account = render(field(row('limits.account_order', ['claude-old', 'claude-main'])));
@@ -87,7 +93,7 @@ describe('dangling references in settings (VM-235)', () => {
     expect([...danglingOf(check, null).keys()]).toEqual([
       'mcp.dev',
       'skills.dev',
-      'registry.secret',
+      'controllers.danger_companion_credential',
       'limits.account_order',
     ]);
     expect([...danglingOf(check, PROJECT).keys()]).toEqual(['mcp.dev']);

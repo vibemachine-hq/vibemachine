@@ -292,12 +292,12 @@ describe('run resources (task 212)', () => {
     expect(validateConfigOverrides({ updates: { channel: 'nightly' } }).ok).toBe(false);
   });
 
-  it('a stored registry.prebuild_node_images is dropped, never an error (retired with VM-1581)', () => {
+  it('a stored registry.* is dropped, never an error (retired with VM-1581 and VM-1695)', () => {
     const old = { registry: { kind: 'builtin', prebuild_node_images: false } } as unknown as ConfigOverrides;
-    expect(validateConfigOverrides(old)).toMatchObject({ ok: true, value: { registry: { kind: 'builtin' } } });
-    expect(normalizeConfigLayer(old)).toEqual({ registry: { kind: 'builtin' } });
-    expect(resolveConfig({ global: old }).config.registry).not.toHaveProperty('prebuild_node_images');
-    expect(normalizeConfigLayer({ registry: { kind: 'none' } })).toEqual({ registry: { kind: 'none' } });
+    expect(validateConfigOverrides(old)).toMatchObject({ ok: true, value: {} });
+    expect(normalizeConfigLayer(old)).toEqual({});
+    expect(resolveConfig({ global: old }).config).not.toHaveProperty('registry');
+    expect(resolveConfig({ global: old }).config.integrations.roles.registry).toBe('builtin');
   });
 
   it('tool policies are auto, notify or manual per tool name (task 279)', () => {

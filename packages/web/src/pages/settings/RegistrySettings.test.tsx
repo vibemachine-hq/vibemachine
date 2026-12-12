@@ -1,27 +1,46 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { GitProviderEntry } from '@vibem/shared';
+import type { Integration } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { GIT_PROVIDERS_KEY } from '../../ui/git.js';
-import { httpRegistryHost, RegistrySettings, VERDICT } from './RegistrySettings.js';
+import { INTEGRATIONS_KEY } from '../integrations/query.js';
+import { httpRegistryHost, REGISTRY_ROLE, registryKindOf, RegistrySettings, VERDICT } from './RegistrySettings.js';
 
-const row = (path: string, value: unknown, source = 'default', overridden: ConfigRow['overridden'] = []): ConfigRow =>
-  ({ path, value, source, overridden }) as ConfigRow;
+const row = (value: unknown, source = 'default', overridden: ConfigRow['overridden'] = []): ConfigRow =>
+  ({ path: REGISTRY_ROLE, value, source, overridden }) as ConfigRow;
 
-function rows(kind: string, source = 'default', secret: string | null = null): ConfigRow[] {
-  return [
-    row('registry.kind', kind, source),
-    row('registry.provider', null),
-    row('registry.url', kind === 'external' ? 'https://ghcr.io' : null, source),
-    row('registry.namespace', null),
-    row('registry.username', null),
-    row('registry.secret', secret, secret ? source : 'default'),
-    row('registry.pull_secret', null),
-  ];
-}
+const integration = (name: string, provider: string, extra: Partial<Integration> = {}): Integration =>
+  ({
+    id: `id-${name}`,
+    name,
+    version: 1,
+    provider,
+    kinds: ['registry'],
+    url: null,
+    auth: { method: 'none', secret: null, username: null, extra: {} },
+    settings: {},
+    allowed_projects: [],
+    enabled: true,
+    source: 'owner',
+    migrated_from: null,
+    ...extra,
+  }) as Integration;
+
+const ROWS = [
+  integration('builtin', 'vibemachine', { kinds: ['git', 'registry'], source: 'builtin' }),
+  integration('home', 'gitea', { kinds: ['git', 'registry'], url: 'https://gitea.example.com' }),
+  integration('ghcr', 'ghcr', {
+    url: 'https://ghcr.io',
+    auth: { method: 'basic', secret: 'GHCR_TOKEN', username: 'robot', extra: {} },
+    settings: { owner: 'team' },
+  }),
+  integration('lab', 'oci', { url: 'http://10.0.1.5:3000' }),
+  integration('shop-only', 'oci', { url: 'https://reg.example.com', allowed_projects: ['p1'] }),
+  integration('off', 'oci', { url: 'https://off.example.com', enabled: false }),
+  integration('git-only', 'github', { kinds: ['git'] }),
+];
 
 function editing(pending: [string, PendingEdit][] = []): ConfigEditing {
   return {
@@ -39,95 +58,98 @@ function editing(pending: [string, PendingEdit][] = []): ConfigEditing {
   };
 }
 
-function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'global', client = new QueryClient()) {
+function render(r: ConfigRow[], e = editing(), layer: 'global' | 'project' = 'global', project?: string) {
+  const client = new QueryClient();
+  client.setQueryData(INTEGRATIONS_KEY, ROWS);
   return renderToString(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <RegistrySettings rows={r} editing={e} layer={layer} />
+        <RegistrySettings rows={r} editing={e} layer={layer} {...(project ? { project } : {})} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-describe('Settings › Registry (task VM-206)', () => {
-  it('builtin (default, VM-292): url and namespace rows, the built-in panel and Test, no token rows', () => {
-    const html = render(rows('builtin'));
-    expect(html).toMatch(/aria-checked="true"[^>]*>builtin</);
+const selectedOf = (html: string) => /<option value="([^"]*)" selected=""/.exec(html)?.[1];
+
+describe('Settings › Registry: the registry role picks a row (VM-206, Settings v2 VM-1695)', () => {
+  it('builtin (the default): the role picker, the built-in panel with its address editor, Test', () => {
+    const html = render([row('builtin')]);
+    expect(html).toContain('data-testid="registry-role"');
+    expect(selectedOf(html)).toBe('builtin');
+    expect(html).toContain('platform default');
     expect(html).toContain('data-testid="registry-builtin"');
+    expect(html).toContain('data-testid="registry-builtin-edit"');
     expect(html).toContain('/etc/docker/certs.d/');
-    expect(html).toContain('registry.url');
-    expect(html).toContain('registry.namespace');
-    expect(html).not.toContain('registry.secret');
-    expect(html).not.toContain('registry.pull_secret');
-    expect(html).not.toContain('registry-http-note');
     expect(html).toContain('data-testid="registry-test"');
-  });
-
-  it('none (default): the Kind switcher, what a registry adds, no token and no Test', () => {
-    const html = render(rows('none'));
-    expect(html).toMatch(/role="radiogroup" aria-label="[^"]*"/);
-    expect(html).toMatch(/aria-checked="true"[^>]*>none</);
-    expect(html).toContain('What a registry adds');
     expect(html).not.toContain('registry.secret');
-    expect(html).not.toContain('data-testid="registry-test"');
-  });
-
-  it('gitea: provider, namespace, username rows, the token field and Test', () => {
-    const html = render(rows('gitea', 'global', 'REGISTRY_TOKEN'));
-    for (const k of ['registry.provider', 'registry.namespace', 'registry.username', 'registry.secret']) {
-      expect(html).toContain(k);
-    }
-    expect(html).not.toContain('data-setting="registry.url"');
-    expect(html).toContain('REGISTRY_TOKEN');
-    expect(html).toContain('registry.pull_secret');
-    expect(html).toContain('data-testid="registry-test"');
     expect(html).not.toContain('What a registry adds');
   });
 
-  it('external with an unsaved kind change: URL row, and Test waits for the save', () => {
-    const html = render(rows('none'), editing([['registry.kind', { kind: 'set', value: 'external' }]]));
-    expect(html).toContain('data-setting="registry.url"');
-    expect(html).toContain('Save first: the test uses the saved setting.');
+  it('offers enabled registry rows open to every project, and none; not git-only, disabled or project-only rows', () => {
+    const html = render([row('builtin')]);
+    for (const n of ['builtin', 'home', 'ghcr', 'lab']) expect(html, n).toContain(`<option value="${n}"`);
+    for (const n of ['off', 'git-only', 'shop-only']) expect(html, n).not.toContain(`<option value="${n}"`);
+    expect(html).toContain('none: each node keeps its images');
+    // A project also gets the rows allowed for it, and "use the default".
+    const project = render([row('builtin')], editing(), 'project', 'p1');
+    expect(project).toContain('<option value="shop-only"');
+    expect(project).toContain('Use the default (builtin)');
+    expect(selectedOf(project)).toBe('__default');
   });
 
-  it('a plain-HTTP registry URL warns about insecure-registries; HTTPS does not (VM-291)', () => {
+  it('none: what a registry adds, no Test', () => {
+    const html = render([row(null, 'global')]);
+    expect(selectedOf(html)).toBe('__none');
+    expect(html).toContain('What a registry adds');
+    expect(html).not.toContain('data-testid="registry-test"');
+  });
+
+  it('an external row: its address, namespace and login, a link to edit it, Test', () => {
+    const html = render([row('ghcr', 'global')]);
+    expect(selectedOf(html)).toBe('ghcr');
+    expect(html).toContain('data-testid="registry-row"');
+    expect(html).toContain('https://ghcr.io');
+    expect(html).toContain('team');
+    expect(html).toContain('robot');
+    expect(html).toContain('Edit ghcr on Integrations › Registry');
+    expect(html).not.toContain('GHCR_TOKEN');
+    expect(html).not.toContain('data-testid="registry-builtin"');
+    expect(html).toContain('data-testid="registry-test"');
+  });
+
+  it('an unsaved pick: unsaved, and Test waits for the save', () => {
+    const html = render([row('builtin')], editing([[REGISTRY_ROLE, { kind: 'set', value: 'home' }]]));
+    expect(selectedOf(html)).toBe('home');
+    expect(html).toContain('unsaved');
+    expect(html).toContain('Save first: the test uses the saved setting.');
+    expect(html).toContain('Gitea Packages');
+  });
+
+  it('a project override shows this project; a name no row has warns', () => {
+    const own = render([row('ghcr', 'project', [{ source: 'global', value: 'builtin' }])], editing(), 'project', 'p1');
+    expect(selectedOf(own)).toBe('ghcr');
+    expect(own).toContain('this project');
+    expect(own).toContain('Use the default (builtin)');
+    expect(render([row('gone', 'global')])).toContain('No integration is named gone');
+  });
+
+  it('a plain-HTTP registry row warns about insecure-registries; HTTPS does not (VM-291)', () => {
     expect(httpRegistryHost('http://10.0.1.5:3000')).toBe('10.0.1.5:3000');
     expect(httpRegistryHost('https://ghcr.io')).toBeNull();
     expect(httpRegistryHost(null)).toBeNull();
-    const http = rows('external').map((r) =>
-      r.path === 'registry.url' ? row('registry.url', 'http://10.0.1.5:3000', 'global') : r,
-    );
-    const html = render(http);
+    const html = render([row('lab', 'global')]);
     expect(html).toContain('data-testid="registry-http-note"');
     expect(html).toContain('insecure-registries');
     expect(html).toContain('10.0.1.5:3000');
-    expect(render(rows('external'))).not.toContain('registry-http-note');
-    // Typed but not saved yet: warned already.
-    expect(
-      render(rows('external'), editing([['registry.url', { kind: 'set', value: 'http://reg.example.com' }]])),
-    ).toContain('registry-http-note');
+    expect(render([row('ghcr', 'global')])).not.toContain('registry-http-note');
     expect(VERDICT.insecure_registry.label).toBe('plain HTTP refused');
   });
 
-  it('tokens are setting rows for gitea and external alike; the pull token is global only; provider is a pick list (VM-732)', () => {
-    for (const kind of ['gitea', 'external']) {
-      const html = render(rows(kind));
-      expect(html, kind).toContain('data-setting="registry.secret"');
-      expect(html, kind).toContain('data-setting="registry.pull_secret"');
-      expect(html, kind).not.toContain('Token with package read/write');
-      expect(html, kind).not.toContain('Password or token');
-    }
-    expect(render(rows('gitea'))).toContain('read:package and write:package');
-    expect(render(rows('external'))).toContain('For GHCR a token with write:packages');
-    expect(render(rows('gitea'), editing(), 'project')).not.toContain('data-setting="registry.pull_secret"');
-    const client = new QueryClient();
-    client.setQueryData(GIT_PROVIDERS_KEY, [
-      { name: 'home', kind: 'gitea' },
-      { name: 'gh', kind: 'none' },
-    ] as GitProviderEntry[]);
-    const html = render(rows('gitea'), editing(), 'global', client);
-    expect(html).toContain('<option value="home">home</option>');
-    expect(html).not.toContain('<option value="gh">');
-    expect(html).toContain('>default provider</option>');
+  it('kinds of rows as the registry service maps them', () => {
+    expect(registryKindOf(null)).toBe('none');
+    expect(registryKindOf({ provider: 'vibemachine' })).toBe('builtin');
+    expect(registryKindOf({ provider: 'gitea' })).toBe('gitea');
+    expect(registryKindOf({ provider: 'ghcr' })).toBe('external');
   });
 });
