@@ -491,14 +491,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'checks in dev runs (test runs may still do them).',
       control: sel(['changed_pages', 'off']),
     },
-    'prompt_builder.dev.max_tasks': {
-      label: 'Tasks per dev run',
-      description:
-        'Most tasks a dev run works through before it ends; fewer, fuller runs save start-up overhead. Empty = keep ' +
-        'going while there is work and time.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-      nullLabel: 'while there is work',
-    },
     'prompt_builder.dev.subagents': {
       label: 'Subagents in dev runs',
       description:
@@ -506,11 +498,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'subagents and the agent decides.',
       control: { kind: 'slider', min: 0, max: 8, step: 1 },
       nullLabel: 'not mentioned',
-    },
-    'prompt_builder.test.max_tasks': {
-      label: 'Tasks per test run',
-      description: 'Most review tasks one test run verifies, oldest first. The rest wait for the next test run.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
     },
     'prompt_builder.merge.max_tasks': {
       label: 'Merge tasks per merge run',
@@ -554,22 +541,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('cadence', {
-    'alternation.test_max_hours': {
-      label: 'Test at least every',
+    'cycle.size': {
+      label: 'Cycle size',
       description:
-        'Start a test run when this many hours have passed since the last one and there was dev work since, so ' +
-        'changes do not stay unverified for long.',
-      control: hours,
-      unit: 'h',
-    },
-    'alternation.test_review_threshold': {
-      label: 'Test when this many tasks wait in review',
-      description:
-        'Start a test run as soon as this many tasks wait in review. Lower = faster feedback with more, smaller ' +
-        'test runs; higher = fewer, fuller test runs. A test run also starts when no dev work is left.',
-      control: { kind: 'slider', min: 1, max: 50, step: 1 },
+        'Most tasks one work cycle holds: dev runs take tasks until this many are in progress or in review, then the ' +
+        'next work run is a test run that verifies them (at most this many). Lower = faster feedback with more, ' +
+        'smaller test passes; higher = fewer, fuller ones.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
       basic: true,
       unit: 'tasks',
+    },
+    'cycle.max_hours': {
+      label: 'Close a cycle after',
+      description:
+        'A cycle closes early this many hours after its oldest task reached review, so work does not stay ' +
+        'unverified for long; its tasks still in progress move to the next cycle.',
+      control: hours,
+      unit: 'h',
     },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',

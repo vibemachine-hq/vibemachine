@@ -100,14 +100,22 @@ const DROPPED: readonly {
 }[] = [
   {
     path: ['alternation', 'test_every_runs'],
-    use: 'alternation.test_review_threshold',
-    why: () => 'the count trigger is gone; test runs follow the review queue and `alternation.test_max_hours`',
+    use: 'cycle.size',
+    why: () => 'the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
   },
   {
     path: ['alternation', 'review_gate'],
     use: null,
-    why: () => 'dev runs always stop at a full review queue',
+    why: () => 'dev runs always stop at a full cycle',
   },
+  ...(['dev', 'test'] as const).map((m) => ({
+    path: ['prompt_builder', m, 'max_tasks'],
+    use: 'cycle.size',
+    why: () =>
+      m === 'dev'
+        ? 'dev runs take tasks while the cycle has room (`cycle.size`) and time is left'
+        : 'a test pass verifies at most `cycle.size` tasks of its cycle',
+  })),
   ...(['dev', 'test', 'merge'] as const).map((m) => ({
     path: ['schedule', 'mode_windows', m],
     use: 'schedule.work_windows',
@@ -212,6 +220,46 @@ function migrateVerification(out: Record<string, unknown>, changes: ConfigLayerC
   return next === pb ? out : { ...out, prompt_builder: next };
 }
 
+/**
+ * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_review_threshold` → `cycle.size`,
+ * `test_max_hours` → `cycle.max_hours` (a `cycle.*` set in the same layer wins); any other `alternation` key goes.
+ */
+function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (!('alternation' in out)) return out;
+  const { alternation, ...rest } = out;
+  const cycle: Record<string, unknown> = isPlainObject(rest.cycle) ? { ...rest.cycle } : {};
+  const renames = { test_review_threshold: 'size', test_max_hours: 'max_hours' } as const;
+  if (isPlainObject(alternation)) {
+    for (const [k, v] of Object.entries(alternation)) {
+      const key = `alternation.${k}`;
+      const target = renames[k as keyof typeof renames];
+      if (!target) {
+        changes.push({ key, value: v, use: null, note: `\`${key}\` ${shown(v)} dropped: the setting is gone` });
+        continue;
+      }
+      const use = `cycle.${target}`;
+      const kept = !(target in cycle);
+      if (kept) cycle[target] = v;
+      changes.push({
+        key,
+        value: v,
+        use,
+        note: kept
+          ? `\`${key}\` ${shown(v)} → \`${use}\`${target === 'size' ? ' (the tasks one cycle holds and one test pass verifies)' : ' (counted from the oldest task in review)'}`
+          : `\`${key}\` ${shown(v)} dropped: \`${use}\` is set in the same layer`,
+      });
+    }
+  } else {
+    changes.push({
+      key: 'alternation',
+      value: alternation,
+      use: null,
+      note: `\`alternation\` ${shown(alternation)} dropped: the setting is gone`,
+    });
+  }
+  return Object.keys(cycle).length || 'cycle' in rest ? { ...rest, cycle } : rest;
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -255,6 +303,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
     out = next;
   }
   out = migrateVerification(out, changes);
+  out = migrateCycle(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({
@@ -290,7 +339,8 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
       out = { ...out, resources };
     }
   }
-  return { doc: changes.length ? out : doc, changes };
+  // An `alternation` stored empty goes too (VM-1606): the namespace is gone, nothing to tell the owner.
+  return { doc: changes.length || 'alternation' in doc ? out : doc, changes };
 }
 
 /** Objects the drops emptied (`alternation: {}` after its only key went) are removed; ones stored empty stay. */

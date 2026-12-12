@@ -1,13 +1,22 @@
-// Mode choice (SPEC §6.2, task 47): the rule table, counters from the run history, and the API/run start.
+// Mode choice (SPEC §6.2, task 47; mode choice v2 with work cycles, VM-1606): the rule table, the cycle and counters
+// from tasks and the run history, and the API/run start.
 import type { WorkMode } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
+import type { CycleState } from '../tasks/review-gate.js';
 import { TaskService } from '../tasks/service.js';
 import { chooseMode, runCounters, selectMode, type ModeInput } from './mode.js';
 import { taskMode } from './service.js';
 
 const NOW = Date.parse('2026-11-26T12:00:00.000Z');
 const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+/** A cycle of size 5 with `in_progress` + `review` filled. */
+const cyc = (c: Partial<CycleState> = {}): CycleState => {
+  const size = c.size ?? 5;
+  const in_progress = c.in_progress ?? 0;
+  const review = c.review ?? 0;
+  return { size, max_hours: 4, in_progress, review, room: size - in_progress - review, oldest_review_at: null, ...c };
+};
 const base: ModeInput = {
   forced: null,
   merge: false,
@@ -18,64 +27,56 @@ const base: ModeInput = {
   lastTestAt: null,
   untestedSince: null,
   now: NOW,
-  alternation: { test_max_hours: 4, test_review_threshold: 5 },
+  cycle: cyc(),
 };
 
-describe('chooseMode (SPEC §6.2)', () => {
+describe('chooseMode (SPEC §6.2, mode choice v2 VM-1606)', () => {
   const cases: [string, Partial<ModeInput>, WorkMode | null, RegExp][] = [
-    ['dev task, nothing due', {}, 'dev', /dev task ready/],
+    ['dev task, room', {}, 'dev', /dev task ready \(cycle room 5 of 5\)/],
     ['merge task first', { merge: true, test: true, review: 9 }, 'merge', /merge task/],
     ['merge task before a forced test', { merge: true, forced: 'test' }, 'merge', /merge task/],
     ['forced merge', { merge: true, forced: 'merge' }, 'merge', /forced merge/],
     ['forced test without anything to test', { forced: 'test' }, 'test', /forced test/],
-    ['forced dev although test is due', { forced: 'dev', test: true, review: 7 }, 'dev', /forced dev/],
-    ['review threshold reached', { test: true, review: 5 }, 'test', /5 tasks in review \(threshold 5\)/],
-    ['review below threshold', { test: true, review: 4 }, 'dev', /dev task/],
     [
-      'no count trigger (VM-1601): dev runs since a test alone',
-      { devRunsSinceTest: 9, lastTestAt: hoursAgo(1) },
+      'forced dev although a cycle is full',
+      { forced: 'dev', test: true, cycle: cyc({ review: 5 }) },
+      'dev',
+      /forced dev/,
+    ],
+    [
+      'cycle full, nothing in progress',
+      { test: true, review: 5, cycle: cyc({ review: 5 }) },
+      'test',
+      /cycle full \(5\/5 tasks\), nothing in progress/,
+    ],
+    [
+      'cycle full, tasks still in progress: wait',
+      { test: true, review: 3, cycle: cyc({ review: 3, in_progress: 2 }) },
+      null,
+      /cycle full \(5\/5 tasks\): waiting for 2 tasks in progress/,
+    ],
+    ['room left', { test: true, review: 4, cycle: cyc({ review: 4 }) }, 'dev', /cycle room 1 of 5/],
+    [
+      'closed early: the oldest review task waited max_hours',
+      { test: true, review: 1, cycle: cyc({ review: 1, in_progress: 2, oldest_review_at: hoursAgo(5) }) },
+      'test',
+      /cycle closed: the oldest review task waits 5 h \(max 4 h\)/,
+    ],
+    [
+      'a young review task',
+      { test: true, review: 1, cycle: cyc({ review: 1, oldest_review_at: hoursAgo(1) }) },
       'dev',
       /dev task ready/,
     ],
-    ['1 dev run, recent test', { devRunsSinceTest: 1, lastTestAt: hoursAgo(1) }, 'dev', /dev task/],
     [
-      'max hours since the oldest untested run ended',
-      { devRunsSinceTest: 1, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(5) },
-      'test',
-      /oldest untested run ended 5 h ago \(max 4 h\)/,
-    ],
-    // VM-771: the last test long ago, but the untested work is young.
-    [
-      'last test long ago, untested work young',
-      { devRunsSinceTest: 1, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(1) },
+      'no count trigger: dev runs since a test alone',
+      { devRunsSinceTest: 9, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(9) },
       'dev',
-      /dev task/,
+      /dev task ready/,
     ],
-    ['max hours but no dev run since', { lastTestAt: hoursAgo(50) }, 'dev', /dev task/],
-    [
-      'never tested: hours since the first dev run ended',
-      { devRunsSinceTest: 1, lastTestAt: hoursAgo(6), untestedSince: hoursAgo(4) },
-      'test',
-      /4 h/,
-    ],
-    ['only test work', { dev: false, test: true, review: 1 }, 'test', /no dev task, tasks to verify/],
+    ['only test work', { dev: false, test: true, review: 1, cycle: cyc({ review: 1 }) }, 'test', /no dev task/],
     ['no work at all', { dev: false }, null, /no work/],
-    [
-      'dev runs since test, no dev task, nothing in review',
-      { dev: false, devRunsSinceTest: 3 },
-      null,
-      /no work in any mode/,
-    ],
   ];
-  it('no count trigger (VM-1601): dev work goes on until the threshold, no work or max hours', () => {
-    const at = (input: Partial<ModeInput>) => chooseMode({ ...base, ...input }).mode;
-    expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 3 })).toBe('dev');
-    expect(at({ devRunsSinceTest: 5, lastTestAt: hoursAgo(1), test: true, review: 5 })).toBe('test');
-    expect(at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(1), test: true, review: 1, dev: false })).toBe('test');
-    expect(
-      at({ devRunsSinceTest: 1, lastTestAt: hoursAgo(5), untestedSince: hoursAgo(5), test: true, review: 1 }),
-    ).toBe('test');
-  });
   it.each(cases)('%s', (_name, input, mode, reason) => {
     const c = chooseMode({ ...base, ...input });
     expect(c.mode).toBe(mode);
@@ -92,73 +93,32 @@ describe('chooseMode (SPEC §6.2)', () => {
   });
 });
 
-// VM-771: `test_max_hours` counts from the oldest untested work, not from the last test.
-describe('test due by time after an idle gap (VM-771)', () => {
-  const T = Date.parse('2026-12-05T10:00:00.000Z');
-  const at = (h: number) => new Date(T + h * 3_600_000).toISOString();
-  const alternation = { test_max_hours: 2, test_review_threshold: 5 };
-  function setup() {
+describe('the cycle over a project (VM-1606)', () => {
+  it('counts dev work in progress and in review; merge, design, research and held tasks take no room', () => {
     const db = memoryDb();
     const project = db.repos.projects.create({ slug: 'p', name: 'P' });
-    const node = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
-    db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
-    const run = (mode: WorkMode, start: number, end: number | null = null) => {
-      const r = db.repos.runs.create({
-        project_id: project.id,
-        mode,
-        node_id: node.id,
-        provider: 'claude',
-        model: 'm',
-        effort: 'low',
-      } as never);
-      db.repos.runs.update(r.id, { started_at: at(start), ...(end !== null ? { ended_at: at(end) } : {}) } as never);
-      return r;
-    };
+    const task = (title: string, status: string, extra: Record<string, unknown> = {}) =>
+      db.repos.tasks.create({ project_id: project.id, title, status, ...extra } as never);
+    task('Ready', 'ready');
+    task('Doing', 'in_progress');
+    const reviewed = task('Reviewed', 'review');
+    task('Merge', 'review', { type: 'merge' });
+    task('Research', 'in_progress', { type: 'research' });
+    task('Design', 'review', { type: 'design' });
+    const hold = task('Owner review before merging', 'backlog', { type: 'merge', labels: ['merge', 'untrusted'] });
+    task('Held', 'review', { depends_on: [hold.id] });
+    task('Done', 'verified');
     const tasks = new TaskService({ db });
-    const pick = (h: number) =>
-      selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, T + h * 3_600_000);
-    return { db, run, pick };
-  }
-
-  it('idle for 5 h, a dev run starts: no test while it runs; due 2 h after it ended', () => {
-    const { db, run, pick } = setup();
-    run('test', 0, 0.5);
-    const dev = run('dev', 5);
-    // Running: the other streams' dev runs may start (the choice stays dev).
-    expect(pick(5.1)).toMatchObject({ mode: 'dev', reason: 'dev task ready', inputs: { dev_runs_since_test: 0 } });
-    expect(pick(5.9).mode).toBe('dev');
-    db.repos.runs.update(dev.id, { ended_at: at(6) } as never);
-    expect(pick(6)).toMatchObject({ mode: 'dev', inputs: { dev_runs_since_test: 1, untested_since: at(6) } });
-    expect(pick(7.9).mode).toBe('dev');
-    expect(pick(8)).toMatchObject({ mode: 'test', reason: 'oldest untested run ended 2 h ago (max 2 h)' });
-  });
-
-  it('dev runs ending all the time since the test: due 2 h after the first ended, as before', () => {
-    const { run, pick } = setup();
-    run('test', 0, 0.5);
-    run('dev', 0.6, 1);
-    run('dev', 1.1, 2);
-    run('dev', 2.1, 2.9);
-    run('dev', 3); // running
-    expect(pick(2.9).mode).toBe('dev');
-    expect(pick(3)).toMatchObject({ mode: 'test', inputs: { dev_runs_since_test: 3, untested_since: at(1) } });
-  });
-
-  it('no dev run since the last test: never due by time', () => {
-    const { run, pick } = setup();
-    run('test', 0, 0.5);
-    expect(pick(50)).toMatchObject({ mode: 'dev', inputs: { dev_runs_since_test: 0, untested_since: null } });
-  });
-
-  it('the review threshold still makes it due earlier', () => {
-    const { db, run, pick } = setup();
-    run('test', 0, 0.5);
-    run('dev', 5, 6);
-    const project = db.repos.projects.list()[0]!;
-    for (const title of ['A', 'B', 'C', 'D', 'E']) {
-      db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
-    }
-    expect(pick(6.1)).toMatchObject({ mode: 'test', reason: '5 tasks in review (threshold 5)' });
+    const pick = (now: number) =>
+      selectMode({ repos: db.repos, tasks }, project.id, { cycle: { size: 3, max_hours: 2 } }, null, now);
+    const now = Date.parse(reviewed.updated_at) + 60_000;
+    const choice = pick(now);
+    expect(choice.inputs?.cycle).toMatchObject({ size: 3, in_progress: 1, review: 1, room: 1 });
+    expect(choice).toMatchObject({ mode: 'dev', reason: 'dev task ready (cycle room 1 of 3)' });
+    // The oldest review task (its last change without a move event) waited past max_hours: the cycle closes early.
+    expect(Date.parse(choice.inputs!.cycle.oldest_review_at!)).toBe(Date.parse(reviewed.updated_at));
+    expect(pick(now + 2.1 * 3_600_000)).toMatchObject({ mode: 'test', reason: /cycle closed/ });
+    db.close();
   });
 });
 
@@ -201,8 +161,8 @@ describe('selectMode over tasks and runs', () => {
     });
 
     const tasks = new TaskService({ db });
-    const alternation = { test_max_hours: 4, test_review_threshold: 2 };
-    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
+    const cycle = { size: 2, max_hours: 4 };
+    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { cycle }, null, NOW);
     expect(pick()).toMatchObject({ mode: null, reason: /no work/ });
     // A lone ready mode=test task is dev work, not "no work" (VM-495).
     const check = db.repos.tasks.create({
@@ -221,7 +181,7 @@ describe('selectMode over tasks and runs', () => {
       inputs: { dev_work: true, test_work: false, review: 0, dev_runs_since_test: 1, last_test_at: hoursAgo(3) },
     });
     for (const title of ['A', 'B']) db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
-    expect(pick()).toMatchObject({ mode: 'test', reason: '2 tasks in review (threshold 2)' });
+    expect(pick()).toMatchObject({ mode: 'test', reason: 'cycle full (2/2 tasks), nothing in progress' });
     db.repos.tasks.create({ project_id: project.id, title: 'Merge', type: 'merge', status: 'ready' } as never);
     expect(pick()).toMatchObject({ mode: 'merge', inputs: { merge_work: true } });
     db.close();
@@ -232,10 +192,10 @@ describe('tasks in review no test run can take (VM-1540)', () => {
   it('make no test due on the counters, and the reason says why test waits', () => {
     const held = "review tasks wait for the owner's merge review P-9";
     const pick = (over: Partial<ModeInput>) => chooseMode({ ...base, testHeld: held, ...over });
-    // The review threshold and the max hours would each make a test due.
-    expect(pick({ review: 7, devRunsSinceTest: 3, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(5) })).toEqual({
+    // A full cycle and the max hours would each make a test due.
+    expect(pick({ review: 7, cycle: cyc({ size: 9, review: 7, oldest_review_at: hoursAgo(5) }) })).toEqual({
       mode: 'dev',
-      reason: `dev task ready; test waits: ${held}`,
+      reason: `dev task ready (cycle room 2 of 9); test waits: ${held}`,
     });
     expect(pick({ dev: false, review: 2, devRunsSinceTest: 3 })).toEqual({
       mode: null,
@@ -269,12 +229,12 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     }
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     const tasks = new TaskService({ db });
-    const alternation = { test_max_hours: 4, test_review_threshold: 2 };
-    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
+    const cycle = { size: 2, max_hours: 4 };
+    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { cycle }, null, NOW);
     const why = `review tasks wait for the owner's merge review ${hold.key}`;
     expect(pick()).toMatchObject({
       mode: 'dev',
-      reason: `dev task ready; test waits: ${why}`,
+      reason: `dev task ready (cycle room 2 of 2); test waits: ${why}`,
       inputs: { review: 2, test_work: false, test_held: why },
     });
     // Parallel test sessions count only what a test run can take (the scheduler's testBacklog).
@@ -282,7 +242,7 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     // The owner merges: the hold task is done, the review tasks are test work again.
     db.repos.tasks.update(hold.id, { status: 'done' });
     const after = pick();
-    expect(after).toMatchObject({ mode: 'test', reason: '2 tasks in review (threshold 2)' });
+    expect(after).toMatchObject({ mode: 'test', reason: 'cycle full (2/2 tasks), nothing in progress' });
     expect(after.inputs?.test_held).toBeUndefined();
     expect(tasks.testableCount(project.id)).toBe(2);
     db.close();
@@ -299,8 +259,8 @@ describe('tasks in review no test run can take (VM-1540)', () => {
       depends_on: [dep.id],
     } as never);
     const tasks = new TaskService({ db });
-    const alternation = { test_max_hours: 4, test_review_threshold: 1 };
-    expect(selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW)).toMatchObject({
+    const cycle = { size: 2, max_hours: 4 };
+    expect(selectMode({ repos: db.repos, tasks }, project.id, { cycle }, null, NOW)).toMatchObject({
       mode: 'dev',
       inputs: { test_held: `no task in review can be verified now: ${t.key} waits for ${dep.key} (ready)` },
     });

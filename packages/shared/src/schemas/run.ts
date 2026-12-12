@@ -994,12 +994,20 @@ export const NextModeView = named(
         dev_runs_since_test: z.int().min(0),
         /** The last test run's start; without one (`ever_tested` false) the first dev run's start. */
         last_test_at: Timestamp.nullable(),
-        /** When the oldest untested dev run ended: `test_max_hours` counts from here (VM-771). */
+        /** When the oldest untested dev run ended (VM-771; informational since VM-1606: `cycle` decides). */
         untested_since: Timestamp.nullable().optional(),
         ever_tested: z.boolean().optional(),
-        alternation: z.object({
-          test_max_hours: z.number(),
-          test_review_threshold: z.int(),
+        /**
+         * The filling work cycle (VM-1606): `size`, `max_hours`, dev tasks `in_progress` and in `review`, `room` =
+         * size − both (≤ 0: full), when the oldest of those review tasks moved into review.
+         */
+        cycle: z.object({
+          size: z.int(),
+          max_hours: z.number(),
+          in_progress: z.int().min(0),
+          review: z.int().min(0),
+          room: z.int(),
+          oldest_review_at: Timestamp.nullable(),
         }),
       })
       .optional(),

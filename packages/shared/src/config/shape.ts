@@ -81,9 +81,9 @@ export const CONFIG_SHAPE: ConfigShape = {
     "refresh_after": true,
     "refresh_after_tokens": true
   },
-  "alternation": {
-    "test_max_hours": true,
-    "test_review_threshold": true
+  "cycle": {
+    "size": true,
+    "max_hours": true
   },
   "require_test_verification": true,
   "retrospective": {
@@ -356,13 +356,11 @@ export const CONFIG_SHAPE: ConfigShape = {
     "dev": {
       "verification": true,
       "ui_checks": true,
-      "max_tasks": true,
       "subagents": true,
       "forbid": true,
       "extra": true
     },
     "test": {
-      "max_tasks": true,
       "verification": true,
       "may_write_tests": true,
       "focus": true,

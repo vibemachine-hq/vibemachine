@@ -154,6 +154,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'a4a8f3626c46c54f244aa8562b9dc8f0649afa717692520380fa237489f73575', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '523bc4ef2f4dbb353654166918d89c5f7610beb3ef0746f383be47c377d5b629', // task VM-1310 (secret-scan: allow marker on fake test values)
     'e4700c54f40003ce863f90a02c0995ead0e1688ca23a89be946e9025504225d2', // task VM-1604 (task review syncs merge_to, pushes and merges the task)
+    'c68e710605373d131b1fef1c8c3f86eaf5b64bc1ce368306330947912faa049a', // task VM-1606 (cycle_full ends the run; no per-run task cap)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -188,6 +189,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '8ebcd9b70d148014474875c532bbe3180a2906a40b73c42f3a0d267166053cb5', // task VM-1437 (the gate with its default e2e selection)
     '80a74ff5ff48d5bd92cef74a4cb4b8b5b6e206e53daf9c812be321209555f611', // task VM-1498 (project test rules; moved to CLAUDE.md, VM-1547)
     'e79a6cd836091719675e552a917f5d44354bd48652b29bc7da510e5c548bb218', // task VM-1602 (verification levels; projects without a web UI skip browser checks)
+    '25aa436ed3b970d0faa16e83255e4621058ddb81e5dd7fd49da113a3592c1afb', // task VM-1606 (a test pass verifies its work cycle)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

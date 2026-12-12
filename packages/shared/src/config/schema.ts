@@ -334,13 +334,15 @@ function build() {
       /** Absolute threshold of before VM-78; when set it still wins over `refresh_after`. */
       refresh_after_tokens: z.number().int().positive().nullable(),
     }),
-    alternation: obj({
-      test_max_hours: z.number().positive(),
-      /**
-       * At this many tasks in review the next work run is a test run, and a dev run that already claimed a task takes
-       * no new one and ends (the review-queue gate, VM-88; always on since VM-1601).
-       */
-      test_review_threshold: z.number().int().positive(),
+    /**
+     * Work cycles (task VM-1606, proposal VM-1592 §4.5): a cycle is a batch of at most `size` tasks dev runs take and
+     * one test pass verifies. Room = `size` − the tasks in the filling cycle (dev tasks in progress or in review, not
+     * verified yet); without room `tasks/next` and `start` answer 409 `cycle_full` and the next work run is a test
+     * run. A cycle closes early `max_hours` after its oldest task reached review.
+     */
+    cycle: obj({
+      size: z.number().int().min(1).max(100),
+      max_hours: z.number().positive(),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -715,8 +717,6 @@ function build() {
         verification: z.enum(DEV_VERIFICATION),
         /** Real-browser checks of changed pages. */
         ui_checks: z.enum(['changed_pages', 'off']),
-        /** Most tasks per run (null = while there is work). */
-        max_tasks: z.number().int().min(1).max(100).nullable(),
         /** Parallel subagents the agent may use (null = not mentioned, 0 = none). */
         subagents: z.number().int().min(0).max(8).nullable(),
         /** Actions the agent must not take. */
@@ -724,8 +724,6 @@ function build() {
         extra: extraText,
       }),
       test: obj({
-        /** Most review tasks a test run verifies, oldest first (task 532). */
-        max_tasks: z.number().int().min(1).max(100),
         /**
          * What one test pass runs (task VM-1602): `queue` = per task its acceptance, the tests covering its changes, the
          * e2e specs its handoff names plus the affected tier and browser checks of the pages it changed; `full` = also
@@ -1513,7 +1511,7 @@ export const DEFAULT_CONFIG: Config = {
     refresh_after: 0.8,
     refresh_after_tokens: null,
   },
-  alternation: { test_max_hours: 4, test_review_threshold: 10 },
+  cycle: { size: 10, max_hours: 4 },
   require_test_verification: true,
   retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
@@ -1716,13 +1714,11 @@ export const DEFAULT_CONFIG: Config = {
     dev: {
       verification: 'targeted',
       ui_checks: 'changed_pages',
-      max_tasks: 10,
       subagents: null,
       forbid: [],
       extra: null,
     },
     test: {
-      max_tasks: 10,
       verification: 'full',
       may_write_tests: true,
       focus: [],

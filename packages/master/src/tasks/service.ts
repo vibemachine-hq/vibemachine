@@ -1788,6 +1788,12 @@ export class TaskService {
     /** `duplicateOf`: a run cancelling a duplicate (task VM-243). */
     opts: { blockedBy?: InboxItem; duplicateOf?: string } = {},
   ): Task {
+    // A run starting a task the master already started for it at dispatch (a merge run's, VM-195; a dev run's first,
+    // VM-1606) gets it as it is: `start` is idempotent for the run that holds it.
+    if (action === 'start' && who.kind === 'run' && who.runId && task.status === 'in_progress') {
+      const fresh = this.repos.tasks.get(task.id);
+      if (fresh?.status === 'in_progress' && this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return fresh;
+    }
     return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 

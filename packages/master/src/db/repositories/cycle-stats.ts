@@ -92,6 +92,23 @@ export function cycleStatsRepository({ db }: RepoContext) {
       return rows.map(({ type, ...r }) => ({ ...r, conflict: type === 'task.merge_conflict' }));
     },
 
+    /** When each of `taskIds` last moved into review (`task.updated` with `to: review`, VM-1606); absent = never. */
+    reviewEnteredAt(taskIds: readonly string[]): Record<string, string> {
+      const out: Record<string, string> = {};
+      for (let i = 0; i < taskIds.length; i += 500) {
+        const ids = taskIds.slice(i, i + 500);
+        const rows = db.all<{ task_id: string; ts: string }>(sql`
+          SELECT task_id, max(ts) AS ts FROM events
+          WHERE type = 'task.updated' AND task_id IN (${sql.join(
+            ids.map((id) => sql`${id}`),
+            sql`, `,
+          )}) AND json_extract(data, '$.to') = 'review'
+          GROUP BY task_id`);
+        for (const r of rows) out[r.task_id] = r.ts;
+      }
+      return out;
+    },
+
     /** Task moves into review, to ready and verifications in `[since, until)`, oldest first. */
     taskMoves(projectId: string, since: string, until: string): CycleTaskMoveRow[] {
       return db.all<CycleTaskMoveRow>(sql`

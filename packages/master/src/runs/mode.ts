@@ -1,16 +1,17 @@
 /**
- * Mode choice at run start (SPEC §6.2, task 47): `merge` when a merge task is actionable → the owner's forced mode
- * (`vibem run start --mode …`, once) → `test` when it is due (≥ `test_review_threshold` tasks in review, or
- * `test_max_hours` after the oldest untested dev run ended — VM-771: untested work is never older than that, not "a
- * test every n hours of wall clock") or when there is only test
- * work → `dev` when a dev task is actionable → nothing (no work in any mode). The counters come from the run history;
- * nothing extra is stored. Tasks in review that no test run can take (VM-1540: behind a merge held for the owner's
- * review, unmerged, waiting for a dependency) make no test due: the choice says why test waits instead.
+ * Mode choice at run start (SPEC §6.2; mode choice v2 since VM-1606, proposal VM-1592 §4.5): `merge` when a merge task
+ * is actionable → the owner's forced mode (`vibem run start --mode …`, once) → `test` when a work cycle is ready to
+ * test: full (`cycle.size` tasks in progress or review) with nothing in progress, closed early because its oldest
+ * review task waited `cycle.max_hours`, or no dev work left → `dev` while the cycle has room and a dev task is
+ * actionable → nothing. The cycle is computed from task states (`tasks/review-gate.ts`); nothing extra is stored.
+ * Tasks in review that no test run can take (VM-1540: behind a merge held for the owner's review, unmerged, waiting
+ * for a dependency) make no test due: the choice says why test waits instead.
  */
-import { type Config, type NextModeView, type ScheduledMode, type Task, type WorkMode } from '@vibem/shared';
+import { type Config, type NextModeView, type ScheduledMode, type WorkMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
+import { cycleState, isMergeHold, type CycleState } from '../tasks/review-gate.js';
 
 export interface ModeInput {
   /** Explicit mode of this start (the owner's one-time force); null = choose. */
@@ -36,7 +37,8 @@ export interface ModeInput {
   /** When the oldest of those dev runs ended: the age of the oldest untested work (VM-771); null without one. */
   untestedSince: string | null;
   now: number;
-  alternation: Config['alternation'];
+  /** The filling work cycle (VM-1606). */
+  cycle: CycleState;
 }
 
 export interface ModeChoice<M extends ScheduledMode = WorkMode> {
@@ -67,27 +69,34 @@ function chooseOpen(i: ModeInput): ModeChoice {
 
 function chooseUnheld(i: ModeInput): ModeChoice {
   if (i.merge) return { mode: 'merge', reason: 'a merge task is waiting' };
-  const a = i.alternation;
-  // Something to test: tasks in review/test tasks, or dev runs since the last test (the suites run anyway) — not when
-  // every task in review waits for something a test run cannot do (VM-1540): such a run would end at once.
-  if (!i.testHeld && (i.test || i.devRunsSinceTest > 0)) {
-    if (i.review >= a.test_review_threshold) {
-      return { mode: 'test', reason: `${i.review} tasks in review (threshold ${a.test_review_threshold})` };
+  const c = i.cycle;
+  const filled = c.in_progress + c.review;
+  // A cycle ready to test (VM-1606) — not when every task in review waits for something a test run cannot do
+  // (VM-1540): such a run would end at once.
+  if (!i.testHeld && i.test) {
+    if (c.room <= 0 && c.in_progress === 0) {
+      return { mode: 'test', reason: `cycle full (${filled}/${c.size} tasks), nothing in progress` };
     }
-    // Counted from the oldest untested work, not the last test (VM-771): after an idle gap the first dev run does not
-    // make a test due at once.
-    if (i.devRunsSinceTest > 0 && i.untestedSince) {
-      const hours = (i.now - Date.parse(i.untestedSince)) / 3_600_000;
-      if (hours >= a.test_max_hours) {
+    // Closed early: counted from the oldest task in review, so untested work is never older than max_hours.
+    if (c.oldest_review_at) {
+      const hours = (i.now - Date.parse(c.oldest_review_at)) / 3_600_000;
+      if (hours >= c.max_hours) {
         return {
           mode: 'test',
-          reason: `oldest untested run ended ${Math.floor(hours)} h ago (max ${a.test_max_hours} h)`,
+          reason: `cycle closed: the oldest review task waits ${Math.floor(hours)} h (max ${c.max_hours} h)`,
         };
       }
     }
+    if (!i.dev) return { mode: 'test', reason: 'no dev task, tasks to verify' };
   }
-  if (!i.dev && i.test) return { mode: 'test', reason: 'no dev task, tasks to verify' };
-  if (i.dev) return { mode: 'dev', reason: 'dev task ready' };
+  if (i.dev && c.room > 0) return { mode: 'dev', reason: `dev task ready (cycle room ${c.room} of ${c.size})` };
+  if (i.dev) {
+    const waiting = c.in_progress
+      ? `: waiting for ${c.in_progress} task${c.in_progress === 1 ? '' : 's'} in progress`
+      : ', waiting for a test pass';
+    return { mode: null, reason: `cycle full (${filled}/${c.size} tasks)${waiting}` };
+  }
+  if (i.test) return { mode: 'test', reason: 'no dev task, tasks to verify' };
   return { mode: null, reason: 'no work in any mode' };
 }
 
@@ -116,11 +125,11 @@ export function runCounters(
 /** {@link chooseMode} over a project's tasks and runs. */
 export function selectMode(
   deps: {
-    repos: Pick<Repositories, 'runs' | 'tasks'> & Partial<Pick<Repositories, 'inbox'>>;
+    repos: Pick<Repositories, 'runs' | 'tasks'> & Partial<Pick<Repositories, 'inbox' | 'cycleStats'>>;
     tasks: Pick<TaskService, 'next'>;
   },
   projectId: string,
-  config: Pick<Config, 'alternation'>,
+  config: Pick<Config, 'cycle'>,
   forced: WorkMode | null,
   now: number,
 ): ModeChoice {
@@ -134,7 +143,7 @@ export function selectMode(
     review: reviewCount(deps.repos, projectId),
     ...counters,
     now,
-    alternation: config.alternation,
+    cycle: cycleState(deps.repos, projectId, config.cycle),
   };
   if (input.review > 0 && !input.test) input.testHeld = heldReview(deps, projectId);
   const choice = chooseMode(input);
@@ -157,14 +166,10 @@ export function selectMode(
       last_test_at: input.lastTestAt,
       untested_since: input.untestedSince,
       ever_tested: tested,
-      alternation: config.alternation,
+      cycle: input.cycle,
     },
   };
 }
-
-/** Open hold tasks of merges held for the owner's review (VM-856): type merge, labelled `untrusted`. */
-const isMergeHold = (t: Task | undefined): t is Task =>
-  !!t && t.type === 'merge' && t.labels.includes('untrusted') && !['done', 'cancelled'].includes(t.status);
 
 /**
  * Why the project's tasks in review cannot be verified now (VM-1540), for a project with some in review and no test

@@ -2872,13 +2872,14 @@ export async function buildApp({
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) =>
             new TaskService({ db, laneScope, pausedLanes }).next(projectId, mode, { runId }),
-          // A merge run's task is started when the run is dispatched (VM-195), held by the run.
+          // A merge run's task (VM-195) and a dev run's first one while the cycle has room (VM-1606) are started when the run
+          // is dispatched, held by the run.
           startTask: (task, run) =>
             new TaskService({ db, laneScope, ...(bus ? { events: bus } : {}) }).act(
               task,
               'start',
               { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode },
-              'started by the master when the merge run was dispatched',
+              `started by the master when the ${run.mode} run was dispatched`,
             ),
           nodes: nodeService,
           runs: runService,

@@ -34,9 +34,11 @@ export const ERROR_CODES = [
   'confirmation_rejected',
   'confirmation_invalid',
   /**
-   * A dev run that already claimed a task asked for another while the review queue is at `test_review_threshold`
-   * (409, task VM-88): `details {review, threshold}`; finish the current task and end the run.
+   * A dev run asked for a task that is not its own while the work cycle has no room (409, task VM-1606):
+   * `details {size, room, in_progress, review, alias, threshold}`; finish the current task, hand it over and end the run.
    */
+  'cycle_full',
+  /** The name of `cycle_full` before VM-1606 (kept for one release; the master answers `cycle_full`). */
   'review_queue_full',
   /**
    * A work run with less than `modes.<mode>.min_minutes_for_new_task` left asked for a task it has not claimed (409,

@@ -27,6 +27,7 @@ import {
   type ConfigOverrides,
   type EventEnvelope,
   type Lane,
+  type NextModeView,
   type Project,
   type Run,
   type RunStart,
@@ -1227,17 +1228,12 @@ export function waitReasons(input: {
     if (blocker) out.push(`merge waits: ${runRef(blocker)} running${oneStream ? ' (one stream)' : ''}`);
     else if (merging) out.push('merge waits: merges of ended runs are in flight');
     const i = choice.inputs;
-    const testDue =
-      i !== undefined &&
-      !i.test_held &&
-      i.review > 0 &&
-      i.review >= i.alternation.test_review_threshold &&
-      (i.test_work || i.dev_runs_since_test > 0);
+    const testDue = i !== undefined && !i.test_held && i.test_work && cycleReady(i.cycle);
     if (testDue && !testing) out.push(`test waits: merge pending (${i.review} tasks in review)`);
   } else if (choice.mode === 'merge' && !testing) {
     // The merge run is active; a due test follows it.
     const i = choice.inputs;
-    if (i && !i.test_held && i.review > 0 && i.review >= i.alternation.test_review_threshold) {
+    if (i && !i.test_held && i.test_work && cycleReady(i.cycle)) {
       out.push(`test waits: ${runRef(mergeRun!)} running`);
     }
   } else if (choice.mode === 'test' && !testing) {
@@ -1283,4 +1279,9 @@ export function limitWaitOnly(part: string): boolean {
   return (
     accounts.length > 0 && accounts.every((a) => /^\S+ limited until \S+( \(provider window at 100 ?%\))?$/.test(a))
   );
+}
+
+/** A full work cycle with nothing in progress: a test pass is due (VM-1606). */
+function cycleReady(c: NonNullable<NextModeView['inputs']>['cycle']): boolean {
+  return c.room <= 0 && c.in_progress === 0;
 }

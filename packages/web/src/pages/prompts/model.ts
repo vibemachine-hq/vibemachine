@@ -80,10 +80,7 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     { title: 'Allowed actions', options: [FORBID] },
     {
       title: 'Session',
-      options: [
-        { key: 'max_tasks', label: 'Tasks per run', kind: 'count', max: 100, none: 'while there is work' },
-        { key: 'subagents', label: 'Parallel subagents', kind: 'count', max: 8, none: 'not mentioned' },
-      ],
+      options: [{ key: 'subagents', label: 'Parallel subagents', kind: 'count', max: 8, none: 'not mentioned' }],
     },
   ],
   test: [
@@ -104,13 +101,6 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
         },
         { key: 'may_write_tests', label: 'May add or fix tests (never product code)', kind: 'bool' },
         { key: 'focus', label: 'Exploratory focus', kind: 'list', hint: 'One area per line.' },
-        {
-          key: 'max_tasks',
-          label: 'Review tasks per run',
-          kind: 'count',
-          max: 100,
-          hint: 'One test run verifies this many tasks in review, oldest first.',
-        },
       ],
     },
     { title: 'Allowed actions', options: [FORBID] },

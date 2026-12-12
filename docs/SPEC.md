@@ -1555,7 +1555,7 @@ modes:
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
 #   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
 controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
-alternation: { test_max_hours: 4, test_review_threshold: 10 }   # the review-queue gate at the threshold is always on (§6.2, VM-1601)
+cycle: { size: 10, max_hours: 4 }   # work cycles (§6.2, VM-1606): dev room, the cycle_full gate and when a test pass starts
 require_test_verification: true
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
@@ -1678,7 +1678,7 @@ project's page the box finds only what the project can set, inherited values mar
 search on the platform page (VM-1020).
 
 **Retired settings (task VM-1601, workflow v2, owner 2026-12-11; proposal VM-1592 §4.4, §6).** Gone:
-`alternation.test_every_runs`, `alternation.review_gate` (the review-queue gate is always on, §6.2) and
+`alternation.test_every_runs`, `alternation.review_gate` (the cycle gate is always on, §6.2) and
 `schedule.mode_windows.{dev,test,merge}` (use `schedule.work_windows`). Derived from `modes.<m>.max_run_minutes` for
 all five modes (`runTimings`): `min_minutes_for_new_task` = min(30, ⌊max_run_minutes / 4⌋) and `warn_before_minutes`
 = min(15, ⌊max_run_minutes / 4⌋) (dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15);
@@ -1698,7 +1698,9 @@ The older mappings (pre-212 resource keys, `updates.channel: main`, `registry.pr
 `updates.auto_apply`) go through the same path. Later workflow v2 tasks add their rows to the same table: VM-1602
 merges `prompt_builder.dev.targeted_tests|full_gate|allow_e2e` into `prompt_builder.dev.verification` and
 `prompt_builder.test.full_suite|browser_checks` into `prompt_builder.test.verification` (§6.3.1 "Verification
-levels").
+levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` and `alternation.test_max_hours` →
+`cycle.max_hours` (the whole `alternation` namespace goes; an `alternation` stored empty is removed silently) and drops
+`prompt_builder.dev.max_tasks` and `prompt_builder.test.max_tasks` (§6.2 "Mode choice v2 with work cycles").
 
 ## 6. Runs
 
@@ -1870,14 +1872,18 @@ with Remove under the project header. `GET /scheduler` (per project) and `vibem 
 scheduler's reason then reads "the project is paused — pause point reached: <label>: automatic runs stopped; …". Project controllers get
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
-`merge` if a merge task exists (a due test then waits for the merge run, which starts beside dev runs — §17.35,
-VM-506) → `test` if forced, or `test_max_hours` after the oldest untested dev run ended, or ≥ `test_review_threshold` tasks in
-`review`, or no dev task available but review tasks exist → otherwise `dev`. Owner can force a mode once (`vibem run
-start --mode test`). Task 47: counters come from the run history; a time-based test needs a dev run since the last
-test (the count trigger `test_every_runs` is gone, VM-1601). VM-771: only dev runs that **ended** after the last test run started count (a running one has produced
-nothing to test), and the time trigger counts from the end of the oldest of them (`inputs.untested_since`), not from
-the last test — "untested work is never older than `test_max_hours`", so after an idle gap the first dev run does not
-make a test due at once and hold the other streams (reason `oldest untested run ended 2 h ago (max 2 h)`); a start without a mode and without work runs `dev`; `vibem run mode` (`GET /projects/:id/next-mode`) shows
+**Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5):** `merge` if a merge task exists (a due test
+then waits for the merge run, which starts beside dev runs — §17.35, VM-506) → `test` if forced, or when a **work cycle**
+is ready to test: full (`cycle.size` dev tasks in progress or in review, default 10) with nothing in progress, closed
+early because its oldest review task waited `cycle.max_hours` (default 4; counted per task from its move into review:
+"untested work is never older than max_hours", VM-771), or no dev task left but review tasks exist → `dev` while the
+cycle has room and a dev task is actionable → nothing (`cycle full (10/10 tasks): waiting for 2 tasks in progress`).
+Owner can force a mode once (`vibem run start --mode test`). The cycle is computed from task states (the stored cycle
+record comes with workflow v2 T8): **room** = `cycle.size` − dev tasks `in_progress` − dev tasks in `review`; merge,
+design and research tasks ride along with a test pass but take no room, designs waiting for their review item and
+tasks behind an owner's merge hold (VM-856) count for neither. Run counters (dev runs since the last test, VM-771)
+stay in the inputs for information only; a start without a mode and without work runs `dev`; `vibem run mode` (`GET
+/projects/:id/next-mode`, `inputs.cycle {size, max_hours, in_progress, review, room, oldest_review_at}`) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
@@ -1891,22 +1897,29 @@ hold task is done) the next pass starts the test. Parallel test sessions (VM-333
 can take. An owner-forced test (`--mode test`) still runs.
 **Mode windows** (task VM-188, `schedule.mode_windows.{dev,test,merge}`) were removed by workflow v2 (VM-1601):
 `schedule.work_windows` holds every mode of a project; stored values are dropped with a notice (§5 "Retired settings").
-**Batching (task 532, owner M5.5 feedback):** fewer, fuller runs. A dev run keeps taking tasks (`vibem next`, a task
-whose dependencies are in review and merged is ready, VM-923) until there is none or `prompt_builder.dev.max_tasks` (default 10) are
-done; a test run verifies the whole review queue — its prompt lists every task in review, oldest first, up to
-`prompt_builder.test.max_tasks` (default 10), each with its latest handoff (≤ 800 chars) and the owner's answered
-inbox items linked to it (≤ 300 chars each; task VM-140) — instead of only the task the run started for. The test
-prompt states the loop (task VM-511): take a task with `vibem next`, verify or reject it, call `vibem next` again; end
-only when it has no task, `max_tasks` are settled or it answers `too_late_in_run`, and say which in the summary. A test
-run that writes its summary while tasks still wait for it and time is left is told once to continue (the `continue`
-answer of `POST /runs/:id/summary`, event `run.continue_nudge`); run stats count the tasks per test run (`test_tasks`). A test run starts when ≥ `test_review_threshold` (default 10) tasks wait in review, no dev work is left, or
-`test_max_hours` passed. One work run per project at a time, so no second test run is queued beside one. The run
-list (UI, `vibem run ls`) shows how many tasks each run worked on (`run.task_ids`). **Review-queue gate (task
-VM-88):** once the review queue reaches `test_review_threshold`, a dev run that already claimed a task takes no new
-one — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` of another task answer 409
-`review_queue_full {review, threshold}` — and its prompt tells it to finish the current task, write the handoff and
-end the run, so the scheduler's next choice is the test run. A dev run's first task is never gated (an owner-forced
-dev run still works); test runs and the owner are not gated. A task the run filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
+**Batching (task 532, owner M5.5 feedback; cycles VM-1606):** fewer, fuller runs. A dev run keeps taking tasks
+(`vibem next`, a task whose dependencies are in review and merged is ready, VM-923) while the work cycle has room and
+time is left (no per-run cap; `prompt_builder.dev.max_tasks` is gone); a test pass verifies its cycle — its prompt lists
+the tasks in review, oldest first, up to `cycle.size` (`prompt_builder.test.max_tasks` is gone), each with its latest
+handoff (≤ 800 chars) and the owner's answered inbox items linked to it (≤ 300 chars each; task VM-140) — instead of
+only the task the run started for. The test prompt states the loop (task VM-511): take a task with `vibem next`, verify
+or reject it, call `vibem next` again; end only when it has no task, the cycle's tasks are settled or it answers
+`too_late_in_run`, and say which in the summary. A test run that writes its summary while tasks still wait for it and
+time is left is told once to continue (the `continue` answer of `POST /runs/:id/summary`, event `run.continue_nudge`;
+not after `cycle.size` settled); run stats count the tasks per test run (`test_tasks`). One work run per project at a
+time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
+worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606):** without room, a dev run asking for a task that is
+not its own — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` — gets 409
+`cycle_full {size, room, in_progress, review, alias: review_queue_full, threshold}` (`review_queue_full` was its name;
+kept in the error list for one release) and its prompt tells it to finish the current task, hand it over and end the
+run, so the scheduler's next choice is a test pass. This holds for a run's first task too: the scheduler **starts a dev
+run's first task at dispatch** while the cycle has room (as merge runs do, VM-195), so a queued run holds its slot, and
+`start` of a task the master already started for the run is a no-op. The room check and the start run in one
+synchronous step on the master (one SQLite transaction), so parallel runs never overshoot (with room 1 and three idle
+streams one run gets the task; the others end at `cycle_full`). Test runs and the owner are not gated. A task the run
+filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
+`tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
+is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
 
 **Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
 pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over

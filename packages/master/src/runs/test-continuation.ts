@@ -1,7 +1,7 @@
 /**
  * Test runs verify the whole review queue (task VM-511). Sonnet test runs kept ending after one verified task while
  * many waited, so a test run that writes its summary while `vibem next` would still give it a task, time is left and
- * `prompt_builder.test.max_tasks` is not reached gets one continuation nudge: the summary is stored, and the answer
+ * `cycle.size` (VM-1606; `prompt_builder.test.max_tasks` before) is not reached gets one continuation nudge: the summary is stored, and the answer
  * (printed by `vibem summary`) tells it how many tasks still wait. Once per run (`run.continue_nudge` event).
  */
 import { resolveConfig, type ConfigOverrides, type Run } from '@vibem/shared';
@@ -56,7 +56,7 @@ export function settledByRun(repos: Pick<Repositories, 'events'>, run: Run): num
 
 /**
  * The nudge for a test run that writes its summary (task VM-511), or null: not a running test run, nudged before,
- * near its deadline (`min_minutes_for_new_task`), `max_tasks` settled, or nothing left for it. Records the nudge.
+ * near its deadline (`min_minutes_for_new_task`), `cycle.size` settled, or nothing left for it. Records the nudge.
  */
 export function testContinuation(
   deps: TestContinuationDeps,
@@ -75,7 +75,7 @@ export function testContinuation(
     maxTasks = resolveConfig({
       global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
-    }).config.prompt_builder.test.max_tasks;
+    }).config.cycle.size;
   } catch {
     return null;
   }
@@ -92,7 +92,7 @@ export function testContinuation(
   const message =
     `Not done yet: ${tasks} still wait${waiting === 1 ? 's' : ''} in review and time is left (you settled ${settled} ` +
     `of at most ${maxTasks}). Continue with \`vibem next\`: verify or reject each task it gives you, then call ` +
-    '`vibem next` again. End only when it has no task, the max_tasks limit is reached or it answers ' +
+    '`vibem next` again. End only when it has no task, the cycle size is reached or it answers ' +
     '`too_late_in_run`; then write the summary again and say which of these ended the run.';
   const event = {
     type: CONTINUE_NUDGE_EVENT,

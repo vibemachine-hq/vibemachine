@@ -92,7 +92,7 @@ describe('CLI polish (task 303)', () => {
     } as never);
     const res = await vibem(['run', 'mode', '-p', 'never']);
     expect(res.code).toBe(0);
-    expect(res.out[1]).toContain('last test: never  oldest untested: 2026-11-26T03:01:00.000Z (max 4 h)');
+    expect(res.out[1]).toContain('last test: never  oldest in review: none (max 4 h)');
   });
 
   it('empty listings say so, with the unmanaged count and the inventory age', async () => {

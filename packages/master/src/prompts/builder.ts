@@ -184,9 +184,9 @@ function step(n: number, text: string): string {
   return out.join('\n');
 }
 
-/** Dev runs stop taking tasks at a full review queue (task VM-88): `vibem next` answers 409 `review_queue_full`. */
+/** Dev runs stop taking tasks at a full work cycle (VM-88, VM-1606): `vibem next` answers 409 `cycle_full`. */
 const REVIEW_GATE =
-  ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
+  ' If it answers `cycle_full`, take no new task, hand over what you have and end the run: a test pass verifies the cycle first.';
 
 function devSteps(o: Builder['dev']): HarnessBlock {
   const options: string[] = [];
@@ -217,22 +217,12 @@ function devSteps(o: Builder['dev']): HarnessBlock {
     parts.push('In the handoff list what you ran and which e2e specs the test run should cover.');
   }
   const step3 = step(3, parts.join(' '));
-  // The review-queue gate is always on (VM-1601).
-  const gate = REVIEW_GATE;
-  // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.
-  let step6 = step(
+  // Dev runs keep going while the work cycle has room (task 532, VM-1606): one session start pays for many tasks.
+  const step6 = step(
     6,
     'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
-      gate,
+      REVIEW_GATE,
   );
-  if (o.max_tasks !== null) {
-    if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.dev.max_tasks) options.push('prompt_builder.dev.max_tasks');
-    step6 = step(
-      6,
-      `Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is ready too. Finish when \`vibem next\` has nothing for you or after ${o.max_tasks} task${o.max_tasks === 1 ? '' : 's'} in this run — not earlier.` +
-        gate,
-    );
-  }
   const text = `## This run
 1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
@@ -286,16 +276,15 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
       "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
     );
   }
-  // One test run verifies the whole review queue (task 532), not only the first task.
-  if (o.max_tasks !== DEFAULT_CONFIG.prompt_builder.test.max_tasks) options.push('prompt_builder.test.max_tasks');
+  // One test pass verifies its work cycle (task 532, VM-1606: at most `cycle.size` tasks), not only the first task.
   const step2 = step(
     2,
-    `Verify every task in review, up to ${o.max_tasks} in this run, in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
+    `Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
   );
   // The loop ends only on one of three conditions (task VM-511: test runs kept ending after one task).
   const step6 = step(
     6,
-    `End the loop only when \`vibem next\` has no task for you, ${o.max_tasks} tasks are verified or rejected in this run, or \`vibem next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the three ended the run and how many tasks you verified and rejected.`,
+    `End the loop only when \`vibem next\` has no task for you, the cycle's tasks are verified or rejected, or \`vibem next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the three ended the run and how many tasks you verified and rejected.`,
   );
   let step5 = '5. You may add or fix tests; product code changes belong to development runs (file a task).';
   if (!o.may_write_tests) {

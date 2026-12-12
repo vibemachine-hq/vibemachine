@@ -323,7 +323,7 @@ export const runCommands: Command[] = [
   },
   {
     path: ['run', 'mode'],
-    summary: 'the mode a run started now would get, and why (merge → due test → dev)',
+    summary: 'the mode a run started now would get, and why (merge → cycle ready to test → dev with room)',
     options: {
       project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
     },
@@ -336,10 +336,9 @@ export const runCommands: Command[] = [
           ...(i
             ? [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
-                  `  review: ${i.review}/${i.alternation.test_review_threshold}` +
-                  `  dev runs since test: ${i.dev_runs_since_test}` +
+                  `  cycle: ${i.cycle.in_progress} in progress + ${i.cycle.review} in review of ${i.cycle.size} (room ${Math.max(0, i.cycle.room)})` +
                   `  last test: ${lastTest(i.last_test_at, i.ever_tested)}` +
-                  `  oldest untested: ${i.untested_since ?? 'none'} (max ${i.alternation.test_max_hours} h)`,
+                  `  oldest in review: ${i.cycle.oldest_review_at ?? 'none'} (max ${i.cycle.max_hours} h)`,
               ]
             : []),
           ...pauseLines(r.pause),

@@ -24,8 +24,8 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
 6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish when \`vibem next\` has nothing for you or after 10 tasks in this run — not earlier. If it
-   answers that the review queue is full, take no new task and end the run: a test run verifies the queue first."
+   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
+   over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 2`] = `
@@ -53,8 +53,8 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
 6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish when \`vibem next\` has nothing for you or after 10 tasks in this run — not earlier. If it
-   answers that the review queue is full, take no new task and end the run: a test run verifies the queue first."
+   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
+   over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 3`] = `
@@ -82,8 +82,8 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
 6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish when \`vibem next\` has nothing for you or after 10 tasks in this run — not earlier. If it
-   answers that the review queue is full, take no new task and end the run: a test run verifies the queue first."
+   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
+   over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 4`] = `
@@ -91,9 +91,10 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 You verify the work of development runs; you do not build features.
 1. Check only the tasks you verify, no full suites: for each its acceptance, the tests covering its changed files,
    the e2e specs its handoff names plus the e2e tests its changes affect, and its own integration tests.
-2. Verify every task in review, up to 10 in this run, in a loop: take a task with \`vibem next\`, check its acceptance
-   criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not
-   enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
+2. Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`,
+   check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or
+   the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the
+   queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
@@ -104,7 +105,7 @@ You verify the work of development runs; you do not build features.
 4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
    holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
 5. You may add or fix tests; product code changes belong to development runs (file a task).
-6. End the loop only when \`vibem next\` has no task for you, 10 tasks are verified or rejected in this run, or \`vibem
+6. End the loop only when \`vibem next\` has no task for you, the cycle's tasks are verified or rejected, or \`vibem
    next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the
    three ended the run and how many tasks you verified and rejected."
 `;
@@ -124,9 +125,10 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 "## This run
 You verify the work of development runs; you do not build features.
 1. Run the project's full test suites (unit, integration) and its quality gate with its default e2e selection.
-2. Verify every task in review, up to 10 in this run, in a loop: take a task with \`vibem next\`, check its acceptance
-   criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not
-   enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
+2. Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`,
+   check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or
+   the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the
+   queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
@@ -137,7 +139,7 @@ You verify the work of development runs; you do not build features.
 4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
    holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
 5. You may add or fix tests; product code changes belong to development runs (file a task).
-6. End the loop only when \`vibem next\` has no task for you, 10 tasks are verified or rejected in this run, or \`vibem
+6. End the loop only when \`vibem next\` has no task for you, the cycle's tasks are verified or rejected, or \`vibem
    next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the
    three ended the run and how many tasks you verified and rejected."
 `;

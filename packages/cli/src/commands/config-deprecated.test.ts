@@ -14,13 +14,13 @@ describe('vibem config set with a retired key (VM-1601)', () => {
           {
             key: 'alternation.review_gate',
             use: null,
-            note: '`alternation.review_gate` false dropped: dev runs always stop at a full review queue',
+            note: '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
           },
         ],
       }),
     ).toEqual([
       'deprecated: `schedule.mode_windows.dev` [] dropped: mode windows are gone — use schedule.work_windows',
-      'deprecated: `alternation.review_gate` false dropped: dev runs always stop at a full review queue',
+      'deprecated: `alternation.review_gate` false dropped: dev runs always stop at a full cycle',
     ]);
     expect(deprecatedLines({})).toEqual([]);
   });

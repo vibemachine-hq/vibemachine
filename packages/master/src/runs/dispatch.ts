@@ -60,6 +60,7 @@ import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } fro
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
+import { fullCycle } from '../tasks/review-gate.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
@@ -1350,7 +1351,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       run,
       project,
       config.context.dynamic_budget_tokens,
-      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.prompt_builder.test.max_tasks,
+      // A test pass verifies at most one work cycle (VM-1606).
+      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.cycle.size,
       INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
       // The danger session's "Host admin" rules (task VM-474).
       danger
@@ -1649,11 +1651,17 @@ export class NodeRunDispatcher implements RunDispatcher {
     let answers: InboxItem[] = [];
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
-    if (task && run.mode === 'merge' && task.status === 'ready' && this.opts.startTask) {
+    // A merge run's task is started at dispatch (VM-195); so is a dev run's first task while the work cycle has room
+    // (VM-1606): a queued run holds its slot, and parallel runs never overshoot the cycle.
+    const startNow =
+      task?.status === 'ready' &&
+      (run.mode === 'merge' ||
+        (run.mode === 'dev' && !step && run.task_ids.length === 0 && fullCycle(repos, project) === null));
+    if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
       } catch (err) {
-        this.opts.log?.('starting the merge task failed', {
+        this.opts.log?.(`starting the ${run.mode} task failed`, {
           run_id: run.id,
           task: task.key,
           error: err instanceof Error ? err.message : String(err),

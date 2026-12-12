@@ -128,9 +128,9 @@ beforeAll(async () => {
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
   await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { max_test_sessions: 2 } });
-  // The review-queue gate would answer 409 review_queue_full to dev starts and hide the rights behind it.
+  // The cycle gate would answer 409 cycle_full to dev starts and hide the rights behind it.
   for (const p of [project, par]) {
-    await ownerCall('PATCH', `/projects/${p.id}/config`, { alternation: { test_review_threshold: 10_000 } });
+    await ownerCall('PATCH', `/projects/${p.id}/config`, { cycle: { size: 100 } });
   }
   foreignRun = devRun(other).id;
   const targets = { [project.id]: devRun(project).id, [par.id]: devRun(par).id };

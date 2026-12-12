@@ -1419,7 +1419,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       // A preset stages its values; the slider follows; Discard drops them (nothing is saved by this test).
       await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
       await expect(page.getByText('2 unsaved changes')).toBeVisible();
-      await expect(page.getByRole('spinbutton', { name: 'Test when this many tasks wait in review' })).toHaveValue('3');
+      await expect(page.getByRole('spinbutton', { name: 'Cycle size' })).toHaveValue('3');
       await page.getByRole('button', { name: 'Discard' }).click();
       await page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }).click();
       await expect(page).toHaveURL(/advanced=1/);
@@ -1479,27 +1479,27 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     async () => {
       const w = watch(page);
       const results = page.getByRole('list', { name: 'Settings search results' });
-      const row = page.locator('[data-setting="alternation.test_max_hours"]');
+      const row = page.locator('[data-setting="cycle.max_hours"]');
       // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
       await page.goto(`${base()}/settings/general`);
       await settle(page);
-      await page.getByLabel('Search settings').fill('test');
-      await expect(results).toContainText('Test when this many tasks wait in review');
+      await page.getByLabel('Search settings').fill('cycle');
+      await expect(results).toContainText('Cycle size');
       await check(page, w, info, 'settings-search');
-      await page.getByLabel('Search settings').fill('test at least');
+      await page.getByLabel('Search settings').fill('close a cycle');
       await results.getByRole('link', { name: 'Open' }).first().click();
-      await expect(page).toHaveURL(/setting=alternation\.test_max_hours/);
+      await expect(page).toHaveURL(/setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
-      await page.getByLabel('Search settings').fill('test at least');
+      await page.getByLabel('Search settings').fill('close a cycle');
       await expect(results).toContainText('Testing and merging cadence');
       // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
       await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
       await results.getByRole('link', { name: 'Open', exact: true }).first().click();
-      await expect(page).toHaveURL(/projects\/shop\/settings\?setting=alternation\.test_max_hours/);
+      await expect(page).toHaveURL(/projects\/shop\/settings\?setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.

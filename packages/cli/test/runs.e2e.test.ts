@@ -331,12 +331,13 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(none.code, none.err.join('\n')).toBe(0);
     expect(none.out).toEqual([
       'none  no work in any mode',
-      'work: none  review: 0/10  dev runs since test: 0  last test: never  oldest untested: none (max 4 h)',
+      'work: none  cycle: 0 in progress + 0 in review of 10 (room 10)  last test: never  oldest in review: none (max 4 h)',
     ]);
     for (const title of ['A', 'B', 'C', 'D', 'E']) {
       m.db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
     }
-    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toBe('test  no dev task, tasks to verify');
+    // A test pass (the template database's clock is far behind: the cycle may also count as closed early).
+    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toMatch(/^test {2}(no dev task|cycle closed)/);
     // No usable node here: the start fails at placement, after the mode was chosen (RunService tests cover the run).
     expect((await vibem(['run', 'start', '--project', 'modes'])).err.join('\n')).toMatch(
       /no node can take the run|no nodes/,

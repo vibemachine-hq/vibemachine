@@ -650,6 +650,9 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect([nextOf('A'), nextOf('B')]).toEqual([undefined, 'node 2']);
     expect(service.next(p.id, 'dev', { lane: null }).task).toBeNull();
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    // The template database's clock is far behind the scheduler's: the cycle must not close early here (VM-1606).
+    const overrides = mdb.repos.projects.get(p.id)!.config_overrides;
+    mdb.repos.projects.update(p.id, { config_overrides: { ...overrides, cycle: { max_hours: 100_000 } } } as never);
     const pass = await laneScheduler().tick();
     expect(pass.started).toHaveLength(1);
     expect(active().map(laneKeyOf)).toEqual(['B']);

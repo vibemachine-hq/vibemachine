@@ -901,10 +901,23 @@ describe('NodeRunDispatcher', () => {
     expect(tasks.next(project.id, 'merge', { runId: mergeRun.id }).task?.id).toBe(merge.id);
     const who = { kind: 'run', actor: `run:${mergeRun.id}`, runId: mergeRun.id, mode: 'merge' } as const;
     expect(tasks.act(mdb.repos.tasks.get(merge.id)!, 'review', who).status).toBe('review');
-    // Dev runs are not touched: their task stays ready until the agent starts it.
+    // A dev run's first task is started at dispatch too while the work cycle has room (VM-1606): the queued run holds
+    // its slot. Without room it stays ready (the run's `vibem next` answers cycle_full).
     const devTask = tasks.create(project.id, { title: 'dev work' } as never, { kind: 'controller', actor: 'system' });
+    const devRun = mkRun();
+    await d.start(devRun);
+    expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('in_progress');
+    expect(mdb.repos.runs.get(devRun.id)!.task_ids).toEqual([devTask.id]);
+    // The agent's own `task start` of it is a no-op for the run that holds it.
+    const devWho = { kind: 'run', actor: `run:${devRun.id}`, runId: devRun.id, mode: 'dev' } as const;
+    expect(tasks.act(mdb.repos.tasks.get(devTask.id)!, 'start', devWho).status).toBe('in_progress');
+    mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 1 } } } as never);
+    const later = tasks.create(project.id, { title: 'more dev work' } as never, {
+      kind: 'controller',
+      actor: 'system',
+    });
     await d.start(mkRun());
-    expect(mdb.repos.tasks.get(devTask.id)!.status).toBe('ready');
+    expect(mdb.repos.tasks.get(later.id)!.status).toBe('ready');
   });
 
   it('a dev run on a task whose design was approved gets the design in its prompt (VM-218)', async () => {

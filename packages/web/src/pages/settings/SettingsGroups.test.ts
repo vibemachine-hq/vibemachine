@@ -22,9 +22,7 @@ describe('groupRows', () => {
     const all = adv.flatMap((g) => g.shown.map((r) => r.path));
     expect(all).toContain('stall.cooldown_minutes');
     expect(all.some((p) => /^(mcp|skills|prompt_builder|vibem_mcp)\./.test(p))).toBe(false);
-    expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual([
-      'alternation.test_review_threshold',
-    ]);
+    expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.size']);
   });
 });
 
@@ -35,6 +33,6 @@ describe('cadence presets', () => {
     }
     const dflt = (path: string) => valueAtPath(DEFAULT_CONFIG, path);
     expect(activePreset(CADENCE_PRESETS, dflt)?.id).toBe('balanced');
-    expect(activePreset(CADENCE_PRESETS, (p) => (p === 'alternation.test_review_threshold' ? 3 : dflt(p)))).toBeNull();
+    expect(activePreset(CADENCE_PRESETS, (p) => (p === 'cycle.size' ? 3 : dflt(p)))).toBeNull();
   });
 });

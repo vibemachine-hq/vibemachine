@@ -4805,4 +4805,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run is test work at once. Cycle measures: `merges` counts attempts (merged repos + conflicts) so `rate` is the
   per-task conflict rate; `fallback_merge_tasks` = run-end conflicts of dev runs; both null while a window has no
   per-task merge, so pre-v2 windows stay comparable to the baseline. `waited_ms` on `task.merged` gives the latency.
+- 2026-12-12 (task VM-1606, workflow v2, proposal VM-1592 §4.5, the owner's cycle idea): **one setting, `cycle.size`
+  (default 10), replaces `prompt_builder.dev.max_tasks`, `prompt_builder.test.max_tasks` and
+  `alternation.test_review_threshold`; `alternation.test_max_hours` became `cycle.max_hours` and the `alternation`
+  namespace is gone.** Choices made here: until the stored cycle record (T8) a cycle is computed from task states —
+  room = size − dev tasks in progress − dev tasks in review — so "tasks of the filling cycle" equals the unverified dev
+  work; merge, design and research tasks and tasks behind an owner's merge hold take no room. `max_hours` counts from
+  the oldest review task's last move into review (`task.updated` events, else its `updated_at`). The gate now also
+  covers a dev run's first task; to keep a queued run's slot the dispatcher starts that task when there is room (as for
+  merge runs) and a repeated `start` by the holding run is a no-op (the mock and real agents call it). The room check
+  and the start are synchronous on the master's single thread inside one SQLite transaction, which is what makes
+  concurrent starts safe (a test races two runs over six tasks with size 3). 409 `cycle_full` carries the old
+  `review_queue_full` fields (`threshold` = size) plus `alias` for one release. Mode choice v2: merge → test when the
+  cycle is full with nothing in progress, closed by max_hours, or no dev work → dev while room; with a full cycle and
+  tasks still in progress nothing starts. The proposal's internal `context_full` guard is not part of this task.
 

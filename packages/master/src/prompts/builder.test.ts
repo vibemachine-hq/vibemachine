@@ -73,9 +73,6 @@ describe('renderHarness (task 142)', () => {
         { verification: 'full' },
         /also\s+run\s+the\s+project's\s+full\s+quality\s+gate\s+including\s+its\s+e2e\s+tests[\s\S]*In\s+the\s+handoff\s+list\s+what\s+you\s+ran\./,
       ],
-      ['dev', { max_tasks: 2 }, /has nothing for you or after 2 tasks in this run\s+— not earlier\./],
-      ['dev', { max_tasks: null }, /Finish only when `vibem next` has nothing for you\./],
-      ['test', { max_tasks: 3 }, /up to 3 in this run/],
       ['dev', { subagents: 0 }, /## Subagents\nDo not use subagents\./],
       ['dev', { subagents: 3 }, /You may run up to 3 subagents in parallel/],
       ['dev', { subagents: 1 }, /You may run up to 1 subagent in parallel/],
@@ -169,9 +166,9 @@ describe('effectiveHarness (task 142)', () => {
       base: null,
       project_id: project.id,
     });
-    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { verification: 'full' } } } as never);
+    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { subagents: 2 } } } as never);
     const p = mdb.repos.projects.update(project.id, {
-      config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { max_tasks: 1 } } },
+      config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { verification: 'full' } } },
     } as never)!;
     const h = effectiveHarness(mdb.repos, p, 'dev');
     expect(h.text).toContain('## Additional instructions (global)\nGlobal rule.');
@@ -184,8 +181,10 @@ describe('effectiveHarness (task 142)', () => {
       { path: 'prompt_builder.extra', source: 'project' },
     ]);
     expect(h.blocks.find((b) => b.id === 'dev.steps')?.sources).toEqual([
-      { path: 'prompt_builder.dev.verification', source: 'global' },
-      { path: 'prompt_builder.dev.max_tasks', source: 'project' },
+      { path: 'prompt_builder.dev.verification', source: 'project' },
+    ]);
+    expect(h.blocks.find((b) => b.id === 'subagents')?.sources).toEqual([
+      { path: 'prompt_builder.dev.subagents', source: 'global' },
     ]);
     expect(h.tokens).toBeGreaterThan(500);
     // Context providers and their budgets (task 164).

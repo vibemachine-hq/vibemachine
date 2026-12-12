@@ -30,14 +30,14 @@ describe('migrateConfigLayer (VM-1601)', () => {
     };
     const { doc, changes } = migrateConfigLayer(layer);
     expect(doc).toEqual({
-      alternation: { test_review_threshold: 20 },
+      cycle: { size: 20 },
       schedule: { work_windows: ['08:00-23:00'] },
       modes: { dev: { effort: 'high' }, test: { max_run_minutes: 180 } },
       failures: { auto_diagnose: 'notify' },
     });
     expect(changes.map((c) => c.note)).toEqual([
-      '`alternation.test_every_runs` 3 dropped: the count trigger is gone; test runs follow the review queue and `alternation.test_max_hours`',
-      '`alternation.review_gate` false dropped: dev runs always stop at a full review queue',
+      '`alternation.test_every_runs` 3 dropped: the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
+      '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
       '`schedule.mode_windows.dev` [] dropped: mode windows are gone; `schedule.work_windows` still applies',
       '`schedule.mode_windows.test` [22:00-06:00] dropped: mode windows are gone; `schedule.work_windows` still applies',
       '`modes.dev.min_minutes_for_new_task` 40 dropped: derived from the run length (now 30)',
@@ -49,6 +49,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
       '`runs.background_hold_minutes` 20 dropped: now fixed at 10',
       '`runs.leftover_grace_minutes` 3 dropped: now fixed at 5',
       '`failures.diagnoses_per_hour` 2 dropped: now fixed at 6',
+      '`alternation.test_review_threshold` 20 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
     ]);
     expect(changes.find((c) => c.key === 'schedule.mode_windows.test')).toMatchObject({
       value: ['22:00-06:00'],
@@ -62,7 +63,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
   });
 
   it('keeps a layer without retired keys as it is (same object), objects stored empty included', () => {
-    const layer = { alternation: {}, modes: { dev: { effort: 'low' } } };
+    const layer = { failures: {}, modes: { dev: { effort: 'low' } } };
     const r = migrateConfigLayer(layer);
     expect(r.doc).toBe(layer);
     expect(r.changes).toEqual([]);
@@ -97,9 +98,45 @@ describe('migrateConfigLayer (VM-1601)', () => {
       mode: { runs: { leftover_grace_minutes: 9 } },
       task: { duplicates: { window_minutes: 1 } },
     } as never);
-    expect(config.alternation).toEqual({ test_max_hours: 4, test_review_threshold: 10 });
+    expect(config.cycle).toEqual({ size: 10, max_hours: 4 });
     expect(config.modes.dev).not.toHaveProperty('min_minutes_for_new_task');
     expect(config).not.toHaveProperty('runs');
+  });
+});
+
+describe('work cycle settings (VM-1606, proposal VM-1592 §4.5)', () => {
+  it('alternation becomes cycle; dev/test max_tasks are dropped with notes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      alternation: { test_review_threshold: 20, test_max_hours: 2, test_every_runs: 3 },
+      prompt_builder: { dev: { max_tasks: null, ui_checks: 'off' }, test: { max_tasks: 5 } },
+    });
+    expect(doc).toEqual({ cycle: { size: 20, max_hours: 2 }, prompt_builder: { dev: { ui_checks: 'off' } } });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['alternation.test_every_runs', 'cycle.size'],
+      ['prompt_builder.dev.max_tasks', 'cycle.size'],
+      ['prompt_builder.test.max_tasks', 'cycle.size'],
+      ['alternation.test_review_threshold', 'cycle.size'],
+      ['alternation.test_max_hours', 'cycle.max_hours'],
+    ]);
+    expect(changes[3]!.note).toBe(
+      '`alternation.test_review_threshold` 20 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+    );
+    expect(changes[2]!.note).toMatch(/a test pass verifies at most `cycle.size` tasks of its cycle/);
+  });
+
+  it('a cycle key set in the same layer wins; an emptied alternation goes silently', () => {
+    expect(migrateConfigLayer({ alternation: { test_review_threshold: 3 }, cycle: { size: 7 } }).changes[0]!.note).toBe(
+      '`alternation.test_review_threshold` 3 dropped: `cycle.size` is set in the same layer',
+    );
+    expect(migrateConfigLayer({ alternation: { test_review_threshold: 3 }, cycle: { size: 7 } }).doc).toEqual({
+      cycle: { size: 7 },
+    });
+    expect(migrateConfigLayer({ alternation: { review_gate: true } }).doc).toEqual({});
+    // vibe-machine's layer: size 20, max_hours 2.
+    const { config } = resolveConfig({
+      project: { alternation: { test_review_threshold: 20, test_max_hours: 2 } },
+    } as never);
+    expect(config.cycle).toEqual({ size: 20, max_hours: 2 });
   });
 });
 
@@ -123,7 +160,7 @@ describe('verification levels (VM-1602): the mapping table of proposal VM-1592 �
       verification: 'targeted',
     });
     // vibe-machine (proposal §6): an explicit `full_gate: never` → targeted.
-    expect(level({ full_gate: 'never', max_tasks: 12 })).toEqual({ verification: 'targeted', max_tasks: 12 });
+    expect(level({ full_gate: 'never', subagents: 2 })).toEqual({ verification: 'targeted', subagents: 2 });
     expect(level({ verification: 'full', full_gate: 'never' })).toEqual({ verification: 'full' });
   });
 
@@ -155,8 +192,8 @@ describe('verification levels (VM-1602): the mapping table of proposal VM-1592 �
   });
 
   it('test: full_suite and browser_checks merge into test.verification full, with the notes of the table', () => {
-    const r = test({ full_suite: 'when_review', browser_checks: 'never', max_tasks: 5 });
-    expect(r.doc).toEqual({ prompt_builder: { test: { max_tasks: 5, verification: 'full' } } });
+    const r = test({ full_suite: 'when_review', browser_checks: 'never', may_write_tests: false });
+    expect(r.doc).toEqual({ prompt_builder: { test: { may_write_tests: false, verification: 'full' } } });
     expect(r.changes.map((c) => c.note)).toEqual([
       '`prompt_builder.test.full_suite` when_review merged into `prompt_builder.test.verification` full (a test pass ' +
         'always has tasks to verify now, so when_review equals every_session)',
