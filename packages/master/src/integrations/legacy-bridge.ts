@@ -55,15 +55,6 @@ const ACCOUNT_PROVIDERS = new Set(['claude', 'codex', 'gemini', 'openrouter']);
 const GIT_PROVIDERS = new Set(['gitea', 'github', 'gitlab']);
 /** Providers whose integrations may be created as legacy records (accounts, git providers; VM-819). */
 export const LEGACY_CREATE_PROVIDERS: ReadonlySet<string> = new Set([...ACCOUNT_PROVIDERS, ...GIT_PROVIDERS]);
-const SETTING_OF: Record<string, string> = {
-  'notifications.ntfy': 'notifications.ntfy.*',
-  'notifications.telegram': 'notifications.telegram.*',
-  'notifications.discord': 'notifications.discord.*',
-  'notifications.slack': 'notifications.slack.*',
-  'notifications.matrix': 'notifications.matrix.*',
-  'notifications.smtp': 'notifications.smtp.*',
-  'notifications.webhook': 'notifications.webhook.*',
-};
 
 const secretName = (s: SecretInput): string | undefined =>
   typeof s === 'string' ? s : 'secret' in s ? s.secret : undefined;
@@ -78,8 +69,8 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
     repos.integrations.list().find((r) => r.migrated_table === table && r.migrated_key === key);
 
   const settingConflict = (row: IntegrationRow): never => {
-    const key = row.migrated_key ?? '';
-    const setting = SETTING_OF[key] ?? 'registry.*';
+    // Only the registry is still mirrored from a setting (notification channels moved onto their rows, VM-1693).
+    const setting = 'registry.*';
     throw HttpError.conflict(
       `integration ${row.name} mirrors the setting ${setting} until its provider gets an adapter: change it there ` +
         `(vibem config set ${setting.replace('.*', '.<key>')} …)`,

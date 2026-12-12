@@ -142,23 +142,19 @@ test(
         await shot(page, info, 'integrations-mcp');
         // Notifications: channels here, routing in Settings with a link back.
         await page.goto(`${base()}/integrations/notifications`);
-        await expect(page.getByLabel('Bot token value')).toBeVisible();
-        // Discord (VM-839): a webhook URL or a bot token with a channel id.
-        await expect(page.getByLabel('Webhook URL or bot token (Discord) value')).toBeVisible();
-        await expect(page.getByRole('textbox', { name: 'Discord channel id' })).toBeVisible();
-        // Slack and Matrix (VM-840): webhook/bot token with an optional app token for buttons; homeserver, room, token.
-        await expect(page.getByLabel('Webhook URL or bot token (Slack) value')).toBeVisible();
-        await expect(page.getByLabel('App token for answer buttons (Slack) value')).toBeVisible();
-        await expect(page.getByRole('textbox', { name: 'Slack channel id' })).toBeVisible();
-        await expect(page.getByRole('textbox', { name: 'Matrix homeserver' })).toBeVisible();
-        await expect(page.getByRole('textbox', { name: 'Matrix room' })).toBeVisible();
-        await expect(page.getByLabel('Access token (Matrix) value')).toBeVisible();
-        // Email and the signed webhook (VM-841).
-        await expect(page.getByRole('textbox', { name: 'Email server' })).toBeVisible();
-        await expect(page.getByRole('textbox', { name: 'Email recipients' })).toBeVisible();
-        await expect(page.getByLabel('Password (Email) value')).toBeVisible();
-        await expect(page.getByRole('textbox', { name: 'Webhook receiver' })).toBeVisible();
-        await expect(page.getByLabel('Signing secret (Webhook) value')).toBeVisible();
+        // Each built-in channel has a row with its switch and test (VM-1693); its server, credentials and
+        // destination are fields of its integration, e.g. Telegram's chat id and the chat with the Controller.
+        const builtin = page.getByRole('list', { name: 'Built-in channels' });
+        for (const c of ['Telegram', 'ntfy', 'Discord', 'Slack', 'Matrix', 'Email', 'Webhook'])
+          await expect(builtin.getByRole('checkbox', { name: c, exact: true })).toBeVisible();
+        await expect(builtin.getByRole('button', { name: 'Send test' }).first()).toBeVisible();
+        await page.getByRole('button', { name: 'Add', exact: true }).click();
+        const add = page.getByRole('dialog');
+        await add.getByLabel('Provider').selectOption('telegram');
+        await expect(add.getByRole('textbox', { name: /Chat id/ })).toBeVisible();
+        await expect(add.getByRole('checkbox', { name: 'Chat with the Controller' })).toBeVisible();
+        await add.getByRole('button', { name: 'Cancel' }).click();
+        await expect(add).toHaveCount(0);
         await shot(page, info, 'integrations-notifications');
         await page.goto(`${base()}/settings?section=notifications`);
         await expect(

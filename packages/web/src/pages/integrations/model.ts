@@ -531,7 +531,8 @@ export function urlProblem(url: string, needsUrl: boolean): string | null {
   } catch {
     return 'Not a valid URL.';
   }
-  if (!/^https?:$/.test(parsed.protocol)) return 'Expected an http(s) URL.';
+  // A mail server (the email integration) is smtp:// or smtps:// (VM-1693); the adapter checks its own scheme.
+  if (!/^(?:https?|smtps?):$/.test(parsed.protocol)) return 'Expected an http(s) URL (smtp(s) for a mail server).';
   if (parsed.username || parsed.password) return 'Put credentials in the secret, not in the URL.';
   return null;
 }

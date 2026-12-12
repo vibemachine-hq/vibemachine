@@ -104,7 +104,7 @@ const SECURITY_PATCH: Record<(typeof SECURITY_CONFIG_PATHS)[number], object> = {
   run_as: { run_as: { dev: 'root' } },
   host_setup: { host_setup: 'apt-get install -y jq' },
   docker_in_run: { docker_in_run: { enabled: true } },
-  notifications: { notifications: { ntfy: { topic: 'attacker-reads-this' } } },
+  notifications: { notifications: { ui_url: 'https://attacker.example.com' } },
   'terminal.network': { terminal: { network: 'project' } },
 };
 
@@ -454,12 +454,27 @@ describe('global controller standing rights on the global layer (task VM-346)', 
     for (const notifications of [
       { allow_approvals: false },
       { allow_approvals_channels: { ntfy: true } },
-      { ntfy: { topic: 'elsewhere' } },
-      { telegram: { chat_id: '123' } },
       { ui_url: 'https://example.com' },
     ]) {
       const res = await call('PATCH', '/config', { notifications }, globalCtl);
       expect([JSON.stringify(notifications), res.status]).toEqual([JSON.stringify(notifications), 403]);
+    }
+    // A channel's destination lives on its integration since VM-1693: url, settings and auth stay the owner's.
+    const ntfy = await call<{ id: string }>('POST', '/integrations', {
+      name: 'ntfy',
+      provider: 'ntfy',
+      kinds: ['notify'],
+      url: 'https://ntfy.sh',
+      settings: { topic: 'owner-topic' },
+    });
+    expect(ntfy.status).toBe(201);
+    for (const patch of [
+      { settings: { topic: 'elsewhere' } },
+      { url: 'https://ntfy.attacker.example.com' },
+      { auth: { method: 'token', secret: 'SOME_SECRET' } },
+    ]) {
+      const res = await call('PATCH', `/integrations/${ntfy.body.id}`, patch, globalCtl);
+      expect([JSON.stringify(patch), res.status]).toEqual([JSON.stringify(patch), 403]);
     }
     // Strict: switches, lanes (decision 57), the host root setup and full access.
     for (const patch of [

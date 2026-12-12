@@ -6,7 +6,7 @@
  * task 488; checked again when a button is pressed); an approval is answered by a button only, never by a text reply.
  * With approvals off for Telegram their message links to the UI, so a hijacked account cannot grant a gated action.
  *
- * Two-way chat (task VM-842, `notifications.telegram.controller_chat`): a message from the configured chat that
+ * Two-way chat (task VM-842, the integration's `controller_chat`): a message from the configured chat that
  * answers no item goes to the global controller; the text of its turn comes back when the turn ends. Approvals the
  * global controller creates (its confirmations of destructive calls and gated actions) are never answered from
  * Telegram while the chat is on — no buttons, no answer — and while a turn started from Telegram runs, the global
@@ -14,8 +14,9 @@
  * for is granted in VibeMachine only, so a stolen Telegram session cannot approve it. Messages and button presses
  * from other chats are ignored and audited (`telegram.ignored`).
  *
- * Config `notifications.telegram {bot_token_secret, chat_id, controller_chat}` (links: `notifications.ui_url`); the
- * channel is on while `telegram` is in `notifications.channels` and both the secret and the chat id are set.
+ * Config: the `telegram` integration row (VM-1693, `channelSettings`: auth token = the bot token, settings `chat_id`,
+ * `controller_chat`; links: `notifications.ui_url`); the channel is on while `telegram` is in `notifications.channels`
+ * and both the token and the chat id are set.
  */
 import {
   approvalsAllowed,
@@ -31,12 +32,13 @@ import {
 import type { Repositories } from '../db/index.js';
 import { fetchTelegramApi, telegramChannel, type TelegramApi } from '../integrations/notify-telegram.js';
 import { answerable as canAnswer, notificationSettings } from './answer-links.js';
+import { channelSettings } from './channel-rows.js';
 
 // The Bot API client lives with the telegram integration adapter (task VM-838).
 export { fetchTelegramApi, type TelegramApi } from '../integrations/notify-telegram.js';
 
 export interface TelegramDeps {
-  repos: Pick<Repositories, 'config' | 'telegramMessages' | 'inbox'>;
+  repos: Pick<Repositories, 'config' | 'telegramMessages' | 'inbox' | 'integrations'>;
   vault?: { get(name: string): unknown; reveal(name: string): string };
   api?: TelegramApi;
   /** InboxService.answer as the owner. */
@@ -99,7 +101,7 @@ export class TelegramChannel {
 
   /** Whether the two-way chat is on (channel configured or not). */
   chatOn(): boolean {
-    return this.settings().telegram.controller_chat && !!this.deps.controller;
+    return channelSettings(this.deps.repos, 'telegram').controller_chat && !!this.deps.controller;
   }
 
   /** A chat turn started from Telegram is still running: the global controller answers no approval meanwhile. */
@@ -159,7 +161,7 @@ export class TelegramChannel {
   /** Token and chat when the channel is on, else null (also when the secret is missing or unreadable). */
   configured(): { token: string; chatId: string; uiUrl: string | null } | null {
     const n = this.settings();
-    const t = n.telegram;
+    const t = channelSettings(this.deps.repos, 'telegram');
     if (!n.channels.includes('telegram') || !t.bot_token_secret || !t.chat_id || !this.deps.vault) return null;
     if (!this.deps.vault.get(t.bot_token_secret)) return null;
     try {
@@ -183,7 +185,7 @@ export class TelegramChannel {
     if (item?.type === 'approval' && !answerable) notes.push('Approvals are answered in VibeMachine.');
     else if (item?.type === 'approval') notes.push('Tap an option to answer.');
     else if (answerable) notes.push('Tap an option or reply to this message.');
-    // The settings are the source of truth until roles take over; the adapter's facet renders and sends.
+    // The channel's row (VM-1693) as an integration config; the adapter's facet renders and sends.
     const cfg = {
       id: 'notifications.telegram',
       name: 'telegram',

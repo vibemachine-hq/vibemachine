@@ -105,6 +105,8 @@ const DROPPED: readonly {
   path: readonly string[];
   use: string | null;
   why: (layer: Record<string, unknown>) => string;
+  /** The note leaves the value out: it may hold a pasted credential (`{"value": …}` of an old client). */
+  hideValue?: boolean;
 }[] = [
   {
     path: ['alternation', 'test_every_runs'],
@@ -148,6 +150,14 @@ const DROPPED: readonly {
   // (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
   { path: ['registry', 'prebuild_node_images'], use: null, why: () => 'nodes no longer build images (VM-1581)' },
   { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone (VM-1582)' },
+  // Settings v2 (VM-1693): a channel's own settings live on its integration row; the master's data migration moved the
+  // stored values there before this sweep drops them.
+  ...(['telegram', 'ntfy', 'discord', 'slack', 'matrix', 'smtp', 'webhook'] as const).map((channel) => ({
+    path: ['notifications', channel],
+    use: null,
+    why: () => `the channel's settings moved to its \`${channel}\` integration (Integrations › Notifications)`,
+    hideValue: true,
+  })),
 ];
 
 /** Objects whose keys all went: removed with the key (`schedule.mode_windows` with its three modes). */
@@ -448,7 +458,8 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
     const [next, value] = without(out, d.path);
     if (value === undefined) continue;
     const key = d.path.join('.');
-    changes.push({ key, value, use: d.use, note: `\`${key}\` ${shown(value)} dropped: ${d.why(doc)}` });
+    const was = d.hideValue ? '' : ` ${shown(value)}`;
+    changes.push({ key, value, use: d.use, note: `\`${key}\`${was} dropped: ${d.why(doc)}` });
     out = next;
   }
   for (const parent of DROPPED_PARENTS) {

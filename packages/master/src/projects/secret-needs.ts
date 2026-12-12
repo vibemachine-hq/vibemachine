@@ -20,7 +20,7 @@ export interface SecretNeed {
   /** A vault secret name, or the git provider's name for `kind: git_provider`. */
   name: string;
   kind: 'secret' | 'git_provider';
-  /** Where it is used: `repo app`, `mirror gh of repo app`, `setting notifications.ntfy.token_secret`, … */
+  /** Where it is used: `repo app`, `mirror gh of repo app`, `setting registry.secret`, … */
   where: string[];
 }
 

@@ -126,6 +126,11 @@ describe('web push API and notifier (task 86)', () => {
     });
     return { status: res.statusCode, body: res.json() as Record<string, unknown> };
   };
+  /** A built-in channel's own settings: its integration (VM-1693), added by the owner. */
+  const addChannel = async (name: string, body: { url?: string; auth?: object; settings?: object }) => {
+    const res = await call('POST', '/integrations', { name, provider: name, kinds: ['notify'], ...body });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+  };
   const settle = () => new Promise((r) => setTimeout(r, 50));
 
   it('owner subscribes, lists, tests and removes devices; controllers cannot; keys never leave the master', async () => {
@@ -217,10 +222,10 @@ describe('web push API and notifier (task 86)', () => {
   });
 
   it('the public answer link of an ntfy button answers the item once without a login (task 289)', async () => {
+    await addChannel('ntfy', { url: 'https://ntfy.sh', settings: { topic: 'vibem-test' } });
     const patch = await call('PATCH', '/config', {
       notifications: {
         channels: ['webpush', 'ntfy'],
-        ntfy: { topic: 'vibem-test' },
         ui_url: 'http://vibem.lan:3100',
         routes: { inbox_blocking: ['ntfy'], inbox_question: ['ntfy'] },
       },
@@ -246,10 +251,10 @@ describe('web push API and notifier (task 86)', () => {
       error: expect.stringMatching(/Discord is not set up/),
     });
     const webhook = `https://discord.com/api/webhooks/1300000000000000077/${DISCORD_TOKEN}`;
+    await addChannel('discord', { auth: { method: 'token', secret: { value: webhook } } });
     const patch = await call('PATCH', '/config', {
       notifications: {
         channels: ['webpush', 'discord'],
-        discord: { secret: { value: webhook } },
         ui_url: 'http://vibem.lan:3100',
         routes: { inbox_blocking: ['discord'], inbox_question: ['discord'] },
       },
@@ -289,15 +294,18 @@ describe('web push API and notifier (task 86)', () => {
         error: expect.stringMatching(/not set up/),
       });
     }
+    await addChannel('slack', {
+      auth: { method: 'token', secret: { value: SLACK_BOT } },
+      settings: { channel_id: 'C0VIBEMACH' },
+    });
+    await addChannel('matrix', {
+      url: 'https://matrix.example.com',
+      auth: { method: 'token', secret: { value: MATRIX_TOKEN } },
+      settings: { room: '#vibem:matrix.example.com' },
+    });
     const patch = await call('PATCH', '/config', {
       notifications: {
         channels: ['webpush', 'slack', 'matrix'],
-        slack: { secret: { value: SLACK_BOT }, channel_id: 'C0VIBEMACH' },
-        matrix: {
-          homeserver: 'https://matrix.example.com',
-          token_secret: { value: MATRIX_TOKEN },
-          room: '#vibem:matrix.example.com',
-        },
         ui_url: 'http://vibem.lan:3100',
         routes: { inbox_question: ['slack', 'matrix'] },
       },
@@ -347,17 +355,18 @@ describe('web push API and notifier (task 86)', () => {
         error: expect.stringMatching(/not set up/),
       });
     }
+    await addChannel('smtp', {
+      url: 'smtp://mail.example.com:2525',
+      auth: { method: 'basic', username: 'mailer', secret: { value: SMTP_PASSWORD } },
+      settings: { from: 'vibem@mail.example.com', to: ['owner@mail.example.com'] },
+    });
+    await addChannel('webhook', {
+      url: 'https://hooks.example.com/vibem',
+      auth: { method: 'token', secret: { value: HOOK_SECRET } },
+    });
     const patch = await call('PATCH', '/config', {
       notifications: {
         channels: ['webpush', 'smtp', 'webhook'],
-        smtp: {
-          server: 'smtp://mail.example.com:2525',
-          username: 'mailer',
-          password_secret: { value: SMTP_PASSWORD },
-          from: 'vibem@mail.example.com',
-          to: ['owner@mail.example.com'],
-        },
-        webhook: { url: 'https://hooks.example.com/vibem', secret: { value: HOOK_SECRET } },
         ui_url: 'http://vibem.lan:3100',
         routes: { inbox_question: ['smtp', 'webhook'] },
       },

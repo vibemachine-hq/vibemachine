@@ -317,15 +317,24 @@ describe('vibem config', () => {
     const refused = await vibem(['config', 'set', 'mcp.dev', '["context7","no-such-mcp"]', '--global']);
     expect(refused.code).not.toBe(0);
     expect(refused.err.join('\n')).toContain('mcp.dev: unknown mcp no-such-mcp');
-    expect((await vibem(['config', 'set', 'notifications.ntfy.token_secret', 'NTFY_LATER', '--global'])).code).toBe(0);
+    expect(
+      (await vibem(['config', 'set', 'controllers.danger_companion_credential', 'COMPANION_LATER', '--global'])).code,
+    ).toBe(0);
     expect((await vibem(['config', 'check'])).out).toEqual([
-      'global  notifications.ntfy.token_secret  missing secret: NTFY_LATER',
+      'global  controllers.danger_companion_credential  missing secret: COMPANION_LATER',
     ]);
     const json = await vibem(['config', 'check', '--json']);
     expect(JSON.parse(json.out.join('\n'))).toMatchObject({
-      dangling: [{ layer: 'global', path: 'notifications.ntfy.token_secret', kind: 'secret', names: ['NTFY_LATER'] }],
+      dangling: [
+        {
+          layer: 'global',
+          path: 'controllers.danger_companion_credential',
+          kind: 'secret',
+          names: ['COMPANION_LATER'],
+        },
+      ],
     });
-    expect((await vibem(['config', 'unset', 'notifications.ntfy.token_secret', '--global'])).code).toBe(0);
+    expect((await vibem(['config', 'unset', 'controllers.danger_companion_credential', '--global'])).code).toBe(0);
   });
 });
 

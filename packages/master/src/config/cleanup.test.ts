@@ -37,13 +37,13 @@ describe('clearDeletedRefs (task VM-234)', () => {
 
   it('clears a secret setting (the key goes, the next layer applies) and limits itself to the layers given', () => {
     const a = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
-    mdb.repos.config.put({ notifications: { ntfy: { token_secret: 'NTFY', url: 'https://ntfy.example.com' } } });
+    mdb.repos.config.put({ controllers: { danger_companion_credential: 'NTFY', danger_companion_branch: 'trunk' } });
     mdb.repos.projects.update(a.id, { config_overrides: { skills: { dev: ['own-skill', 'vibem-protocol'] } } });
     expect(clearDeletedRefs({ repos: mdb.repos }, 'secret', 'NTFY')).toEqual({
       changed: ['global'],
       emptied: ['global'],
     });
-    expect(mdb.repos.config.get()?.data).toEqual({ notifications: { ntfy: { url: 'https://ntfy.example.com' } } });
+    expect(mdb.repos.config.get()?.data).toEqual({ controllers: { danger_companion_branch: 'trunk' } });
     mdb.repos.config.put({ skills: { dev: ['own-skill'] } });
     expect(clearDeletedRefs({ repos: mdb.repos }, 'skill', 'own-skill', { global: false, projectIds: [a.id] })).toEqual(
       {

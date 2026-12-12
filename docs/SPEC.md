@@ -1634,7 +1634,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null, controller_chat: false }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, smtp: { server: null, security: null, username: null, password_secret: null, from: null, to: [], allow_self_signed: false }, webhook: { url: null, secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -1654,8 +1654,7 @@ Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the 
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
-secret-setting path has no entry): `limits.account_order` (accounts), `notifications.telegram.bot_token_secret`,
-`notifications.ntfy.token_secret`, `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills),
+secret-setting path has no entry): `limits.account_order` (accounts), `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills),
 `controllers.danger_repos` (project slugs, saved with a warning when unknown; VM-561).
 A config patch (global or project) that **adds** a name no entity answers to is refused with 400 `validation_failed`
 (`details: {reason: unknown_reference, unknown: {<path>: [names]}}`) — for secrets it is saved with a `warnings[]`
@@ -3338,12 +3337,20 @@ routing stays in Settings.
   to `/inbox?item=<id>` instead of the inbox list and goes to every channel that `notifications.routes.digest` (default
   `[webpush]`) or a held kind's route names; with nothing held the item is announced by its own title (route `digest`).
   The tick creates the item first, so the same held notifications never go out twice.
-  *Telegram (task 88):* the owner's own bot (`notifications.telegram {bot_token_secret, chat_id, controller_chat}`, links via `notifications.ui_url`, channel
+  *Where a channel's settings live (VM-1693, Settings v2):* each built-in channel sends through its notify integration —
+  the enabled row of that provider named like the channel (`telegram`, `ntfy`, …), else the one migrated from the
+  retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
+  a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
+  row's `url`, its credential the row's `auth` (vault secrets), its destination the row's `settings`; Settings ›
+  Notifications keeps the switches (`notifications.channels`), routing, quiet hours and approvals. Editing a row's
+  url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
+  *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
+  `controller_chat`), links via `notifications.ui_url`, channel
   `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`
   (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
   message answers it with the text — both as the owner, only from the configured chat.
-  *Chat with the global controller (task VM-842, decision of 2026-12-07):* with `notifications.telegram.controller_chat`
+  *Chat with the global controller (task VM-842, decision of 2026-12-07):* with the integration's `controller_chat`
   (default off) a message from the configured chat that answers no item goes to the global controller (as the owner,
   message meta `via: telegram`; the bot shows "typing"); the text of its turn comes back as one message (cut at 4000
   characters) when the turn ends. Approvals the global controller creates (confirmations of destructive calls, gated
@@ -3359,26 +3366,26 @@ routing stays in Settings.
   answer link and shows the result). The switch is checked again when a button is pressed, so turning a channel off
   disables buttons already sent. Settings › Notifications › "Approvals from notifications" shows the switch, the
   overrides and a warning while any channel may approve (a hijacked Telegram account or a readable ntfy topic could
-  approve deploys). All of `notifications.*` is owner-only config (security keys, task 306): a controller that could
-  redirect a channel could approve its own gated actions.
-  *ntfy (task 289, decision 48):* `notifications.ntfy {server (default https://ntfy.sh), topic, token_secret}`, channel
+  approve deploys). All of `notifications.*` is owner-only config (security keys, task 306) and so are the channel integrations' url,
+  settings and credentials: a controller that could redirect a channel could approve its own gated actions.
+  *ntfy (task 289, decision 48):* integration `ntfy` (url = the server, default https://ntfy.sh; setting `topic`; auth `token`), channel
   `ntfy`; JSON publish with title, priority (urgent 5 … low 2), tags, click URL (`notifications.ui_url`) and, for
   answerable inbox items, up to three `http` actions that POST to `/api/v1/notifications/answer/<token>` — a public
   endpoint whose token names item + option + channel (`n` ntfy, `w` web push), expires after 7 days and is HMAC-signed
   with a key the master generates into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no
-  longer open afterwards); approvals only while that channel may answer them (above). Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
+  longer open afterwards); approvals only while that channel may answer them (above). Pick a long random topic (public topics are readable by name). Compose
   profile `ntfy` runs a self-hosted server (64 MB) for LAN/VPN-only push.
-  *Discord (task VM-839):* `notifications.discord {secret, channel_id}`, channel `discord`: `secret` names the vault
+  *Discord (task VM-839):* integration `discord` (auth `token`, setting `channel_id`), channel `discord`: the token is the vault
   secret holding a channel webhook URL (or a bot token, then `channel_id` is the channel the bot posts to). One
   message with an embed (title, body, emphasised notes, a colour per urgency, the item's link in `notifications.ui_url`
   as the embed URL), no mentions. Discord has no answer buttons (its link buttons only open a URL; our answer links
   are POST-only, and interactive buttons need a public interactions endpoint): inbox items list their options and
   are answered in VibeMachine, so `discord` has no approvals override. Routed like the others (routes, quiet hours,
   digest); `POST /notifications/discord/test` posts a test message. Not part of the master-down watchdog yet.
-  *Slack (task VM-840):* `notifications.slack {secret, channel_id, app_token_secret}`, channel `slack`: `secret` names
-  the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`, scope `chat:write`), then `channel_id`
+  *Slack (task VM-840):* integration `slack` (auth `token`, extra secret `app_token`, setting `channel_id`), channel `slack`: the token
+  is the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`, scope `chat:write`), then `channel_id`
   (C…) is the channel it posts to. One Block Kit message (bold title linking to the item, body, notes, link unfurling
-  off, text escaped so no `<!channel>` or link markup gets through). Answer buttons need `app_token_secret`, an
+  off, text escaped so no `<!channel>` or link markup gets through). Answer buttons need the `app_token`, an
   app-level token (`xapp-…`, scope `connections:write`) of the same Slack app with Socket Mode and Interactivity on: the
   master keeps a Socket Mode WebSocket open (`apps.connections.open`) and presses arrive over it, so no public
   interactions endpoint is needed (like Telegram's long poll). A press is acknowledged, answers the item as the owner
@@ -3387,19 +3394,19 @@ routing stays in Settings.
   who answered what; already answered items, unknown items and presses from another channel than `channel_id` get an
   ephemeral reason. Without the app token items list their options and are answered in VibeMachine.
   `POST /notifications/slack/test` posts a test message.
-  *Matrix (task VM-840):* `notifications.matrix {homeserver, token_secret, room}`, channel `matrix`: one `m.notice`
+  *Matrix (task VM-840):* integration `matrix` (url = the homeserver, auth `token`, setting `room`), channel `matrix`: one `m.notice`
   per notification (plain body and `org.matrix.custom.html`, escaped) into the room (`!id:server` or `#alias:server`,
   resolved through the room directory) that the account behind the access token has joined. Matrix has no buttons:
   items list their options and link to the item. `POST /notifications/matrix/test` posts a test message. Slack and
   Matrix are not part of the master-down watchdog yet.
-  *Email (task VM-841):* `notifications.smtp {server, security, username, password_secret, from, to, allow_self_signed}`,
-  channel `smtp` (label Email): `server` is `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
+  *Email (task VM-841):* integration `smtp` (url = the server, auth `basic` = username + password, settings `from`, `to`, `security`,
+  `allow_self_signed`), channel `smtp` (label Email): the url is `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
   TLS, 465), `security` overrides (`none` only for a local relay: the UI warns), login with the password from the
   vault, sender and up to 20 recipients. One multipart message (text and HTML, linked title, body, notes, options,
   `Auto-Submitted: auto-generated`) per notification; the morning digest is one message with every held notification.
   The master speaks SMTP itself (`integrations/smtp-client.ts`; the usual library is MIT-0, outside the licence
   policy). `POST /notifications/smtp/test` sends a test message.
-  *Webhook (task VM-841):* `notifications.webhook {url, secret}`, channel `webhook`: every routed notification is a
+  *Webhook (task VM-841):* integration `webhook` (url = the receiver, auth `token` = the signing secret), channel `webhook`: every routed notification is a
   `POST` of JSON `{event: notification|ping, delivery, sent_at, key, title, body, urgency, url?, notes, options [{id,
   label}], project_id?}` with `X-VibeMachine-Event`, `-Delivery`, `-Timestamp` (unix seconds) and
   `X-VibeMachine-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<raw body>")>`; receivers verify in constant
@@ -6975,8 +6982,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish with
   priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
   `telegram` (auth `token` = the bot token, setting `chat_id`; one HTML `sendMessage` with one inline button per
-  action, `refs` = the message id). The legacy channels of §11 (`notifications.ntfy`, `notifications.telegram`, web
-  push) stay the source of truth: the push service builds the config from them and sends through the facet, so
+  action, `refs` = the message id). The built-in channels of §11 (web push and, since VM-1693, the `ntfy`/`telegram` rows themselves) keep their
+  own senders: the push service reads the row's url, settings and auth and sends through the facet, so
   routing, quiet hours, digests, approvals, answer links and the Telegram poll are unchanged. Test delivers nothing:
   ntfy reads `/v1/health`, `/v1/account` (401 = rejected, the user name), `/<topic>/auth` and publishes with an
   invalid priority — ntfy checks write access first (403 → `send` missing `write:<topic>`) and then refuses the
@@ -7147,7 +7154,7 @@ like `notifications.*`: a controller that could re-point a role could route code
   hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup,
   `git.poll_minutes`, model policy and limits behaviour.
 - Routing by integration name (VM-1352): `notifications.channels` and `notifications.routes.*` hold the built-in
-  channel names (aliases of the built-in web push row and the rows mirrored from `notifications.<channel>`, which keep
+  channel names (aliases of the built-in web push row and the channel rows, VM-1693, which keep
   their own senders) or the name of a notify integration the owner added; a patch naming anything else is refused
   (config refs, kind `notify`), a renamed integration's name follows in every layer and a removed one leaves them. A
   routed event goes through the integration's adapter `notify` facet with the row's own config; ntfy rows get the

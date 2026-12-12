@@ -3,9 +3,8 @@
  * `notifications.<channel>.*` is dropped, a channel's sender reads the row named like the channel (provider = the
  * channel) in the shape the senders read today, so their `config()` builders stay as they are. The inverse of
  * {@link channelRowValues} (the data migration that moves the stored settings onto the rows).
- *
- * Dormant until the senders switch over (the rest of VM-1693).
  */
+import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { NotifySettingChannel } from '../integrations/notify-channels-migration.js';
 
@@ -99,4 +98,12 @@ export function channelView<C extends NotifySettingChannel>(channel: C, row: Row
     webhook: () => ({ url: str(row.url), secret }),
   };
   return views[channel]() as ChannelViews[C];
+}
+
+/** A built-in channel's settings now: its row's ({@link channelRow}), else not set up. */
+export function channelSettings<C extends NotifySettingChannel>(
+  repos: Pick<Repositories, 'integrations'>,
+  channel: C,
+): ChannelViews[C] {
+  return channelView(channel, channelRow(repos.integrations.list(), channel));
 }

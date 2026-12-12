@@ -14,9 +14,7 @@
  * the config sweep that removes them from the stored layers (data migrations run before the app starts; the sweep runs
  * in it). Idempotent: once the keys are gone from the stored layer and the rows are detached it changes nothing.
  *
- * Dormant until the senders read the rows and the keys are dropped (the rest of VM-1693): not listed in
- * `DATA_MIGRATIONS` yet. Register it in the same change that removes the notify blocks of the legacy mirror
- * (`syncLegacyIntegrations`): while those derive a row from `notifications.channels`, a detached channel row gets a
+ * The legacy mirror (`syncLegacyIntegrations`) derives no channel rows any more: it would give a detached channel a
  * mirrored twin (`telegram-2`).
  */
 import type { IntegrationAuth, JsonObject } from '@vibem/shared';
@@ -157,6 +155,18 @@ function freeName(rows: readonly IntegrationRow[], base: string): string {
   const taken = new Set(rows.map((r) => r.name.toLowerCase()));
   if (!taken.has(base)) return base;
   for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
+}
+
+/** Whether the stored global layer holds a channel's settings or a channel row is still mirrored. */
+export function notifyChannelsNeeded(db: MasterDatabase): boolean {
+  const data = (db.repos.config.get()?.data ?? {}) as JsonObject;
+  const n = isObj(data.notifications) ? data.notifications : {};
+  return (
+    NOTIFY_SETTING_CHANNELS.some((c) => isObj(n[c])) ||
+    db.repos.integrations
+      .list()
+      .some((r) => r.migrated_table === 'config' && r.migrated_key?.startsWith('notifications.') === true)
+  );
 }
 
 /**

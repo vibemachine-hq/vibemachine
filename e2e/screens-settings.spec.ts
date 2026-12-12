@@ -1592,8 +1592,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
       await page.getByLabel('Search settings').fill('telegram');
-      // The project's notification keys are found; the platform's Notifications section is not.
-      await expect(results).toContainText('notifications.telegram.chat_id');
+      // The project's notification keys are found (the channel list names telegram since VM-1693 moved the bot's
+      // settings to its integration); the platform's Notifications section is not.
+      await expect(results).toContainText('notifications.channels');
       await expect(results.getByText('Settings section')).toHaveCount(0);
       await page.getByTestId('settings-search-platform').first().click();
       await expect(page).toHaveURL(/\/settings\?q=telegram$/);

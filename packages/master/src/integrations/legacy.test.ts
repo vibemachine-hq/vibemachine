@@ -221,7 +221,7 @@ describe('integrations migration (VM-819)', () => {
     expect(roles(db).repo_host).toBe('gitea-lab');
     expect(roles(db).notify).toEqual(['webpush']); // channels unchanged: the owner's role stays
     // Removed by the owner: not recreated while the legacy record is unchanged.
-    r.integrations.delete(r.integrations.byName('telegram')!.id);
+    r.integrations.delete(r.integrations.byName('registry-tools')!.id);
     expect(syncLegacyIntegrations(db).created).toEqual([]);
     // An owner cleared on the legacy record leaves the row too; the row's own settings stay (VM-1176).
     r.gitProviders.update('gitea-lab', { owner: 'team' });

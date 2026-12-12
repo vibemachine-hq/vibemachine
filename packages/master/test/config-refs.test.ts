@@ -71,12 +71,10 @@ describe('config references (task VM-124)', () => {
     expect(JSON.stringify(skill.body)).toContain('skills.test: unknown skill ghost-skill');
     expect((await call('PATCH', '/config', { mcp: { dev: ['context7', 'fetch'] } })).status).toBe(200);
     expect((await call('PATCH', '/config', { skills: { dev: ['vibem-protocol', 'ui-testing'] } })).status).toBe(200);
-    const secret = await call('PATCH', '/config', {
-      notifications: { telegram: { bot_token_secret: 'TELEGRAM_LATER' } },
-    });
+    const secret = await call('PATCH', '/config', { controllers: { danger_companion_credential: 'COMPANION_LATER' } });
     expect(secret.status).toBe(200);
     expect(secret.body.warnings).toEqual([
-      'notifications.telegram.bot_token_secret: unknown secret TELEGRAM_LATER (saved; it works once that secret exists)',
+      'controllers.danger_companion_credential: unknown secret COMPANION_LATER (saved; it works once that secret exists)',
     ]);
   });
 
@@ -94,11 +92,20 @@ describe('config references (task VM-124)', () => {
   it('GET /config/check lists dangling names of every layer', async () => {
     expect((await call('GET', '/config/check')).body).toEqual({ dangling: [] });
     // Stored before VM-124 (or by a history revert).
-    mdb.repos.config.put({ mcp: { dev: ['context7', 'gone-mcp'] }, notifications: { ntfy: { token_secret: 'NOPE' } } });
+    mdb.repos.config.put({
+      mcp: { dev: ['context7', 'gone-mcp'] },
+      controllers: { danger_companion_credential: 'NOPE' },
+    });
     mdb.repos.projects.update(project.id, { config_overrides: { skills: { dev: ['vibem-protocol', 'gone-skill'] } } });
     expect((await call('GET', '/config/check')).body).toEqual({
       dangling: [
-        { layer: 'global', project_id: null, path: 'notifications.ntfy.token_secret', kind: 'secret', names: ['NOPE'] },
+        {
+          layer: 'global',
+          project_id: null,
+          path: 'controllers.danger_companion_credential',
+          kind: 'secret',
+          names: ['NOPE'],
+        },
         { layer: 'global', project_id: null, path: 'mcp.dev', kind: 'mcp', names: ['gone-mcp'] },
         { layer: 'alpha', project_id: project.id, path: 'skills.dev', kind: 'skill', names: ['gone-skill'] },
       ],
@@ -157,10 +164,10 @@ describe('deleting an entity clears it from every layer (task VM-234)', () => {
       (await call('POST', '/secrets', { name: 'NTFY_TOKEN', value: 'tk_abcdefghijklmnopqrstuvwxyz' })).status,
     ).toBe(201);
     expect(
-      (await call('PATCH', '/config', { notifications: { ntfy: { token_secret: 'NTFY_TOKEN' } } })).body.warnings,
+      (await call('PATCH', '/config', { controllers: { danger_companion_credential: 'NTFY_TOKEN' } })).body.warnings,
     ).toBeUndefined();
     expect((await call('DELETE', '/secrets/NTFY_TOKEN')).status).toBe(200);
-    expect(mdb.repos.config.get()?.data).toEqual({ notifications: { ntfy: {} } });
+    expect(mdb.repos.config.get()?.data).toEqual({ controllers: {} });
     expect(mdb.repos.events.list({ type: 'secret.deleted' })[0]).toMatchObject({
       summary: 'secret NTFY_TOKEN deleted (cleared in the settings of global)',
       data: { name: 'NTFY_TOKEN', config: ['global'] },

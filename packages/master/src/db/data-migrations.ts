@@ -21,6 +21,11 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { restoreBackup } from '../backups/snapshot.js';
 import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
+import {
+  migrateNotifyChannels,
+  notifyChannelsNeeded,
+  NOTIFY_CHANNELS_MIGRATION_ID,
+} from '../integrations/notify-channels-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
@@ -97,6 +102,20 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     tables: ['pipelines', 'pipeline_runs'],
     up: (db) => {
       removeSystemSelfUpdatePipeline(db);
+    },
+  },
+  {
+    // Settings v2 (VM-1693): the notification channels' own settings (`notifications.<channel>.*`) move onto their
+    // integration rows, which leave the legacy mirror; the config sweep then drops the keys with a notice. Reads the
+    // raw stored layer, so it runs before the app (and its sweep) starts.
+    id: NOTIFY_CHANNELS_MIGRATION_ID,
+    title:
+      'Notification channel settings (ntfy, Telegram, Discord, Slack, Matrix, email, webhook) move to their integrations',
+    infrastructure: true,
+    tables: ['integrations', 'integration_legacy_state', 'config'],
+    needed: notifyChannelsNeeded,
+    up: (db) => {
+      migrateNotifyChannels(db);
     },
   },
 ];

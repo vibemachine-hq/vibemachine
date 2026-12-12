@@ -4,6 +4,7 @@
  */
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { putConfig } from '../../test/notify-rows.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
 import { InboxService } from '../inbox/service.js';
@@ -28,7 +29,7 @@ beforeEach(() => {
   store.clear();
   store.set('NTFY_TOKEN', 'tk_123');
   t = Date.parse('2026-11-28T10:00:00Z');
-  db.repos.config.put({
+  putConfig(db.repos, {
     notifications: {
       channels: ['webpush', 'ntfy'],
       ntfy: { server: 'http://ntfy.lan:8090', topic: 'vibem-abc', token_secret: 'NTFY_TOKEN' },
@@ -136,7 +137,7 @@ describe('ntfy channel (task 289)', () => {
     const actions = (published.at(-1)!.body as { actions: { label: string; url: string }[] }).actions;
     expect(actions.map((a) => a.label)).toEqual(['Redis', 'In-memory']);
     const token = actions[0]!.url.split('/').pop()!;
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: {
         channels: ['webpush', 'ntfy'],
         ntfy: { server: 'http://ntfy.lan:8090', topic: 'vibem-abc', token_secret: 'NTFY_TOKEN' },
@@ -150,7 +151,7 @@ describe('ntfy channel (task 289)', () => {
     expect(ntfy.answerByToken(token).message).toBe('Approvals are answered in VibeMachine.');
     expect(db.repos.inbox.get(approval.id)!.status).toBe('open');
     // Back on: the same button answers once, as the owner.
-    db.repos.config.put({
+    putConfig(db.repos, {
       notifications: {
         channels: ['webpush', 'ntfy'],
         ntfy: { server: 'http://ntfy.lan:8090', topic: 'vibem-abc', token_secret: 'NTFY_TOKEN' },
@@ -174,13 +175,13 @@ describe('ntfy channel (task 289)', () => {
   });
 
   it('is off without a topic or with an unknown token secret; the test says why', async () => {
-    db.repos.config.put({ notifications: { channels: ['ntfy'], ntfy: { topic: null } } });
+    putConfig(db.repos, { notifications: { channels: ['ntfy'], ntfy: { topic: null } } });
     const { ntfy } = setup();
     expect(ntfy.configured()).toBeNull();
     expect(await ntfy.test()).toMatchObject({ ok: false });
-    db.repos.config.put({ notifications: { channels: ['ntfy'], ntfy: { topic: 'x', token_secret: 'MISSING' } } });
+    putConfig(db.repos, { notifications: { channels: ['ntfy'], ntfy: { topic: 'x', token_secret: 'MISSING' } } });
     expect(ntfy.configured()).toBeNull();
-    db.repos.config.put({ notifications: { channels: ['ntfy'], ntfy: { topic: 'x' } } });
+    putConfig(db.repos, { notifications: { channels: ['ntfy'], ntfy: { topic: 'x' } } });
     expect(await ntfy.test()).toEqual({ ok: true, error: null });
     expect(published[0]!.body).not.toHaveProperty('click');
   });

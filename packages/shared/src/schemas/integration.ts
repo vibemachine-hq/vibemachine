@@ -330,11 +330,14 @@ export const IntegrationName = named(
 
 const ProviderName = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/, 'expected a provider such as gitea or ntfy');
 
-/** A service base URL: http(s), no user/password (credentials are secret refs). */
+/**
+ * A service base URL: http(s) — or smtp(s) for a mail server (the `smtp` adapter, VM-841/VM-1693; each adapter checks
+ * its own scheme) —, no user/password (credentials are secret refs).
+ */
 const IntegrationUrl = z
   .url()
   .max(500)
-  .refine((u) => /^https?:\/\//i.test(u), { message: 'expected an http(s) URL' })
+  .refine((u) => /^(?:https?|smtps?):\/\//i.test(u), { message: 'expected an http(s) URL (smtp(s) for a mail server)' })
   .refine(
     (u) => {
       try {

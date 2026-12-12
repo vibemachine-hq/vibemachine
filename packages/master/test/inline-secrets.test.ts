@@ -294,50 +294,25 @@ describe('inline secrets: git provider token (task VM-65)', () => {
     }
   });
 
-  it('Telegram bot token and ntfy token settings take a pasted value (VM-67)', async () => {
+  it('a token pasted into a retired channel setting is dropped: never stored, echoed or logged (VM-1693)', async () => {
+    // The channels' credentials live on their integrations; an old client may still paste into the former keys.
     const BOT = '123456:telegram-pasted-token-abcdef';
     const res = await api('PATCH', '/config', {
-      notifications: {
-        telegram: { bot_token_secret: { value: BOT }, chat_id: '42' },
-        ntfy: { token_secret: { value: 'tk_ntfy-pasted-0123456789' } },
-      },
+      notifications: { telegram: { bot_token_secret: { value: BOT }, chat_id: '42' }, digest: '09:00' },
     });
     expect(res.statusCode, res.body).toBe(200);
-    expect(res.json().data.notifications).toMatchObject({
-      telegram: { bot_token_secret: 'TELEGRAM_BOT_TOKEN', chat_id: '42' },
-      ntfy: { token_secret: 'NTFY_TOKEN' },
-    });
-    expect(res.body).not.toContain(BOT);
-    expect(vault.reveal('TELEGRAM_BOT_TOKEN')).toBe(BOT);
-    expect((await secrets()).find((s) => s.name === 'TELEGRAM_BOT_TOKEN')).toMatchObject({
-      created_for: 'setting:notifications.telegram.bot_token_secret',
-      used_by: [
-        {
-          kind: 'setting',
-          id: 'notifications.telegram.bot_token_secret',
-          label: 'setting Telegram bot token',
-        },
-      ],
-    });
-    // A new value rotates the same secret.
-    const again = await api('PATCH', '/config', {
-      notifications: { telegram: { bot_token_secret: { value: '123456:rotated-telegram-token' } } },
-    });
-    expect(again.json().data.notifications.telegram.bot_token_secret).toBe('TELEGRAM_BOT_TOKEN');
-    expect(vault.reveal('TELEGRAM_BOT_TOKEN')).toBe('123456:rotated-telegram-token');
-    // Clearing the setting leaves the secret unused (cleanup offers it); {"secret"} picks one by name.
-    await api('POST', '/secrets', { name: 'MY_NTFY', value: 'tk_my-ntfy-0123456789' });
-    await api('PATCH', '/config', {
-      notifications: { telegram: { bot_token_secret: null }, ntfy: { token_secret: { secret: 'MY_NTFY' } } },
-    });
-    expect((await api('POST', '/secrets/cleanup', { dry_run: true })).json().unused_secrets).toEqual([
-      'NTFY_TOKEN',
-      'TELEGRAM_BOT_TOKEN',
+    expect(res.json().data.notifications).not.toHaveProperty('telegram');
+    expect(res.json().data.notifications.digest).toBe('09:00');
+    expect(res.json().deprecated).toEqual([
+      expect.objectContaining({
+        key: 'notifications.telegram',
+        note: expect.stringContaining('`telegram` integration'),
+      }),
     ]);
-    for (const value of [BOT, 'tk_ntfy-pasted-0123456789', '123456:rotated-telegram-token']) {
-      expect(eventsText()).not.toContain(value);
-      expect(logs).not.toContain(value);
-    }
+    expect(res.body).not.toContain(BOT);
+    expect((await secrets()).map((s) => s.name)).not.toContain('TELEGRAM_BOT_TOKEN');
+    expect(eventsText()).not.toContain(BOT);
+    expect(logs).not.toContain(BOT);
   });
 
   it('a gate hook HMAC secret takes a pasted value (VM-67)', async () => {

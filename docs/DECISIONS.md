@@ -5015,3 +5015,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   without asking. The level instead swaps the built-in table (half, at least 1, no own raise) for every run guard no
   layer set; anything set by hand stays as set. Controller guards and rate limits keep one table: they are not
   per-mode copies and protect the master, not the project.
+- 2026-12-12 (task VM-1693): **a notification channel's settings live only on its integration row; the senders read
+  the row.** Keeping `notifications.<channel>` as the source and mirroring it into rows left two places to edit and
+  rows that go stale on internal config writes (a secret rename does not trigger the mirror). A one-time data migration
+  moves the stored values onto the row (created when missing, detached from the mirror), the keys are retired with a
+  notice that never echoes the value (a pasted credential stays out of notices and logs), and each sender takes the
+  enabled row of its provider named like the channel, else the migrated one. Redirecting a channel stays owner-only:
+  the integrations API keeps url, settings and auth owner-only, which is what `notifications.*` being a security key
+  protected before. `smtp(s)://` became a valid integration URL, without which no email integration could be added.

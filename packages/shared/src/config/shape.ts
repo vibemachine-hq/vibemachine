@@ -490,43 +490,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "digest": true,
     "digest_inbox": true,
-    "telegram": {
-      "bot_token_secret": true,
-      "chat_id": true,
-      "controller_chat": true
-    },
-    "ntfy": {
-      "server": true,
-      "topic": true,
-      "token_secret": true
-    },
-    "discord": {
-      "secret": true,
-      "channel_id": true
-    },
-    "slack": {
-      "secret": true,
-      "channel_id": true,
-      "app_token_secret": true
-    },
-    "matrix": {
-      "homeserver": true,
-      "token_secret": true,
-      "room": true
-    },
-    "smtp": {
-      "server": true,
-      "security": true,
-      "username": true,
-      "password_secret": true,
-      "from": true,
-      "to": true,
-      "allow_self_signed": true
-    },
-    "webhook": {
-      "url": true,
-      "secret": true
-    },
     "ui_url": true,
     "watchdog": {
       "enabled": true,

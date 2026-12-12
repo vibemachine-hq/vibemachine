@@ -81,10 +81,18 @@ describe('secret and API token renames (task VM-105)', () => {
     const project = await api('POST', '/projects', { name: 'Shop' });
     expect(project.statusCode, project.body).toBe(201);
     const projectId = project.json().id as string;
-    // Settings: a global Telegram token, a project gate hook.
-    expect(
-      (await api('PATCH', '/config', { notifications: { telegram: { bot_token_secret: name } } })).statusCode,
-    ).toBe(200);
+    // Settings: a global companion credential, a project gate hook; the Telegram channel's integration (VM-1693).
+    expect((await api('PATCH', '/config', { controllers: { danger_companion_credential: name } })).statusCode).toBe(
+      200,
+    );
+    const telegram = await api('POST', '/integrations', {
+      name: 'telegram',
+      provider: 'telegram',
+      kinds: ['notify'],
+      auth: { method: 'token', secret: name },
+      settings: { chat_id: '42' },
+    });
+    expect(telegram.statusCode, telegram.body).toBe(201);
     const hook = await api('PATCH', '/projects/shop/config', {
       gate_hooks: { deploy: { webhook: 'https://ci.example.test/hook', secret: name } },
     });
@@ -124,7 +132,7 @@ describe('secret and API token renames (task VM-105)', () => {
 
   it('a rename moves every reference with the secret; the value follows, re-encrypted, never logged', async () => {
     const { automationId } = await useEverywhere('OLD_TOKEN');
-    expect((await secret('OLD_TOKEN'))?.used_by).toHaveLength(8);
+    expect((await secret('OLD_TOKEN'))?.used_by).toHaveLength(9);
     const before = (await secret('OLD_TOKEN'))!;
 
     const res = await api('PATCH', '/secrets/OLD_TOKEN', { name: 'NEW_TOKEN' }, { 'if-match': `"${before.version}"` });
@@ -141,9 +149,8 @@ describe('secret and API token renames (task VM-105)', () => {
     expect(() => vault.reveal('OLD_TOKEN')).toThrow(/not found/);
 
     // Every reference now names the new secret.
-    expect(db.repos.config.get()?.data).toMatchObject({
-      notifications: { telegram: { bot_token_secret: 'NEW_TOKEN' } },
-    });
+    expect(db.repos.config.get()?.data).toMatchObject({ controllers: { danger_companion_credential: 'NEW_TOKEN' } });
+    expect(db.repos.integrations.byName('telegram')?.auth.secret).toBe('NEW_TOKEN');
     expect(db.repos.projects.resolve('shop')?.config_overrides).toMatchObject({
       gate_hooks: { deploy: { secret: 'NEW_TOKEN' } },
     });

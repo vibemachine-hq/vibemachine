@@ -94,6 +94,21 @@ describe('migrateConfigLayer (VM-1601)', () => {
     ]);
   });
 
+  it("drops the notification channels' own settings: they live on their integration rows (VM-1693)", () => {
+    const { doc, changes } = migrateConfigLayer({
+      notifications: {
+        channels: ['webpush', 'telegram'],
+        telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
+        smtp: { server: null },
+      },
+    });
+    expect(doc).toEqual({ notifications: { channels: ['webpush', 'telegram'] } });
+    expect(changes.map((c) => c.note)).toEqual([
+      "`notifications.telegram` dropped: the channel's settings moved to its `telegram` integration (Integrations › Notifications)",
+      "`notifications.smtp` dropped: the channel's settings moved to its `smtp` integration (Integrations › Notifications)",
+    ]);
+  });
+
   it('every layer reads a stored layer with retired keys (global, project, mode, task)', () => {
     const old = { alternation: { review_gate: false }, schedule: { mode_windows: { dev: ['09:00-17:00'] } } };
     expect(validateConfigOverrides(old)).toEqual({ ok: true, value: {} });

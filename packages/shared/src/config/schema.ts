@@ -899,128 +899,8 @@ function build() {
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
       /** The morning digest as an inbox item (task VM-200): an overnight summary built by code; off = push only. */
       digest_inbox: z.boolean(),
-      /**
-       * Telegram bot (task 88): the vault secret holding the bot token and the chat it writes to (the owner's chat
-       * with the bot).
-       */
-      telegram: obj({
-        bot_token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        chat_id: z
-          .string()
-          .regex(/^-?\d{1,20}$/, 'a numeric chat id')
-          .nullable(),
-        /**
-         * Two-way chat with the global controller (task VM-842): messages in the chat that answer no item go to the
-         * global controller and its replies come back. Approvals it asks for are answered in VibeMachine only.
-         */
-        controller_chat: z.boolean(),
-      }),
-      /**
-       * ntfy (task 289, decision 48): server (public ntfy.sh or self-hosted), topic, optional access token secret.
-       * Answer buttons call the master's signed answer URL, so the phone must reach `ui_url`.
-       */
-      ntfy: obj({
-        server: z.url().refine((u) => /^https?:\/\//.test(u), 'an http(s) URL'),
-        topic: z
-          .string()
-          .regex(/^[A-Za-z0-9_-]{1,64}$/, 'letters, digits, _ and -')
-          .nullable(),
-        token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-      }),
-      /**
-       * Discord (task VM-839): the vault secret holding a channel webhook's URL — or a bot token, then with the
-       * channel id the bot posts to. Messages link to the item in VibeMachine; Discord has no answer buttons.
-       */
-      discord: obj({
-        secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        channel_id: z
-          .string()
-          .regex(/^\d{5,25}$/, 'a numeric channel id')
-          .nullable(),
-      }),
-      /**
-       * Slack (task VM-840): the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`), then with
-       * the channel id the bot posts to — and optionally an app-level token (`xapp-…`, Socket Mode) that brings the
-       * answer buttons: presses arrive over Slack's WebSocket, so the master needs no public address.
-       */
-      slack: obj({
-        secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        channel_id: z
-          .string()
-          .regex(/^[CDG][A-Z0-9]{6,20}$/, 'a Slack channel id (C…, G… or D…)')
-          .nullable(),
-        app_token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-      }),
-      /**
-       * Matrix (task VM-840): homeserver URL, the vault secret holding the access token of the account that posts, and
-       * the room (`!id:server` or `#alias:server`) it has joined. Messages link to the item; no answer buttons.
-       */
-      matrix: obj({
-        homeserver: z
-          .url()
-          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
-          .nullable(),
-        token_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        room: z
-          .string()
-          .regex(/^[!#][^:\s]{1,200}:[^\s]{1,250}$/, 'a room id (!id:server) or alias (#name:server)')
-          .nullable(),
-      }),
-      /**
-       * Email (task VM-841): the SMTP server as `smtp://host[:port]` (STARTTLS, 587) or `smtps://host[:port]` (implicit
-       * TLS, 465); `security` overrides (`none` for a local relay); the login and the vault secret with its password;
-       * sender and recipients. Digests arrive as one message.
-       */
-      smtp: obj({
-        server: z
-          .string()
-          .regex(/^smtps?:\/\/[^\s/:]+(?::\d{1,5})?\/?$/, 'smtp://host[:port] or smtps://host[:port]')
-          .nullable(),
-        security: z.enum(['starttls', 'tls', 'none']).nullable(),
-        username: z.string().min(1).max(200).nullable(),
-        password_secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-        from: z
-          .string()
-          .regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/, 'an email address')
-          .nullable(),
-        to: z.array(z.string().regex(/^[^\s@<>()",;:]+@[^\s@<>()",;:]+$/, 'an email address')).max(20),
-        allow_self_signed: z.boolean(),
-      }),
-      /**
-       * Signed generic webhook (task VM-841): the receiver's URL and the vault secret that signs every delivery
-       * (`X-VibeMachine-Signature: sha256=HMAC(secret, "<timestamp>.<body>")`).
-       */
-      webhook: obj({
-        url: z
-          .url()
-          .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
-          .nullable(),
-        secret: z
-          .string()
-          .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-          .nullable(),
-      }),
+      // The channels' own settings (telegram, ntfy, discord, slack, matrix, smtp, webhook) live on their integration
+      // rows since Settings v2 (VM-1693); the stored keys are dropped with a notice (`migrateConfigLayer`).
       /**
        * Where the owner opens VibeMachine (e.g. http://192.0.2.10:3100): "Open" links in Telegram and ntfy and the
        * address ntfy answer buttons call; null = no links or buttons.
@@ -1809,21 +1689,6 @@ export const DEFAULT_CONFIG: Config = {
     allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
     digest: '08:30',
     digest_inbox: true,
-    telegram: { bot_token_secret: null, chat_id: null, controller_chat: false },
-    ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
-    discord: { secret: null, channel_id: null },
-    slack: { secret: null, channel_id: null, app_token_secret: null },
-    matrix: { homeserver: null, token_secret: null, room: null },
-    smtp: {
-      server: null,
-      security: null,
-      username: null,
-      password_secret: null,
-      from: null,
-      to: [],
-      allow_self_signed: false,
-    },
-    webhook: { url: null, secret: null },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {

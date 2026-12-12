@@ -34,9 +34,28 @@ describe('notification channel settings → integration rows (VM-1693)', () => {
   const row = (name: string) => db.repos.integrations.byName(name)!;
 
   it('moves every value onto the mirrored rows and detaches them; a rerun once the keys are gone is a no-op', () => {
-    syncLegacyIntegrations(db);
-    expect(row('telegram').migrated_key).toBe('notifications.telegram');
-    expect(row('telegram').settings).toEqual({ chat_id: '-1001234' }); // the mirror never carried controller_chat
+    // The rows the legacy mirror made before VM-1693 (it never carried controller_chat or Slack's app token).
+    const mirrored = (name: string, settings: Record<string, unknown>) =>
+      db.repos.integrations.create({
+        name,
+        provider: name,
+        kinds: ['notify'],
+        url: name === 'ntfy' ? 'https://ntfy.sh' : null,
+        auth: { method: 'none', username: null, secret: null, extra: {} },
+        settings,
+        capabilities: [],
+        allowed_projects: [],
+        enabled: true,
+        mcp: { enabled: false },
+        health: UNKNOWN_HEALTH,
+        source: 'migrated',
+        migrated_table: 'config',
+        migrated_key: `notifications.${name}`,
+      });
+    mirrored('telegram', { chat_id: '-1001234', note: 'kept' });
+    mirrored('ntfy', { topic: 'vm-alerts' });
+    mirrored('slack', { channel_id: 'C0123ABCDEF' });
+    mirrored('smtp', {});
     const report = migrateNotifyChannels(db);
     expect(report.updated.sort()).toEqual(['ntfy', 'slack', 'smtp', 'telegram']);
     expect(report.created).toEqual([]);
@@ -47,7 +66,7 @@ describe('notification channel settings → integration rows (VM-1693)', () => {
       migrated_table: null,
       migrated_key: null,
       auth: { method: 'token', secret: 'TELEGRAM_BOT_TOKEN' },
-      settings: { chat_id: '-1001234', controller_chat: true },
+      settings: { chat_id: '-1001234', controller_chat: true, note: 'kept' },
     });
     expect(row('ntfy')).toMatchObject({
       url: 'https://ntfy.sh',
@@ -60,9 +79,18 @@ describe('notification channel settings → integration rows (VM-1693)', () => {
       auth: { method: 'basic', username: 'vm', secret: 'SMTP_PASSWORD' },
       settings: { from: 'vm@example.com', to: ['owner@example.com'], allow_self_signed: true },
     });
-    // The keys gone from the stored layer (the config sweep's part): nothing left to do. (The legacy mirror's notify
-    // blocks go in the same change that registers this migration: they would recreate the channels' rows.)
+    // The keys gone from the stored layer (the config sweep's part): the mirror derives no channel rows and keeps the
+    // detached ones; nothing left to do.
     db.repos.config.put({ notifications: { channels: NOTIFICATIONS.channels } });
+    syncLegacyIntegrations(db);
+    expect(row('telegram').settings).toEqual({ chat_id: '-1001234', controller_chat: true, note: 'kept' });
+    expect(
+      db.repos.integrations
+        .list()
+        .filter((r) => r.kinds.includes('notify'))
+        .map((r) => r.name)
+        .sort(),
+    ).toEqual(['ntfy', 'slack', 'smtp', 'telegram', 'webpush']);
     expect(migrateNotifyChannels(db)).toEqual({ created: [], updated: [], detached: [] });
   });
 

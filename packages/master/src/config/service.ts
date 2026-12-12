@@ -163,8 +163,7 @@ function permissionChanges(before: JsonObject, next: JsonObject): JsonObject[] {
 export { SECRET_SETTING_PATHS, secretSettingPaths } from '../secrets/inline.js';
 
 /**
- * The auto-created secret's name for a setting: `notifications.telegram.bot_token_secret` → `TELEGRAM_BOT_TOKEN`,
- * `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`, `registry.secret` → `REGISTRY_TOKEN`, `registry.pull_secret` → `REGISTRY_PULL_TOKEN`.
+ * The auto-created secret's name for a setting: `gate_hooks.deploy.secret` → `GATE_DEPLOY_HMAC`, `registry.secret` → `REGISTRY_TOKEN`, `registry.pull_secret` → `REGISTRY_PULL_TOKEN`.
  */
 export function settingSecretName(path: string): string {
   const parts = path.split('.');
@@ -291,8 +290,8 @@ const GLOBAL_CONTROLLER_KEPT = [
   'gate_hooks',
   'notifications.allow_approvals',
   'notifications.allow_approvals_channels',
-  'notifications.ntfy',
-  'notifications.telegram',
+  // The channels' destinations and credentials live on their integration rows since VM-1693: url, settings and auth
+  // there are the owner's unless permissions open `integrations.edit` (api/integrations.ts).
   'notifications.ui_url',
 ] as const;
 
