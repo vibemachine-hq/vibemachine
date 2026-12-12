@@ -58,6 +58,18 @@ export function useActiveInView<T extends HTMLElement>(key: unknown) {
 /** Events that mean the owner took over the page: a hold (`holdInView`) ends on the first of them. */
 const TAKE_OVER = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
+/** Holds (`holdInView`) running now. */
+let holds = 0;
+
+/**
+ * Whether a `holdInView` is scrolling the page right now: its scrolls are the page's, not the owner's, so the phone
+ * chrome must not follow them (VM-1682: hiding the chrome grew `#main`, the hold re-centred upwards, the chrome came
+ * back, and the two flapped until the hold's cap).
+ */
+export function holdingInView(): boolean {
+  return holds > 0;
+}
+
 /** Frames and time for `holdInView`; tests pass their own. */
 export interface HoldClock {
   frame(cb: () => void): number;
@@ -94,6 +106,7 @@ export function holdInView(
     target?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
   } = {},
 ): () => void {
+  holds += 1;
   el.scrollIntoView?.({ block });
   const start = clock.now();
   let top = el.getBoundingClientRect().top;
@@ -103,6 +116,7 @@ export function holdInView(
   const stop = () => {
     if (done) return;
     done = true;
+    holds -= 1;
     clock.cancel(frame);
     for (const e of TAKE_OVER) target?.removeEventListener(e, stop, true);
   };

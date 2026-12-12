@@ -4,6 +4,7 @@
  * `data-chrome="hidden"` on `#main` (a page toolbar can hide with it); their one sticky line stays.
  */
 import { useEffect, useState } from 'react';
+import { holdingInView } from './scroll.js';
 
 /** Below this scroll position the chrome always shows (the top of the page). */
 export const CHROME_TOP_PX = 56;
@@ -41,6 +42,11 @@ export function useScrollChrome(on: boolean, reset: unknown): boolean {
       frame = requestAnimationFrame(() => {
         frame = 0;
         const top = main.scrollTop;
+        // A hold keeping a deep-linked row in view scrolls the page itself: no direction, keep the state (VM-1682).
+        if (holdingInView()) {
+          last = top;
+          return;
+        }
         const next = nextChromeHidden(state, last, top, main.scrollHeight - main.clientHeight);
         // Jitter keeps the anchor, so slow scrolling still adds up to a direction.
         if (next !== state || Math.abs(top - last) >= CHROME_JITTER_PX) last = top;
