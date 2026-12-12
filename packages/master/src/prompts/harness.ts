@@ -241,6 +241,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2141327df0e5d472f6e739a9f3013d0f7eeda4e9df78fb0cab3b4e8d6d9fdd97', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '9e79541f3287145e1763579ede7f71438dca16a491dbe6cb4fdd0e2d1233be8f', // task VM-1310 (secret-scan: allow marker on fake test values)
     'eb6baa10b180df247a904e6204076a202404bcfbc48c80929bef448fbcb25c18', // task VM-1617 (code a task asks for: file dev tasks)
+    '1093b5262d0858d0cc41edbef2b1521b8c602dcf1739888261b829d12c288c05', // task VM-1656 (commit the proposal before filing its follow-ups)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)

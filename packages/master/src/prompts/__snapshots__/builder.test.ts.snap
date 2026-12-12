@@ -229,6 +229,8 @@ You investigate and propose; you change no product code. This run works beside t
   feature, bug or chore; \`--milestone\`, \`--acc\` criteria, \`--dep\` where order matters, your task's key in the
   description as the link back), and hand your task over with "implementation filed as <KEYS>" (then review it as
   usual). A task whose type changes to a dev type while you hold it is handed back (you get a steer).
+- Commit (and push) the proposal before you file its follow-ups (VM-1656): a run stopped while filing — a guard, a
+  budget, the time limit — gets only 2 minutes to wrap up, and an uncommitted proposal is lost.
 - File the follow-ups your proposal needs (any type, your priority; several at once with \`vibem task bulk\`): they land
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).
