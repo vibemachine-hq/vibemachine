@@ -189,7 +189,9 @@ describe('vibem task', () => {
       'docs/SPEC.md',
       'e2e/x.spec.ts',
     ]);
-    expect((await vibem(['task', 'show', k5])).out).toContain('paths: packages/{web,cli}/src/** docs/SPEC.md e2e/x.spec.ts');
+    expect((await vibem(['task', 'show', k5])).out).toContain(
+      'paths: packages/{web,cli}/src/** docs/SPEC.md e2e/x.spec.ts',
+    );
     expect((await vibem(['task', 'set', k5, '--paths', 'none'])).code).toBe(0);
     expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([]);
     expect((await vibem(['task', 'add', 'Bad', '--paths', '../etc/**'], { env })).code).not.toBe(0);
