@@ -358,6 +358,15 @@ palette still jumps to Activity, Jobs and History by name.
   right-aligned; a step's output as a collapsed "Output (n lines)" (open for a failed step; mono, wrapped, max 18 rem
   high) and its fix hint on a yellow tint. Default tab of a failed run. The runs list expands a failed run (chevron in
   the status cell; "Why it failed" under the card on phones) to the failed step, its error lines and the hint.
+  VM-1648: per-task merges show as `Merge` rows naming the task ("VM-12: <branch> (workspace) merged into develop"),
+  and the Branches card (and, for phones, the Details tab's Tasks card) lists "Merged per task": key, repo → merge
+  branch, short sha (green), changed files · when.
+- **Project · Runs · Work cycle** (`CycleMetrics.tsx`, VM-1649, proposal VM-1592 §7/§8; no Insights page exists, so
+  it sits at the top of the Runs tab, not for workshops): one card "Work cycle · last 7 days", collapsed to a summary
+  line (per-task merge conflict rate — run-end before per-task merges —, review → verified median, cycle time) with a
+  chevron; open, a label | value list (one column on phones) of run-end and per-task merges, fallback merge tasks,
+  review → verified, cycle time, dev runs, gate sessions, hot files and footprint precision/recall. Measures not
+  recorded yet say "not recorded yet", empty spreads "—".
 - **Workbench · Browser** (`WbBrowser`): `SubTabs` Files/Terminal/Browser/Containers (VM-1447: the design's order, Files
   the default; Containers is the former Containers tab, VM-1440, with its "Containers unknown" state for a node that
   cannot report, as Files has `NoReadyNode`), session select (run-shared or project

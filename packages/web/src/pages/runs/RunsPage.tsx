@@ -3,6 +3,7 @@
  * filters in the URL, cursor paging ("Load more"). Desktop: a table (status, mode, run, node, account, model,
  * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
  */
+import { CycleMetricsCard } from './CycleMetrics.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
@@ -166,6 +167,8 @@ export function RunsPage({ project }: { project: Project }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      {/* Work cycle measures (VM-1649); a workshop has no work cycle. */}
+      {project.kind === 'workshop' ? null : <CycleMetricsCard projectId={project.id} />}
       {phone ? (
         <RunsPhoneBar group={filter.group} mode={filter.mode} set={set} onFilters={() => setSheet(true)} />
       ) : null}

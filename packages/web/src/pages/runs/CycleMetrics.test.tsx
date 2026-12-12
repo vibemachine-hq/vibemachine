@@ -1,0 +1,101 @@
+// Work cycle metrics card (VM-1649): the summary line and the measure rows, also with nothing recorded yet.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { CycleStats } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { CycleMetricsCard, cycleRows, cycleStatsKey, cycleSummary } from './CycleMetrics.js';
+
+const none = { median: null, p75: null, p90: null, max: null };
+const empty: CycleStats = {
+  window: { since: '2026-12-05T00:00:00.000Z', until: '2026-12-12T00:00:00.000Z', days: 7 },
+  runs: { dev: 0, dev_lane: 0, test: 0, merge: 0 },
+  merge_runs: { count: 0, per_week: 0, minutes: none, tasks_per_run: null },
+  run_merges: { merges: 0, conflicts: 0, rate: null, by_group: [], by_dev_length: [] },
+  review: { verified: 0, rejected: 0, rejection_rate: null, hours_to_verified: none },
+  dev_runs: {
+    runs: 0,
+    minutes: none,
+    tasks_per_run: { mean: null, median: null, max: null },
+    context_share: { runs: 0, ...none, median_8_plus_tasks: null },
+  },
+  gate_sessions: { sessions: 0, failed: 0, failed_per_week: 0 },
+  released_after_failure: { failed_runs: 0, tasks: 0, per_failed_run: null },
+  per_task_merges: null,
+  fallback_merge_tasks: null,
+  cycle_time_hours: null,
+  dev_idle_minutes: null,
+  footprints: { hot_files: ['docs/CONFIG.md'], parallel: null },
+};
+
+const full: CycleStats = {
+  ...empty,
+  run_merges: { ...empty.run_merges, merges: 40, conflicts: 2, rate: 0.05 },
+  review: {
+    verified: 30,
+    rejected: 2,
+    rejection_rate: 0.063,
+    hours_to_verified: { median: 1.2, p75: 2, p90: 2.6, max: 5 },
+  },
+  dev_runs: {
+    ...empty.dev_runs,
+    runs: 12,
+    minutes: { median: 31, p75: 40, p90: 50, max: 70 },
+    tasks_per_run: { mean: 3.5, median: 3, max: 8 },
+  },
+  gate_sessions: { sessions: 4, failed: 1, failed_per_week: 1 },
+  per_task_merges: { merges: 25, conflicts: 3, rate: 0.12, attempts_over_one: 2, latency_minutes: none },
+  fallback_merge_tasks: { count: 1, per_week: 1 },
+  cycle_time_hours: { median: 3.5, p75: 5, p90: 8, max: 12 },
+  footprints: {
+    hot_files: ['docs/CONFIG.md', 'docs/SPEC.md'],
+    parallel: {
+      tasks: 20,
+      sources: { paths: 5, text: 8, learned: 4, none: 3 },
+      pairs: 9,
+      predicted: 4,
+      actual: 3,
+      both: 2,
+      missed: 1,
+      false_alarms: 2,
+      without_footprint: 3,
+      precision: 0.5,
+      recall: 0.667,
+    },
+  },
+};
+
+describe('work cycle metrics (VM-1649)', () => {
+  it('summarizes the per-task conflict rate, review → verified and cycle time', () => {
+    expect(cycleSummary(full)).toBe('per-task merge conflicts 12 % · review → verified 1.2 h · cycle time 3.5 h');
+    expect(cycleSummary(empty)).toBe('run-end merge conflicts —');
+  });
+
+  it('lists every measure; nothing recorded reads as such, never null or NaN', () => {
+    const text = cycleRows(empty)
+      .map((r) => `${r.label}: ${r.value}`)
+      .join('\n');
+    expect(text).toContain('Per-task merges: not recorded yet');
+    expect(text).toContain('Footprint predictions: not recorded yet');
+    expect(text).toContain('Hot files: docs/CONFIG.md and lockfiles');
+    expect(text).not.toMatch(/null|NaN|undefined/);
+    const rows = Object.fromEntries(cycleRows(full).map((r) => [r.label, r.value]));
+    expect(rows['Run-end merges']).toBe('5 % conflicts (2 of 40)');
+    expect(rows['Per-task merges']).toBe('12 % conflicts (3 of 25)');
+    expect(rows['Review → verified']).toBe('median 1.2 h, p90 2.6 h · 30 verified, 2 rejected');
+    expect(rows['Dev runs']).toBe('12 · median 31 min · 3.5 tasks each');
+    expect(rows['Footprint predictions']).toBe('precision 50 %, recall 67 % over 9 parallel pairs');
+  });
+
+  it('renders collapsed with the summary from the cached stats', () => {
+    const c = new QueryClient();
+    c.setQueryData(cycleStatsKey('P'), full);
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <CycleMetricsCard projectId="P" />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Work cycle · last 7 days');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain('per-task merge conflicts 12 %');
+  });
+});
