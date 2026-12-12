@@ -68,8 +68,49 @@ export interface CycleTaskMoveRow {
   run_status: string | null;
 }
 
+/** An ended work run for the model scorecard (VM-1659). */
+export interface ScoredRunRow {
+  id: string;
+  mode: RunMode;
+  model: string;
+  effort: string;
+  status: RunStatus;
+  account_id: string | null;
+  cost_usd: number | null;
+}
+
+/** A task move the scorecard judges by (VM-1659): a review, a verdict or a reopen, with the acting run. */
+export interface VerdictEventRow {
+  ts: string;
+  task_id: string;
+  run_id: string | null;
+  action: 'review' | 'verify' | 'reject' | 'reopen';
+}
+
 export function cycleStatsRepository({ db }: RepoContext) {
   return {
+    /** Ended work runs (no chats or controllers) of the project in `[since, until)` with their profile and cost. */
+    scoredRuns(projectId: string, since: string, until: string): ScoredRunRow[] {
+      return db.all<ScoredRunRow>(sql`
+        SELECT id, mode, model, effort, status, account_id, json_extract(usage, '$.cost_usd') AS cost_usd
+        FROM runs
+        WHERE project_id = ${projectId} AND ended_at >= ${since} AND ended_at < ${until}
+          AND mode IN ('dev', 'test', 'merge', 'research', 'design')`);
+    },
+
+    /** Reviews, verdicts and reopens of the project's tasks in `[since, until)`, oldest first. */
+    verdictEvents(projectId: string, since: string, until: string): VerdictEventRow[] {
+      return db.all<VerdictEventRow>(sql`
+        SELECT ts, task_id, run_id, action FROM (
+          SELECT seq, ts, task_id, run_id, json_extract(data, '$.action') AS action
+          FROM events
+          WHERE type = 'task.updated' AND project_id = ${projectId} AND ts >= ${since} AND ts < ${until}
+            AND task_id IS NOT NULL
+        )
+        WHERE action IN ('review', 'verify', 'reject', 'reopen')
+        ORDER BY seq`);
+    },
+
     /** Runs of the project that ended in `[since, until)`. */
     endedRuns(projectId: string, since: string, until: string): CycleRunRow[] {
       return db.all<CycleRunRow>(sql`

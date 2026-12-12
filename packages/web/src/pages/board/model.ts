@@ -4,7 +4,17 @@
  * form ↔ request bodies and the create / edit / move flows over the typed client (If-Match on every write).
  */
 import type { QueryClient } from '@tanstack/react-query';
-import type { InboxItem, LaneView, Task, TaskAction, TaskCreate, TaskPatch, TaskStatus, TaskType } from '@vibem/shared';
+import type {
+  InboxItem,
+  LaneView,
+  Task,
+  TaskAction,
+  TaskCreate,
+  TaskPatch,
+  TaskSize,
+  TaskStatus,
+  TaskType,
+} from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
@@ -617,6 +627,8 @@ export interface TaskForm {
   acceptance: string;
   type: TaskType;
   priority: number;
+  /** S/M/L (VM-1659). */
+  size: TaskSize;
   milestone_id: string;
   /** Comma-separated. */
   labels: string;
@@ -639,6 +651,7 @@ export const EMPTY_FORM: TaskForm = {
   acceptance: '',
   type: 'feature',
   priority: 2,
+  size: 'M',
   milestone_id: '',
   labels: '',
   paths: '',
@@ -677,6 +690,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     acceptance: t.acceptance.join('\n'),
     type: t.type,
     priority: t.priority,
+    size: t.size ?? 'M',
     milestone_id: t.milestone_id ?? '',
     labels: t.labels.join(', '),
     paths: (t.paths ?? []).join('\n'),
@@ -714,6 +728,7 @@ export function createBody(f: TaskForm): TaskCreate {
     title: f.title.trim(),
     type: f.type,
     priority: f.priority,
+    ...(f.size !== 'M' ? { size: f.size } : {}),
     mode: f.mode,
     status: f.status,
     source: 'owner',
@@ -743,6 +758,7 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (acc.join('\n') !== lines(before.acceptance).join('\n')) p.acceptance = acc;
   if (after.type !== before.type) p.type = after.type;
   if (after.priority !== before.priority) p.priority = after.priority;
+  if (after.size !== before.size) p.size = after.size;
   if (after.milestone_id !== before.milestone_id) p.milestone_id = after.milestone_id || null;
   const labels = labelList(after.labels);
   if (labels.join('\n') !== labelList(before.labels).join('\n')) p.labels = labels;

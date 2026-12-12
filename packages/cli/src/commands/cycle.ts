@@ -1,5 +1,5 @@
 // Work cycle measures (task VM-1600, proposal VM-1592 §8): `vibem cycle stats` over GET /projects/:id/cycle/stats.
-import type { CycleStats, CycleView, ProjectCycles } from '@vibem/shared';
+import type { CycleStats, CycleView, ModelScorecard, ProjectCycles } from '@vibem/shared';
 import type { Command } from '../command.js';
 import { line } from '../output.js';
 
@@ -70,6 +70,23 @@ export function cycleShowLines(c: ProjectCycles): string[] {
   return out.length ? out : ['no cycle yet (the first dev start opens cycle 1)'];
 }
 
+/** The text output of `vibem cycle models` (VM-1659). */
+export function scorecardLines(c: ModelScorecard): string[] {
+  const usd = (n: number | null) => (n === null ? '-' : `$${n.toFixed(2)}`);
+  const share = (n: number | null) => (n === null ? '-' : `${(n * 100).toFixed(1)} %`);
+  return [
+    `window: ${c.since} → ${c.until} (${c.days} days); findings need ${c.min_verdicts} verdicts per profile`,
+    ...(c.rows.length ? [] : ['no ended work runs in the window']),
+    ...c.rows.map(
+      (r) =>
+        `${r.mode.padEnd(8)} ${`${r.model} ${r.effort}`.padEnd(28)} runs ${r.runs} (${r.failed} failed)  ` +
+        `median ${usd(r.median_cost_usd)} (${share(r.window_share)} of 5 h)  ` +
+        `rejected ${r.rejected}/${r.verdicts} (${pct(r.rejection_rate)})  reopened ${r.reopened} (${pct(r.reopen_rate)})`,
+    ),
+    ...c.findings.map((f) => `finding: ${f.text}`),
+  ];
+}
+
 export const cycleCommands: readonly Command[] = [
   {
     path: ['cycle', 'show'],
@@ -103,6 +120,27 @@ export const cycleCommands: readonly Command[] = [
         ...(Object.keys(query).length ? { query: query as never } : {}),
       });
       ctx.print(s, () => cycleLines(s));
+    },
+  },
+  {
+    path: ['cycle', 'models'],
+    summary:
+      'model scorecard of a project per mode × model × effort: runs, failed runs, median cost and share of the 5 h window, rejection and reopen rates, and cheaper profiles judged as well as dearer ones (VM-1659)',
+    options: {
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
+      days: { type: 'string', value: '<n>', description: 'days back (default 30, max 90)' },
+      until: { type: 'string', value: '<iso-time>', description: 'end of the window (default now)' },
+    },
+    async run(ctx) {
+      const project = ctx.str('project') ?? ctx.project();
+      const days = ctx.int('days', { min: 1, max: 90 });
+      const until = ctx.str('until');
+      const query = { ...(days ? { days } : {}), ...(until ? { until } : {}) };
+      const c = await ctx.call('getModelScorecard', {
+        params: { id: project },
+        ...(Object.keys(query).length ? { query: query as never } : {}),
+      });
+      ctx.print(c, () => scorecardLines(c));
     },
   },
 ];

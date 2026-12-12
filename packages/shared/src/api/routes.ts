@@ -305,7 +305,7 @@ import {
   RepoPushToken,
   RepoPushTokenDelete,
 } from '../schemas/repo.js';
-import { CycleStats, ProjectCycles } from '../schemas/cycle.js';
+import { CycleStats, ModelScorecard, ProjectCycles } from '../schemas/cycle.js';
 import { FlakyTest, FlakyTestPatch, FlakyTestReport, FlakyTestReportResult } from '../schemas/flaky.js';
 import {
   Run,
@@ -2495,6 +2495,22 @@ const coreRoutes = defineRoutes({
       until: Timestamp.optional(),
     }),
     response: CycleStats,
+  },
+  getModelScorecard: {
+    method: 'GET',
+    path: '/projects/:id/cycle/models',
+    summary:
+      'Model scorecard over the last `days` (default 30) up to `until` (task VM-1659): per mode × model × effort the ' +
+      'ended runs, failed runs, median cost, median share of the 5 h window, rejection and reopen rates; findings name ' +
+      'cheaper profiles judged like dearer ones over at least `min_verdicts` verdicts',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: z.object({
+      days: z.coerce.number().min(1).max(90).default(30),
+      until: Timestamp.optional(),
+    }),
+    response: ModelScorecard,
   },
   getProjectCycle: {
     method: 'GET',

@@ -200,6 +200,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRunStats: { operationId: 'getRunStats', method: 'GET', path: '/runs/stats', body: false },
   getProjectMemoryStats: { operationId: 'getProjectMemoryStats', method: 'GET', path: '/projects/:id/memory-stats', body: false },
   getCycleStats: { operationId: 'getCycleStats', method: 'GET', path: '/projects/:id/cycle/stats', body: false },
+  getModelScorecard: { operationId: 'getModelScorecard', method: 'GET', path: '/projects/:id/cycle/models', body: false },
   getProjectCycle: { operationId: 'getProjectCycle', method: 'GET', path: '/projects/:id/cycle', body: false },
   listFlakyTests: { operationId: 'listFlakyTests', method: 'GET', path: '/projects/:id/flaky-tests', body: false },
   reportFlakyTest: { operationId: 'reportFlakyTest', method: 'POST', path: '/projects/:id/flaky-tests', body: true },

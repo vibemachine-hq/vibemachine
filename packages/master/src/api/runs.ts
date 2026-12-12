@@ -5,6 +5,7 @@ import {
   filtersOf,
   resolveConfig,
   routes,
+  windowCapacity,
   type ConfigOverrides,
   type RunMonitor,
   type RunMonitorSnapshot,
@@ -30,6 +31,7 @@ import { assertReadsRun, auditTranscriptRead, inRunScope, runReadScope } from '.
 import { pauseState } from '../projects/pause-points.js';
 import { projectMemoryStats } from '../runs/memory-stats.js';
 import { projectCycleStats } from '../runs/cycle-stats.js';
+import { modelScorecard } from '../runs/model-scorecard.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 
@@ -101,7 +103,7 @@ export function registerRunRoutes(
   deps: RegisterDeps & {
     repos: Pick<
       Repositories,
-      'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events' | 'cycleStats'
+      'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events' | 'cycleStats' | 'accounts'
     >;
   },
   transcripts: TranscriptService,
@@ -172,6 +174,23 @@ export function registerRunRoutes(
         days: query.days,
         until: query.until,
         now: Date.now(),
+      });
+    });
+    // Model scorecard (VM-1659): capacity is each account's measured 5 h window now.
+    registerRoute(api, routes.getModelScorecard, deps, ({ params, query, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      const now = Date.now();
+      return modelScorecard(deps.repos.cycleStats, project.id, {
+        days: query.days,
+        until: query.until,
+        now,
+        capacity: (id) => {
+          const a = deps.repos.accounts.get(id);
+          return a?.usage_windows ? windowCapacity(a, 'five_hour', now) : null;
+        },
       });
     });
     // The filling and the testing work cycle (VM-1607).

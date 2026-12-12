@@ -115,6 +115,7 @@ import type {
   RunStatus,
   TaskMode,
   TaskRequirements,
+  TaskSize,
   TaskStatus,
   TaskType,
   Urgency,
@@ -333,6 +334,8 @@ export const tasks = sqliteTable(
     external_url: text('external_url'),
     trust_approved_by: text('trust_approved_by'),
     priority: integer('priority').notNull(),
+    /** S/M/L (VM-1659): the model policy's `when.sizes`. */
+    size: text('size').$type<TaskSize>().notNull().default('M'),
     milestone_id: text('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
     parent_id: text('parent_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),
     /** The task a research task answers (VM-225): its findings flow back there when it goes to review. */

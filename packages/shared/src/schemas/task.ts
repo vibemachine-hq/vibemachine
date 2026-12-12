@@ -57,6 +57,13 @@ export type TaskSource = z.infer<typeof TaskSource>;
 
 /** Priority 0..3, 0 = urgent. */
 export const TaskPriority = z.int().min(0).max(3);
+/**
+ * Task size (VM-1659): S/M/L, set by whoever files it (default M). The built-in model rules run S on the mode's
+ * cheaper model and L with high effort (SPEC §6.3.1).
+ */
+export const TASK_SIZES = ['S', 'M', 'L'] as const;
+export const TaskSize = z.enum(TASK_SIZES);
+export type TaskSize = z.infer<typeof TaskSize>;
 
 /** Placement constraints of a task (SPEC §8): node labels and device labels it needs. */
 export const TaskRequirements = named(
@@ -143,6 +150,8 @@ export const Task = named(
     /** Who approved an untrusted task for work (moved it to ready or started it, VM-844); null = not yet. */
     trust_approved_by: z.string().nullable(),
     priority: TaskPriority,
+    /** S/M/L (VM-1659); the model policy's `when.sizes`. */
+    size: TaskSize,
     milestone_id: Ulid.nullable(),
     parent_id: Ulid.nullable(),
     /**
@@ -252,6 +261,8 @@ export const TaskCreate = named(
       .nullable()
       .optional(),
     priority: TaskPriority.optional(),
+    /** Default M (VM-1659). */
+    size: TaskSize.optional(),
     milestone_id: Ulid.nullable().optional(),
     parent_id: TaskRef.nullable().optional(),
     /** The asking task (key or id, same project; VM-225). */
@@ -303,6 +314,7 @@ export const TaskPatch = named(
       acceptance: z.array(BodyText),
       type: TaskType,
       priority: TaskPriority,
+      size: TaskSize,
       milestone_id: Ulid.nullable(),
       parent_id: TaskRef.nullable(),
       for_task_id: TaskRef.nullable(),
@@ -451,6 +463,7 @@ export const TASK_FILTERS = {
   status: TASK_STATUSES,
   source: 'string',
   priority: 'number',
+  size: TASK_SIZES,
   milestone_id: 'string',
   parent_id: 'string',
   labels: 'array',

@@ -650,6 +650,11 @@ export function DrawerBody({
               {`P${task.priority}`}
             </Pill>
           </DrawerField>
+          <DrawerField label="Size">
+            <span className="font-mono" data-testid="task-size">
+              {task.size ?? 'M'}
+            </span>
+          </DrawerField>
           <DrawerField label="Source">
             <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
           </DrawerField>

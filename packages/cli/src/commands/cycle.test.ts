@@ -1,6 +1,6 @@
-import type { CycleStats } from '@vibem/shared';
+import type { CycleStats, ModelScorecard } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { cycleLines, cycleShowLines } from './cycle.js';
+import { cycleLines, cycleShowLines, scorecardLines } from './cycle.js';
 
 const none = { median: null, p75: null, p90: null, max: null };
 const empty: CycleStats = {
@@ -136,6 +136,60 @@ describe('vibem cycle show (task VM-1607)', () => {
     expect(out).toEqual([
       'cycle 4  filling  3/10 tasks  in progress 2  review 1  verified 0  opened 2026-12-12T01:00:00.000Z',
       'cycle 3  testing  6/10 tasks  in progress 0  review 4  verified 2  opened 2026-12-12T01:00:00.000Z  closed early: max_hours',
+    ]);
+  });
+});
+
+describe('scorecardLines (VM-1659)', () => {
+  const card: ModelScorecard = {
+    since: '2026-11-11T00:00:00.000Z',
+    until: '2026-12-11T00:00:00.000Z',
+    days: 30,
+    min_verdicts: 30,
+    rows: [],
+    findings: [],
+  };
+
+  it('says so when no work run ended', () => {
+    expect(scorecardLines(card)).toEqual([
+      'window: 2026-11-11T00:00:00.000Z → 2026-12-11T00:00:00.000Z (30 days); findings need 30 verdicts per profile',
+      'no ended work runs in the window',
+    ]);
+  });
+
+  it('prints a row per profile and the findings', () => {
+    const out = scorecardLines({
+      ...card,
+      rows: [
+        {
+          mode: 'test',
+          model: 'claude-sonnet-5-5',
+          effort: 'low',
+          runs: 12,
+          failed: 1,
+          median_cost_usd: 0.4,
+          window_share: 0.021,
+          verdicts: 40,
+          rejected: 4,
+          rejection_rate: 0.1,
+          reopened: 1,
+          reopen_rate: 1 / 36,
+        },
+      ],
+      findings: [
+        {
+          mode: 'test',
+          cheaper: { model: 'claude-sonnet-5-5', effort: 'low' },
+          reference: { model: 'claude-opus-5-5', effort: 'low' },
+          verdicts: 40,
+          cost_ratio: 0.13,
+          text: 'test: claude-sonnet-5-5 low rejects as often as claude-opus-5-5 low',
+        },
+      ],
+    });
+    expect(out.slice(1)).toEqual([
+      'test     claude-sonnet-5-5 low        runs 12 (1 failed)  median $0.40 (2.1 % of 5 h)  rejected 4/40 (10 %)  reopened 1 (3 %)',
+      'finding: test: claude-sonnet-5-5 low rejects as often as claude-opus-5-5 low',
     ]);
   });
 });

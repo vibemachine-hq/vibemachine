@@ -146,6 +146,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['status', t.status],
     ['type', t.type],
     ['priority', t.priority],
+    ['size', t.size ?? 'M'],
     ['mode', t.mode],
     ['source', t.source],
     [
@@ -284,6 +285,7 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   dep: { type: 'string', multiple: true, value: '<KEY,…>', description: 'depends on these tasks (repeatable)' },
   type: { type: 'string', value: `<${TYPES.join('|')}>`, description: 'task type' },
   priority: { type: 'string', value: '<0-3>', description: 'priority (0 = urgent)' },
+  size: { type: 'string', value: '<S|M|L>', description: 'size: S runs on the cheaper model, L with more effort' },
   label: { type: 'string', multiple: true, value: '<label,…>', description: 'labels (repeatable)' },
   paths: {
     type: 'string',
@@ -323,6 +325,12 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   if (type) body.type = type;
   const priority = intOpt(ctx, 'priority', 0, 3);
   if (priority !== undefined) body.priority = priority;
+  const size = ctx.str('size');
+  if (size !== undefined) {
+    const s = size.toUpperCase();
+    if (!['S', 'M', 'L'].includes(s)) throw new UsageError(`--size must be one of S|M|L (got ${size})`, ctx.command);
+    body.size = s;
+  }
   if (ctx.strs('label').length) body.labels = listOpt(ctx, 'label');
   if (ctx.strs('paths').length) {
     // Commas inside braces belong to the glob (`packages/{web,cli}/**`).

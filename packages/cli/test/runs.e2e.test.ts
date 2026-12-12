@@ -282,9 +282,11 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
       'no suggestion: 2 of the last 2 ended runs measured their peak memory; a suggestion needs 5',
     );
     const stats = await vibem(['run', 'stats', '--by', 'mode', '-p', 'mem-cli']);
-    expect(stats.out[0]).toMatch(/peak MB p50\/p95\/max {2}pids p95\/max hit {2}tasks\/test run$/);
+    expect(stats.out[0]).toMatch(
+      /peak MB p50\/p95\/max {2}pids p95\/max hit {2}tasks\/test run {2}ended <1 min \(limited\)$/,
+    );
     // The five ended test runs settled no task (tasks per test run, task VM-511); no pids measured (VM-758): '-'.
-    expect(stats.out[1]).toMatch(/ 1200\/1600\/1600 \(5\) {2}- {2}0\.0 \(5\)$/);
+    expect(stats.out[1]).toMatch(/ 1200\/1600\/1600 \(5\) {2}- {2}0\.0 \(5\) /);
   });
 
   it('show names project, node, account and tasks; a running run says stopping; short image digest (task 275)', async () => {

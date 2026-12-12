@@ -1097,6 +1097,7 @@ export class TaskService {
         source,
         ...(untrusted ? { untrusted, trust_approved_by, external_url: input.external_url ?? null } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.size ? { size: input.size } : {}),
         milestone_id,
         parent_id,
         for_task_id,
@@ -1627,7 +1628,16 @@ export class TaskService {
     }
     const updated = this.opts.db.transaction(() => {
       const values: Parameters<Repos['tasks']['update']>[1] = {};
-      for (const k of ['title', 'description', 'acceptance', 'type', 'priority', 'mode', 'requirements'] as const) {
+      for (const k of [
+        'title',
+        'description',
+        'acceptance',
+        'type',
+        'priority',
+        'size',
+        'mode',
+        'requirements',
+      ] as const) {
         if (patch[k] !== undefined) (values as Record<string, unknown>)[k] = patch[k];
       }
       if (patch.model_override !== undefined) values.model_override = patch.model_override;

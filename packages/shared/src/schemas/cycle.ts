@@ -190,3 +190,58 @@ export const ProjectCycles = named(
   z.object({ filling: CycleView.nullable(), testing: CycleView.nullable() }),
 );
 export type ProjectCycles = z.infer<typeof ProjectCycles>;
+
+/** Fewest verdicts on both sides before the scorecard compares two profiles (VM-1659). */
+export const SCORECARD_MIN_VERDICTS = 30;
+
+/**
+ * One profile (mode × model × effort) of the model scorecard (VM-1659): its ended runs in the window, failed runs, the
+ * median cost, the median share of the account's measured 5 h window a run took, and how its work was judged.
+ * Verdicts: for test runs the tasks they verified or rejected; for the other modes the reviews of tasks they handed
+ * over (each verdict counts for the run whose review it judged). `reopened`: verified tasks reopened later.
+ */
+export const ModelScore = z.object({
+  mode: z.string(),
+  model: z.string(),
+  effort: z.string(),
+  runs: z.int(),
+  failed: z.int(),
+  median_cost_usd: z.number().nullable(),
+  /** Median of cost / the account's measured 5 h capacity; null when no run's account has a measured capacity. */
+  window_share: z.number().nullable(),
+  verdicts: z.int(),
+  rejected: z.int(),
+  /** rejected / verdicts; null without verdicts. */
+  rejection_rate: z.number().nullable(),
+  reopened: z.int(),
+  /** reopened / (verdicts − rejected); null without verified tasks. */
+  reopen_rate: z.number().nullable(),
+});
+export type ModelScore = z.infer<typeof ModelScore>;
+
+/** A cheaper profile whose work is judged like a dearer one's over enough verdicts (VM-1659). */
+export const ModelFinding = z.object({
+  mode: z.string(),
+  cheaper: z.object({ model: z.string(), effort: z.string() }),
+  reference: z.object({ model: z.string(), effort: z.string() }),
+  /** Verdicts of the cheaper profile (the reference has at least as many as the minimum). */
+  verdicts: z.int(),
+  /** cheaper median cost / reference median cost. */
+  cost_ratio: z.number(),
+  text: z.string(),
+});
+export type ModelFinding = z.infer<typeof ModelFinding>;
+
+export const ModelScorecard = named(
+  'ModelScorecard',
+  z.object({
+    since: Timestamp,
+    until: Timestamp,
+    days: z.number(),
+    min_verdicts: z.int(),
+    rows: z.array(ModelScore),
+    findings: z.array(ModelFinding),
+  }),
+  'Model scorecard per mode × model × effort (VM-1659)',
+);
+export type ModelScorecard = z.infer<typeof ModelScorecard>;

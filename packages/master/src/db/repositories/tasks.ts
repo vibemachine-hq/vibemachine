@@ -6,6 +6,7 @@ import {
   type Task,
   type TaskMode,
   type TaskRequirements,
+  type TaskSize,
   type TaskStatus,
   type TaskType,
 } from '@vibem/shared';
@@ -30,6 +31,8 @@ export interface TaskInput {
   external_url?: string | null;
   trust_approved_by?: string | null;
   priority?: number;
+  /** Default M (VM-1659). */
+  size?: TaskSize;
   milestone_id?: string | null;
   parent_id?: string | null;
   for_task_id?: string | null;
@@ -131,6 +134,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             external_url: input.external_url ?? null,
             trust_approved_by: input.trust_approved_by ?? null,
             priority: input.priority ?? DEFAULT_TASK_PRIORITY,
+            size: input.size ?? 'M',
             milestone_id: input.milestone_id ?? null,
             parent_id: input.parent_id ?? null,
             for_task_id: input.for_task_id ?? null,

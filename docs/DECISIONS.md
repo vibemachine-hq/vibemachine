@@ -4906,3 +4906,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   from the master's current value (`VIBEM_SCHEDULER` seeds it, e.g. off in test masters) and is sent only when the
   owner flips it: a default "on" in the browser would otherwise silently undo a deploy-time "off". The Compose
   setup-code command is `docker logs vibem-master-1`, which works from any directory, unlike `docker compose logs`.
+- 2026-12-12 (task VM-1659, proposal VM-1597 §3.5): **task size and model scorecard.** Size is a field (S/M/L,
+  default M), not a label: rules, the form and the CLI can rely on three known values, and the `small` label rule was
+  the only size signal so far, so migration 0136 maps it to S and the built-in rule moved to `when.sizes`. Size L gets
+  effort high but keeps the model: a bigger task needs more thinking, not necessarily a dearer model. The scorecard
+  credits a verdict to both the judging test run and the judged run (dev, merge, …) so both modes get a rejection
+  rate from the same events, without a table of its own. Findings only state what the numbers show (≥ 30 verdicts per
+  side, cheaper by at least 20 %, rejecting at most one point more); they never change a rule, the owner does.

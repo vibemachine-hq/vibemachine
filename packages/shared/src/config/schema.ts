@@ -425,6 +425,8 @@ function build() {
               providers: z.array(provider).optional(),
               types: z.array(z.string().min(1)).optional(),
               labels: z.array(z.string().min(1)).optional(),
+              /** Task sizes (VM-1659): S/M/L. */
+              sizes: z.array(z.enum(['S', 'M', 'L'])).optional(),
               min_attempts: z.number().int().nonnegative().optional(),
               /** Share of `budget.daily_usd` spent today, 0–100. */
               min_budget_pct: z.number().min(0).max(100).optional(),
@@ -1573,9 +1575,15 @@ export const DEFAULT_CONFIG: Config = {
         reason: 'chore: cheaper model',
       },
       {
-        when: { modes: ['dev'], labels: ['small'], providers: ['claude'] },
+        // Size S (VM-1659; replaces the `small` label rule, whose tasks the migration made size S).
+        when: { modes: ['dev'], sizes: ['S'], providers: ['claude'] },
         set: { model: 'claude-sonnet-5-5' },
-        reason: 'small task: cheaper model',
+        reason: 'size S: cheaper model',
+      },
+      {
+        when: { modes: ['dev'], sizes: ['L'] },
+        set: { effort: 'high' },
+        reason: 'size L: more effort',
       },
       {
         when: { min_budget_pct: 80, providers: ['claude'] },

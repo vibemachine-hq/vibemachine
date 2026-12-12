@@ -717,7 +717,7 @@ status, source (owner|controller|agent|test|project:<id>|external:<kind>), prior
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
 parallelism — VM-1643, §17.35), mode (dev|test|any), requirements (placement constraints, devices),
-model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
+size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
 **Milestone of a new task (VM-340):** a task created without `milestone_id` inherits one — its parent's, else the
@@ -1574,7 +1574,7 @@ limits:
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
-    - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / label small → sonnet;
+    - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / size S → sonnet; size L → high;
         set: { model: claude-sonnet-5-5, effort: low }, reason: "chore: cheaper model" }  # ≥ 80 % daily budget → sonnet/low
   providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
                                 # a layer may set one provider or one field of it (VM-100: merged key by key)
@@ -4823,6 +4823,21 @@ be placed (no usable account) switches to `limits.fallback.<mode>` with its `mod
 `claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
 by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
 project runs `gpt-6-luna`, not the Claude default (task 317).
+
+**Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
+task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
+Claude dev run of a size S task to `claude-sonnet-5-5` and give a size L dev run effort `high`; the old `small` label
+rule is gone — migration 0136 sets size S on tasks labelled `small` (the label stays). Whether a cheaper profile is
+good enough is measured, not guessed: `GET /projects/:id/cycle/models?days=30[&until=]` (`vibem cycle models`, the
+"Models" card on a project's Runs tab) lists per mode × model × effort the work runs (dev, test, merge, research,
+design) that ended in the window, the failed or lost ones, the median cost, the median share of the account's measured
+5 h capacity (accounts without one are left out), and the verdicts: a task verified or rejected counts for the test run
+that judged it and for the run whose latest review it judged (reviews looked up to 14 days before the window), a
+reopen of a verified task counts for both runs as well; rejection rate = rejected / verdicts, reopen rate = reopened /
+passed. Built from stored runs and `task.updated` events through the cycle stats repository (VM-1600), no table of its
+own. A finding names a cheaper profile of a mode — median cost at most 80 % of a dearer one's, rejection rate at most
+1 point above it, both over at least 30 verdicts (`SCORECARD_MIN_VERDICTS`) — e.g. "test: claude-sonnet-5-5 low
+rejects as often as claude-opus-5-5 low (…), at 13 % of the cost"; it informs the owner's rules, it changes none.
 
 ### 17.24 Inbox auto-resolve and owner timezone
 Inbox items with a default may set `auto_resolve_after` (per type/urgency defaults in config; never for approvals

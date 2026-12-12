@@ -4,6 +4,7 @@
  * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
  */
 import { CycleMetricsCard } from './CycleMetrics.js';
+import { ModelScorecardCard } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react';
@@ -170,8 +171,9 @@ export function RunsPage({ project }: { project: Project }) {
       {/* Work cycle measures (VM-1649); a workshop has no work cycle. Phones show it below the list (VM-1652): the
           first run stays high on the screen; CSS order, so the card keeps its state across the breakpoint. */}
       {project.kind === 'workshop' ? null : (
-        <div className="min-w-0 max-md:order-last">
+        <div className="flex min-w-0 flex-col gap-3 max-md:order-last">
           <CycleMetricsCard projectId={project.id} />
+          <ModelScorecardCard projectId={project.id} />
         </div>
       )}
       {phone ? (

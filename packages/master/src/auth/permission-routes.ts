@@ -95,6 +95,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getNodeUsage: 'nodes.inspect',
   getProjectMemoryStats: 'activity.history',
   getCycleStats: 'activity.read',
+  getModelScorecard: 'activity.read',
   getProjectCycle: 'activity.read',
   // The flaky-test registry (VM-1669): reading it like tasks, reporting like a note on a task.
   listFlakyTests: 'tasks.read',

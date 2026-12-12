@@ -3,7 +3,7 @@ import { DEFAULT_CONFIG, type Config, type Provider, type Task } from '@vibem/sh
 import { describe, expect, it } from 'vitest';
 import { chooseModel, type ModelPolicyInput } from './model-policy.js';
 
-type T = Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'>;
+type T = Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>;
 const task = (t: Partial<T> = {}): T => ({ type: 'feature', labels: [], attempts: 0, model_override: {}, ...t });
 const withConfig = (patch: Partial<Config>): Config => ({ ...DEFAULT_CONFIG, ...patch });
 
@@ -24,7 +24,14 @@ describe('chooseModel (task 175)', () => {
       { task: task({ type: 'chore' }) },
       { model: 'claude-sonnet-5-5', effort: 'low', reason: 'chore: cheaper model' },
     ],
-    ['small label → cheaper model', { task: task({ labels: ['small'] }) }, { model: 'claude-sonnet-5-5' }],
+    [
+      'size S → cheaper model (VM-1659)',
+      { task: task({ size: 'S' }) },
+      { model: 'claude-sonnet-5-5', reason: /size S/ },
+    ],
+    ['size L → more effort (VM-1659)', { task: task({ size: 'L' }) }, { effort: 'high', reason: /size L/ }],
+    // The label alone no longer matches: the migration made its tasks size S.
+    ['small label alone → the profile', { task: task({ labels: ['small'] }) }, { model: 'claude-opus-5-5' }],
     [
       'attempts ≥ 2 → more effort (before the chore rule)',
       { task: task({ type: 'chore', attempts: 2 }) },

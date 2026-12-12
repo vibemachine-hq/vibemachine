@@ -51,6 +51,7 @@ function task(n: number, over: Partial<Task> = {}): Task {
     external_url: null,
     trust_approved_by: null,
     priority: 2,
+    size: 'M',
     milestone_id: null,
     parent_id: null,
     for_task_id: null,

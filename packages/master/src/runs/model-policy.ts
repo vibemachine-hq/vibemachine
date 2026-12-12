@@ -22,7 +22,7 @@ export interface ModelPolicyInput {
   mode: ScheduledMode;
   config: Pick<Config, 'modes' | 'model_policy' | 'limits'>;
   /** The run's task (none for runs that pick their task themselves). */
-  task?: Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> | null;
+  task?: (Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>) | null;
   /** The lane's preferred model (SPEC §17.35, task 475): over the rules, under a task's `model_override`. */
   laneModel?: { model: string; lane: string };
   /** Share of the daily budget spent (0–100); null without a budget. */
@@ -152,6 +152,8 @@ function matches(rule: Rule, i: ModelPolicyInput, provider: Provider): boolean {
   if (w.providers && !w.providers.includes(provider)) return false;
   if (w.types && !(t && w.types.includes(t.type))) return false;
   if (w.labels && !(t && t.labels.some((l) => w.labels!.includes(l)))) return false;
+  // Tasks from before sizes (VM-1659) count as M.
+  if (w.sizes && !(t && w.sizes.includes(t.size ?? 'M'))) return false;
   if (w.min_attempts !== undefined && !(t && t.attempts >= w.min_attempts)) return false;
   if (w.min_budget_pct !== undefined && !(i.budgetPct != null && i.budgetPct >= w.min_budget_pct)) return false;
   return true;

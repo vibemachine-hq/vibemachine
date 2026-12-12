@@ -290,6 +290,21 @@ export function TaskFormDialog({
                 ))}
               </select>
             </Row>
+            <Row label="Size" htmlFor={f('size')}>
+              <select
+                id={f('size')}
+                value={form.size}
+                onChange={(e) => set('size', e.target.value as TaskForm['size'])}
+                className={input}
+                title="S runs on the cheaper model, L with more effort (model policy)"
+              >
+                {(['S', 'M', 'L'] as const).map((z) => (
+                  <option key={z} value={z}>
+                    {z === 'S' ? 'S small' : z === 'M' ? 'M medium' : 'L large'}
+                  </option>
+                ))}
+              </select>
+            </Row>
             <Row label="Milestone" htmlFor={f('ms')}>
               <select
                 id={f('ms')}
