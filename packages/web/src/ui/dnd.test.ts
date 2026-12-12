@@ -1,8 +1,14 @@
 // Pointer drag & drop helpers (task 535): insertion slot and edge auto-scroll.
 import { describe, expect, it } from 'vitest';
-import { edgeSpeed, insertionIndex } from './dnd.js';
+import { edgeSpeed, insertionIndex, isPress, TOUCH_SLOP } from './dnd.js';
 
 describe('pointer drag helpers (task 535)', () => {
+  it('a touch long press released on the spot is a press (VM-1629), a moved finger or a mouse is a drag', () => {
+    expect(isPress(true, 100, 100, 103, 104)).toBe(true);
+    expect(isPress(true, 100, 100, 100 + TOUCH_SLOP + 1, 100)).toBe(false);
+    expect(isPress(false, 100, 100, 100, 100)).toBe(false);
+  });
+
   it('insertion index: before the first item whose midpoint is below the pointer', () => {
     expect(insertionIndex([], 50)).toBe(0);
     expect(insertionIndex([20, 60, 100], 10)).toBe(0);

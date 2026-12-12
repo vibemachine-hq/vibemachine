@@ -31,6 +31,7 @@ import {
   TriangleAlert,
   Inbox,
   Paperclip,
+  PanelRight,
   Play,
   Plus,
   Search,
@@ -57,7 +58,7 @@ import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
-import { SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
+import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
@@ -579,7 +580,7 @@ function Toolbar({
             placeholder="Search"
             value={filter.q}
             onChange={(e) => set('q', e.target.value)}
-            className="h-10 w-full rounded-md border border-bd bg-s1 pr-16 pl-8 text-[13px] text-tx placeholder:text-tx3"
+            className="h-11 w-full rounded-md border border-bd bg-s1 pr-16 pl-8 text-[13px] text-tx placeholder:text-tx3"
           />
           {/* The bare number fits a 390 px row next to the placeholder; the full text is for screen readers. */}
           <span className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3" aria-hidden="true">
@@ -606,7 +607,7 @@ function Toolbar({
           onClick={onNew}
           title="New task"
           aria-label="Task"
-          className="inline-flex size-10 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
+          className="inline-flex size-11 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
         >
           <Plus size={16} aria-hidden="true" />
         </button>
@@ -691,7 +692,7 @@ function FiltersButton({
         aria-controls="board-filters"
         onClick={() => setOpen(!open)}
         title="Filters"
-        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-md:h-10 ${
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-md:h-11 max-md:min-w-11 max-md:justify-center ${
           active ? 'border-ac text-tx' : 'border-bd text-tx2'
         }`}
       >
@@ -946,7 +947,7 @@ function ViewSheetButton({
         aria-expanded={open}
         aria-label={`View: ${BOARD_VIEW_LABELS[view]}`}
         onClick={() => setOpen(true)}
-        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-md border border-bd px-2.5 text-[13px] font-semibold text-tx hover:bg-s2"
+        className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md border border-bd px-2.5 text-[13px] font-semibold text-tx hover:bg-s2"
       >
         {BOARD_VIEW_LABELS[view]}
         <ChevronDown size={14} className="text-tx3" aria-hidden="true" />
@@ -1131,10 +1132,19 @@ function Kanban({
   const active = phoneColumn(views, chosen);
   const inView = useGroupInView(isPhone, views.map((v) => v.column.id).join('|'));
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
-  const dnd = usePointerDrag<Task>((t, hit) => {
-    const z = zones.get(hit.zone);
-    if (z) onDrop(t, z);
-  });
+  // Phones (VM-1629): the card's ⋮ and a long press released on the spot open its Move/Run sheet.
+  const [menuFor, setMenuFor] = useState<Task | null>(null);
+  const dnd = usePointerDrag<Task>(
+    (t, hit) => {
+      const z = zones.get(hit.zone);
+      if (z) onDrop(t, z);
+    },
+    isPhone ? setMenuFor : undefined,
+  );
+  const move = (t: Task, to: TaskStatus) => {
+    keepFocus(t.id);
+    onDrop(t, { id: to, label: STATUS_LABEL[to], statuses: [to], target: to });
+  };
   const dragging = dnd.drag?.item ?? null;
   // Keyboard / menu moves re-mount the card in another column: give it the focus back there.
   // Only while the focus was lost (the old element unmounted), and only for a few seconds.
@@ -1187,7 +1197,7 @@ function Kanban({
         aria-label="Board columns"
         // The page's sticky line on phones (VM-1627): the column tabs stay at the top of #main (inside its 12 px
         // padding) while the cards scroll.
-        className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 max-md:sticky max-md:-top-3 max-md:z-10 md:hidden"
+        className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 max-md:sticky max-md:border-0 max-md:p-0 max-md:-top-3 max-md:z-10 md:hidden"
       >
         {views.map((v) => (
           <button
@@ -1208,7 +1218,7 @@ function Kanban({
             }}
             // Phones show one column: a card dragged onto a tab moves to that column.
             data-drop-zone={v.column.id}
-            className={`inline-flex h-10 min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
+            className={`inline-flex h-11 min-w-0 max-md:rounded-md flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
               v.column.id === (inView ?? active) ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
             } ${
               dragging && dnd.drag?.hit?.zone === v.column.id && dropFor(dragging, v.column)?.ok
@@ -1255,15 +1265,28 @@ function Kanban({
                   if (!dnd.consumeClick()) onOpen(t);
                 }}
                 onKeyMove={(e) => keyMove(t, e)}
-                onMove={(to) => {
-                  keepFocus(t.id);
-                  onDrop(t, { id: to, label: STATUS_LABEL[to], statuses: [to], target: to });
-                }}
+                onMove={(to) => move(t, to)}
+                phone={isPhone}
+                onMenu={isPhone ? () => setMenuFor(t) : undefined}
               />
             )}
           />
         ))}
       </div>
+      {menuFor ? (
+        <MoveSheet
+          task={menuFor}
+          onClose={() => setMenuFor(null)}
+          onMove={(to) => {
+            setMenuFor(null);
+            move(menuFor, to);
+          }}
+          onOpen={() => {
+            setMenuFor(null);
+            onOpen(menuFor);
+          }}
+        />
+      ) : null}
       {dnd.drag ? (
         <div
           ref={dnd.previewRef}
@@ -1408,7 +1431,7 @@ function Column({
       className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 max-md:scroll-mt-12 max-md:rounded-none max-md:border-0 max-md:bg-transparent md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${over ? 'border-ac' : 'border-bd'}`}
     >
       {/* Phones (VM-1628): one column of groups, each under a plain one-line header. */}
-      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 max-md:static max-md:h-9 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1">
+      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 max-md:static max-md:h-8 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1">
         {dot}
         <h3 className="min-w-0 truncate text-[13px] font-semibold">{column.label}</h3>
         <span className="font-mono text-[12px] text-tx3">{count}</span>
@@ -1432,7 +1455,7 @@ function Column({
             type="button"
             aria-expanded={phoneDone !== 'folded'}
             onClick={() => setPhoneDone?.(phoneDone === 'folded' ? 'latest' : 'folded')}
-            className="-mr-1 ml-auto inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-blue md:hidden"
+            className="-my-1.5 -mr-1 ml-auto inline-flex h-11 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-blue md:hidden"
           >
             {phoneDone === 'folded' ? `Show the last ${Math.min(count, PHONE_DONE_FIRST)}` : 'Hide'}
             <ChevronDown size={14} aria-hidden="true" className={phoneDone === 'folded' ? '' : 'rotate-180'} />
@@ -1455,7 +1478,7 @@ function Column({
           <button
             type="button"
             onClick={() => setPhoneDone?.('all')}
-            className="h-10 shrink-0 rounded-md text-[12px] text-blue md:hidden"
+            className="h-11 shrink-0 rounded-md text-[12px] text-blue md:hidden"
           >
             {`Show all ${count}`}
           </button>
@@ -1613,12 +1636,18 @@ export function TaskCard({
   dragProps,
   onKeyMove,
   onMove,
+  phone = false,
+  onMenu,
 }: {
   task: Task;
   msKey: Map<string, string>;
   projectName: (id: string) => string | undefined;
   onOpen: () => void;
   density?: Density;
+  /** Phones (VM-1629): the comfortable density is the compact phone card (priority + 2-line title + one meta line). */
+  phone?: boolean;
+  /** Phones: ⋮ opens the card's Move/Run sheet instead of the drop-down menu. */
+  onMenu?: () => void;
   /** Backlog cards: dimmed until hovered. */
   dim?: boolean;
   dragging?: boolean;
@@ -1636,6 +1665,17 @@ export function TaskCard({
   const nowhere = useContext(ModeNowhere).get(task.type);
   const compact = density === 'compact';
   const interactive = Boolean(dragProps);
+  // Phones (VM-1629, design VM-1598 §2): the live run or review state is the card's coloured left edge.
+  const phoneCard = phone && !compact;
+  const edge = !phoneCard
+    ? ''
+    : live
+      ? live.down
+        ? 'border-l-[3px] border-l-red'
+        : 'border-l-[3px] border-l-ac'
+      : task.status === 'review'
+        ? 'border-l-[3px] border-l-yellow'
+        : '';
   return (
     <article
       tabIndex={interactive ? 0 : undefined}
@@ -1660,82 +1700,124 @@ export function TaskCard({
       onPointerDown={dragProps?.onPointerDown}
       data-owner-wait={wait ? '' : undefined}
       data-live={live ? (live.down ? 'node-down' : '') : undefined}
+      data-phone-card={phoneCard ? '' : undefined}
       // A run works on the task (VM-397): the accent border, as on the Lanes view.
       className={`group relative cursor-pointer rounded-md border text-left select-none [-webkit-touch-callout:none] hover:border-tx3 focus-visible:border-ac focus-visible:outline-none ${
         wait
           ? 'border-yellow/50 border-l-[3px] border-l-yellow bg-yellow/10'
-          : live
+          : live && !phoneCard
             ? live.down
               ? 'border-red/50 bg-s1'
               : 'border-ac bg-s1'
             : 'border-bd bg-s1'
-      } ${
-        compact ? 'px-2 py-1.5' : 'px-3 py-2'
+      } ${edge} ${
+        compact ? 'px-2 py-1.5' : phoneCard ? 'min-h-[60px] py-2.5 pr-1 pl-3' : 'px-3 py-2'
       } ${dragging ? 'opacity-40' : dim ? 'opacity-60 hover:opacity-100 focus-visible:opacity-100' : ''}`}
     >
-      <div className="flex min-w-0 items-center gap-1.5">
-        {/* The key never wraps or shrinks (VM-354): the source tag yields first. */}
-        <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
-          {task.key}
-        </span>
-        <Pill tone={priorityTone(task.priority)} mono>
-          {`P${task.priority}`}
-        </Pill>
-        {lane ? <LaneBadge lane={lane} /> : null}
-        {compact && live ? <LiveMark live={live} /> : null}
-        {compact ? (
-          flags.map((f) => (
-            <Pill key={f.label} tone={f.tone}>
-              {f.label}
-            </Pill>
-          ))
-        ) : lane ? (
-          // With a lane badge the head row has no room for the tag (VM-424: it was cut to 'o…'); it moves to the meta.
-          <span className="ml-auto" />
-        ) : (
-          <span className="ml-auto min-w-0 truncate">
-            <Tag>{sourceLabel(task.source, projectName)}</Tag>
-          </span>
-        )}
-        {onMove ? <MoveMenu task={task} onMove={onMove} className={compact ? 'ml-auto' : ''} /> : null}
-      </div>
-      <p className={`text-[13px] leading-[18px] break-words ${compact ? 'mt-0.5 line-clamp-1' : 'mt-1 line-clamp-3'}`}>
-        {task.title}
-      </p>
-      {!compact && flags.length ? (
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {flags.map((f) => (
-            <Pill key={f.label} tone={f.tone}>
-              {f.label === 'waiting' ? <Clock size={10} aria-hidden="true" /> : null}
-              {f.label}
-            </Pill>
-          ))}
-        </div>
-      ) : null}
-      {!compact ? (
-        <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
-          {live ? <LiveMark live={live} /> : null}
-          {lane ? <span data-testid="card-source">{sourceLabel(task.source, projectName)}</span> : null}
-          {ms ? <span>{ms}</span> : null}
-          {task.mode !== 'any' ? <span>{task.mode}</span> : null}
-          {task.type !== 'feature' ? <span>{task.type}</span> : null}
-          {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
-          {files ? (
-            <span className="inline-flex items-center gap-0.5" aria-label={plural(files, 'attachment')}>
-              <Paperclip size={11} aria-hidden="true" />
-              {files}
+      {phoneCard ? (
+        <>
+          <div className="flex min-w-0 items-start gap-2">
+            <span className="mt-[-1px] shrink-0">
+              <Pill tone={priorityTone(task.priority)} mono>
+                {`P${task.priority}`}
+              </Pill>
             </span>
+            <p className="min-w-0 flex-1 text-[13px] leading-[18px] break-words line-clamp-2">{task.title}</p>
+            {onMove || onMenu ? <MoveMenu task={task} onMove={onMove} onMenu={onMenu} className="-my-3 -ml-1" /> : null}
+          </div>
+          <div
+            data-testid="card-meta"
+            className="mt-1 flex h-4 min-w-0 items-center gap-x-1.5 overflow-hidden pr-2 font-mono text-[11px] whitespace-nowrap text-tx3"
+          >
+            <span data-task-key className="shrink-0">
+              {task.key}
+            </span>
+            {ms ? <span className="shrink-0">{`· ${ms}`}</span> : null}
+            {task.type !== 'feature' ? <span className="shrink-0">{`· ${task.type}`}</span> : null}
+            {flags.map((f) => (
+              <span key={f.label} className="shrink-0" style={{ color: toneVar(f.tone) }}>
+                {`· ${f.label}`}
+              </span>
+            ))}
+            {lane ? (
+              <span className="shrink-0 [&>span]:leading-4">
+                <LaneBadge lane={lane} />
+              </span>
+            ) : null}
+            {live ? <LiveMark live={live} /> : null}
+          </div>
+          {wait ? <OwnerWaitNote wait={wait} compact /> : null}
+          {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact /> : null}
+        </>
+      ) : (
+        <>
+          <div className="flex min-w-0 items-center gap-1.5">
+            {/* The key never wraps or shrinks (VM-354): the source tag yields first. */}
+            <span data-task-key className="shrink-0 font-mono text-[11px] whitespace-nowrap text-tx3">
+              {task.key}
+            </span>
+            <Pill tone={priorityTone(task.priority)} mono>
+              {`P${task.priority}`}
+            </Pill>
+            {lane ? <LaneBadge lane={lane} /> : null}
+            {compact && live ? <LiveMark live={live} /> : null}
+            {compact ? (
+              flags.map((f) => (
+                <Pill key={f.label} tone={f.tone}>
+                  {f.label}
+                </Pill>
+              ))
+            ) : lane ? (
+              // With a lane badge the head row has no room for the tag (VM-424: it was cut to 'o…'); it moves to the meta.
+              <span className="ml-auto" />
+            ) : (
+              <span className="ml-auto min-w-0 truncate">
+                <Tag>{sourceLabel(task.source, projectName)}</Tag>
+              </span>
+            )}
+            {onMove ? <MoveMenu task={task} onMove={onMove} className={compact ? 'ml-auto' : ''} /> : null}
+          </div>
+          <p
+            className={`text-[13px] leading-[18px] break-words ${compact ? 'mt-0.5 line-clamp-1' : 'mt-1 line-clamp-3'}`}
+          >
+            {task.title}
+          </p>
+          {!compact && flags.length ? (
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {flags.map((f) => (
+                <Pill key={f.label} tone={f.tone}>
+                  {f.label === 'waiting' ? <Clock size={10} aria-hidden="true" /> : null}
+                  {f.label}
+                </Pill>
+              ))}
+            </div>
           ) : null}
-          {task.attempts ? <span>{`attempt ${task.attempts}/${task.max_attempts}`}</span> : null}
-          {task.labels.slice(0, 3).map((l) => (
-            <span key={l} className="max-w-[120px] truncate">
-              {`#${l}`}
-            </span>
-          ))}
-        </div>
-      ) : null}
-      {wait ? <OwnerWaitNote wait={wait} compact={compact} /> : null}
-      {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact={compact} /> : null}
+          {!compact ? (
+            <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
+              {live ? <LiveMark live={live} /> : null}
+              {lane ? <span data-testid="card-source">{sourceLabel(task.source, projectName)}</span> : null}
+              {ms ? <span>{ms}</span> : null}
+              {task.mode !== 'any' ? <span>{task.mode}</span> : null}
+              {task.type !== 'feature' ? <span>{task.type}</span> : null}
+              {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
+              {files ? (
+                <span className="inline-flex items-center gap-0.5" aria-label={plural(files, 'attachment')}>
+                  <Paperclip size={11} aria-hidden="true" />
+                  {files}
+                </span>
+              ) : null}
+              {task.attempts ? <span>{`attempt ${task.attempts}/${task.max_attempts}`}</span> : null}
+              {task.labels.slice(0, 3).map((l) => (
+                <span key={l} className="max-w-[120px] truncate">
+                  {`#${l}`}
+                </span>
+              ))}
+            </div>
+          ) : null}
+          {wait ? <OwnerWaitNote wait={wait} compact={compact} /> : null}
+          {nowhere && task.status === 'ready' ? <ModeNowhereNote text={nowhere} compact={compact} /> : null}
+        </>
+      )}
     </article>
   );
 }
@@ -1814,10 +1896,13 @@ const MENU_ITEM =
 function MoveMenu({
   task,
   onMove,
+  onMenu,
   className,
 }: {
   task: Task;
   onMove?: ((to: TaskStatus) => void) | undefined;
+  /** Phones (VM-1629): a 44 px ⋮ that opens the Move/Run sheet. */
+  onMenu?: (() => void) | undefined;
   className: string;
 }) {
   const [at, setAt] = useState<{ top: number; right: number; up: boolean } | null>(null);
@@ -1862,6 +1947,22 @@ function MoveMenu({
     const up = r.bottom + 260 > window.innerHeight;
     setAt({ top: up ? r.top - 4 : r.bottom + 4, right: window.innerWidth - r.right, up });
   };
+  if (onMenu) {
+    return (
+      <span className={`shrink-0 ${className}`}>
+        <button
+          type="button"
+          aria-label={`Move ${task.key} to…`}
+          aria-haspopup="dialog"
+          title="Move to… / Start run"
+          onClick={onMenu}
+          className="inline-flex size-11 items-center justify-center rounded-md text-tx3 hover:bg-s3 hover:text-tx"
+        >
+          <EllipsisVertical size={16} aria-hidden="true" />
+        </button>
+      </span>
+    );
+  }
   // A list row without a run to offer has nothing in its menu.
   if (!onMove && !offer) return null;
   return (
@@ -1959,6 +2060,78 @@ function MoveMenu({
         </div>
       ) : null}
     </span>
+  );
+}
+
+/**
+ * Phones (VM-1629, design VM-1598 §2): a card's Move/Run sheet — every legal move, start a run (or open the one holding
+ * the task) and open the task, as 48 px rows instead of the 28 px ⋮ menu.
+ */
+function MoveSheet({
+  task,
+  onMove,
+  onOpen,
+  onClose,
+}: {
+  task: Task;
+  onMove: (to: TaskStatus) => void;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const run = useContext(StartRunContext);
+  const offer = run ? startOffer(task, run.project, run.held.get(task.id)) : null;
+  const targets = moveTargets(task);
+  return (
+    <Sheet title={task.key} label={`${task.key} actions`} onClose={onClose}>
+      <p className="line-clamp-2 px-4 pb-2 text-[13px] text-tx2">{task.title}</p>
+      <p className={SHEET_LABEL}>Move to</p>
+      {targets.length === 0 ? (
+        <p className="px-4 py-2 text-[13px] text-tx3">No moves from {STATUS_LABEL[task.status].toLowerCase()}.</p>
+      ) : (
+        <div role="group" aria-label="Move to">
+          {targets.map((s) => (
+            <button key={s} type="button" onClick={() => onMove(s)} className={SHEET_ROW}>
+              <span
+                className="size-2.5 shrink-0 rounded-[2px]"
+                style={{ background: toneVar(statusTone(s)) }}
+                aria-hidden="true"
+              />
+              {STATUS_LABEL[s]}
+            </button>
+          ))}
+        </div>
+      )}
+      {offer ? (
+        <>
+          <p className={SHEET_LABEL}>Run</p>
+          {offer.kind === 'held' ? (
+            <Link to={runPath(run!.project, offer.run.id)} onClick={onClose} className={SHEET_ROW}>
+              <Play size={14} aria-hidden="true" className="shrink-0 text-blue" />
+              {`Open the ${offer.run.mode} run`}
+            </Link>
+          ) : (
+            <button
+              type="button"
+              disabled={offer.kind === 'refused'}
+              onClick={() => {
+                onClose();
+                run!.start(task);
+              }}
+              className={`${SHEET_ROW} disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              <Play size={14} aria-hidden="true" className="shrink-0 text-blue" />
+              Start run…
+            </button>
+          )}
+          {offer.kind === 'refused' ? <p className="px-4 pb-1.5 text-[12px] text-tx3">{offer.reason}</p> : null}
+        </>
+      ) : null}
+      <div className="mt-1 border-t border-bd" />
+      <button type="button" onClick={onOpen} className={SHEET_ROW}>
+        <PanelRight size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+        Open the task
+      </button>
+    </Sheet>
   );
 }
 

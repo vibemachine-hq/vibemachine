@@ -462,6 +462,38 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await check(page, w, info, 'vm1628-board-done');
       await page.unroute(url);
     });
+    await step(page, 'phones: compact task cards; ⋮ and a long press open the Move/Run sheet (VM-1629)', async () => {
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      // Priority + a 2-line title + one meta line: 60–78 px tall; the card ⋮ is a 44 px target.
+      const heights = await page
+        .locator('[data-phone-card]')
+        .evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+      expect(heights.length).toBeGreaterThan(0);
+      for (const h of heights) expect(h, `card heights ${heights}`).toBeGreaterThanOrEqual(60);
+      for (const h of heights) expect(h, `card heights ${heights}`).toBeLessThanOrEqual(78);
+      expect(await smallTargets(page)).toEqual([]);
+      // ⋮ → the sheet moves SHO-2 to the backlog.
+      const card = page.locator('[data-phone-card]').filter({ hasText: 'SHO-2' });
+      await card.getByRole('button', { name: 'Move SHO-2 to…' }).click();
+      const sheet = page.getByRole('dialog', { name: 'SHO-2 actions' });
+      await expect(sheet.getByRole('button', { name: 'Open the task' })).toBeVisible();
+      await check(page, w, info, 'vm1629-move-sheet');
+      await sheet.getByRole('button', { name: /Backlog/ }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect(page.locator('[data-drop-zone="todo:backlog"]').getByText('SHO-2')).toBeVisible();
+      // A long press released on the spot opens the same sheet (no drag, no drawer): back to Ready.
+      const box = (await card.boundingBox())!;
+      const cdp = await page.context().newCDPSession(page);
+      const at = { x: box.x + 40, y: box.y + box.height / 2 };
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] });
+      await expect(card).toHaveClass(/opacity-40/); // the long press lifted the card
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await expect(sheet).toBeVisible();
+      await sheet.getByRole('button', { name: /^Ready/ }).click();
+      await expect(page.locator('[data-drop-zone="todo"]').getByText('SHO-2')).toBeVisible();
+      await expect(page).not.toHaveURL(/task=/);
+    });
   }
 
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
