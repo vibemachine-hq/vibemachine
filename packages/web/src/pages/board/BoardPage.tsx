@@ -993,14 +993,17 @@ function Kanban({
     <div
       ref={fill.ref}
       // The board fills the rest of the page (task VM-73): the page does not scroll, each column does. Wrapped into
-      // rows (VM-396) it grows instead, so the page scrolls down to the second row.
-      style={wrap ? undefined : { height: fill.height ?? 'calc(100dvh - 14rem)' }}
+      // rows (VM-396) it grows instead, so the page scrolls down to the second row. Phones (VM-1627): the column grows
+      // and #main scrolls — the only scroll container, so the chrome collapses on scroll.
+      style={wrap || isPhone ? undefined : { height: fill.height ?? 'calc(100dvh - 14rem)' }}
       className="flex min-h-60 flex-col gap-2"
     >
       <div
         role="tablist"
         aria-label="Board columns"
-        className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 md:hidden"
+        // The page's sticky line on phones (VM-1627): the column tabs stay at the top of #main (inside its 12 px
+        // padding) while the cards scroll.
+        className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 max-md:sticky max-md:-top-3 max-md:z-10 md:hidden"
       >
         {views.map((v) => (
           <button
@@ -1197,7 +1200,7 @@ function Column({
           <ChevronsLeft size={14} aria-hidden="true" />
         </button>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain p-2">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 md:overflow-y-auto md:overscroll-contain">
         <DropZone
           zone={column}
           tasks={view.tasks}

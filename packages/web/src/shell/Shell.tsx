@@ -51,6 +51,7 @@ import { Logo } from './Logo.js';
 import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
+import { useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
@@ -155,6 +156,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
   const [statusRegistry, pageStatus] = useStatusRegistry();
+  const chromeHidden = useScrollChrome(frame && !keyboard, pathname);
+  const [chromeRef, chromeHeight] = useHeight<HTMLDivElement>();
 
   const toggleRail = () => {
     const next = !rail;
@@ -162,28 +165,41 @@ export function Shell({ children }: { children: ReactNode }) {
     localStorage.setItem(RAIL_KEY, next ? '1' : '0');
   };
 
+  const topBar = projectBar ? (
+    <header ref={setBarSlot} data-testid="phone-bar" className="h-12 shrink-0 border-b border-bd bg-bg" />
+  ) : (
+    // Project pages: the project's name instead of "Projects" (task 392).
+    <TopBar
+      title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
+      live={live}
+      frame={frame}
+    />
+  );
+
   return (
     <div className="flex h-full min-h-0 bg-bg text-tx">
       <Sidebar rail={rail} onToggle={toggleRail} inbox={inbox} pathname={pathname} />
-      <div className="flex min-w-0 flex-1 flex-col">
-        {projectBar ? (
-          <header ref={setBarSlot} data-testid="phone-bar" className="h-12 shrink-0 border-b border-bd bg-bg" />
-        ) : (
-          // Project pages: the project's name instead of "Projects" (task 392).
-          <TopBar
-            title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
-            live={live}
-            frame={frame}
-          />
-        )}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {frame ? (
-          // The phone frame (VM-1626): one status strip instead of the banners; the danger strip stays.
+          // The phone frame: one top bar (VM-1625) and one status strip instead of the banners (VM-1626); both slide
+          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays.
           <>
-            <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
+            <div
+              ref={chromeRef}
+              data-testid="phone-chrome"
+              data-hidden={chromeHidden ? '' : undefined}
+              inert={chromeHidden || undefined}
+              className="relative z-10 flex shrink-0 flex-col transition-[margin-top] duration-200 ease-out motion-reduce:transition-none"
+              style={{ marginTop: chromeHidden ? -chromeHeight : 0 }}
+            >
+              {topBar}
+              <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
+            </div>
             <DangerBanner />
           </>
         ) : (
           <>
+            {topBar}
             {live === 'reconnecting' && <ReconnectBanner />}
             {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
             <DangerBanner />
@@ -197,6 +213,7 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
         <main
           id="main"
+          data-chrome={chromeHidden ? 'hidden' : undefined}
           className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>

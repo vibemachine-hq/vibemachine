@@ -337,6 +337,78 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
     },
   );
 
+  if (phone) {
+    await step(
+      page,
+      'phones: #main is the only scroll container; the chrome collapses on scroll (VM-1627)',
+      async () => {
+        const shop = await api<{ id: string }>(page, '/projects/shop');
+        const run = (
+          await api<{ items: { id: string; mode: string }[] }>(page, `/runs?project=${shop.id}&limit=50`)
+        ).items.find((r) => r.mode !== 'controller')!;
+        const screens = [
+          '/',
+          '/inbox',
+          '/projects',
+          '/nodes',
+          '/settings',
+          '/controller',
+          '/projects/shop/controller',
+          '/projects/shop/board',
+          '/projects/shop/board?view=list',
+          '/projects/shop/board?view=lanes',
+          '/projects/shop/board?view=milestones',
+          '/projects/shop/runs',
+          `/projects/shop/runs/${run.id}`,
+          '/projects/shop/memory',
+          '/projects/shop/workbench',
+          '/projects/shop/automation',
+          '/projects/shop/settings',
+        ];
+        for (const path of screens) {
+          await page.goto(`${base()}${path}`);
+          await settle(page);
+          // A vertical scroll box keeps its height when its content grows (a horizontal scroller grows with it);
+          // overlays (sheets, drawers, dialogs) and text fields are their own.
+          const boxes = await page.evaluate(() =>
+            [...document.querySelectorAll('#main *')]
+              .filter((el) => {
+                if (!/(auto|scroll)/.test(getComputedStyle(el).overflowY)) return false;
+                if (el.closest('[role="dialog"], textarea, pre, [role="listbox"]')) return false;
+                for (let a: Element | null = el; a; a = a.parentElement) {
+                  if (getComputedStyle(a).position === 'fixed') return false;
+                }
+                const h = el.clientHeight;
+                if (!h || !(el as HTMLElement).checkVisibility()) return false;
+                const probe = document.createElement('div');
+                probe.style.cssText = `height: ${h + 3000}px; flex: none`;
+                el.appendChild(probe);
+                const kept = el.clientHeight < h + 2000;
+                probe.remove();
+                return kept;
+              })
+              .map((el) => `${el.tagName.toLowerCase()}.${String(el.className).slice(0, 60)}`),
+          );
+          expect(boxes, `${path}: inner scroll boxes`).toEqual([]);
+        }
+        // Scrolling down hides the top bar and the strip; scrolling up brings them back.
+        await page.goto(`${base()}/inbox`);
+        await settle(page);
+        const chrome = page.getByTestId('phone-chrome');
+        const main = page.locator('#main');
+        await expect(chrome).not.toHaveAttribute('data-hidden');
+        await page.mouse.move(195, 500);
+        for (let i = 0; i < 5; i++) await page.mouse.wheel(0, 120);
+        await expect(chrome).toHaveAttribute('data-hidden', '');
+        await expect.poll(async () => (await main.boundingBox())!.y).toBe(0);
+        await check(page, w, info, 'vm1627-scrolled');
+        await page.mouse.wheel(0, -120);
+        await expect(chrome).not.toHaveAttribute('data-hidden');
+        await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeInViewport();
+      },
+    );
+  }
+
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
     // Unknown node: the shared not-found card with a link back, no red error text.
     await page.goto(`${base()}/nodes/nope`);
