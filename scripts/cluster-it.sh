@@ -244,6 +244,7 @@ id="$(docker create --name "$master" --network "$net" --label "it.cluster=vibem$
   --memory 384m --memory-swap 384m --pids-limit 256 "${publish[@]}" \
   -e VIBEM_ROLE=master -e VIBEM_SCHEDULER_LOCK=off -e VIBEM_LOG_LEVEL=warn \
   -e VIBEM_NODE_LOST_AFTER_S=30 -e VIBEM_TESTING=1 -e VIBEM_TEST_AUTO_UPDATE_TICK_MS=5000 -e "VIBEM_IMAGE=${published}" \
+  -e VIBEM_TEST_LIMIT_KEEP_AFTER_S=0 -e VIBEM_TEST_LIMIT_RESUME_TICK_MS=2000 \
   -e "VIBEM_GIT_BASE_URL=http://${master}:3100" "$image")"
 docker cp - "$id:/" <"$work/overlay.tar"
 docker start "$id" >/dev/null

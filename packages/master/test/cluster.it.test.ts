@@ -927,6 +927,136 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
 
+  it(
+    'kept limited session (VM-1677): a dev run limited mid-task resumes its session after the reset on its account, then one moves to the next node login of the provider with its session copied',
+    { timeout: 720_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-limit' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // Scripted sessions (VM-1546) of the scenario that hits its usage limit after a commit and finishes once resumed.
+      const container = startNode(
+        'limit',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME=scripted', 'VIBEM_TEST_SCRIPTED_DEV=replay-dev-limit'],
+        '512m',
+      );
+      const node = await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          const n = r.body.items.find((i) => i.name === 'it-limit');
+          return n?.status === 'ready' ? n : undefined;
+        },
+        () => logs(container),
+      );
+      await ignoreHostLoad(node.id);
+      expect((await api('PATCH', `/nodes/${node.id}`, { labels: { limited: '1' } })).status).toBe(200);
+      // Two Codex node logins on this node (their credential file is all the node checks; the mock CLI needs no more).
+      execFileSync('docker', [
+        'exec',
+        container,
+        'sh',
+        '-c',
+        'for a in codex-limit-a codex-limit-b; do mkdir -p "$HOME/accounts/$a/codex" && echo "{}" > "$HOME/accounts/$a/codex/auth.json"; done',
+      ]);
+      const ids: Record<string, string> = {};
+      for (const name of ['codex-limit-a', 'codex-limit-b']) {
+        const acc = await api<{ id: string }>('POST', '/accounts', { provider: 'codex', name, kind: 'subscription' });
+        expect(acc.status, JSON.stringify(acc.body)).toBe(201);
+        ids[name] = acc.body.id;
+      }
+      await until(
+        async () => {
+          const r = await api<{ items: { name: string; nodes: string[] }[] }>('GET', '/accounts');
+          const on = r.body.items.filter((a) => a.name.startsWith('codex-limit-') && a.nodes.includes(node.id));
+          return on.length === 2 ? true : undefined;
+        },
+        async () =>
+          `node logins never reported: ${JSON.stringify((await api('GET', '/accounts')).body)}\n${logs(container)}`,
+      );
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Limited', key_prefix: 'LIM' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      const profile = { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 };
+      const onNode = { require: { limited: '1' }, prefer: {} };
+      const config = (accounts: string[]) =>
+        api('PATCH', `/projects/${slug}/config`, {
+          modes: { dev: profile },
+          mcp: { dev: [] },
+          placement: { dev: onNode },
+          resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+          limits: { account_strategy: 'order', accounts: { dev: accounts } },
+        });
+      const runOf = async (title: string) => {
+        const task = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title });
+        expect(task.status, JSON.stringify(task.body)).toBe(201);
+        const run = await api<RunRow & { account_id: string }>('POST', `/projects/${slug}/runs`, {
+          mode: 'dev',
+          task: task.body.key,
+          node: 'it-limit',
+        });
+        expect(run.status, JSON.stringify(run.body)).toBe(201);
+        return { task: task.body.key, run: run.body };
+      };
+      const get = async (id: string) => (await api<RunRow & { account_id: string }>('GET', `/runs/${id}`)).body;
+      const transcript = async (id: string) =>
+        JSON.stringify((await api('GET', `/runs/${id}/transcript?format=raw`)).body);
+      const keptThenEnded = async (id: string) => {
+        const kept = await until(
+          async () => {
+            const r = await get(id);
+            if (['succeeded', 'failed', 'stopped', 'lost', 'limited'].includes(r.status)) {
+              throw new Error(`ended without being kept: ${r.status} ${r.reason}\n${logs(container)}`);
+            }
+            return r.status === 'idle' ? r : undefined;
+          },
+          () => logs(container),
+          180_000,
+        );
+        expect(kept.reason).toMatch(/^usage limit .*the session is kept and resumes/);
+        const ended = await until(
+          async () => {
+            const r = await get(id);
+            return ['queued', 'starting', 'running', 'idle'].includes(r.status) ? undefined : r;
+          },
+          async () => `${JSON.stringify(await get(id))}\n${logs(container)}`,
+          300_000,
+        );
+        expect(ended.status, `${ended.reason}\n${(await transcript(id)).slice(-4000)}`).toBe('succeeded');
+        // One transcript: the turn before the limit and the resumed one, no new run re-reading the task.
+        const text = await transcript(id);
+        expect(text).toContain('limited mid-task');
+        expect(text).toContain('Resumed after the usage limit');
+        return ended;
+      };
+
+      // 1. Only codex-limit-a may run dev: the session waits for its reset and resumes there.
+      expect((await config(['codex-limit-a'])).status).toBe(200);
+      const first = await runOf('Limited mid-task, same account');
+      const firstEnd = await keptThenEnded(first.run.id);
+      expect(firstEnd.account_id).toBe(ids['codex-limit-a']);
+      const devRuns = (await api<{ items: RunRow[] }>('GET', `/projects/${slug}/runs?limit=20`)).body.items.filter(
+        (r) => r.mode === 'dev',
+      );
+      expect(devRuns.map((r) => r.id)).toEqual([first.run.id]);
+      await until(async () => {
+        const t = (await api<{ status: string }>('GET', `/tasks/${first.task}`)).body;
+        return ['review', 'done'].includes(t.status) ? t : undefined;
+      });
+
+      // 2. With codex-limit-b too: the limited session moves there at once; the node copies its CLI state from a's login
+      // (the mock CLI refuses an unknown session, so a finished run proves the copy).
+      expect((await config(['codex-limit-a', 'codex-limit-b'])).status).toBe(200);
+      const second = await runOf('Limited mid-task, next account');
+      expect(second.run.account_id).toBe(ids['codex-limit-a']);
+      const secondEnd = await keptThenEnded(second.run.id);
+      expect(secondEnd.account_id).toBe(ids['codex-limit-b']);
+      const nodeLog = execFileSync('sh', ['-c', `docker logs ${container} 2>&1`], { encoding: 'utf8' });
+      expect(nodeLog).toMatch(/moved from account codex-limit-a to codex-limit-b \([1-9]\d* entries copied\)/);
+      removeContainer(container);
+    },
+  );
+
   it.skipIf(!FOREIGN)(
     `foreign arch: a ${FOREIGN || 'foreign'} node joins with the CA pin, shows its arch and finishes a replayed run (VM-198)`,
     { timeout: 900_000 },

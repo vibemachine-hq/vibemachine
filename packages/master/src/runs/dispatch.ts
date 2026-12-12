@@ -906,6 +906,18 @@ export class NodeRunDispatcher implements RunDispatcher {
         );
       }
     }
+    // Work runs kept there on a usage limit (VM-1677) cannot resume elsewhere: their tasks go back to the queue now,
+    // what they pushed at the limit is merged (controller/chat sessions resume elsewhere on their next message).
+    for (const run of this.opts.repos.runs.list({ node_id: node.id, status: 'idle' }) as Run[]) {
+      if (isInteractive(run)) continue;
+      const ended = this.opts.runs.end(
+        run,
+        'lost',
+        `node ${node.name} unreachable for ${minutes} min; the session kept on its usage limit is gone`,
+        'system',
+      );
+      if (run.branches && Object.keys(run.branches).length > 0) this.mergeEnded(ended);
+    }
   }
 
   /**

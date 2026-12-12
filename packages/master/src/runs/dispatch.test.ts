@@ -1242,6 +1242,24 @@ describe('work runs kept on a usage limit (VM-1677)', () => {
     await expect(runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'x', 'system')).rejects.toThrow(/only kept/);
   });
 
+  it('a kept session on a node that went unreachable ends lost (tasks back to the queue); idle chats stay', () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Kept work' } as never);
+    mdb.repos.tasks.update(task.id, { status: 'in_progress' } as never);
+    const run = mdb.repos.runs.update(mkRun({ task_ids: [task.id] } as never).id, {
+      status: 'running',
+      session_ref: 'S13',
+    } as never) as Run;
+    exit(run.id, { session_kept: true });
+    const chat = mkRun({ mode: 'chat', status: 'idle', session_ref: 'C1' } as never);
+    dispatcher.onNodeUnreachable({ id: nodeId, name: 'pi' }, 10);
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'lost',
+      reason: 'node pi unreachable for 10 min; the session kept on its usage limit is gone',
+    });
+    expect(mdb.repos.tasks.get(task.id)?.status).toBe('ready');
+    expect(mdb.repos.runs.get(chat.id)?.status).toBe('idle');
+  });
+
   it('a refused resume leaves the run idle on its old account; endLimitKept ends it limited and drops the worktree', async () => {
     const a = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
     const b = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' });

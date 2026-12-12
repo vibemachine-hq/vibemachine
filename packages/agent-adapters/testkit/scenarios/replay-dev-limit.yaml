@@ -1,0 +1,32 @@
+# Scripted replay (VM-1677): a dev session that hits its account's usage limit mid-task and is resumed. Turn 1 takes
+# the run's task, commits and pushes one file, then hits the limit (reset at the second whole minute from now); the
+# resumed session (the same provider session, after the reset or on another account) plays turn 2: it finds its own
+# commit in the kept worktree, sends the task to review and ends. The task key is kept in the worktree's git dir (each
+# session process gets a fresh HOME).
+name: replay-dev-limit
+turns:
+  - steps:
+      - text: Taking the run's task (scripted replay, limited mid-task).
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key'
+          > "$(git rev-parse --git-dir)/vibem-task"
+          && (vibem task start "$(cat "$(git rev-parse --git-dir)/vibem-task")" || true)
+          && cat "$(git rev-parse --git-dir)/vibem-task"
+      - shell: >-
+          mkdir -p .vibem-replay
+          && printf 'Scripted replay change of %s in run %s (before the limit).\n'
+          "$(cat "$(git rev-parse --git-dir)/vibem-task")" "$VIBEM_RUN_ID" > ".vibem-replay/$VIBEM_RUN_ID.md"
+          && git add .vibem-replay && git commit -q -m "test: scripted replay change before the limit"
+          && git push -q origin HEAD && echo pushed
+      - limit: { window: five_hour, resets_in_minutes: 1 }
+  - steps:
+      - text: Resumed after the usage limit; continuing where I stopped.
+      - shell: >-
+          test -f ".vibem-replay/$VIBEM_RUN_ID.md" && git log --oneline -1
+          && printf 'Finished after the limit.\n' >> ".vibem-replay/$VIBEM_RUN_ID.md"
+          && git commit -qam "test: scripted replay change after the limit" && git push -q origin HEAD && echo pushed
+      - shell: >-
+          vibem handoff "$(cat "$(git rev-parse --git-dir)/vibem-task")" "Scripted replay: finished after the limit."
+          && vibem task review "$(cat "$(git rev-parse --git-dir)/vibem-task")" -m "Scripted replay change pushed."
+      - text: Finished the task after the limit and sent it to review.
+    usage: { input: 1000, output: 200, cost_usd: 0 }
