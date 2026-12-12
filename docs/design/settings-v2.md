@@ -1,0 +1,80 @@
+# Settings v2: one default + per-mode exceptions
+
+Task VM-1664 (milestone M29), from proposal VM-1597 §3.10 (owner decision 2026-12-12, option a). This document is
+the design; the schema foundation ships with VM-1664, the rest is split into the M29 tasks listed at the end.
+
+## Problem
+
+About 85 global keys are copies per mode: `run_as` ×5, `runtime` ×5, `network.<mode>` ×5 (the same nine allowed
+hosts each time), `placement.<mode>.require|prefer` ×10, `limits.accounts.<mode>` ×8, `limits.fallback` ×5,
+`guards.run.<mode>.*` 30 numbers, `inbox.auto_resolve_minutes` ×13. With the leftovers VM-1583 found
+(`notifications.<channel>.*`, `registry.*`) the global config has 439 keys; an owner typically sets about a dozen.
+Changing "runs may reach only these hosts" means editing five lists that must stay equal.
+
+## The form
+
+A per-mode group takes a `default` beside its modes. A layer's `default` stands for every mode of the group that the
+same layer does not name; the modes it names are the exceptions:
+
+```yaml
+run_as: { default: root, research: user }        # every mode root, research user
+network:
+  default: { policy: allowlist, allow: [registry.npmjs.org, github.com] }
+  research: { policy: full }                      # merged over the default: research keeps the allow list
+```
+
+- **Per layer.** Each layer (global, project, mode, task overrides) is expanded on its own before the merge, so
+  inheritance keeps its meaning: a project's `default` overrides every mode the global layer set, except the modes the
+  project names itself.
+- **Leaf and object groups.** In a leaf group (`run_as`, `runtime`, `limits.fallback`, `limits.accounts`) a named mode
+  replaces the default; in an object group (`network`, `placement`, `guards.run`) a named mode is merged over the
+  default key by key (label maps and lists are still replaced whole).
+- **The effective config stays flat.** `GET …/config?effective=1`, `resolveConfig()` and every reader in the master,
+  node and CLI see `run_as.dev`, `run_as.test`, … as before. Only the stored layers carry `default`. API clients that
+  read the flat keys of the effective config need no change; a client that reads a stored layer sees what was written.
+- **Validation** runs on the expanded layer, so a bad default is named through the modes it fills
+  (`run_as.dev: invalid option`).
+- **Groups** (`MODE_DEFAULT_GROUPS` in `packages/shared/src/config/mode-defaults.ts`): `run_as`, `runtime`, `network`,
+  `placement`, `guards.run`, `limits.fallback` over the scheduled modes; `limits.accounts` over every session mode plus
+  `global_controller`. `inbox.auto_resolve_minutes` is keyed by item kind, not mode; it gets the same treatment in its
+  own task.
+
+## Differences only
+
+`compactModeCopies(layer)` turns a group whose layer names every mode with the same value into `{default: value}`;
+partial or differing groups stay as they are. Expanding the result gives the same modes back, so it can rewrite stored
+layers without changing any effective value. The built-in defaults compact to one value per group except `guards.run`
+(merge and side runs have lower limits).
+
+It is not run on stored layers yet: the Settings UI must first show a stored `default` (today it would show the group's
+modes as unset in that layer). The sweep that rewrites stored layers (with one owner notice per layer, the VM-1601
+framework) comes with the UI task.
+
+## Guards: a level plus exceptions
+
+`guards.run.<mode>.*` are 30 numbers nobody tunes one by one. M29 replaces them with `guards.level: normal | strict`
+(normal = today's numbers; strict = roughly half for api calls and creations, the self-raise off) plus the same
+`default` + exceptions for the owner who does tune them. The table of levels lives in the schema defaults; a stored
+`guards.run` keeps working as exceptions over the level.
+
+## UI
+
+Each group shows one row for the default and one row per mode that differs, with "+ exception for <mode>" to add one
+and a remove control that returns the mode to the default. The registry (`SETTINGS_META`) gets `<group>.default`
+entries; the existing `<group>.*` entries describe the exceptions.
+
+## API, one release of both forms
+
+- Effective config: flat, unchanged.
+- Stored layers (`GET /config`, `GET /projects/:id/config` without `effective`): as written. For one release they also
+  answer `?form=flat` (every `default` expanded) for clients that read stored layers per mode.
+- PATCH accepts both forms; a JSON Merge Patch `{run_as: {default: root}}` keeps the modes the layer already names as
+  exceptions; `{run_as: {dev: null}}` returns dev to the default.
+
+## Split (M29)
+
+1. Settings UI: default row + "+ exception for <mode>" for every group; `<group>.default` registry entries.
+2. Stored-layer compaction in the config sweep (notices) and `?form=flat` on the stored-layer reads, for one release.
+3. Guard levels (`guards.level`, the table, the UI control) over the guard exceptions.
+4. `inbox.auto_resolve_minutes` as a default + exceptions per item kind.
+5. Remove the VM-1583 leftovers (`notifications.<channel>.*` duplicates, `registry.*`) through the migration framework.

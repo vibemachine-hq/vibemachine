@@ -4,6 +4,8 @@
  * (`controls.ts`); `shape.test.ts` fails when the schema changes — rerun it with `VIBEM_UPDATE_CONFIG_SHAPE=1`.
  */
 
+import { MODE_DEFAULT_KEY, modeDefaultGroup } from './mode-defaults.js';
+
 /** Objects by key; `*` = a record (any key); `true` = a leaf. */
 export interface ConfigShape {
   [key: string]: ConfigShape | true;
@@ -13,9 +15,16 @@ export interface ConfigShape {
 export function configShapeAt(path: string, shape: ConfigShape = CONFIG_SHAPE): ConfigShape | true | undefined {
   let cur: ConfigShape | true = shape;
   if (path === '') return cur;
-  for (const seg of path.split('.')) {
+  const segs = path.split('.');
+  for (const [i, seg] of segs.entries()) {
     if (cur === true) return undefined;
-    const next: ConfigShape | true | undefined = Object.hasOwn(cur, seg) && seg !== '*' ? cur[seg] : cur['*'];
+    // A per-mode group's `default` (VM-1664) has the shape of its modes.
+    const group = seg === MODE_DEFAULT_KEY ? modeDefaultGroup(segs.slice(0, i).join('.')) : undefined;
+    const next: ConfigShape | true | undefined = group
+      ? cur[group.modes[0]!]
+      : Object.hasOwn(cur, seg) && seg !== '*'
+        ? cur[seg]
+        : cur['*'];
     if (next === undefined) return undefined;
     cur = next;
   }

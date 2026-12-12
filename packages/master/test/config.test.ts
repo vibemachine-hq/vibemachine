@@ -150,6 +150,24 @@ describe('global config', () => {
     expect((await call('GET', '/config')).body.data).toEqual({ gates: ['a'] });
   });
 
+  it('a per-mode group takes a default plus exceptions; stored as written, effective flat (VM-1664)', async () => {
+    const res = await call('PATCH', '/config', { run_as: { default: 'root', research: 'user' } });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data).toEqual({ run_as: { default: 'root', research: 'user' } });
+    const eff = await call('GET', '/config?effective=1');
+    expect((eff.body.effective as { run_as: unknown }).run_as).toEqual({
+      dev: 'root',
+      test: 'root',
+      merge: 'root',
+      research: 'user',
+      design: 'root',
+    });
+    // A bad default is named through the modes it fills.
+    const bad = await call<ErrorBody>('PATCH', '/config', { runtime: { default: 'vm' } });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.map((d) => d.path)).toContain('body.runtime.dev');
+  });
+
   it('owner and global controllers only', async () => {
     expect((await call('GET', '/config', undefined, globalCtl)).status).toBe(200);
     expect((await call('PATCH', '/config', { stall: { limit: 4 } }, globalCtl)).status).toBe(200);

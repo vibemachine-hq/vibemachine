@@ -6,6 +6,7 @@ import {
   RUN_LEFTOVER_GRACE_MINUTES,
   runTimings,
 } from '../constants.js';
+import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
 import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG, type Config, type ConfigOverrides } from './schema.js';
 
@@ -513,9 +514,12 @@ function withoutEmptied(out: Record<string, unknown>, before: Record<string, unk
   return result;
 }
 
-/** {@link migrateConfigLayer} without the list of changes: how every layer is read. */
+/**
+ * {@link migrateConfigLayer} without the list of changes, with each per-mode group's `default` expanded into the modes
+ * the layer does not name (VM-1664, {@link expandModeDefaults}): how every layer is read.
+ */
 export function normalizeConfigLayer(doc: unknown): unknown {
-  return migrateConfigLayer(doc).doc;
+  return expandModeDefaults(migrateConfigLayer(doc).doc);
 }
 
 /** Validates one override layer (on write: global config, project overrides, mode or task overrides). */

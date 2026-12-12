@@ -4998,3 +4998,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   master stamps the warning with `delivered: false` and says so in the `run.steer` event; the 409 `context_limit` on
   the next task request carries the same instruction. The run ends are grouped into three fixed groups (`context
   limit`, `context critical`, other) rather than by raw reason text, which holds run ids and token counts.
+- 2026-12-12 (task VM-1664): **Settings v2 starts with a `default` inside each per-mode group, expanded per layer at
+  read time; the effective config stays flat.** A separate top-level `defaults` block would have needed a second
+  inheritance rule (does a project's `defaults.run_as` beat the global `run_as.dev`?) and a change in every reader. A
+  `default` key inside the group, expanded within its own layer before the merge, keeps the layer order as the only
+  rule and leaves every reader of the effective config untouched, which is the "one release of both forms" for API
+  clients. Stored layers are not compacted yet (`compactModeCopies` exists and is tested): the Settings UI must show a
+  stored `default` first, so the sweep comes with the UI task. Design: `docs/design/settings-v2.md`.

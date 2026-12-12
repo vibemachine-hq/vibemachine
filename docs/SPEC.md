@@ -1603,6 +1603,10 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
+# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.fallback, limits.accounts) take a
+# `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
+# not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
+# effective config keeps the flat per-mode keys. E.g. run_as: { default: root, research: user }.
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
