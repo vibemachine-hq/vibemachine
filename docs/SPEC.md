@@ -2487,19 +2487,27 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
   (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
   (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
-- **Pre-merge gate (task VM-1696, owner request of 2026-12-12; config and matcher VM-1698, the gate run VM-1699,
-  visibility VM-1700):** dev runs merge after their own targeted tests, so two changes that each pass may break
+- **Pre-merge gate (task VM-1696, owner request of 2026-12-12; config and matcher VM-1698, the hold VM-1702, the
+  gate run VM-1703, visibility VM-1700):** dev runs merge after their own targeted tests, so two changes that each pass may break
   develop together and only the Nightly finds it. `merge.pre_gate {shared_paths, max_packages, max_tasks, commands}`
   names when a branch must pass `commands` (e.g. the full unit suite and the smoke e2e tier at both widths), merged
   with the current `merge_to`, before it merges: when a changed path (merge base → branch head) matches a shared
   area (a file, a directory `dir/`, a glob with `*` and `**`), when it changes more than `max_packages` packages
   (`packages|apps|libs|services/<name>`) or carries more than `max_tasks` tasks (`preGateDecision`,
   `packages/shared/src/config/merge-gate.ts`, gives the reasons). No commands = off (the default); a branch that needs
-  no gate merges as before. Planned flow (VM-1699): a matching per-task or run-end merge is held (the task goes to
-  review with the gate pending), the next test run runs the commands once for every held branch of the batch,
-  merged together onto the current `merge_to`; a pass merges them, a failure merges none and rejects the owning
-  task(s) with the failing tests (a fix task when none can be told). Results are cached per (`merge_to` sha, branch
-  sha). Until VM-1699 the setting is read by nothing. The values planned for this repo (VM-1701): shared paths
+  no gate merges as before. **Hold (VM-1702):** a per-task merge (`integrateTask`) whose commit's paths need the gate
+  answers `held` (`held for the pre-merge gate (<reasons>); its work merges after the gate, when the run ends`) and
+  the review goes on; the run-end merge decides over the paths of each writable repo's whole branch (merge base →
+  head, `MergeSecretScan.branchPaths`; paths it cannot read count as none) and the run's task count, and holds every
+  branch of a matching run like an untrusted run's (VM-856): a hold task (`Pre-merge gate before merging run <id>`,
+  labels `merge`, `pre-gate`, backlog, no run takes it) the run's review tasks depend on, `run.merge_held` with
+  `gate: [reasons]`, and the owner-only card `Merge held for review: run <id> needs the pre-merge gate` with the
+  reasons, commits, diff stat and handoffs; **Merge** merges without a second gate, **Decline** sends the review
+  tasks back. Untrusted input takes precedence (one card, its own reasons); an owner-approved merge is not gated
+  again. **Planned (VM-1703):** the hold task becomes test work: the next test run runs the commands once for every
+  held branch of the batch, merged together onto the current `merge_to`; a pass merges them, a failure merges none
+  and rejects the owning task(s) with the failing tests (a fix task when none can be told); results are cached per
+  (`merge_to` sha, branch sha); the card stays the owner's override. The values planned for this repo (VM-1701): shared paths
   `packages/shared/src/config/`, `packages/master/src/config/`, `packages/web/src/pages/settings/` (settings and
   config), `packages/web/src/pages/FirstRunChecklist.tsx`, `packages/web/src/auth/` (setup and first
   run), `packages/master/src/scheduler/`,

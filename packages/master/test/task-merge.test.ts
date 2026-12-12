@@ -415,3 +415,58 @@ describe('POST /tasks/:id/review with integrate (VM-1603)', () => {
     expect(ok.body.integration).toBeUndefined();
   });
 });
+
+describe('the pre-merge gate on review (VM-1702)', () => {
+  const gateCfg = {
+    shared_paths: ['lib/'],
+    max_packages: null,
+    max_tasks: null,
+    commands: ['pnpm test'],
+  };
+  let merges: MergeService;
+  let commands: string[];
+  beforeEach(async () => {
+    await setup();
+    commands = ['pnpm test'];
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    merges = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      events,
+      // The fake paths are `<repo>/<sha>.ts`: the lib repo's change touches the shared area `lib/`.
+      changedPaths: async (repo, _branch, sha) => [`${repo.name}/${sha.slice(0, 4)}.ts`],
+      preGate: () => ({ ...gateCfg, commands }),
+    });
+  });
+  afterEach(() => mdb.close());
+
+  it('a change to a shared area is held, not merged; other repos merge on review as before', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    const res = await merges.integrateTask(run, task, [
+      { repo: 'workspace', sha: SHA },
+      { repo: 'lib', sha: SHA2 },
+    ]);
+    expect(res).toEqual([
+      { repo: 'workspace', status: 'merged', sha: expect.any(String) },
+      {
+        repo: 'lib',
+        status: 'held',
+        message:
+          'held for the pre-merge gate (shared area lib/ (1 file)); its work merges after the gate, when the run ends',
+      },
+    ]);
+    expect(git.merges.map((m) => m.repo)).toEqual(['p-workspace']);
+    expect(Object.keys(mdb.repos.tasks.get(task.id)?.merged ?? {})).toEqual(['workspace']);
+  });
+
+  it('without gate commands nothing is held', async () => {
+    commands = [];
+    const task = startedTask();
+    const run = devRun([task.id]);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: SHA2 });
+    const res = await merges.integrateTask(run, task, [{ repo: 'lib', sha: SHA2 }]);
+    expect(res).toEqual([{ repo: 'lib', status: 'fast_forward', sha: SHA2 }]);
+  });
+});

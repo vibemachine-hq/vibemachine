@@ -10,7 +10,14 @@ import { FakeGitProvider } from '../git/fake.js';
 import { PromptService } from '../prompts/service.js';
 import { reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
-import { holdTitle, MERGE_HOLD_GATE, MERGE_HOLD_OPTIONS, MERGE_RULES_PROMPT, MergeService } from './merge.js';
+import {
+  gateHoldTitle,
+  holdTitle,
+  MERGE_HOLD_GATE,
+  MERGE_HOLD_OPTIONS,
+  MERGE_RULES_PROMPT,
+  MergeService,
+} from './merge.js';
 import { InboxService } from '../inbox/service.js';
 
 let mdb: MasterDatabase;
@@ -905,5 +912,110 @@ describe('held merges of runs that worked on untrusted input (VM-856)', () => {
     expect(res.map((r) => r.result.status)).toEqual(['fast_forward']);
     expect(cards).toEqual([]);
     expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
+  });
+});
+
+describe('held merges for the pre-merge gate (VM-1702)', () => {
+  type Card = { project_id: string; title: string; context: string; task_ids: string[] };
+  let cards: Card[];
+  let gated: MergeService;
+  let cfg: { shared_paths: string[]; max_packages: number | null; max_tasks: number | null; commands: string[] };
+  let paths: Record<string, string[]>;
+
+  beforeEach(() => {
+    cards = [];
+    cfg = { shared_paths: ['packages/shared/'], max_packages: null, max_tasks: 2, commands: ['pnpm test'] };
+    paths = { workspace: ['README.md'], lib: ['packages/shared/src/config/meta.ts', 'packages/web/src/x.ts'] };
+    gated = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      hold: (c) => cards.push(c),
+      branchPaths: async (repo) => paths[repo.name] ?? null,
+      preGate: () => cfg,
+    });
+  });
+  const reviewTask = () => {
+    const t = mdb.repos.tasks.create({ project_id: projectId, title: 'Settings change' } as never);
+    return mdb.repos.tasks.update(t.id, { status: 'review' })!;
+  };
+
+  it('a run changing a shared area is held: a hold task the review tasks wait for, a card with the reasons', async () => {
+    const t = reviewTask();
+    const run = endedRun('succeeded', ['workspace', 'lib'], 'dev', [t.id]);
+    const res = await gated.afterRun(run);
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([
+      ['workspace', 'held'],
+      ['lib', 'held'],
+    ]);
+    expect(res[0]!.result).toMatchObject({
+      message: 'held for the pre-merge gate: shared area packages/shared/ (1 file)',
+      gate: ['shared area packages/shared/ (1 file)'],
+    });
+    expect(git.merges).toEqual([]);
+    const hold = mdb.repos.tasks.getByKey(res[0]!.task!)!;
+    expect(hold).toMatchObject({
+      title: `Pre-merge gate before merging run ${run.id}`,
+      type: 'merge',
+      status: 'backlog',
+      labels: ['merge', 'pre-gate'],
+    });
+    expect(hold.description).toContain('- shared area packages/shared/ (1 file)');
+    expect(mdb.repos.tasks.get(t.id)?.depends_on).toEqual([hold.id]);
+    expect(cards).toHaveLength(1);
+    expect(cards[0]!.title).toBe(gateHoldTitle(run.id));
+    expect(cards[0]!.context).toContain(`Hold task: ${hold.key}\nHeld repos: workspace, lib`);
+    expect(cards[0]!.context).toContain('## Why the gate applies\n- shared area packages/shared/ (1 file)');
+    expect(cards[0]!.context).not.toContain('Untrusted sources');
+    const logged = mdb.repos.events.list({ type: 'run.merge_held' }).map((e) => e.summary);
+    expect(logged).toContain(
+      `vibem/run-${run.id} (lib) held for the pre-merge gate (shared area packages/shared/ (1 file)): task ${hold.key}`,
+    );
+
+    // The owner merges on the card: no second gate, the branches merge and the hold task is done.
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: 'f1' });
+    const merged = await gated.afterHoldAnswer({
+      type: 'approval',
+      gate: MERGE_HOLD_GATE,
+      title: cards[0]!.title,
+      context: cards[0]!.context,
+      answer: { option: 'merge', by: 'owner', at: new Date().toISOString() },
+    } as never);
+    expect(merged.map((m) => [m.repo, m.result.status])).toEqual([
+      ['workspace', 'merged'],
+      ['lib', 'fast_forward'],
+    ]);
+    expect(mdb.repos.tasks.get(hold.id)?.status).toBe('done');
+  });
+
+  it('a run outside the shared areas merges at once; more tasks than max_tasks are held', async () => {
+    paths = { workspace: ['README.md'], lib: ['packages/web/src/x.ts'] };
+    const run = endedRun('succeeded', ['lib'], 'dev', [reviewTask().id, reviewTask().id]);
+    expect((await gated.afterRun(run)).map((m) => m.result.status)).toEqual(['merged']);
+    expect(cards).toEqual([]);
+    const many = endedRun('succeeded', ['lib'], 'dev', [reviewTask().id, reviewTask().id, reviewTask().id]);
+    const res = await gated.afterRun(many);
+    expect(res.map((m) => m.result)).toMatchObject([{ status: 'held', gate: ['3 tasks (more than 2)'] }]);
+  });
+
+  it('no gate commands, or untrusted input (its own hold), means no gate hold', async () => {
+    cfg = { ...cfg, commands: [] };
+    expect(
+      (await gated.afterRun(endedRun('succeeded', ['lib'], 'dev', [reviewTask().id]))).map((m) => m.result.status),
+    ).toEqual(['merged']);
+    cfg = { ...cfg, commands: ['pnpm test'] };
+    const t = mdb.repos.tasks.create({
+      project_id: projectId,
+      title: 'Outside issue',
+      source: 'external:gitea',
+      untrusted: true,
+      trust_approved_by: 'owner',
+    });
+    const res = await gated.afterRun(endedRun('succeeded', ['lib'], 'dev', [t.id]));
+    expect(res[0]!.result).toMatchObject({ status: 'held' });
+    expect(res[0]!.result).not.toHaveProperty('gate');
+    expect(cards.map((c) => c.title)).toEqual([expect.stringContaining('worked on untrusted input')]);
   });
 });

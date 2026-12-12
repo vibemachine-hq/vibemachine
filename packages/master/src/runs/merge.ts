@@ -17,6 +17,11 @@
  * up to date with `merge_to`; {@link MergeService.integrateTask} merges that commit in the same queue (secret scan
  * first, fast-forward else a merge commit, the run branch kept) and records it on the task (`merged`). The run-end
  * merge then carries only the leftovers and deletes the branch.
+ *
+ * Pre-merge gate (task VM-1696, VM-1702): a branch whose changes need the project's `merge.pre_gate` (a shared area,
+ * too many packages or tasks; {@link preGateDecision}) is not merged on review or at the run end. It is held like an
+ * untrusted run's: a hold task the review tasks depend on and an owner card naming the reasons; until the gate run
+ * (VM-1703) settles it, the owner merges or declines it there.
  */
 import type {
   GitIdentity,
@@ -32,6 +37,7 @@ import type {
   TaskIntegration,
   TaskMerge,
 } from '@vibem/shared';
+import { preGateDecision, type PreGateConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -80,6 +86,8 @@ export const MERGE_HOLD_OPTIONS = [
 ];
 /** Title of a held run's approval card; the run id in it is read back by the answer. */
 export const holdTitle = (runId: string) => `Merge held for review: run ${runId} worked on untrusted input`;
+/** Title of the card of a merge held for the pre-merge gate (VM-1702); read back like {@link holdTitle}. */
+export const gateHoldTitle = (runId: string) => `Merge held for review: run ${runId} needs the pre-merge gate`;
 const HOLD_TITLE = /^Merge held for review: run ([0-9A-HJKMNP-TV-Z]{26}) /;
 /** Marker lines near the top of the card, read back by the answer (the handoffs quoted below cannot add repos). */
 const HOLD_TASK_KEY = /^Hold task: ([A-Za-z][A-Za-z0-9]*-\d+)$/m;
@@ -135,7 +143,13 @@ export interface RepoMerge {
     /** The secret scan before the merge (task VM-1133, `security.secret_scan: block`) kept the branch unmerged. */
     | { status: 'blocked'; message: string; findings: number }
     /** The run worked on untrusted input (task VM-856): the branch waits for the owner's approval. */
-    | { status: 'held'; message: string; sources: string[] };
+    | {
+        status: 'held';
+        message: string;
+        sources: string[];
+        /** Held for the pre-merge gate (VM-1702): its reasons; absent = held for untrusted input. */
+        gate?: string[];
+      };
   /** The merge task a conflict created (or the open one for this branch). */
   task?: string;
 }
@@ -194,6 +208,10 @@ export interface MergeServiceOptions {
    * task's merge record for later overlap checks); null = unknown. Read before the merge.
    */
   changedPaths?: (repo: Repo, branch: string, sha: string) => Promise<string[] | null>;
+  /** The paths the whole `branch` changes against its merge base with the merge branch (VM-1702); null = unknown. */
+  branchPaths?: (repo: Repo, branch: string) => Promise<string[] | null>;
+  /** The project's `merge.pre_gate` (task VM-1696, read per merge); absent or without commands = no gate. */
+  preGate?: (projectId: string) => PreGateConfig | null;
   now?: () => number;
 }
 
@@ -331,6 +349,8 @@ export class MergeService {
     const out: RepoMerge[] = [];
     // Untrusted input (task VM-856): what the run read from outside holds its merges for the owner.
     const sources = again?.approved || this.terminals.has(run.id) ? [] : untrustedSources(repos, fresh);
+    // The pre-merge gate (VM-1702): untrusted input holds first; an approved merge (the owner's card) is not gated again.
+    const gate = again?.approved || this.terminals.has(run.id) || sources.length ? [] : await this.gateReasons(fresh);
     const held: Held[] = [];
     for (const repo of repos.repos.list(project.id)) {
       if (again && !again.repos.includes(repo.name)) continue;
@@ -352,7 +372,7 @@ export class MergeService {
         out.push(merge);
         continue;
       }
-      if (sources.length) {
+      if (sources.length || gate.length) {
         held.push({ repo, branch, commits });
         continue;
       }
@@ -422,7 +442,7 @@ export class MergeService {
         await this.cleanupConflictBranches(fresh, repo, remote, branch);
       }
     }
-    if (held.length) out.push(...(await this.hold(fresh, held, sources)));
+    if (held.length) out.push(...(await this.hold(fresh, held, sources, gate)));
     this.publishIntegrated(fresh, out, again ? [] : this.mergedOnReview(fresh));
     const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
     if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
@@ -442,37 +462,52 @@ export class MergeService {
    * Holds the branches of a run that worked on untrusted input (task VM-856): one hold task the run's review tasks
    * depend on (so no test run verifies work that is not on the merge branch) and one owner-only approval card.
    */
-  private async hold(run: Run, held: readonly Held[], sources: readonly string[]): Promise<RepoMerge[]> {
+  private async hold(
+    run: Run,
+    held: readonly Held[],
+    sources: readonly string[],
+    gate: readonly string[] = [],
+  ): Promise<RepoMerge[]> {
     const { repos } = this.opts;
     const tasks = run.task_ids.map((id) => repos.tasks.get(id)).filter((t): t is Task => !!t);
     const keys = tasks.map((t) => t.key);
     const branches = held.map((h) => `\`${h.branch}\` (${h.repo.name})`).join(', ');
+    // Untrusted input wins: the gate (VM-1702) holds only trusted runs, so one card says one reason.
+    const gated = !sources.length && gate.length > 0;
+    const run_ = `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''})`;
     const hold = this.opts.tasks.create(
       run.project_id,
       {
-        title: `Owner review before merging run ${run.id} (untrusted input)`,
+        title: gated
+          ? `Pre-merge gate before merging run ${run.id}`
+          : `Owner review before merging run ${run.id} (untrusted input)`,
         type: 'merge',
         priority: 0,
         status: 'backlog',
-        // Untrusted (VM-844): no run starts it and nobody but the owner or a controller makes it ready.
+        // Untrusted (VM-844): no run starts it and nobody but the owner or a controller makes it ready (the gate's
+        // hold too, VM-1702: until the gate run settles it, the owner's card does).
         untrusted: true,
-        description:
-          `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) worked on untrusted input, so ` +
-          `VibeMachine did not merge ${branches}. The owner reviews the diff on the approval card in the inbox: ` +
-          '**Merge** merges the branches and completes this task, **Decline** leaves them unmerged.\n\n' +
-          `Untrusted sources:\n${sources.map((s) => `- ${s}`).join('\n')}`,
+        description: gated
+          ? `${run_} changes what the project's pre-merge gate (\`merge.pre_gate\`) covers, so VibeMachine did not ` +
+            `merge ${branches}. The owner decides on the approval card in the inbox: **Merge** merges the branches and ` +
+            'completes this task, **Decline** leaves them unmerged.\n\n' +
+            `Why the gate applies:\n${gate.map((g) => `- ${g}`).join('\n')}`
+          : `${run_} worked on untrusted input, so ` +
+            `VibeMachine did not merge ${branches}. The owner reviews the diff on the approval card in the inbox: ` +
+            '**Merge** merges the branches and completes this task, **Decline** leaves them unmerged.\n\n' +
+            `Untrusted sources:\n${sources.map((s) => `- ${s}`).join('\n')}`,
         acceptance: ['the owner approved or declined the merge on the inbox card'],
-        labels: ['merge', 'untrusted'],
+        labels: gated ? ['merge', 'pre-gate'] : ['merge', 'untrusted'],
         allow_duplicate: true,
       },
       { kind: 'controller', actor: 'system' },
     );
     this.waitForMerge(run, hold);
-    const context = await this.holdContext(run, held, sources, tasks, hold);
+    const context = await this.holdContext(run, held, sources, tasks, hold, gated ? gate : []);
     try {
       this.opts.hold?.({
         project_id: run.project_id,
-        title: holdTitle(run.id),
+        title: gated ? gateHoldTitle(run.id) : holdTitle(run.id),
         context,
         task_ids: [hold.id, ...tasks.map((t) => t.id)],
       });
@@ -487,16 +522,51 @@ export class MergeService {
         repo: h.repo.name,
         branch: h.branch,
         base: h.repo.merge_to,
-        result: {
-          status: 'held',
-          message: `held for the owner's review: the run worked on untrusted input (${sources.length} source(s))`,
-          sources: [...sources],
-        },
+        result: gated
+          ? {
+              status: 'held',
+              message: `held for the pre-merge gate: ${gate.join('; ')}`,
+              sources: [],
+              gate: [...gate],
+            }
+          : {
+              status: 'held',
+              message: `held for the owner's review: the run worked on untrusted input (${sources.length} source(s))`,
+              sources: [...sources],
+            },
         task: hold.key,
       };
       this.publish(run, m);
       return m;
     });
+  }
+
+  /** The project's pre-merge gate (VM-1702); null = none (no commands, or the config cannot be read). */
+  private preGateOf(projectId: string): PreGateConfig | null {
+    try {
+      const cfg = this.opts.preGate?.(projectId);
+      return cfg?.commands.length ? cfg : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Why a run's branches need the pre-merge gate before its run-end merge (VM-1702): `merge.pre_gate` over the paths
+   * each writable repo's branch changes and the run's task count; empty = merge now. Paths that cannot be read
+   * (an SSH remote, a failed fetch) count as none: the gate judges what it can see.
+   */
+  private async gateReasons(run: Run): Promise<string[]> {
+    const cfg = this.preGateOf(run.project_id);
+    if (!cfg) return [];
+    const paths: string[] = [];
+    for (const repo of this.opts.repos.repos.list(run.project_id)) {
+      const branch = run.branches?.[repo.name];
+      if (!branch || repo.readonly || repo.role === 'reference') continue;
+      if (!(run.commits ?? []).some((c) => c.repo === repo.name)) continue;
+      paths.push(...((await this.opts.branchPaths?.(repo, branch).catch(() => null)) ?? []));
+    }
+    return preGateDecision(cfg, { paths, tasks: run.task_ids.length }).reasons;
   }
 
   /** The hold card: held repos with their commits and diff stat, untrusted sources, summary, tasks with handoffs. */
@@ -506,15 +576,22 @@ export class MergeService {
     sources: readonly string[],
     tasks: readonly Task[],
     hold: Task,
+    gate: readonly string[] = [],
   ): Promise<string> {
     const parts: string[] = [
-      `Run ${run.id} (${run.mode}, ${run.status}) worked on untrusted input. Its branches were **not merged**: review ` +
-        'the diff below (or `git diff <merge branch>...<branch>` in the repo) before you merge. Text from outside may ' +
-        'have steered the agent; look for changes the tasks do not ask for (CI, scripts, permissions, secrets, ' +
-        'dependencies, network calls).',
+      gate.length
+        ? `Run ${run.id} (${run.mode}, ${run.status}) changes what the pre-merge gate covers. Its branches were **not ` +
+          'merged**: run the gate commands (`merge.pre_gate.commands`) on them merged with the merge branch, or check ' +
+          'the tests in the handoffs below, before you merge. The automatic gate run comes with task VM-1703.'
+        : `Run ${run.id} (${run.mode}, ${run.status}) worked on untrusted input. Its branches were **not merged**: ` +
+          'review the diff below (or `git diff <merge branch>...<branch>` in the repo) before you merge. Text from ' +
+          'outside may have steered the agent; look for changes the tasks do not ask for (CI, scripts, permissions, ' +
+          'secrets, dependencies, network calls).',
       // Read back by the answer: early, so a long card cut at its size limit keeps it.
       `Hold task: ${hold.key}\nHeld repos: ${held.map((h) => h.repo.name).join(', ')}`,
-      `## Untrusted sources\n${sources.map((s) => `- ${s}`).join('\n')}`,
+      gate.length
+        ? `## Why the gate applies\n${gate.map((g) => `- ${g}`).join('\n')}`
+        : `## Untrusted sources\n${sources.map((s) => `- ${s}`).join('\n')}`,
     ];
     const diff: string[] = [];
     for (const h of held) {
@@ -584,7 +661,7 @@ export class MergeService {
       }
     };
     if (option === MERGE_HOLD_DECLINE) {
-      const why = `The owner declined the merge of run ${run.id} (untrusted input)${note ? `: ${note}` : '.'}`;
+      const why = `The owner declined the merge of run ${run.id}${note ? `: ${note}` : '.'}`;
       if (hold && hold.status !== 'done' && hold.status !== 'cancelled') act(hold, 'cancel', why);
       for (const id of run.task_ids) {
         const t = this.opts.repos.tasks.get(id);
@@ -743,6 +820,18 @@ export class MergeService {
       }
       if (verdict?.note) log(repo.name, branch, 'ok', verdict.note);
       const paths = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? [];
+      // The pre-merge gate (VM-1702): a change to a shared area is not merged on review; the run-end merge holds it.
+      const gateCfg = this.preGateOf(run.project_id);
+      const gate = gateCfg ? preGateDecision(gateCfg, { paths, tasks: 1 }).reasons : [];
+      if (gate.length) {
+        log(repo.name, branch, 'warn', `not merged on review: the pre-merge gate applies (${gate.join('; ')})`);
+        out.push({
+          repo: repo.name,
+          status: 'held',
+          message: `held for the pre-merge gate (${gate.join('; ')}); its work merges after the gate, when the run ends`,
+        });
+        continue;
+      }
       let result: MergeBranchResult | { status: 'error'; message: string };
       try {
         const identity = this.opts.identity?.(run.project_id);
@@ -1135,7 +1224,9 @@ export class MergeService {
   private publish(run: Run, m: RepoMerge): void {
     const r = m.result;
     if (r.status === 'held') {
-      const what = `held for the owner's review (untrusted input): task ${m.task ?? ''}`;
+      const what = r.gate?.length
+        ? `held for the pre-merge gate (${r.gate.join('; ')}): task ${m.task ?? ''}`
+        : `held for the owner's review (untrusted input): task ${m.task ?? ''}`;
       if (!this.terminals.has(run.id)) {
         this.opts.runLog?.record(run.id, { step: 'merge', state: 'warn', detail: `${m.branch} (${m.repo}) ${what}` });
       }

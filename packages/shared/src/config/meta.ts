@@ -669,8 +669,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Commands a branch must pass, merged with the current merge target, before it merges when it touches a ' +
         'shared area, too many packages or too many tasks (below): e.g. the full unit suite and the smoke e2e tier. ' +
-        'Empty (the default) = no pre-merge gate; branches merge after their own targeted tests. Not enforced yet: ' +
-        'the gate run comes with task VM-1699.',
+        'Empty (the default) = no pre-merge gate; branches merge after their own targeted tests. Until the automatic ' +
+        'gate run (task VM-1703) such a branch is held for you: an inbox card to merge or decline it.',
       control: chips(),
       risk: 'careful',
       related: ['merge.pre_gate.shared_paths', 'merge.pre_gate.max_packages', 'merge.pre_gate.max_tasks'],

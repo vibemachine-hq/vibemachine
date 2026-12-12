@@ -165,6 +165,12 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(await scanner().diffStat({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
   });
 
+  it('branchPaths (VM-1702): every path of the whole branch against its merge base; null when unreadable', async () => {
+    expect(await scanner().branchPaths(repo, LEAKY)).toEqual(['b.txt', 'leak.txt']);
+    expect(await scanner().branchPaths(repo, CLEAN)).toEqual(['a.txt']);
+    expect(await scanner().branchPaths({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
+  });
+
   it('off: merges without scanning', async () => {
     setMode('off');
     expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toEqual({ merge: true });

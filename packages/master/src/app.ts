@@ -2979,8 +2979,12 @@ export async function buildApp({
                   diffStat: (repo: Repo, branch: string) => mergeScan.diffStat(repo, branch),
                   // The paths a per-task merge changes (VM-1603), from the same cache.
                   changedPaths: (repo: Repo, branch: string, sha: string) => mergeScan.changedPaths(repo, branch, sha),
+                  // The pre-merge gate of a run-end merge (VM-1702): the paths of the whole branch.
+                  branchPaths: (repo: Repo, branch: string) => mergeScan.branchPaths(repo, branch),
                 }
               : {}),
+            // The project's pre-merge gate (VM-1696/VM-1702), read per merge.
+            preGate: (projectId: string) => projectConfigOf(db.repos, projectId).merge.pre_gate,
             // A run that worked on untrusted input waits for the owner (VM-856): an owner-only card.
             hold: ({ project_id, title, context, task_ids }) =>
               queueMicrotask(() => {

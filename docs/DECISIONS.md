@@ -5030,5 +5030,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   only branches touching a configured shared area, too many packages or too many tasks wait, so most merges stay as
   fast as today. The matching is a pure function over `merge.pre_gate` (paths, globs, thresholds) so the merge
   service, the scheduler and the UI share one answer; the setting is off by default (no commands) and turned on per
-  project. The work is split: config and matcher (VM-1698), the held merge and the gate run (VM-1699), visibility
+  project. The work is split: config and matcher (VM-1698), the held merge (VM-1702) and the gate run (VM-1703), visibility
   (VM-1700), turning it on for this repo and the one-week Nightly check (VM-1701).
+- 2026-12-12 (task VM-1702): **a merge the pre-merge gate holds reuses the untrusted-input hold until the gate run
+  exists.** A new pending state on the task would have needed its own UI, scheduler rule and override before anything
+  could settle it. The VM-856 hold already keeps the branch unmerged, makes the review tasks wait (so no test run
+  verifies work that is not on the merge branch) and gives the owner Merge and Decline. So a gated run is usable from
+  the first step; the gate run (VM-1703) settles the same hold task. The run-end decision looks at the whole branch
+  and the run's task count; the per-task merge at the commit's paths, so the rest of a run still merges on review.

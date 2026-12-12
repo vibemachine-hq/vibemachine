@@ -212,6 +212,33 @@ export class MergeSecretScan {
     }
   }
 
+  /**
+   * The paths the whole `branch` changes against its merge base with the merge branch (VM-1702: the pre-merge gate of
+   * a run-end merge), from the same cache; null when they cannot be read.
+   */
+  async branchPaths(repo: Repo, branch: string): Promise<string[] | null> {
+    try {
+      const cache = await this.fetchPair(repo, branch);
+      const out = await this.exec([
+        '-C',
+        cache,
+        'diff',
+        '--name-only',
+        `refs/heads/${repo.merge_to}...refs/heads/${branch}`,
+      ]);
+      return out
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 2000);
+    } catch (err) {
+      this.opts.log?.(
+        `${repo.name} ${branch}: branch paths failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
   /** Fetches the merge branch and `branch` into the repo's cache; returns the cache's path. */
   private async fetchPair(repo: Repo, branch: string): Promise<string> {
     if (!/^https?:\/\//i.test(repo.remote)) throw new Error('only http(s) remotes are scanned before merges');
