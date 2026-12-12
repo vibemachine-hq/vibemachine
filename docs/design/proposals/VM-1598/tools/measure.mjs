@@ -180,15 +180,23 @@ for (const v of VIEWPORTS) {
     // After scrolling: what stays on screen (sticky header and tabs, fixed bars). A page whose #main does not scroll
     // (the Kanban board: each column scrolls by itself) keeps the first viewport's chrome.
     if (!s.overlay) {
-      m.scrolled = await page.evaluate(() => {
+      // Scroll first and let the collapse-on-scroll hook (VM-1627: a scroll listener + a 200 ms transition) hide the
+      // shell, then measure: measured in the same tick the shell still shows (VM-1628 read 83 % instead of 90 %).
+      const scrolls = await page.evaluate(() => {
+        const main = document.querySelector('#main');
+        if (!main) return null;
+        const res = main.scrollHeight > main.clientHeight + 2;
+        main.scrollTop = Math.min(1200, main.scrollHeight);
+        return res;
+      });
+      await page.waitForTimeout(600);
+      m.scrolled = await page.evaluate((scrolls) => {
         const main = document.querySelector('#main');
         if (!main) return null;
         const vh = window.innerHeight;
         const nav = document.querySelector('nav[aria-label="Main"].fixed');
         const navTop = nav && getComputedStyle(nav).display !== 'none' ? nav.getBoundingClientRect().top : vh;
         const mainTop = main.getBoundingClientRect().top;
-        const scrolls = main.scrollHeight > main.clientHeight + 2;
-        main.scrollTop = Math.min(1200, main.scrollHeight);
         let top = mainTop;
         for (const el of main.querySelectorAll('*')) {
           if (getComputedStyle(el).position !== 'sticky') continue;
@@ -198,7 +206,7 @@ for (const v of VIEWPORTS) {
         const res = { mainScrolls: scrolls, stickyPx: Math.round(top - mainTop), contentPx: Math.round(navTop - top), contentPct: Math.round(((navTop - top) / vh) * 100) };
         main.scrollTop = 0;
         return res;
-      });
+      }, scrolls);
       if (m.scrolled && !m.scrolled.mainScrolls) m.scrolled = { ...m.scrolled, contentPx: m.contentPx, contentPct: m.contentPct };
     }
     results[s.label] = { ...(results[s.label] ?? {}), [v.name]: m };
