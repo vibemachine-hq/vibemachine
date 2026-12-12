@@ -1104,7 +1104,11 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         const advanced = page.getByRole('radio', { name: 'Advanced' });
         if (await advanced.count()) await advanced.first().click();
         await expect(page.getByText('Accounts (design runs)').filter({ visible: true }).first()).toBeVisible();
-        await expect(page.getByText('Accounts (Controller)').filter({ visible: true }).first()).toBeVisible();
+        // Settings v2 (VM-1682): the list folds into its default; design and controller differ, so they stay as rows,
+        // the Controller's (global_controller) equals the default and is offered under "+ exception" instead.
+        await expect(page.getByText('Accounts (controller runs)').filter({ visible: true }).first()).toBeVisible();
+        await expect(page.locator('[data-setting="limits.accounts.default"]').filter({ visible: true })).toHaveCount(1);
+        await expect(page.locator('[data-setting="limits.accounts.global_controller"]')).toHaveCount(0);
         await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
         await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
         await check(page, w, info, 'settings-limits-accounts-per-role');

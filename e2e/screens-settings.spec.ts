@@ -1469,7 +1469,10 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await expect(
       level.getByRole('radio', { name: 'strict' }).or(level.getByRole('option', { name: 'strict' })),
     ).toHaveCount(1);
-    // The run guards fold into a default per key; the modes with other built-in limits stay as exceptions.
+    // The run guards fold into a default per key; the modes with other built-in limits stay as exceptions. They are
+    // Advanced keys and the deep link to the Basic guards.level keeps Basic, so switch to Advanced first.
+    await page.goto(`${base()}/settings?setting=guards.level&advanced=1`);
+    await settle(page);
     await expect(page.locator('[data-setting="guards.run.default.api_calls"]')).toContainText('API calls per run');
     await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toHaveCount(1);
     await check(page, w, info, 'vm1684-guard-level');
