@@ -73,6 +73,8 @@ import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import { FollowupService } from './tasks/followups.js';
 import { DiagnosisService } from './runs/diagnoses.js';
 import { registerDiagnosisRoutes } from './api/diagnoses.js';
+import { registerFlakyTestRoutes } from './api/flaky-tests.js';
+import { FlakyTestService } from './tasks/flaky-tests.js';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -4365,6 +4367,17 @@ export async function buildApp({
         app.addHook('onClose', async () => diagnoses.stop());
         app.decorate('diagnoses', diagnoses);
         registerDiagnosisRoutes(api, { repos: db.repos }, diagnoses);
+        // The flaky-test registry (VM-1669); open flaky-labelled tasks are linked once at start.
+        const flakyTests = new FlakyTestService({ repos: db.repos, tasks: taskService });
+        app.addHook('onReady', async () => {
+          try {
+            const linked = flakyTests.linkExisting();
+            if (linked) app.log.info({ linked }, 'flaky tasks linked to the flaky-test registry');
+          } catch (err) {
+            app.log.warn({ err }, 'linking flaky tasks failed');
+          }
+        });
+        registerFlakyTestRoutes(api, { repos: db.repos }, flakyTests);
         // Automations (SPEC §17.11, task 159): an outbox consumer acting through the same services as the API.
         const automationActions: AutomationActions = {
           createTask: (projectId, input, actor) => taskService.create(projectId, input, { kind: 'owner', actor }),

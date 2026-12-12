@@ -306,6 +306,7 @@ import {
   RepoPushTokenDelete,
 } from '../schemas/repo.js';
 import { CycleStats, ProjectCycles } from '../schemas/cycle.js';
+import { FlakyTest, FlakyTestPatch, FlakyTestReport, FlakyTestReportResult } from '../schemas/flaky.js';
 import {
   Run,
   RunListQuery,
@@ -474,6 +475,8 @@ const MilestoneParams = z.object({
   mid: described(NonEmptyString, 'Milestone ULID or key'),
 });
 const TaskParams = z.object({ id: described(NonEmptyString, 'Task ULID or key') });
+/** `/projects/:id/flaky-tests/:fid` (task VM-1669). */
+const FlakyTestParams = z.object({ id: described(NonEmptyString, 'Project ULID or slug'), fid: Ulid });
 const IdParams = z.object({ id: Ulid });
 /** `/runs/:id/inputs/:input_id` (task VM-172). */
 const RunInputParams = z.object({ id: Ulid, input_id: Ulid });
@@ -2503,6 +2506,48 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectParams,
     response: ProjectCycles,
+  },
+  listFlakyTests: {
+    method: 'GET',
+    path: '/projects/:id/flaky-tests',
+    summary:
+      "The project's flaky-test registry (task VM-1669): one record per test that failed and passed on the rerun, " +
+      'with occurrences, runs, its task and quarantine; most recently seen first',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: listQuery({
+      quarantined: 'boolean',
+      file: 'string',
+      name: 'string',
+      occurrences: 'number',
+      last_seen_at: 'time',
+    }),
+    response: listOf(FlakyTest),
+  },
+  reportFlakyTest: {
+    method: 'POST',
+    path: '/projects/:id/flaky-tests',
+    summary:
+      'Report a test that failed and passed on the rerun (task VM-1669, `vibem test flaky`): the second occurrence ' +
+      'opens or updates the one task of the test (label flaky)',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    body: FlakyTestReport,
+    response: FlakyTestReportResult,
+  },
+  updateFlakyTest: {
+    method: 'PATCH',
+    path: '/projects/:id/flaky-tests/:fid',
+    summary:
+      "The owner's quarantine of a flaky test (task VM-1669): the gate still runs and reports it but does not fail " +
+      'on it',
+    tags: ['runs'],
+    scopes: [O],
+    params: FlakyTestParams,
+    body: FlakyTestPatch,
+    response: FlakyTest,
   },
   getRun: {
     method: 'GET',

@@ -96,6 +96,9 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getProjectMemoryStats: 'activity.history',
   getCycleStats: 'activity.read',
   getProjectCycle: 'activity.read',
+  // The flaky-test registry (VM-1669): reading it like tasks, reporting like a note on a task.
+  listFlakyTests: 'tasks.read',
+  reportFlakyTest: 'tasks.note',
   // Lanes and milestones
   listLanes: 'lanes.read',
   getLane: 'lanes.read',

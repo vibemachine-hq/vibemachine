@@ -2470,6 +2470,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
   after approval, and gates with `gate_hooks.<gate>` are performed by the `gate_action` master job (signed webhook,
   result in the item thread). Rejections end the wait with exit 1 and run nothing.
+- **Flaky-test registry (task VM-1669, part of VM-1663, proposal VM-1597 §3.9):** the master keeps one record per
+  test of a project (`flaky_tests`: file + name, occurrences, first/last seen, the last 20 run ids, the last
+  first-attempt error, the linked task, quarantine). Test runs and the gate report a test that failed and passed on the
+  rerun with `POST /projects/:id/flaky-tests` (`vibem test flaky <file> <name> [--error t]`; a run reports for itself).
+  The first occurrence is only recorded; the second files one bug task (label `flaky`, source `test`, title
+  `Flaky test: <name> (<file name>)`), later ones note it. Before filing, an open flaky-labelled task whose title or
+  description names the file and the test is linked instead; a linked task that was closed gets a fresh task when the
+  test flakes again (`task_reopened`). At start, open flaky-labelled tasks whose title names a test file are linked as
+  file-level records (name `*`, never reported directly); the first report of a test of that file joins that task. The
+  owner quarantines a test (`PATCH /projects/:id/flaky-tests/:fid`, owner only; `vibem test quarantine <file> <name>
+  [-m why] [--off]`): the record keeps counting, the linked task gets a note, and the gate runs and reports it without
+  failing on it (VM-1670). `vibem test flakes [--quarantined]` lists the records, most recently seen first.
 - **Cycle measures (task VM-1600, proposal VM-1592 §2.1/§8):** `GET /projects/:id/cycle/stats?days=7[&until=]`
   (`vibem cycle stats [-p] [--days n] [--until t] [--json]`) measures the work cycle of a window from what is stored
   — no table of its own: runs by their `ended_at`, events by their time. Run-end merges count per `run.merged` /

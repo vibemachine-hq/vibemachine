@@ -999,6 +999,35 @@ export const cycles = sqliteTable(
   ],
 );
 
+/** The flaky-test registry (task VM-1669, proposal VM-1597 §3.9): one row per test (project, file, name). */
+export const flakyTests = sqliteTable(
+  'flaky_tests',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    file: text('file').notNull(),
+    name: text('name').notNull(),
+    occurrences: integer('occurrences').notNull().default(0),
+    first_seen_at: text('first_seen_at').notNull(),
+    last_seen_at: text('last_seen_at').notNull(),
+    /** Runs that reported it, newest last (at most `FLAKY_RUNS_KEPT`). */
+    runs: json<string[]>('runs').notNull(),
+    last_error: text('last_error'),
+    /** The one task of this test; a closed one is replaced by a fresh task at the next occurrence. */
+    task_id: text('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    quarantined: bool('quarantined').notNull().default(false),
+    quarantined_by: text('quarantined_by'),
+    quarantined_at: text('quarantined_at'),
+    quarantine_reason: text('quarantine_reason'),
+  },
+  (t) => [
+    uniqueIndex('flaky_tests_test_uq').on(t.project_id, t.file, t.name),
+    index('flaky_tests_seen_idx').on(t.project_id, t.last_seen_at),
+  ],
+);
+
 /** Pause points of a project (task VM-95): opt-in, one-shot unless recurring. */
 export const pausePoints = sqliteTable(
   'pause_points',

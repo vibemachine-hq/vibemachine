@@ -66,6 +66,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   },
   { words: ['run', 'controller', 'chat', 'guard'], load: async () => (await import('./runs.js')).runCommands },
   { words: ['cycle'], load: async () => (await import('./cycle.js')).cycleCommands },
+  { words: ['test'], load: async () => (await import('./flaky.js')).flakyCommands },
   { words: ['test-machine'], load: async () => (await import('./test-machines.js')).testMachineCommands },
   { words: ['tool'], load: async () => (await import('./tools.js')).toolCommands },
   { words: ['pkg'], load: async () => (await import('./packages.js')).packageCommands },
