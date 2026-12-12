@@ -208,7 +208,9 @@ describe('integrations API (VM-817)', () => {
         (i) => i.provider === p,
       )!.extra_secret_fields;
     expect(extras('github')).toEqual([expect.objectContaining({ key: 'app_private_key', multiline: true })]);
-    expect(extras('gitea')).toEqual([]);
+    // A Gitea's registry token and pull token (VM-1695); registry rows offer the pull token.
+    expect(extras('gitea').map((f) => f.key)).toEqual(['registry', 'pull_secret']);
+    expect(extras('oci').map((f) => f.key)).toEqual(['pull_secret']);
     // ntfy's adapter (VM-838) reads `topic`; the dialog offers it from the adapter schema.
     expect(fields('ntfy').map((f) => f.key)).toEqual(['topic']);
   });
