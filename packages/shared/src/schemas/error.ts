@@ -38,6 +38,11 @@ export const ERROR_CODES = [
    * `details {size, room, in_progress, review, alias, threshold}`; finish the current task, hand it over and end the run.
    */
   'cycle_full',
+  /**
+   * A dev run whose last reported context exceeds 60 % of its window asked for a task that is not its own (409, task
+   * VM-1607): `details {context_tokens, context_window, share}`; finish the current task, hand it over, end the run.
+   */
+  'context_full',
   /** The name of `cycle_full` before VM-1606 (kept for one release; the master answers `cycle_full`). */
   'review_queue_full',
   /**

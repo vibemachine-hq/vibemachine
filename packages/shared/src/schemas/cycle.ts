@@ -104,3 +104,53 @@ export const CycleStats = named(
   'Work cycle measures of a project over a window (task VM-1600)',
 );
 export type CycleStats = z.infer<typeof CycleStats>;
+
+/** States of a stored work cycle (task VM-1607, proposal VM-1592 §4.5). */
+export const CYCLE_STATES = ['filling', 'full', 'testing', 'done'] as const;
+export const CycleStateName = z.enum(CYCLE_STATES);
+export type CycleStateName = z.infer<typeof CycleStateName>;
+
+/**
+ * A stored work cycle (task VM-1607): a numbered batch of at most `size` tasks dev runs take and one test pass
+ * verifies. `filling` (dev takes tasks into it) → `full` (size reached or closed early) → `testing` (a test pass
+ * verifies it) → `done`.
+ */
+export const Cycle = named(
+  'Cycle',
+  z.object({
+    id: z.string(),
+    project_id: z.string(),
+    seq: z.int().min(1),
+    state: CycleStateName,
+    size: z.int().min(1),
+    opened_at: Timestamp,
+    full_at: Timestamp.nullable(),
+    test_started_at: Timestamp.nullable(),
+    done_at: Timestamp.nullable(),
+    /** Why it closed before reaching `size` (`max_hours`, `no_dev_work`, `pause`); null when it filled up. */
+    closed_by: z.string().nullable(),
+  }),
+);
+export type Cycle = z.infer<typeof Cycle>;
+
+/** A cycle with the states of its tasks (`GET /projects/:id/cycle`, VM-1607). */
+export const CycleView = named(
+  'CycleView',
+  Cycle.extend({
+    tasks: z.object({
+      in_progress: z.int().min(0),
+      review: z.int().min(0),
+      /** verified or done */
+      verified: z.int().min(0),
+      total: z.int().min(0),
+    }),
+  }),
+);
+export type CycleView = z.infer<typeof CycleView>;
+
+/** `GET /projects/:id/cycle` (VM-1607): the filling cycle and the one a test pass verifies (or waits to). */
+export const ProjectCycles = named(
+  'ProjectCycles',
+  z.object({ filling: CycleView.nullable(), testing: CycleView.nullable() }),
+);
+export type ProjectCycles = z.infer<typeof ProjectCycles>;

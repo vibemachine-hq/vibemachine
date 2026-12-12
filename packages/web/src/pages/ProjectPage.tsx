@@ -652,6 +652,7 @@ function ProjectHeader({
   const pills = (
     <>
       <KindPill kind={project.kind} />
+      {workshop ? null : <CyclePill projectId={project.id} />}
       <ProjectFullAccess projectId={project.id} />
       <span className="min-w-0 truncate font-mono text-[12px] text-tx3">
         {[
@@ -1245,6 +1246,37 @@ function TabDraftDot({ project, path }: { project: Project; path: 'controller' |
   const chats = useHasDraft(`chat:${project.id}:`);
   const has = path === 'chats' ? chats : controller || (project.kind !== 'workshop' && chats);
   return has ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null;
+}
+
+/**
+ * The work cycle pill of the project header (task VM-1607): the filling cycle's number and fill (`cycle 4 · 3/10`),
+ * blue while a test pass verifies an earlier one; its title spells out both. Nothing before the first cycle.
+ */
+function CyclePill({ projectId }: { projectId: string }) {
+  const cycles = useQuery({
+    queryKey: ['cycle', projectId],
+    queryFn: () => api.ops.getProjectCycle({ params: { id: projectId } }),
+    refetchInterval: 30_000,
+  });
+  const c = cycles.data;
+  const shown = c?.filling ?? c?.testing ?? null;
+  if (!c || !shown) return null;
+  const describe = (v: NonNullable<typeof shown>) =>
+    `cycle ${v.seq} ${v.state}: ${v.tasks.total} of ${v.size} tasks (${v.tasks.in_progress} in progress, ` +
+    `${v.tasks.review} in review, ${v.tasks.verified} verified)${v.closed_by ? `, closed early: ${v.closed_by}` : ''}`;
+  const title = [c.filling, c.testing]
+    .filter((v) => v !== null)
+    .map((v) => describe(v))
+    .join('\n');
+  const testing = c.testing?.state === 'testing';
+  return (
+    <span title={title} data-testid="cycle-pill">
+      <Pill tone={testing ? 'blue' : 'gray'} mono>
+        cycle {shown.seq} · {shown.tasks.total}/{shown.size}
+        {testing && c.filling ? ` · cycle ${c.testing!.seq} testing` : testing ? ' testing' : ''}
+      </Pill>
+    </span>
+  );
 }
 
 /**

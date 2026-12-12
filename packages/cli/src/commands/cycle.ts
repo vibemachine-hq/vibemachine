@@ -1,5 +1,5 @@
 // Work cycle measures (task VM-1600, proposal VM-1592 §8): `vibem cycle stats` over GET /projects/:id/cycle/stats.
-import type { CycleStats } from '@vibem/shared';
+import type { CycleStats, CycleView, ProjectCycles } from '@vibem/shared';
 import type { Command } from '../command.js';
 import { line } from '../output.js';
 
@@ -35,12 +35,35 @@ export function cycleLines(s: CycleStats): string[] {
     `released after failed/lost runs: ${s.released_after_failure.tasks} tasks from ${s.released_after_failure.failed_runs} runs (${num(s.released_after_failure.per_failed_run)} per run)`,
     `per-task merges: ${s.per_task_merges ? `${merges(s.per_task_merges)}, ${s.per_task_merges.attempts_over_one} with more than one attempt; latency ${spread(s.per_task_merges.latency_minutes, ' min')}` : LATER}`,
     `fallback merge tasks: ${s.fallback_merge_tasks ? `${s.fallback_merge_tasks.count} (${s.fallback_merge_tasks.per_week} per week)` : LATER}`,
-    `cycle time: ${s.cycle_time_hours ? spread(s.cycle_time_hours, ' h') : LATER}`,
+    `cycle time (start → done): ${s.cycle_time_hours ? spread(s.cycle_time_hours, ' h') : '-'}`,
     `dev idle on a full cycle: ${s.dev_idle_minutes === null ? LATER : `${s.dev_idle_minutes} min`}`,
   ];
 }
 
+/** The text output of `vibem cycle show` (VM-1607). */
+export function cycleShowLines(c: ProjectCycles): string[] {
+  const show = (v: CycleView) =>
+    `cycle ${v.seq}  ${v.state}  ${v.tasks.total}/${v.size} tasks  in progress ${v.tasks.in_progress}  ` +
+    `review ${v.tasks.review}  verified ${v.tasks.verified}  opened ${v.opened_at}` +
+    (v.closed_by ? `  closed early: ${v.closed_by}` : '');
+  const out = [c.filling, c.testing].filter((v) => v !== null).map(show);
+  return out.length ? out : ['no cycle yet (the first dev start opens cycle 1)'];
+}
+
 export const cycleCommands: readonly Command[] = [
+  {
+    path: ['cycle', 'show'],
+    summary:
+      'the filling work cycle and the one a test pass verifies: seq, state, size and its tasks in progress, in review and verified (VM-1607)',
+    options: {
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
+    },
+    async run(ctx) {
+      const project = ctx.str('project') ?? ctx.project();
+      const c = await ctx.call('getProjectCycle', { params: { id: project } });
+      ctx.print(c, () => cycleShowLines(c));
+    },
+  },
   {
     path: ['cycle', 'stats'],
     summary:

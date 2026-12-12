@@ -122,3 +122,28 @@ export function isRunsOwnTask(
   if (run.task_ids.includes(taskId)) return true;
   return repos.tasks.get(taskId)?.created_by === `run:${run.id}`;
 }
+
+/** Share of its context window above which a dev run takes no new task (VM-1607, proposal VM-1592 §4.5 question 1). */
+export const CONTEXT_FULL_SHARE = 0.6;
+
+/**
+ * 409 `context_full` (VM-1607): an internal safety net, not a setting — a dev run whose last reported context exceeds
+ * {@link CONTEXT_FULL_SHARE} of its window takes no new task (finish, hand over, end). Its own tasks stay allowed.
+ */
+export function checkContextGuard(
+  repos: Pick<Repositories, 'tasks'>,
+  run: Pick<Run, 'id' | 'mode' | 'task_ids' | 'context_tokens' | 'context_window'> | undefined,
+  taskId: string | null,
+): void {
+  if (!run || run.mode !== 'dev' || !run.context_tokens || !run.context_window) return;
+  if (taskId !== null && isRunsOwnTask(repos, run, taskId)) return;
+  const share = run.context_tokens / run.context_window;
+  if (share <= CONTEXT_FULL_SHARE) return;
+  throw new HttpError(
+    409,
+    'context_full',
+    `this session used ${Math.round(share * 100)} % of its context window: take no new task — finish the current ` +
+      'one, hand it over and end the run; a fresh run takes the next task',
+    { context_tokens: run.context_tokens, context_window: run.context_window, share: Math.round(share * 1000) / 1000 },
+  );
+}

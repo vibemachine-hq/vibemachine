@@ -18,6 +18,7 @@
  * than `modes.<mode>.concurrency` of its runs are active and a task of its types is ready (never an idle run). Side
  * runs do not count against `cluster.max_parallel_runs` and do not make the project busy for its work run.
  */
+import { cycleLine, projectCycles } from '../tasks/cycles.js';
 import {
   inWorkWindows,
   isSideMode,
@@ -704,6 +705,8 @@ export class Scheduler {
                 : 'the cycle ends'
             }`
           : '';
+      // The work cycles (VM-1607), one line.
+      const cycle = cycleLine(projectCycles(this.opts.repos as never, project.id));
       const entry = (state: SchedulerProjectState, reason: string) =>
         projects.push({
           project_id: project.id,
@@ -711,6 +714,7 @@ export class Scheduler {
           state,
           reason: reason + drain,
           ...(pause ? { pause } : {}),
+          ...(cycle ? { cycle } : {}),
         });
       const running = active.filter((r) => r.project_id === project.id);
       if (running.length > 0) {

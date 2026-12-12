@@ -357,6 +357,8 @@ export const tasks = sqliteTable(
     done_at: text('done_at'),
     /** Repos merged per task on review (task VM-1603): repo name → {sha, at, run_id, base, paths}. */
     merged: json<Record<string, TaskMerge>>('merged'),
+    /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
+    cycle_seq: integer('cycle_seq'),
   },
   (t) => [
     uniqueIndex('tasks_project_seq_uq').on(t.project_id, t.seq),
@@ -971,6 +973,29 @@ export const schedules = sqliteTable('schedules', {
   created_by: text('created_by').notNull().default('owner'),
   created_at: text('created_at').notNull().default(''),
 });
+
+/** Work cycles of a project (task VM-1607, proposal VM-1592 §4.5): filling → full → testing → done. */
+export const cycles = sqliteTable(
+  'cycles',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    state: text('state', { enum: ['filling', 'full', 'testing', 'done'] }).notNull(),
+    size: integer('size').notNull(),
+    opened_at: text('opened_at').notNull(),
+    full_at: text('full_at'),
+    test_started_at: text('test_started_at'),
+    done_at: text('done_at'),
+    closed_by: text('closed_by'),
+  },
+  (t) => [
+    uniqueIndex('cycles_project_seq_uq').on(t.project_id, t.seq),
+    index('cycles_state_idx').on(t.project_id, t.state),
+  ],
+);
 
 /** Pause points of a project (task VM-95): opt-in, one-shot unless recurring. */
 export const pausePoints = sqliteTable(

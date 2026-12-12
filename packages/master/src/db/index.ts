@@ -43,6 +43,7 @@ import { gitLinkRepository } from './repositories/git-links.js';
 import { runRepository } from './repositories/runs.js';
 import { mcpCatalogRepository, mcpCheckRepository, scheduleRepository } from './repositories/schedules.js';
 import { pausePointRepository } from './repositories/pause-points.js';
+import { cycleRepository } from './repositories/cycles.js';
 import { controllerPendingRepository } from './repositories/controller-pending.js';
 import { chatRequestsRepository } from './repositories/chat-requests.js';
 import { usageRepository } from './repositories/usage.js';
@@ -147,6 +148,7 @@ export function createRepositories(base: RepoContext) {
     apiTokens: apiTokenRepository(ctx),
     schedules: scheduleRepository(ctx),
     pausePoints: pausePointRepository(ctx),
+    cycles: cycleRepository(ctx),
     controllerPending: controllerPendingRepository(ctx),
     chatRequests: chatRequestsRepository(ctx),
     mcpCatalog: mcpCatalogRepository(ctx),

@@ -1,6 +1,6 @@
 import type { CycleStats } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { cycleLines } from './cycle.js';
+import { cycleLines, cycleShowLines } from './cycle.js';
 
 const none = { median: null, p75: null, p90: null, max: null };
 const empty: CycleStats = {
@@ -76,5 +76,37 @@ describe('vibem cycle stats (task VM-1600)', () => {
     expect(out.join('\n')).toContain('hours median 1.02 h, p75 1.6 h, p90 2.47 h, max 18.12 h');
     expect(out.join('\n')).toContain('median 17 %, p90 31 %, max 37 %, median at 8+ tasks 24 %');
     expect(out).toContain('fallback merge tasks: 3 (3 per week)');
+  });
+});
+
+describe('vibem cycle show (task VM-1607)', () => {
+  it('prints the filling and the testing cycle, or that there is none yet', () => {
+    expect(cycleShowLines({ filling: null, testing: null })).toEqual([
+      'no cycle yet (the first dev start opens cycle 1)',
+    ]);
+    const base = {
+      id: 'c',
+      project_id: 'p',
+      size: 10,
+      opened_at: '2026-12-12T01:00:00.000Z',
+      full_at: null,
+      test_started_at: null,
+      done_at: null,
+      closed_by: null,
+    };
+    const out = cycleShowLines({
+      filling: { ...base, seq: 4, state: 'filling', tasks: { in_progress: 2, review: 1, verified: 0, total: 3 } },
+      testing: {
+        ...base,
+        seq: 3,
+        state: 'testing',
+        closed_by: 'max_hours',
+        tasks: { in_progress: 0, review: 4, verified: 2, total: 6 },
+      },
+    });
+    expect(out).toEqual([
+      'cycle 4  filling  3/10 tasks  in progress 2  review 1  verified 0  opened 2026-12-12T01:00:00.000Z',
+      'cycle 3  testing  6/10 tasks  in progress 0  review 4  verified 2  opened 2026-12-12T01:00:00.000Z  closed early: max_hours',
+    ]);
   });
 });

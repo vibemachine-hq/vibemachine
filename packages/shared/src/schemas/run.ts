@@ -14,6 +14,7 @@ import { listQuery } from '../api/list.js';
 import { EFFORTS } from '../config/enums.js';
 import { named } from './registry.js';
 import { PauseState } from './pause-point.js';
+import { ProjectCycles } from './cycle.js';
 import { MessageAttachments } from './attachment.js';
 import { GPU_VENDORS, GpuRequest } from './device.js';
 import { RunPermissionsStamp } from '../permissions.js';
@@ -977,6 +978,8 @@ export const NextModeView = named(
     reason: z.string(),
     /** Pending pause points and the one that paused the project (task VM-175); absent when there are none. */
     pause: PauseState.optional(),
+    /** The stored work cycles (VM-1607): the filling one and the one a test pass verifies. */
+    cycles: ProjectCycles.optional(),
     inputs: z
       .object({
         /** Actionable work per mode (`vibem next` would find a task). */

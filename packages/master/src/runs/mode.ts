@@ -12,6 +12,7 @@ import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
 import { cycleState, isMergeHold, type CycleState } from '../tasks/review-gate.js';
+import { projectCycles } from '../tasks/cycles.js';
 
 export interface ModeInput {
   /** Explicit mode of this start (the owner's one-time force); null = choose. */
@@ -154,8 +155,10 @@ export function selectMode(
     const blockers = why?.match(/^no actionable dev task[^:]*: (.+)$/s)?.[1];
     if (blockers) choice.reason = `no work in any mode; ready dev tasks wait: ${blockers}`;
   }
+  const cycles = projectCycles(deps.repos as never, projectId);
   return {
     ...choice,
+    ...(cycles.filling || cycles.testing ? { cycles } : {}),
     inputs: {
       merge_work: input.merge,
       dev_work: input.dev,

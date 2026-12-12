@@ -176,6 +176,8 @@ export const Task = named(
      * run's `review` merged them. Null = not merged per task (the run-end merge carries it).
      */
     merged: z.record(z.string(), TaskMerge).nullable().optional(),
+    /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
+    cycle_seq: z.int().nullable().optional(),
     /** The open lane the task is in (VM-1046): only on `GET /tasks/:id` and the create answer; absent when none. */
     lane: TaskLane.optional(),
   }),

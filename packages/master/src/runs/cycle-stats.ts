@@ -189,6 +189,8 @@ export function cycleStats(
     merges: readonly CycleMergeRow[];
     moves: readonly CycleTaskMoveRow[];
     perTask?: readonly CyclePerTaskRow[];
+    /** Tasks done in the window with their first start (VM-1607). */
+    done?: readonly { started_at: string; done_at: string }[];
   },
 ): CycleStats {
   const { runs, merges, moves } = rows;
@@ -223,8 +225,14 @@ export function cycleStats(
     gate_sessions: { sessions: gate.length, failed: gateFailed, failed_per_week: perWeek(gateFailed) },
     released_after_failure: { failed_runs: failedRuns, tasks: released, per_failed_run: ratio(released, failedRuns) },
     ...perTaskStats(rows.perTask ?? [], merges, perWeek),
-    // Workflow v2 measures recorded by later tasks (cycle time, dev idle): null until then.
-    cycle_time_hours: null,
+    // First start → done of the tasks done in the window (VM-1607); null without such tasks.
+    cycle_time_hours: rows.done?.length
+      ? spread(
+          rows.done.map((t) => minutesOf(t.started_at, t.done_at) / 60),
+          2,
+        )
+      : null,
+    // Recorded by a later workflow v2 task: null until then.
     dev_idle_minutes: null,
   };
 }
@@ -242,5 +250,6 @@ export function projectCycleStats(
     merges: repo.runMerges(projectId, window.since, window.until),
     moves: repo.taskMoves(projectId, lookback, window.until),
     perTask: repo.perTaskMerges(projectId, window.since, window.until),
+    done: repo.doneTasks(projectId, window.since, window.until),
   });
 }

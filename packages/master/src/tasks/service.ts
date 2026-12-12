@@ -25,6 +25,7 @@ import {
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
 } from '@vibem/shared';
+import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
 import {
   DUPLICATE_NOTICE_KEEP,
@@ -2113,7 +2114,9 @@ export class TaskService {
         if (duplicate && next && who.kind === 'run')
           created.push(this.duplicateNotice(next, duplicate, from, note!, who));
         resolved.push(...this.resolveStaleItems(task, next?.status ?? task.status, created, action === 'block'));
-        return next;
+        // Work cycles (VM-1607): a dev run's start joins the filling cycle, a move back out of it leaves.
+        const devStart = action === 'start' && who.kind === 'run' && who.mode === 'dev';
+        return next ? cycleMoved(this.repos, next, from, devStart) : next;
       }) ?? task;
     const settledParent = updated.parent_id && from !== updated.status ? updated.parent_id : null;
 

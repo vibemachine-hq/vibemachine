@@ -1920,6 +1920,23 @@ streams one run gets the task; the others end at `cycle_full`). Test runs and th
 filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
 `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
 is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
+**Stored work cycles (task VM-1607, proposal VM-1592 §4.5):** the master numbers the batches in a `cycles` table
+(`seq` per project, `state` filling → full → testing → done, `size`, `opened_at`, `full_at`, `test_started_at`,
+`done_at`, `closed_by`: `max_hours` | `no_dev_work` | `pause` when closed before its size) and `tasks.cycle_seq`. A dev
+task joins the filling cycle when a dev run starts it (the first start opens cycle 1); owner starts and merge, design
+and research tasks join none. The cycle is full at `size` tasks; while it fills, a task that goes back to ready,
+blocked, waiting, backlog or is cancelled leaves it, and a rejected task (review → ready) leaves its cycle in any state
+and joins a later one when a dev run takes it again. A test pass (the project's first active test session, `run.started`)
+tests the oldest full cycle, or closes the filling cycle early when it has tasks in review (`max_hours` when its
+oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
+cycle is done and its tasks still in review or in progress move on to the filling cycle. The room gate stays computed
+from task states (above); the record names the batches for the view, pause after this cycle and the measures. `GET
+/projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
+carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3/10 · cycle 3 testing 6/10`),
+and the project header shows a pill (`cycle 4 · 3/10`, `· testing 3`). **Context guard:** an internal safety net, not a
+setting — a dev run whose last reported context (`context_tokens / context_window`) is above 60 % gets 409
+`context_full {context_tokens, context_window, share}` from `tasks/next` for any task that is not its own: it finishes,
+hands over and ends; a fresh run takes the next task.
 
 **Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
 pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over

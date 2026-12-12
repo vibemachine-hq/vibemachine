@@ -311,6 +311,19 @@ describe('cycle stats (task VM-1600)', () => {
     });
     expect(s.fallback_merge_tasks).toEqual({ count: 1, per_week: 1 });
   });
+
+  it('cycle time: first start → done of the tasks done in the window, in hours (VM-1607)', () => {
+    const p = project();
+    const done = (startedAgo: number, doneAgo: number) => {
+      const t = db.repos.tasks.create({ project_id: p.id, title: `T${startedAgo}` });
+      db.repos.tasks.update(t.id, { status: 'done', started_at: at(startedAgo), done_at: at(doneAgo) } as never);
+    };
+    done(5, 3); // 2 h
+    done(10, 4); // 6 h
+    done(30 * 24, 9 * 24); // done outside the window
+    db.repos.tasks.create({ project_id: p.id, title: 'open' });
+    expect(stats(p.id).cycle_time_hours).toEqual({ median: 2, p75: 6, p90: 6, max: 6 });
+  });
 });
 
 describe('GET /projects/:id/cycle/stats (task VM-1600)', () => {

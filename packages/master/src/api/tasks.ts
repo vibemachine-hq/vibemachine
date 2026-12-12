@@ -19,7 +19,7 @@ import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
-import { checkReviewGate } from '../tasks/review-gate.js';
+import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { approvedDesigns } from '../tasks/design-review.js';
 import { actorOf } from './actor.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
@@ -179,7 +179,10 @@ export function registerTaskRoutes(
     });
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
-      checkReviewGate(deps.repos, p, deps.repos.runs.get(runId) ?? undefined, next.task?.id ?? null);
+      const run = deps.repos.runs.get(runId) ?? undefined;
+      checkReviewGate(deps.repos, p, run, next.task?.id ?? null);
+      // A session deep into its context window takes no new task (VM-1607).
+      checkContextGuard(deps.repos, run, next.task?.id ?? null);
     }
     // Near its deadline a run takes no new task (task VM-84); its own ones it finishes.
     if (runId && next.task) {

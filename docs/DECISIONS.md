@@ -4819,4 +4819,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `review_queue_full` fields (`threshold` = size) plus `alias` for one release. Mode choice v2: merge → test when the
   cycle is full with nothing in progress, closed by max_hours, or no dev work → dev while room; with a full cycle and
   tasks still in progress nothing starts. The proposal's internal `context_full` guard is not part of this task.
-
+- 2026-12-12 (task VM-1607, workflow v2, proposal VM-1592 §4.5): **work cycles are stored (`cycles` table,
+  `tasks.cycle_seq`), but the room gate stays computed from task states.** The record is bookkeeping beside the task
+  moves (same transaction) and the test runs' start/end events; making it the gate would let a missed event block dev
+  work, while the computed room cannot drift. Choices made here: only a dev run's start joins a cycle (owner starts
+  join none); a task leaves a filling cycle when it goes back to ready/blocked/waiting/backlog/cancelled, a rejected
+  task leaves its cycle in any state; a test pass is the project's test sessions from the first start to the last end —
+  it tests the oldest full cycle, else closes the filling one early (`max_hours` or `no_dev_work`) when it has tasks in
+  review, and at its end the cycle is done and its unverified tasks move on to the filling cycle. Pause after this
+  cycle closes the filling cycle (`closed_by: pause`). The `context_full` guard (above 60 % of the window, dev runs,
+  `tasks/next` only, the run's own tasks exempt) is a constant, not a setting, as the proposal says. `cycle_time_hours`
+  is first start → done of the tasks done in the window.

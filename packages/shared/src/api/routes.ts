@@ -305,7 +305,7 @@ import {
   RepoPushToken,
   RepoPushTokenDelete,
 } from '../schemas/repo.js';
-import { CycleStats } from '../schemas/cycle.js';
+import { CycleStats, ProjectCycles } from '../schemas/cycle.js';
 import {
   Run,
   RunListQuery,
@@ -2492,6 +2492,17 @@ const coreRoutes = defineRoutes({
       until: Timestamp.optional(),
     }),
     response: CycleStats,
+  },
+  getProjectCycle: {
+    method: 'GET',
+    path: '/projects/:id/cycle',
+    summary:
+      'The filling work cycle and the one a test pass verifies (task VM-1607): seq, state, size, when it opened, ' +
+      'filled, started testing and ended, and its tasks in progress, in review and verified',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    response: ProjectCycles,
   },
   getRun: {
     method: 'GET',

@@ -190,6 +190,8 @@ export const SchedulerStatus = named(
         cannot_start: z.object({ reason: z.string(), since: z.string() }).optional(),
         /** Pending pause points and the one that paused the project (task VM-175); absent when there are none. */
         pause: PauseState.optional(),
+        /** The work cycles (VM-1607): `cycle 4 filling 3/10 · cycle 3 testing 6/10`; absent before the first. */
+        cycle: z.string().optional(),
         /**
          * Why the chosen mode — or a due test behind a pending merge — waits (VM-506), e.g. "merge waits: test run
          * 3KQ9ZX running", "test waits: merge pending (15 tasks in review)"; absent when nothing waits.

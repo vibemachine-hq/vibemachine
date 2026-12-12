@@ -92,6 +92,13 @@ export function cycleStatsRepository({ db }: RepoContext) {
       return rows.map(({ type, ...r }) => ({ ...r, conflict: type === 'task.merge_conflict' }));
     },
 
+    /** First start and done time of the tasks done in `[since, until)` that were started (VM-1607: cycle time). */
+    doneTasks(projectId: string, since: string, until: string): { started_at: string; done_at: string }[] {
+      return db.all<{ started_at: string; done_at: string }>(sql`
+        SELECT started_at, done_at FROM tasks
+        WHERE project_id = ${projectId} AND done_at >= ${since} AND done_at < ${until} AND started_at IS NOT NULL`);
+    },
+
     /** When each of `taskIds` last moved into review (`task.updated` with `to: review`, VM-1606); absent = never. */
     reviewEnteredAt(taskIds: readonly string[]): Record<string, string> {
       const out: Record<string, string> = {};

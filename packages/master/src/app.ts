@@ -1,4 +1,5 @@
 import { PACKAGES_UPDATE_JOB, packagesUpdateRunner } from './nodes/packages-update.js';
+import { cycleRunEvent } from './tasks/cycles.js';
 import { NodeAgentMemoryMonitor } from './nodes/agent-memory.js';
 import {
   TEST_NODE_LABEL,
@@ -4954,9 +4955,15 @@ export async function buildApp({
         }
         if (bus) {
           const off = bus.subscribe((event) => {
-            if (event.type !== 'run.ended') return;
+            if (event.type !== 'run.ended' && event.type !== 'run.started') return;
             const run = (event.data as { run?: Run } | undefined)?.run;
-            if (run) runbooks.onRunEnded(run);
+            // Test passes start and end their work cycle (VM-1607).
+            try {
+              cycleRunEvent(db.repos, event.type, run, Date.now());
+            } catch (err) {
+              app.log.warn({ err }, 'cycle bookkeeping failed');
+            }
+            if (run && event.type === 'run.ended') runbooks.onRunEnded(run);
           });
           app.addHook('onClose', async () => void off());
         }

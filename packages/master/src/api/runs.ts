@@ -1,4 +1,5 @@
 import type { AccountHistory } from '../accounts/history.js';
+import { projectCycles } from '../tasks/cycles.js';
 import {
   API_PREFIX,
   filtersOf,
@@ -171,6 +172,14 @@ export function registerRunRoutes(
         until: query.until,
         now: Date.now(),
       });
+    });
+    // The filling and the testing work cycle (VM-1607).
+    registerRoute(api, routes.getProjectCycle, deps, ({ params, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      return projectCycles(deps.repos as never, project.id);
     });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
       // A run token reads its own run and the runs its role may read (VM-883: related runs for dev/test/merge, the
