@@ -876,6 +876,16 @@ export function blockerKey(reason: string | undefined | null): string | null {
 }
 
 /**
+ * An idle reason as the phone lane card's short tail (VM-1641, design VM-1598 06): "no actionable dev task in this lane:
+ * VM-1195 waits for VM-1219 (cancelled)" → "waits: VM-1195 needs VM-1219 (cancelled)"; other reasons stay as they are.
+ */
+export function idleShort(reason: string): string {
+  const blockers = /^no actionable \w+ task[^:]*: (.+)$/s.exec(reason)?.[1];
+  if (blockers) return `waits: ${blockers.replace(/ waits for /g, ' needs ')}`;
+  return /^no actionable \w+ task in this lane$/.test(reason) ? 'nothing ready' : reason;
+}
+
+/**
  * Board › Lanes (VM-1458, design VM-1426 artboard 03): one `Swimlane` per open lane — a compact header, the blocker
  * line, per-lane Kanban columns with done folded (an ordered lane: its numbered drag list instead) — then the main
  * stream's swimlane. Live tasks (a running run's task) get an accent border.
@@ -1013,7 +1023,10 @@ function Swimlane({
         <h3 className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1" title={lane?.name}>
           {lane ? lane.name : 'Tasks outside every lane'}
         </h3>
-        <span className="flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 max-md:order-3 max-md:w-full max-md:flex-wrap max-md:pb-1">
+        {lane ? <PhoneLaneLine lane={lane} run={run} blocker={blocker} taskHref={taskHref} /> : null}
+        <span
+          className={`flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 ${lane ? 'max-md:hidden' : ''}`}
+        >
           {lane ? (
             <>
               <LaneState lane={lane} run={run} />
@@ -1059,7 +1072,8 @@ function Swimlane({
           <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
         </BlockerLine>
       ) : lane && !run && lane.idle_reason ? (
-        <BlockerLine>
+        // Phones carry it in the lane card's second line (VM-1641).
+        <BlockerLine className="max-md:hidden">
           <span className="min-w-0 break-words" data-testid="lane-idle-reason">
             {lane.idle_reason}
           </span>
@@ -1082,12 +1096,66 @@ function Swimlane({
 }
 
 /** The line under a lane's header that says why it does not move (design VM-1426: "waits for VM-1219 · Open"). */
-function BlockerLine({ children }: { children: ReactNode }) {
+function BlockerLine({ children, className = '' }: { children: ReactNode; className?: string }) {
   return (
-    <div className="flex min-w-0 items-center gap-1.5 border-b border-bd bg-s2 px-3 py-1.5 text-[12px] text-tx2">
+    <div
+      className={`flex min-w-0 items-center gap-1.5 border-b border-bd bg-s2 px-3 py-1.5 text-[12px] text-tx2 ${className}`}
+    >
       <AlertTriangle size={13} className="shrink-0 text-yellow" aria-hidden="true" />
       {children}
     </div>
+  );
+}
+
+/**
+ * A lane card's second line on phones (VM-1641, design VM-1598 06): state · done/total · the short idle reason and
+ * "Open <blocker>", one line under the name (the desktop header shows the progress bar and a blocker row instead).
+ */
+function PhoneLaneLine({
+  lane,
+  run,
+  blocker,
+  taskHref,
+}: {
+  lane: LaneView;
+  run: Run | undefined;
+  blocker: string | null;
+  taskHref: (key: string) => string;
+}) {
+  const reason = !lane.paused && !run && lane.idle_reason ? lane.idle_reason : null;
+  return (
+    <span
+      className="order-3 flex w-full min-w-0 items-center gap-1.5 pr-3 pb-0.5 text-[12px] whitespace-nowrap text-tx3 md:hidden"
+      data-testid="lane-phone-line"
+    >
+      {run ? (
+        <Link to={`/runs/${run.id}`} className="shrink-0 text-blue hover:underline">
+          {runLabel(run)}
+        </Link>
+      ) : (
+        <span className={`shrink-0 ${lane.paused ? (lane.stuck ? 'text-red' : 'text-yellow') : 'text-tx2'}`}>
+          {lane.paused ? (lane.stuck ? 'paused · stuck' : 'paused') : reason ? 'idle' : 'open'}
+        </span>
+      )}
+      <span aria-hidden="true">·</span>
+      <span
+        className="shrink-0 font-mono text-[11px]"
+        title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
+      >{`${lane.progress.done}/${lane.progress.total} done`}</span>
+      {reason ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <span className="min-w-0 truncate" title={reason}>
+            {idleShort(reason)}
+          </span>
+        </>
+      ) : null}
+      {reason && blocker ? (
+        <Link to={taskHref(blocker)} className="shrink-0 text-blue hover:underline">
+          {`Open ${blocker}`}
+        </Link>
+      ) : null}
+    </span>
   );
 }
 
@@ -1203,7 +1271,10 @@ function SwimColumns({
               ? b.updated_at.localeCompare(a.updated_at)
               : Number(a.status === 'backlog') - Number(b.status === 'backlog') || a.priority - b.priority,
           );
-        const max = unfolded.has(c.status) ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
+        const open = unfolded.has(c.status);
+        const max = open ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
+        // Phones fold done to its header with "Show" (VM-1641, design VM-1598 06); desktop shows its first cards.
+        const phoneFolded = c.status === 'done' && !open && cell.length > 0;
         return (
           <div
             key={c.status}
@@ -1218,6 +1289,16 @@ function SwimColumns({
               <span className="size-2 rounded-[2px]" style={{ background: c.color }} />
               {c.label}
               <span className="font-mono font-normal">{cell.length}</span>
+              {phoneFolded ? (
+                <button
+                  type="button"
+                  onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
+                  aria-label={`Show ${cell.length} done`}
+                  className="ml-auto min-h-11 px-2 font-normal tracking-normal text-blue normal-case md:hidden"
+                >
+                  Show
+                </button>
+              ) : null}
             </div>
             {cell.length === 0 ? <span className="text-[12px] text-tx3">—</span> : null}
             {cell.slice(0, max).map((t) => (
@@ -1225,7 +1306,7 @@ function SwimColumns({
                 key={t.id}
                 type="button"
                 onClick={() => onOpen(t)}
-                className="flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3"
+                className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
                 style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
               >
                 <span className="line-clamp-2 max-w-full text-[13px] font-medium break-words">
@@ -1248,7 +1329,7 @@ function SwimColumns({
               <button
                 type="button"
                 onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
-                className="rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11"
+                className={`rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11 ${phoneFolded ? 'max-md:hidden' : ''}`}
               >{`+ ${cell.length - max} more`}</button>
             ) : null}
           </div>

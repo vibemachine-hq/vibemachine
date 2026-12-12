@@ -302,6 +302,12 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('aria-label="Lane A menu"');
     expect(html).toContain('data-testid="lane-idle-reason"');
     expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes&amp;task=SH-4"[^>]*>Open SH-4<\/a>/);
+    // Phones (VM-1641): the blocker sits in the lane card's second line; the separate row is desktop-only.
+    const phone = html.slice(html.indexOf('data-testid="lane-phone-line"'));
+    expect(phone.slice(0, phone.indexOf('max-md:hidden'))).toMatch(
+      /idle<\/span>.*0\/2 done.*waits: SH-1 needs SH-4 \(backlog\).*>Open SH-4<\/a>/,
+    );
+    expect(html).toMatch(/class="[^"]*max-md:hidden"[^>]*><svg[^>]*lucide-triangle-alert/);
     // Lane B is paused: its blocker line is the paused line, its state pill says so.
     expect(html).toContain('data-testid="lane-paused"');
     expect(html).toMatch(/>paused<\/span>/);
@@ -385,6 +391,9 @@ describe('swimlane cells (VM-395)', () => {
     expect(cells[0]).toContain(`+ ${6 - SWIM_FOLD.open} more`);
     expect(html).toContain('aria-label="ready 6"');
     expect(cells[3]).toContain(`+ ${5 - SWIM_FOLD.done} more`);
+    // Phones fold done to its header with Show (VM-1641): its cards and "+ N more" are desktop-only.
+    expect(cells[3]).toContain('aria-label="Show 5 done"');
+    expect(cells[3]).not.toMatch(/<button type="button" class="flex min-w-0 flex-col(?![^"]*max-md:hidden)/);
     expect(cells[1]).toContain('max-md:hidden');
     expect(cells[0]).not.toContain('max-md:hidden');
   });
@@ -400,6 +409,20 @@ describe('swimlane header helpers (VM-1458)', () => {
     expect(blockerKey('no actionable dev task: VM-1195 waits for VM-1219 (backlog)')).toBe('VM-1219');
     expect(blockerKey('no ready dev task')).toBeNull();
     expect(blockerKey(undefined)).toBeNull();
+  });
+
+  it('idleShort: the phone lane card tail (VM-1641)', async () => {
+    const { idleShort } = await import('./Lanes.js');
+    expect(idleShort('no actionable dev task in this lane: VM-1195 waits for VM-1219 (cancelled)')).toBe(
+      'waits: VM-1195 needs VM-1219 (cancelled)',
+    );
+    expect(idleShort('no actionable dev task: A-1 waits for A-2 (backlog); A-3 is held')).toBe(
+      'waits: A-1 needs A-2 (backlog); A-3 is held',
+    );
+    expect(idleShort('no actionable dev task in this lane')).toBe('nothing ready');
+    expect(idleShort('no ready dev task in this ordered lane: every task of its list is finished or in review')).toBe(
+      'no ready dev task in this ordered lane: every task of its list is finished or in review',
+    );
   });
 });
 
