@@ -2208,6 +2208,24 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
+- **Kept sessions on a limit (VM-1677):** a work run (not a controller/chat session) that hits a usage limit after
+  working at least 5 min (`run.start.limit_keep.after_s`, 300; a resumed segment always) keeps its worktree and provider
+  session on its node like an idle session: the node pushes what it committed and reports `run.exit` `limited` with
+  `session_kept`; the master keeps the run `idle` (its tasks stay with it, nothing is merged) with the reason `usage
+  limit (…) — the session is kept and resumes after the reset or on another <provider> account`. Every minute
+  (`LimitedSessions`) the master resumes such runs whose node is connected: on their own account once it is usable
+  again (the reset passed), else on the next usable account of the same provider on that node (the account strategy's
+  choice) **of the same login kind** — the run's `account_id` changes and the session moves without two accounts ever
+  writing one session dir (§17.30): for node logins `run.start.resume_from_account {id, name}` makes the node copy the
+  session's files (Claude `projects/<cwd>/<id>.jsonl` and `<id>/`, `todos/`, `file-history/`; Codex
+  `sessions/…/rollout-…-<id>.jsonl`) from the old account's provider dir into the new one before the CLI resumes —
+  read only in the old dir, never mounted; a vault account's run keeps its CLI state in the kept session dir
+  (`<cli>-config`, like a chat), so any vault account resumes it. The resume is `run.start` with `resume_session` and a
+  short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
+  over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
+  is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
+  queue, what it pushed merged, the node drops the worktree). Stopping it ends it like any idle run. Quick ends (under
+  5 min, VM-1655) still end `limited`: a new run loses little there.
 - Spend/credit exhaustion → account `exhausted`, inbox item.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
   usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`

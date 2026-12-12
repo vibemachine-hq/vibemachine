@@ -19,8 +19,10 @@ import { seedMcpCatalog } from '../mcp/catalog.js';
 import { SkillService } from '../skills/service.js';
 import { DeviceService } from '../nodes/devices.js';
 import { TaskService } from '../tasks/service.js';
+import { isLimitKept } from './limit-resume.js';
 import {
   dockerInRunBudget,
+  LIMIT_KEEP_AFTER_S,
   NodeRunDispatcher,
   runGitTokenNames,
   SECRET_RETIRE_MS,
@@ -1153,6 +1155,125 @@ describe('NodeRunDispatcher', () => {
     const bare = mkRun({ status: 'running', mode: 'chat', reason: 'idle for 30m' } as never);
     exit(bare, '');
     expect(mdb.repos.runs.get(bare.id)).toMatchObject({ status: 'stopped', reason: 'stopped on its node' });
+  });
+});
+
+describe('work runs kept on a usage limit (VM-1677)', () => {
+  const exit = (runId: string, extra: Record<string, unknown> = {}) =>
+    dispatcher.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: runId,
+      outcome: 'limited',
+      reason: 'usage limit reached (five_hour)',
+      exit_code: 1,
+      oom: false,
+      killed: false,
+      at: '2026-12-12T10:00:00.000Z',
+      ...extra,
+    } as never);
+
+  it('work runs ask the node to keep the session on a limit; controller and chat sessions do not', async () => {
+    await dispatcher.start(mkRun());
+    expect(sent.at(-1)!.run.limit_keep).toEqual({ after_s: LIMIT_KEEP_AFTER_S });
+    await dispatcher.start(mkRun({ mode: 'test' } as never));
+    expect(sent.at(-1)!.run.limit_keep).toEqual({ after_s: LIMIT_KEEP_AFTER_S });
+    await dispatcher.start(mkRun({ mode: 'chat' } as never), { message: 'hi' });
+    expect(sent.at(-1)!.run.limit_keep).toBeUndefined();
+  });
+
+  it('a kept limited run goes idle (tasks held, no end, no merge); without session_kept it ends limited', () => {
+    const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Long work' } as never);
+    const kept = mdb.repos.runs.update(mkRun({ task_ids: [task.id] } as never).id, {
+      status: 'running',
+      session_ref: 'S9',
+    } as never) as Run;
+    exit(kept.id, { session_kept: true, branches: { workspace: `vibem/run-${kept.id}` } });
+    const now = mdb.repos.runs.get(kept.id)!;
+    expect(now).toMatchObject({ status: 'idle', ended_at: null });
+    expect(now.reason).toMatch(/^usage limit \(usage limit reached \(five_hour\)\) — the session is kept and resumes/);
+    expect(isLimitKept(now as Run)).toBe(true);
+    expect(mdb.repos.events.list({ type: 'run.idle' })).toHaveLength(1);
+    expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(0);
+
+    const quick = mdb.repos.runs.update(mkRun().id, { status: 'running', session_ref: 'S10' } as never) as Run;
+    exit(quick.id);
+    expect(mdb.repos.runs.get(quick.id)).toMatchObject({ status: 'limited' });
+    // A run without a provider session cannot be resumed: it ends limited even when the node kept it.
+    const blind = mdb.repos.runs.update(mkRun().id, { status: 'running' } as never) as Run;
+    exit(blind.id, { session_kept: true });
+    expect(mdb.repos.runs.get(blind.id)).toMatchObject({ status: 'limited' });
+  });
+
+  it('RunService.resumeLimited: the same session on its account, or moved with the old node login named', async () => {
+    runs.setDispatcher(dispatcher);
+    const a = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const b = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' });
+    const run = mdb.repos.runs.update(mkRun({ account_id: a.id } as never).id, {
+      status: 'running',
+      session_ref: 'S11',
+    } as never) as Run;
+    exit(run.id, { session_kept: true });
+    await runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'The usage limit reset; continue.', 'system');
+    expect(sent.at(-1)!.run).toMatchObject({
+      id: run.id,
+      resume_session: 'S11',
+      prompt: 'The usage limit reset; continue.',
+      account: { id: a.id },
+      limit_keep: { after_s: LIMIT_KEEP_AFTER_S },
+    });
+    expect(sent.at(-1)!.run.resume_from_account).toBeUndefined();
+    expect(sent.at(-1)!.run.context).toBeUndefined();
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'starting', account_id: a.id });
+    // Limited again: kept again, then moved to claude-b — the node copies the session from claude-a's login.
+    exit(run.id, { session_kept: true });
+    await runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'Moved.', 'system', b);
+    expect(sent.at(-1)!.run).toMatchObject({
+      resume_session: 'S11',
+      account: { id: b.id, name: 'claude-b', node_login: true },
+      resume_from_account: { id: a.id, name: 'claude-a' },
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'starting', account_id: b.id });
+    const resumed = mdb.repos.events.list({ type: 'run.limit_resumed', order: 'asc' });
+    expect(resumed.map((e) => e.data)).toEqual([
+      expect.objectContaining({ moved: false, account_id: a.id }),
+      expect.objectContaining({ moved: true, account_id: b.id, from_account_id: a.id }),
+    ]);
+    // Only kept (idle) sessions resume.
+    await expect(runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'x', 'system')).rejects.toThrow(/only kept/);
+  });
+
+  it('a refused resume leaves the run idle on its old account; endLimitKept ends it limited and drops the worktree', async () => {
+    const a = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });
+    const b = mdb.repos.accounts.create({ provider: 'claude', name: 'claude-b', kind: 'subscription' });
+    const failing = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: {
+        startRun: () => Promise.reject(new Error('node busy')),
+        stopRun: (_node, runId, reason) => {
+          stops.push(`${runId}:${reason}`);
+          return Promise.resolve(true);
+        },
+      },
+      runs,
+      tokens,
+      events,
+      redactor,
+    });
+    runs.setDispatcher(failing);
+    const run = mdb.repos.runs.update(mkRun({ account_id: a.id } as never).id, {
+      status: 'running',
+      session_ref: 'S12',
+    } as never) as Run;
+    exit(run.id, { session_kept: true });
+    const reason = mdb.repos.runs.get(run.id)!.reason;
+    await expect(runs.resumeLimited(mdb.repos.runs.get(run.id)!, 'x', 'system', b)).rejects.toThrow(/node busy/);
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'idle', account_id: a.id, reason });
+    await runs.endLimitKept(mdb.repos.runs.get(run.id)!, 'usage limit: nobody could resume it', 'system');
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({
+      status: 'limited',
+      reason: 'usage limit: nobody could resume it',
+    });
+    expect(stops).toContain(`${run.id}:usage limit: nobody could resume it`);
   });
 });
 

@@ -270,8 +270,12 @@ describe('AccountService selection (SPEC §9)', () => {
     // Limited until a future reset → skipped; once the reset passed it is usable again.
     mdb.repos.accounts.update(nodeAcc.id, { state: 'limited', limited_until: '2026-11-25T13:00:00.000Z' });
     expect(svc.select(q)?.name).toBe('b-vault');
+    // A kept limited session moves only within its login kind (VM-1677): a node login's has no vault account.
+    expect(svc.select({ ...q, login: 'node' })).toBeUndefined();
+    expect(svc.select({ ...q, login: 'vault' })?.name).toBe('b-vault');
     clock = Date.parse('2026-11-25T13:00:01.000Z');
     expect(svc.select(q)?.name).toBe('a-node');
+    expect(svc.select({ ...q, login: 'node' })?.name).toBe('a-node');
     // invalid/exhausted never; allowed_projects restricts.
     mdb.repos.accounts.update(nodeAcc.id, { state: 'invalid' });
     svc.update(svc.load(vaultAcc.id), { allowed_projects: [other.slug] }, 'owner');
