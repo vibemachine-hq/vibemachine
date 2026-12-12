@@ -254,7 +254,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         `${new Date().toISOString()} TEST MODE: runs replay ${fake.file} (VIBEM_TEST_FAKE_RUNTIME); nothing really runs`,
       );
       replay = {
-        runtime: new ReplayRuntime(mode),
+        // Sessions on disk (VM-1661): a restarted node re-adopts them like run containers.
+        runtime: new ReplayRuntime(mode, join(nodeDataDirPath(io.env), 'replay')),
         workspace: replayWorkspace(join(nodeDataDirPath(io.env), 'workspaces')),
         toolRegistry: replayTools.registry,
         toolInstaller: replayTools.installer,
