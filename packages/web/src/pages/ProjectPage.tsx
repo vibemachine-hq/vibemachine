@@ -42,6 +42,7 @@ import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSumma
 import { Button, Dialog, Segmented } from './controls.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
+import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -561,6 +562,8 @@ function ProjectHeader({
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
   const draining = useDraining(project.id) !== null;
+  // The phone frame's status strip (VM-1626) takes the scheduler line, draining, pause points and missing secrets.
+  const inStrip = useProjectStatusStrip(project, { blocker, liveRuns: stats.liveRuns, draining });
   const afterCycle = usePauseAfterCycle(project.id, () => {
     void client.invalidateQueries({ queryKey: projectKey(project.slug) });
   });
@@ -741,7 +744,7 @@ function ProjectHeader({
         {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
         <div className="flex min-w-0 flex-col gap-2 empty:hidden">
           {editing ? title : null}
-          {scheduler && !editing ? (
+          {scheduler && !editing && !inStrip ? (
             <div
               data-testid="project-status-line"
               className={`-mx-3 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
@@ -757,7 +760,7 @@ function ProjectHeader({
               onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
             />
           ) : null}
-          <SecretNeedsBanner project={project} />
+          {inStrip ? null : <SecretNeedsBanner project={project} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
             <KindPill kind={project.kind} />
             <ProjectFullAccess projectId={project.id} />

@@ -41,7 +41,10 @@ import { listenForWorkerNavigation, promptInstall, useInstallState } from '../li
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
-import { SchedulerBanner } from '../ui/scheduler.js';
+import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
+import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
+import { globalStatusItems } from '../ui/status.js';
+import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
@@ -151,6 +154,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const projectBar = frame && projectSlugOf(pathname) !== null;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
+  const [statusRegistry, pageStatus] = useStatusRegistry();
 
   const toggleRail = () => {
     const next = !rail;
@@ -172,21 +176,33 @@ export function Shell({ children }: { children: ReactNode }) {
             frame={frame}
           />
         )}
-        {live === 'reconnecting' && <ReconnectBanner />}
-        {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
-        <DangerBanner />
-        {/* Task 530: where runs would start — the Dashboard and project pages. */}
-        {pathname === '/' ? (
-          <SchedulerBanner />
-        ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
-          <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
-        ) : null}
+        {frame ? (
+          // The phone frame (VM-1626): one status strip instead of the banners; the danger strip stays.
+          <>
+            <PhoneStatus pathname={pathname} live={live} update={update} pages={pageStatus} />
+            <DangerBanner />
+          </>
+        ) : (
+          <>
+            {live === 'reconnecting' && <ReconnectBanner />}
+            {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
+            <DangerBanner />
+            {/* Task 530: where runs would start — the Dashboard and project pages. */}
+            {pathname === '/' ? (
+              <SchedulerBanner />
+            ) : pathname.startsWith('/projects/') && projectSlugOf(pathname) ? (
+              <SchedulerBanner projectSlug={projectSlugOf(pathname)!} />
+            ) : null}
+          </>
+        )}
         <main
           id="main"
           className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
-            <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
+            <StatusRegistry.Provider value={frame ? statusRegistry : null}>
+              <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
+            </StatusRegistry.Provider>
           </PhoneBarSlot.Provider>
         </main>
       </div>
@@ -501,6 +517,54 @@ function HealthBadge() {
       {n >= 200 ? '200+' : n}
       <span className="font-sans font-semibold max-md:hidden">health</span>
     </Link>
+  );
+}
+
+/**
+ * The phone frame's status strip (VM-1626): the connection, a newer build and the scheduler switch (on the Dashboard
+ * and product pages, as the banner was), then what the page adds (a project's runs, a chat's node, a run's state).
+ */
+function PhoneStatus({
+  pathname,
+  live,
+  update,
+  pages,
+}: {
+  pathname: string;
+  live: LiveState;
+  update: { state: UpdateState; reload: () => void };
+  pages: PageStatus[];
+}) {
+  const scheduler = useSchedulerStatus();
+  const set = useSetScheduler();
+  const slug = projectSlugOf(pathname);
+  const project = useProjectByRef(slug ?? '', slug !== null);
+  const showScheduler = pathname === '/' || (slug !== null && !!project.data && project.data.kind !== 'workshop');
+  const items = [
+    ...globalStatusItems({ live, update: update.state, scheduler: scheduler.data, showScheduler }),
+    ...pages.flatMap((p) => p.items),
+  ];
+  const details: Record<string, ReactNode> = {};
+  for (const p of pages) {
+    for (const it of p.items) if (it.detail && p.details[it.detail]) details[it.key] = p.details[it.detail];
+  }
+  if (set.error) {
+    items.push({
+      key: 'scheduler-error',
+      tone: 'red',
+      short: 'Turn on failed',
+      text: errorMessage(set.error),
+      order: 2,
+    });
+  }
+  return (
+    <StatusStrip
+      items={items}
+      details={details}
+      onTurnOn={() => set.mutate('on')}
+      onReload={update.reload}
+      pending={set.isPending}
+    />
   );
 }
 

@@ -8,6 +8,8 @@
  * the chat, never messages to the agent. Any other `/something` goes to the agent as text.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePageStatus } from '../../ui/StatusStrip.js';
+import { STATUS_ORDER } from '../../ui/status.js';
 import {
   refreshThreshold,
   type ActivityEvent,
@@ -377,6 +379,44 @@ export function ControllerChat({
     return { window, threshold: t.tokens, source: t.source };
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
+  // The phone frame's status strip (VM-1626) takes the node-offline line and the refresh-threshold note.
+  const inStrip = usePageStatus(`chat:${scope}`, [
+    ...(run && nodeDown
+      ? [
+          {
+            key: `chat-node`,
+            tone: 'red' as const,
+            short: `${nodeDown} offline`,
+            text: `Node ${nodeDown} offline — messages reach the session once it is back.`,
+            order: STATUS_ORDER.node,
+          },
+        ]
+      : []),
+    ...(pastThreshold
+      ? [
+          {
+            key: 'chat-context',
+            tone: 'yellow' as const,
+            short: `Context ${kTokens(used)}`,
+            text: `Context past the refresh threshold (${kTokens(meter.threshold!)}). ${
+              run?.status === 'running'
+                ? 'A running session is never cut off: it is refreshed on your next message once it is idle.'
+                : 'Your next message refreshes it first: a summary is written and a fresh session continues.'
+            }`,
+            order: STATUS_ORDER.context,
+            ...(canRefresh
+              ? {
+                  action: {
+                    kind: 'button' as const,
+                    label: 'Fresh context now',
+                    onClick: () => setConfirmRefresh(true),
+                  },
+                }
+              : {}),
+          },
+        ]
+      : []),
+  ]);
   const hint =
     refreshed && !run
       ? 'Fresh context — your next message starts a new session with a summary.'
@@ -701,7 +741,7 @@ export function ControllerChat({
               </div>
             </div>
             {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
-            {run && nodeDown ? (
+            {run && nodeDown && !inStrip ? (
               <div
                 role="note"
                 aria-label="node offline"
@@ -721,7 +761,7 @@ export function ControllerChat({
               </div>
             ) : null}
             {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
-            {pastThreshold ? (
+            {pastThreshold && !inStrip ? (
               <div
                 role="note"
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-3 py-1.5 text-[12px] text-tx2 max-md:px-2"

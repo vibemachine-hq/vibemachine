@@ -611,9 +611,27 @@ test(
         await expect(bar).toContainText(info.project.name === 'phone' ? '170k' : '170k / 200k');
         await expect(bar.locator('[title*="refresh at 160k"]')).toHaveCount(1);
         const note = page.getByRole('note').filter({ hasText: 'Context past the refresh threshold (160k)' });
-        await expect(note).toBeVisible();
-        await expect(note).toContainText(/next message/);
-        await note.getByRole('button', { name: 'Fresh context now' }).click();
+        if (info.project.name === 'phone') {
+          // Phones (VM-1626): no line of its own; the status strip says "Context 170k" (one 28 px line, no buttons)
+          // and its Status sheet holds the full text and Fresh context now.
+          await expect(note).toHaveCount(0);
+          const strip = page.getByTestId('status-strip');
+          await expect(strip).toContainText('Context 170k');
+          expect((await strip.boundingBox())!.height).toBeLessThanOrEqual(28);
+          await expect(strip.getByRole('button')).toHaveCount(0);
+          await strip.click();
+          const sheet = page.getByRole('dialog', { name: 'Status' });
+          const item = sheet.locator('[data-status="chat-context"]');
+          await expect(item).toContainText('Context past the refresh threshold (160k)');
+          await expect(item).toContainText(/next message/);
+          await check(page, w, info, 'vm1626-status-sheet');
+          await item.getByRole('button', { name: 'Fresh context now' }).click();
+          await expect(sheet).toHaveCount(0);
+        } else {
+          await expect(note).toBeVisible();
+          await expect(note).toContainText(/next message/);
+          await note.getByRole('button', { name: 'Fresh context now' }).click();
+        }
         await expect(page.getByRole('dialog', { name: 'Start with fresh context?' })).toBeVisible();
         // The dialog's scrim covers the whole page, not just the chat card (the bar's query container must not contain it).
         const scrim = await page.locator('div.fixed.inset-0.z-50').boundingBox();

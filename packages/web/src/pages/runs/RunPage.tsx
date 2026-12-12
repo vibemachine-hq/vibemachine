@@ -55,6 +55,8 @@ import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
+import { usePageStatus, useStatusStripOn } from '../../ui/StatusStrip.js';
+import { STATUS_ORDER } from '../../ui/status.js';
 import { useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
@@ -90,6 +92,8 @@ type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
   const [params, setParams] = useLiveSearchParams();
   const raw = params.get('tab');
+  // The phone frame's status strip (VM-1626) takes the read-only banner and the node-offline line.
+  const inStrip = useStatusStripOn();
   const q = useQuery({
     queryKey: runKey(runId),
     queryFn: async () => (await api.ops.getRun({ params: { id: runId } })) as Run,
@@ -138,7 +142,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
   const down = names.nodeDown(run);
-  const banner = live && !run.takeover ? <ReadOnlyBanner run={run} down={down} /> : null;
+  const banner = live && !run.takeover && !inStrip ? <ReadOnlyBanner run={run} down={down} /> : null;
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const session = sessionLink(run, project);
@@ -217,7 +221,8 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           ) : null}
         </div>
         <RunMeta run={run} names={names} />
-        {down ? (
+        {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
+        {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
             {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
           </p>
@@ -491,8 +496,6 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
  * the agent's session has started it says when Take over becomes available.
  */
 function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
-  const takeover = canTakeover(run);
-  const work = ['dev', 'test', 'merge'].includes(run.mode);
   return (
     <p
       data-testid="read-only-banner"
@@ -500,21 +503,59 @@ function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
     >
       <Lock size={13} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <span>
-        <b className="font-semibold text-tx">Read-only:</b> this run is driven by the project loop. Send a note below to
-        steer it{' '}
-        {down
-          ? `once node ${down.name} reports again (it is offline: a note cannot reach the agent now)`
-          : '(the agent reads it at its next turn)'}
-        {takeover
-          ? ', or Take over to continue its session yourself.'
-          : work && run.status !== 'running'
-            ? '. Take over becomes available once the run is running and its agent session has started.'
-            : work
-              ? '. Take over becomes available once the agent session has started.'
-              : '.'}
+        <b className="font-semibold text-tx">Read-only:</b> {readOnlyText(run, down)}
       </span>
     </p>
   );
+}
+
+/** The read-only banner's words after "Read-only:". */
+export function readOnlyText(run: Run, down: Pick<Node, 'name'> | null): string {
+  const takeover = canTakeover(run);
+  const work = ['dev', 'test', 'merge'].includes(run.mode);
+  return `this run is driven by the project loop. Send a note below to steer it ${
+    down
+      ? `once node ${down.name} reports again (it is offline: a note cannot reach the agent now)`
+      : '(the agent reads it at its next turn)'
+  }${
+    takeover
+      ? ', or Take over to continue its session yourself.'
+      : work && run.status !== 'running'
+        ? '. Take over becomes available once the run is running and its agent session has started.'
+        : work
+          ? '. Take over becomes available once the agent session has started.'
+          : '.'
+  }`;
+}
+
+/** The run's items in the phone status strip (VM-1626): its node offline, read-only. */
+function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readOnly: boolean }) {
+  usePageStatus(`run:${run.id}`, [
+    ...(down
+      ? [
+          {
+            key: 'run-node',
+            tone: 'red' as const,
+            short: `${down.name} offline`,
+            text: `${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`,
+            order: STATUS_ORDER.node,
+            action: { kind: 'link' as const, label: 'Open node', to: `/nodes/${encodeURIComponent(down.id)}` },
+          },
+        ]
+      : []),
+    ...(readOnly
+      ? [
+          {
+            key: 'run-read-only',
+            tone: 'blue' as const,
+            short: 'Read-only',
+            text: `Read-only: ${readOnlyText(run, down)}`,
+            order: STATUS_ORDER.readOnly,
+          },
+        ]
+      : []),
+  ]);
+  return null;
 }
 
 /** The run's prompt as the first transcript row: builder blocks and hash (the text itself is not stored). */
