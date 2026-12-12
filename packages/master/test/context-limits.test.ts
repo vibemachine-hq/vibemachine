@@ -19,6 +19,7 @@ let app: FastifyInstance;
 let project: Project;
 let node: Node;
 let steered: { run: string; text: string }[];
+let steerFails = false;
 
 beforeAll(async () => {
   mdb = memoryDb();
@@ -37,6 +38,7 @@ beforeAll(async () => {
     start: () => Promise.resolve(),
     stop: () => Promise.resolve(true),
     steer: (run, text) => {
+      if (steerFails) return Promise.reject(new Error('codex sessions take no live input'));
       steered.push({ run: run.id, text });
       return Promise.resolve();
     },
@@ -48,6 +50,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   steered = [];
+  steerFails = false;
 });
 
 const runs = () => (app as unknown as { runs: RunService }).runs;
@@ -153,5 +156,45 @@ describe('RunService.checkContext (VM-1679)', () => {
     await expect.poll(() => get(run.id).stamps.context_warn?.threshold).toBe(500_000);
     expect(steered.map((s) => s.run)).toEqual([run.id]);
     expect(get(run.id).stamps.soft_stop).toBeUndefined();
+  });
+
+  it('a controller turn that ends past critical refreshes the session at once (VM-1681)', async () => {
+    const p = mdb.repos.projects.create({ slug: 'gamma', name: 'Gamma' });
+    const create = (context_tokens: number) => {
+      const r = mdb.repos.runs.create({
+        project_id: p.id,
+        mode: 'controller',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+        node_id: node.id,
+      } as never) as Run;
+      return mdb.repos.runs.update(r.id, { context_tokens, context_window: 1_000_000 }) as Run;
+    };
+    // Past warn (400k) but below critical (700k): stays idle, refreshed when the next message comes.
+    const warm = create(500_000);
+    expect(runs().idle(warm, 'turn ended', 'system').status).toBe('idle');
+    await new Promise((r) => setImmediate(r));
+    expect(get(warm.id).status).toBe('idle');
+    mdb.repos.runs.update(warm.id, { status: 'stopped' });
+    // Past critical: refreshed right after the turn.
+    const hot = create(750_000);
+    runs().idle(hot, 'turn ended', 'system');
+    await expect.poll(() => get(hot.id).status).toBe('stopped');
+    expect(get(hot.id).reason).toBe('refreshed (automatic: context critical, ~750000 tokens ≥ 700000)');
+    expect(mdb.repos.events.list({ type: 'run.refreshed', run_id: hot.id } as never)).toHaveLength(1);
+  });
+
+  it('a session without live input (Codex exec) is stamped all the same; the log says the steer was not delivered (VM-1681)', async () => {
+    steerFails = true;
+    const run = running('dev', 310_000, 1_000_000);
+    expect(await runs().checkContext(run)).toBe('warn');
+    expect(get(run.id).stamps.context_warn).toMatchObject({ tokens: 310_000, delivered: false });
+    const [event] = mdb.repos.events.list({ type: 'run.steer', run_id: run.id } as never);
+    expect(event?.summary).toMatch(/the steer was not delivered \(codex sessions take no live input\): no new task/);
+    // Not retried on the next context report.
+    expect(await runs().checkContext(get(run.id))).toBeNull();
+    expect(() => checkRunDeadline(mdb.repos, project, get(run.id), 'other-task')).toThrow(/take no new task/);
   });
 });

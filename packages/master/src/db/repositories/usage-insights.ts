@@ -15,6 +15,8 @@ export interface RunUsageJoined {
   project_id: string | null;
   mode: RunMode | null;
   status: RunStatus | null;
+  /** The run's end reason (VM-1681: run ends grouped by it). */
+  reason: string | null;
   lane_id: string | null;
   account_id: string | null;
   task_ids: string[];
@@ -109,7 +111,7 @@ export function usageInsightsRepository({ db }: RepoContext) {
     /** Usage per run and model in the hours of `[since, until)`, joined with its run. */
     runUsage(since: string, until: string, projectId?: string): RunUsageJoined[] {
       const rows = db.all<Omit<RunUsageJoined, 'task_ids'> & { task_ids: string | null }>(sql`
-        SELECT u.run_id, u.model, r.project_id, r.mode, r.status, r.lane_id, r.account_id, r.task_ids,
+        SELECT u.run_id, u.model, r.project_id, r.mode, r.status, r.reason, r.lane_id, r.account_id, r.task_ids,
           sum(u.input) AS input, sum(u.output) AS output, sum(u.cache_read) AS cache_read,
           sum(u.cache_write) AS cache_write, sum(u.reasoning) AS reasoning, sum(u.requests) AS requests,
           sum(u.cost_usd) AS cost_usd, sum(u.unpriced) AS unpriced

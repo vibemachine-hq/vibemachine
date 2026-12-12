@@ -48,6 +48,7 @@ import {
 } from './model.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { OomRetryPills } from './OomRetry.js';
+import { ContextBar } from './RunContext.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView, useRunLog } from './RunLog.js';
@@ -225,6 +226,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <PhoneFacts on={phone} run={run} project={project} names={names}>
           <RunMeta run={run} names={names} />
           {run.started_at ? <TimeBar run={run} project={project} /> : null}
+          {run.started_at ? <ContextBar run={run} project={project} /> : null}
         </PhoneFacts>
         {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
         {down && !inStrip ? (

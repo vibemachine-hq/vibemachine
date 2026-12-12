@@ -194,6 +194,7 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
           <Trend e={e} slug={slug} />
           <Wasted e={e} slug={slug} />
+          <RunEnds e={e} />
         </div>
       ) : null}
     </section>
@@ -468,6 +469,54 @@ function Wasted({ e, slug }: { e: UsageEfficiency; slug: string }) {
             })}
           </ul>
         </>
+      )}
+    </Card>
+  );
+}
+
+/** End reason groups for people (VM-1681). */
+const END_LABEL: Record<UsageEfficiency['ends'][number]['reason'], string> = {
+  'context limit': 'context limit',
+  'context critical': 'context critical',
+  other: '',
+};
+
+/**
+ * How the ended work runs ended (VM-1681): per status and end reason group; runs that ended at their context warning
+ * ("context limit", VM-1679) get a row of their own.
+ */
+function RunEnds({ e }: { e: UsageEfficiency }) {
+  const total = e.ends.reduce((n, r) => n + r.runs, 0);
+  return (
+    <Card>
+      <CardHeader
+        title="Run ends"
+        right={<span className="text-tx3 max-md:hidden">ended work runs by status and reason</span>}
+        wrap
+      />
+      {total === 0 ? (
+        <Note>No work run ended in this range.</Note>
+      ) : (
+        <table className="w-full text-[13px]" data-testid="usage-run-ends">
+          <thead>
+            <tr>
+              <th className={TH}>Status</th>
+              <th className={TH}>Reason</th>
+              <th className={`${TH} text-right`}>Runs</th>
+              <th className={`${TH} text-right`}>Cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {e.ends.map((r) => (
+              <tr key={`${r.status} ${r.reason}`} className="border-t border-bd">
+                <td className={TD}>{r.status}</td>
+                <td className={`${TD} text-tx2`}>{END_LABEL[r.reason] || '—'}</td>
+                <td className={`${TD} ${NUM}`}>{r.runs}</td>
+                <td className={`${TD} ${NUM}`}>{usd(r.cost_usd)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       )}
     </Card>
   );

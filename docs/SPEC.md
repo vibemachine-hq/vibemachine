@@ -1993,8 +1993,13 @@ unattended run past `warn` is steered once ("context N of M: finish the current 
 handoffs and end"; `stamps.context_warn {tokens, threshold, window, at}`, event `run.steer`), takes no new task (409
 `context_limit {context_tokens, threshold}` from `tasks/next` and `start` for a task it has not claimed) and, when it
 ends succeeded, ends with the reason `context limit`; the scheduler's next run continues from its handoff. Past
-`critical` it gets a soft stop (§17.19, kind `context`, "context critical: …") — not a failure. Controllers and chats
-are refreshed at their `warn` (above). Codex takes the steer at its next turn (§6.6). The internal 60 % guard
+`critical` it gets a soft stop (§17.19, kind `context`, "context critical: …") — not a failure. Controllers are
+refreshed at their `warn` once idle when the next message comes (above), and right after a turn that ended past
+`critical` (VM-1681). A session without live input (Codex exec) cannot take the steer: it is stamped all the same
+(`context_warn.delivered: false`), the `run.steer` event says the steer was not delivered, and its next request for a
+task gets the 409. The run page shows a work run's context against its window with ticks at `warn` and `critical`;
+`GET /usage/efficiency` counts the ended work runs per status and end reason (`ends`, `context limit` its own row, Usage
+› Efficiency › Run ends; VM-1681). The internal 60 % guard
 (`context_full`) stays as the safety net.
 
 **Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project

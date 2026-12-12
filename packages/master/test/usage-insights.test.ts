@@ -236,8 +236,16 @@ describe('usage breakdown (VM-1007)', () => {
 describe('usage efficiency (VM-1007)', () => {
   it('computes wasted spend, cost per finished task, cache savings and throughput', async () => {
     const f = fixture();
+    // rC ended itself at its context warning (VM-1679): its own row in the run ends (VM-1681).
+    db.repos.runs.update(f.rC.id, { reason: 'context limit' });
     const e = await get<UsageEfficiency>('/usage/efficiency?project=demo');
     expect(e.cost).toEqual({ work_usd: 6.5, sessions_usd: 4.25 });
+    // Ended work runs by status and end reason group; sessions left out.
+    expect(e.ends).toEqual([
+      { status: 'succeeded', reason: 'other', runs: 2, cost_usd: 3.5 },
+      { status: 'failed', reason: 'other', runs: 1, cost_usd: 1 },
+      { status: 'succeeded', reason: 'context limit', runs: 1, cost_usd: 2 },
+    ]);
     // Failed: rB ($1); returned: rC, the last dev run on task 3 before it went back from review ($2).
     expect(e.wasted).toEqual({
       cost_usd: 3,

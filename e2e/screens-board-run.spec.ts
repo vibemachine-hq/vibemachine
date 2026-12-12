@@ -83,6 +83,41 @@ test(
         await check(page, w, info, 'runs-failed-expander');
       },
     );
+    await step(page, 'screen run context: the meter ticks at warn and critical (VM-1681)', async () => {
+      type R = Item & { mode: string; status: string; stamps?: Record<string, unknown> };
+      const shop = await api<Item>(page, '/projects/shop');
+      const running = (await api<{ items: R[] }>(page, `/runs?project=${shop.id}&limit=50`)).items.find(
+        (r) => r.status === 'running' && r.mode !== 'controller' && r.mode !== 'chat',
+      )!;
+      expect(running, LIVE_SHOP_RUN).toBeTruthy();
+      // A 200k session past its warning (80 % = 160k; critical 95 % = 190k): yellow, with what happens next.
+      await page.route(`**/api/v1/runs/${running.id}`, async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const res = await route.fetch();
+        const run = (await res.json()) as R;
+        await route.fulfill({
+          response: res,
+          json: {
+            ...run,
+            context_tokens: 170_000,
+            context_window: 200_000,
+            stamps: {
+              ...run.stamps,
+              context_warn: { tokens: 165_000, threshold: 160_000, window: 200_000, at: new Date().toISOString() },
+            },
+          },
+        });
+      });
+      await page.goto(`${base()}/projects/shop/runs/${running.id}`);
+      await settle(page);
+      const meter = page.getByTestId('run-context');
+      await expect(meter).toContainText('context 170k / 200k');
+      await expect(meter).toContainText('warn 160k · critical 190k');
+      await expect(meter).toContainText('past the warning: hands over and ends');
+      await expect(meter.locator('[data-tick="warn"]')).toHaveAttribute('style', /left: ?80%/);
+      await expect(meter.locator('[data-tick="critical"]')).toHaveAttribute('style', /left: ?95%/);
+      await check(page, w, info, 'vm1681-run-context');
+    });
     await step(
       page,
       'failed and lost runs explain themselves: reason without a log, red lost pill, Log tab and Diagnose (VM-390, VM-400)',

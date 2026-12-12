@@ -4992,3 +4992,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   an owner notice. A run past `critical` is stamped past `warn` too, so it takes no new task and a succeeded end in
   its soft-stop window still says "context limit". The run-stats grouping, the meter's warn/critical ticks for work
   runs and the controller's refresh right after a turn past `critical` are a follow-up task.
+- 2026-12-12 (task VM-1681): **a context warning a session cannot take is stamped anyway, not queued on the node.**
+  Codex exec sessions take no live input, so the steer fails; retrying it on every context report would flood the
+  log, and queueing it on the node for the next Codex turn needs node work for a message most runs never reach. The
+  master stamps the warning with `delivered: false` and says so in the `run.steer` event; the 409 `context_limit` on
+  the next task request carries the same instruction. The run ends are grouped into three fixed groups (`context
+  limit`, `context critical`, other) rather than by raw reason text, which holds run ids and token counts.

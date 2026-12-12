@@ -1228,23 +1228,29 @@ export class RunService {
       }
       return 'critical';
     }
-    if (used < t.warn || fresh.stamps?.context_warn || !this.dispatcher?.steer) return null;
+    if (used < t.warn || fresh.stamps?.context_warn) return null;
     const text = contextWarnMessage(used, window, t.warn);
+    // A session without live input (Codex exec, VM-1681) cannot take the steer: it is stamped all the same — it gets
+    // no new task (409 `context_limit` tells it to hand over and end) — and the run's log says so.
+    let undelivered: string | null = null;
     try {
+      if (!this.dispatcher?.steer) throw new Error('this master cannot reach the run on its node');
       await this.dispatcher.steer(fresh, text, 'system');
     } catch (err) {
-      this.opts.log?.('context warning: the steer message failed', {
-        run_id: fresh.id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return null;
+      undelivered = err instanceof Error ? err.message : String(err);
     }
     const latest = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
     if (ENDED_RUN_STATUSES.has(latest.status)) return null;
     this.opts.repos.runs.update(run.id, {
       stamps: {
         ...latest.stamps,
-        context_warn: { tokens: used, threshold: t.warn, window, at: new Date(this.now()).toISOString() },
+        context_warn: {
+          tokens: used,
+          threshold: t.warn,
+          window,
+          at: new Date(this.now()).toISOString(),
+          ...(undelivered ? { delivered: false } : {}),
+        },
       },
     });
     this.opts.events?.publish({
@@ -1253,8 +1259,16 @@ export class RunService {
       project_id: run.project_id,
       run_id: run.id,
       ...(run.node_id ? { node_id: run.node_id } : {}),
-      summary: `${runLabel(run)}: context ~${used}${of} tokens ≥ ${t.warn}; asked to hand over and end`,
-      data: { text, context_warn: { tokens: used, threshold: t.warn } } as unknown as JsonObject,
+      summary:
+        `${runLabel(run)}: context ~${used}${of} tokens ≥ ${t.warn}; ` +
+        (undelivered
+          ? `the steer was not delivered (${undelivered}): no new task from now on, its next \`vibem next\` tells it to hand over and end`
+          : 'asked to hand over and end'),
+      data: {
+        text,
+        context_warn: { tokens: used, threshold: t.warn },
+        ...(undelivered ? { delivered: false, error: undelivered } : {}),
+      } as unknown as JsonObject,
     });
     return 'warn';
   }
@@ -2723,7 +2737,40 @@ export class RunService {
     // Let go after its turn (task VM-172): no turn runs; held messages resume it.
     this.busy.delete(run.id);
     if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
+    else this.refreshPastCritical(updated);
     return updated;
+  }
+
+  /**
+   * A controller whose turn ended past its critical context threshold (VM-1681, `context_limits.controller.critical`,
+   * `global_controller` for the internal project) is refreshed at once, not when the next message comes; the fresh
+   * session starts with the next message.
+   */
+  private refreshPastCritical(run: Run): void {
+    if (run.mode !== 'controller' || run.status !== 'idle' || typeof run.context_tokens !== 'number') return;
+    let project: Project;
+    let critical: number | null;
+    try {
+      project = this.projectOf(run);
+      critical = contextThresholds(
+        this.config(project).context_limits[contextKind('controller', project.internal)],
+        sessionContextWindow(run),
+      ).critical;
+    } catch {
+      return;
+    }
+    if (critical === null || run.context_tokens < critical) return;
+    if (this.controllerOf(project)?.id !== run.id) return;
+    void this.refreshSession(
+      run,
+      'system',
+      `automatic: context critical, ~${run.context_tokens} tokens ≥ ${critical}`,
+    ).catch((err: unknown) =>
+      this.opts.log?.('refreshing a controller past its critical context failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      }),
+    );
   }
 
   /**

@@ -202,7 +202,14 @@ export const RunStamps = named(
      * `context_limit`) and a succeeded end says "context limit". Absent when the run never reached it.
      */
     context_warn: z
-      .object({ tokens: z.int(), threshold: z.int(), window: z.int().nullable(), at: z.string() })
+      .object({
+        tokens: z.int(),
+        threshold: z.int(),
+        window: z.int().nullable(),
+        at: z.string(),
+        /** False when the session takes no live input (Codex exec, VM-1681): only the 409 tells it. */
+        delivered: z.literal(false).optional(),
+      })
       .optional(),
     /**
      * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none
@@ -1319,6 +1326,16 @@ export type WasteReason = (typeof WASTE_REASONS)[number];
 
 const CostStats = z.object({ count: z.int(), total_usd: z.number(), mean_usd: z.number(), median_usd: z.number() });
 
+/** End reason groups of the run ends in the usage efficiency report (VM-1681). */
+export const RUN_END_GROUPS = ['context limit', 'context critical', 'other'] as const;
+export type RunEndGroup = (typeof RUN_END_GROUPS)[number];
+/** The end reason group of a run's `reason` (VM-1681). */
+export function runEndGroup(reason: string | null | undefined): RunEndGroup {
+  if (!reason) return 'other';
+  if (reason === 'context limit') return 'context limit';
+  return reason.startsWith('context critical') ? 'context critical' : 'other';
+}
+
 export const UsageEfficiency = named(
   'UsageEfficiency',
   z.object({
@@ -1352,6 +1369,12 @@ export const UsageEfficiency = named(
         }),
       ),
     }),
+    /**
+     * How the period's ended work runs ended (VM-1681): per status and end reason group — `context limit` (ended
+     * itself past its context warning, VM-1679), `context critical` (soft-stopped past the critical threshold) or
+     * `other` — with runs and period cost; most runs first.
+     */
+    ends: z.array(z.object({ status: RunStatus, reason: z.enum(RUN_END_GROUPS), runs: z.int(), cost_usd: z.number() })),
     /**
      * Tasks that reached done in the period and what all runs on them cost, all time (a run on several tasks is split
      * equally); overall and per task type.
