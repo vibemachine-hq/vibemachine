@@ -82,6 +82,31 @@ export function providerLimitUntil(limits: ProviderLimits | null | undefined, no
   return until;
 }
 
+/** A blocking window at or above this share takes no new run (VM-1655): a run started there ends limited at once. */
+export const NEAR_LIMIT_UTILIZATION = 0.98;
+/** Window statuses that mean the provider limits the account now (`rejected`: Claude; `limited`: generic). */
+const LIMITED_WINDOW_STATUSES: readonly string[] = ['rejected', 'limited'];
+
+/**
+ * A blocking provider window that takes no new run (VM-1655): status limited (`rejected`, `limited`) or utilization
+ * at or above {@link NEAR_LIMIT_UTILIZATION}, with a future reset (a past one means the window restarted since the
+ * report). Null when every blocking window has room. The latest such reset wins.
+ */
+export function providerNearLimit(
+  limits: ProviderLimits | null | undefined,
+  now: number,
+): { window: string; utilization: number; until: string } | null {
+  let found: { window: string; utilization: number; until: string } | null = null;
+  for (const w of limits?.windows ?? []) {
+    if (!BLOCKING_PROVIDER_WINDOWS.includes(w.name)) continue;
+    if (w.utilization < NEAR_LIMIT_UTILIZATION && !LIMITED_WINDOW_STATUSES.includes(w.status ?? '')) continue;
+    if (!w.resets_at || Date.parse(w.resets_at) <= now) continue;
+    if (!found || Date.parse(w.resets_at) > Date.parse(found.until))
+      found = { window: w.name, utilization: w.utilization, until: w.resets_at };
+  }
+  return found;
+}
+
 /**
  * Until when an account is at its usage limit as of `now` (VM-738), null when it is not: the later of a stored
  * `limited` state's future `limited_until` and the provider-reported full window ({@link providerLimitUntil}).

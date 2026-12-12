@@ -847,6 +847,11 @@ export const RunGroup = named(
     duration_ms: z.number(),
     /** Ended runs counted in `duration_ms` (average = duration_ms / timed). */
     timed: z.int(),
+    /**
+     * Unattended runs (not chat/controller sessions) that ended within a minute of their start (task VM-1655): a run
+     * placed on an account at its limit ends that fast; `limited` = those that ended `limited`.
+     */
+    quick_ends: z.object({ runs: z.int(), limited: z.int() }).optional(),
     /** Peak memory of the group's runs that measured it (`resources_used`, task VM-442); null when none did. */
     peak_memory: PeakMemoryStats.nullable().optional(),
     /**

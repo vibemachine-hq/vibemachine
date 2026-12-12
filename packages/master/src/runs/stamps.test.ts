@@ -164,4 +164,23 @@ describe('version stamp helpers (task 156)', () => {
     expect(by('opus')?.test_tasks).toEqual({ runs: 1, tasks: 16 });
     expect(by('dev-model')?.test_tasks).toBeUndefined();
   });
+
+  it('counts unattended runs that ended within a minute and the limited ones (VM-1655)', () => {
+    const at = (s: number) => new Date(Date.parse('2026-12-03T22:47:00.000Z') + s * 1000).toISOString();
+    const timed = (over: Partial<Run>, start: number, end: number) =>
+      run({ mode: 'dev', started_at: at(start), ended_at: at(end), ...over });
+    const stats = groupRuns(
+      [
+        timed({ status: 'limited' }, 42, 50),
+        timed({ status: 'limited' }, 43, 52),
+        timed({ status: 'failed' }, 0, 20),
+        timed({ status: 'limited' }, 0, 600),
+        timed({ status: 'succeeded' }, 0, 1800),
+        timed({ mode: 'chat', status: 'stopped' }, 0, 5),
+        run({ mode: 'dev', status: 'running', started_at: at(0) }),
+      ],
+      [],
+    );
+    expect(stats.groups[0]?.quick_ends).toEqual({ runs: 3, limited: 2 });
+  });
 });

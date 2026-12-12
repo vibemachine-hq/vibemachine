@@ -61,6 +61,9 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<Run['status']> = new Set(['queued', 'star
  * Groups runs by the fields: counts per outcome and summed usage, largest groups first (at most 500). `settled` = the
  * tasks each test run verified or rejected (task VM-511): ended test runs add `test_tasks` to their group.
  */
+/** A run that ends sooner than this after its start counts in `quick_ends` (VM-1655). */
+export const QUICK_END_MS = 60_000;
+
 export function groupRuns(
   runs: readonly Run[],
   by: readonly RunGroupField[],
@@ -118,6 +121,12 @@ export function groupRuns(
       if (duration !== null && ENDED_RUN_STATUSES.has(run.status)) {
         g.duration_ms += duration;
         g.timed++;
+        // Ended within a minute (VM-1655): placed on an account at its limit, or failed at once.
+        g.quick_ends ??= { runs: 0, limited: 0 };
+        if (duration < QUICK_END_MS && !SESSION_MODES.has(run.mode)) {
+          g.quick_ends.runs++;
+          if (run.status === 'limited') g.quick_ends.limited++;
+        }
       }
     }
   }

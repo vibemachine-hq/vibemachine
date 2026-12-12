@@ -4876,3 +4876,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   them exactly. Prediction quality in cycle stats judges each task by what was known when it started (learned only
   from tasks merged before), counts a pair only across different runs and only with both tasks merged per task, and
   leaves lane globs out (lane membership is not kept per task).
+- 2026-12-12 (task VM-1655, proposal VM-1597 §3.1 phase 1): **limit-aware placement thresholds.** A blocking window
+  at 98 % takes no new run (not 100 %): the 27 runs that ended limited within a minute started on accounts that were
+  at or just below their limit, and the last 2 % of a 5 h window is less than one run. The account is not marked
+  `limited` for it (no `account.state` change, no inbox item): only new starts skip it until the reset or a report
+  below 98 %. The 5 h room check skips an account only with a measured capacity (not the plan's nominal figure, which
+  is a rough relative guess) and a cost history; when every account lacks room, the run waits like at a limit rather
+  than starting on the account with the most room. The transaction re-check covers limits reported between the
+  account choice and the run's row; placement and the write already run without an await in between.

@@ -5,6 +5,7 @@ import {
   accountLimitedUntil,
   BLOCKING_PROVIDER_WINDOWS,
   providerLimitUntil,
+  providerNearLimit,
   providerWindowStart,
   USAGE_WINDOWS,
   WINDOW_ALIGN_TOLERANCE_MS,
@@ -746,9 +747,15 @@ export class AccountService {
         const fromProvider = providerLimitUntil(a.provider_limits, this.now()) === until;
         return `${a.name} limited until ${until}${fromProvider ? ' (provider window at 100%)' : ''}`;
       }
+      const near = providerNearLimit(a.provider_limits, this.now());
+      if (near) {
+        return `${a.name} at its limit until ${near.until} (${near.window} ${Math.round(near.utilization * 100)}%)`;
+      }
+      const room = this.roomShort.get(a.id);
+      if (room) return `${a.name} ${room}`;
       return a.state !== 'ok' ? `${a.name} ${a.state}` : `${a.name} not usable on this node or project`;
     };
-    const busy = accounts.filter((a) => !this.usable(a, q));
+    const busy = accounts.filter((a) => !this.usable(a, q) || this.roomShort.has(a.id));
     const who = q.mode ? `${q.mode} runs` : 'runs';
     if (accounts.length === 0) {
       const reserved = q.mode && limits.reserved_accounts.length ? ' (the others are reserved for other modes)' : '';
@@ -801,6 +808,8 @@ export class AccountService {
     if (q.mode && !this.servesMode(account, q.mode)) return false;
     if (account.state !== 'ok' && account.state !== 'limited') return false;
     if (accountLimitedUntil(account, this.now())) return false;
+    // At 98 % or reported limited (VM-1655): a run started there ends limited within a minute.
+    if (providerNearLimit(account.provider_limits, this.now())) return false;
     if (account.secret !== null) return true;
     // A node login: present on the node and not refused there (task 215).
     return account.nodes.includes(q.nodeId) && account.node_states[q.nodeId]?.state !== 'invalid';
@@ -881,7 +890,10 @@ export class AccountService {
     const limits = this.limitsFor(q.projectId);
     const pool = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts;
     const variant = narrowed(pool, q.names);
-    const usable = variant.filter((a) => this.usable(a, q));
+    const usable = this.withRoom(
+      variant.filter((a) => this.usable(a, q)),
+      q,
+    );
     if (!usable.length) return undefined;
     const strategy: AccountStrategy = variant !== pool ? 'order' : limits.account_strategy;
     if (usable.length === 1 || strategy === 'order') {
@@ -898,6 +910,31 @@ export class AccountService {
     const account = ranked.ordered[0]!;
     const reason = `${account.name} by ${explainChoice(strategy, ranked.scores, cost)}`;
     return { account, reason, strategy, compared: true };
+  }
+
+  /**
+   * Usable accounts whose 5-hour window holds the run (VM-1655): an account whose measured window capacity (VM-969;
+   * an implausible estimate gives way to its peers' or plan's, VM-1163) has less room left than the run's expected
+   * cost is skipped: the run would hit the limit mid-task. Only with a reported utilization, a measured capacity and
+   * a known expected cost; API-key accounts have no windows. Why each was skipped is kept for {@link explain}.
+   */
+  private withRoom(usable: Account[], q: AccountQuery): Account[] {
+    for (const a of usable) this.roomShort.delete(a.id);
+    const cost = usable.some((a) => a.kind === 'subscription') ? this.expectedRunCost(q.projectId, q.mode) : null;
+    if (!cost) return usable;
+    const { scores } = rankAccounts(usable, 'order', this.now(), cost);
+    const usd = (x: number) => `$${x.toFixed(2)}`;
+    return usable.filter((a, i) => {
+      const five = scores[i]!.five_hour;
+      if (a.kind !== 'subscription' || five.utilization === null || five.capacity_usd === null) return true;
+      const left = five.capacity_usd * (1 - five.utilization);
+      if (left >= cost) return true;
+      this.roomShort.set(
+        a.id,
+        `5h window too full for the run (about ${usd(left)} of ${usd(five.capacity_usd)} left, run about ${usd(cost)})`,
+      );
+      return false;
+    });
   }
 
   /**
@@ -1077,6 +1114,8 @@ export class AccountService {
 
   /** When each account's windows were last summed again (VM-1163). */
   private readonly resynced = new Map<string, number>();
+  /** Why an account was skipped for want of 5-hour room at the last choice (VM-1655), for explain(). */
+  private readonly roomShort = new Map<string, string>();
 
   /**
    * Session env of the run's account (a `SessionSecretSource`, task 214): the vault credential under the provider's

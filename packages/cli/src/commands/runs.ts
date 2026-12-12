@@ -469,6 +469,7 @@ export const runCommands: Command[] = [
           'peak MB p50/p95/max',
           'pids p95/max hit',
           'tasks/test run',
+          'ended <1 min (limited)',
         ),
         ...s.groups.map((g) =>
           line(
@@ -489,6 +490,8 @@ export const runCommands: Command[] = [
             g.peak_pids ? `${g.peak_pids.p95}/${g.peak_pids.max} ${g.peak_pids.limit_hit}` : '-',
             // Tasks verified or rejected per ended test run (task VM-511).
             g.test_tasks?.runs ? `${(g.test_tasks.tasks / g.test_tasks.runs).toFixed(1)} (${g.test_tasks.runs})` : '-',
+            // Unattended runs that ended within a minute of their start, and how many of them limited (VM-1655).
+            g.quick_ends ? `${g.quick_ends.runs} (${g.quick_ends.limited})` : '-',
           ),
         ),
         `${s.total} run${s.total === 1 ? '' : 's'}`,

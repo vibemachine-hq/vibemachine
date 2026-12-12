@@ -738,7 +738,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Fallback provider ({1} runs)',
       description:
         'Provider {1} runs switch to when their provider is limited and the policy allows a fallback; none = no ' +
-        'fallback, the run waits or asks. Its model comes from the provider profiles.',
+        'fallback, the run waits or asks. Its model comes from the provider profiles. Settings › Limits warns when ' +
+        'its accounts can run on fewer than half of the nodes.',
       control: { kind: 'provider', allowNone: true },
       related: ['model_policy.providers'],
     },

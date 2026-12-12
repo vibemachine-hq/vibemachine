@@ -2662,6 +2662,19 @@ event's `data.placement`.
   (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
+- Limit-aware placement (VM-1655, proposal VM-1597 §3.1 phase 1): a blocking window (5 h / weekly) reported at
+  98 % or more, or with status `rejected`/`limited`, with a future reset takes no new run, although the account stays
+  `ok` (the scheduler's explanation: `<name> at its limit until <reset> (<window> 99%)`). Among the usable accounts a
+  subscription whose 5 h window has less room left than the run's expected cost (measured capacity × (1 −
+  utilization), VM-969; an implausible estimate gives way to its peers' or plan's, VM-1163; expected cost = median of
+  the last runs of the project and mode, VM-968) is skipped (`<name> 5h window too full for the run (about $x of $y
+  left, run about $z)`); without a reported utilization, a measured capacity or a cost history nothing is skipped.
+  The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
+  between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
+  once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
+  Settings › Limits warns when a fallback provider (`limits.fallback.<mode>`) can run on fewer than half of the nodes
+  (a vault account runs everywhere, a node login only where it is logged in). Resuming a limited session (change 3)
+  is a later task.
 - On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
   set <a> --disable`) without deleting it or narrowing its projects — selection skips it for every mode (controller and
   forced runs too; the scheduler's explanation says `<name> disabled`), sessions already using it finish; `--enable`

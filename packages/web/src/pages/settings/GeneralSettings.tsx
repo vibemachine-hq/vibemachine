@@ -13,6 +13,7 @@ import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { ParallelismNote } from './WorkCycle.js';
+import { FallbackReadiness } from './FallbackReadiness.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -88,6 +89,8 @@ export function TextKey({
   );
 }
 
+const FALLBACK_PREFIX = 'limits.fallback.';
+
 export function GeneralSettings({
   rows,
   editing,
@@ -108,7 +111,21 @@ export function GeneralSettings({
         subgroupNotes={{
           parallelism: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
         }}
-        extras={{ limits: <AccountOrder rows={rows} editing={editing} /> }}
+        extras={{
+          limits: (
+            <>
+              {/* A fallback provider that can run on too few nodes (VM-1655). */}
+              <FallbackReadiness
+                fallback={Object.fromEntries(
+                  rows
+                    .filter((r) => r.path.startsWith(FALLBACK_PREFIX))
+                    .map((r) => [r.path.slice(FALLBACK_PREFIX.length), String(configValue(rows, editing, r.path))]),
+                )}
+              />
+              <AccountOrder rows={rows} editing={editing} />
+            </>
+          ),
+        }}
         // The Account order card is the one editor of limits.account_order (VM-361).
         replaced={['limits.account_order']}
       />

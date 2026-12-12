@@ -51,6 +51,8 @@ import {
   dangerActive,
   serviceAmounts,
   type ServiceReservation,
+  accountLimitedUntil,
+  providerNearLimit,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -901,6 +903,18 @@ export class RunService {
     // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
     project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
     const run = this.atomic(() => {
+      // The account's limit is checked again where the run is reserved (VM-1655): a limit reported between the choice
+      // and here (another run's transcript) refuses the start instead of a run that ends limited at once.
+      const held = account ? this.opts.repos.accounts?.get(account.id) : undefined;
+      const limitedUntil = held
+        ? (accountLimitedUntil(held, this.now()) ?? providerNearLimit(held.provider_limits, this.now())?.until ?? null)
+        : null;
+      if (held && limitedUntil) {
+        throw new HttpError(409, 'conflict', `no node can take the run: ${held.name} limited until ${limitedUntil}`, {
+          reason: 'no_placement',
+          nodes: [`${node.name}: ${held.name} limited until ${limitedUntil}`],
+        });
+      }
       // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
       const testRole =
         runMode === 'test' && !opts.pipelineStep && config.parallel.test_sessions > 1

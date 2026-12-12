@@ -153,15 +153,20 @@ describe('pipeline agent steps (VM-1190, VM-1191)', () => {
       expect(w.db.repos.pipelineRuns.logs(over.id).check).toMatch(/token cap reached: \d+ of 1000 tokens/);
 
       // 5. An account without the headroom the cap costs: the step is skipped with a note and the run goes on; the
-      // dry-run says so first. Max 20x ($200 per 5 hours nominal) at 99.99 %: about 2 cents left; 2M tokens on
-      // claude-haiku-5-5 cost about $0.20.
-      expect((await w.api<Pipeline>('PATCH', `/pipelines/${pid}`, { yaml: yaml(2_000_000) })).status).toBe(200);
+      // dry-run says so first. Pro ($10 per 5 hours nominal) at 97 % (below the 98 % that refuses any start, VM-1655):
+      // about 30 cents left; 4M tokens on claude-haiku-5-5 (the project raises the cap) cost about 40 cents.
+      const demo = w.db.repos.projects.resolve('demo')!;
+      w.db.repos.projects.update(demo.id, {
+        config_overrides: { ...demo.config_overrides, pipelines: { agent: { max_token_cap: 4_000_000 } } },
+      } as never);
+      expect((await w.api<Pipeline>('PATCH', `/pipelines/${pid}`, { yaml: yaml(4_000_000) })).status).toBe(200);
       w.db.repos.accounts.update(account.id, {
+        plan: 'pro',
         provider_limits: {
           windows: [
             {
               name: 'five_hour',
-              utilization: 0.9999,
+              utilization: 0.97,
               resets_at: new Date(Date.now() + 3_600_000).toISOString(),
               status: null,
               window_minutes: null,
@@ -176,7 +181,7 @@ describe('pipeline agent steps (VM-1190, VM-1191)', () => {
       expect(checks.find((c) => c.check === 'token cap')).toMatchObject({ status: 'ok' });
       expect(checks.find((c) => c.check === 'headroom')).toMatchObject({ status: 'warn' });
       expect(checks.find((c) => c.check === 'headroom')!.detail).toMatch(
-        /account claude-mock has about \$0\.02 left in its 5-hour window .* the step would be skipped/,
+        /account claude-mock has about \$0\.30 left in its 5-hour window .* the step would be skipped/,
       );
       const runsBefore = w.db.repos.runs.list({ mode: 'test' }).length;
       const skipped = await runPipeline(w, pid);
