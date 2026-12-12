@@ -142,7 +142,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `scripts/native-install-it.sh` installs it in plain Debian containers (`vibem-test-native-a/b`, 768 MB): master
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
-  needs a systemd machine.
+  needs a systemd machine. `scripts/native-user-it.sh` (VM-1665, ~30 s) checks the service user paths of `install.sh`
+  (default `vibemachine`, docker group, `--user root` / `--allow-root-runs`, moving a root install) from a stub bundle
+  in Debian and Alpine containers (128 MB).
 - Clean OS install check (task VM-1336): `VIBEM_IT_INSTALL_IMAGE=<master image> VIBEM_IT_INSTALL_RUN_IMAGE=<run image>
   scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` inside fresh
   OS containers (512 MB, Docker's CLI + Compose from download.docker.com) against this Docker engine (in runs through a

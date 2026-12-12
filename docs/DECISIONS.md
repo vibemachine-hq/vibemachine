@@ -4953,3 +4953,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`model_rule`) instead of its index alone: rules are edited and reordered later, the stamp must stay readable.
   VM-1660's profile schema (VM-1675) and its settings UI (VM-1676) are separate tasks: replacing
   `modes.<mode>.provider/model/effort` touches about 50 test files and every config reader and needs its own run.
+- 2026-12-12 (task VM-1665, proposal VM-1597 §3.11, owner decision option a): **native installs as a system user.**
+  New native installs run as `vibemachine`; upgrades keep the recorded user, so an existing root install changes only
+  when the owner re-runs `install.sh --user vibemachine` (its data is chowned then): moving users under a running
+  install silently would break its host runs. "Refuse host runs under root" is a setting the installer writes
+  (`VIBEM_HOST_RUNTIME=off` for `--user root` without `--allow-root-runs`) rather than a node rule: the node's own
+  `auto` mode also serves development and test machines, and the settings file is where an owner reads and changes
+  it. A `vibemachine` install has no host runtime at all (it needs root to start units), so without Docker the
+  installer says that runs need Docker or `--user root --allow-root-runs`.
