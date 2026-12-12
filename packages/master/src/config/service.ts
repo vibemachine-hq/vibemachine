@@ -30,6 +30,7 @@ import {
   expiredKeys,
   PERMISSION_ROLES,
   roleDocHas,
+  expandModeDefaults,
   migrateConfigLayer,
   resolveConfig,
   RUNTIME_MAPPED_FORBID,
@@ -179,6 +180,13 @@ export function settingSecretName(path: string): string {
 export interface ConfigView {
   effective?: boolean | undefined;
   explain?: boolean | undefined;
+  /** `flat`: `data` with every per-mode group's `default` expanded (VM-1683, for one release). */
+  form?: 'stored' | 'flat' | undefined;
+}
+
+/** A stored layer as the client asked for it: as stored, or with its per-mode defaults expanded (VM-1683). */
+function layerData(data: JsonObject, view: ConfigView): JsonObject {
+  return view.form === 'flat' ? (expandModeDefaults(data) as JsonObject) : data;
 }
 
 function validationError(where: string, errors: { path: string; message: string }[]): HttpError {
@@ -525,7 +533,7 @@ export class ConfigService {
     return {
       layer: 'global',
       project_id: null,
-      data,
+      data: layerData(data, view),
       version: stored?.version ?? 0,
       updated_at: stored?.updated_at ?? null,
       ...this.view({ global: data }, view),
@@ -536,7 +544,7 @@ export class ConfigService {
     return {
       layer: 'project',
       project_id: project.id,
-      data: project.config_overrides,
+      data: layerData(project.config_overrides, view),
       version: project.version,
       updated_at: null,
       ...this.view({ global: this.globalData(), project: project.config_overrides }, view),

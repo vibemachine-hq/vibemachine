@@ -162,6 +162,13 @@ describe('global config', () => {
       research: 'user',
       design: 'root',
     });
+    // ?form=flat (VM-1683, for one release): the stored layer with its defaults expanded.
+    const flat = await call('GET', '/config?form=flat');
+    expect(flat.body.data).toEqual({
+      run_as: { dev: 'root', test: 'root', merge: 'root', research: 'user', design: 'root' },
+    });
+    expect((await call('GET', '/config')).body.data).toEqual({ run_as: { default: 'root', research: 'user' } });
+    expect((await call('GET', '/projects/sync-music/config?form=flat', undefined, owner)).status).toBe(200);
     // A bad default is named through the modes it fills.
     const bad = await call<ErrorBody>('PATCH', '/config', { runtime: { default: 'vm' } });
     expect(bad.status).toBe(400);

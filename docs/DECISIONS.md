@@ -5005,3 +5005,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rule and leaves every reader of the effective config untouched, which is the "one release of both forms" for API
   clients. Stored layers are not compacted yet (`compactModeCopies` exists and is tested): the Settings UI must show a
   stored `default` first, so the sweep comes with the UI task. Design: `docs/design/settings-v2.md`.
+- 2026-12-12 (task VM-1683): **stored layers are compacted at master start, patches never.** In a stored layer five
+  equal modes and a `default` read the same, so the sweep may rewrite one into the other (with a notice and a new
+  version). In a JSON Merge Patch they differ: five modes overwrite what the layer stores for each, a `default` keeps
+  the modes the layer names as exceptions — compacting a patch would change what the owner asked for. `?form=flat` is
+  the one-release bridge for clients that read stored layers per mode; the effective config never changed form.

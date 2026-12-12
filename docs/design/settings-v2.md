@@ -46,9 +46,11 @@ partial or differing groups stay as they are. Expanding the result gives the sam
 layers without changing any effective value. The built-in defaults compact to one value per group except `guards.run`
 (merge and side runs have lower limits).
 
-It is not run on stored layers yet: the Settings UI must first show a stored `default` (today it would show the group's
-modes as unset in that layer). The sweep that rewrites stored layers (with one owner notice per layer, the VM-1601
-framework) comes with the UI task.
+Since VM-1683 the config sweep at master start runs it on every stored layer (global, project) after the retired-key
+migration: a compacted group is one more change in the layer's owner notice ("`run_as` set root for every mode →
+`run_as.default`") and the layer is saved as a new version (History can revert it). Patches are not compacted: in a
+merge patch, five equal modes and a `default` mean different things (the default leaves the modes the layer already
+names as exceptions).
 
 ## Guards: a level plus exceptions
 
@@ -76,7 +78,7 @@ and a remove control that returns the mode to the default. Implemented in VM-168
 
 - Effective config: flat, unchanged.
 - Stored layers (`GET /config`, `GET /projects/:id/config` without `effective`): as written. For one release they also
-  answer `?form=flat` (every `default` expanded) for clients that read stored layers per mode.
+  answer `?form=flat` (every `default` expanded) for clients that read stored layers per mode (VM-1683).
 - PATCH accepts both forms; a JSON Merge Patch `{run_as: {default: root}}` keeps the modes the layer already names as
   exceptions; `{run_as: {dev: null}}` returns dev to the default.
 

@@ -2,7 +2,7 @@
 // as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
 // keys are applied as their mapping and answer `deprecated`.
 import { readFileSync } from 'node:fs';
-import type { ConfigDocument } from '@vibem/shared';
+import { resolveConfig, type ConfigDocument } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -133,6 +133,34 @@ describe('sweepConfigLayers (VM-1601)', () => {
     );
     expect(notice!.context).toContain('when_review equals every_session');
     db.close();
+  });
+});
+
+describe('Settings v2: only differences are stored (VM-1683)', () => {
+  it('a group set the same for every mode becomes its default once, with a notice; the effective config is unchanged', () => {
+    const db = memoryDb();
+    const all = (v: unknown) => Object.fromEntries(['dev', 'test', 'merge', 'research', 'design'].map((m) => [m, v]));
+    db.repos.config.put({ run_as: all('root'), network: all({ policy: 'none' }), runtime: { dev: 'host' } } as never);
+    const before = resolveConfig({ global: db.repos.config.get()!.data as never }).config;
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+    const [global] = sweepConfigLayers(deps);
+    expect(global!.changes.map((c) => [c.key, c.use])).toEqual([
+      ['run_as', 'run_as.default'],
+      ['network', 'network.default'],
+    ]);
+    expect(global!.changes[0]!.note).toBe(
+      '`run_as` set root for every mode → `run_as.default` (one value; modes listed later are exceptions, VM-1683)',
+    );
+    const data = db.repos.config.get()!.data;
+    expect(data).toEqual({
+      run_as: { default: 'root' },
+      network: { default: { policy: 'none' } },
+      runtime: { dev: 'host' },
+    });
+    expect(resolveConfig({ global: data as never }).config).toEqual(before);
+    expect(db.repos.inbox.get(global!.notice_id)?.context).toContain('`network` set {"policy":"none"} for every mode');
+    // Idempotent.
+    expect(sweepConfigLayers(deps)).toEqual([]);
   });
 });
 

@@ -4,9 +4,11 @@
  * work as for any change), `config.migrated` is published and the owner gets one low-urgency notice per changed layer
  * listing every change — nothing is silently reinterpreted. Idempotent: a rewritten layer holds no retired key, so a
  * second start changes nothing. What is retired and how lives in `migrateConfigLayer` (`@vibem/shared`); later
- * workflow v2 tasks add rows there.
+ * workflow v2 tasks add rows there. Settings v2 (VM-1683): a per-mode group a layer sets the same for every mode is
+ * stored as its `default` (`compactModeCopies`; the effective config is unchanged).
  */
 import {
+  compactModeCopies,
   migrateConfigLayer,
   NOTICE_TTL_DAYS,
   type ConfigLayerChange,
@@ -41,11 +43,28 @@ export function migrationNotice(
   return {
     title: `Settings of ${where} were migrated (${changes.length} change${changes.length === 1 ? '' : 's'})`,
     context: [
-      `VibeMachine retired or renamed settings ${where} had set (workflow v2). The layer was saved as a new version ` +
+      `VibeMachine retired, renamed or compacted settings ${where} had set (workflow v2, Settings v2). The layer was ` +
+        'saved as a new version ' +
         '(Settings › History can revert it):',
       '',
       ...changes.map((c) => `- ${c.note}`),
     ].join('\n'),
+  };
+}
+
+/** The change of a group compacted to its default (VM-1683). */
+function compactionChange(path: string, before: unknown): ConfigLayerChange {
+  let group: unknown = before;
+  for (const seg of path.split('.')) group = (group as Record<string, unknown> | undefined)?.[seg];
+  const value = Object.values((group ?? {}) as Record<string, unknown>)[0];
+  const shown = typeof value === 'string' ? value : JSON.stringify(value);
+  return {
+    key: path,
+    value: group,
+    use: `${path}.default`,
+    note:
+      `\`${path}\` set ${shown} for every mode → \`${path}.default\` (one value; modes listed later are ` +
+      'exceptions, VM-1683)',
   };
 }
 
@@ -55,7 +74,10 @@ function sweepLayer(
   project: Project | null,
   stored: unknown,
 ): SweptLayer | null {
-  const { doc, changes } = migrateConfigLayer(stored);
+  const migrated = migrateConfigLayer(stored);
+  // Settings v2 (VM-1683): a group the layer sets the same for every mode keeps one default — only differences.
+  const { doc, compacted } = compactModeCopies(migrated.doc);
+  const changes = [...migrated.changes, ...compacted.map((path) => compactionChange(path, migrated.doc))];
   if (changes.length === 0) return null;
   return deps.transaction(() => {
     if (project) deps.repos.projects.update(project.id, { config_overrides: doc as JsonObject });

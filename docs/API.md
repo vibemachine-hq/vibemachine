@@ -302,7 +302,7 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   §4.1. Project controllers list/see only their project; status actions → 409 `invalid_transition` when not allowed.
 - Config (SPEC §5): `GET` returns a ConfigDocument `{layer: global|project, project_id, data (this layer's
   overrides), version, updated_at, effective? (with ?effective=1: defaults → global → project merged), explain? (with
-  ?explain=1: `[{path, value, source: default|global|project, overridden: [{source, value}]}]` per leaf)}`. `PATCH`
+  ?explain=1: `[{path, value, source: default|global|project, overridden: [{source, value}]}]` per leaf)}`. `?form=flat` (VM-1683, for one release after Settings v2): `data` with every per-mode group's `default` expanded into its modes, for clients that read stored layers per mode; default `stored` (as written). `PATCH`
   takes a JSON Merge Patch (RFC 7396; `application/json` or `application/merge-patch+json`) of the overrides: objects merge, `null` removes a key (falls back to the lower
   layer), `{"$null": true}` stores an explicit `null` (task 463: turns off a nullable key whose default is not null,
   e.g. `schedule.quiet_hours`, `notifications.digest`, auto-resolve minutes; `vibem config set <path> null` sends it,
