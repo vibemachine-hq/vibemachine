@@ -17,6 +17,7 @@ import { ago } from '../../ui/format.js';
 import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { LaneOrder } from './LaneOrder.js';
 import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 
@@ -1010,6 +1011,8 @@ function Swimlane({
   const tag = lane ? orderTag(lane) : null;
   const pct = lane && lane.progress.total > 0 ? Math.round((lane.progress.done / lane.progress.total) * 100) : 0;
   const blocker = lane && !lane.paused && !run ? blockerKey(lane.idle_reason) : null;
+  // Rendered on phones only, not hidden by CSS: the desktop header says the same, and twice would be two matches.
+  const phone = useMediaQuery(PHONE_QUERY);
   return (
     <section
       aria-label={lane ? `Lane ${lane.key}: ${lane.name}` : 'Main stream'}
@@ -1023,7 +1026,7 @@ function Swimlane({
         <h3 className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1" title={lane?.name}>
           {lane ? lane.name : 'Tasks outside every lane'}
         </h3>
-        {lane ? <PhoneLaneLine lane={lane} run={run} blocker={blocker} taskHref={taskHref} /> : null}
+        {lane && phone ? <PhoneLaneLine lane={lane} run={run} blocker={blocker} taskHref={taskHref} /> : null}
         <span
           className={`flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 ${lane ? 'max-md:hidden' : ''}`}
         >
@@ -1110,8 +1113,9 @@ function BlockerLine({ children, className = '' }: { children: ReactNode; classN
 /**
  * A lane card's second line on phones (VM-1641, design VM-1598 06): state · done/total · the short idle reason and
  * "Open <blocker>", one line under the name (the desktop header shows the progress bar and a blocker row instead).
+ * Only rendered on phones (attempt 2: a CSS-hidden copy doubled "paused · stuck" for desktop locators).
  */
-function PhoneLaneLine({
+export function PhoneLaneLine({
   lane,
   run,
   blocker,
@@ -1125,7 +1129,7 @@ function PhoneLaneLine({
   const reason = !lane.paused && !run && lane.idle_reason ? lane.idle_reason : null;
   return (
     <span
-      className="order-3 flex w-full min-w-0 items-center gap-1.5 pr-3 pb-0.5 text-[12px] whitespace-nowrap text-tx3 md:hidden"
+      className="order-3 flex w-full min-w-0 items-center gap-1.5 pr-3 pb-0.5 text-[12px] whitespace-nowrap text-tx3"
       data-testid="lane-phone-line"
     >
       {run ? (

@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { LaneView, Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
-import { StaticRouter } from 'react-router';
+import { MemoryRouter, StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
@@ -16,6 +16,7 @@ import {
   lanesPanelOpen,
   pausedTaskKey,
   pausedText,
+  PhoneLaneLine,
 } from './Lanes.js';
 import { boardKey } from './model.js';
 
@@ -302,11 +303,15 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('aria-label="Lane A menu"');
     expect(html).toContain('data-testid="lane-idle-reason"');
     expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes&amp;task=SH-4"[^>]*>Open SH-4<\/a>/);
-    // Phones (VM-1641): the blocker sits in the lane card's second line; the separate row is desktop-only.
-    const phone = html.slice(html.indexOf('data-testid="lane-phone-line"'));
-    expect(phone.slice(0, phone.indexOf('max-md:hidden'))).toMatch(
-      /idle<\/span>.*0\/2 done.*waits: SH-1 needs SH-4 \(backlog\).*>Open SH-4<\/a>/,
+    // Phones (VM-1641): the blocker sits in the lane card's second line, rendered on phones only (never a hidden
+    // duplicate of the desktop state on desktop); the separate row is desktop-only.
+    expect(html).not.toContain('data-testid="lane-phone-line"');
+    const phone = renderToString(
+      <MemoryRouter>
+        <PhoneLaneLine lane={idle[0]!} run={undefined} blocker="SH-4" taskHref={(k) => `/t/${k}`} />
+      </MemoryRouter>,
     );
+    expect(phone).toMatch(/idle<\/span>.*0\/2 done.*waits: SH-1 needs SH-4 \(backlog\).*>Open SH-4<\/a>/);
     expect(html).toMatch(/class="[^"]*max-md:hidden"[^>]*><svg[^>]*lucide-triangle-alert/);
     // Lane B is paused: its blocker line is the paused line, its state pill says so.
     expect(html).toContain('data-testid="lane-paused"');
