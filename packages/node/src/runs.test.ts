@@ -2970,7 +2970,7 @@ describe('work runs keep their session on a usage limit (VM-1677)', () => {
     expect(runtime.started[0]!.mounts).toEqual(
       expect.arrayContaining([expect.objectContaining({ source: data.accountDir('acc-b'), readonly: false })]),
     );
-    expect(runtime.started[0]!.mounts.some((m) => m.source === data.accountDir('acc-a'))).toBe(false);
+    expect((runtime.started[0]!.mounts ?? []).some((m) => m.source === data.accountDir('acc-a'))).toBe(false);
   });
 });
 

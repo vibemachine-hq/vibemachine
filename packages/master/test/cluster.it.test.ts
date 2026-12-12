@@ -957,8 +957,10 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         container,
         'sh',
         '-c',
-        'for a in codex-limit-a codex-limit-b; do mkdir -p "$HOME/accounts/$a/codex" && echo "{}" > "$HOME/accounts/$a/codex/auth.json"; done',
+        'for a in codex-limit-a codex-limit-b; do mkdir -p "$HOME/.local/share/vibemachine/node/accounts/$a/codex" && echo "{}" > "$HOME/.local/share/vibemachine/node/accounts/$a/codex/auth.json"; done',
       ]);
+      // The node scans its logins every 5 min: a restart reports them in its first heartbeat.
+      execFileSync('docker', ['restart', '-t', '5', container], { stdio: 'ignore' });
       const ids: Record<string, string> = {};
       for (const name of ['codex-limit-a', 'codex-limit-b']) {
         const acc = await api<{ id: string }>('POST', '/accounts', { provider: 'codex', name, kind: 'subscription' });
@@ -1001,19 +1003,23 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const get = async (id: string) => (await api<RunRow & { account_id: string }>('GET', `/runs/${id}`)).body;
       const transcript = async (id: string) =>
         JSON.stringify((await api('GET', `/runs/${id}/transcript?format=raw`)).body);
-      const keptThenEnded = async (id: string) => {
-        const kept = await until(
-          async () => {
-            const r = await get(id);
-            if (['succeeded', 'failed', 'stopped', 'lost', 'limited'].includes(r.status)) {
-              throw new Error(`ended without being kept: ${r.status} ${r.reason}\n${logs(container)}`);
-            }
-            return r.status === 'idle' ? r : undefined;
-          },
-          () => logs(container),
-          180_000,
-        );
-        expect(kept.reason).toMatch(/^usage limit .*the session is kept and resumes/);
+      // `waits`: the session waits idle for the reset (seen by polling); a move to another account resumes it within a
+      // tick, too fast to poll — the one transcript with both turns shows it was kept.
+      const keptThenEnded = async (id: string, waits: boolean) => {
+        if (waits) {
+          const kept = await until(
+            async () => {
+              const r = await get(id);
+              if (['succeeded', 'failed', 'stopped', 'lost', 'limited'].includes(r.status)) {
+                throw new Error(`ended without being kept: ${r.status} ${r.reason}\n${logs(container)}`);
+              }
+              return r.status === 'idle' ? r : undefined;
+            },
+            () => logs(container),
+            180_000,
+          );
+          expect(kept.reason).toMatch(/^usage limit .*the session is kept and resumes/);
+        }
         const ended = await until(
           async () => {
             const r = await get(id);
@@ -1033,11 +1039,11 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       // 1. Only codex-limit-a may run dev: the session waits for its reset and resumes there.
       expect((await config(['codex-limit-a'])).status).toBe(200);
       const first = await runOf('Limited mid-task, same account');
-      const firstEnd = await keptThenEnded(first.run.id);
+      const firstEnd = await keptThenEnded(first.run.id, true);
       expect(firstEnd.account_id).toBe(ids['codex-limit-a']);
-      const devRuns = (await api<{ items: RunRow[] }>('GET', `/projects/${slug}/runs?limit=20`)).body.items.filter(
-        (r) => r.mode === 'dev',
-      );
+      const devRuns = (
+        (await api<{ items: RunRow[] }>('GET', `/runs?project=${slug}&mode=dev`)).body.items ?? []
+      ).filter((r) => r.mode === 'dev');
       expect(devRuns.map((r) => r.id)).toEqual([first.run.id]);
       await until(async () => {
         const t = (await api<{ status: string }>('GET', `/tasks/${first.task}`)).body;
@@ -1049,10 +1055,31 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect((await config(['codex-limit-a', 'codex-limit-b'])).status).toBe(200);
       const second = await runOf('Limited mid-task, next account');
       expect(second.run.account_id).toBe(ids['codex-limit-a']);
-      const secondEnd = await keptThenEnded(second.run.id);
+      const secondEnd = await keptThenEnded(second.run.id, false);
       expect(secondEnd.account_id).toBe(ids['codex-limit-b']);
-      const nodeLog = execFileSync('sh', ['-c', `docker logs ${container} 2>&1`], { encoding: 'utf8' });
-      expect(nodeLog).toMatch(/moved from account codex-limit-a to codex-limit-b \([1-9]\d* entries copied\)/);
+      // The session's Codex rollout from before the limit was copied into b's login under its own name (and stays in
+      // a's: read there, never moved or shared). The scripted mode keeps the mock CLI's resume state in one shared dir,
+      // so the rollout is what proves the copy.
+      const thread = (await api<{ session_ref: string | null }>('GET', `/runs/${second.run.id}`)).body.session_ref;
+      expect(thread).toBeTruthy();
+      const rollouts = (account: string) =>
+        execFileSync(
+          'docker',
+          [
+            'exec',
+            container,
+            'sh',
+            '-c',
+            `find "$HOME/.local/share/vibemachine/node/accounts/${account}/codex/sessions" -name "rollout-*-${thread}.jsonl" -printf '%P\\n'`,
+          ],
+          { encoding: 'utf8' },
+        )
+          .split('\n')
+          .filter(Boolean)
+          .sort();
+      const before = rollouts('codex-limit-a');
+      expect(before.length, logs(container)).toBe(1);
+      expect(rollouts('codex-limit-b')).toContain(before[0]);
       removeContainer(container);
     },
   );

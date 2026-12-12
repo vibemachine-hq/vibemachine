@@ -4306,7 +4306,7 @@ const WORKSHOP_TURN_SUBJECT = 'Workshop chat turn';
  * itself a resume (a session that hit the limit again keeps what it has).
  */
 export function keepOnLimit(
-  run: Pick<RunStart, 'limit_keep' | 'interactive' | 'resume_session'>,
+  run: Pick<RunStart, 'limit_keep' | 'interactive'> & Partial<Pick<RunStart, 'resume_session'>>,
   outcome: NodeRunExitMessage['outcome'],
   state: { stopped: boolean; sessionId: string | undefined; workedMs: number; host: boolean },
 ): boolean {
