@@ -367,13 +367,16 @@ jobs:
   # a release or a nightly (scripts/release-bundles.sh: both arches pulled by platform, nothing runs, so one runner
   # makes both); the artifact `native-bundles` goes into the GitHub (pre-)release (release.yml through
   # github-release.sh, the prerelease job below). A release's bundles carry its version in their build stamps (VM-1589).
-  # After merge (a nightly) or retag (a release): the other one is skipped, hence !failure().
+  # After merge (a nightly) or retag (a release): the other one is always skipped, so the condition needs a status
+  # function (without one GitHub adds success(), false with a skipped job in the needs chain, VM-1711) and names the
+  # result of the job that has to have published the images.
   bundles:
     name: Native bundles
     needs: [meta, merge, retag]
     if: >-
       !cancelled() && !failure() && needs.meta.outputs.push == 'true' &&
-      (needs.meta.outputs.release == 'true' || needs.meta.outputs.nightly != '')
+      ((needs.meta.outputs.nightly != '' && needs.merge.result == 'success') ||
+      (needs.meta.outputs.release == 'true' && needs.retag.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -412,11 +415,15 @@ jobs:
   # X.Y.Z-nightly.YYYYMMDD and a GitHub pre-release (never latest) with the notes since the previous pre-release
   # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. The tag is
   # never moved (VM-1588): the meta job leaves `nightly` empty for a second main push on the same day, so this job only
-  # runs for the commit that owns the tag (a re-run finds it in place and pushes nothing new).
+  # runs for the commit that owns the tag (a re-run finds it in place and pushes nothing new). retag is always skipped
+  # on a main push and sits in the needs chain through bundles: without a status function GitHub's implicit success()
+  # skipped this job on every nightly (VM-1711), hence !cancelled() and the explicit results.
   prerelease:
     name: Nightly pre-release
     needs: [meta, merge, bundles]
-    if: needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != ''
+    if: >-
+      !cancelled() && needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != '' &&
+      needs.merge.result == 'success' && needs.bundles.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

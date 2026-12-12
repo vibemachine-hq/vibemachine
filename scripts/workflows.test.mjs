@@ -21,6 +21,90 @@ function job(text, name) {
   return next < 0 ? text.slice(start) : text.slice(start, start + 1 + next);
 }
 
+/** The condition of images.yml's prerelease job (VM-1711: a status function, retag is skipped on every main push). */
+const PRERELEASE_IF = [
+  '    needs: [meta, merge, bundles]',
+  '    if: >-',
+  "      !cancelled() && needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != '' &&",
+  "      needs.merge.result == 'success' && needs.bundles.result == 'success'",
+  '',
+].join('\n');
+
+/**
+ * `{job: {needs: [...], if: text | null}}` of a workflow's top-level `jobs:` block: `needs:` as a scalar or a flow list,
+ * `if:` on one line or as a block scalar (`>-` / `|`, its more indented lines joined).
+ */
+function jobsOf(text) {
+  const lines = text.split('\n');
+  const start = lines.indexOf('jobs:');
+  if (start < 0) throw new Error('no top-level jobs:');
+  const out = {};
+  let current = null;
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\S/.test(line)) break;
+    const key = /^ {2}([a-z][\w-]*):$/.exec(line);
+    if (key) {
+      current = out[key[1]] = { needs: [], if: null };
+      continue;
+    }
+    if (!current) continue;
+    const needs = /^ {4}needs: (.+)$/.exec(line);
+    if (needs) {
+      const v = needs[1].trim();
+      current.needs = (v.startsWith('[') ? v.slice(1, -1).split(',') : [v]).map((n) => n.trim()).filter(Boolean);
+    }
+    const cond = /^ {4}if: (.+)$/.exec(line);
+    if (cond) {
+      if (/^[>|]-?$/.test(cond[1].trim())) {
+        const body = [];
+        while (i + 1 < lines.length && /^ {6}/.test(lines[i + 1])) body.push(lines[++i].trim());
+        current.if = body.join(' ');
+      } else current.if = cond[1].trim();
+    }
+  }
+  return out;
+}
+
+/**
+ * Jobs that need (directly or through other jobs) a job that can be skipped (one with an `if:`) but whose own `if:`
+ * has no status function: GitHub then adds success(), which is false as soon as any job of the needs chain was
+ * skipped (VM-1711: retag, skipped on every main push, silently skipped the nightly pre-release).
+ */
+function implicitSuccessJobs(text) {
+  const jobs = jobsOf(text);
+  const memo = {};
+  const skippable = (name) => {
+    if (!(name in memo)) {
+      const j = jobs[name];
+      if (!j) throw new Error(`needs an unknown job ${name}`);
+      memo[name] = false;
+      memo[name] = j.if !== null || j.needs.some(skippable);
+    }
+    return memo[name];
+  };
+  return Object.entries(jobs)
+    .filter(([, j]) => j.needs.some(skippable))
+    .filter(([, j]) => !/\b(always|cancelled|failure|success)\(\)/.test(j.if ?? ''))
+    .map(([name, j]) => ({ name, skippable: j.needs.filter(skippable) }));
+}
+
+/**
+ * Jobs meant to be skipped whenever a needed job is skipped (the implicit success() is the intent there), with why.
+ * Anything else with a skippable needs chain must use always() or !cancelled() and check the results it relies on.
+ */
+const SKIPPED_WITH_NEEDS = {
+  'images.yml': {
+    // build is skipped exactly when merge has nothing to publish: a release tag (retag).
+    merge: 'build is skipped only for a release tag, when merge must not run either',
+  },
+  'nightly.yml': {
+    static: 'decide is skipped only outside vibemachine-hq/vibemachine, where no gate job runs',
+    test: 'decide is skipped only outside vibemachine-hq/vibemachine, where no gate job runs',
+    e2e: 'decide is skipped only outside vibemachine-hq/vibemachine, where no gate job runs',
+  },
+};
+
 /** The final job fails unless each needed job's result is success (failed, cancelled and skipped all fail it). */
 function expectAllSucceeded(gate, names, stepIf) {
   const step = gate.slice(gate.indexOf('- name: Result of the gate jobs'));
@@ -151,9 +235,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(t.push).toBe("branches: [main]\ntags: ['v*.*.*']\n");
     const text = read('images.yml');
     // The git tags of the pre-release move only after the publish job, only for a main push.
-    expect(text).toMatch(
-      /needs: \[meta, merge, bundles\]\n\s+if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''/,
-    );
+    expect(text).toContain(PRERELEASE_IF);
   });
 
   it('images.yml: each publish job downloads exactly its own two digests (VM-1474)', () => {
@@ -207,9 +289,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
   it('images.yml: a published nightly becomes a GitHub pre-release with notes, old ones pruned (VM-1476)', () => {
     const text = read('images.yml');
     const job = text.slice(text.indexOf('\n  prerelease:\n'));
-    expect(job).toMatch(
-      /^ {4}needs: \[meta, merge, bundles\]\n {4}if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''$/m,
-    );
+    expect(job).toContain(PRERELEASE_IF);
     expect(job).toMatch(/^ {6}contents: write$/m);
     expect(job).toMatch(/^ {10}fetch-depth: 0$/m);
     const order = [
@@ -231,8 +311,15 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
   it('images.yml: native bundles of a release or nightly, before its pre-release (VM-1484)', () => {
     const text = read('images.yml');
     const job = text.slice(text.indexOf('\n  bundles:\n'), text.indexOf('\n  prerelease:\n'));
-    expect(job).toMatch(
-      /^ {4}needs: \[meta, merge, retag\]\n {4}if: >-\n {6}!cancelled\(\) && !failure\(\) && needs\.meta\.outputs\.push == 'true' &&\n {6}\(needs\.meta\.outputs\.release == 'true' \|\| needs\.meta\.outputs\.nightly != ''\)$/m,
+    expect(job).toContain(
+      [
+        '    needs: [meta, merge, retag]',
+        '    if: >-',
+        "      !cancelled() && !failure() && needs.meta.outputs.push == 'true' &&",
+        "      ((needs.meta.outputs.nightly != '' && needs.merge.result == 'success') ||",
+        "      (needs.meta.outputs.release == 'true' && needs.retag.result == 'success'))",
+        '',
+      ].join('\n'),
     );
     expect(job).toContain(
       'run: scripts/release-bundles.sh build "$NAMESPACE/vibemachine:$IMAGE_TAG" "$VERSION" bundles',
@@ -250,6 +337,60 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(text).toMatch(/^ {10}fetch-depth: 0$/m);
     expect(text).toContain('run: scripts/changelog-develop.sh release/changelog-section.md develop');
     expect(text).toMatch(/^ {10}ref: develop\n {10}path: develop$/m);
+  });
+
+  it('a job with a skippable job in its needs chain uses a status function, unless listed as skipped with it (VM-1711)', () => {
+    for (const f of ['ci.yml', 'nightly.yml', 'images.yml', 'release.yml']) {
+      const allowed = SKIPPED_WITH_NEEDS[f] ?? {};
+      const found = implicitSuccessJobs(read(f));
+      expect(
+        found.filter((j) => !(j.name in allowed)),
+        f,
+      ).toEqual([]);
+      // No stale exemptions.
+      expect(
+        Object.keys(allowed).filter((name) => !found.some((j) => j.name === name)),
+        f,
+      ).toEqual([]);
+    }
+  });
+
+  it('the status-function check catches the VM-1711 condition and reads block-scalar conditions', () => {
+    const broken = [
+      'jobs:',
+      '  meta:',
+      '    runs-on: x',
+      '  retag:',
+      '    needs: meta',
+      "    if: needs.meta.outputs.retag == 'true'",
+      '  bundles:',
+      '    needs: [meta, retag]',
+      '    if: >-',
+      '      !cancelled() && !failure() &&',
+      "      needs.meta.outputs.push == 'true'",
+      '  prerelease:',
+      '    needs: [meta, bundles]',
+      "    if: needs.meta.outputs.push == 'true'",
+      '  last:',
+      '    needs: prerelease',
+      '',
+    ].join('\n');
+    expect(jobsOf(broken).bundles.if).toBe("!cancelled() && !failure() && needs.meta.outputs.push == 'true'");
+    expect(implicitSuccessJobs(broken)).toEqual([
+      { name: 'prerelease', skippable: ['bundles'] },
+      { name: 'last', skippable: ['prerelease'] },
+    ]);
+  });
+
+  it('images.yml: a nightly and a release each need the job that published their images (VM-1711)', () => {
+    const jobs = jobsOf(read('images.yml'));
+    // A main push: retag skipped, merge succeeded → bundles and prerelease run; a v* tag: merge skipped, retag ran.
+    expect(jobs.bundles.if).toMatch(/needs\.meta\.outputs\.nightly != '' && needs\.merge\.result == 'success'/);
+    expect(jobs.bundles.if).toMatch(/needs\.meta\.outputs\.release == 'true' && needs\.retag\.result == 'success'/);
+    expect(jobs.prerelease.if).toMatch(/^!cancelled\(\) && /);
+    expect(jobs.prerelease.if).toContain("needs.merge.result == 'success' && needs.bundles.result == 'success'");
+    // The release itself is release.yml, which waits for this Images run; it needs no job of it.
+    expect(jobsOf(read('release.yml')).release.needs).toEqual([]);
   });
 
   it('no workflow runs on a develop push', () => {
