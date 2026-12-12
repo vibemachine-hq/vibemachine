@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { errorLine, failedTests, flakyFailures, flakyTests, githubReport } from './e2e-select.mjs';
-import { classify, failedFiles, rerunOptions, slowFiles } from './test-rerun.mjs';
+import { classify, failedFiles, rerunOptions, slowFiles, splitQuarantined } from './test-rerun.mjs';
 
 const report = (files, success = false) => ({
   success,
@@ -20,7 +20,10 @@ describe('vitest rerun of failed files (VM-530)', () => {
       ]),
       '/repo',
     );
-    expect(r).toEqual({ files: [{ file: 'b.test.ts', tests: ['b > x'] }], unattributed: false });
+    expect(r).toEqual({
+      files: [{ file: 'b.test.ts', tests: ['b > x'], errors: { 'b > x': '' } }],
+      unattributed: false,
+    });
     expect(failedFiles(null)).toBeNull();
     expect(failedFiles(report([['a.test.ts', 'passed']]), '/repo')?.unattributed).toBe(true);
   });
@@ -116,6 +119,7 @@ describe('e2e flaky tests from the Playwright JSON report', () => {
     expect(flakyFailures(rep)).toEqual([
       {
         test: '[phone] setup.spec.ts:48 › wizard',
+        name: 'wizard',
         file: 'setup.spec.ts',
         line: 48,
         status: 'timedOut',
@@ -151,6 +155,7 @@ describe('e2e flaky tests from the Playwright JSON report', () => {
     expect(failed).toEqual([
       {
         test: '[desktop] inbox.spec.ts:7 › filters, 100%',
+        name: 'filters, 100%',
         file: 'inbox.spec.ts',
         line: 7,
         status: 'failed',
@@ -167,5 +172,49 @@ describe('e2e flaky tests from the Playwright JSON report', () => {
     expect(gh.summary).toContain('| [desktop] inbox.spec.ts:7 › filters, 100% | second |');
     expect(gh.summary).toContain('| [phone] inbox.spec.ts:7 › filters, 100% | a\\|b |');
     expect(githubReport({ failed: [], flaky: [], outside: [] }).summary).toContain('All e2e tests passed.');
+  });
+});
+
+describe('quarantined tests in the vitest rerun (VM-1670)', () => {
+  const q = [
+    { file: 'packages/a.test.ts', name: 'a > flips' },
+    { file: './packages/whole.test.ts', name: '*' },
+  ];
+  it('tolerates a file only when every test that failed twice is quarantined', () => {
+    const { tolerated, failed } = splitQuarantined(
+      [
+        { file: 'packages/a.test.ts', tests: ['a > flips'] },
+        { file: 'packages/b.test.ts', tests: ['b > x'] },
+        { file: 'packages/a2.test.ts', tests: [] },
+        { file: 'packages/whole.test.ts', tests: ['any > test'] },
+      ],
+      q,
+    );
+    expect(tolerated.map((f) => f.file)).toEqual(['packages/a.test.ts', 'packages/whole.test.ts']);
+    expect(failed.map((f) => f.file)).toEqual(['packages/b.test.ts', 'packages/a2.test.ts']);
+    const mixed = splitQuarantined([{ file: 'packages/a.test.ts', tests: ['a > flips', 'a > real'] }], q);
+    expect(mixed.tolerated).toEqual([]);
+  });
+  it('keeps the first failure message per test without stack frames', () => {
+    const r = failedFiles(
+      {
+        success: false,
+        testResults: [
+          {
+            name: '/repo/c.test.ts',
+            status: 'failed',
+            assertionResults: [
+              {
+                status: 'failed',
+                fullName: 'c > y',
+                failureMessages: ['AssertionError: 1 !== 2\n    at foo (c.ts:1)'],
+              },
+            ],
+          },
+        ],
+      },
+      '/repo',
+    );
+    expect(r.files[0].errors).toEqual({ 'c > y': 'AssertionError: 1 !== 2' });
   });
 });

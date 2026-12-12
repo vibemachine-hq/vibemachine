@@ -2,11 +2,14 @@
 // on the rerun is flaky — listed at the end and in the gate summary (VIBEM_GATE_NOTE_FILE), never silently ignored; a
 // file that fails again is a real failure (exit 1). Workers: VIBEM_TEST_WORKERS (scripts/test-workers.mjs).
 // Arguments go to `vitest run` unchanged (`pnpm test packages/master`). VIBEM_TEST_RERUN=0 = plain vitest, no rerun.
+// Flaky-test registry (VM-1670): flaky tests are reported with `vibem test flaky` inside runs; a file whose tests that
+// failed twice are all quarantined by the owner is reported as `quarantined: failed` and does not fail the run.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isQuarantined, quarantinedTests, reportFlaky } from './flaky-registry.mjs';
 import { testWorkers } from './test-workers.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -19,12 +22,37 @@ export function failedFiles(report, cwd = root) {
   if (!report || !Array.isArray(report.testResults)) return null;
   const files = report.testResults
     .filter((r) => r.status === 'failed')
-    .map((r) => ({
-      file: relative(cwd, r.name),
-      tests: (r.assertionResults ?? []).filter((a) => a.status === 'failed').map((a) => a.fullName ?? a.title),
-    }));
+    .map((r) => {
+      const failed = (r.assertionResults ?? []).filter((a) => a.status === 'failed');
+      return {
+        file: relative(cwd, r.name),
+        tests: failed.map((a) => a.fullName ?? a.title),
+        // The first failure message per test (VM-1670: the registry's error).
+        errors: Object.fromEntries(failed.map((a) => [a.fullName ?? a.title, firstLine(a.failureMessages?.[0])])),
+      };
+    });
   // A failed run with no failed file (unhandled error, config error): nothing narrower to rerun.
   return { files, unattributed: report.success === false && files.length === 0 };
+}
+
+/** The first lines of a failure message (stack frames dropped). */
+const firstLine = (message) =>
+  String(message ?? '')
+    .split('\n')
+    .filter((l) => !/^\s+at /.test(l))
+    .slice(0, 6)
+    .join('\n')
+    .trim();
+
+/**
+ * Failed files whose failed tests are all quarantined (VM-1670) vs the rest. A file that failed without a failed test
+ * (a crash, a hook) is never tolerated.
+ */
+export function splitQuarantined(failed, quarantined) {
+  const tolerated = failed.filter(
+    (f) => f.tests.length > 0 && f.tests.every((t) => isQuarantined(quarantined, f.file, t)),
+  );
+  return { tolerated, failed: failed.filter((f) => !tolerated.includes(f)) };
 }
 
 /** Slowest test files by Vitest's per-file execution time (imports are excluded). */
@@ -144,14 +172,30 @@ function main(args) {
     console.log(`\ntest: rerunning ${names.length} failed file(s) once: ${names.join(' ')}`);
     const opts = rerunOptions(args);
     const run2 = vitest([...opts, ...names], join(tmp, 'run2.json'));
-    const { flaky, failed } = classify(
-      first,
-      run2.status === 0 ? { files: [], unattributed: false } : failedFiles(run2.report, process.cwd()),
-    );
+    const second = run2.status === 0 ? { files: [], unattributed: false } : failedFiles(run2.report, process.cwd());
+    const { flaky, failed: twice } = classify(first, second);
     if (flaky.length) {
       console.log(`\ntest: FLAKY — failed, then passed on the rerun (file or update a flaky-test task):`);
       for (const f of flaky) console.log(`  ${f.file}${f.tests.length ? `: ${f.tests.join(' | ')}` : ''}`);
       note(`flaky (passed on rerun): ${flaky.map((f) => f.file).join(', ')}`);
+      const reported = reportFlaky(
+        flaky.flatMap((f) => f.tests.map((name) => ({ file: f.file, name, error: f.errors?.[name] }))),
+      );
+      for (const l of reported) console.log(`  registry: ${l}`);
+    }
+    // The rerun's failed tests decide the quarantine (the first run may have failed more of the file).
+    const rerunOf = new Map((second?.files ?? []).map((f) => [f.file, f]));
+    const quarantine = twice.length ? quarantinedTests() : [];
+    const { tolerated, failed } = splitQuarantined(
+      twice.map((f) => rerunOf.get(f.file) ?? { ...f, tests: [] }),
+      quarantine,
+    );
+    if (tolerated.length) {
+      console.log(`\ntest: quarantined: failed (the owner quarantined these tests; not counted):`);
+      for (const f of tolerated) console.log(`  ${f.file}: ${f.tests.join(' | ')}`);
+      note(
+        `quarantined: failed (not counted): ${tolerated.map((f) => `${f.file}: ${f.tests.join(' | ')}`).join('; ')}`,
+      );
     }
     if (failed.length) {
       console.log(`\ntest: FAILED again on the rerun:`);

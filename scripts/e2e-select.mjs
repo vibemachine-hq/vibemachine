@@ -8,12 +8,15 @@
 // Changed files = diff against the merge base (origin/$VIBEM_MERGE_TO, else origin/main, else main) + uncommitted.
 // A smoke selection that lists no test falls back to the full suite; never a silent skip.
 // Workers: VIBEM_TEST_WORKERS (e2e/playwright.config.ts). A failed test is retried once (task VM-530): passed on the
-// retry = flaky, listed in the output and the gate summary; failed again = the step fails.
+// retry = flaky, listed in the output and the gate summary; failed again = the step fails. Flaky-test registry
+// (VM-1670): inside runs flaky tests are reported with `vibem test flaky`; when every failure is a test the owner
+// quarantined, the step passes and lists them as `quarantined: failed`.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isQuarantined, quarantinedTests, reportFlaky } from './flaky-registry.mjs';
 
 const TEST_FILE = /\.test\.(ts|tsx|mjs)$/;
 const FULL_INFRA = [
@@ -168,6 +171,8 @@ function testsWithStatus(report, status) {
           const failed = (t.results ?? []).findLast((r) => r.status !== 'passed' && r.status !== 'skipped');
           out.push({
             test: `[${t.projectName}] ${spec.file}:${spec.line} › ${[...titles, spec.title].join(' › ')}`,
+            // The flaky-test registry's key (VM-1670): the repo-relative file and the title path, any project.
+            name: [...titles, spec.title].join(' › '),
             file: spec.file,
             line: spec.line,
             error: errorLine(failed?.error ?? failed?.errors?.[0]),
@@ -347,6 +352,27 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       );
     }
   }
+  if (flaky.length) {
+    const reported = reportFlaky(flaky.map((f) => ({ file: `e2e/${f.file}`, name: f.name, error: f.error })));
+    for (const l of reported) console.log(`  registry: ${l}`);
+  }
+  // Quarantined tests (VM-1670): when every failure is a test the owner quarantined (and every run left a report, no
+  // error outside a test), the step passes and names them.
+  const quarantine = failed.length ? quarantinedTests() : [];
+  const tolerated = failed.filter((f) => isQuarantined(quarantine, `e2e/${f.file}`, f.name));
+  if (tolerated.length) {
+    console.log('e2e-select: quarantined: failed (the owner quarantined these tests; not counted):');
+    for (const f of tolerated) console.log(`  ${f.test}\n    ${f.status}: ${f.error}`);
+    if (process.env.VIBEM_GATE_NOTE_FILE) {
+      appendFileSync(
+        process.env.VIBEM_GATE_NOTE_FILE,
+        `quarantined: failed (not counted): ${tolerated.map((f) => f.test).join('; ')}\n`,
+      );
+    }
+    if (status !== 0 && tolerated.length === failed.length && !outside.length && reports.length === runs.length) {
+      status = 0;
+    }
+  }
   if (outside.length) {
     console.log('e2e-select: errors outside any test (worker fixtures, unhandled rejections):');
     for (const e of outside) console.log(`  ${e}`);
@@ -355,7 +381,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
   if (process.env.GITHUB_ACTIONS === 'true') {
-    const gh = githubReport({ failed, flaky, outside, stats: reports.length ? stats : undefined, selection: note });
+    const gh = githubReport({
+      failed: failed.filter((f) => !tolerated.includes(f)),
+      flaky,
+      outside,
+      stats: reports.length ? stats : undefined,
+      selection: note,
+    });
     for (const a of gh.annotations) console.log(a);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${gh.summary}\n`);
   }

@@ -54,7 +54,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   CPUs; task VM-560); an explicit `{ timeout }` is written `loadMs(ms)` (lint refuses a bare number in `e2e/`, VM-1215); `settle()` waits for a quiet page (`quiet()` in `e2e/fixtures.ts`: no fetch in flight, no
   transition running), never a fixed sleep. Suites run once and only failures rerun once (`pnpm test` reruns
   failed files, Playwright `retries: 1`): passing on the rerun = **flaky**, shown in the output and the gate summary —
-  file or update a flaky-test task, never ignore it; failing again = a real failure.
+  file or update a flaky-test task, never ignore it; failing again = a real failure. Inside runs the gate reports
+  flaky tests to the registry itself (`vibem test flaky`, VM-1669/1670: the 2nd occurrence files one `flaky` task);
+  a test the owner quarantined (`vibem test quarantine`) still runs and prints `quarantined: failed` without failing
+  the step (CI: `VIBEM_QUARANTINE_FILE`; `VIBEM_FLAKY_REGISTRY=0` turns the registry off).
 - Single steps: `pnpm build` · `pnpm test` (vitest via `scripts/test-rerun.mjs`, root `vitest.config.ts`) · `pnpm lint` · `pnpm typecheck` ·
   `pnpm format` / `pnpm format:check` · `pnpm license:check`.
 - Image build (task VM-920): `scripts/image-build.sh [-t <tag>]` builds `vibemachine:dev` from this tree with its build

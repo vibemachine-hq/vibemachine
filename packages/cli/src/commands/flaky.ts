@@ -32,12 +32,17 @@ const ACTIONS: Record<string, string> = {
 
 /** The record of a test, by file and name (the registry's key). */
 async function recordOf(ctx: Context, project: string, file: string, name: string): Promise<FlakyTest> {
+  // As the master stores it: repo-relative, forward slashes, no leading `./`.
+  const f = file
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(\.\/)+/, '');
   const page = await ctx.call('listFlakyTests', {
     params: { id: project },
-    query: { filter: { file, name }, limit: 2 } as never,
+    query: { filter: { file: f, name }, limit: 2 } as never,
   });
-  const t = page.items.find((i) => i.file === file.replace(/^(\.\/)+/, '') && i.name === name) ?? page.items[0];
-  if (!t) throw new UsageError(`no flaky test ${file} › ${name} in the registry (vibem test flakes lists them)`);
+  const t = page.items.find((i) => i.file === f && i.name === name);
+  if (!t) throw new UsageError(`no flaky test ${f} › ${name} in the registry (vibem test flakes lists them)`);
   return t;
 }
 
@@ -93,14 +98,9 @@ export const flakyCommands: readonly Command[] = [
       const id = ctx.str('project') ?? ctx.project();
       const quarantined = ctx.flag('quarantined');
       await ctx.list(
-        (query) =>
-          ctx.call('listFlakyTests', {
-            params: { id },
-            query: (quarantined
-              ? { ...query, filter: { ...((query as { filter?: object }).filter ?? {}), quarantined: 'true' } }
-              : query) as never,
-          }),
+        (query) => ctx.call('listFlakyTests', { params: { id }, query: query as never }),
         flakyLine,
+        quarantined ? { filter: { quarantined: 'true' } } : {},
       );
     },
   },

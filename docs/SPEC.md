@@ -2481,7 +2481,15 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   file-level records (name `*`, never reported directly); the first report of a test of that file joins that task. The
   owner quarantines a test (`PATCH /projects/:id/flaky-tests/:fid`, owner only; `vibem test quarantine <file> <name>
   [-m why] [--off]`): the record keeps counting, the linked task gets a note, and the gate runs and reports it without
-  failing on it (VM-1670). `vibem test flakes [--quarantined]` lists the records, most recently seen first.
+  failing on it. `vibem test flakes [--quarantined]` lists the records, most recently seen first.
+  The gate's side (VM-1670, `scripts/flaky-registry.mjs`): inside runs (`VIBEM_RUN_ID`, or `VIBEM_FLAKY_REGISTRY=1`;
+  `0` turns it off) `pnpm test` (`scripts/test-rerun.mjs`) and the e2e step (`scripts/e2e-select.mjs`) report every
+  test that passed on the rerun (vitest: file + full name; Playwright: `e2e/<file>` + the title path without the
+  project) with its first-attempt error. Quarantined tests come from `VIBEM_QUARANTINE_FILE` (the JSON of
+  `vibem test flakes --quarantined --all --json` or `[{file, name}]`; how GitHub CI gets them) or the registry; a
+  vitest file whose tests that failed twice are all quarantined, and an e2e step whose every failure is quarantined
+  (each run left a report, no error outside a test), pass and print `quarantined: failed`, also in the gate summary.
+  A registry that cannot be read tolerates nothing.
 - **Cycle measures (task VM-1600, proposal VM-1592 §2.1/§8):** `GET /projects/:id/cycle/stats?days=7[&until=]`
   (`vibem cycle stats [-p] [--days n] [--until t] [--json]`) measures the work cycle of a window from what is stored
   — no table of its own: runs by their `ended_at`, events by their time. Run-end merges count per `run.merged` /
