@@ -407,24 +407,27 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'effort' },
       basic: true,
     },
-    'controller.refresh_after': {
-      label: 'Controller refresh after',
+    'context_limits.*.warn': {
+      label: 'Context warning ({1})',
       description:
-        'When the controller session is refreshed (it writes a summary and a fresh session continues from it): a ' +
-        "share of the model's context window (0.8 = at 80 %, the default), or a number of tokens above 1. Lower " +
-        'keeps answers sharp and cheaper, higher keeps more conversation in context. Without a known window 150k.',
-      control: { kind: 'slider', min: 0.3, max: 0.95, step: 0.05 },
-      unit: 'share',
-      related: ['controller.refresh_after_tokens'],
-    },
-    'controller.refresh_after_tokens': {
-      label: 'Controller refresh after (tokens, legacy)',
-      description:
-        'A fixed context size for the refresh, from before the share setting. Empty (the default) = use the share ' +
-        'above; when set it wins.',
-      control: num(20_000),
-      nullLabel: 'use the share',
+        "When a {1} session's context is getting long: tokens, or a share of the model's context window when 1 or " +
+        'less. A work run past it finishes its step, commits, pushes, hands over and ends (succeeded, "context ' +
+        'limit"; a fresh run continues from the handoff) and takes no new task; a controller is refreshed with a ' +
+        'summary once idle. Tokens are capped at 80 % of a known window.',
+      control: num(0.05),
       unit: 'tokens',
+      related: ['context_limits.*.critical'],
+    },
+    'context_limits.*.critical': {
+      label: 'Context critical ({1})',
+      description:
+        'Past this a {1} session is wrapped up now: a work run gets a soft stop (a few minutes to hand over, not a ' +
+        'failure), a controller is refreshed right after its current turn. Tokens or a share as above, capped at ' +
+        '95 % of a known window; empty = no critical threshold.',
+      control: num(0.05),
+      nullLabel: 'none',
+      unit: 'tokens',
+      related: ['context_limits.*.warn'],
     },
     'model_policy.rules': {
       label: 'Model policy rules',

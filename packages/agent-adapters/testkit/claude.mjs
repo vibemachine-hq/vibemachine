@@ -292,6 +292,15 @@ class ClaudeStream {
       case 'thinking':
         await this.assistant([{ type: 'thinking', thinking: step.text, signature: '' }], parent);
         return;
+      case 'context':
+        // A call that read this much context from the cache (VM-1679).
+        await this.assistant(
+          [{ type: 'text', text: 'Reading more context.' }],
+          parent,
+          8,
+          Math.max(0, step.tokens - 10),
+        );
+        return;
       case 'shell': {
         const input = { command: step.command, ...(step.description ? { description: step.description } : {}) };
         const id = await this.toolUse('Bash', input, parent);
@@ -425,7 +434,7 @@ class ClaudeStream {
     return u;
   }
 
-  async assistant(content, parent, outputTokens) {
+  async assistant(content, parent, outputTokens, cacheRead = 0) {
     const out =
       outputTokens ?? content.reduce((n, c) => n + tokens(c.text ?? c.thinking ?? JSON.stringify(c.input ?? '')), 0);
     this.count(out);
@@ -438,7 +447,12 @@ class ClaudeStream {
         role: 'assistant',
         content,
         stop_reason: null,
-        usage: { input_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: out },
+        usage: {
+          input_tokens: 2,
+          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: cacheRead,
+          output_tokens: out,
+        },
       },
       parent_tool_use_id: parent,
       session_id: this.session.id,

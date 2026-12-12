@@ -52,6 +52,7 @@ export function runDeadline(
 }
 
 /**
+ * 409 `context_limit` when a run past its context warning (VM-1679) asks for a task it has not claimed, else
  * 409 `too_late_in_run` when a work run near its deadline asks for a task it has not claimed (`taskId`; null = `task
  * next` found none of its own).
  */
@@ -60,7 +61,7 @@ export function checkRunDeadline(
   project: Project,
   run:
     | (Pick<Run, 'mode' | 'started_at' | 'control' | 'task_ids'> & {
-        stamps?: Pick<Run['stamps'], 'max_run_minutes'> | null;
+        stamps?: (Pick<Run['stamps'], 'max_run_minutes'> & Partial<Pick<Run['stamps'], 'context_warn'>>) | null;
       })
     | undefined,
   taskId: string | null,
@@ -68,6 +69,17 @@ export function checkRunDeadline(
 ): void {
   if (!run) return;
   if (taskId !== null && run.task_ids.includes(taskId)) return;
+  // Past its context warning (VM-1679) a run finishes what it has and ends; a fresh run takes the next task.
+  const warned = run.stamps && 'context_warn' in run.stamps ? run.stamps.context_warn : undefined;
+  if (warned) {
+    throw new HttpError(
+      409,
+      'context_limit',
+      `this run's context reached ~${warned.tokens} tokens (warning at ${warned.threshold}): take no new task; ` +
+        'finish and hand over the tasks you have, write the run summary and end the run (a fresh run continues)',
+      { context_tokens: warned.tokens, threshold: warned.threshold },
+    );
+  }
   const d = runDeadline(repos, project, run);
   if (!d || d.min_minutes_for_new_task === 0) return;
   const left = Math.max(0, Math.floor((d.at - now) / 60_000));

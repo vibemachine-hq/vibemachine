@@ -370,6 +370,47 @@ function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerCha
   return rules.length === policy.rules.length ? out : { ...out, model_policy: { ...policy, rules } };
 }
 
+/**
+ * The controller refresh threshold (`controller.refresh_after_tokens`, else `controller.refresh_after`, task VM-78) is
+ * the controllers' context warning since VM-1679: `context_limits.controller.warn` and `context_limits.global_controller.warn`
+ * (a value set in the same layer wins).
+ */
+function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const c = out.controller;
+  if (!isPlainObject(c) || !('refresh_after' in c || 'refresh_after_tokens' in c)) return out;
+  const { refresh_after: share, refresh_after_tokens: tokens, ...controller } = c;
+  const value =
+    typeof tokens === 'number' && tokens > 0 ? tokens : typeof share === 'number' && share > 0 ? share : null;
+  const context: Record<string, unknown> = isPlainObject(out.context_limits) ? { ...out.context_limits } : {};
+  const set: string[] = [];
+  if (value !== null) {
+    for (const kind of ['controller', 'global_controller']) {
+      const t: Record<string, unknown> = isPlainObject(context[kind]) ? { ...context[kind] } : {};
+      if ('warn' in t) continue;
+      context[kind] = { ...t, warn: value };
+      set.push(`context_limits.${kind}.warn`);
+    }
+  }
+  for (const [key, v] of [
+    ['refresh_after', share],
+    ['refresh_after_tokens', tokens],
+  ] as const) {
+    if (!(key in c)) continue;
+    const from = `controller.${key}`;
+    const used = v === value && value !== null;
+    changes.push({
+      key: from,
+      value: v,
+      use: 'context_limits.controller.warn',
+      note:
+        used && set.length > 0
+          ? `\`${from}\` ${shown(v)} → \`${set.join('`, `')}\` (the controllers' context warning, VM-1679)`
+          : `\`${from}\` ${shown(v)} dropped: ${used ? '`context_limits.*.warn` is set in the same layer' : 'superseded by `context_limits.controller.warn` (VM-1679)'}`,
+    });
+  }
+  return { ...out, controller, ...(set.length > 0 ? { context_limits: context } : {}) };
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -416,6 +457,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateCycle(out, changes);
   out = migrateParallel(out, changes);
   out = migrateModelRules(out, changes);
+  out = migrateRefresh(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({

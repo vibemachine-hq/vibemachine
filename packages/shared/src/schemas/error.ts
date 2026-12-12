@@ -50,6 +50,11 @@ export const ERROR_CODES = [
    * task VM-84): `details {minutes_left, threshold}`; finish and hand over the tasks it has, then end the run.
    */
   'too_late_in_run',
+  /**
+   * A work run past its context warning (`context_limits.<mode>.warn`, 409, VM-1679) asked for a task it has not
+   * claimed: `details {context_tokens, threshold}`; finish and hand over the tasks it has, then end the run.
+   */
+  'context_limit',
   /** A run of a paused project asked for a task it has not claimed (409, task VM-95): finish and end the run. */
   'project_paused',
   /**

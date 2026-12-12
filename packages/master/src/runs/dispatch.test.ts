@@ -547,6 +547,29 @@ describe('NodeRunDispatcher', () => {
     level(undefined);
   });
 
+  it('a work run that ends itself after its context warning ends succeeded "context limit" (VM-1679)', () => {
+    const exit = { type: 'run.exit' as const, exit_code: 0, oom: false, killed: false, at: '2026-11-25T18:05:00.000Z' };
+    const warned = mkRun({ status: 'running' } as never);
+    mdb.repos.runs.update(warned.id, {
+      stamps: {
+        ...warned.stamps,
+        context_warn: { tokens: 310_000, threshold: 300_000, window: 1_000_000, at: '2026-11-25T18:04:00.000Z' },
+      },
+    });
+    dispatcher.onExit(nodeId, { ...exit, run_id: warned.id, outcome: 'succeeded', reason: 'agent finished' });
+    expect(mdb.repos.runs.get(warned.id)).toMatchObject({ status: 'succeeded', reason: 'context limit' });
+    // A failure keeps its own reason; a run without the warning too.
+    const failed = mkRun({ status: 'running' } as never);
+    mdb.repos.runs.update(failed.id, {
+      stamps: { ...failed.stamps, context_warn: { tokens: 1, threshold: 1, window: null, at: exit.at } },
+    });
+    dispatcher.onExit(nodeId, { ...exit, run_id: failed.id, outcome: 'failed', reason: 'exit 1' });
+    expect(mdb.repos.runs.get(failed.id)).toMatchObject({ status: 'failed', reason: 'exit 1' });
+    const plain = mkRun({ status: 'running' } as never);
+    dispatcher.onExit(nodeId, { ...exit, run_id: plain.id, outcome: 'succeeded', reason: 'agent finished' });
+    expect(mdb.repos.runs.get(plain.id)?.reason).toBe('agent finished');
+  });
+
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus('other-node', {

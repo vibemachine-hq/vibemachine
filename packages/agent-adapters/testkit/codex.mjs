@@ -225,6 +225,8 @@ class CodexStream {
       case 'text':
         await this.message(step.text);
         return;
+      case 'context':
+        return; // Claude only (VM-1679)
       case 'thinking':
         this.output += tokens(step.text);
         await this.emit({ type: 'item.completed', item: { id: this.itemId(), type: 'reasoning', text: step.text } });

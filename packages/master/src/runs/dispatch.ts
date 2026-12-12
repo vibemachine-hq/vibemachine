@@ -199,6 +199,9 @@ export const LIMIT_KEPT_PREFIX = 'usage limit';
  */
 export const LIMIT_KEEP_AFTER_S = 300;
 
+/** The end reason of a work run that ended itself after its context warning (VM-1679). */
+export const CONTEXT_LIMIT_REASON = 'context limit';
+
 export function isInteractive(run: Pick<Run, 'mode' | 'takeover'>): boolean {
   return INTERACTIVE_MODES.has(run.mode) || run.takeover === true;
 }
@@ -675,12 +678,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     const reason =
       msg.outcome === 'stopped' && requested
         ? requested
-        : msg.reason ||
-          (interactive && msg.outcome === 'succeeded'
-            ? 'the session ended by itself'
-            : msg.outcome === 'stopped'
-              ? 'stopped on its node'
-              : msg.reason);
+        : // A work run that ended itself after its context warning (VM-1679): the reason the run stats group by.
+          !interactive && msg.outcome === 'succeeded' && run.stamps?.context_warn
+          ? CONTEXT_LIMIT_REASON
+          : msg.reason ||
+            (interactive && msg.outcome === 'succeeded'
+              ? 'the session ended by itself'
+              : msg.outcome === 'stopped'
+                ? 'stopped on its node'
+                : msg.reason);
     // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
     // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
     const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;

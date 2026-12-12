@@ -15,8 +15,9 @@ import {
 import {
   ConfigSchema,
   DEFAULT_CONFIG,
-  REFRESH_FALLBACK_TOKENS,
-  refreshThreshold,
+  contextKind,
+  contextThresholds,
+  CONTEXT_FALLBACK_WINDOW,
   type ConfigOverrides,
 } from './schema.js';
 
@@ -67,9 +68,10 @@ describe('defaults', () => {
       provider: 'claude',
       model: 'claude-opus-5-5',
       effort: 'medium',
-      refresh_after: 0.8,
-      refresh_after_tokens: null,
     });
+    expect(c.context_limits.dev).toEqual({ warn: 300_000, critical: 600_000 });
+    expect(c.context_limits.controller).toEqual({ warn: 400_000, critical: 700_000 });
+    expect(c.context_limits.global_controller.warn).toBe(400_000);
     expect(c.cycle).toEqual({ size: 10, max_hours: 4 });
     expect(c).not.toHaveProperty('alternation');
     expect(c.require_test_verification).toBe(true);
@@ -465,24 +467,29 @@ describe('enum-keyed records in a layer (task VM-100)', () => {
   });
 });
 
-describe('refreshThreshold (task VM-78)', () => {
-  it('takes a share of the window, absolute tokens above 1, the legacy setting first, 150k without a window', () => {
-    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: null }, 1_000_000)).toEqual({
-      tokens: 800_000,
-      source: 'share',
+describe('contextThresholds (task VM-1679)', () => {
+  it('takes tokens capped by a known window, a share of the window when ≤ 1, a 200k window when unknown', () => {
+    const t = { warn: 400_000, critical: 700_000 };
+    expect(contextThresholds(t, 1_000_000)).toEqual({ warn: 400_000, critical: 700_000 });
+    // A 200k session: 80 % / 95 % of the window.
+    expect(contextThresholds(t, 200_000)).toEqual({ warn: 160_000, critical: 190_000 });
+    expect(contextThresholds(t, null)).toEqual({ warn: 400_000, critical: 700_000 });
+    expect(contextThresholds({ warn: 0.5, critical: 0.9 }, 1_000_000)).toEqual({ warn: 500_000, critical: 900_000 });
+    expect(contextThresholds({ warn: 0.5, critical: null }, null)).toEqual({
+      warn: CONTEXT_FALLBACK_WINDOW / 2,
+      critical: null,
     });
-    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: null }, null)).toEqual({
-      tokens: REFRESH_FALLBACK_TOKENS,
-      source: 'fallback',
+    // critical never below warn
+    expect(contextThresholds({ warn: 300_000, critical: 0.1 }, 1_000_000)).toEqual({
+      warn: 300_000,
+      critical: 300_000,
     });
-    expect(refreshThreshold({ refresh_after: 120_000, refresh_after_tokens: null }, 1_000_000)).toEqual({
-      tokens: 120_000,
-      source: 'tokens',
-    });
-    expect(refreshThreshold({ refresh_after: 0.8, refresh_after_tokens: 800 }, 1_000_000)).toEqual({
-      tokens: 800,
-      source: 'tokens',
-    });
+  });
+
+  it("maps the internal project's controller to the global controller", () => {
+    expect(contextKind('controller', true)).toBe('global_controller');
+    expect(contextKind('controller')).toBe('controller');
+    expect(contextKind('dev', true)).toBe('dev');
   });
 });
 

@@ -1569,7 +1569,10 @@ modes:
 # derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
 #   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
-controller: { provider: claude, model: claude-opus-5-5, effort: medium, refresh_after: 0.8, refresh_after_tokens: null }   # refresh_after: ≤ 1 share of the context window, > 1 tokens; refresh_after_tokens (legacy) wins when set (task VM-78)
+controller: { provider: claude, model: claude-opus-5-5, effort: medium }
+context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
+  dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
+  controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
 cycle: { size: 10, max_hours: 4 }   # work cycles (§6.2, VM-1606): dev room, the cycle_full gate and when a test pass starts
 require_test_verification: true
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
@@ -1980,6 +1983,19 @@ and the project header shows a pill (`cycle 4 · 3/10`, `· testing 3`). **Conte
 setting — a dev run whose last reported context (`context_tokens / context_window`) is above 60 % gets 409
 `context_full {context_tokens, context_window, share}` from `tasks/next` for any task that is not its own: it finishes,
 hands over and ends; a fresh run takes the next task.
+
+**Context thresholds** (VM-1679): `context_limits.<kind>` sets `warn` and `critical` per session kind (`dev`, `test`,
+`merge`, `research`, `design`, `controller`, `chat`, `global_controller`): tokens of the session's current context, or
+a share of its context window when ≤ 1; an absolute value is capped at 80 % (`warn`) / 95 % (`critical`) of a known
+window, so the defaults (work modes 300k/600k, side modes and controllers 400k/700k) also fit 200k sessions; without a
+known window a share applies to 200k. The master checks them whenever a transcript reports the session's context. An
+unattended run past `warn` is steered once ("context N of M: finish the current step, commit, push, update the
+handoffs and end"; `stamps.context_warn {tokens, threshold, window, at}`, event `run.steer`), takes no new task (409
+`context_limit {context_tokens, threshold}` from `tasks/next` and `start` for a task it has not claimed) and, when it
+ends succeeded, ends with the reason `context limit`; the scheduler's next run continues from its handoff. Past
+`critical` it gets a soft stop (§17.19, kind `context`, "context critical: …") — not a failure. Controllers and chats
+are refreshed at their `warn` (above). Codex takes the steer at its next turn (§6.6). The internal 60 % guard
+(`context_full`) stays as the safety net.
 
 **Pause after cycle** (task VM-945): the Pause control's dropdown (*Pause now* / *Pause after cycle*), `vibem project
 pause --after-cycle [--fixups include]` or `vibem pause-point add --after-cycle` add a pause point of kind `cycle` over
@@ -2909,12 +2925,14 @@ event's `data.placement`.
   a running session is never cut off mid-turn. Task VM-78: the context is the session's **current** context
   (`run.context_tokens`: the latest model call's prompt — uncached + cache read + cache write — plus its output, from
   the adapters' `context` event; a compaction resets it until the next call; sessions without it fall back to the old
-  estimate `usage.input + cache_write + output`). The threshold is `controller.refresh_after`: ≤ 1 a share of the
-  session's context window (default 0.8), > 1 tokens; the legacy `refresh_after_tokens` still wins when set. The
+  estimate `usage.input + cache_write + output`). The threshold is the controller's context warning
+  (`context_limits.controller.warn`, `global_controller` for the global controller; VM-1679, which replaced
+  `controller.refresh_after(_tokens)`): ≤ 1 a share of the session's context window, else tokens (default 400k) capped
+  at 80 % of a known window. The
   window (`run.context_window`) is what the provider reports (Claude `modelUsage.<model>.contextWindow` of each result;
   a new session starts with the last one known for its account and model), else a per-provider fallback table in
   `packages/agent-adapters` (`contextWindowOf`: Claude 200k, Codex 272k — Codex reports none); with no window at all
-  a share falls back to 150k. The chat status bar's meter shows `used / window` with a tick at the threshold (yellow
+  a share applies to an assumed 200k window. The chat status bar's meter shows `used / window` with a tick at the threshold (yellow
   past it, red from 95 % of the window; without a window the threshold is the limit, marked "(refresh)"), its tooltip
   names model, window and where the threshold comes from; past the threshold a note under the bar says when the
   refresh happens (next message, once idle) and offers **Fresh context now**. Manual chats show the window only.
@@ -4807,7 +4825,8 @@ call and against the rate, never against the content guards (tasks, inbox items,
 **Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
 (task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
 steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run
-(`stamps.soft_stop {kind: guard|budget|controller|system, reason, actor, at, until}`, event `run.steer`); 2 minutes
+(`stamps.soft_stop {kind: guard|budget|controller|system|context, reason, actor, at, until}`, event `run.steer`;
+`context` = past the critical context threshold, VM-1679); 2 minutes
 later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
 node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
 usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during

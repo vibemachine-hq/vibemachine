@@ -227,7 +227,7 @@ describe('controller chat (task 406)', () => {
           load={() => Promise.reject(new Error('unused'))}
           send={() => Promise.reject(new Error('unused'))}
           refresh={() => Promise.reject(new Error('unused'))}
-          refreshConfig={{ refresh_after: 0.8, refresh_after_tokens: null }}
+          refreshConfig={{ warn: 0.8, critical: null }}
           scope="controller:shop"
           intro={null}
           placeholder="Ask"
@@ -238,12 +238,12 @@ describe('controller chat (task 406)', () => {
     expect(html).toMatch(/class="@container sticky top-\[calc\(var\(--vm-head,0px\)-20px\)\]/);
     expect(html).toContain('title="Running — your message goes straight into the session."');
     expect(html).toMatch(/aria-live="polite">Running — your message goes straight/);
-    // Context lives in the bar now, no longer in the composer; without a known window the threshold (150k fallback)
-    // is the limit, and past it the bar explains when the refresh happens and offers it now (VM-78).
-    expect(html).toMatch(/165k<span[^>]*> \/ 150k<\/span>/);
+    // Context lives in the bar now, no longer in the composer; without a known window the threshold (80 % of the
+    // assumed 200k, VM-1679) is the limit, and past it the bar explains when the refresh happens and offers it now.
+    expect(html).toMatch(/165k<span[^>]*> \/ 160k<\/span>/);
     expect(html).toContain('text-yellow');
     expect(html).toMatch(/aria-label="Fresh context"[^>]*><svg/);
-    expect(html).toContain('Context past the refresh threshold (150k)');
+    expect(html).toContain('Context past the refresh threshold (160k)');
     expect(html).toContain('A running session is never cut off');
     expect(html).toContain('Fresh context now');
   });

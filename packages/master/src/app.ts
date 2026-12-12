@@ -3783,6 +3783,27 @@ export async function buildApp({
     });
     app.addHook('onClose', async () => clearInterval(wakeTimer));
   }
+  // Context thresholds of work runs (VM-1679): checked when the transcript reports the session's context.
+  if (runService && bus) {
+    const runs = runService;
+    const checking = new Set<string>();
+    const off = bus.subscribe((event) => {
+      if (event.type !== 'run.event') return;
+      // An ephemeral event: the run is in its data, not on the envelope.
+      const data = event.data as { run_id?: string; entries?: { events?: { kind?: string }[] }[] } | undefined;
+      const runId = data?.run_id;
+      if (!runId || checking.has(runId)) return;
+      if (!data.entries?.some((e) => e.events?.some((ev) => ev.kind === 'context'))) return;
+      const run = db?.repos.runs.get(runId) as Run | undefined;
+      if (!run) return;
+      checking.add(runId);
+      void runs
+        .checkContext(run)
+        .catch((err: unknown) => app.log.warn({ err, run_id: runId }, 'checking the context thresholds failed'))
+        .finally(() => checking.delete(runId));
+    });
+    app.addHook('onClose', async () => void off());
+  }
   // Work runs kept on a usage limit resume after the reset or on another account of the provider (VM-1677).
   if (db && runService && accountService && nodeService) {
     const runs = runService;

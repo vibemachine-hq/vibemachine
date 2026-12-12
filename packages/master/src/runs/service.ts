@@ -47,7 +47,8 @@ import {
   type Task,
   type RunRuntime,
   type ScheduledMode,
-  refreshThreshold,
+  contextKind,
+  contextThresholds,
   ownerTimeZone,
   dangerActive,
   serviceAmounts,
@@ -1179,6 +1180,83 @@ export class RunService {
       data: { text: softStopMessage(why), soft_stop: { kind, reason: why } } as unknown as JsonObject,
     });
     return updated;
+  }
+
+  /**
+   * Context thresholds of unattended runs (VM-1679, `context_limits.<mode>`), checked as the transcript reports the
+   * session's context: past `warn` the run is steered once to finish its step, commit, push, hand over and end
+   * (`stamps.context_warn`; no new task, a succeeded end says "context limit"); past `critical` it gets a soft stop
+   * (kind `context`, not a failure). Controllers and chats are refreshed instead (`controllerSayNow`). Returns what it
+   * did.
+   */
+  async checkContext(run: Run): Promise<'warn' | 'critical' | null> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (fresh.status !== 'running' || fresh.takeover || !fresh.node_id) return null;
+    if (fresh.mode === 'controller' || fresh.mode === 'chat') return null;
+    if (typeof fresh.context_tokens !== 'number' || fresh.stamps?.soft_stop) return null;
+    let project: Project;
+    try {
+      project = this.projectOf(fresh);
+    } catch {
+      return null;
+    }
+    let limits;
+    try {
+      limits = this.config(project).context_limits[contextKind(fresh.mode, project.internal)];
+    } catch {
+      return null; // an invalid config never stops work
+    }
+    const window = sessionContextWindow(fresh);
+    const t = contextThresholds(limits, window);
+    const used = fresh.context_tokens;
+    const of = window ? ` of ${window}` : '';
+    if (t.critical !== null && used >= t.critical) {
+      const stopped = await this.softStop(
+        fresh,
+        'context',
+        'system',
+        `context critical: ~${used}${of} tokens ≥ ${t.critical}`,
+      );
+      // Past the warning too: no new task, and a succeeded end says "context limit".
+      if (!ENDED_RUN_STATUSES.has(stopped.status) && !stopped.stamps?.context_warn) {
+        this.opts.repos.runs.update(run.id, {
+          stamps: {
+            ...stopped.stamps,
+            context_warn: { tokens: used, threshold: t.warn, window, at: new Date(this.now()).toISOString() },
+          },
+        });
+      }
+      return 'critical';
+    }
+    if (used < t.warn || fresh.stamps?.context_warn || !this.dispatcher?.steer) return null;
+    const text = contextWarnMessage(used, window, t.warn);
+    try {
+      await this.dispatcher.steer(fresh, text, 'system');
+    } catch (err) {
+      this.opts.log?.('context warning: the steer message failed', {
+        run_id: fresh.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    }
+    const latest = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+    if (ENDED_RUN_STATUSES.has(latest.status)) return null;
+    this.opts.repos.runs.update(run.id, {
+      stamps: {
+        ...latest.stamps,
+        context_warn: { tokens: used, threshold: t.warn, window, at: new Date(this.now()).toISOString() },
+      },
+    });
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor: 'system',
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: context ~${used}${of} tokens ≥ ${t.warn}; asked to hand over and end`,
+      data: { text, context_warn: { tokens: used, threshold: t.warn } } as unknown as JsonObject,
+    });
+    return 'warn';
   }
 
   /**
@@ -2368,10 +2446,14 @@ export class RunService {
       await this.dangerChanged(project);
       current = null;
     }
-    // Automatic refresh (task 78): an idle session past `controller.refresh_after_tokens` is ended with a summary and
-    // the message starts a fresh one. A running session is never cut off mid-turn; it is refreshed once idle.
+    // Automatic refresh (task 78): an idle session past its context warning (`context_limits.controller.warn`,
+    // `global_controller` for the internal project, VM-1679) is ended with a summary and the message starts a fresh
+    // one. A running session is never cut off mid-turn; it is refreshed once idle.
     if (current?.status === 'idle') {
-      const limit = refreshThreshold(this.config(project).controller, sessionContextWindow(current)).tokens;
+      const limit = contextThresholds(
+        this.config(project).context_limits[contextKind('controller', project.internal)],
+        sessionContextWindow(current),
+      ).warn;
       const used = sessionContextTokens(current);
       const why =
         used >= limit
@@ -3371,6 +3453,16 @@ function describeControl(a: RunControlAction): string {
 }
 
 /** The steer message of a soft stop (VM-1656). */
+/** The steer of a work run past its context warning (VM-1679). */
+export function contextWarnMessage(used: number, window: number | null, warn: number): string {
+  const k = (n: number) => `${Math.round(n / 1000)}k`;
+  return (
+    `[VibeMachine] Context ${k(used)}${window ? ` of ${k(window)}` : ''} tokens (past the warning at ${k(warn)}): ` +
+    'finish the current step, commit, push, update the handoffs of your tasks and end the run. Take no new task ' +
+    '(`vibem next` answers `context_limit`); a fresh run continues from your handoff.'
+  );
+}
+
 export function softStopMessage(why: string): string {
   return (
     `[VibeMachine] Stop now (${why}): commit your work, write the handoffs of your tasks and the run summary, then ` +

@@ -4983,3 +4983,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a new column. Keeping a limited run's provider session and resuming it after the reset or on another account needs
   the node to keep the session and worktree of an autonomous run and to move the session between accounts under the
   one-writer rule (SPEC §17.30); that is node work verified with the cluster IT, and it goes to its own task.
+- 2026-12-12 (task VM-1679): **context thresholds are a block of their own, `context_limits`, absolute tokens capped by
+  the window.** `context` already holds the prompt builder's dynamic budgets, so the per-kind thresholds got a new
+  name rather than a mixed namespace. Absolute defaults (300k work runs, 400k controllers) follow the task; a session
+  whose window is smaller (200k Claude models) would never reach them, so an absolute value is capped at 80 % (`warn`)
+  / 95 % (`critical`) of a known window instead of a separate per-window table. `controller.refresh_after(_tokens)`
+  moves to `context_limits.controller.warn` and `global_controller.warn` (tokens first, like its old precedence) with
+  an owner notice. A run past `critical` is stamped past `warn` too, so it takes no new task and a succeeded end in
+  its soft-stop window still says "context limit". The run-stats grouping, the meter's warn/critical ticks for work
+  runs and the controller's refresh right after a turn past `critical` are a follow-up task.

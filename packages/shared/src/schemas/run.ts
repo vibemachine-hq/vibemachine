@@ -111,7 +111,7 @@ export type RunMcpStamp = z.infer<typeof RunMcpStamp>;
 /** How long a soft stop waits for the run to commit and hand off before the hard stop (VM-1656). */
 export const SOFT_STOP_MS = 2 * 60_000;
 /** Who asked for a soft stop (VM-1656). */
-export type SoftStopKind = 'guard' | 'budget' | 'controller' | 'system';
+export type SoftStopKind = 'guard' | 'budget' | 'controller' | 'system' | 'context';
 
 export const RunStamps = named(
   'RunStamps',
@@ -184,16 +184,25 @@ export const RunStamps = named(
     /**
      * A soft stop (VM-1656, SPEC §17.19): a stop that is not the owner's was steered into the session ("stop now:
      * commit, write the handoff, end") at `at`; the hard stop follows at `until` unless the run ended before. `kind`
-     * says who asked (`guard`, `budget`, `controller`, `system`). Absent when the run had none.
+     * says who asked (`guard`, `budget`, `controller`, `system`; `context` = past the critical context threshold,
+     * VM-1679). Absent when the run had none.
      */
     soft_stop: z
       .object({
-        kind: z.enum(['guard', 'budget', 'controller', 'system']),
+        kind: z.enum(['guard', 'budget', 'controller', 'system', 'context']),
         reason: z.string(),
         actor: z.string(),
         at: z.string(),
         until: z.string(),
       })
+      .optional(),
+    /**
+     * The context warning (VM-1679, `context_limits.<mode>.warn`): the session's context reached `tokens` of the
+     * `threshold` at `at` and the run was told to finish its step, hand over and end; it takes no new task (409
+     * `context_limit`) and a succeeded end says "context limit". Absent when the run never reached it.
+     */
+    context_warn: z
+      .object({ tokens: z.int(), threshold: z.int(), window: z.int().nullable(), at: z.string() })
       .optional(),
     /**
      * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none

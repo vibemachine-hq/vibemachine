@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePageStatus } from '../../ui/StatusStrip.js';
 import { STATUS_ORDER } from '../../ui/status.js';
 import {
-  refreshThreshold,
+  contextThresholds,
   type ActivityEvent,
   type ControllerPendingList,
   type MessageAttachment,
@@ -375,8 +375,10 @@ export function ControllerChat({
   const meter = useMemo(() => {
     const window = run?.context_window ?? null;
     if (!refreshConfig) return { window, threshold: null, source: null };
-    const t = refreshThreshold(refreshConfig, window);
-    return { window, threshold: t.tokens, source: t.source };
+    // The controllers' context warning (VM-1679): tokens, or a share of the window when ≤ 1.
+    const t = contextThresholds(refreshConfig, window);
+    const source = refreshConfig.warn > 1 ? 'tokens' : window ? 'share' : 'fallback';
+    return { window, threshold: t.warn, source } as const;
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
   // The phone frame's status strip (VM-1626) takes the node-offline line and the refresh-threshold note.
@@ -1015,15 +1017,18 @@ export async function hasControllerSession(projectId: string): Promise<boolean> 
   return recent.some((r) => !RUN_ENDED.has(r.status));
 }
 
-export function refreshAfter(doc: { effective?: unknown } | undefined): RefreshConfig | undefined {
-  const c = (doc?.effective as { controller?: { refresh_after?: unknown; refresh_after_tokens?: unknown } } | undefined)
-    ?.controller;
-  if (!c) return undefined;
-  return {
-    ...(typeof c.refresh_after === 'number' && c.refresh_after > 0 ? { refresh_after: c.refresh_after } : {}),
-    refresh_after_tokens:
-      typeof c.refresh_after_tokens === 'number' && c.refresh_after_tokens > 0 ? c.refresh_after_tokens : null,
-  };
+/**
+ * The controllers' context thresholds in an effective config document (VM-1679, `context_limits.controller`, or
+ * `global_controller` for the global controller); undefined when the document has none.
+ */
+export function refreshAfter(
+  doc: { effective?: unknown } | undefined,
+  kind: 'controller' | 'global_controller' = 'controller',
+): RefreshConfig | undefined {
+  const c = (doc?.effective as { context_limits?: Record<string, { warn?: unknown; critical?: unknown }> } | undefined)
+    ?.context_limits?.[kind];
+  if (!c || typeof c.warn !== 'number' || c.warn <= 0) return undefined;
+  return { warn: c.warn, critical: typeof c.critical === 'number' && c.critical > 0 ? c.critical : null };
 }
 
 /** The controller model of the next session (VM-708). */
@@ -1045,9 +1050,10 @@ export function controllerModel(doc: { effective?: unknown } | undefined): NextM
   };
 }
 
+/** The context thresholds of a controller session (VM-1679): tokens, or a share of the window when ≤ 1. */
 export interface RefreshConfig {
-  refresh_after?: number;
-  refresh_after_tokens: number | null;
+  warn: number;
+  critical: number | null;
 }
 
 /**
@@ -1280,11 +1286,11 @@ export function ContextMeter({
   const fill = { muted: 'bg-tx3', yellow: 'bg-yellow', red: 'bg-red' }[tone];
   const sourceText =
     source === 'share'
-      ? 'a share of the window (controller.refresh_after)'
+      ? 'a share of the window (context warning)'
       : source === 'tokens'
-        ? 'a fixed size (controller settings)'
+        ? 'the context warning (controller settings)'
         : source === 'fallback'
-          ? 'the fallback (window not known yet)'
+          ? 'a share of a 200k window (window not known yet)'
           : null;
   const title = [
     `Current context of this session${model ? ` (${model})` : ''}: ${reset ? 'not measured since the compaction' : kTokens(used)}`,

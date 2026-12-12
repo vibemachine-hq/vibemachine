@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SCHEDULED_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
+import { SCHEDULED_MODES, SESSION_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
 import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
@@ -185,6 +185,10 @@ export const RUNTIME_MAPPED_FORBID = [
   'sudo',
   'system_packages',
 ] as const satisfies readonly (typeof PROMPT_FORBIDDABLE)[number][];
+/** The session kinds with context thresholds (task VM-1679): every session mode plus the global controller. */
+export const CONTEXT_KINDS = [...SESSION_MODES, 'global_controller'] as const;
+/** One kind's context thresholds (task VM-1679): tokens, or a share of the context window when ≤ 1. */
+const contextThreshold = z.strictObject({ warn: z.number().positive(), critical: z.number().positive().nullable() });
 /** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value, research: value, design: value } satisfies Record<
@@ -328,14 +332,25 @@ function build() {
       provider,
       model: z.string().min(1),
       effort: z.enum(EFFORTS),
-      /**
-       * Automatic refresh threshold (task VM-78): ≤ 1 = a share of the session's context window (default 0.8), > 1 =
-       * absolute tokens. Without a known window a share falls back to {@link REFRESH_FALLBACK_TOKENS}.
-       */
-      refresh_after: z.number().positive(),
-      /** Absolute threshold of before VM-78; when set it still wins over `refresh_after`. */
-      refresh_after_tokens: z.number().int().positive().nullable(),
     }),
+    /**
+     * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
+     * context, or a share of its context window when ≤ 1. A work run past `warn` is told to finish its step, hand
+     * over and end (no new task; it ends succeeded "context limit"); past `critical` it gets a soft stop. A
+     * controller is refreshed past `warn` once idle and right after the turn past `critical`. An absolute threshold
+     * never exceeds 80 % (`warn`) / 95 % (`critical`) of a known window; `critical` null = none. See
+     * {@link contextThresholds}.
+     */
+    context_limits: z.strictObject({
+      dev: contextThreshold,
+      test: contextThreshold,
+      merge: contextThreshold,
+      research: contextThreshold,
+      design: contextThreshold,
+      controller: contextThreshold,
+      chat: contextThreshold,
+      global_controller: contextThreshold,
+    } satisfies Record<ContextKind, typeof contextThreshold>),
     /**
      * Work cycles (task VM-1606, proposal VM-1592 §4.5): a cycle is a batch of at most `size` tasks dev runs take and
      * one test pass verifies. Room = `size` − the tasks in the filling cycle (dev tasks in progress or in review, not
@@ -1518,8 +1533,16 @@ export const DEFAULT_CONFIG: Config = {
     provider: 'claude',
     model: 'claude-opus-5-5',
     effort: 'medium',
-    refresh_after: 0.8,
-    refresh_after_tokens: null,
+  },
+  context_limits: {
+    dev: { warn: 300_000, critical: 600_000 },
+    test: { warn: 300_000, critical: 600_000 },
+    merge: { warn: 300_000, critical: 600_000 },
+    research: { warn: 400_000, critical: 700_000 },
+    design: { warn: 400_000, critical: 700_000 },
+    controller: { warn: 400_000, critical: 700_000 },
+    chat: { warn: 400_000, critical: 700_000 },
+    global_controller: { warn: 400_000, critical: 700_000 },
   },
   cycle: { size: 10, max_hours: 4 },
   require_test_verification: true,
@@ -1959,21 +1982,33 @@ export const DEFAULT_CONFIG: Config = {
   history: { retention_days: { task: 90, project: null, milestone: null, config: null } },
 };
 
-/** Threshold when the share cannot be applied: no context window known for the session's model (task VM-78). */
-export const REFRESH_FALLBACK_TOKENS = 150_000;
+/** A share threshold without a known context window: the window assumed (task VM-78/VM-1679). */
+export const CONTEXT_FALLBACK_WINDOW = 200_000;
+/** An absolute threshold never goes past this share of a known window (task VM-1679). */
+export const CONTEXT_CAP = { warn: 0.8, critical: 0.95 } as const;
+
+/** A session kind with context thresholds (task VM-1679). */
+export type ContextKind = (typeof CONTEXT_KINDS)[number];
+
+/** The thresholds of a session kind: the project controller of the internal project is the global controller. */
+export function contextKind(mode: string, internal = false): ContextKind {
+  if (mode === 'controller' && internal) return 'global_controller';
+  return (CONTEXT_KINDS as readonly string[]).includes(mode) ? (mode as ContextKind) : 'chat';
+}
 
 /**
- * The controller's automatic refresh threshold for a session (task VM-78): the legacy absolute
- * `refresh_after_tokens` when set, else `refresh_after` (a share of `window`, or absolute tokens when > 1); a share
- * without a known window falls back to {@link REFRESH_FALLBACK_TOKENS}.
+ * A session's context thresholds in tokens (task VM-1679): a value ≤ 1 is a share of `window` (of
+ * {@link CONTEXT_FALLBACK_WINDOW} when unknown), above 1 absolute tokens capped at {@link CONTEXT_CAP} of a known
+ * window, so a 400k threshold still applies to a 200k session. `critical` is never below `warn`; null = none.
  */
-export function refreshThreshold(
-  c: { refresh_after?: number | undefined; refresh_after_tokens?: number | null | undefined },
+export function contextThresholds(
+  t: { warn: number; critical: number | null },
   window: number | null | undefined,
-): { tokens: number; source: 'tokens' | 'share' | 'fallback' } {
-  if (c.refresh_after_tokens) return { tokens: c.refresh_after_tokens, source: 'tokens' };
-  const r = c.refresh_after ?? 0.8;
-  if (r > 1) return { tokens: Math.round(r), source: 'tokens' };
-  if (window && window > 0) return { tokens: Math.round(window * r), source: 'share' };
-  return { tokens: REFRESH_FALLBACK_TOKENS, source: 'fallback' };
+): { warn: number; critical: number | null } {
+  const known = window && window > 0 ? window : null;
+  const at = (v: number, cap: number): number =>
+    v <= 1 ? Math.round((known ?? CONTEXT_FALLBACK_WINDOW) * v) : Math.round(known ? Math.min(v, known * cap) : v);
+  const warn = at(t.warn, CONTEXT_CAP.warn);
+  const critical = t.critical === null ? null : Math.max(warn, at(t.critical, CONTEXT_CAP.critical));
+  return { warn, critical };
 }

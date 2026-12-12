@@ -77,9 +77,41 @@ export const CONFIG_SHAPE: ConfigShape = {
   "controller": {
     "provider": true,
     "model": true,
-    "effort": true,
-    "refresh_after": true,
-    "refresh_after_tokens": true
+    "effort": true
+  },
+  "context_limits": {
+    "dev": {
+      "warn": true,
+      "critical": true
+    },
+    "test": {
+      "warn": true,
+      "critical": true
+    },
+    "merge": {
+      "warn": true,
+      "critical": true
+    },
+    "research": {
+      "warn": true,
+      "critical": true
+    },
+    "design": {
+      "warn": true,
+      "critical": true
+    },
+    "controller": {
+      "warn": true,
+      "critical": true
+    },
+    "chat": {
+      "warn": true,
+      "critical": true
+    },
+    "global_controller": {
+      "warn": true,
+      "critical": true
+    }
   },
   "cycle": {
     "size": true,

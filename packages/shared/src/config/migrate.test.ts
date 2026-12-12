@@ -326,3 +326,40 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
     expect(reasons).toContain('size S: cheaper model');
   });
 });
+
+describe('context thresholds (VM-1679)', () => {
+  it('controller.refresh_after(_tokens) → the controllers context warning, tokens first, with notes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      controller: { refresh_after: 0.7, refresh_after_tokens: 250_000, effort: 'high' },
+    });
+    expect(doc).toEqual({
+      controller: { effort: 'high' },
+      context_limits: { controller: { warn: 250_000 }, global_controller: { warn: 250_000 } },
+    });
+    expect(changes.map((c) => c.key)).toEqual(['controller.refresh_after', 'controller.refresh_after_tokens']);
+    expect(changes[0]!.note).toContain('superseded');
+    expect(changes[1]!.note).toContain('`context_limits.controller.warn`, `context_limits.global_controller.warn`');
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+  });
+
+  it('a share alone moves as the share; a warn set in the same layer wins; an emptied controller goes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      controller: { refresh_after: 0.6 },
+      context_limits: { controller: { warn: 0.5 } },
+    });
+    expect(doc).toEqual({ context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.6 } } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]!.note).toContain('`context_limits.global_controller.warn`');
+    const both = migrateConfigLayer({
+      controller: { refresh_after: 0.6 },
+      context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.4 } },
+    });
+    expect(both.doc).toEqual({ context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.4 } } });
+    expect(both.changes[0]!.note).toContain('is set in the same layer');
+    expect(resolveConfig({ global: doc as never }).config.context_limits.global_controller).toEqual({
+      warn: 0.6,
+      critical: 700_000,
+    });
+  });
+});

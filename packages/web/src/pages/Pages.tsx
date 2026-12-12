@@ -55,7 +55,7 @@ export function ControllerPage() {
         compact={async (instructions) =>
           (await api.ops.compactGlobalController({ body: instructions ? { instructions } : {} })) as Run
         }
-        refreshConfig={refreshAfter(config.data)}
+        refreshConfig={refreshAfter(config.data, 'global_controller')}
         nextModel={controllerModel(config.data)}
         scope="controller:global"
         confirmActor="controller:global"
