@@ -366,6 +366,11 @@ export const NodeHeartbeat = named(
     temperature: z.number().nullable().optional(),
     throttling: z.string().nullable().optional(),
     running_runs: z.array(z.string()).optional(),
+    /**
+     * Running runs a restarted node process re-adopts (VM-1661: Docker runs whose session lives only in its container);
+     * a node update waits only for the others. Absent from older nodes = none.
+     */
+    adoptable_runs: z.array(z.string()).optional(),
     docker_ok: z.boolean().optional(),
     /** Run runtimes the node offers (task 467); absent from older nodes = `docker` only. */
     runtimes: z.array(z.enum(['docker', 'host'])).optional(),

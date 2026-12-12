@@ -2386,7 +2386,12 @@ export async function buildApp({
                         : []),
                       // Run token and identity (task 268); `runDispatcher` exists by the time a node asks.
                       // An automation script (no run row, task 356) gets only its git credentials, no run token.
-                      (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
+                      (run: {
+                        id: string;
+                        project_id: string;
+                        node_id: string;
+                        adopt?: boolean;
+                      }): Record<string, string> =>
                         !db.repos.runs.get(run.id)
                           ? { ...nodeScripts?.sessionEnv(run.id), ...terminalService?.sessionEnv(run.id) }
                           : runDispatcher
@@ -2416,7 +2421,10 @@ export async function buildApp({
                         : []),
                     ],
                   });
-                  return (nodeId: string, runId: string, channel: NodeChannelInfo) => {
+                  return (nodeId: string, runId: string, channel: NodeChannelInfo, opts?: { adopt?: boolean }) => {
+                    // A restarted node re-adopts a running run (VM-1661): the env without a new run token or MCP
+                    // tokens (the session keeps its own), after the same checks as a start.
+                    if (opts?.adopt) return sessions.forRun(nodeId, runId, channel, { adopt: true });
                     // A limits refresh of an account (task 541): only that account's credential.
                     if (accountProbes?.has(runId)) return accountProbes.sessionEnv(nodeId, runId, channel);
                     // A workspace terminal a restarted node salvages (task 498) gets fresh git tokens first.

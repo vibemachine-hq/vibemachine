@@ -87,6 +87,27 @@ describe('TranscriptSpool', () => {
     expect(await readdir(dir)).toEqual([]);
   });
 
+  it('a run the restarted node re-adopts (VM-1661) stays open: its next lines continue the seq, also when all was acked', async () => {
+    const a = new TranscriptSpool(dir);
+    await a.append(RUN, 'l1', []);
+    await a.append(RUN, 'l2', []);
+    await a.ack(RUN, 2); // fully acked, never closed: the process died while the session ran on
+    const b = new TranscriptSpool(dir);
+    b.reopen(RUN); // before the first load, as the node does
+    await b.load();
+    expect((await b.append(RUN, 'l3', [])).seq).toBe(3);
+    expect(await readdir(dir)).not.toContain(`${RUN}.closed`);
+    // After a load that closed it (a late reopen): open again, the marker goes.
+    const c = new TranscriptSpool(dir);
+    await c.load();
+    expect(await readdir(dir)).toContain(`${RUN}.closed`);
+    c.reopen(RUN);
+    expect((await c.append(RUN, 'l4', [])).seq).toBe(4);
+    await c.ack(RUN, 4);
+    expect(await readdir(dir)).not.toContain(`${RUN}.closed`);
+    expect(await readdir(dir)).toContain(`${RUN}.jsonl`);
+  });
+
   it('cuts overlong lines', async () => {
     const spool = new TranscriptSpool(dir);
     const e = await spool.append(RUN, 'x'.repeat(300 * 1024), []);

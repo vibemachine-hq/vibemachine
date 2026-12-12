@@ -383,9 +383,9 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 46 (VM-1534) only adds the streamed test machine copies (`test_machine.copy.*`); a 45 node keeps every
+    // Protocol 47 (VM-1661) only adds `secrets.request.adopt` (a 46 node never re-adopts runs); a 46 node keeps every
     // other message. The pin makes the next protocol bump re-check what N-1 keeps.
-    expect(PROTOCOL_VERSION - 1).toBe(45);
+    expect(PROTOCOL_VERSION - 1).toBe(46);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
     expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(PROTOCOL_VERSION - 1);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).

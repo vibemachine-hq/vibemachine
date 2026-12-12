@@ -569,6 +569,11 @@ describe('NodeRunDispatcher', () => {
     expect(env).toMatchObject({ VIBEM_RUN_ID: run.id, VIBEM_NODE: nodeId, VIBEM_PROJECT: 'alpha' });
     expect(tokens.resolve(env.VIBEM_TOKEN)?.grant).toEqual({ kind: 'run', run: run.id, project: project.id });
     expect(redactor.redactString(`t=${env.VIBEM_TOKEN}`)).not.toContain(env.VIBEM_TOKEN);
+    // A restarted node re-adopting the session (VM-1661): no new token, and the session's own stays valid.
+    const adopted = dispatcher.sessionEnv({ id: run.id, project_id: project.id, node_id: nodeId, adopt: true });
+    expect(adopted).toMatchObject({ VIBEM_RUN_ID: run.id, VIBEM_NODE: nodeId, VIBEM_PROJECT: 'alpha' });
+    expect(adopted.VIBEM_TOKEN).toBeUndefined();
+    expect(tokens.resolve(env.VIBEM_TOKEN)?.grant).toEqual({ kind: 'run', run: run.id, project: project.id });
 
     const exit = {
       type: 'run.exit' as const,

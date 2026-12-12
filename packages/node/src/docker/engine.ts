@@ -314,6 +314,25 @@ export class DockerEngine {
   }
 
   /**
+   * The whole log of a container, then everything it writes (`follow=1`, no tail; VM-1661: a re-adopted run reads the
+   * output its node missed): the raw multiplexed stream (frames unless the container has a TTY). Ends when the
+   * container stops; no socket timeout.
+   */
+  async logStream(id: string): Promise<Readable> {
+    const res = await this.raw(
+      'GET',
+      `/containers/${encodeURIComponent(id)}/logs?stdout=1&stderr=1&follow=1`,
+      undefined,
+      {},
+      0,
+    );
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `logs: ${(await readAll(res)).trim()}`);
+    }
+    return res;
+  }
+
+  /**
    * Runs a short command in a running container and returns its stdout (`POST /containers/{id}/exec` + start;
    * task 183). Output beyond `maxBytes` is dropped; stderr is ignored.
    */

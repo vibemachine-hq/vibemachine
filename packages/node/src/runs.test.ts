@@ -15,6 +15,7 @@ import {
   type NodeRunStepMessage,
 } from '@vibem/shared';
 import { FakeRuntime } from '@vibem/shared/testing';
+import type { Runtime, RuntimeExit, RuntimeHandle, RuntimeInstance } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
 import {
@@ -4449,7 +4450,7 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
   const stateFile = () => join(tmp, 'run-state', `${RUN}.json`);
   let order: string[];
   let pushFails: boolean;
-  function executorWith(rt: FakeRuntime, extra: Partial<RunExecutorOptions> = {}): RunExecutor {
+  function executorWith(rt: Runtime, extra: Partial<RunExecutorOptions> = {}): RunExecutor {
     return new RunExecutor({
       runtime: rt,
       workspace: {
@@ -4738,6 +4739,232 @@ describe('salvage of lost runs after a node restart (VM-155)', () => {
     await ex.start(run({ repos: [repo, ref] }));
     await until(() => exitReport() !== undefined);
     expect(existsSync(stateFile())).toBe(false);
+  });
+
+  describe('re-adoption of running Docker runs (VM-1661)', () => {
+    /** Docker-like run containers that outlive the node process: a later executor adopts them by id. */
+    class Containers implements Runtime {
+      readonly name = 'docker';
+      readonly capabilities = {
+        isolation: 'container' as const,
+        resourceLimits: true,
+        networkPolicy: true,
+        gpu: false,
+        inspect: true,
+      };
+      readonly boxes = new Map<
+        string,
+        { runId: string; labels: Record<string, string>; log: string[]; exit?: RuntimeExit; wake: Set<() => void> }
+      >();
+      private n = 0;
+      /** Bumped when the node process "dies": its handles never see more output. */
+      private generation = 0;
+      start(spec: RuntimeSpecLike): Promise<RuntimeHandle> {
+        const id = `c${++this.n}`;
+        this.boxes.set(id, { runId: spec.runId, labels: { ...spec.labels }, log: [], wake: new Set() });
+        return Promise.resolve(this.handle(id, 0));
+      }
+      print(id: string, ...lines: string[]): void {
+        this.boxes.get(id)!.log.push(...lines);
+        this.notify(id);
+      }
+      finish(id: string, exitCode: number): void {
+        this.boxes.get(id)!.exit ??= { exitCode, killed: false };
+        this.notify(id);
+      }
+      detachAll(): void {
+        this.generation++;
+      }
+      list(): Promise<RuntimeInstance[]> {
+        return Promise.resolve(
+          [...this.boxes].map(([id, b]) => ({
+            id,
+            runId: b.runId,
+            state: b.exit ? ('exited' as const) : ('running' as const),
+            labels: b.labels,
+          })),
+        );
+      }
+      adopt(id: string, opts: { skipLines?: number } = {}): Promise<RuntimeHandle & { running: boolean }> {
+        if (!this.boxes.has(id)) return Promise.reject(new Error(`no such container: ${id}`));
+        return Promise.resolve(this.handle(id, opts.skipLines ?? 0));
+      }
+      private notify(id: string): void {
+        const box = this.boxes.get(id)!;
+        for (const w of box.wake) w();
+        box.wake.clear();
+      }
+      private handle(id: string, skip: number): RuntimeHandle & { running: boolean } {
+        const box = this.boxes.get(id)!;
+        const gen = this.generation;
+        const alive = () => gen === this.generation;
+        const next = () => new Promise<void>((r) => box.wake.add(r));
+        const wait = async (): Promise<RuntimeExit> => {
+          while (!box.exit) await next();
+          return box.exit;
+        };
+        return {
+          id,
+          running: !box.exit,
+          async *output() {
+            let i = skip;
+            for (;;) {
+              if (!alive()) await new Promise(() => undefined);
+              if (i < box.log.length) {
+                yield box.log[i++]!;
+                continue;
+              }
+              if (box.exit) return;
+              await next();
+            }
+          },
+          wait,
+          stop: (graceMs: number) => {
+            box.exit ??= { exitCode: 130, killed: graceMs === 0, signal: 'SIGINT' };
+            this.notify(id);
+            return wait();
+          },
+          exec: () => Promise.resolve('VIBEM_AUTOCOMMIT none\n'),
+        };
+      }
+    }
+    type RuntimeSpecLike = Parameters<Runtime['start']>[0];
+    const adoptState = () =>
+      existsSync(stateFile())
+        ? (JSON.parse(readFileSync(stateFile(), 'utf8')) as { adopt?: { lines: number; container: string } }).adopt
+        : undefined;
+    /** The first node process dies: no more output reaches it and it writes no more state. */
+    const die = (ex: RunExecutor, boxes: Containers) => {
+      boxes.detachAll();
+      for (const e of (
+        ex as unknown as { active: Map<string, { track?: { timer?: NodeJS.Timeout } }> }
+      ).active.values()) {
+        clearInterval(e.track?.timer);
+        e.track = undefined;
+      }
+    };
+    async function runningThenDead(boxes: Containers): Promise<void> {
+      const first = executorWith(boxes, { adoptSaveMs: 5 });
+      const seen: string[] = [];
+      first.attach({
+        ...channel,
+        runEvent: (_id, line) => {
+          seen.push(line);
+          return Promise.resolve();
+        },
+      });
+      await first.start(run({ repos: [repo, ref] }));
+      await until(() => boxes.boxes.size === 1);
+      boxes.print('c1', 'one', 'two');
+      await until(() => seen.length === 2 && adoptState()?.lines === 2);
+      expect(first.adoptableRuns()).toEqual([RUN]);
+      // What a later process needs, never a secret of the session env.
+      const text = readFileSync(stateFile(), 'utf8');
+      expect(text).not.toContain('vbm_run_token');
+      expect(text).not.toContain('sk-ant-oat01-x');
+      expect(adoptState()?.container).toBe('c1');
+      die(first, boxes);
+    }
+
+    it('a restarted node takes the container over: listed at once, output after the consumed lines, the run ends normally', async () => {
+      const boxes = new Containers();
+      await runningThenDead(boxes);
+      // Written while no node watched the container.
+      boxes.print('c1', 'three');
+      const second = executorWith(boxes, { adoptSaveMs: 5, adoptRetryMs: 5 });
+      const asked: string[] = [];
+      const seen: string[] = [];
+      const logged: NodeRunStepMessage[] = [];
+      const reported: (NodeRunStatusMessage | NodeRunExitMessage)[] = [];
+      const reopened: string[] = [];
+      let connected = false;
+      second.attach({
+        ...channel,
+        requestSecrets: (id, opts) => {
+          asked.push(`${id} ${opts?.adopt ? 'adopt' : 'start'}`);
+          return connected
+            ? Promise.resolve(freshCreds)
+            : Promise.reject(Object.assign(new Error('not connected'), { code: 'disconnected' }));
+        },
+        runEvent: (_id, line) => {
+          seen.push(line);
+          return Promise.resolve();
+        },
+        reportRun: (msg) =>
+          msg.type === 'run.step' ? logged.push(msg) : msg.type === 'run.salvaged' ? undefined : reported.push(msg),
+        adoptTranscript: (id) => reopened.push(id),
+      });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      // Before the agent connects: `hello` lists it, its transcript continues.
+      expect(second.activeRuns()).toEqual([RUN]);
+      expect(reopened).toEqual([RUN]);
+      // The orphan reaping that follows leaves it alone (no salvage of a live run).
+      await second.reapOrphans();
+      connected = true;
+      await until(() => seen.length === 1);
+      expect(seen).toEqual(['three']);
+      boxes.print('c1', 'four');
+      await until(() => seen.length === 2 && adoptState()?.lines === 4);
+      boxes.finish('c1', 0);
+      await until(() => reported.some((r) => r.type === 'run.exit'));
+      expect(seen).toEqual(['three', 'four']);
+      expect(new Set(asked)).toEqual(new Set([`${RUN} adopt`]));
+      expect(logged.find((s) => s.step === 'session' && s.state === 'warn')?.detail).toMatch(
+        /re-adopted .*after output line 2/,
+      );
+      expect(reported.find((r) => r.type === 'run.exit')).toMatchObject({ exit_code: 0 });
+      // Post-run git as for any run, with the credentials the master handed again.
+      expect(order).toContain(`push ${RUN} workspace ${branch} salvage-push`);
+      expect(order).toContain(`release ${RUN}`);
+      expect(order.some((o) => o.startsWith('exec'))).toBe(false);
+      expect(existsSync(stateFile())).toBe(false);
+      expect(second.activeRuns()).toEqual([]);
+    });
+
+    it('a master that ended the run meanwhile refuses it: the container is stopped and the work salvaged', async () => {
+      const boxes = new Containers();
+      await runningThenDead(boxes);
+      const second = executorWith(boxes, { adoptSaveMs: 5 });
+      const salvaged: unknown[] = [];
+      second.attach({
+        ...channel,
+        requestSecrets: (_id, opts) =>
+          opts?.adopt
+            ? Promise.reject(
+                Object.assign(new Error('run is lost; secrets are only delivered to active runs'), {
+                  code: 'forbidden',
+                }),
+              )
+            : Promise.resolve(freshCreds),
+        reportRun: (msg) => (msg.type === 'run.salvaged' ? salvaged.push(msg) : undefined),
+      });
+      expect(await second.adoptRuns()).toEqual([RUN]);
+      await until(() => salvaged.length > 0);
+      expect(boxes.boxes.get('c1')!.exit).toMatchObject({ exitCode: 130 });
+      expect(second.activeRuns()).toEqual([]);
+      expect(order).toContain(`push ${RUN} workspace ${branch} salvage-push`);
+      expect(existsSync(stateFile())).toBe(false);
+    });
+
+    it('a container that is gone is not adopted (salvaged by the reaping), and runtimes without adoption record none', async () => {
+      const boxes = new Containers();
+      await runningThenDead(boxes);
+      boxes.boxes.delete('c1');
+      const second = executorWith(boxes);
+      second.attach(channel);
+      expect(await second.adoptRuns()).toEqual([]);
+      expect(second.activeRuns()).toEqual([]);
+      // A runtime whose sessions die with the node process (the fake one, host units): nothing to adopt.
+      await rm(join(tmp, 'run-state'), { recursive: true, force: true });
+      const plain = new FakeRuntime();
+      plain.script({ hang: true });
+      const third = executorWith(plain);
+      third.attach(channel);
+      await third.start(run({ id: '01M8A0000000000000000000R2', repos: [repo] }));
+      await until(() => plain.started.length === 1);
+      expect(third.adoptableRuns()).toEqual([]);
+      await third.stop('01M8A0000000000000000000R2', 'test', true);
+    });
   });
 });
 

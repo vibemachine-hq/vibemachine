@@ -452,6 +452,29 @@ describe('NodeUpdates job', () => {
     expect(events.find((e) => e.type === 'node.update')?.data).toMatchObject({ result: 'updated', auto: true });
   });
 
+  it('runs the node re-adopts after its restart (VM-1661) go on across the update; the others are waited for', async () => {
+    const updates = new NodeUpdates(deps());
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const mk = () => {
+      const r = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+      mdb.repos.runs.update(r.id, { node_id: node.id, status: 'running' } as never);
+      return r;
+    };
+    const docker = mk();
+    const host = mk();
+    // The node's heartbeat names the runs it would re-adopt (its Docker runs; not host units, chats, Docker-in-run).
+    mdb.repos.nodes.update(node.id, { last_heartbeat: { adoptable_runs: [docker.id] } as never });
+    const c = ctx({ node_id: node.id, force: false });
+    const done = updates.runner()(c);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(selfUpdates).toEqual([]);
+    expect(c.lines.join('\n')).toContain('1 run(s) go on across the update');
+    mdb.repos.runs.update(host.id, { status: 'succeeded' } as never);
+    await done;
+    expect(selfUpdates).toHaveLength(1);
+    expect(mdb.repos.runs.get(docker.id)?.status).toBe('running');
+  });
+
   it('automatic update (VM-1593): a failed smoke restores the old container and raises one item per node and build', async () => {
     onSelfUpdate = () => {
       clock += 5;

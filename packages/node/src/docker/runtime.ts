@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { createInterface } from 'node:readline';
-import { PassThrough } from 'node:stream';
+import { PassThrough, type Readable } from 'node:stream';
 import type {
   Runtime,
   RuntimeCapabilities,
@@ -604,25 +604,7 @@ export class DockerRuntime implements Runtime {
       const secrets = hasSecrets(spec);
       const withStdin = spec.stdin !== undefined || spec.stdinOpen === true || secrets;
       const stream = await this.engine.attach(id, withStdin);
-      const lines = new PassThrough({ highWaterMark: OUTPUT_HIGH_WATER });
-      // The run image's entrypoint reports OOM kills (task 368) and pids (VM-758) on stderr; the tail keeps its markers
-      // and the command's last stderr lines for a crash's reason.
-      let stderrTail = '';
-      // Backpressure (task VM-592): output nobody has read yet piled up in the agent's memory. While a reader consumes
-      // it (handle.output()), the container's stream pauses when the buffer is full; unread output keeps flowing.
-      const decoder = new FrameDecoder((s, payload) => {
-        if (s === 'stderr') stderrTail = (stderrTail + payload.toString('latin1')).slice(-STDERR_TAIL_CHARS);
-        if (!lines.write(payload) && lines.listenerCount('data') + lines.listenerCount('readable') > 0) {
-          stream.pause();
-        }
-      });
-      lines.on('drain', () => stream.resume());
-      const oomReported = () => stderrTail.includes(OOM_MARKER);
-      const tail = () => stderrTail;
-      stream.on('data', (c: Buffer) => decoder.push(c));
-      stream.on('end', () => lines.end());
-      stream.on('close', () => lines.end());
-      stream.on('error', () => lines.end());
+      const { lines, oomReported, tail } = wireOutput(stream);
       await this.engine.json('POST', `/containers/${id}/start`);
       if (spec.limits?.memoryHighMb !== undefined) await this.applyMemoryHigh(spec.runId, id, spec.limits.memoryHighMb);
       if (secrets) stream.write(secretsLine(spec.secretEnv!));
@@ -729,6 +711,57 @@ export class DockerRuntime implements Runtime {
           await engine.json('POST', `/containers/${id}/kill?signal=SIGKILL`).catch(() => undefined);
         }
         return done;
+      },
+    };
+  }
+
+  /**
+   * Re-adopts a run container a previous node process started (VM-1661, SPEC §6.1 step 4): running, or exited while
+   * no node watched it (its exit code is still there). Output comes from the container's log — everything it wrote,
+   * so the stderr tail keeps the entrypoint's markers — and `output()` skips the first `skipLines` lines the previous
+   * process already consumed. Stdin cannot be adopted: Docker closed it with the previous attach (`StdinOnce`, the
+   * EOF a session's CLI needs), so the handle has no `write`. Egress sidecar and project network are released with
+   * it as for a started run. Throws when the container is gone or not one of this runtime's run containers.
+   */
+  async adopt(id: string, opts: { skipLines?: number } = {}): Promise<RuntimeHandle & { running: boolean }> {
+    const info = await this.engine.json<{
+      Id: string;
+      State?: { Running?: boolean; Status?: string };
+      Config?: { Labels?: Record<string, string> | null };
+      HostConfig?: { NetworkMode?: string };
+    }>('GET', `/containers/${encodeURIComponent(id)}/json`);
+    const labels = info.Config?.Labels ?? {};
+    if (labels[RUN_LABELS.managed] !== 'true' || (labels[RUN_LABELS.kind] ?? 'run') !== 'run') {
+      throw new Error(`container ${id} is not a VibeMachine run container`);
+    }
+    const runId = labels[RUN_LABELS.run] ?? '';
+    const network = info.HostConfig?.NetworkMode ?? '';
+    const egress = runId !== '' && network === runNetworkName(runId);
+    const project = labels[RUN_LABELS.project];
+    const projectNet = egress
+      ? project
+        ? projectNetworkName(project)
+        : undefined
+      : PROJECT_NETWORK.test(network)
+        ? network
+        : undefined;
+    if (projectNet) this.netUsers.set(projectNet, (this.netUsers.get(projectNet) ?? 0) + 1);
+    let stream: Readable;
+    try {
+      stream = await this.engine.logStream(info.Id);
+    } catch (err) {
+      if (projectNet) this.netUsers.set(projectNet, Math.max(0, (this.netUsers.get(projectNet) ?? 1) - 1));
+      throw err;
+    }
+    const { lines, oomReported, tail } = wireOutput(stream);
+    const handle = this.handle(info.Id, lines, egress ? runId : undefined, oomReported, projectNet, tail);
+    const skip = Math.max(0, Math.floor(opts.skipLines ?? 0));
+    return {
+      ...handle,
+      running: info.State?.Running === true,
+      async *output() {
+        let seen = 0;
+        for await (const line of handle.output()) if (++seen > skip) yield line;
       },
     };
   }
@@ -920,3 +953,30 @@ function deviceGroups(devices: readonly { gid?: number }[], root: boolean): stri
 }
 
 const gidOf = (gid: number | undefined) => (gid === undefined ? {} : { gid });
+
+/**
+ * Decodes a container's multiplexed output stream (attach or log) into lines for `handle.output()` and keeps the
+ * stderr tail: the run image's entrypoint reports OOM kills (task 368) and pids (VM-758) there, and the command's last
+ * stderr lines are a crash's reason. Backpressure (task VM-592): while a reader consumes the lines the container's
+ * stream pauses when the buffer is full; output nobody reads keeps flowing.
+ */
+function wireOutput(stream: Readable): {
+  lines: PassThrough;
+  oomReported: () => boolean;
+  tail: () => string;
+} {
+  const lines = new PassThrough({ highWaterMark: OUTPUT_HIGH_WATER });
+  let stderrTail = '';
+  const decoder = new FrameDecoder((s, payload) => {
+    if (s === 'stderr') stderrTail = (stderrTail + payload.toString('latin1')).slice(-STDERR_TAIL_CHARS);
+    if (!lines.write(payload) && lines.listenerCount('data') + lines.listenerCount('readable') > 0) {
+      stream.pause();
+    }
+  });
+  lines.on('drain', () => stream.resume());
+  stream.on('data', (c: Buffer) => decoder.push(c));
+  stream.on('end', () => lines.end());
+  stream.on('close', () => lines.end());
+  stream.on('error', () => lines.end());
+  return { lines, oomReported: () => stderrTail.includes(OOM_MARKER), tail: () => stderrTail };
+}

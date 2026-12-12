@@ -20,7 +20,13 @@ import { REMOTE_CREDS_ENV } from '../git/remote-creds.js';
 const DELIVERABLE = new Set(['starting', 'running']);
 
 /** Extra env for a run (e.g. `CLAUDE_CODE_OAUTH_TOKEN` of the run's account); values must be registered for redaction. */
-export type SessionSecretSource = (run: { id: string; project_id: string; node_id: string }) => Record<string, string>;
+export type SessionSecretSource = (run: {
+  id: string;
+  project_id: string;
+  node_id: string;
+  /** A restarted node re-adopts the running run (VM-1661): a source must not revoke or mint what the session holds. */
+  adopt?: boolean;
+}) => Record<string, string>;
 
 export interface SessionSecretsOptions {
   repos: Pick<Repositories, 'runs'>;
@@ -56,7 +62,12 @@ export class SessionSecrets {
   constructor(private readonly opts: SessionSecretsOptions) {}
 
   /** The session env of `runId` for `nodeId`, or a thrown HttpError (`not_found`, `forbidden`). */
-  forRun(nodeId: string, runId: string, channel: NodeChannelInfo): Record<string, string> {
+  forRun(
+    nodeId: string,
+    runId: string,
+    channel: NodeChannelInfo,
+    opts: { adopt?: boolean } = {},
+  ): Record<string, string> {
     if (!channel.secure && !this.opts.allowInsecure) {
       throw new HttpError(
         403,
@@ -66,8 +77,11 @@ export class SessionSecrets {
       );
     }
     const row = this.opts.repos.runs.get(runId);
-    const salvage = row && !DELIVERABLE.has(row.status) ? (this.opts.salvage?.()?.sessionTarget(runId) ?? null) : null;
+    const salvage =
+      row && !DELIVERABLE.has(row.status) && !opts.adopt ? (this.opts.salvage?.()?.sessionTarget(runId) ?? null) : null;
     if (salvage) return this.forSalvage(nodeId, salvage);
+    // Re-adoption (VM-1661) is for runs only: the master must still list the run as active on this node.
+    if (opts.adopt && !row) throw HttpError.notFound(`run ${runId} is not assigned to this node`);
     const script = row ? null : (this.opts.scripts?.()?.sessionTarget(runId) ?? null);
     const run = script ? { ...script, status: 'running' } : this.opts.repos.runs.get(runId);
     if (!run || run.node_id !== nodeId) throw HttpError.notFound(`run ${runId} is not assigned to this node`);
@@ -81,7 +95,12 @@ export class SessionSecrets {
       : this.opts.vault.valuesForProject(run.project_id);
     const env: Record<string, string> = { ...values };
     for (const source of this.opts.sources ?? []) {
-      const add = source({ id: run.id, project_id: run.project_id, node_id: nodeId });
+      const add = source({
+        id: run.id,
+        project_id: run.project_id,
+        node_id: nodeId,
+        ...(opts.adopt ? { adopt: true } : {}),
+      });
       // Node-only repo credentials from several sources (provider fallback, repo credentials; task VM-178) add up;
       // a later source's entry for the same repo wins on the node.
       const remotes = mergeRemoteCreds(env[REMOTE_CREDS_ENV], add[REMOTE_CREDS_ENV]);
@@ -93,12 +112,13 @@ export class SessionSecrets {
       project_id: run.project_id,
       ...(script ? {} : { run_id: run.id }),
       node_id: nodeId,
-      summary: `${Object.keys(env).length} secrets delivered to ${script ? 'session' : 'run'} ${run.id}`,
+      summary: `${Object.keys(env).length} secrets delivered to ${script ? 'session' : 'run'} ${run.id}${opts.adopt ? ' (re-adopted after a node restart)' : ''}`,
       data: {
         run_id: run.id,
         names: Object.keys(env).sort(),
         unreadable,
         ...(script ? { script: true } : {}),
+        ...(opts.adopt ? { adopt: true } : {}),
       },
     });
     return env;

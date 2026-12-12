@@ -310,6 +310,8 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // GPU use and VRAM per run (task VM-191); vendor tools only run when a GPU of theirs is present.
       gpuUsage: io.gpuUsage ?? nodeGpuUsage(new DockerEngine({ timeoutMs: 15_000 }), cfg.node_id),
       runtimes: () => caps.runs.runtimes(),
+      // Runs a node update need not drain (VM-1661).
+      adoptableRuns: () => caps.runs.adoptableRuns(),
       // GPU facts (task VM-189): nvidia-smi and Docker's runtimes, cached; only asked when an NVIDIA GPU is present.
       devices: io.devices ?? (() => discoverDevices(realDeviceFs, '/sys', gpuProbe)),
       // System facts for the node page and `vibem node show` (task VM-133), once a minute.
@@ -503,7 +505,14 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       },
     });
     caps.runs.attach(agent);
-    // Nothing is live after a (re)start: leftover run containers are orphans (task 269).
+    // Docker run containers of the previous node process whose runs could go on are re-adopted first (VM-1661), before
+    // the agent connects: `hello` lists them, so the master keeps them running.
+    const adopted = await caps.runs.adoptRuns().catch((err: Error) => {
+      io.err(`re-adopting run containers failed: ${err.message}`);
+      return [] as string[];
+    });
+    if (adopted.length) log(`re-adopted ${adopted.length} run(s) of the previous node process: ${adopted.join(', ')}`);
+    // Nothing else is live after a (re)start: other leftover run containers are orphans (task 269).
     // `VIBEM_NODE_REAP_ORPHANS=0` keeps them (tests on a host with other VibeMachine runs).
     if (io.env.VIBEM_NODE_REAP_ORPHANS?.trim() !== '0') {
       void caps.runs.reapOrphans().catch((err: Error) => io.err(`orphan reaping failed: ${err.message}`));

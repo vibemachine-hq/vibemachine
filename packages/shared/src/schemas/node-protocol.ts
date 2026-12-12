@@ -293,6 +293,11 @@ export const NodeSecretsRequestMessage = z.object({
   type: z.literal('secrets.request'),
   request_id: z.string().min(1).max(64),
   run_id: Ulid,
+  /**
+   * Protocol 47 (VM-1661): a restarted node re-adopts the run's still running container. The env comes without the
+   * run token (`VIBEM_TOKEN`) and per-run MCP tokens: the session keeps the ones it holds, none is revoked or minted.
+   */
+  adopt: z.boolean().optional(),
 });
 export type NodeSecretsRequestMessage = z.infer<typeof NodeSecretsRequestMessage>;
 
