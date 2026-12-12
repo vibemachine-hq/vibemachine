@@ -77,7 +77,7 @@ by themselves (above).
 ## Backups
 
 The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in
-Settings › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](CONFIG.md)).
+Settings › General › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](CONFIG.md)).
 A copy on the same volume does not survive the loss of the disk: mount another disk at the path you set in
 `backups.path`, or copy the directories off the machine regularly.
 
@@ -174,7 +174,7 @@ vibem-master doctor` checks the data volume (disk, permissions, database, TLS) w
 | A node is `unreachable` | No heartbeat for 60 s. Check the node container (`docker logs vibem-node-node-1` on the node), its network path to the master and its clock; it reconnects on its own. Its runs end as `lost` after 10 minutes offline and their tasks go back to the queue. |
 | "Node agent memory high" / heap warnings | The master or node container is near its memory limit: raise `VIBEM_MEM_LIMIT` (master) or `VIBEM_NODE_MEM_LIMIT` (node) and recreate the container when no runs are active. A live heap that keeps rising over hours on the node page is a leak: file a bug with the log. |
 | Runs wait and never start | The scheduler is off (Settings), every node is cordoned or full, or the project is paused. The project page's state line says why. |
-| Disk filling up | Settings › History and cleanup (retention of transcripts, artifacts, backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
+| Disk filling up | Settings › General › History and cleanup (retention of transcripts, artifacts, backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
 
 Logs: `docker compose -p vibem logs -f master` (the master and the in-process node), a run's transcript on its run
 page, node agent logs on the node page (Logs) or `vibem node logs <node> -f`.

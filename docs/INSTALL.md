@@ -177,9 +177,9 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
 3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
    remotes.
 4. Add a provider account: sign in with a Claude or Codex subscription in the browser, or paste an API key (the
-   wizard's step 5; skippable, later in Accounts).
+   wizard's step 5; skippable, later in Integrations › AI).
 5. Create the first project: new, or an existing repository URL with its credential, optionally with the template's
-   sample task (the wizard's step 6; skippable, later in Projects › New project). The dashboard's checklist then
+   sample task (the wizard's step 6; skippable, later in Projects › New › Product). The dashboard's checklist then
    leads to the first run with **Start the first run** — or the scheduler starts runs when tasks are ready.
 
 The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
@@ -275,7 +275,7 @@ release of `--channel stable` (default). It prints `from → to` first; already 
   backup`, the path is printed, inside the data volume), runs the target release's install.sh on the install (your
   `.env` lines, port, registry and extra compose files are kept) and waits for the master to become healthy. When the
   new version does not start, it installs the previous version again (pinned to its old digest), restores the backup
-  and starts it. Settings › Updates shows this line with the available release's tag.
+  and starts it. Settings › Updates & backups shows this line with the available release's tag.
 - **Standalone:** downloads the release's bundle for this machine, checks its `.sha256`, then runs
   [`vibem self-update`](INSTALL-NATIVE.md#vibem-self-update): backup, the new release next to the old one in
   `/opt/vibemachine/releases/` (`current` switched, `previous` kept), units restarted, health check; a failure points
@@ -298,11 +298,11 @@ master's built-in git server is the bundled git host. An install that ran the pr
   stay. The admin token is in the vault already (`GITEA_ADMIN_TOKEN`).
 - On its first start without the profile the master turns the `gitea` git provider into an added, external Gitea with
   the same URL (`http://gitea:3000`), owner and token secret. Projects on it and the default provider stay as they
-  were; Settings › Integrations shows it.
+  were; Integrations › Git shows it.
 - Keep Gitea: give it a home of its own, so a `docker compose down` cannot take its network away — stop the orphan
   (`docker stop <project>-gitea-1`), start Gitea from the same data volume as a container or compose project of your
-  own with a memory limit and a published port, and set the provider's URL to that address in Settings ›
-  Integrations (or `vibem git provider set gitea --url http://<host>:<port>`).
+  own with a memory limit and a published port, and set the provider's URL to that address in
+  Integrations › Git (or `vibem git provider set gitea --url http://<host>:<port>`).
 - Or move to the built-in server: for each project push its repos to the built-in server, point their remotes there
   (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first);
   make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the

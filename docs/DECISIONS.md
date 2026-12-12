@@ -4968,3 +4968,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   only while a mode's list equals the default one, so a list the owner set is never changed behind their back. A
   GitHub or GitLab host gets no generic replacement: their servers come from the integration's MCP toggle (VM-821),
   which already adds them per project and mode.
+- 2026-12-12 (task VM-1667): **the docs' UI paths are checked against the navigation, two levels deep.** README,
+  INSTALL* and OPERATIONS named pages and sections that had moved (Accounts, Settings › Integrations). The gate's
+  `docs-paths` step reads the labels straight from `nav.ts`, `SETTINGS_NAV` and `INTEGRATION_TABS` (no import of the
+  web sources, no build) and checks a path's page and, for Settings and Integrations, its section. Deeper segments
+  (buttons, dialogs, groups inside a section) are left unchecked: their labels are spread over many components, and a
+  list of them kept for the check would itself go stale. A lowercase place before the `›` ("the node page › System")
+  is a place in a page, not a navigation entry, and is skipped.

@@ -52,6 +52,11 @@
     ELF core file) or a file above 5 MiB among the tracked and untracked-not-ignored files. Run containers and host
     units have core dumps off (`--ulimit core=0`, `LimitCORE=0`); a deliberate large asset needs a decision and a
     higher `VIBEM_TREE_MAX_MB` in `scripts/gate.sh`.
+  - **docs-paths** — `node scripts/docs-ui-paths.mjs` (task VM-1667) checks every `A › B` UI path in `README.md`,
+    `docs/INSTALL*.md` and `docs/OPERATIONS.md`: the capitalized word before the first `›` must be a navigation entry
+    (`packages/web/src/shell/nav.ts`), and after `Settings ›` / `Integrations ›` a settings section (`SETTINGS_NAV`) or
+    integrations tab (`INTEGRATION_TABS`) must follow. A stale one fails with `file:line`. When a page or section is
+    renamed or moved, fix the docs in the same change.
 - **CI** — `.github/workflows/ci.yml` runs the gate on GitHub for every push to `main` and every pull request, as
   `VIBEM_GATE_CI=1 scripts/gate.sh`: the same steps, except the UI e2e suite and the performance budgets (measured
   against the reference arm64 board), which stay off unless `VIBEM_GATE_E2E` / `VIBEM_GATE_PERF` ask for them; each

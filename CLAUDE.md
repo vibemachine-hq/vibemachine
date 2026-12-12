@@ -18,7 +18,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - pnpm via corepack (on PATH in the `vibemachine-run` image since task VM-89; elsewhere `corepack enable --install-directory ~/.local/bin` if `pnpm` is missing; no sudo needed). Node 22. Package caches persist per project in `/vibem/cache` inside runs.
 - Quality gate: `scripts/gate.sh` = install (frozen lockfile) + prettier check + lint + typecheck + unit tests +
   licence check + secret scan + public-tree deny-list check + tree files check (no core dumps, Python bytecode or files > 5 MiB, VM-678/VM-636) + migration journal order (`scripts/migrations-check.mjs`,
-  `--fix` re-stamps after a merge) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
+  `--fix` re-stamps after a merge) + docs UI paths (`scripts/docs-ui-paths.mjs`: every `A › B` path in README, INSTALL*,
+  OPERATIONS names a navigation entry / settings section, VM-1667) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
   regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged. `VIBEM_GATE_CI=1` is the
   CI mode of GitHub Actions (`.github/workflows/ci.yml`, VM-60): same steps without e2e and perf unless asked for.
