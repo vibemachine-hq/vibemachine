@@ -9,8 +9,11 @@ import { join } from 'node:path';
 
 /** Empty space (px) inside a radio group that its options do not cover; > this = stretched. */
 const SLACK = 4;
-/** Groups in compact bars, sized to their row rather than to form controls: the chat status bar's "Show" (VM-76). */
-const COMPACT = new Set(['Show']);
+/**
+ * Groups in compact bars, sized to their row rather than to form controls: the chat status bar's "Show" (VM-76) and
+ * the run page's sticky tabs, 40 px buttons on phones (VM-1632, design VM-1598 §5).
+ */
+const COMPACT = new Set(['Show', 'Run view']);
 
 interface SwitcherGroup {
   label: string;
