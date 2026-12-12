@@ -221,7 +221,8 @@ No emoji in UI.
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
 - **Project · Board** (`Board`): `BoardToolbar`, one row (VM-1441, design VM-1426): view switch Kanban · List ·
   Lanes · Milestones, search, **Filters ·N** (`FiltersButton`: a popover — a sheet above the tab bar on phones — with
-  the milestone, source, mode, type and label selects and the chips "Blocked / waiting ·N" and "Cancelled", Clear
+  the milestone, cycle (VM-1647: "Cycle 14", `?cycle=14`, shown once a task belongs to a work cycle), source, mode,
+  type and label selects and the chips "Blocked / waiting ·N" and "Cancelled", Clear
   filters), the task count, **Board** settings popover, + Task; under it one chip row: the lanes as one "Lanes: N open
   ▾" chip (below), the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear filters) and the "N of M
   parallel lanes" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
@@ -233,7 +234,8 @@ No emoji in UI.
     cards stay here with their badge; the "Blocked / waiting" chip narrows the board to them; cards **waiting for the
     owner** — `waiting` on an open inbox item, e.g. a `wait-owner` "Owner check" — go below the working cards under a
     yellow "Waiting for you ·N" divider, task VM-339) · **Review** (verified
-    cards stay here with a green `verified` badge) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
+    cards stay here with a green `verified` badge; VM-1647: every review card says whether its work reached the merge
+    branch — green `merged 1a2b3c4` (newest repo merge, `+N` more repos) or gray `not merged yet`) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
     1263 · Show all 1263" / "Show the last 7 days"; earlier the latest 10). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
     one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
   - **Waiting for you** (task VM-339): a card waiting for the owner has a yellow tint and left border (`--yellow`

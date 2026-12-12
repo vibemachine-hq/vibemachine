@@ -88,6 +88,7 @@ import {
 import {
   activeFilters,
   allLabels,
+  allCycles,
   boardColumns,
   boardKey,
   clearedFilters,
@@ -353,6 +354,7 @@ export function BoardPage({
                     clear={clearFilters}
                     milestones={ms}
                     labels={allLabels(all)}
+                    cycles={allCycles(all)}
                     count={shown.length}
                     total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
                     stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
@@ -548,6 +550,7 @@ function Toolbar({
   clear,
   milestones,
   labels,
+  cycles = [],
   count,
   total,
   stuck,
@@ -561,6 +564,8 @@ function Toolbar({
   clear: () => void;
   milestones: MilestoneView[];
   labels: string[];
+  /** Work cycles the project's tasks belong to, newest first (VM-1647). */
+  cycles?: number[];
   count: number;
   total: number;
   /** Blocked + waiting tasks (the chip's count). */
@@ -604,6 +609,7 @@ function Toolbar({
           clear={clear}
           milestones={milestones}
           labels={labels}
+          cycles={cycles}
           stuck={stuck}
           extra={
             <>
@@ -651,7 +657,15 @@ function Toolbar({
           {countText}
         </span>
       </label>
-      <FiltersButton filter={filter} set={set} clear={clear} milestones={milestones} labels={labels} stuck={stuck} />
+      <FiltersButton
+        filter={filter}
+        set={set}
+        clear={clear}
+        milestones={milestones}
+        labels={labels}
+        cycles={cycles}
+        stuck={stuck}
+      />
       <span className="text-[12px] whitespace-nowrap text-tx3 max-md:sr-only">{countText}</span>
       <span className="grow max-md:hidden" />
       {view === 'kanban' ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
@@ -675,6 +689,7 @@ function FiltersButton({
   clear,
   milestones,
   labels,
+  cycles = [],
   stuck,
   extra,
 }: {
@@ -683,6 +698,8 @@ function FiltersButton({
   clear: () => void;
   milestones: MilestoneView[];
   labels: string[];
+  /** Work cycles the project's tasks belong to, newest first (VM-1647). */
+  cycles?: number[];
   stuck: number;
   /** More of the board in the sheet on phones: the lanes strip and the column set (VM-1628). */
   extra?: ReactNode;
@@ -720,7 +737,15 @@ function FiltersButton({
             isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute left-0 mt-1 w-72'
           }`}
         >
-          <FiltersPanel filter={filter} set={set} clear={clear} milestones={milestones} labels={labels} stuck={stuck} />
+          <FiltersPanel
+            filter={filter}
+            set={set}
+            clear={clear}
+            milestones={milestones}
+            labels={labels}
+            cycles={cycles}
+            stuck={stuck}
+          />
           {extra}
         </div>
       ) : null}
@@ -735,6 +760,7 @@ export function FiltersPanel({
   clear,
   milestones,
   labels,
+  cycles = [],
   stuck,
 }: {
   filter: BoardFilter;
@@ -742,6 +768,8 @@ export function FiltersPanel({
   clear: () => void;
   milestones: MilestoneView[];
   labels: string[];
+  /** Work cycles the project's tasks belong to, newest first (VM-1647). */
+  cycles?: number[];
   stuck: number;
 }) {
   const select = 'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
@@ -772,6 +800,27 @@ export function FiltersPanel({
           <option value="none">No milestone</option>
         </select>,
       )}
+      {/* Work cycles (VM-1647): shown once a task belongs to one, or a cycle comes from the URL. */}
+      {cycles.length || filter.cycle !== null
+        ? field(
+            'Cycle',
+            <select
+              aria-label="Cycle"
+              value={filter.cycle ?? ''}
+              onChange={(e) => set('cycle', e.target.value)}
+              className={select}
+            >
+              <option value="">All cycles</option>
+              {[...new Set([...cycles, ...(filter.cycle !== null ? [filter.cycle] : [])])]
+                .sort((a, b) => b - a)
+                .map((c) => (
+                  <option key={c} value={String(c)}>
+                    {`Cycle ${c}`}
+                  </option>
+                ))}
+            </select>,
+          )
+        : null}
       <div className="grid grid-cols-2 gap-2">
         {field(
           'Source',

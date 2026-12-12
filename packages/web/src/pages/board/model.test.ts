@@ -46,6 +46,9 @@ import {
   patchBody,
   sourceLabel,
   taskFlags,
+  mergedFlag,
+  allCycles,
+  activeFilters,
   validateForm,
   formProblem,
   type BoardClient,
@@ -288,6 +291,7 @@ describe('cards, columns and filters (task 63)', () => {
       q: 'vat',
       stuck: false,
       showCancelled: false,
+      cycle: null,
     });
     expect(parseFilter(new URLSearchParams('source=bogus&mode=x')).source).toBeNull();
     const t = task({
@@ -737,5 +741,44 @@ describe('laneSaved (VM-1308)', () => {
   it('withSavedLane leaves an unknown lane and an empty cache alone', () => {
     expect(withSavedLane(undefined, lane('A', 2))).toBeUndefined();
     expect(withSavedLane([lane('B', 1)], lane('A', 2))?.map((l) => l.key)).toEqual(['B']);
+  });
+});
+
+describe('work cycle on the board (VM-1647)', () => {
+  const rec = (sha: string, at: string) => ({ sha, at, run_id: null, base: 'b', paths: [] });
+
+  it('review cards say merged with the short sha of the newest repo merge, or not merged yet', () => {
+    expect(mergedFlag(task({ merged: null }))).toEqual({ label: 'not merged yet', tone: 'tx2' });
+    expect(mergedFlag(task({ merged: { workspace: rec('0123456789abcdef', '2026-12-12T08:00:00Z') } }))).toEqual({
+      label: 'merged 0123456',
+      tone: 'green',
+    });
+    expect(
+      mergedFlag(
+        task({
+          merged: {
+            workspace: rec('aaaaaaaaaa', '2026-12-12T08:00:00Z'),
+            internal: rec('bbbbbbbbbb', '2026-12-12T09:00:00Z'),
+          },
+        }),
+      ).label,
+    ).toBe('merged bbbbbbb +1');
+    expect(taskFlags(task({ status: 'review' })).map((f) => f.label)).toContain('not merged yet');
+    expect(taskFlags(task({ status: 'in_progress' })).map((f) => f.label)).not.toContain('not merged yet');
+  });
+
+  it('filters by cycle from the URL, lists the cycles newest first, and the chip removes it', () => {
+    const f = parseFilter(new URLSearchParams('cycle=14'));
+    expect(f.cycle).toBe(14);
+    expect(parseFilter(new URLSearchParams('cycle=x')).cycle).toBeNull();
+    expect(matchesFilter(task({ cycle_seq: 14 }), f)).toBe(true);
+    expect(matchesFilter(task({ cycle_seq: 13 }), f)).toBe(false);
+    expect(matchesFilter(task({ cycle_seq: null }), f)).toBe(false);
+    expect(isFiltered(f)).toBe(true);
+    expect(activeFilters(f, new Map())).toContainEqual({ key: 'cycle', text: 'Cycle 14' });
+    expect(clearedFilters(new URLSearchParams('cycle=14&view=list')).toString()).toBe('view=list');
+    expect(allCycles([task({ cycle_seq: 3 }), task({ cycle_seq: 14 }), task({ cycle_seq: 3 }), task()])).toEqual([
+      14, 3,
+    ]);
   });
 });
