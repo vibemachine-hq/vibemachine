@@ -27,7 +27,8 @@ import {
   kvText,
   parseKv,
   pipelinesBase,
-  problemsOf,
+  problemList,
+  type Problem,
   sameDraft,
   saveBody,
   triggerText,
@@ -328,7 +329,11 @@ function PipelineScreen({
     }
   }, [saved, base0, draft]);
   const dirty = !sameDraft(draft, saved);
+  // The last failed save's problems in words, the step names as they were then (VM-1820).
+  const [problems, setProblems] = useState<Problem[] | null>(null);
   const save = useMutation({
+    onMutate: () => setProblems(null),
+    onError: (err) => setProblems(problemList(err, draft)),
     mutationFn: async () => {
       const body = saveBody(draft);
       if (!pipeline) {
@@ -349,7 +354,18 @@ function PipelineScreen({
     },
   });
   const title = pipeline ? pipeline.name : 'New pipeline';
-  const problems = problemsOf(save.error);
+  // The problems in words, and the fields they name marked in the form (VM-1820).
+  const invalid = useMemo(() => new Set((problems ?? []).flatMap((p) => (p.path ? [p.path] : []))), [problems]);
+  // The first marked field comes into view (it may be far below the fold, in a step the error opened).
+  useEffect(() => {
+    if (!invalid.size) return;
+    const id = requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>('[data-pipeline-editor] [aria-invalid="true"]');
+      el?.scrollIntoView({ block: 'center' });
+      el?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(id);
+  }, [invalid]);
   const disabledWhy = !pipeline ? 'Save it first' : dirty ? 'Save the changes first' : undefined;
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline ${title}`}>
@@ -391,8 +407,8 @@ function PipelineScreen({
               <p className="font-semibold">The pipeline was not saved:</p>
               <ul className="mt-1 list-disc pl-5">
                 {problems.map((p) => (
-                  <li key={p} className="break-words">
-                    {p}
+                  <li key={`${p.path ?? ''}:${p.text}`} className="break-words">
+                    {p.text}
                   </li>
                 ))}
               </ul>
@@ -414,7 +430,15 @@ function PipelineScreen({
       {tab === 'runs' && pipeline ? (
         <PipelineRunsList pipeline={pipeline} base={base} />
       ) : (
-        <PipelineEditor draft={draft} onChange={setDraft} projectId={project?.id ?? null} onInvalid={setYamlInvalid} />
+        <div data-pipeline-editor className="contents">
+          <PipelineEditor
+            draft={draft}
+            onChange={setDraft}
+            projectId={project?.id ?? null}
+            onInvalid={setYamlInvalid}
+            invalid={invalid}
+          />
+        </div>
       )}
       {dialog === 'test' && pipeline ? <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} /> : null}
       {dialog === 'run' && pipeline ? (

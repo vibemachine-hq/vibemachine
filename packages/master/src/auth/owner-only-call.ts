@@ -43,6 +43,8 @@ const OWNER_PAGES: Readonly<Record<string, string>> = {
   createChatRequest: 'the chat',
   answerChatRequest: 'the chat',
   cancelChatRequest: 'the chat',
+  retryChatRequest: 'the chat',
+  startChatRequestLogin: 'the chat (the login card)',
 };
 const DEFAULT_PAGE = 'the web UI';
 

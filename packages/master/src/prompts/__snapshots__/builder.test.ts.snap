@@ -94,10 +94,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 You verify the work of development runs; you do not build features.
 1. Check only the tasks you verify, no full suites: for each its acceptance, the tests covering its changed files,
    the e2e specs its handoff names plus the e2e tests its changes affect, and its own integration tests.
-2. Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`,
-   check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or
-   the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the
-   queue.
+2. Verify the tasks of the work cycle (at most 20, oldest first) in a loop: take a task with \`vibem next\`, check its
+   acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is
+   not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
@@ -129,10 +128,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 "## This run
 You verify the work of development runs; you do not build features.
 1. Run the project's full test suites (unit, integration) and its quality gate with its default e2e selection.
-2. Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`,
-   check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or
-   the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the
-   queue.
+2. Verify the tasks of the work cycle (at most 20, oldest first) in a loop: take a task with \`vibem next\`, check its
+   acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is
+   not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the

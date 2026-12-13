@@ -402,6 +402,18 @@ export const PipelineStep = named(
 );
 export type PipelineStep = z.infer<typeof PipelineStep>;
 
+/** How a CI workflow run ended (GitHub's `conclusion`), for `ci` triggers (VM-1845). */
+export const CI_CONCLUSIONS = [
+  'success',
+  'failure',
+  'cancelled',
+  'timed_out',
+  'action_required',
+  'neutral',
+  'skipped',
+  'startup_failure',
+] as const;
+
 export const PIPELINE_TRIGGER_TYPES = [
   'manual',
   'task',
@@ -410,6 +422,7 @@ export const PIPELINE_TRIGGER_TYPES = [
   'tag',
   'schedule',
   'webhook',
+  'ci',
 ] as const;
 export type PipelineTriggerType = (typeof PIPELINE_TRIGGER_TYPES)[number];
 
@@ -442,6 +455,17 @@ export const PipelineTrigger = named(
     z.strictObject({ type: z.literal('schedule'), cron: z.string().trim().min(1).max(200) }),
     /** `POST /pipelines/:id/hooks` signed with HMAC-SHA256 of the body; the key is this vault secret. */
     z.strictObject({ type: z.literal('webhook'), secret: SecretRefName }),
+    /**
+     * A completed CI workflow run of the project's repos (VM-1845; the `git.workflow_run` events of VM-1421, from the
+     * host's webhook or polled): `workflow` by its name (`Nightly`) or file (`nightly.yml`), `branch` (default any) and
+     * `conclusion` (default any). Project pipelines only.
+     */
+    z.strictObject({
+      type: z.literal('ci'),
+      workflow: z.string().trim().min(1).max(200),
+      branch: z.string().trim().min(1).max(255).optional(),
+      conclusion: z.enum(CI_CONCLUSIONS).optional(),
+    }),
   ]),
 );
 export type PipelineTrigger = z.infer<typeof PipelineTrigger>;

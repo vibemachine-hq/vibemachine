@@ -50,6 +50,7 @@ const doc = {
     { path: 'packages.agent_policy', value: 'catalog', source: 'default', overridden: [] },
     { path: 'integrations.roles.repo_host', value: 'gitea-lab', source: 'project', overridden: [] },
     { path: 'integrations.roles.notify', value: ['webpush'], source: 'global', overridden: [] },
+    { path: 'context.repo_map_tokens', value: 2000, source: 'default', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 
@@ -250,6 +251,22 @@ describe('project settings (task 70)', () => {
     expect(adv).toContain('href="/settings?setting=budget.daily_usd"');
     expect(adv).toContain('inherited from platform');
     expect(adv).not.toContain('mcp.dev'); // the MCP matrix has its own section
+  });
+
+  it('internal tuning sits only in the collapsed Advanced section; a link to one of its keys opens it (VM-1731)', () => {
+    for (const path of ['/projects/shop/settings', '/projects/shop/settings?advanced=1']) {
+      const html = render(path);
+      expect(html).toMatch(/aria-expanded="false"[^>]*aria-controls="settings-advanced-body"/);
+      expect(html).toContain('for internal tuning');
+      expect(html).not.toContain('data-setting="context.repo_map_tokens"');
+    }
+    expect(render('/projects/shop/settings?advanced=1')).toContain('data-setting="packages.agent_policy"');
+    const open = render('/projects/shop/settings?setting=context.repo_map_tokens');
+    expect(open).toMatch(/aria-expanded="true"[^>]*aria-controls="settings-advanced-body"/);
+    expect(open).toContain('data-setting="context.repo_map_tokens"');
+    // The deep link opens the section, not the Advanced view: other non-basic keys stay hidden.
+    expect(open).toContain('data-setting="budget.daily_usd"');
+    expect(open).not.toContain('data-setting="packages.agent_policy"');
   });
 
   it('the danger zone: switches with the warning and archive', () => {

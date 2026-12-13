@@ -45,7 +45,7 @@ export const GIT_ACTION_FIELDS: Record<string, readonly string[]> = {
   check_tag: ['name'],
 };
 
-export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook'] as const;
+export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook', 'ci'] as const;
 export type TriggerType = (typeof TRIGGER_TYPES)[number];
 export const TRIGGER_LABELS: Record<TriggerType, string> = {
   manual: 'Manual',
@@ -55,6 +55,7 @@ export const TRIGGER_LABELS: Record<TriggerType, string> = {
   tag: 'Tag',
   schedule: 'Schedule',
   webhook: 'Webhook',
+  ci: 'CI run finished',
 };
 
 export const RUN_TERMINAL = ['succeeded', 'failed', 'cancelled', 'rejected', 'skipped'] as const;
@@ -365,6 +366,9 @@ export function triggerText(t: PipelineTrigger): string {
       return describeCron(t.cron) ?? `schedule ${t.cron}`;
     case 'webhook':
       return 'webhook';
+    case 'ci':
+      // A completed CI workflow run (VM-1845): `CI nightly.yml on develop: success`.
+      return `CI ${t.workflow}${t.branch ? ` on ${t.branch}` : ''}${t.conclusion ? `: ${t.conclusion}` : ' finished'}`;
   }
 }
 
@@ -377,6 +381,8 @@ export function newTrigger(type: TriggerType): PipelineTrigger {
       return { type, cron: '0 3 * * *' };
     case 'webhook':
       return { type, secret: '' };
+    case 'ci':
+      return { type, workflow: '', conclusion: 'success' };
     default:
       return { type } as PipelineTrigger;
   }
@@ -587,6 +593,59 @@ export function problemsOf(err: unknown): string[] | null {
   }
   const p = (details as { problems?: unknown } | undefined)?.problems;
   return Array.isArray(p) && p.every((x) => typeof x === 'string') ? (p as string[]) : null;
+}
+
+/** A save problem in words, with the field it names (`steps.0.target.ssh.host`; null when none, VM-1820). */
+export interface Problem {
+  path: string | null;
+  text: string;
+}
+
+const STEP_PATH = /^(steps|rollback_steps)\.(\d+)(?:\.(.+))?$/;
+const words = (seg: string) => seg.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** `target.ssh.host` → `Host`, `inputs.2` → `Inputs 3`: the field a step's sub-path names. */
+function fieldLabel(rest: string): string {
+  const segs = rest.split('.');
+  const last = segs[segs.length - 1]!;
+  if (/^\d+$/.test(last) && segs.length > 1) return `${words(segs[segs.length - 2]!)} ${Number(last) + 1}`;
+  return words(last);
+}
+
+/**
+ * Where a problem's path points, in words (VM-1820): `steps.0.target.ssh.host` → `Step 1 "deploy": Host`,
+ * `rollback_steps.1` → `Rollback step 2`, `name` → `Name`, `triggers.0.cron` → `Triggers 1 › Cron`.
+ */
+export function pathLabel(path: string, draft?: Pick<Draft, 'steps' | 'rollback_steps'>): string {
+  const m = STEP_PATH.exec(path);
+  if (m) {
+    const i = Number(m[2]);
+    const name = (m[1] === 'steps' ? draft?.steps : draft?.rollback_steps)?.[i]?.name;
+    const step = `${m[1] === 'steps' ? 'Step' : 'Rollback step'} ${i + 1}${name ? ` "${name}"` : ''}`;
+    return m[3] ? `${step}: ${fieldLabel(m[3])}` : step;
+  }
+  return path
+    .split('.')
+    .map((seg) => (/^\d+$/.test(seg) ? String(Number(seg) + 1) : words(seg)))
+    .join(' › ')
+    .replace(/ › (\d+)/g, ' $1');
+}
+
+/**
+ * The problems of a 400 in words with the field each names (VM-1820): `Step 1 "deploy": Host is required` instead of
+ * `steps.0.target.ssh.host: required`; a problem without a path stays as the master wrote it. Null when it has none.
+ */
+export function problemList(err: unknown, draft?: Pick<Draft, 'steps' | 'rollback_steps'>): Problem[] | null {
+  const raw = problemsOf(err);
+  if (!raw) return null;
+  return raw.map((line) => {
+    // The request schema writes `steps.0.target.ssh.host`, the pipeline checks `steps[0].target…` (one form here).
+    const m = /^([A-Za-z_]\w*(?:\.\w+|\[\d+\])*): ([\s\S]+)$/.exec(line);
+    if (!m) return { path: null, text: line };
+    const path = m[1]!.replace(/\[(\d+)\]/g, '.$1');
+    const label = pathLabel(path, draft);
+    return { path, text: m[2] === 'required' ? `${label} is required` : `${label}: ${m[2]}` };
+  });
 }
 
 /**

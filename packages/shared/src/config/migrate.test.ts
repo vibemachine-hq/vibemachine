@@ -20,6 +20,9 @@ describe('runTimings (VM-1601)', () => {
   });
 });
 
+const GONE =
+  'the cycle size is gone: `workflow.mode` decides when test runs start (direct: after the dev phase, which ends without dev work or at `cycle.max_hours`; parallel: as soon as a task waits in review)';
+
 describe('migrateConfigLayer (VM-1601)', () => {
   it('drops every retired key with a note naming its value and why', () => {
     const layer = {
@@ -36,14 +39,13 @@ describe('migrateConfigLayer (VM-1601)', () => {
     };
     const { doc, changes } = migrateConfigLayer(layer);
     expect(doc).toEqual({
-      cycle: { size: 20 },
       schedule: { work_windows: ['08:00-23:00'] },
       modes: { dev: { effort: 'high' }, test: { max_run_minutes: 180 } },
       failures: { auto_diagnose: 'notify' },
     });
     expect(changes.map((c) => c.note)).toEqual([
-      '`alternation.test_every_runs` 3 dropped: the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
-      '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
+      '`alternation.test_every_runs` 3 dropped: the count trigger is gone; `workflow.mode` decides when test runs start',
+      '`alternation.review_gate` false dropped: the review gate is gone; `workflow.mode` decides when test runs start',
       '`schedule.mode_windows.dev` [] dropped: mode windows are gone; `schedule.work_windows` still applies',
       '`schedule.mode_windows.test` [22:00-06:00] dropped: mode windows are gone; `schedule.work_windows` still applies',
       '`modes.dev.min_minutes_for_new_task` 40 dropped: derived from the run length (now 30)',
@@ -55,7 +57,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
       '`runs.background_hold_minutes` 20 dropped: now fixed at 10',
       '`runs.leftover_grace_minutes` 3 dropped: now fixed at 5',
       '`failures.diagnoses_per_hour` 2 dropped: now fixed at 6',
-      '`alternation.test_review_threshold` 20 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+      `\`alternation.test_review_threshold\` 20 dropped: ${GONE}`,
     ]);
     expect(changes.find((c) => c.key === 'schedule.mode_windows.test')).toMatchObject({
       value: ['22:00-06:00'],
@@ -213,45 +215,48 @@ describe('migrateConfigLayer (VM-1601)', () => {
       mode: { runs: { leftover_grace_minutes: 9 } },
       task: { duplicates: { window_minutes: 1 } },
     } as never);
-    expect(config.cycle).toEqual({ size: 10, max_hours: 4 });
+    expect(config.cycle).toEqual({ max_hours: 4 });
     expect(config.modes.dev).not.toHaveProperty('min_minutes_for_new_task');
     expect(config).not.toHaveProperty('runs');
   });
 });
 
 describe('work cycle settings (VM-1606, proposal VM-1592 §4.5)', () => {
-  it('alternation becomes cycle; dev/test max_tasks are dropped with notes', () => {
+  it('alternation becomes cycle (max_hours only since VM-1786); dev/test max_tasks are dropped with notes', () => {
     const { doc, changes } = migrateConfigLayer({
       alternation: { test_review_threshold: 20, test_max_hours: 2, test_every_runs: 3 },
       prompt_builder: { dev: { max_tasks: null, ui_checks: 'off' }, test: { max_tasks: 5 } },
     });
-    expect(doc).toEqual({ cycle: { size: 20, max_hours: 2 }, prompt_builder: { dev: { ui_checks: 'off' } } });
+    expect(doc).toEqual({ cycle: { max_hours: 2 }, prompt_builder: { dev: { ui_checks: 'off' } } });
     expect(changes.map((c) => [c.key, c.use])).toEqual([
-      ['alternation.test_every_runs', 'cycle.size'],
-      ['prompt_builder.dev.max_tasks', 'cycle.size'],
-      ['prompt_builder.test.max_tasks', 'cycle.size'],
-      ['alternation.test_review_threshold', 'cycle.size'],
+      ['alternation.test_every_runs', 'workflow.mode'],
+      ['prompt_builder.dev.max_tasks', null],
+      ['prompt_builder.test.max_tasks', null],
+      ['alternation.test_review_threshold', 'workflow.mode'],
       ['alternation.test_max_hours', 'cycle.max_hours'],
     ]);
-    expect(changes[3]!.note).toBe(
-      '`alternation.test_review_threshold` 20 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+    expect(changes[4]!.note).toBe(
+      '`alternation.test_max_hours` 2 → `cycle.max_hours` (the longest dev phase of workflow.mode direct)',
     );
-    expect(changes[2]!.note).toMatch(/a test pass verifies at most `cycle.size` tasks of its cycle/);
+    expect(changes[2]!.note).toMatch(/a test pass verifies the tasks of its work cycle/);
   });
 
-  it('a cycle key set in the same layer wins; an emptied alternation goes silently', () => {
-    expect(migrateConfigLayer({ alternation: { test_review_threshold: 3 }, cycle: { size: 7 } }).changes[0]!.note).toBe(
-      '`alternation.test_review_threshold` 3 dropped: `cycle.size` is set in the same layer',
+  it('cycle.size is dropped with a notice (VM-1786); a cycle key set in the same layer wins', () => {
+    const sized = migrateConfigLayer({ cycle: { size: 30, max_hours: 2 } });
+    expect(sized.doc).toEqual({ cycle: { max_hours: 2 } });
+    expect(sized.changes).toEqual([
+      { key: 'cycle.size', value: 30, use: 'workflow.mode', note: `\`cycle.size\` 30 dropped: ${GONE}` },
+    ]);
+    expect(migrateConfigLayer({ cycle: { size: 7 } }).doc).toEqual({});
+    expect(migrateConfigLayer({ alternation: { test_max_hours: 3 }, cycle: { max_hours: 7 } }).changes[0]!.note).toBe(
+      '`alternation.test_max_hours` 3 dropped: `cycle.max_hours` is set in the same layer',
     );
-    expect(migrateConfigLayer({ alternation: { test_review_threshold: 3 }, cycle: { size: 7 } }).doc).toEqual({
-      cycle: { size: 7 },
-    });
     expect(migrateConfigLayer({ alternation: { review_gate: true } }).doc).toEqual({});
-    // vibe-machine's layer: size 20, max_hours 2.
+    // vibe-machine's old layer: threshold 20, max_hours 2.
     const { config } = resolveConfig({
       project: { alternation: { test_review_threshold: 20, test_max_hours: 2 } },
     } as never);
-    expect(config.cycle).toEqual({ size: 20, max_hours: 2 });
+    expect(config.cycle).toEqual({ max_hours: 2 });
   });
 });
 
