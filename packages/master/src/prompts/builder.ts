@@ -7,7 +7,7 @@
  * A mode prompt the owner edited in the prompt store (`vibem prompt edit dev`) replaces the built-in blocks; the
  * option blocks that add text (not allowed actions, subagents, focus, additional instructions) are still appended.
  */
-import { DEFAULT_CONFIG, TEST_RUN_MAX_TASKS, type Config } from '@vibem/shared';
+import { configModeOf, DEFAULT_CONFIG, TEST_RUN_MAX_TASKS, type Config } from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
 type Builder = Config['prompt_builder'];
@@ -367,7 +367,9 @@ const TITLES: Record<BuilderMode, string> = {
 function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const o = input.options;
   const out: HarnessBlock[] = [];
-  const forbid = input.fullAccess ? [] : o[mode].forbid;
+  // Research and design have no builder options of their own (VM-1840): the dev ones apply.
+  const own = configModeOf(mode);
+  const forbid = input.fullAccess ? [] : o[own].forbid;
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (mode === 'test' && input.concurrentTest) {
     out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['workflow.mode'] });
@@ -389,7 +391,7 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
     out.push({
       id: 'forbid',
       text: `## Not allowed in this run\nDo not:\n${forbid.map((f) => `- ${FORBID_TEXT[f]}`).join('\n')}\nIf the task needs one of them, write the handoff and ask with \`vibem ask\`.`,
-      options: [`prompt_builder.${mode}.forbid`],
+      options: [`prompt_builder.${own}.forbid`],
     });
   }
   if (mode === 'dev' && o.dev.subagents !== null) {
@@ -413,14 +415,14 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const extras: [string, string | null | undefined, string][] = [
     ['extra.global', input.extra?.global, 'global'],
     ['extra.project', input.extra?.project, 'project'],
-    [`extra.${mode}`, o[mode].extra, `${mode} runs`],
+    [`extra.${own}`, o[own].extra, `${own} runs`],
   ];
   for (const [id, text, label] of extras) {
     if (text?.trim()) {
       out.push({
         id,
         text: `## Additional instructions (${label})\n${text.trim()}`,
-        options: [id === `extra.${mode}` ? `prompt_builder.${mode}.extra` : 'prompt_builder.extra'],
+        options: [id === `extra.${own}` ? `prompt_builder.${own}.extra` : 'prompt_builder.extra'],
       });
     }
   }
@@ -460,14 +462,14 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       });
     } else if (mode === 'research' || mode === 'design') {
       // Side modes (VM-112, VM-521): their steps come from the side mode's harness with its paths and task limit.
-      const paths = input.writePaths ?? DEFAULT_CONFIG.modes[mode].write_paths;
+      const paths = input.writePaths ?? DEFAULT_CONFIG.task_types[mode].write_paths;
       blocks.push({
         id: 'steps',
         text: SIDE_MODE_HARNESS[mode]({
           writePaths: paths,
-          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.modes[mode].max_tasks,
+          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.task_types[mode].max_tasks,
         }).trimEnd(),
-        options: [`modes.${mode}.write_paths`, `modes.${mode}.max_tasks`],
+        options: [`task_types.${mode}.write_paths`, `task_types.${mode}.max_tasks`],
       });
     } else {
       blocks.push(mergeSteps(o.merge));

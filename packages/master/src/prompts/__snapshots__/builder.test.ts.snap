@@ -238,7 +238,7 @@ You investigate and propose; you change no product code. This run works beside t
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).
 - A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
-- Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; past it
+- Your run may file a limited number of tasks (\`task_types.research.guards.tasks_created\`, 10 by default; past it
   \`vibem task add\` answers \`guard_exceeded\` and files nothing, the run goes on). Count your findings before you
   file any: if there are more, raise the limit once to exactly that number (at most \`self_raise_max\`, 50 by
   default) with \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a
@@ -258,13 +258,5 @@ You investigate and propose; you change no product code. This run works beside t
 
 Hand the task over with the proposal's path and the recommendation in two sentences, then \`vibem task review\`.
 Then take the next one with \`vibem next\`: at most 3 tasks in this run; finish when it has nothing for you.
-
-## Not allowed in this run
-Do not:
-- add new dependencies (package manifests, lock files); file a task instead
-- add or change database migrations
-- start Docker containers
-- call real AI provider APIs or CLIs; use the mock providers and recorded fixtures
-If the task needs one of them, write the handoff and ask with \`vibem ask\`.
 "
 `;

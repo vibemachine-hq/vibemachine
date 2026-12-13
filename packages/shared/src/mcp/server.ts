@@ -6,7 +6,7 @@
  */
 import { CALL_CONTEXT_HEADER, encodeCallContext } from '../api/call-context.js';
 import { CONFIRM_HEADER } from '../api/route.js';
-import { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting } from '../format/task-route.js';
+import { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting } from '../format/task-route.js';
 import { mcpTools, toCallInput, type McpCaller, type McpTool, type McpToolFilter } from './tools.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
@@ -75,9 +75,9 @@ async function taskRouteNote(
   if (typeof t?.project_id !== 'string' || typeof t.type !== 'string') return null;
   try {
     const doc = (await execute('getProjectConfig', { params: { id: t.project_id }, query: { effective: '1' } })) as {
-      effective?: { modes?: Record<string, Partial<SideModeRouting>> };
+      effective?: { task_types?: Record<string, Partial<TaskTypeRouting>> };
     };
-    const route = taskRoute(t.type, doc?.effective?.modes);
+    const route = taskRoute(t.type, doc?.effective?.task_types);
     const text = [t.title, t.description, ...(Array.isArray(t.acceptance) ? t.acceptance : [])]
       .filter((x) => typeof x === 'string')
       .join('\n');

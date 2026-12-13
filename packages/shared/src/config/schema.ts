@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SCHEDULED_MODES, SESSION_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
+import { SESSION_MODES, TASK_TYPES, WORK_MODES } from '../schemas/common.js';
 import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
@@ -121,7 +121,7 @@ export const GUARD_LEVELS = ['normal', 'strict', 'loose'] as const;
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
 export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
-/** Who approves a design run's finished design (VM-218): `modes.design.approval`. */
+/** Who approves a finished design (VM-218): `task_types.design.approval`. */
 export const DESIGN_APPROVALS = ['owner', 'controller', 'none'] as const;
 export type DesignApproval = (typeof DESIGN_APPROVALS)[number];
 export type GpuEnforceVram = (typeof GPU_ENFORCE_VRAM)[number];
@@ -225,12 +225,12 @@ const contextValue = z.union([
     .refine((v) => parseFloat(v) > 0, 'a share above 0%'),
 ]);
 const contextThreshold = z.strictObject({ warn: contextValue, critical: contextValue.nullable() });
-/** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
+/**
+ * Object keyed by work mode (dev, test, merge), every mode required in the effective config. Research and design are
+ * task types of dev runs (VM-1840): their rules are `task_types.<type>`.
+ */
 const byMode = <T extends z.ZodType>(value: T) =>
-  z.strictObject({ dev: value, test: value, merge: value, research: value, design: value } satisfies Record<
-    (typeof SCHEDULED_MODES)[number],
-    T
-  >);
+  z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
 /** Every session mode, the work modes plus `controller` and `chat` (keys that also apply to interactive sessions). */
 /**
  * The default vibem MCP tools of controllers and chats (task VM-854): sessions with a shell use the CLI and keep MCP
@@ -275,9 +275,7 @@ const byRunMode = <T extends z.ZodType>(value: T) =>
     merge: value,
     controller: value,
     chat: value,
-    research: value,
-    design: value,
-  } satisfies Record<(typeof RUN_MODES)[number], T>);
+  } satisfies Record<(typeof SESSION_MODES)[number], T>);
 
 /**
  * Builds the effective config schema (SPEC §5). Objects are strict, so typos in keys are validation errors with a
@@ -320,35 +318,36 @@ function build() {
   const autoResolve = obj({ low: minutesOrNever, normal: minutesOrNever, urgent: minutesOrNever });
 
   /**
-   * A side mode (VM-112, SPEC §6.2.1): runs beside the work slot when tasks of its types are ready (never idle runs).
-   * `enabled: false` hands its task types back to dev runs. `write_paths`: globs the run may change; a run that changed
-   * anything else is refused at its end (no merge).
+   * Rules of a task type that dev runs follow while they hold such a task (VM-1840; the research and design modes
+   * before, VM-112/VM-521, SPEC §6.2.1). `write_paths`: globs the run may change; a run that changed anything else is
+   * refused at its end (no merge). `max_tasks`: tasks of the type one dev run takes. `guards`: the run guards of a dev
+   * run working on the type (in place of `guards.run.dev`).
    */
-  const sideProfile = runProfile.extend({
-    enabled: z.boolean(),
-    /** Side runs of this mode at once per project. */
-    concurrency: z.number().int().min(1).max(8),
-    /** Tasks one side run may take before it finishes. */
-    max_tasks: z.number().int().min(1).max(50),
-    task_types: z.array(z.enum(TASK_TYPES)).min(1),
+  const typeRules = obj({
     write_paths: z.array(z.string().min(1).max(200)).min(1).max(50),
+    max_tasks: z.number().int().min(1).max(50),
+    guards: runGuardLimits,
   });
 
   return obj({
-    modes: byMode(runProfile).extend({
-      research: sideProfile,
+    modes: byMode(runProfile),
+    /** Rules by task type (VM-1840): research and design tasks are dev work with their own paths and guards. */
+    task_types: obj({
+      research: typeRules,
       /**
-       * Design review (VM-218, SPEC §6.2.1): who approves a design run's finished design before its implementation
-       * starts — `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it
-       * against DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
+       * Design review (VM-218, SPEC §6.2.1): who approves a finished design before its implementation starts —
+       * `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it against
+       * DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
        */
-      design: sideProfile.extend({
+      design: typeRules.extend({
         approval: z.enum(DESIGN_APPROVALS),
+        /** Design variant runs (VM-504) of a project at once. */
+        concurrency: z.number().int().min(1).max(8),
         /**
          * Design variants (VM-504): with two or more profiles each design task is drawn once per profile (a design
          * subtask per variant, each run with that provider/model/effort and, when listed, only those accounts) and the
-         * reviewer picks one. Empty or one profile = one design run as before. A task's label `variants:<n>` takes the
-         * first n profiles (`variants:1` = no variants).
+         * reviewer picks one. Empty or one profile = one design run. A task's label `variants:<n>` takes the first n
+         * profiles (`variants:1` = no variants).
          */
         variants: z
           .array(
@@ -359,10 +358,10 @@ function build() {
                 .regex(/^[a-z0-9][a-z0-9-]{0,30}$/)
                 .optional(),
               provider,
-              /** Default: the mode's model when the provider is the mode's, else `model_policy.providers.<provider>`. */
+              /** Default: the dev model when the provider is dev's, else `model_policy.providers.<provider>`. */
               model: z.string().min(1).optional(),
               effort: z.enum(EFFORTS).optional(),
-              /** Account names this variant's runs may use (in order); empty = the design accounts. */
+              /** Account names this variant's runs may use (in order); empty = the dev accounts. */
               accounts: z.array(z.string().min(1)).max(20).optional(),
             }),
           )
@@ -386,8 +385,6 @@ function build() {
       dev: contextThreshold,
       test: contextThreshold,
       merge: contextThreshold,
-      research: contextThreshold,
-      design: contextThreshold,
       controller: contextThreshold,
       chat: contextThreshold,
       global_controller: contextThreshold,
@@ -490,7 +487,7 @@ function build() {
           obj({
             /** All given conditions must hold (lists: any of). */
             when: obj({
-              modes: z.array(z.enum(SCHEDULED_MODES)).optional(),
+              modes: z.array(z.enum(WORK_MODES)).optional(),
               providers: z.array(provider).optional(),
               types: z.array(z.string().min(1)).optional(),
               labels: z.array(z.string().min(1)).optional(),
@@ -813,16 +810,6 @@ function build() {
         max_tasks: z.number().int().min(1).max(100),
         /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
         ask_owner: z.enum(['product_decisions', 'always', 'never']),
-        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
-      }),
-      /** Research runs (VM-112): the harness is built in; only forbidden actions and extra text are set here. */
-      research: obj({
-        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
-      }),
-      /** Design runs (VM-521): like research, the harness is built in. */
-      design: obj({
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
         extra: extraText,
       }),
@@ -1390,31 +1377,35 @@ export const DEFAULT_CONFIG: Config = {
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     },
+  },
+  task_types: {
     research: {
-      enabled: true,
-      provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'high',
-      max_run_minutes: 90,
-      finish_timeout_minutes: 30,
-      concurrency: 1,
-      max_tasks: 3,
-      task_types: ['research'],
       write_paths: ['docs/proposals/**', 'docs/research/**'],
-    },
-    // Design runs (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
-    design: {
-      enabled: true,
-      provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'high',
-      max_run_minutes: 90,
-      finish_timeout_minutes: 30,
-      concurrency: 1,
       max_tasks: 3,
-      task_types: ['design'],
+      // A research task's run may raise its own task limit once, to at most 50 (owner decision 2026-12-02, VM-445).
+      guards: {
+        api_calls: 2000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 1,
+        memory_entries: 50,
+        self_raise_max: 50,
+      },
+    },
+    // Design tasks (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
+    design: {
       write_paths: ['docs/design/**'],
+      max_tasks: 3,
+      guards: {
+        api_calls: 2000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 1,
+        memory_entries: 50,
+        self_raise_max: null,
+      },
       approval: 'owner',
+      concurrency: 1,
       variants: [],
     },
   },
@@ -1427,8 +1418,6 @@ export const DEFAULT_CONFIG: Config = {
     dev: { warn: 300_000, critical: 600_000 },
     test: { warn: 300_000, critical: 600_000 },
     merge: { warn: 300_000, critical: 600_000 },
-    research: { warn: 400_000, critical: 700_000 },
-    design: { warn: 400_000, critical: 700_000 },
     controller: { warn: 400_000, critical: 700_000 },
     chat: { warn: 400_000, critical: 700_000 },
     global_controller: { warn: 400_000, critical: 700_000 },
@@ -1443,7 +1432,7 @@ export const DEFAULT_CONFIG: Config = {
   failures: { auto_diagnose: 'act' },
   limits: {
     on_limit: 'wait',
-    fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
+    fallback: { dev: 'codex', test: 'none', merge: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
     account_strategy: 'balanced',
@@ -1453,8 +1442,6 @@ export const DEFAULT_CONFIG: Config = {
       merge: [],
       controller: [],
       chat: [],
-      research: [],
-      design: [],
       global_controller: [],
     },
     reserved_accounts: [],
@@ -1503,8 +1490,6 @@ export const DEFAULT_CONFIG: Config = {
     dev: { require: {}, prefer: {} },
     test: { require: {}, prefer: {} },
     merge: { require: {}, prefer: {} },
-    research: { require: {}, prefer: {} },
-    design: { require: {}, prefer: {} },
     memory_mode: 'reserved',
     memory_headroom_pct: 30,
     memory_floor_mb: 512,
@@ -1525,15 +1510,13 @@ export const DEFAULT_CONFIG: Config = {
   host_root_setup: null,
   full_access: false,
   test_machines: { enabled: false },
-  run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user', design: 'user' },
-  runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker', design: 'docker' },
+  run_as: { dev: 'user', test: 'user', merge: 'user' },
+  runtime: { dev: 'docker', test: 'docker', merge: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
-    research: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
-    design: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
   tools: {
     policy: { claude: 'auto', codex: 'auto' },
@@ -1582,9 +1565,6 @@ export const DEFAULT_CONFIG: Config = {
     merge: [],
     controller: ['vibem'],
     chat: ['vibem'],
-    research: ['context7'],
-    // Design runs screenshot their mockups (and the current page as reference) in a browser (VM-521).
-    design: ['playwright'],
   },
   // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup,
   // node-and-accounts, owner-checks, pipeline-planning and chat-files (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
@@ -1601,8 +1581,6 @@ export const DEFAULT_CONFIG: Config = {
       'chat-files',
     ],
     chat: ['chat-files'],
-    research: ['vibem-protocol'],
-    design: ['vibem-protocol', 'ui-testing'],
   },
   // Lean defaults instead of all ~160 tools (task 350). Runs also get push on demand (`push_run`, task VM-154).
   // Controllers and chats have a shell: the vibem CLI is their primary interface (decision VM-801, task VM-854), so
@@ -1612,8 +1590,6 @@ export const DEFAULT_CONFIG: Config = {
       dev: ['tasks', 'memory', 'inbox', 'push_run'],
       test: ['tasks', 'memory', 'inbox', 'push_run'],
       merge: ['tasks', 'memory', 'inbox', 'push_run'],
-      research: ['tasks', 'memory', 'inbox', 'push_run', 'raise_run_guard'],
-      design: ['tasks', 'memory', 'inbox', 'push_run'],
       controller: [...CONTROLLER_MCP_TOOLS],
       chat: [...CHAT_MCP_TOOLS],
       global_controller: [...CONTROLLER_MCP_TOOLS],
@@ -1640,8 +1616,6 @@ export const DEFAULT_CONFIG: Config = {
       extra: null,
     },
     merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [], extra: null },
-    research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
-    design: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
 
   ui: { send_with: 'enter' },
@@ -1813,23 +1787,6 @@ export const DEFAULT_CONFIG: Config = {
         memory_entries: 30,
         self_raise_max: null,
       },
-      // A research run may raise its own task limit once, to at most 50 (owner decision 2026-12-02, VM-445).
-      research: {
-        api_calls: 2000,
-        tasks_created: 10,
-        inbox_items: 5,
-        prompt_edits: 1,
-        memory_entries: 50,
-        self_raise_max: 50,
-      },
-      design: {
-        api_calls: 2000,
-        tasks_created: 10,
-        inbox_items: 5,
-        prompt_edits: 1,
-        memory_entries: 50,
-        self_raise_max: null,
-      },
     },
     controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
     rate: {
@@ -1891,44 +1848,50 @@ export function contextThresholds(
   return { warn, critical };
 }
 
-/**
- * The run guards of `guards.level: strict` (VM-1684): half the built-in limits of each mode (at least 1) and no own
- * task-limit raise.
- */
-export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
-  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
-    mode,
-    {
-      api_calls: Math.max(1, Math.floor(g.api_calls / 2)),
-      tasks_created: Math.max(1, Math.floor(g.tasks_created / 2)),
-      inbox_items: Math.max(1, Math.floor(g.inbox_items / 2)),
-      prompt_edits: Math.max(1, Math.floor(g.prompt_edits / 2)),
-      memory_entries: Math.max(1, Math.floor(g.memory_entries / 2)),
-      self_raise_max: null,
-    },
-  ]),
-) as Config['guards']['run'];
+type RunGuards = Config['guards']['run']['dev'];
+type GuardLevel = (typeof GUARD_LEVELS)[number];
 
 /**
- * The run guards of `guards.level: loose` (VM-1729, trusted projects): twice the built-in limits of each mode; the own
- * task-limit raise stays as built in (at least the doubled task limit where a mode has one).
+ * One mode's (or task type's) guards under a level: `strict` (VM-1684) halves each limit (at least 1) and takes the
+ * own task-limit raise away; `loose` (VM-1729, trusted projects) doubles them and keeps the raise (at least the
+ * doubled task limit where there is one). Keys the input lacks stay absent.
  */
+function levelGuards<G extends Partial<RunGuards>>(g: G, level: 'strict' | 'loose'): G {
+  const out: Partial<RunGuards> = {};
+  for (const key of ['api_calls', 'tasks_created', 'inbox_items', 'prompt_edits', 'memory_entries'] as const) {
+    const v = g[key];
+    if (v !== undefined) out[key] = level === 'strict' ? Math.max(1, Math.floor(v / 2)) : v * 2;
+  }
+  if (level === 'strict') out.self_raise_max = null;
+  else if (g.self_raise_max !== undefined)
+    out.self_raise_max =
+      g.self_raise_max === null ? null : Math.min(1000, Math.max(g.self_raise_max, (g.tasks_created ?? 0) * 2));
+  return out as G;
+}
+
+/** The run guards of `guards.level: strict` (VM-1684): half the built-in limits of each mode, no own raise. */
+export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [mode, levelGuards(g, 'strict')]),
+) as Config['guards']['run'];
+
+/** The run guards of `guards.level: loose` (VM-1729): twice the built-in limits of each mode. */
 export const LOOSE_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
-  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
-    mode,
-    {
-      api_calls: g.api_calls * 2,
-      tasks_created: g.tasks_created * 2,
-      inbox_items: g.inbox_items * 2,
-      prompt_edits: g.prompt_edits * 2,
-      memory_entries: g.memory_entries * 2,
-      self_raise_max:
-        g.self_raise_max === null ? null : Math.min(1000, Math.max(g.self_raise_max, g.tasks_created * 2)),
-    },
-  ]),
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [mode, levelGuards(g, 'loose')]),
 ) as Config['guards']['run'];
 
 /** The run guards a guard level puts in place of the built-in ones; `normal`: none. */
-export function guardLevelTable(level: (typeof GUARD_LEVELS)[number]): Config['guards']['run'] | null {
+export function guardLevelTable(level: GuardLevel): Config['guards']['run'] | null {
   return level === 'strict' ? STRICT_RUN_GUARDS : level === 'loose' ? LOOSE_RUN_GUARDS : null;
+}
+
+/**
+ * The task-type guards (`task_types.<type>.guards`, VM-1840) a guard level puts in place of the built-in ones, scaled
+ * like the run guards; `normal`: none.
+ */
+export function guardLevelTypes(level: GuardLevel): Record<'research' | 'design', RunGuards> | null {
+  if (level === 'normal') return null;
+  return {
+    research: levelGuards(DEFAULT_CONFIG.task_types.research.guards, level),
+    design: levelGuards(DEFAULT_CONFIG.task_types.design.guards, level),
+  };
 }

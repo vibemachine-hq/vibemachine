@@ -1,6 +1,6 @@
 /**
  * Design review (VM-218, SPEC §6.2.1): a design run's finished design waits in review for its approval item
- * (`gate: design`) — the owner's by default, the controller's with `modes.design.approval: controller`. While it waits
+ * (`gate: design`) — the owner's by default, the controller's with `task_types.design.approval: controller`. While it waits
  * it is nobody's test work, and the tasks that depend on it wait for `done` (approval), not `review`. Once approved,
  * the dev runs of those tasks get the design (proposal folder + screenshot artifacts) in their prompt.
  */
@@ -13,7 +13,7 @@ export const DESIGN_GATE = 'design';
 export const DESIGN_APPROVE = 'approve';
 export const DESIGN_CHANGES = 'changes';
 
-/** Where a design run puts its proposal (the design harness and `modes.design.write_paths`). */
+/** Where a design run puts its proposal (the design harness and `task_types.design.write_paths`). */
 export const designFolder = (task: Pick<Task, 'key'>) => `docs/design/proposals/${task.key}/`;
 
 /** Option key prefixes of a variants review (VM-504): `pick:<name>`, `changes:<name>` (one variant back). */

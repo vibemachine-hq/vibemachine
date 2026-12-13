@@ -12,7 +12,7 @@ import {
   taskRouteText,
   type MilestoneView,
   type Project,
-  type SideModeRouting,
+  type TaskTypeRouting,
   type Task,
 } from '@vibem/shared';
 import { X } from 'lucide-react';
@@ -76,21 +76,21 @@ function Row({
 }
 
 /**
- * The project's effective `modes` (VM-1618): which run mode takes a task type. Shares the effective project config
- * query of the other project views (same key and answer).
+ * The project's effective `task_types` (VM-1618, VM-1840): the rules research and design tasks follow in dev runs.
+ * Shares the effective project config query of the other project views (same key and answer).
  */
-function useProjectModes(projectId: string): Record<string, Partial<SideModeRouting>> | undefined {
+function useProjectModes(projectId: string): Record<string, Partial<TaskTypeRouting>> | undefined {
   const config = useQuery({
     queryKey: ['config', 'project', projectId, 'effective'],
     queryFn: async () =>
       (
         (await api.ops.getProjectConfig({ params: { id: projectId }, query: { effective: true } as never })) as {
-          effective?: { modes?: unknown };
+          effective?: { task_types?: unknown };
         }
       ).effective ?? null,
     staleTime: 60_000,
   });
-  return (config.data as { modes?: Record<string, Partial<SideModeRouting>> } | null | undefined)?.modes;
+  return (config.data as { task_types?: Record<string, Partial<TaskTypeRouting>> } | null | undefined)?.task_types;
 }
 
 /** The mode line under the type and the code-change hint of a side-mode type (VM-1618); nothing until it is known. */
@@ -101,7 +101,7 @@ export function TaskRouteNote({
 }: {
   type: string;
   text: string;
-  modes: Record<string, Partial<SideModeRouting>> | undefined;
+  modes: Record<string, Partial<TaskTypeRouting>> | undefined;
 }) {
   if (!modes) return null;
   const route = taskRoute(type, modes);

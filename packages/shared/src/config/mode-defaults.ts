@@ -10,11 +10,12 @@
 /** The key of a group's default value. */
 export const MODE_DEFAULT_KEY = 'default';
 
-const SCHEDULED = ['dev', 'test', 'merge', 'research', 'design'] as const;
+/** The work modes (research and design are task types of dev runs since VM-1840). */
+const SCHEDULED = ['dev', 'test', 'merge'] as const;
 
 /**
  * The groups with a `default` (VM-1664): the dotted path, the modes (or item kinds) it stands for and whether a mode's value is an
- * object merged over the default key by key (`network.default.allow` + `network.research.policy`) or a leaf that
+ * object merged over the default key by key (`network.default.allow` + `network.test.policy`) or a leaf that
  * replaces it.
  */
 export const MODE_DEFAULT_GROUPS: readonly { path: string; modes: readonly string[]; object: boolean }[] = [
@@ -28,7 +29,7 @@ export const MODE_DEFAULT_GROUPS: readonly { path: string; modes: readonly strin
   { path: 'inbox.auto_resolve_minutes', modes: ['question', 'decision', 'proposal', 'blocked'], object: true },
   {
     path: 'limits.accounts',
-    modes: ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design', 'global_controller'],
+    modes: ['dev', 'test', 'merge', 'controller', 'chat', 'global_controller'],
     object: false,
   },
 ];

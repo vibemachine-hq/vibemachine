@@ -130,9 +130,9 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     },
     { title: 'Allowed actions', options: [FORBID] },
   ],
-  // Write paths and tasks per run are mode settings (`modes.research.*`, Settings); the preview shows them.
+  // Write paths and tasks per run are mode settings (`task_types.research.*`, Settings); the preview shows them.
   research: [{ title: 'Allowed actions', options: [FORBID] }],
-  // Design runs (VM-521) like research: paths and tasks per run are `modes.design.*` settings.
+  // Design runs (VM-521) like research: paths and tasks per run are `task_types.design.*` settings.
   design: [{ title: 'Allowed actions', options: [FORBID] }],
 };
 

@@ -1418,15 +1418,16 @@ describe('research and design tasks are dev work (VM-1839)', () => {
     expect(s.status().projects.find((x) => x.slug === 'a')?.side).toBeUndefined();
   });
 
-  it('a dev run started for a research task uses the provider, model and effort of modes.research (VM-262)', async () => {
+  it('a dev run started for a research task uses the model rule of research tasks (VM-262, VM-1840)', async () => {
     node('pi', 5);
+    // A stored `modes.research` profile reads as a model rule for dev runs of research tasks (VM-1840).
     setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' } } });
     const a = project('a', { work: false });
     const t = research(a);
     const run = await runs.start(a, { task: t.key }, 'owner');
     expect(run).toMatchObject({ mode: 'dev', model: 'claude-sonnet-5-5', effort: 'max', task_ids: [t.id] });
-    // Research off: a research task is plain dev work with the dev profile.
-    setGlobal({ modes: { research: { enabled: false } } });
+    // Without that rule the built-in one for research tasks applies.
+    setGlobal({});
     const b = project('b', { work: false });
     const u = research(b);
     const plain = await runs.start(b, { task: u.key }, 'owner');
@@ -1502,7 +1503,7 @@ describe('design variants (VM-504; dev runs since VM-1839)', () => {
   it('two profiles: the design is split into two variant subtasks, each run with its provider/model/accounts', async () => {
     nodeWithCodex('pi');
     setGlobal({
-      modes: {
+      task_types: {
         design: {
           concurrency: 2,
           variants: [
