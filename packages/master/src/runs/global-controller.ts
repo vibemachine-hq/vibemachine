@@ -123,7 +123,7 @@ second; one root change per approval, saying what and why. Every command is audi
   switches) you propose as \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what, why,
   risk, diff}\`): the owner applies it with one click and you get the result. Simpler: make the call with \`vibem\` and
   \`--why <text>\`; a refused owner-only call becomes that card by itself.
-- **Owner-only, opened by the switch**: \`parallel.*\` and other owner-only calls are yours while the owner's
+- **Owner-only, opened by the switch**: \`workflow.*\` and other owner-only calls are yours while the owner's
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
 

@@ -1,5 +1,5 @@
 /**
- * Bug hunt 2026-12-13 (wave 2, pipelines): a `merge` trigger without `branch` should fire on `repo.pushed` to the
+ * VM-1799 (bug hunt 2026-12-13, wave 2, pipelines): a `merge` trigger without `branch` should fire on `repo.pushed` to the
  * repo's `merge_to` (SPEC §17.45.3: "or `repo.pushed` on `merge_to` (the owner's or another client's pushes);
  * `branch` overrides `merge_to`"). `triggerMatches` compares with `data.merge_to`, which no `repo.pushed` publisher
  * sets (git/ref-events.ts, webhooks/git.ts, integrations/git-poll.ts), so only a push to `main` fires — a repo merging
@@ -7,12 +7,12 @@
  */
 import type { ActivityEvent, Pipeline } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { JobService } from '../../../../packages/master/src/jobs/index.js';
-import { PipelineRunService } from '../../../../packages/master/src/pipelines/executor.js';
-import { PipelineService, type PipelineCaller } from '../../../../packages/master/src/pipelines/service.js';
-import { PipelineTriggers } from '../../../../packages/master/src/pipelines/triggers.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { JobService } from '../jobs/index.js';
+import { PipelineRunService } from './executor.js';
+import { PipelineService, type PipelineCaller } from './service.js';
+import { PipelineTriggers } from './triggers.js';
+import { memoryDb } from '../../test/db.js';
 
 const NOW = Date.parse('2026-11-23T10:00:00.000Z');
 const owner: PipelineCaller = { actor: 'owner', project: null, kind: 'owner' };

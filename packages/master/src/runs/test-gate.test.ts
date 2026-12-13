@@ -24,7 +24,7 @@ let steered: { run: string; text: string }[];
 
 const sessions = (n: number) =>
   mdb.repos.projects.update(project.id, {
-    config_overrides: { parallel: { test_sessions: n } },
+    config_overrides: { workflow: { max_merge_test_runs: n } },
   } as never) as Project;
 
 beforeEach(() => {

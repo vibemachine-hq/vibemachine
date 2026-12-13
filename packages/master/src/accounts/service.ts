@@ -273,6 +273,15 @@ export class AccountService {
     }
   }
 
+  /** Whether run `runId`'s success can prove `account`'s limit gone: it hit the limit itself or started after it. */
+  private ranAfterLimit(account: Account, runId: string): boolean {
+    const since = this.limitedSince.get(account.id);
+    if (!since) return false;
+    if (since.runId === runId) return true;
+    const started = this.opts.repos.runs.get(runId)?.started_at;
+    return !!started && Date.parse(started) >= since.at;
+  }
+
   /** `limited` → `ok` with `limited_until` cleared and an `account.state` event (task VM-452). */
   private clearLimit(
     account: Account,
@@ -280,6 +289,7 @@ export class AccountService {
     run?: Pick<Run, 'id' | 'project_id'>,
     previous: 'limited' | 'exhausted' = 'limited',
   ): void {
+    this.limitedSince.delete(account.id);
     this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, {
         state: 'ok',
@@ -1222,6 +1232,12 @@ export class AccountService {
 
   /** When each account's windows were last summed again (VM-1163). */
   private readonly resynced = new Map<string, number>();
+  /**
+   * When an account became `limited` and from which run (VM-1796): a successful result clears the limit only when it
+   * comes from that run or from a run that started after it. Kept in memory; after a restart no result clears a limit
+   * learnt before it (the reset time or the provider's free windows still do).
+   */
+  private readonly limitedSince = new Map<string, { runId: string | null; at: number }>();
   /** Why an account was skipped for want of 5-hour room at the last choice (VM-1655), for explain(). */
   private readonly roomShort = new Map<string, string>();
 
@@ -1268,8 +1284,14 @@ export class AccountService {
       this.nodeLoginOk(run);
       // A successful result proves the limit is gone (task VM-452); an error result says nothing about it. Not while
       // the provider still reports a full window (VM-738): a late result of a run that finished before the limit.
+      // A sibling run's result proves nothing either (VM-1796): its turn may have ended just before the limit.
       const account = this.opts.repos.accounts.get(run.account_id);
-      if (account?.state === 'limited' && ev.ok && !providerLimitUntil(account.provider_limits, this.now())) {
+      if (
+        account?.state === 'limited' &&
+        ev.ok &&
+        !providerLimitUntil(account.provider_limits, this.now()) &&
+        this.ranAfterLimit(account, run.id)
+      ) {
         this.clearLimit(account, `run ${run.id} succeeded`, run);
       }
       return;
@@ -1512,6 +1534,9 @@ export class AccountService {
     }
     const reason = message.slice(0, 500);
     const stored = state === 'limited' ? null : reason;
+    if (state === 'limited' && (account.state !== 'limited' || !this.limitedSince.has(account.id))) {
+      this.limitedSince.set(account.id, { runId: run.id ?? null, at: this.now() });
+    }
     if (account.state === state && account.limited_until === limitedUntil && account.state_reason === stored) return;
     this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, {

@@ -5128,3 +5128,24 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   requests. It is the first sidebar entry and the first phone tab with a count badge; to keep five phone tabs the Inbox
   moved to More (it stays as it was, with its own badge in the sidebar). Chat requests are not accepted in bulk: none
   of their kinds has a single recommended answer that is safe to send unseen.
+- 2026-12-13 (task VM-1746): **a task's extra verification checks count as reported by text, not by a checklist.**
+  The owner asked for a `verification` field whose checks dev and test runs must report in the handoff, and for test
+  runs not to verify a task whose checks are unreported. A structured per-check result (a list of done/not-possible
+  records) would need a new API, CLI and UI for each check and would break every time someone rewords a check. The
+  handoff is already where runs report, so the master matches it: a check counts as reported when the handoff or the
+  verify note repeats it (whitespace, case and backticks aside) or names all its anchors — the backticked parts and
+  the words that look like a path, file, command or measure. That keeps runs free to write "cluster-it.sh: green" or
+  "390 px: not possible, no browser" while a forgotten check still stops `verify` with 409 `verification_unreported`
+  naming it. A check without anchors must be repeated. Only test runs are gated; the owner and controllers verify as
+  they see fit.
+- 2026-12-13 (task VM-1784, part 1 of VM-1723, owner plan 2026-12-13): **`workflow.mode: direct | parallel` with
+  `workflow.max_dev_runs` (default 8) and `workflow.max_merge_test_runs` (default 2) replaces `parallel.dev_runs`,
+  `parallel.tests` and `parallel.test_sessions`; all owner-only.** Choices made here: the owner named one "max
+  merge/test instances" number, so it is one key that caps merge runs and test runs each. Direct mode allows lanes up
+  to `max_dev_runs` (the owner's direct mode runs one dev run per open lane), so lanes are no longer off by default;
+  a project that wants none sets `max_dev_runs` 1. The migration maps `dev_runs` above 1 to mode parallel with that
+  maximum (vibe-machine: 4 dev runs, 2 test sessions) and 1 to direct, renames `test_sessions` and drops `tests` with
+  a notice (no silent change); old keys in a patch keep working through the same migration. Every reader goes through
+  `workCycle(config)` (`@vibem/shared`). Until VM-1785/VM-1786 land, direct means today's one stream with tests
+  exclusive and no automatic parallel runs, parallel today's automatic parallelism with tests beside dev; the strict
+  dev → merge → test phases and merge runs beside dev come with them. `cycle.*` stays until VM-1785.

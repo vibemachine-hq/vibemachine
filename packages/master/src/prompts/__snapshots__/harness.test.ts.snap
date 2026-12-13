@@ -53,7 +53,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   your workspace: \`vibem repo clone <name>\` (read-only). \`git fetch\` sees branches runs pushed after you started:
   read a run's work there (\`origin/vibem/run-<id>\`), not from artifacts.
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
-- **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
+- **Owner-only settings and calls** (\`workflow.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
   Otherwise make the call with \`--why <text>\`: the refusal becomes an \`owner_action\` card; Apply sends the result.
 - **Language.** Answer the owner in their language; everything written into the project is English.
@@ -166,7 +166,7 @@ second; one root change per approval, saying what and why. Every command is audi
   switches) you propose as \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what, why,
   risk, diff}\`): the owner applies it with one click and you get the result. Simpler: make the call with \`vibem\` and
   \`--why <text>\`; a refused owner-only call becomes that card by itself.
-- **Owner-only, opened by the switch**: \`parallel.*\` and other owner-only calls are yours while the owner's
+- **Owner-only, opened by the switch**: \`workflow.*\` and other owner-only calls are yours while the owner's
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
 

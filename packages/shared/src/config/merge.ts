@@ -287,6 +287,80 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
 }
 
 /**
+ * The work cycle as one setting (VM-1723): `parallel.dev_runs` above 1 → `workflow.mode` parallel and
+ * `workflow.max_dev_runs` that number, 1 → mode direct; `parallel.test_sessions` → `workflow.max_merge_test_runs`;
+ * `parallel.tests` goes (direct runs a test pass alone, parallel beside dev). Every change gets a notice; a
+ * `workflow.*` key set in the same layer wins.
+ */
+function migrateWorkflow(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const par = out.parallel;
+  if (par === undefined) return out;
+  const { parallel: _, ...rest } = out;
+  if (!isPlainObject(par)) {
+    changes.push({
+      key: 'parallel',
+      value: par,
+      use: null,
+      note: `\`parallel\` ${shown(par)} dropped: the setting is gone`,
+    });
+    return rest;
+  }
+  const workflow: Record<string, unknown> = isPlainObject(out.workflow) ? { ...out.workflow } : {};
+  const move = (key: string, value: unknown, use: string, to: unknown, why: string) => {
+    const kept = !(use.slice('workflow.'.length) in workflow);
+    if (kept) workflow[use.slice('workflow.'.length)] = to;
+    changes.push({
+      key,
+      value,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(value)} → \`${use}\` ${shown(to)}${why}`
+        : `\`${key}\` ${shown(value)} dropped: \`${use}\` is set in the same layer`,
+    });
+  };
+  if ('dev_runs' in par) {
+    const n = par.dev_runs;
+    const parallel = typeof n === 'number' && n > 1;
+    move(
+      'parallel.dev_runs',
+      n,
+      'workflow.mode',
+      parallel ? 'parallel' : 'direct',
+      parallel ? ' (dev, merge and test runs at once)' : ' (one dev run, or one per open lane; then merge, then test)',
+    );
+    if (parallel) move('parallel.dev_runs', n, 'workflow.max_dev_runs', n, '');
+  }
+  if ('test_sessions' in par) {
+    move(
+      'parallel.test_sessions',
+      par.test_sessions,
+      'workflow.max_merge_test_runs',
+      par.test_sessions,
+      ' (merge runs and test runs at once, each)',
+    );
+  }
+  if ('tests' in par) {
+    changes.push({
+      key: 'parallel.tests',
+      value: par.tests,
+      use: 'workflow.mode',
+      note:
+        `\`parallel.tests\` ${shown(par.tests)} dropped: \`workflow.mode\` decides it (direct = a test pass runs ` +
+        'alone, parallel = beside dev runs)',
+    });
+  }
+  for (const k of Object.keys(par).filter((k) => !['dev_runs', 'test_sessions', 'tests'].includes(k))) {
+    changes.push({
+      key: `parallel.${k}`,
+      value: par[k],
+      use: null,
+      note: `\`parallel.${k}\` ${shown(par[k])} dropped: the setting is gone`,
+    });
+  }
+  return Object.keys(workflow).length > 0 ? { ...rest, workflow } : rest;
+}
+
+/**
  * Tests beside dev as one setting (VM-1608, proposal VM-1592 §4.3): `parallel.concurrent_test` true → `parallel.tests`
  * beside_dev, false → exclusive (the old default, kept where a layer set it); `parallel.max_test_sessions` →
  * `parallel.test_sessions`. Automatic parallelism (VM-1642, §4.2): `parallel.max_lanes` → `parallel.dev_runs`, the
@@ -488,6 +562,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateVerification(out, changes);
   out = migrateCycle(out, changes);
   out = migrateParallel(out, changes);
+  out = migrateWorkflow(out, changes);
   out = migrateModelRules(out, changes);
   out = migrateRefresh(out, changes);
   out = withoutEmptied(out, doc);
@@ -526,7 +601,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
     }
   }
   // An `alternation` stored empty goes too (VM-1606): the namespace is gone, nothing to tell the owner.
-  return { doc: changes.length || 'alternation' in doc ? out : doc, changes };
+  return { doc: changes.length || 'alternation' in doc || 'parallel' in doc ? out : doc, changes };
 }
 
 /** Objects the drops emptied (`alternation: {}` after its only key went) are removed; ones stored empty stay. */

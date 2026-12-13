@@ -40,7 +40,7 @@ const MODE: Record<RunRole, 'dev' | 'test' | 'merge' | 'research' | 'design' | '
 
 let db: MasterDatabase;
 let app: FastifyInstance;
-/** The project every role works in; `ptest` works in `par` (parallel.test_sessions = 2 → role parallel_test). */
+/** The project every role works in; `ptest` works in `par` (workflow.max_merge_test_runs = 2 → role parallel_test). */
 let project: Project;
 let par: Project;
 let other: Project;
@@ -127,7 +127,11 @@ beforeAll(async () => {
   internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
-  await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { test_sessions: 2 } });
+  await ownerCall('PATCH', `/projects/${par.id}/config`, { workflow: { max_merge_test_runs: 2 } });
+  // The old defaults (VM-1723 made lanes and 2 test sessions the default): one test session, lanes off.
+  for (const p of [project, other]) {
+    await ownerCall('PATCH', `/projects/${p.id}/config`, { workflow: { max_dev_runs: 1, max_merge_test_runs: 1 } });
+  }
   // The cycle gate would answer 409 cycle_full to dev starts and hide the rights behind it.
   for (const p of [project, par]) {
     await ownerCall('PATCH', `/projects/${p.id}/config`, { cycle: { size: 100 } });
@@ -469,7 +473,7 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
     await check([
       { row: 'lanes.read: list', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/lanes`] },
       {
-        // Controllers pass the rights check and meet the fixture: parallel lanes are off (parallel.dev_runs = 1).
+        // Controllers pass the rights check and meet the fixture: parallel lanes are off (workflow.max_dev_runs = 1).
         row: 'lanes.edit: open a lane',
         expect: '403 403 403 403 403 403 403 409 409',
         call: (f, r) => [
