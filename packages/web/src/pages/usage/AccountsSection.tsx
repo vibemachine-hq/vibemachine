@@ -231,7 +231,10 @@ function HistoryChart({ a, stepS, axis }: { a: AccountUsage; stepS: number; axis
   const latest = h.at(-1)!;
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] text-tx3" aria-live="polite">
+      <div
+        className="flex h-[18px] min-w-0 items-center justify-between gap-2 text-[11px] leading-[18px] text-tx3"
+        aria-live="polite"
+      >
         {shown ? (
           <span className="truncate">
             {atLabel(shown.at, stepS)} · 5 h <span className="font-mono text-tx">{pct(shown.five_hour) ?? '—'}%</span> ·

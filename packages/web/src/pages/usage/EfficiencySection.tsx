@@ -204,6 +204,27 @@ export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps)
 const W = 600;
 const H = 96;
 
+/**
+ * The line above the per-day charts: the range at rest, the hovered day's values over it (VM-1741). The hovered line
+ * overlays the charts below instead of taking room: in the flow it wrapped to more lines than the range it replaces,
+ * the card grew and every card below jumped. The range stays in the flow (invisible) and keeps the height.
+ */
+export function HoverLine({ rest, hover }: { rest: string; hover: string | null }) {
+  return (
+    <div className="relative min-h-5 font-mono text-[12px] text-tx2 tabular-nums" aria-live="polite">
+      <span className={hover !== null ? 'invisible' : undefined}>{rest}</span>
+      {hover !== null ? (
+        <span
+          className="pointer-events-none absolute -inset-x-2 -top-1 z-10 rounded-md border border-bd bg-s1 px-2 py-1 shadow-md"
+          data-testid="usage-day-readout"
+        >
+          {hover}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function Trend({ e, slug }: { e: UsageEfficiency; slug: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const days = e.throughput;
@@ -258,13 +279,18 @@ function Trend({ e, slug }: { e: UsageEfficiency; slug: string }) {
         }
       />
       <div className="flex flex-col gap-3 px-4 py-3">
-        <div className="min-h-5 font-mono text-[12px] text-tx2 tabular-nums" aria-live="polite">
-          {h
-            ? `${dayLabel(h.day)}: ${h.done} done · ${h.verified} verified · ${h.merged} merged · work ${usd(h.work_usd)}${
-                h.done ? ` · ${usd(h.work_usd / h.done)} per done task · median finished ${usd(h.done_median_usd)}` : ''
-              }`
-            : `${dayLabel(days[0]?.day ?? e.since.slice(0, 10))} – ${dayLabel(days.at(-1)?.day ?? e.until.slice(0, 10))}`}
-        </div>
+        <HoverLine
+          rest={`${dayLabel(days[0]?.day ?? e.since.slice(0, 10))} – ${dayLabel(days.at(-1)?.day ?? e.until.slice(0, 10))}`}
+          hover={
+            h
+              ? `${dayLabel(h.day)}: ${h.done} done · ${h.verified} verified · ${h.merged} merged · work ${usd(h.work_usd)}${
+                  h.done
+                    ? ` · ${usd(h.work_usd / h.done)} per done task · median finished ${usd(h.done_median_usd)}`
+                    : ''
+                }`
+              : null
+          }
+        />
         {/* Tasks done per day. */}
         <div>
           <div className="mb-1 text-[12px] text-tx2">Tasks done</div>

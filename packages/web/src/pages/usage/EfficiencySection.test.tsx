@@ -6,7 +6,14 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { costPerDone, dayLabel, EfficiencySection, efficiencyKey, trendSegments } from './EfficiencySection.js';
+import {
+  costPerDone,
+  dayLabel,
+  EfficiencySection,
+  efficiencyKey,
+  HoverLine,
+  trendSegments,
+} from './EfficiencySection.js';
 
 const SINCE = '2026-11-24T00:00:00.000Z';
 const PREV = { since: '2026-11-01T00:00:00.000Z', until: SINCE };
@@ -180,5 +187,15 @@ describe('EfficiencySection (VM-1010)', () => {
     expect(costPerDone({ work_usd: 6, done: 0 })).toBeNull();
     expect(dayLabel('2026-11-25')).toBe('Nov 25');
     expect(trendSegments([1, null, 2, 2], 2, 400, 100)).toEqual(['M50.0,50.0', 'M250.0,0.0 L350.0,0.0']);
+  });
+
+  // VM-1741: the hovered day's line took room and wrapped, so the card grew and every card below jumped on hover.
+  it("the hovered day's line overlays the charts; the range keeps the line's height", () => {
+    const rest = renderToString(<HoverLine rest="Nov 24 – Nov 25" hover={null} />);
+    expect(rest).toContain('Nov 24 – Nov 25');
+    expect(rest).not.toContain('usage-day-readout');
+    const hovered = renderToString(<HoverLine rest="Nov 24 – Nov 25" hover="Nov 25: 3 done · 2 verified" />);
+    expect(hovered).toMatch(/<span class="invisible">Nov 24 – Nov 25<\/span>/);
+    expect(hovered).toMatch(/class="[^"]*\babsolute\b[^"]*" data-testid="usage-day-readout">Nov 25: 3 done/);
   });
 });

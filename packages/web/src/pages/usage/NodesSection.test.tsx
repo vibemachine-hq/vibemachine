@@ -5,7 +5,7 @@ import type { NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shar
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { activeRuns, linePaths, mb, nodeUsageKey, NodesSection, slotsOf } from './NodesSection.js';
+import { activeRuns, linePaths, mb, nodeUsageKey, NodesSection, RunsPanel, slotsOf } from './NodesSection.js';
 
 const STEP = 900;
 const T0 = Date.parse('2026-11-25T10:00:00Z');
@@ -114,5 +114,18 @@ describe('Usage page nodes (VM-1011)', () => {
     ];
     expect(activeRuns(runs, nodeId, T0, STEP, T0 + 3_600_000).map((r) => r.id.slice(-1))).toEqual(['A']);
     expect(activeRuns(runs, nodeId, T0 + STEP * 1000, STEP, T0 + 3_600_000).map((r) => r.id.slice(-1))).toEqual(['B']);
+  });
+
+  // VM-1741: the hovered bucket's runs took room under the charts, so the node card grew and the cards below jumped.
+  it("a hovered bucket's runs float under the node card with a Hide button for touch", () => {
+    const html = renderToString(
+      <RunsPanel title="Runs active 10:15" onHide={() => {}}>
+        <ul />
+      </RunsPanel>,
+    );
+    expect(html).toMatch(/class="[^"]*\babsolute\b[^"]*\btop-full\b[^"]*" data-testid="node-usage-runs"/);
+    expect(html).toContain('Runs active 10:15');
+    expect(html).toContain('>Hide</button>');
+    expect(render(report())).toMatch(/<section[^>]*data-testid="usage-node" class="relative /);
   });
 });
