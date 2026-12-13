@@ -350,6 +350,13 @@ export const TaskPatch = named(
       title: TitleText,
       description: BodyText,
       acceptance: z.array(BodyText),
+      /**
+       * Appended to the description after a blank line (VM-1769: no read-modify-write by the caller); not together
+       * with `description`.
+       */
+      append_description: BodyText.min(1),
+      /** Added after the existing acceptance criteria (VM-1769); not together with `acceptance`. */
+      append_acceptance: z.array(BodyText.min(1)).min(1),
       type: TaskType,
       priority: TaskPriority,
       size: TaskSize,

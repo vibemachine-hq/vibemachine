@@ -755,3 +755,44 @@ describe('vibem task pre-gate --and (VM-1707)', () => {
     expect(reports.map((e) => e.data?.hold).sort()).toEqual(holds.map((h) => h.key).sort());
   });
 });
+
+describe('vibem task set --append-description / --append-acc (VM-1769)', () => {
+  it('adds to the stored text without reading it first; refuses mixing with -d/--acc and an empty text', async () => {
+    const p = await project('Append Proj');
+    const env = { VIBEM_PROJECT: p.slug };
+    const key = keyOf((await vibem(['task', 'add', 'Append me', '-d', 'First part.\n', '--acc', 'one'], { env })).out);
+    const a = await vibem(['task', 'set', key, '--append-description', 'Second part.']);
+    expect(a.code, a.err.join('\n')).toBe(0);
+    const b = await vibem(
+      ['task', 'set', key, '--append-description', '@notes.md', '--append-acc', 'two', '--append-acc', 'three'],
+      {
+        files: { 'notes.md': 'From a file.\n' },
+      },
+    );
+    expect(b.code, b.err.join('\n')).toBe(0);
+    const t = parse<Task>((await vibem(['task', 'show', key, '--json'])).out);
+    expect(t.description).toBe('First part.\n\nSecond part.\n\nFrom a file.');
+    expect(t.acceptance).toEqual(['one', 'two', 'three']);
+    // A run appends to its own task the same way (stdin works too).
+    const token = runToken(p);
+    const own = keyOf((await vibem(['task', 'add', 'Run task'], { env: { ...env, VIBEM_TOKEN: token } })).out);
+    const r = await vibem(['task', 'set', own, '--append-description', '-'], {
+      env: { VIBEM_TOKEN: token },
+      stdin: 'found on the way',
+    });
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', own, '--json'])).out).description).toBe('found on the way');
+
+    expect((await vibem(['task', 'set', key, '-d', 'x', '--append-description', 'y'])).code).toBe(2);
+    expect((await vibem(['task', 'set', key, '--acc', 'x', '--append-acc', 'y'])).code).toBe(2);
+    expect((await vibem(['task', 'set', key, '--append-description', '  '])).code).toBe(2);
+    // The API refuses both at once too.
+    const both = await m.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/tasks/${key}`,
+      headers: { authorization: `Bearer ${m.owner}` },
+      payload: { description: 'x', append_description: 'y' },
+    });
+    expect(both.statusCode).toBe(400);
+  });
+});

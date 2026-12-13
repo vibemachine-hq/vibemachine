@@ -829,12 +829,24 @@ export const taskCommands: Command[] = [
   {
     path: ['task', 'set'],
     summary:
-      'change task fields (lists replace; --milestone/--parent none detaches; -m notes why); owner/controllers also set --status with -m',
+      'change task fields (lists replace; --append-description/--append-acc add to the end; --milestone/--parent none ' +
+      'detaches; -m notes why); owner/controllers also set --status with -m',
     args: [{ name: 'key', required: true }],
     write: true,
     options: {
       title: { type: 'string', value: '<title>', description: 'new title' },
       ...taskFieldOptions,
+      'append-description': {
+        type: 'string',
+        value: '<text|-|@file>',
+        description: 'add this to the end of the description (after a blank line); no need to read it first',
+      },
+      'append-acc': {
+        type: 'string',
+        multiple: true,
+        value: '<text>',
+        description: 'add an acceptance criterion after the existing ones (repeatable)',
+      },
       'no-owner-review': { type: 'boolean', description: 'no owner approval' },
       'no-allow-tasks': { type: 'boolean', description: 'research/design runs on it file follow-ups as backlog' },
       status: {
@@ -855,6 +867,19 @@ export const taskCommands: Command[] = [
       const project = async () => (await ctx.call('getTask', { params: { id: key } })).project_id;
       const body = await taskFields(ctx, project);
       if (ctx.str('title') !== undefined) body.title = ctx.str('title');
+      // Appends happen on the master against the stored text (VM-1769): nothing to read, nothing lost to a race.
+      const append = await textArg(ctx, ctx.str('append-description'));
+      if (append !== undefined) {
+        if (body.description !== undefined) {
+          throw new UsageError('give -d/--description or --append-description, not both', ctx.command);
+        }
+        if (!append.trim()) throw new UsageError('--append-description is empty', ctx.command);
+        body.append_description = append;
+      }
+      if (ctx.strs('append-acc').length) {
+        if (body.acceptance !== undefined) throw new UsageError('give --acc or --append-acc, not both', ctx.command);
+        body.append_acceptance = ctx.strs('append-acc');
+      }
       const status = oneOf(ctx, 'status', STATUSES);
       const reason = ctx.str('message')?.trim();
       if (status) {

@@ -36,6 +36,10 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   \`vibem inbox answer <id> <option> -m "<why>"\`; \`--help\` on any group lists its commands.
 - No curl to the API, no python/node parsing of \`--json\` (\`--field <name>\` prints one raw value, \`--fields a,b\`
   several), no sleep loops (\`vibem run wait\`, \`vibem node wait\`, \`vibem job wait\`, \`vibem artifact wait\`).
+- Provider and repo reads (no curl to a provider's API, no clone for one file): \`vibem ci jobs <run>\`,
+  \`vibem ci checks <ref>\`, \`vibem ci logs\`, \`vibem repo rulesets\`, \`vibem repo cat <repo> <ref>:<path>\`,
+  \`vibem repo heads <repo>\`; add to a task: \`vibem task set <KEY> --append-description @f\` (or \`--append-acc\`);
+  a run's step: \`vibem run wait <id> --step merge\`.
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
@@ -305,6 +309,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '637699a1db24c7e222710b08858bda3536edba1e54a3ec92c7f12455af70b2d2', // task VM-1413 (follow-up ls and rm)
     'ee7d1ed68711101926bc28152ae1c0879087f94a2455339dcda722d201cc23bf', // task VM-1767 (owner-only refusals become cards)
     '7b947ff80a6b1687e7cc3b9451116b0da53e04ade416f458768374bd1be511b0', // VM-1723 (owner-only workflow.*)
+    'f9092dc501fc5bfb598ec4fa7561fa2a6e934befb5dab952382aa466e8b3122d', // VM-1769 (provider reads, repo cat/heads, appends, run steps: no curl)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

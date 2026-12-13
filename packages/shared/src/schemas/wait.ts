@@ -15,7 +15,10 @@ export const WaitRequest = z
       z.string().min(1).max(40).optional(),
       'run: ended (default) | running | a status; node: online (default) | a status; provision: ended (default) | a status',
     ),
-    step: described(z.string().min(1).max(100).optional(), 'provision: wait until this step (id or 1-based) is done'),
+    step: described(
+      z.string().min(1).max(100).optional(),
+      'provision: wait until this step (id or 1-based) is done; run: until this system log step (push, merge, …) finished',
+    ),
     task: described(z.string().min(1).max(100).optional(), 'artifact: task key or id it is linked to'),
     run: described(z.string().min(1).max(100).optional(), 'artifact: only artifacts of this run'),
     name: described(z.string().min(1).max(500).optional(), 'artifact: name glob (* and ?), default *'),

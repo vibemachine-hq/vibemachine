@@ -32,6 +32,7 @@ import {
   STATUS_REASON_MIN,
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
+  TEXT_LIMITS,
   workCycle,
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
@@ -213,6 +214,38 @@ const DUPLICATE_CANCEL_FROM: readonly TaskStatus[] = ['backlog', 'ready'];
 const DUPLICATE_NOTICE_TTL_MS = 7 * 86_400_000;
 
 const TEXT_MAX = 65_536;
+
+/**
+ * `append_description` / `append_acceptance` (VM-1769) as the whole new field, from the task as stored now: the
+ * description gets the text after a blank line, the acceptance the criteria at its end. Each refuses the field it
+ * appends to in the same patch, and a description that would grow past the body limit.
+ */
+export function withAppends(task: Pick<Task, 'description' | 'acceptance'>, patch: TaskPatch): TaskPatch {
+  if (patch.append_description === undefined && patch.append_acceptance === undefined) return patch;
+  const { append_description: text, append_acceptance: criteria, ...rest } = patch;
+  const out: TaskPatch = { ...rest };
+  if (text !== undefined) {
+    if (patch.description !== undefined) {
+      throw HttpError.badRequest('give description or append_description, not both', { field: 'append_description' });
+    }
+    const before = (task.description ?? '').replace(/\s+$/, '');
+    const description = before ? `${before}\n\n${text.trim()}` : text.trim();
+    if (description.length > TEXT_LIMITS.body) {
+      throw HttpError.badRequest(
+        `the description would grow to ${description.length} characters (at most ${TEXT_LIMITS.body})`,
+        { field: 'append_description' },
+      );
+    }
+    out.description = description;
+  }
+  if (criteria !== undefined) {
+    if (patch.acceptance !== undefined) {
+      throw HttpError.badRequest('give acceptance or append_acceptance, not both', { field: 'append_acceptance' });
+    }
+    out.acceptance = [...(task.acceptance ?? []), ...criteria.map((c) => c.trim())];
+  }
+  return out;
+}
 
 /** Side routes per config layers (VM-319), keyed by the global and project overrides as JSON. */
 const SIDE_ROUTES = new Map<string, SideRoute[]>();
@@ -1450,7 +1483,9 @@ export class TaskService {
   }
 
   update(task: Task, patch: TaskPatch, who: TaskActor, aliases?: Map<string, string>): Task {
-    return this.atomic(() => this.doUpdate(task, patch, who, aliases));
+    return this.atomic(() =>
+      this.doUpdate(task, withAppends(this.repos.tasks.get(task.id) ?? task, patch), who, aliases),
+    );
   }
 
   /**

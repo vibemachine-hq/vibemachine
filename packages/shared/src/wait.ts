@@ -22,6 +22,27 @@ export function runEnded(run: { status: string; mode?: string; takeover?: boolea
   if (run.status !== 'idle') return RUN_ENDED.has(run.status);
   return run.mode === undefined || INTERACTIVE.has(run.mode) || run.takeover === true;
 }
+/**
+ * Steps of a run's system log (`RUN_LOG_STEPS` of the run schema, kept zod-free here; a test keeps them equal) that
+ * `vibem run wait <id> --step <name>` waits for (VM-1769).
+ */
+export const RUN_WAIT_STEPS = [
+  'queued',
+  'placement',
+  'dispatch',
+  'secrets',
+  'workspace',
+  'tools',
+  'image',
+  'container',
+  'session',
+  'push',
+  'end',
+  'merge',
+  'git',
+] as const;
+/** Steps that come after the run ended (the master merges an ended run's branch): their absence at the end is no answer. */
+const AFTER_END_STEPS = new Set(['end', 'merge']);
 const JOB_ENDED = new Set(['succeeded', 'failed', 'cancelled']);
 const PROVISION_ENDED = new Set(['done', 'failed', 'cancelled']);
 const STEP_FINISHED = new Set(['done', 'skipped']);
@@ -36,7 +57,10 @@ export interface WaitSpec {
    * status; provision: `ended` (default without `step`) | a session status.
    */
   until?: string;
-  /** provision: wait until this step (id or 1-based number) is done or skipped. */
+  /**
+   * provision: wait until this step (id or 1-based number) is done or skipped; run (VM-1769): until this system log step
+   * (`push`, `merge`, `container`, …) finished — ok, warn or info reach it, failed cannot.
+   */
   step?: string;
   /** artifact: the task (key or id) the artifact is linked to. */
   task?: string;
@@ -102,7 +126,12 @@ export function waitSpecProblems(spec: WaitSpec): string[] {
     if (!allowed) out.push(`${spec.kind} waits take no state`);
     else if (!allowed.includes(spec.until)) out.push(`${spec.kind} state must be one of ${allowed.join(', ')}`);
   }
-  if (spec.step !== undefined && spec.kind !== 'provision') out.push('only provision waits take a step');
+  if (spec.step !== undefined && spec.kind !== 'provision' && spec.kind !== 'run') {
+    out.push('only run and provision waits take a step');
+  }
+  if (spec.step !== undefined && spec.kind === 'run' && !(RUN_WAIT_STEPS as readonly string[]).includes(spec.step)) {
+    out.push(`run step must be one of ${RUN_WAIT_STEPS.join(', ')}`);
+  }
   if (spec.step !== undefined && spec.until !== undefined) out.push('pass a state or a step, not both');
   return out;
 }
@@ -117,6 +146,7 @@ type Run = {
   task_id?: string | null;
   exit_code?: number | null;
 };
+type RunLogItem = { seq: number; step: string; state: string; detail?: string | null };
 type Node = { id: string; name: string; status: string; cordon_reason?: string | null };
 type Step = { id: string; title: string; status: string; note?: string | null };
 type Provision = { id: string; status: string; error?: string | null; plan?: { steps: Step[] } | null };
@@ -133,6 +163,7 @@ export async function checkWait(spec: WaitSpec, fetch: WaitFetch): Promise<WaitC
       const ended = runEnded(run);
       const kept = run.status === 'idle' && !ended ? ' (kept on a usage limit; resumes after the reset)' : '';
       const state = `run ${run.id} ${run.status}${kept}`;
+      if (spec.step !== undefined) return runStepCheck(spec.step, run, ended, state, fetch);
       if (until === 'ended') return { outcome: ended ? 'reached' : 'pending', state, item: run };
       if (until === 'running') {
         if (run.status === 'running') return { outcome: 'reached', state, item: run };
@@ -196,6 +227,34 @@ export async function checkWait(spec: WaitSpec, fetch: WaitFetch): Promise<WaitC
       return { outcome: 'pending', state: `no artifact ${glob} on ${where} yet`, item: null };
     }
   }
+}
+
+/**
+ * A run's system log step (VM-1769): the newest entry of the step decides — `started` keeps waiting, `failed` cannot be
+ * reached any more, any other state reaches it. Without an entry an ended run's step never comes, except the steps that
+ * follow the end (`end`, `merge`): those keep waiting until the timeout.
+ */
+async function runStepCheck(
+  step: string,
+  run: Run,
+  ended: boolean,
+  runState: string,
+  fetch: WaitFetch,
+): Promise<WaitCheck> {
+  const log = (await fetch('getRunLog', { params: { id: run.id }, query: {} })) as { items: RunLogItem[] };
+  const last = log.items
+    .filter((e) => e.step === step)
+    .sort((a, b) => a.seq - b.seq)
+    .at(-1);
+  if (!last) {
+    const state = `${runState}, no ${step} step yet`;
+    return { outcome: ended && !AFTER_END_STEPS.has(step) ? 'never' : 'pending', state, item: run };
+  }
+  const state = `${runState}, step ${step} ${last.state}${last.detail ? `: ${last.detail}` : ''}`;
+  const item = { ...run, step: last };
+  if (last.state === 'started')
+    return { outcome: ended && !AFTER_END_STEPS.has(step) ? 'never' : 'pending', state, item };
+  return { outcome: last.state === 'failed' ? 'never' : 'reached', state, item };
 }
 
 export interface WaitLoopOptions {

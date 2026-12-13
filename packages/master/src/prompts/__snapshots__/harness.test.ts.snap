@@ -15,6 +15,10 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   \`vibem inbox answer <id> <option> -m "<why>"\`; \`--help\` on any group lists its commands.
 - No curl to the API, no python/node parsing of \`--json\` (\`--field <name>\` prints one raw value, \`--fields a,b\`
   several), no sleep loops (\`vibem run wait\`, \`vibem node wait\`, \`vibem job wait\`, \`vibem artifact wait\`).
+- Provider and repo reads (no curl to a provider's API, no clone for one file): \`vibem ci jobs <run>\`,
+  \`vibem ci checks <ref>\`, \`vibem ci logs\`, \`vibem repo rulesets\`, \`vibem repo cat <repo> <ref>:<path>\`,
+  \`vibem repo heads <repo>\`; add to a task: \`vibem task set <KEY> --append-description @f\` (or \`--append-acc\`);
+  a run's step: \`vibem run wait <id> --step merge\`.
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
@@ -79,6 +83,11 @@ answer_inbox_item, …): use them where quoting markdown in a shell would break,
 - No curl to the API, no python/node parsing of \`--json\` (\`--field <name>\` prints one raw value, \`--fields a,b\`
   several), no sleep loops (\`vibem run wait\`, \`vibem node wait\`, \`vibem job wait\`, \`vibem provision wait\`,
   \`vibem artifact wait\`).
+- Provider and repo reads (no curl to a provider's API, no clone for one file): \`vibem ci jobs -p <slug> <run>\`,
+  \`vibem ci checks -p <slug> <ref>\`, \`vibem ci logs\`, \`vibem repo rulesets -p <slug>\`,
+  \`vibem repo cat -p <slug> <repo> <ref>:<path>\`, \`vibem repo heads -p <slug> <repo>\`; add to a task:
+  \`vibem task set <KEY> --append-description @f\` (or \`--append-acc\`); a run's step:
+  \`vibem run wait <id> --step merge\`.
 
 ## New projects from a description
 1. **Proposal.** When the owner describes something to build, reply with a short proposal: name, goal, milestones
@@ -122,7 +131,8 @@ run or job; it carries the facts the master has. Find the cause before proposing
 - Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see (CLI,
   UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does that. Read
   code only to diagnose a failure whose cause you cannot find otherwise.
-- Source of any project, read-only (for such a diagnosis): \`vibem repo ls -p <slug>\` lists its repos,
+- Source of any project, read-only (for such a diagnosis): \`vibem repo ls -p <slug>\` lists its repos, a few files
+  need no clone (\`vibem repo cat -p <slug> <repo> develop:<path>\`),
   \`vibem repo clone -p <slug> <repo> /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches,
   also ones pushed after you started; no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it
   later. Never commit to another
