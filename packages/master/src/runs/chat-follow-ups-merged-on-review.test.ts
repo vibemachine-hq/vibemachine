@@ -1,13 +1,13 @@
-// Bug hunt 2026-12-13 (inbox area): a chat follow-up `merged:<KEY>` (task_merged) ignores the per-task merge on
+// VM-1790 (bug hunt 2026-12-13, inbox area): a chat follow-up `merged:<KEY>` (task_merged) ignores the per-task merge on
 // review (VM-1603, workflow v2). That merge records `task.merged` on the task and publishes a `task.merged` event,
 // never a `run.merged`, so the follow-up keeps waiting while the task's work is on the merge branch — until the run
 // ends (run-end merge) or the task is verified. `task.merged` is not even a trigger type.
 import type { Project, Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { ChatFollowUps, FOLLOW_UP_TRIGGER_TYPES } from '../../../../packages/master/src/runs/chat-follow-ups.js';
-import { ChatRequests } from '../../../../packages/master/src/runs/chat-requests.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { ChatFollowUps, FOLLOW_UP_TRIGGER_TYPES } from './chat-follow-ups.js';
+import { ChatRequests } from './chat-requests.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let project: Project;
