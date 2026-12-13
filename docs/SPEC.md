@@ -4354,7 +4354,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
   table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
   result merged or fast-forward). Periods are whole hours (a start inside an hour counts it). CLI: `vibem usage
-  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. Task, run, lane and milestone groups carry a
+  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`; `vibem usage limits` (VM-1811) lists per account the
+  work runs that ended `limited` per day and week, the time kept sessions waited on a limit and the minutes at the
+  limit (`GET /usage/accounts` `limited_runs`; per project in `vibem cycle stats`). Task, run, lane and milestone groups carry a
   `context` for links (their project; a task its title; a run its mode, status, first task and task count, lane and
   account). The Usage page's **Where the money goes** section (task VM-1009) shows them for the range: the cost split
   between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project, mode,

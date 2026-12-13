@@ -482,6 +482,89 @@ describe('footprints in cycle stats (VM-1610)', () => {
   });
 });
 
+describe('limited runs in cycle stats (VM-1811)', () => {
+  it('counts work runs that ended limited and limit waits of kept sessions, per day, week and account', () => {
+    const p = project();
+    const a = db.repos.accounts.create({ provider: 'claude', name: `lim-a-${p.slug}`, kind: 'subscription' });
+    const b = db.repos.accounts.create({ provider: 'claude', name: `lim-b-${p.slug}`, kind: 'subscription' });
+    const onAccount = (id: string, account: string) => db.repos.runs.update(id, { account_id: account } as never);
+    const idle = (runId: string, hoursAgo: number, account: string) =>
+      seedEvent(p.id, 'run.idle', hoursAgo, { run_id: runId }, { run: { account_id: account }, reason: 'limit' });
+    onAccount(seedRun(p.id, { status: 'limited', endedAgo: 2 }), a.id);
+    onAccount(seedRun(p.id, { mode: 'test', endedAgo: 30 }), a.id);
+    onAccount(seedRun(p.id, { status: 'limited', endedAgo: 50 }), b.id);
+    // Not counted: a chat session, a run that ended before the window.
+    onAccount(seedRun(p.id, { mode: 'chat', status: 'limited', endedAgo: 3 }), a.id);
+    onAccount(seedRun(p.id, { status: 'limited', endedAgo: 8 * 24 }), a.id);
+    // Kept 2 h, resumed, then finished.
+    const kept = seedRun(p.id, { endedAgo: 3 });
+    onAccount(kept, a.id);
+    idle(kept, 10, a.id);
+    seedEvent(p.id, 'run.limit_resumed', 8, { run_id: kept }, { account_id: a.id, moved: false });
+    // Kept since before the window, ended limited 1 h into it: 1 h counted.
+    const early = seedRun(p.id, { status: 'limited', endedAgo: 7 * 24 - 1 });
+    onAccount(early, b.id);
+    idle(early, 7 * 24 + 1, b.id);
+    // Still waiting: up to the window's end.
+    const waiting = db.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'idle',
+    });
+    onAccount(waiting.id, b.id);
+    idle(waiting.id, 2, b.id);
+    // A taken-over session going idle is no limit wait.
+    const taken = seedRun(p.id, { status: 'stopped', endedAgo: 1 });
+    db.repos.runs.update(taken, { takeover: true } as never);
+    idle(taken, 4, a.id);
+    const l = projectCycleStats(db.repos.cycleStats, p.id, {
+      days: 7,
+      until: UNTIL,
+      now: Date.parse(UNTIL),
+    }).limited_runs!;
+    expect(l).toMatchObject({
+      ended: 6,
+      limited: 3,
+      rate: 0.5,
+      per_day: 0.43,
+      per_week: 3,
+      waits: 3,
+      waited_minutes: 300,
+      waited_minutes_per_day: 42.9,
+      waited_minutes_per_week: 300,
+    });
+    expect(l.by_account).toEqual([
+      { account_id: b.id, ended: 2, limited: 2, waited_minutes: 180 },
+      { account_id: a.id, ended: 3, limited: 1, waited_minutes: 120 },
+      // The taken-over run (no account stamped).
+      { account_id: null, ended: 1, limited: 0, waited_minutes: 0 },
+    ]);
+    expect(l.by_day.map((d) => d.day)).toEqual([
+      '2026-12-03',
+      '2026-12-04',
+      '2026-12-05',
+      '2026-12-06',
+      '2026-12-07',
+      '2026-12-08',
+      '2026-12-09',
+      '2026-12-10',
+    ]);
+    expect(l.by_day[0]).toEqual({ day: '2026-12-03', ended: 1, limited: 1, waited_minutes: 60 });
+    expect(l.by_day.at(-1)).toEqual({ day: '2026-12-10', ended: 3, limited: 1, waited_minutes: 240 });
+    // Another project sees none of it.
+    expect(stats(project().id).limited_runs).toMatchObject({
+      ended: 0,
+      limited: 0,
+      rate: null,
+      waits: 0,
+      by_account: [],
+    });
+  });
+});
+
 describe('GET /projects/:id/cycle/stats (task VM-1600)', () => {
   const get = async <T>(url: string, token = owner) => {
     const res = await app.inject({

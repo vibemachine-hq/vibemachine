@@ -97,6 +97,48 @@ describe('AccountHistory (VM-1008)', () => {
     expect(early.limited_min).toBe(0);
   });
 
+  it('reports per account the work runs that ended limited and the limit waits of every project (VM-1811)', () => {
+    const a = db.repos.accounts.create({ provider: 'claude', name: 'cl-a', kind: 'subscription' });
+    db.repos.accounts.create({ provider: 'claude', name: 'cl-b', kind: 'subscription' });
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const projects = new Map<string, { id: string }>();
+    const run = (project: string, status: 'limited' | 'succeeded' | 'idle', endedAt: number | null) => {
+      const p = projects.get(project) ?? db.repos.projects.create({ slug: project, name: project });
+      projects.set(project, p);
+      const r = db.repos.runs.create({
+        project_id: p.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status,
+      });
+      db.repos.runs.update(r.id, { account_id: a.id, ended_at: endedAt === null ? null : iso(endedAt) } as never);
+      return { id: r.id, project_id: p.id };
+    };
+    run('lim-one', 'limited', T0 - 2 * H);
+    run('lim-two', 'succeeded', T0 - 3 * H);
+    // Kept on the limit 30 minutes ago and still waiting (another project).
+    const kept = run('lim-two', 'idle', null);
+    db.sqlite
+      .prepare('INSERT INTO events (id, ts, type, project_id, actor, data, run_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(
+        'ev-idle',
+        iso(T0 - H / 2),
+        'run.idle',
+        kept.project_id,
+        'node:n',
+        JSON.stringify({ run: { account_id: a.id } }),
+        kept.id,
+      );
+    const r = history().report({ range: '24h' });
+    const cl = r.accounts.find((x) => x.name === 'cl-a')!;
+    expect(cl.limited_runs).toMatchObject({ ended: 2, limited: 1, rate: 0.5, per_day: 1, per_week: 7, waits: 1 });
+    expect(cl.limited_runs!.waited_minutes).toBe(30);
+    expect(cl.limited_runs!.by_account).toBeUndefined();
+    expect(r.accounts.find((x) => x.name === 'cl-b')!.limited_runs).toMatchObject({ ended: 0, limited: 0, waits: 0 });
+  });
+
   it('purges buckets older than 30 days once an hour', () => {
     const a = db.repos.accounts.create({ provider: 'claude', name: 'cl-a', kind: 'subscription' });
     db.repos.accountSamples.add(a.id, new Date(T0 - 31 * 24 * H).toISOString(), {

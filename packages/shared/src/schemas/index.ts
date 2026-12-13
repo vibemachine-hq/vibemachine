@@ -15,6 +15,7 @@ export * from './inbox.js';
 export * from './confirmation.js';
 export * from './run.js';
 export * from './cycle.js';
+export * from './limited-runs.js';
 export * from './flaky.js';
 export * from './node.js';
 export * from './node-protocol.js';
