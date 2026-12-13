@@ -370,7 +370,7 @@ export function TaskFormDialog({
               value={form.paths}
               onChange={(e) => set('paths', e.target.value)}
               rows={2}
-              placeholder="packages/web/src/pages/**"
+              placeholder="src/**, docs/*.md"
               className={`${textarea} resize-y font-mono`}
             />
           </Row>

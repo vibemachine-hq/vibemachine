@@ -596,10 +596,14 @@ function Toolbar({
             placeholder="Search"
             value={filter.q}
             onChange={(e) => set('q', e.target.value)}
-            className="h-11 w-full rounded-md border border-bd bg-s1 pr-16 pl-8 text-[13px] text-tx placeholder:text-tx3"
+            className="h-11 w-full rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3"
           />
-          {/* The bare number fits a 390 px row next to the placeholder; the full text is for screen readers. */}
-          <span className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3" aria-hidden="true">
+          {/* Keep the compact count visible; its title and screen-reader text explain the number. */}
+          <span
+            className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3"
+            aria-hidden="true"
+            title={countText}
+          >
             {count === total ? total : `${count}/${total}`}
           </span>
           <span className="sr-only">{countText}</span>
