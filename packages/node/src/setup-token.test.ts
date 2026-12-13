@@ -140,6 +140,17 @@ describe('claude setup-token relay (task 545)', () => {
     expect(l2.pending).toBe(0);
   });
 
+  it("a CLI that is not there fails without the entrypoint's pids/OOM marker lines (VM-1853)", async () => {
+    const runtime = new FakeRuntime().script({
+      output: ['sh: 1: exec: claude: not found', 'vibem: pids: peak=3 limit=256 refused=0', 'vibem: oom-kill: none'],
+      exitCode: 127,
+    });
+    const { l } = logins(runtime);
+    const err = (await l.start(LOGIN).catch((e: unknown) => e)) as Error & { code: string };
+    expect(err.code).toBe('failed');
+    expect(err.message).toBe('claude setup-token ended without a sign-in URL: sh: 1: exec: claude: not found');
+  });
+
   it('an expired login is stopped and forgotten', async () => {
     const runtime = new FakeRuntime().script({ output: SCREEN, hang: true });
     const { l } = logins(runtime, { ttlMs: 50 });
