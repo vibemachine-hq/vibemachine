@@ -1070,6 +1070,9 @@ global controller) stops new runs and lets the active (queued/starting/running) 
 left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
 sweep), so the node stays empty until uncordoned. Uncordon ends a drain in progress. An offline node holds the drain
 like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
+`?finish=1` (`--finish`, the dialog's "Finish tasks and drain", VM-1713) also asks each running task run on it to
+"Finish and stop" (§17.19): finish its current task, take no new one, end; `vibem node update <node> --drain` (body
+`finish`) does the same while the update job drains the node.
 *Offline nodes (task VM-557):* cordoning an `unreachable` node keeps it `unreachable` with `cordon_reason: owner` (the
 cordon is held), so its "Node is offline" item stays open and no "recovered" is logged; when it is back (hello or
 heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;

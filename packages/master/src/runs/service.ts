@@ -3680,15 +3680,23 @@ function describeControl(a: RunControlAction): string {
 export function finishRequestMessage(taskKey: string | null, by: string): string {
   const what = taskKey ? `finish ${taskKey}` : 'finish the task you are working on';
   return (
-    `[VibeMachine] The ${by === 'owner' ? 'owner' : by} asked you to stop after the current task: ${what} (tests, ` +
-    'commit, push, `vibem task review` or a handoff), take no new task (`vibem next` answers `finish_requested`), ' +
-    'write the run summary, then end the run.'
+    `[VibeMachine] ${whoAsked(by)} asked you to stop after the current task: ${what} (tests, commit, push, ` +
+    '`vibem task review` or a handoff), take no new task (`vibem next` answers `finish_requested`), write the run ' +
+    'summary, then end the run.'
   );
 }
 
 /** The steer when "Finish and stop" is cancelled (VM-1713). */
 export function finishCancelMessage(by: string): string {
-  return `[VibeMachine] Carry on: the ${by} cancelled the request to stop after the current task. Take tasks as usual.`;
+  return `[VibeMachine] Carry on: ${whoAsked(by).toLowerCase()} cancelled the request to stop after the current task. Take tasks as usual.`;
+}
+
+/** `The owner`, `The project controller`, `The Controller`, `The master`, `Run …` (who of {@link stopActorText}). */
+function whoAsked(by: string): string {
+  if (by === 'the master') return 'The master';
+  if (by === 'Controller') return 'The Controller';
+  if (by === 'owner' || by === 'project controller') return `The ${by}`;
+  return by.charAt(0).toUpperCase() + by.slice(1);
 }
 
 /** The steer of a work run past its context warning (VM-1679). */

@@ -172,6 +172,20 @@ describe('Finish and stop (VM-1713)', () => {
     );
   });
 
+  it('a request of the master (node update) says so in the steer and the stamp', async () => {
+    const run = running('merge');
+    await runs().requestFinish(run, 'system', 'requested for the update of node pi');
+    expect(steered[0]?.text).toMatch(
+      /^\[VibeMachine\] The master asked you to stop after the current task: finish the task/,
+    );
+    expect(get(run.id).stamps.finish_request).toMatchObject({
+      actor: 'system',
+      reason: 'requested for the update of node pi',
+    });
+    await runs().cancelFinish(get(run.id), 'owner');
+    expect(steered[1]?.text).toContain('Carry on: the owner cancelled the request');
+  });
+
   it('past finish_timeout_minutes it falls back to the soft stop, then the hard stop', async () => {
     mdb.repos.projects.update(project.id, { config_overrides: { modes: { dev: { finish_timeout_minutes: 10 } } } });
     const run = running();

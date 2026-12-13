@@ -163,6 +163,7 @@ import {
   runBranch,
   runStartRepo,
   selectMode,
+  stopActorText,
 } from './runs/index.js';
 import { RunSalvage } from './runs/salvage.js';
 import { recordProxyPush, type PushedRuns } from './runs/git-status.js';
@@ -5323,8 +5324,7 @@ export async function buildApp({
           runService ? (node, active) => runService.nodeMemoryAccount(node, active) : undefined,
           // Drain with "Finish and stop" (VM-1713).
           runService
-            ? (run, actor) =>
-                runService.requestFinish(run, actor, `requested by ${actor === 'owner' ? 'owner' : actor} (node drain)`)
+            ? (run, actor) => runService.requestFinish(run, actor, `requested by ${stopActorText(actor)} (node drain)`)
             : undefined,
         );
         // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
