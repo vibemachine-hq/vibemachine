@@ -114,9 +114,19 @@ describe('notification routing by integration name (VM-1353)', () => {
     ]);
     const foot = html.slice(html.indexOf('Approve from here'));
     expect(foot).toMatch(/aria-label="Approve from Web push"(?![^>]*checked)/);
-    expect(foot).toContain('as ntfy');
+    // No built-in ntfy column: the added ntfy integration holds the ntfy flag itself.
+    expect(foot).toMatch(/aria-label="Approve from ntfy"[^>]*checked/);
+    expect(foot).not.toContain('as ntfy');
     expect(foot).toContain('title="No answer buttons in this channel"');
     // Web push is off, ntfy-phone follows ntfy (on): only it can answer.
     expect(html).toContain('ntfy-phone can answer approvals.');
+    // With the built-in ntfy set up too, its column holds the flag and the added one follows it.
+    const both = render(doc({ inbox_blocking: ['ntfy-phone'] }), [
+      row('ntfy', { source: 'migrated' }),
+      row('ntfy-phone'),
+    ]);
+    const bothFoot = both.slice(both.indexOf('Approve from here'));
+    expect(bothFoot.match(/aria-label="Approve from ntfy"/g)).toHaveLength(1);
+    expect(bothFoot).toContain('as ntfy');
   });
 });

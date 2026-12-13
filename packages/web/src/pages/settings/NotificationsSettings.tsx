@@ -374,7 +374,11 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
   const approves = (ch: AnsweringChannel) => configValue(rows, editing, `${APPROVALS}.${ch}`) === true;
   const setApproves = (ch: AnsweringChannel, on: boolean) => stageValue(rows, editing, `${APPROVALS}.${ch}`, on);
   // Columns with their own flag; added integrations follow their provider's.
-  const flagged = shown.filter((c) => !c.integration && c.answers !== null);
+  // The column holding a flag's checkbox: the channel's own column, else the first added integration that follows it
+  // (a second ntfy server while the built-in ntfy is not set up); the others say whose flag they follow.
+  const holder = (flag: AnsweringChannel) =>
+    shown.find((c) => !c.integration && c.answers === flag) ?? shown.find((c) => c.answers === flag);
+  const flagged = shown.filter((c) => c.answers !== null && holder(c.answers) === c);
   const allowed = shown.filter((c) => c.answers !== null && c.off === null && approves(c.answers));
   const cell = (e: NotifyEvent, col: NotifyColumn) => {
     const on = routeOf(e).includes(col.key);
@@ -399,7 +403,7 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
       <span className="text-tx3" title="No answer buttons in this channel">
         —
       </span>
-    ) : col.integration ? (
+    ) : holder(col.answers) !== col ? (
       <span className="text-[11px] text-tx3" title={`Follows ${ROUTE_HEADERS[col.answers]}`}>
         {`as ${ROUTE_HEADERS[col.answers]}`}
       </span>
@@ -409,6 +413,11 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
         className="size-4 accent-[var(--ac)]"
         checked={approves(col.answers)}
         aria-label={`Approve from ${ROUTE_HEADERS[col.answers]}`}
+        title={
+          col.integration
+            ? `The ${ROUTE_HEADERS[col.answers]} flag: every ${ROUTE_HEADERS[col.answers]} integration follows it`
+            : undefined
+        }
         onChange={(ev) => setApproves(col.answers!, ev.target.checked)}
       />
     );
