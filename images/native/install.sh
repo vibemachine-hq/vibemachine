@@ -80,6 +80,24 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# --- lan_address: the same in install.sh and images/native/install.sh (VM-1396, VM-1852; scripts/install-lan-address.test.mjs) ---
+# This machine's LAN address: the source address of the default route, else the first of `hostname -I` that is no
+# container bridge's (docker0, br-*, veth*, …: its order is not guaranteed). Prints nothing when there is none.
+lan_address() {
+  _la_addr="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1)"
+  if [ -z "$_la_addr" ]; then
+    _la_bridges="$(ip -4 -o addr show 2>/dev/null |
+      awk '$2 ~ /^(docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr)/ { sub(/\/.*/, "", $4); print $4 }')"
+    for _la_a in $(hostname -I 2>/dev/null); do
+      case "$_la_a" in *:* | 172.17.0.1) continue ;; esac
+      printf '%s\n' "$_la_bridges" | grep -qxF "$_la_a" && continue
+      _la_addr="$_la_a"
+      break
+    done
+  fi
+  printf '%s' "$_la_addr"
+}
+# --- end lan_address ---
 systemd_up() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
 units="vibemachine-master vibemachine-node"
 
@@ -522,8 +540,9 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   # A new master (VM-1658): the address to open and its one-time setup code, not placeholders.
   port="${port:-$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)}"
   port="${port:-3100}"
-  # How the other machines on the network reach this one: its first non-loopback address, else its host name.
-  addr="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  # How the other machines on the network reach this one: its LAN address (never a container bridge's), else its host
+  # name.
+  addr="$(lan_address)"
   [ -n "$addr" ] || addr="$(hostname 2>/dev/null || echo localhost)"
   code=""
   if [ "$start" = 1 ] && systemd_up; then
