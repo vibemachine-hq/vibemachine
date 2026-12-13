@@ -634,6 +634,8 @@ export interface TaskForm {
   labels: string;
   /** Repo paths the task will change (VM-1643), one glob per line. */
   paths: string;
+  /** Extra checks on top of the standard verification (VM-1746). */
+  verification: string;
   mode: 'dev' | 'test' | 'any';
   owner_review: boolean;
   /** Comma- or space-separated task keys. */
@@ -655,6 +657,7 @@ export const EMPTY_FORM: TaskForm = {
   milestone_id: '',
   labels: '',
   paths: '',
+  verification: '',
   mode: 'any',
   owner_review: false,
   depends_on: '',
@@ -694,6 +697,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     milestone_id: t.milestone_id ?? '',
     labels: t.labels.join(', '),
     paths: (t.paths ?? []).join('\n'),
+    verification: t.verification ?? '',
     mode: t.mode,
     owner_review: t.owner_review,
     depends_on: t.depends_on.map((id) => keyOf(id) ?? id).join(', '),
@@ -742,6 +746,7 @@ export function createBody(f: TaskForm): TaskCreate {
   if (labels.length) body.labels = labels;
   const paths = lines(f.paths);
   if (paths.length) body.paths = paths;
+  if (f.verification.trim()) body.verification = f.verification.trim();
   const deps = list(f.depends_on);
   if (deps.length) body.depends_on = deps;
   if (f.parent.trim()) body.parent_id = f.parent.trim();
@@ -764,6 +769,7 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (labels.join('\n') !== labelList(before.labels).join('\n')) p.labels = labels;
   const paths = lines(after.paths);
   if (paths.join('\n') !== lines(before.paths).join('\n')) p.paths = paths;
+  if (after.verification.trim() !== before.verification.trim()) p.verification = after.verification.trim() || null;
   if (after.mode !== before.mode) p.mode = after.mode;
   if (after.owner_review !== before.owner_review) p.owner_review = after.owner_review;
   const deps = list(after.depends_on).map((d) => d.toUpperCase());

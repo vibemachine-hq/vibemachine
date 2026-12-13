@@ -19,6 +19,7 @@ import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
 import { projectConfigOf } from '../runs/side-modes.js';
+import { checkVerificationReported } from '../tasks/verification-gate.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { approvedDesigns } from '../tasks/design-review.js';
@@ -260,6 +261,8 @@ export function registerTaskRoutes(
           note,
         });
       }
+      // Extra checks of the task (VM-1746): each one reported in the handoff or the note before it is verified.
+      checkVerificationReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
       if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
     }
     // Only `cancel` takes duplicate_of (task VM-243).

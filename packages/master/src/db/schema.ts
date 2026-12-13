@@ -363,6 +363,8 @@ export const tasks = sqliteTable(
     merged: json<Record<string, TaskMerge>>('merged'),
     /** The pre-merge gate holding the task's work, or its result (VM-1700); null = never held for it. */
     pre_gate: json<TaskPreGate>('pre_gate'),
+    /** Extra checks on top of the standard verification (VM-1746): what runs must also do and report; null = none. */
+    verification: text('verification'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */

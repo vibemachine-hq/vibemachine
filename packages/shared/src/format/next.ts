@@ -11,6 +11,7 @@ const LIMITS = {
   title: 200,
   description: 700,
   acceptance: 200,
+  verification: 1500,
   acceptanceItems: 12,
   handoff: 500,
   answer: 200,
@@ -113,6 +114,14 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
       lines.push(`- … ${t.acceptance.length - LIMITS.acceptanceItems} more`);
     }
   }
+  // Extra checks on top of the standard verification (VM-1746).
+  if (t.verification?.trim()) {
+    lines.push(
+      '',
+      'Verification (also do these; report each in the handoff: done, or not possible and why):',
+      cut(t.verification.trim(), LIMITS.verification),
+    );
+  }
   if (next.designs?.length) lines.push('', formatApprovedDesigns(next.designs));
   if (t.handoff?.trim()) lines.push('', `Handoff: ${cut(t.handoff, LIMITS.handoff)}`);
   const open = t.assumptions.filter(isOpenAssumption).length;
@@ -134,6 +143,7 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
     t.description.trim().length > LIMITS.description ||
     (t.handoff?.trim().length ?? 0) > LIMITS.handoff ||
     t.acceptance.length > LIMITS.acceptanceItems ||
+    (t.verification?.trim().length ?? 0) > LIMITS.verification ||
     (next.notes_total ?? 0) > (next.notes?.length ?? 0) ||
     (next.notes ?? []).some((n) => n.text.trim().length > LIMITS.note);
   if (truncated) lines.push('', `(cut; full task: vibem task show ${t.key} --json)`);

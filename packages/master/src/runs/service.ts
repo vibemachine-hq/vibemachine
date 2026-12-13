@@ -120,6 +120,16 @@ import {
   type PreparedAttachments,
   type ValidatedAttachment,
 } from './attachments.js';
+import { setupErrorKey } from './setup-hold.js';
+import {
+  afterRetriesReason,
+  isTransientSetupFailure,
+  planSetupRetry,
+  SETUP_RETRY_EVENT,
+  SETUP_RETRY_MAX,
+  SETUP_RETRY_WINDOW_MS,
+  setupRetryReason,
+} from './setup-retry.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
 /** A CPU amount for log lines: `1 CPU`, `0.1 CPUs`, `2 CPUs` (task VM-623). */
@@ -1468,6 +1478,113 @@ export class RunService {
           run_id: run.id,
           error: err instanceof Error ? err.message : String(err),
         });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A task run that failed in setup (VM-1744, SPEC §6.4): with a transient cause and retries left it goes back to
+   * `queued` and {@link dispatchSetupRetries} sends it again after the backoff; its tasks stay with it (no attempt
+   * counted, no setup hold, no stall). Returns whether it was re-queued; false = end it as before.
+   */
+  retrySetup(run: Run, reason: string, actor: string): boolean {
+    if (this.opts.repos.runs.stopRequest(run.id)) return false;
+    const now = this.now();
+    const key = setupErrorKey(reason);
+    const recent = (
+      this.opts.repos.events?.list({
+        project_id: run.project_id,
+        type: SETUP_RETRY_EVENT,
+        since: new Date(now - SETUP_RETRY_WINDOW_MS).toISOString(),
+        limit: 100,
+      }) ?? []
+    )
+      .filter((e) => (e.data as { key?: unknown } | null)?.key === key)
+      .map((e) => e.ts);
+    const plan = planSetupRetry(run, reason, recent, now);
+    if (!plan.retry) {
+      if (plan.attempts > 0 || isTransientSetupFailure(reason)) {
+        this.opts.runLog?.record(run.id, {
+          step: 'queued',
+          state: 'info',
+          detail: `setup failed, no automatic retry: ${plan.why}`,
+        });
+      }
+      return false;
+    }
+    const at = new Date(now).toISOString();
+    const attempts = [
+      ...(run.stamps?.setup_retry?.attempts ?? []),
+      { at, reason: reason.slice(0, 500), node_id: run.node_id, retry_at: plan.retryAt },
+    ];
+    const queued = this.opts.repos.runs.updateIfStatus(run.id, ['queued', 'starting', 'running'], {
+      status: 'queued',
+      reason: setupRetryReason(plan.attempt, plan.retryAt, reason.slice(0, 500)),
+      stamps: { setup_retry: { attempts, next_at: plan.retryAt } },
+    });
+    if (!queued) return false;
+    this.opts.runLog?.record(run.id, {
+      step: 'queued',
+      state: 'warn',
+      detail: `setup failed (${reason.slice(0, 300)}): automatic retry ${plan.attempt} of ${SETUP_RETRY_MAX} at ${plan.retryAt.slice(11, 16)} UTC`,
+    });
+    this.opts.events?.publish({
+      type: SETUP_RETRY_EVENT,
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)} failed in setup; retry ${plan.attempt} of ${SETUP_RETRY_MAX} at ${plan.retryAt.slice(11, 16)} UTC: ${reason.slice(0, 200)}`,
+      data: {
+        attempt: plan.attempt,
+        max: SETUP_RETRY_MAX,
+        cause: reason.slice(0, 500),
+        key,
+        retry_at: plan.retryAt,
+        node_id: run.node_id,
+      },
+    });
+    return true;
+  }
+
+  /**
+   * Sends the runs whose setup retry is due (VM-1744) to their node again; checked with the wake-up tick, so a master
+   * restart keeps the backoff. A dispatch that fails is a setup failure too: retried while retries are left, else the
+   * run fails.
+   */
+  async dispatchSetupRetries(): Promise<Run[]> {
+    if (!this.dispatcher) return [];
+    const now = this.now();
+    const out: Run[] = [];
+    for (const run of this.opts.repos.runs.list({ status: 'queued' }) as Run[]) {
+      const retry = run.stamps?.setup_retry;
+      if (!retry?.next_at || Date.parse(retry.next_at) > now) continue;
+      // Claimed by clearing `next_at` while still queued: a stop meanwhile, or a second tick, wins or skips.
+      const claimed = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
+        reason: null,
+        stamps: { setup_retry: { attempts: retry.attempts, next_at: null } },
+      }) as Run | undefined;
+      if (!claimed) continue;
+      const n = retry.attempts.length;
+      const node = claimed.node_id ? this.opts.repos.nodes.get(claimed.node_id) : undefined;
+      this.opts.runLog?.record(run.id, {
+        step: 'dispatch',
+        state: 'started',
+        detail: `automatic retry ${n} of ${SETUP_RETRY_MAX} to node ${node?.name ?? claimed.node_id ?? '?'}`,
+      });
+      try {
+        await this.dispatcher.start(claimed);
+        this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'ok' });
+        out.push(this.load(run.id));
+      } catch (err) {
+        const why = `dispatch failed: ${err instanceof Error ? err.message : String(err)}`;
+        this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'failed', output: why });
+        const current = this.opts.repos.runs.get(run.id) as Run | undefined;
+        if (!current || ENDED_RUN_STATUSES.has(current.status)) continue;
+        if (!this.retrySetup(current, why, 'system')) {
+          out.push(this.end(current, 'failed', afterRetriesReason(why, n), 'system'));
+        }
       }
     }
     return out;
