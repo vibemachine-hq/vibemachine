@@ -2357,8 +2357,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   error key of the setup hold) at most 3 within an hour; then the run fails as before with `(after <n> automatic
   retries)` in its reason — one failed run, one diagnosis, the setup hold. A cause that cannot be transient (repository
   not found, authentication, a missing secret, an invalid config or Dockerfile, an OOM kill) fails at once. A stop
-  while it waits ends it like any queued run. The retry runs on the same node and account (moving to another node is
-  a later step).
+  while it waits ends it like any queued run. Before each retry (VM-1813) the run is placed again on the nodes where
+  its setup has not failed yet — its provider, its resources (automatic limits are the new node's again), runtime,
+  the mode's and task's labels, devices and GPUs, the scheduler's per-node caps, and a fresh account there — and moves
+  when one fits (system log `setup retry moves from <a> to node <b>`); else, or when the start named the node (by hand,
+  the lane's node, a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
+  retry, it stays on <a>: <why per node>`).
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).

@@ -140,8 +140,9 @@ describe('setup retries through the node dispatcher (VM-1744)', () => {
   });
   afterEach(() => mdb.close());
 
+  // From the node the run is on (an exit of another node is ignored).
   const exit = (run: Run, reason: string) =>
-    dispatcher.onExit(nodeId, {
+    dispatcher.onExit(run.node_id ?? nodeId, {
       type: 'run.exit',
       run_id: run.id,
       outcome: 'failed',
@@ -275,6 +276,73 @@ describe('setup retries through the node dispatcher (VM-1744)', () => {
     expect(get(run.id)).toMatchObject({
       status: 'failed',
       reason: 'dispatch failed: node pi is not connected (after 3 automatic retries)',
+    });
+  });
+
+  describe('another node when one fits (VM-1813)', () => {
+    const ready = (id: string) =>
+      mdb.repos.nodes.update(id, {
+        status: 'ready',
+        last_heartbeat: {
+          at: new Date(clock).toISOString(),
+          cpus: 8,
+          load: [0, 0, 0],
+          ram: { total_mb: 32_000, free_mb: 30_000 },
+        },
+      } as never);
+    let deckId: string;
+    beforeEach(() => {
+      deckId = mdb.repos.nodes.create({ name: 'deck', url: 'http://deck', arch: 'amd64' } as never).id;
+      ready(nodeId);
+      ready(deckId);
+    });
+    const placementLines = (id: string) =>
+      log
+        .list(id)
+        .filter((e) => e.step === 'placement' || e.step === 'dispatch')
+        .map((e) => e.detail ?? '');
+
+    it('the retry is placed again on a node where its setup did not fail, with that node fresh', async () => {
+      const { run } = await startedRun();
+      exit(run, STALL);
+      clock = T0 + min(1);
+      ready(deckId);
+      await runs.dispatchSetupRetries();
+      const moved = get(run.id);
+      expect(moved).toMatchObject({ status: 'starting', node_id: deckId });
+      expect(moved.resources).not.toBeNull();
+      expect(sent).toEqual([run.id, run.id]);
+      expect(placementLines(run.id)).toEqual(
+        expect.arrayContaining(['setup retry moves from pi to node deck', 'automatic retry 1 of 3 to node deck']),
+      );
+      // It failed on both: the next retry has no other node left and stays on deck.
+      exit(get(run.id), STALL);
+      expect(get(run.id).stamps.setup_retry?.attempts.map((a) => a.node_id)).toEqual([nodeId, deckId]);
+      clock += min(5);
+      await runs.dispatchSetupRetries();
+      expect(get(run.id).node_id).toBe(deckId);
+      expect(placementLines(run.id)).toContainEqual(
+        expect.stringMatching(/^no other node fits the setup retry, it stays on deck: /),
+      );
+    });
+
+    it('a node the start named is kept; without another fitting node the run stays', async () => {
+      const a = await startedRun();
+      mdb.repos.runs.update(a.run.id, { stamps: { node_pinned: true } });
+      exit(get(a.run.id), STALL);
+      clock = T0 + min(1);
+      await runs.dispatchSetupRetries();
+      expect(get(a.run.id).node_id).toBe(nodeId);
+
+      mdb.repos.nodes.update(deckId, { status: 'offline' } as never);
+      const b = await startedRun();
+      exit(get(b.run.id), STALL);
+      clock += min(1);
+      await runs.dispatchSetupRetries();
+      expect(get(b.run.id)).toMatchObject({ status: 'starting', node_id: nodeId });
+      expect(placementLines(b.run.id)).toContainEqual(
+        expect.stringMatching(/^no other node fits the setup retry, it stays on pi: .*deck/),
+      );
     });
   });
 });

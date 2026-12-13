@@ -962,6 +962,8 @@ export class RunService {
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
           ...(overcommit ? { overcommit } : {}),
+          // A node the start named (by hand, the lane's or a danger session's): automatic setup retries keep it.
+          ...(body.node ? { node_pinned: true } : {}),
         },
       }) as Run;
       this.opts.events?.publish({
@@ -1570,14 +1572,15 @@ export class RunService {
       }) as Run | undefined;
       if (!claimed) continue;
       const n = retry.attempts.length;
-      const node = claimed.node_id ? this.opts.repos.nodes.get(claimed.node_id) : undefined;
+      const moved = this.movedForRetry(claimed);
+      const node = moved.node_id ? this.opts.repos.nodes.get(moved.node_id) : undefined;
       this.opts.runLog?.record(run.id, {
         step: 'dispatch',
         state: 'started',
-        detail: `automatic retry ${n} of ${SETUP_RETRY_MAX} to node ${node?.name ?? claimed.node_id ?? '?'}`,
+        detail: `automatic retry ${n} of ${SETUP_RETRY_MAX} to node ${node?.name ?? moved.node_id ?? '?'}`,
       });
       try {
-        await this.dispatcher.start(claimed);
+        await this.dispatcher.start(moved);
         this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'ok' });
         out.push(this.load(run.id));
       } catch (err) {
@@ -1591,6 +1594,79 @@ export class RunService {
       }
     }
     return out;
+  }
+
+  /**
+   * A due setup retry (VM-1813) is placed again on the nodes where its setup has not failed yet, with the run's
+   * provider, resources, runtime and the mode's and task's placement needs, and a fresh account there; when none of
+   * them fits (or the start named its node: `node_pinned`) it stays where it is. Returns the run as it is dispatched.
+   */
+  private movedForRetry(run: Run): Run {
+    const attempts = run.stamps?.setup_retry?.attempts ?? [];
+    const failed = new Set(attempts.map((a) => a.node_id).filter((id): id is string => !!id));
+    if (run.stamps?.node_pinned || !run.node_id || !run.provider || failed.size === 0) return run;
+    const project = this.opts.repos.projects.get(run.project_id);
+    if (!project) return run;
+    const from = this.opts.repos.nodes.get(run.node_id)?.name ?? run.node_id;
+    const config = withFullAccess(this.config(project));
+    const task = run.task_ids[0] ? this.opts.repos.tasks.get(run.task_ids[0]) : undefined;
+    // The mode's placement labels (the config's other `placement` keys are no modes).
+    const byMode = (config.placement as unknown as Record<string, unknown>)[run.mode];
+    const placement =
+      byMode && typeof byMode === 'object' && 'require' in byMode
+        ? (byMode as { require: Record<string, string>; prefer: Record<string, string> })
+        : undefined;
+    // Runs from before resources were stored take the mode's config, as a new start would.
+    const wanted: WantedResources = run.resources ? retryResources(run.resources) : runResources(config);
+    let placed: ReturnType<RunService['place']>;
+    try {
+      placed = this.place(
+        project,
+        run.provider,
+        undefined,
+        wanted,
+        true,
+        run.runtime,
+        {
+          require: { ...(placement?.require ?? {}), ...(task?.requirements?.labels ?? {}) },
+          prefer: { ...(placement?.prefer ?? {}) },
+        },
+        ownerTimeZone(config.schedule.timezone),
+        false,
+        run.mode,
+        run.full_access,
+        requiredDevices(task),
+        run.resources?.gpu ?? null,
+        undefined,
+        failed,
+      );
+    } catch (err) {
+      const why = err instanceof HttpError ? err.message.replace(/^no node can take the run: /, '') : String(err);
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'info',
+        detail: `no other node fits the setup retry, it stays on ${from}: ${why.slice(0, 300)}`,
+      });
+      return run;
+    }
+    const { node, account, resources } = placed;
+    const moved = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
+      node_id: node.id,
+      account_id: account?.id ?? null,
+      resources: {
+        ...resources,
+        ...(run.resources?.gpu ? { gpu: run.resources.gpu } : {}),
+        ...(run.resources?.limit_source ? { limit_source: run.resources.limit_source } : {}),
+        ...(run.resources?.oom_retry_of ? { oom_retry_of: run.resources.oom_retry_of } : {}),
+      },
+    }) as Run | undefined;
+    if (!moved) return run;
+    this.opts.runLog?.record(run.id, {
+      step: 'placement',
+      state: 'ok',
+      detail: `setup retry moves from ${from} to node ${node.name}${account ? `; account ${account.name}` : ''}`,
+    });
+    return moved;
   }
 
   /**
@@ -3592,6 +3668,8 @@ export class RunService {
     gpu: GpuRequest | null = null,
     /** A design variant's account names (VM-504): only those when they name accounts of the provider. */
     accountNames?: readonly string[],
+    /** Nodes left out (VM-1813: a setup retry tries the nodes where its setup did not fail first). */
+    avoid?: ReadonlySet<string>,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -3613,6 +3691,7 @@ export class RunService {
     } else {
       nodes = repos.nodes.list().sort((a, b) => a.name.localeCompare(b.name));
     }
+    if (avoid?.size) nodes = nodes.filter((n) => !avoid.has(n.id));
     // Requests of the runs that hold resources on a node (SPEC §4.7.1).
     const activeCache = new Map<string, Run[]>();
     const active = (nodeId: string) => {
@@ -3830,4 +3909,29 @@ export function softStopMessage(why: string): string {
     `[VibeMachine] Stop now (${why}): commit your work, write the handoffs of your tasks and the run summary, then ` +
     `end. The run is stopped hard in ${SOFT_STOP_MS / 60_000} minutes; what is committed by then is pushed.`
   );
+}
+
+/**
+ * What a run placed before asked for (VM-1813: a setup retry placed again): automatic limits become automatic again
+ * (the new node's per-run max), and the sibling services' share comes out of the requests (`services` adds it back).
+ */
+export function retryResources(r: RunResources): WantedResources {
+  const auto = new Set(r.auto ?? []);
+  const s = r.services;
+  return {
+    limits: {
+      ...r.limits,
+      cpus: auto.has('cpus') ? null : r.limits.cpus,
+      memory_mb: auto.has('memory_mb') ? null : r.limits.memory_mb,
+    },
+    requests: s
+      ? {
+          ...r.requests,
+          cpus: Math.max(0, r.requests.cpus - s.cpus),
+          memory_mb: Math.max(0, r.requests.memory_mb - s.memory_mb),
+          pids: Math.max(0, r.requests.pids - s.pids),
+        }
+      : r.requests,
+    ...(s ? { services: s } : {}),
+  };
 }
