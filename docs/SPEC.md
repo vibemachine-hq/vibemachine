@@ -2295,7 +2295,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `memory.*` events whose actor is the run (`run:<id>`); the run's own summary (`vibem summary`, the report every
   run writes; task 56) and the master's generated summaries/handoffs do not count.
   Stall = the last `stall.limit` started runs that ended `succeeded`/`failed` (stopped and limited runs are not
-  counted), since the previous stall, all without progress → event `project.stalled {until, item_id, runs}` + one
+  counted), since the previous stall or setup hold (VM-1806), all without progress → event `project.stalled {until, item_id, runs}` + one
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
   call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
   (anything but `wait`) or dismisses the item. Runs that failed in setup (ended `failed` without `started_at`) count as
@@ -2306,7 +2306,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `project.setup_held {reason, item_id, runs}` + one `blocked` inbox item (non-blocking; the error, a fix hint; options
   `resume` / `wait`) instead of a new failing run every few seconds. The hold ends when the owner answers (anything but
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
-  fix); only failures after the last hold count again. `GET /scheduler` (and the project page line) shows the project
+  fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
+  stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
 - Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
   run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
