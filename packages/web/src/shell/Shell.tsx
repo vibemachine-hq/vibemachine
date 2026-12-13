@@ -53,7 +53,7 @@ import { Logo } from './Logo.js';
 import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavCounts, type NavItem } from './nav.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
-import { useScrollChrome } from '../ui/scrollChrome.js';
+import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
@@ -161,8 +161,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
   const [statusRegistry, pageStatus] = useStatusRegistry();
-  const chromeHidden = useScrollChrome(frame && !keyboard, pathname);
   const [chromeRef, chromeHeight] = useHeight<HTMLDivElement>();
+  const chromeHidden = useScrollChrome(frame && !keyboard, pathname, chromeHeight);
+  const chromeSliding = useChromeSliding(chromeHidden);
 
   const toggleRail = () => {
     const next = !rail;
@@ -199,14 +200,15 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {frame ? (
           // The phone frame: one top bar (VM-1625) and one status strip instead of the banners (VM-1626); both slide
-          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays.
+          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays. Only a
+          // change of the hidden state slides; a height change of the hidden chrome moves it at once (VM-1838).
           <>
             <div
               ref={chromeRef}
               data-testid="phone-chrome"
               data-hidden={chromeHidden ? '' : undefined}
               inert={chromeHidden || undefined}
-              className="relative z-10 flex shrink-0 flex-col transition-[margin-top] duration-200 ease-out motion-reduce:transition-none"
+              className={`relative z-10 flex shrink-0 flex-col ${chromeSliding ? 'transition-[margin-top] duration-200 ease-out motion-reduce:transition-none' : ''}`}
               style={{ marginTop: chromeHidden ? -chromeHeight : 0 }}
             >
               {topBar}
