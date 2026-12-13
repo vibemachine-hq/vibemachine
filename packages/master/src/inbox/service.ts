@@ -66,6 +66,7 @@ import { ISSUE_INTAKE_GATE } from '../integrations/issue-intake.js';
 import { durationText } from './health.js';
 import { NOTICE_LANE_PREFIX, NOTICE_OK } from './notice.js';
 import { staleReason, twinTitle } from './stale.js';
+import { hookOf } from '../gates/service.js';
 import { PermissionService } from '../auth/permissions.js';
 
 export interface InboxServiceOptions {
@@ -249,6 +250,8 @@ export class InboxService {
         const id = answered.get(`${item.project_id ?? ''}|${item.type}|${twinTitle(item.title)}`);
         return id && id !== item.id ? { id } : undefined;
       },
+      gateHook: (item: InboxItem) =>
+        !!item.project_id && !!item.gate && !!hookOf(this.repos, item.project_id, item.gate),
     };
     let marked = 0;
     let resolved = 0;

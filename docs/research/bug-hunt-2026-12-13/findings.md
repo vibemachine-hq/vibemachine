@@ -50,7 +50,7 @@ VM-1767 and VM-1759. No product code was changed.
 | VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | fixed; test in `packages/master/src/pipelines/rerun-disabled.test.ts` |
 | VM-1804 | P3 | Runs / time limits × kept sessions | Resuming a kept session sends the config time limit, dropping the owner's live change and the limit fixed at start | `repro/runs2-limit-resume-time-limit.test.ts` |
 | VM-1805 | P3 | Runs / stall monitor × kept sessions | A resumed kept run loses the progress it made before its usage limit and can count as a run without progress | `repro/runs2-limit-resume-progress.test.ts` |
-| VM-1807 | P3 | Inbox / stale sweep and gates | The stale sweep resolves an approval whose gate has a hook one hour after its run ended, so the owner can no longer approve it | `repro/inbox2-stale-resolves-hooked-approval.test.ts` |
+| VM-1807 | P3 | Inbox / stale sweep and gates | The stale sweep resolves an approval whose gate has a hook one hour after its run ended, so the owner can no longer approve it | fixed; test in `packages/master/test/inbox-stale.test.ts` |
 
 ## Leads from the owner and the controller
 
@@ -264,7 +264,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Inbox / stale sweep and gates, P3
 - **Symptom and evidence:** With inbox.stale auto and stale_resolve_minutes 60, a hooked gated action (publish, deploy) can be approved only within an hour of the run end; then the gate_action job can never be queued.
 - **Where:** packages/master/src/inbox/stale.ts:56 staleReason ("the run that asked ended without the answer", approval is a stale-able type :20); InboxService.sweepStale (inbox/service.ts ~234) auto-resolves; contradicts gates/service.ts:62 GateHooks note "Approving still calls the <gate> hook"
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/inbox2-stale-resolves-hooked-approval.test.ts` — fails with: expected 'resolved' to be 'open'; expected 409 to be 200 (answer approve)
+- **Repro:** fixed by VM-1807; the test moved to `packages/master/test/inbox-stale.test.ts` ("an approval whose gate has a hook stays approvable")
 - **Expected:** Task 314 / GateHooks: approving after the run ended still calls the hook (SPEC §17, task 53).
 - **Fix hint:** Do not apply the run-ended rule to approval items whose gate has a gate_hooks entry (or to gated approvals at all).
 

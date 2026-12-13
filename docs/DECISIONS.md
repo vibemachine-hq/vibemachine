@@ -5166,3 +5166,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   phase) so a test that cannot settle its tasks never starves dev; a merge phase is one merge run at a time, as before.
   The task asked to retire `cycle.size` here, but `parallel` mode still chooses test by the cycle until VM-1786 gives
   it its own trigger: `cycle.size` and its migration move to VM-1786.
+- 2026-12-13 (task VM-1807): **An approval whose gate has a hook never goes stale by its run ending.** The stale rule
+  "no linked task and the run that asked ended" (VM-934) resolved such approvals an hour later, while GateHooks told the
+  owner that approving still calls the hook (task 314): after that the hook could never run. The rule now skips
+  approvals whose gate has a `gate_hooks` entry in the project's effective config (SPEC Stale items). Gated approvals
+  without a hook still go stale: approving them would only record the decision.

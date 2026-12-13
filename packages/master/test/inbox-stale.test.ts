@@ -164,4 +164,26 @@ describe('stale items', () => {
         .sort(),
     ).toEqual([fromRun.id, again.id].sort());
   });
+
+  it('an approval whose gate has a hook stays approvable after its run ended; one without a hook goes stale (VM-1807)', async () => {
+    // GateHooks notes "Approving still calls the publish hook" when the run ends (task 314): the sweep must not resolve it.
+    mdb.repos.config.put({ gate_hooks: { publish: { webhook: 'https://ci.example.com/hooks/publish' } } } as never);
+    const dev = runToken();
+    const runId = mdb.repos.runs.list({ project_id: project.id })[0]!.id;
+    const approve = [
+      { key: 'approve', label: 'Approve' },
+      { key: 'reject', label: 'Reject' },
+    ];
+    const hooked = (await ask({ type: 'approval', gate: 'publish', title: 'Publish v1.2', options: approve }, dev))
+      .body;
+    const plain = (await ask({ type: 'approval', gate: 'delete_data', title: 'Drop old rows', options: approve }, dev))
+      .body;
+    mdb.repos.runs.update(runId, { status: 'succeeded', ended_at: new Date(clock).toISOString() } as never);
+    sweep();
+    clock += 61 * MIN;
+    sweep();
+    expect(await getItem(hooked.id)).toMatchObject({ status: 'open', stale_reason: null });
+    expect((await getItem(plain.id)).stale_reason).toBe('the run that asked ended without the answer');
+    expect((await call('POST', `/inbox/${hooked.id}/answer`, { option: 'approve' })).status).toBe(200);
+  });
 });

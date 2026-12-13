@@ -23,7 +23,8 @@ const DEFAULT_TIMEOUT_S = 30;
 
 type Repos = Pick<Repositories, 'inbox' | 'projects' | 'config' | 'tasks'>;
 
-function hookOf(repos: Repos, projectId: string, gate: string) {
+/** The project's effective `gate_hooks.<gate>` entry, or null. */
+export function hookOf(repos: Repos, projectId: string, gate: string) {
   const project = repos.projects.get(projectId);
   if (!project) return null;
   const config = resolveConfig({
