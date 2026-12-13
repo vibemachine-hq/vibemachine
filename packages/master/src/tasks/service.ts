@@ -623,7 +623,7 @@ export class TaskService {
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
       if (testScope && !testScope(t))
-        return `${t.key} waits for the next test pass (it reached review after this session started or belongs to the next work cycle)`;
+        return `${t.key} waits for the next test pass (it reached review after this session started, or its run had not ended then)`;
       if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
       if (variantHeld(t)) {
         return isVariant(t)

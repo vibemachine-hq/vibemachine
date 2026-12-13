@@ -210,7 +210,8 @@ describe('work cycles (VM-1607)', () => {
     expect((await call('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).status).not.toBe(409);
   });
 
-  it('a test session takes only its cycle: review tasks of the cycle filling beside the pass wait (VM-1608)', async () => {
+  it('a test session takes review tasks of every cycle that reached review before it started (VM-1874)', async () => {
+    // VM-1608 held back a later cycle's review tasks while a cycle was testing; they are eligible now.
     const one = mdb.repos.cycles.open(project.id, 3);
     mdb.repos.cycles.update(one.id, { state: 'testing', test_started_at: mdb.repos.cycles.now() });
     mdb.repos.cycles.open(project.id, 3);
@@ -218,22 +219,81 @@ describe('work cycles (VM-1607)', () => {
       const t = mdb.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
       return mdb.repos.tasks.update(t.id, { cycle_seq: cycle } as never)!;
     };
-    const later = review('later', 2);
-    const mine = review('mine', 1);
-    const legacy = review('legacy', null);
+    const tasks = [review('later', 2), review('mine', 1), review('legacy', null)];
     const test = startRun('test');
-    const next = async () =>
-      (await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).body;
     const offered: (string | undefined)[] = [];
-    for (let i = 0; i < 3; i += 1) {
-      const n = await next();
+    for (let i = 0; i < 4; i += 1) {
+      const n = (await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).body;
       offered.push(n.task?.title);
       if (n.task) await act(n.task, 'verify', test.token, { note: 'ok' });
-      else expect(n.reason).toContain(`${later.key} waits for the next test pass`);
     }
-    expect(offered.sort()).toEqual([undefined, 'legacy', 'mine'].sort());
-    expect(mdb.repos.tasks.get(later.id)!.status).toBe('review');
-    expect([mine, legacy].map((t) => mdb.repos.tasks.get(t.id)!.status)).toEqual(['done', 'done']);
+    expect(offered).toEqual([...offered.slice(0, 3), undefined]);
+    expect(offered.slice(0, 3).sort()).toEqual(['later', 'legacy', 'mine']);
+    expect(tasks.map((t) => mdb.repos.tasks.get(t.id)!.status)).toEqual(['done', 'done', 'done']);
+  });
+
+  it('full cycle, a testing cycle left over from a missed pass end: the next test run takes the review tasks (VM-1874)', async () => {
+    // The prod deadlock of 2026-12-13: cycle 1 stayed testing (its pass end was missed), cycle 2 is full with every
+    // task in review, the direct-mode dev phase is over, so dev runs get cycle_full.
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: { cycle: { max_hours: 1 }, workflow: { mode: 'direct' } },
+    } as never)!;
+    const stale = mdb.repos.cycles.open(project.id, 0);
+    mdb.repos.cycles.update(stale.id, { state: 'testing', test_started_at: mdb.repos.cycles.now() });
+    const [a, b, c] = [await create('A'), await create('B'), await create('C')];
+    const dev = startRun('dev');
+    for (const t of [a, b]) {
+      expect((await act(t, 'start', dev.token)).status).toBe(200);
+      expect((await act(t, 'review', dev.token)).status).toBe(200);
+    }
+    // The dev phase started three hours ago (cycle.max_hours 1).
+    mdb.repos.runs.update(dev.id, { started_at: new Date(Date.now() - 3 * 3_600_000).toISOString() } as never);
+    const full = mdb.repos.cycles.list(project.id, ['filling'])[0]!;
+    mdb.repos.cycles.update(full.id, { state: 'full', full_at: mdb.repos.cycles.now() });
+    expect([seq(a), seq(b)]).toEqual([full.seq, full.seq]);
+    await app.runs!.end(mdb.repos.runs.get(dev.id)!, 'succeeded', 'finished', 'dev');
+    // Dev has nothing to do: the dev phase is over.
+    const fresh = startRun('dev');
+    const devNext = await call<{ error: { code: string } }>(
+      'GET',
+      `/projects/${project.slug}/tasks/next`,
+      undefined,
+      fresh.token,
+    );
+    expect(devNext.status).toBe(409);
+    expect(devNext.body.error.code).toBe('cycle_full');
+    mdb.repos.runs.update(fresh.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+    // So the test run must: it reached review before the run started, whatever the leftover testing cycle says.
+    // Created after every run ended (the template's repository clock stands still; ended_at is the real time).
+    const test = startRun('test', { created_at: new Date(Date.now() + 1000).toISOString() });
+    const scoped = (await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).body;
+    expect(scoped.reason ?? null).toBeNull();
+    expect([a.id, b.id]).toContain(scoped.task?.id);
+    // Its start ends the leftover pass and tests the full cycle.
+    cycleRunEvent(mdb.repos, 'run.started', mdb.repos.runs.get(test.id)!, Date.now());
+    expect(mdb.repos.cycles.get(project.id, stale.seq)).toMatchObject({ state: 'done' });
+    expect(mdb.repos.cycles.get(project.id, full.seq)).toMatchObject({ state: 'testing' });
+    for (let i = 0; i < 2; i += 1) {
+      const n = (await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, test.token)).body;
+      expect(n.task).toBeTruthy();
+      await act(n.task!, 'verify', test.token, { note: 'ok' });
+    }
+    expect([a, b].map((t) => mdb.repos.tasks.get(t.id)!.status)).toEqual(['done', 'done']);
+    expect(mdb.repos.tasks.get(c.id)!.status).toBe('ready');
+  });
+
+  it('a test session joining an active pass keeps its testing cycle (VM-1874)', async () => {
+    const a = await create('A');
+    const dev = startRun('dev');
+    await act(a, 'start', dev.token);
+    await act(a, 'review', dev.token);
+    const first = startRun('test');
+    cycleRunEvent(mdb.repos, 'run.started', mdb.repos.runs.get(first.id)!, Date.now());
+    expect(mdb.repos.cycles.get(project.id, 1)).toMatchObject({ state: 'testing' });
+    const second = startRun('test');
+    cycleRunEvent(mdb.repos, 'run.started', mdb.repos.runs.get(second.id)!, Date.now());
+    expect(mdb.repos.cycles.get(project.id, 1)).toMatchObject({ state: 'testing' });
+    expect(mdb.repos.cycles.list(project.id, ['done'])).toEqual([]);
   });
 
   it('projectCycles without the repository reports nothing', () => {

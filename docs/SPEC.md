@@ -2034,7 +2034,9 @@ blocked, waiting, backlog or is cancelled leaves it, and a rejected task (review
 and joins a later one when a dev run takes it again. A test pass (the project's first active test session, `run.started`)
 tests the oldest full cycle, or closes the filling cycle early when it has tasks in review (`max_hours` when its
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
-cycle is done and its tasks still in review or in progress move on to the filling cycle. The record names the batches for the view, pause after this cycle and the measures. `GET
+cycle is done and its tasks still in review or in progress move on to the filling cycle. A testing cycle that no
+active test session holds when one starts is left over from a missed pass end (master restart, lost run; VM-1874): it
+is done first and the session starts a pass of its own. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
 carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
 and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
@@ -6228,9 +6230,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
   `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
-  serialized queue (conflict → merge task). A session takes only its work cycle's tasks (VM-1608): while a cycle is
-  testing, review tasks of the cycle dev runs fill beside it wait for the next pass (`tasks/next` reason "<KEY> waits
-  for the next test pass …"). The scheduler status reads "… — test running beside dev (workflow.mode parallel)"
+  serialized queue (conflict → merge task). The work cycle does not narrow it (VM-1874; VM-1608 held back review
+  tasks of a cycle later than the testing one, which deadlocked a full cycle behind a testing cycle left over from a
+  missed pass end): a task that reached review before the session started is always eligible; later ones wait
+  (`tasks/next` reason "<KEY> waits for the next test pass …"). The scheduler status reads "… — test running beside dev (workflow.mode parallel)"
   while both run.
 - A pending merge never stalls the project (VM-506, 2026-12-02; parallel mode since VM-1786: above): the merge comes
   first in the mode choice, so a due test waits behind it, but the merge itself waits only for a test session or merge

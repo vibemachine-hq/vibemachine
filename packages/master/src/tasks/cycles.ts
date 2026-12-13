@@ -164,24 +164,33 @@ export function cycleLine(c: ProjectCycles): string | null {
   return parts.length ? parts.join(' · ') : null;
 }
 
+/** Whether a test session of the project other than `runId` is active. */
+function otherTestActive(repos: CycleRepos, projectId: string, runId: string): boolean {
+  if (!repos.runs) return false;
+  return ACTIVE_RUN.flatMap((status) => repos.runs!.list({ project_id: projectId, mode: 'test', status })).some(
+    (r) => r.id !== runId,
+  );
+}
+
 /**
  * Test passes from run events (wired in app.ts): a started test session starts the pass (the filling cycle closes
  * early as `max_hours` when its oldest review task waited that long, else `no_dev_work`); the pass ends with the
- * project's last active test session.
+ * project's last active test session. A testing cycle no active test session holds when a session starts is left over
+ * from a pass whose end was missed (VM-1874: a master restart, a lost run): it is done first, so the new session
+ * starts a pass of its own instead of joining a pass that never ends.
  */
 export function cycleRunEvent(repos: CycleRepos, type: string, run: Run | null | undefined, now: number): void {
   if (!run || run.mode !== 'test' || !repos.cycles) return;
   if (type === 'run.started') {
     const project = repos.projects.get(run.project_id);
     if (!project) return;
+    if (repos.runs && !otherTestActive(repos, run.project_id, run.id)) testPassEnded(repos, run.project_id);
     const settings = cycleSettings(repos, project);
     const state = cycleState(repos, run.project_id, settings);
     const waited = state.oldest_review_at ? (now - Date.parse(state.oldest_review_at)) / 3_600_000 : 0;
     testPassStarted(repos, run.project_id, waited >= settings.max_hours ? 'max_hours' : 'no_dev_work');
     return;
   }
-  if (type !== 'run.ended' || !repos.runs) return;
-  const others = ACTIVE_RUN.flatMap((status) => repos.runs!.list({ project_id: run.project_id, mode: 'test', status }));
-  if (others.some((r) => r.id !== run.id)) return;
+  if (type !== 'run.ended' || !repos.runs || otherTestActive(repos, run.project_id, run.id)) return;
   testPassEnded(repos, run.project_id);
 }
