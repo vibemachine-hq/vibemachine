@@ -30,6 +30,22 @@ export interface JobContext {
  */
 export type JobRunner = (ctx: JobContext) => Promise<JsonObject | void>;
 
+/**
+ * Thrown by a runner whose work cannot happen yet (VM-1851: a tool preinstall on a node without its run image): the
+ * job goes back to `queued` with progress `deferred: <message>` and `result`, and is tried again after `retryInMs`
+ * (or sooner through {@link JobService.wake}). The attempt does not count: a deferral is not a failure.
+ */
+export class JobDeferred extends Error {
+  constructor(
+    message: string,
+    readonly retryInMs: number,
+    readonly result?: JsonObject,
+  ) {
+    super(message);
+    this.name = 'JobDeferred';
+  }
+}
+
 export interface JobServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'jobs'> };
   events?: EventBus;
@@ -79,9 +95,11 @@ const SHUTDOWN_GRACE_MS = 5000;
 const SYSTEM = 'system';
 
 type Outcome =
-  { ok: true; result: JsonObject } | { ok: false; error: string; result?: JsonObject; permanent?: boolean };
+  | { ok: true; result: JsonObject }
+  | { ok: false; error: string; result?: JsonObject; permanent?: boolean }
+  | { ok: 'deferred'; reason: string; retryInMs: number; result?: JsonObject };
 
-type Change = 'started' | 'progress' | 'retry_scheduled' | 'cancel_requested' | 'requeued';
+type Change = 'started' | 'progress' | 'retry_scheduled' | 'cancel_requested' | 'requeued' | 'deferred';
 
 interface Active {
   controller: AbortController;
@@ -177,11 +195,12 @@ export class JobService {
    * Queues a job. With a `key`, an existing job of the same kind + key that is queued, running or succeeded is
    * returned instead (idempotent by key). `reuseActive` also returns a queued/running job of the same kind and
    * scope without a key (one gc at a time). `reuseQueued` returns only a *queued* one: a running job may have read its
-   * inputs before the change that asks for another pass (convergence jobs, task 298).
+   * inputs before the change that asks for another pass (convergence jobs, task 298). `wake` makes a reused queued
+   * job that waits for its next attempt (a backoff or a deferral, VM-1851) runnable now.
    */
   enqueue(
     input: JobInput,
-    opts: { reuseActive?: boolean; reuseQueued?: boolean } = {},
+    opts: { reuseActive?: boolean; reuseQueued?: boolean; wake?: boolean } = {},
   ): { job: Job; created: boolean } {
     const result = this.atomic(() => {
       if (input.key) {
@@ -198,6 +217,10 @@ export class JobService {
             j.project_id === (input.project_id ?? null) &&
             j.node_id === (input.node_id ?? null),
         );
+        if (existing && opts.wake && existing.status === 'queued' && existing.next_attempt_at !== null) {
+          const woken = this.repo.transition(existing.id, ['queued'], { next_attempt_at: null });
+          if (woken) return { job: woken, created: false, woken: true };
+        }
         if (existing) return { job: existing, created: false };
       }
       const job = this.repo.create(input);
@@ -205,8 +228,8 @@ export class JobService {
       return { job, created: true };
     });
     // A kind of a peer queue wakes that queue (task VM-1130): callers enqueue through the main one.
-    if (result.created) (this.owner(result.job) ?? this).schedule();
-    return result;
+    if (result.created || ('woken' in result && result.woken)) (this.owner(result.job) ?? this).schedule();
+    return { job: result.job, created: result.created };
   }
 
   /**
@@ -497,17 +520,26 @@ export class JobService {
         const result = await runner(ctx);
         outcome = { ok: true, result: result ?? {} };
       } catch (err) {
-        // A runner may attach what it learned to the error (`err.result`, e.g. a command's exit code and output).
-        const partial = (err as { result?: unknown } | null)?.result;
-        outcome = {
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-          // `err.permanent` (e.g. a mirror push blocked by its scan, VM-869): retrying cannot help, fail at once.
-          ...((err as { permanent?: unknown } | null)?.permanent === true ? { permanent: true } : {}),
-          ...(partial && typeof partial === 'object' && !Array.isArray(partial)
-            ? { result: partial as JsonObject }
-            : {}),
-        };
+        if (err instanceof JobDeferred) {
+          outcome = {
+            ok: 'deferred',
+            reason: err.message,
+            retryInMs: err.retryInMs,
+            ...(err.result ? { result: err.result } : {}),
+          };
+        } else {
+          // A runner may attach what it learned to the error (`err.result`, e.g. a command's exit code and output).
+          const partial = (err as { result?: unknown } | null)?.result;
+          outcome = {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            // `err.permanent` (e.g. a mirror push blocked by its scan, VM-869): retrying cannot help, fail at once.
+            ...((err as { permanent?: unknown } | null)?.permanent === true ? { permanent: true } : {}),
+            ...(partial && typeof partial === 'object' && !Array.isArray(partial)
+              ? { result: partial as JsonObject }
+              : {}),
+          };
+        }
       }
       flushProgress(true);
       if (trailing !== undefined) this.timers.clear(trailing);
@@ -543,6 +575,22 @@ export class JobService {
     } else if (reason === 'cancel') {
       patch = { status: 'cancelled', ended_at: at };
       note = `attempt ${attempt} cancelled`;
+    } else if (outcome.ok === 'deferred' && !immediate) {
+      // Not done yet and not failed (VM-1851): queued again until the delay, the attempt does not count.
+      const delay = Math.max(0, outcome.retryInMs);
+      patch = {
+        status: 'queued',
+        attempts: attempt - 1,
+        error: null,
+        next_attempt_at: this.iso(this.now() + delay),
+        progress: { percent: 0, message: `deferred: ${outcome.reason}`.slice(0, 500) },
+        ...(outcome.result ? { result: outcome.result } : {}),
+      };
+      note = `attempt ${attempt} deferred: ${outcome.reason}; next try in ${Math.round(delay / 1000)} s`;
+      change = 'deferred';
+    } else if (outcome.ok === 'deferred') {
+      patch = { status: 'failed', error: `deferred: ${outcome.reason}`, ended_at: at };
+      note = `attempt ${attempt} deferred: ${outcome.reason}; not repeated`;
     } else if (outcome.ok) {
       patch = {
         status: 'succeeded',

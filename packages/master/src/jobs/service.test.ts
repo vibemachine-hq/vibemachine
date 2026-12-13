@@ -6,7 +6,7 @@ import type { Job } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
-import { JOB_LOG_LIMIT, JobService, prefixedLogLines } from './service.js';
+import { JOB_LOG_LIMIT, JobDeferred, JobService, prefixedLogLines } from './service.js';
 
 let t: number;
 const clock = () => t;
@@ -441,5 +441,40 @@ describe('prefixedLogLines (VM-1398)', () => {
     const parts = prefixedLogLines('out| ', emoji);
     expect(parts.map((l) => l.slice(5)).join('')).toBe(emoji);
     expect(parts[0]!.endsWith('y')).toBe(true);
+  });
+});
+
+describe('deferred jobs (VM-1851)', () => {
+  it('a deferral queues the job again without counting the attempt; wake runs it before its time', async () => {
+    let ready = false;
+    jobs.register('wait', async () => {
+      if (!ready) throw new JobDeferred('nothing to work on yet', 30_000, { seen: 1 });
+      return { done: true };
+    });
+    const job = enqueue('wait', { max_attempts: 1 });
+    jobs.tick();
+    await jobs.idle();
+    expect(get(job.id)).toMatchObject({
+      status: 'queued',
+      attempts: 0,
+      result: { seen: 1 },
+      progress: { message: 'deferred: nothing to work on yet' },
+      next_attempt_at: new Date(t + 30_000).toISOString(),
+    });
+    expect(events(job.id)).toContain('job.updated:deferred');
+    expect(db.repos.jobs.logs(job.id).map((l) => l.line)).toContain(
+      'attempt 1 deferred: nothing to work on yet; next try in 30 s',
+    );
+    expect(jobs.tick()).toEqual([]);
+    // Enqueueing it again with wake makes the same job runnable now.
+    const again = jobs.enqueue(
+      { kind: 'wait', scope: 'global', created_by: 'owner' },
+      { reuseQueued: true, wake: true },
+    );
+    expect(again).toMatchObject({ created: false, job: { id: job.id, next_attempt_at: null } });
+    ready = true;
+    expect(jobs.tick()).toEqual([job.id]);
+    await jobs.idle();
+    expect(get(job.id)).toMatchObject({ status: 'succeeded', attempts: 1, result: { done: true } });
   });
 });

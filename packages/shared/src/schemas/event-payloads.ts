@@ -735,7 +735,10 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(
     v1(
       'job.updated',
-      loose({ job: Job, change: z.enum(['started', 'progress', 'retry_scheduled', 'cancel_requested', 'requeued']) }),
+      loose({
+        job: Job,
+        change: z.enum(['started', 'progress', 'retry_scheduled', 'cancel_requested', 'requeued', 'deferred']),
+      }),
     ),
   )
   .define(v1('job.finished', loose({ job: Job })));

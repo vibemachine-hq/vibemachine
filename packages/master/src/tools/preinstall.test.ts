@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadEnv } from '../env.js';
-import { preinstallList, ToolPreinstallTrigger } from './preinstall.js';
+import { JobDeferred } from '../jobs/index.js';
+import { PREINSTALL_DEFER_MS, preinstallList, ToolPreinstallTrigger } from './preinstall.js';
 
 describe('tool preinstall list (task 266)', () => {
   it('resolves setup choices: recommended, none, lists; unknown tools are refused', () => {
@@ -91,6 +92,7 @@ describe('seed catalog in the preinstall job (task 296)', () => {
     });
     const logs: string[] = [];
     const res = (await runner({
+      job: { result: null },
       params: { node_id: node.id },
       log: (l: string) => logs.push(l),
       progress: () => {},
@@ -117,6 +119,7 @@ describe('seed catalog in the preinstall job (task 296)', () => {
     // A later pass that installs it resolves the failure item (task 465).
     gitea = true;
     await runner({
+      job: { result: null },
       params: { node_id: node.id },
       log: () => {},
       progress: () => {},
@@ -164,6 +167,7 @@ describe('one item per node-level cause (task VM-326)', () => {
     });
     const pass = () =>
       runner({
+        job: { result: null },
         params: { node_id: node.id },
         log: () => {},
         progress: () => {},
@@ -186,17 +190,33 @@ describe('one item per node-level cause (task VM-326)', () => {
       created_by: 'system',
     } as never);
     const lines: string[] = [];
-    const res = (await runner({
+    // Not a success (VM-1851): the runner defers the job, with the result and a delay that grows per deferral.
+    const err = (await runner({
+      job: { result: null },
       params: { node_id: node.id },
       log: (l: string) => lines.push(l),
       progress: () => {},
       signal: new AbortController().signal,
-    } as never)) as { tools: Record<string, { outcome: string }>; deferred?: string };
+    } as never).catch((e: unknown) => e)) as JobDeferred;
+    expect(err).toBeInstanceOf(JobDeferred);
+    expect(err.message).toBe('deck has no run image yet');
+    expect(err.retryInMs).toBe(PREINSTALL_DEFER_MS.base);
+    const res = err.result as { tools: Record<string, { outcome: string }>; deferred?: string; deferrals?: number };
     expect(open()).toEqual([]);
     expect(res.deferred).toBe('no run image yet');
+    expect(res.deferrals).toBe(1);
     expect(Object.values(res.tools).map((t) => t.outcome)).toEqual(Array(5).fill('deferred'));
     expect(state.calls).toBe(1); // stopped after the first helper container failed
-    expect(lines.join('\n')).toMatch(/deferred: deck has no run image yet .*next run/);
+    expect(lines.join('\n')).toMatch(/deferred: deck has no run image yet .*tries again in 60 s/);
+    // The third deferral in a row waits 4 minutes.
+    const third = (await runner({
+      job: { result: { deferrals: 2 } },
+      params: { node_id: node.id },
+      log: () => {},
+      progress: () => {},
+      signal: new AbortController().signal,
+    } as never).catch((e: unknown) => e)) as JobDeferred;
+    expect(third.retryInMs).toBe(4 * 60_000);
     expect(deferred.has(node.id)).toBe(true);
     // The trigger: an ended run on that node queues the pass again (once); other events and nodes do not.
     const queued: string[] = [];
@@ -226,6 +246,7 @@ describe('one item per node-level cause (task VM-326)', () => {
     // The run resolved the image: the pass installs everything and the node is no longer deferred.
     state.fail = () => null;
     await runner({
+      job: { result: { deferrals: 3 } },
       params: { node_id: node.id },
       log: () => {},
       progress: () => {},
@@ -253,6 +274,130 @@ describe('one item per node-level cause (task VM-326)', () => {
       .list({ status: 'open' })
       .find((i) => i.dedup_key?.startsWith('tool-preinstall-node'));
     expect(nodeItem!.context).toContain('- proxy refused <tool>: 407\n  tools: mcp-context7, mcp-gitea');
+    db.close();
+  });
+});
+
+describe('a deferred preinstall job (VM-1851)', () => {
+  it('stays queued as deferred, not succeeded, and installs once the node has its run image', async () => {
+    const { memoryDb } = await import('../../test/db.js');
+    const { JobService } = await import('../jobs/index.js');
+    const { toolPreinstallRunner, TOOL_PREINSTALL_JOB } = await import('./preinstall.js');
+    let t = Date.parse('2026-12-13T10:00:00.000Z');
+    const db = memoryDb(t);
+    db.repos.config.put({ tools: { preinstall: ['claude', 'codex'] } });
+    const node = { id: '01NODE0000000000000000000C', name: 'fresh' };
+    let image = false;
+    const installed: string[] = [];
+    const deferred = new Set<string>();
+    const jobs = new JobService({ db, now: () => t });
+    jobs.register(
+      TOOL_PREINSTALL_JOB,
+      toolPreinstallRunner({
+        nodes: {
+          load: () => node as never,
+          tools: async () => ({ node_id: node.id, node_name: node.name, tools: [] }),
+          changeTool: async (_n, name) => {
+            if (!image) throw new Error('POST /containers/create: No such image: vibemachine-run:latest');
+            installed.push(name);
+            return { current: '1.0.0' } as never;
+          },
+        },
+        repos: db.repos,
+        deferred,
+      }),
+    );
+    const trigger = new ToolPreinstallTrigger({
+      jobs,
+      nodes: { connectedNodes: () => [node] as never, protocolOf: () => 99, load: () => node as never },
+      repos: db.repos,
+      deferred,
+    });
+    trigger.onConnected(node.id);
+    const [queued] = db.repos.jobs.list({ kind: TOOL_PREINSTALL_JOB });
+    expect(queued).toMatchObject({ node_id: node.id, status: 'queued' });
+    expect(jobs.tick()).toEqual([queued!.id]);
+    await jobs.idle();
+    const job = () => db.repos.jobs.get(queued!.id)!;
+    // Deferred: queued again with a later try, the attempt not counted, the result kept.
+    expect(job()).toMatchObject({
+      status: 'queued',
+      attempts: 0,
+      error: null,
+      progress: { message: 'deferred: fresh has no run image yet' },
+      result: { deferred: 'no run image yet', deferrals: 1 },
+      next_attempt_at: new Date(t + PREINSTALL_DEFER_MS.base).toISOString(),
+    });
+    expect(jobs.tick()).toEqual([]); // not before its time
+    // Still no image a minute later: deferred again, twice as long.
+    t += PREINSTALL_DEFER_MS.base;
+    expect(jobs.tick()).toEqual([queued!.id]);
+    await jobs.idle();
+    expect(job()).toMatchObject({ status: 'queued', result: { deferrals: 2 } });
+    expect(job().next_attempt_at).toBe(new Date(t + 2 * PREINSTALL_DEFER_MS.base).toISOString());
+    // The image arrives (installer pull, node settings): the next try installs everything and succeeds.
+    image = true;
+    t += 2 * PREINSTALL_DEFER_MS.base;
+    expect(jobs.tick()).toEqual([queued!.id]);
+    await jobs.idle();
+    expect(installed).toEqual(['claude', 'codex']);
+    expect(job()).toMatchObject({
+      status: 'succeeded',
+      attempts: 1,
+      result: { tools: { claude: { outcome: 'installed' } } },
+    });
+    expect((job().result as { deferred?: string }).deferred).toBeUndefined();
+    expect(deferred.has(node.id)).toBe(false);
+    expect(db.repos.jobs.list({ kind: TOOL_PREINSTALL_JOB })).toHaveLength(1);
+    await jobs.stop();
+    db.close();
+  });
+
+  it('a reconnect or an ended run of the node runs a waiting deferred pass at once', async () => {
+    const { memoryDb } = await import('../../test/db.js');
+    const { JobService } = await import('../jobs/index.js');
+    const { toolPreinstallRunner, TOOL_PREINSTALL_JOB } = await import('./preinstall.js');
+    const t = Date.parse('2026-12-13T10:00:00.000Z');
+    const db = memoryDb(t);
+    db.repos.config.put({ tools: { preinstall: ['claude'] } });
+    const node = { id: '01NODE0000000000000000000D', name: 'fresh' };
+    let image = false;
+    const deferred = new Set<string>();
+    const jobs = new JobService({ db, now: () => t });
+    jobs.register(
+      TOOL_PREINSTALL_JOB,
+      toolPreinstallRunner({
+        nodes: {
+          load: () => node as never,
+          tools: async () => ({ node_id: node.id, node_name: node.name, tools: [] }),
+          changeTool: async () => {
+            if (!image) throw new Error('No such image: vibemachine-run:latest');
+            return { current: '1.0.0' } as never;
+          },
+        },
+        repos: db.repos,
+        deferred,
+      }),
+    );
+    const trigger = new ToolPreinstallTrigger({
+      jobs,
+      nodes: { connectedNodes: () => [node] as never, protocolOf: () => 99, load: () => node as never },
+      repos: db.repos,
+      deferred,
+    });
+    trigger.onConnected(node.id);
+    const id = db.repos.jobs.list({ kind: TOOL_PREINSTALL_JOB })[0]!.id;
+    jobs.tick();
+    await jobs.idle();
+    expect(db.repos.jobs.get(id)!.next_attempt_at).not.toBeNull();
+    image = true;
+    trigger.onEvent({ type: 'run.ended', data: { run: { node_id: node.id } } } as never);
+    // The same job, runnable now (no clock moved).
+    expect(db.repos.jobs.get(id)!.next_attempt_at).toBeNull();
+    expect(jobs.tick()).toEqual([id]);
+    await jobs.idle();
+    expect(db.repos.jobs.get(id)!.status).toBe('succeeded');
+    await jobs.stop();
     db.close();
   });
 });

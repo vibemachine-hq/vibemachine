@@ -5518,7 +5518,8 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   a connected node (protocol ≥ 23, over TLS or loopback unless `VIBEM_NODE_SECRETS_INSECURE=1`) to run `claude
   setup-token` in a throwaway run-image container — inside a pty from util-linux `script` (the CLI is an Ink app),
   `HOME=/tmp`, no account mounted, 512 MB, at most 3 per node, stopped after 15 min — and relays the authorize URL it
-  prints. The owner signs in in a new tab and pastes the code shown; the master checks the target first (a new Claude
+  prints. A node without the Claude CLI installs the latest into its data dir first, like a run's first use (task
+  259; the Codex device login below does the same for `codex`; the master waits up to 8 minutes, VM-1851). The owner signs in in a new tab and pastes the code shown; the master checks the target first (a new Claude
   subscription account's name is free, or an existing account is a Claude subscription — the code works only once),
   the node types the code into the CLI and returns the long-lived token **to the master only**, which stores it with
   the `credential` semantics above (new `VIBEM_ACCOUNT_<NAME>`, or the re-login account's own secret keeping its
@@ -6494,8 +6495,9 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   Docker, no disk, the node gone, or the same error for several tools — raises one item for the node instead of one
   per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass without such a
   failure, task VM-326); a pass whose helper container finds no run image (a fresh node that has not resolved the
-  master's run image yet, VM-314) stops, raises nothing (the job result says `deferred`) and runs again after the
-  node's next run ended, since that run resolved the image (task VM-666); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
+  master's run image yet, VM-314) stops, raises nothing and is deferred, never `succeeded`: the job goes back to
+  `queued` (progress `deferred: …`, the result says `deferred`, the attempt does not count) and tries again after 1,
+  2, 4 … at most 15 minutes, at once when the node connects again or one of its runs ended (tasks VM-666, VM-1851); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
   check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
   removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
   success). Items that
