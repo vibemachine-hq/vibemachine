@@ -289,6 +289,10 @@ describe('pipelines page model (VM-990)', () => {
       { path: 'rollback_steps.0', text: 'Rollback step 1: needs a target' },
       { path: null, text: 'the master is busy' },
     ]);
+    // The pipeline checks write `steps[0]` (the master's own problems, not the request schema's).
+    expect(problemList({ details: { problems: ['steps[0]: a node step needs run (the command)'] } }, draft)).toEqual([
+      { path: 'steps.0', text: 'Step 1 "deploy": a node step needs run (the command)' },
+    ]);
     expect(problemList(new Error('x'))).toBeNull();
     expect(pathLabel('steps.2.target.agent.inputs.1')).toBe('Step 3: Inputs 2');
     expect(pathLabel('triggers.0.cron')).toBe('Triggers 1 › Cron');

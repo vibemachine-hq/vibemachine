@@ -633,10 +633,12 @@ export function problemList(err: unknown, draft?: Pick<Draft, 'steps' | 'rollbac
   const raw = problemsOf(err);
   if (!raw) return null;
   return raw.map((line) => {
-    const m = /^([A-Za-z_][\w]*(?:\.[\w]+)*): ([\s\S]+)$/.exec(line);
+    // The request schema writes `steps.0.target.ssh.host`, the pipeline checks `steps[0].target…` (one form here).
+    const m = /^([A-Za-z_]\w*(?:\.\w+|\[\d+\])*): ([\s\S]+)$/.exec(line);
     if (!m) return { path: null, text: line };
-    const label = pathLabel(m[1]!, draft);
-    return { path: m[1]!, text: m[2] === 'required' ? `${label} is required` : `${label}: ${m[2]}` };
+    const path = m[1]!.replace(/\[(\d+)\]/g, '.$1');
+    const label = pathLabel(path, draft);
+    return { path, text: m[2] === 'required' ? `${label} is required` : `${label}: ${m[2]}` };
   });
 }
 
