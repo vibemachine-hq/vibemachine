@@ -1275,7 +1275,7 @@ function CyclePill({ projectId }: { projectId: string }) {
   const shown = c?.filling ?? c?.testing ?? null;
   if (!c || !shown) return null;
   const describe = (v: NonNullable<typeof shown>) =>
-    `cycle ${v.seq} ${v.state}: ${v.tasks.total} of ${v.size} tasks (${v.tasks.in_progress} in progress, ` +
+    `cycle ${v.seq} ${v.state}: ${v.tasks.total}${v.size > 0 ? ` of ${v.size}` : ''} tasks (${v.tasks.in_progress} in progress, ` +
     `${v.tasks.review} in review, ${v.tasks.verified} verified)${v.closed_by ? `, closed early: ${v.closed_by}` : ''}`;
   const title = [c.filling, c.testing]
     .filter((v) => v !== null)
@@ -1285,7 +1285,8 @@ function CyclePill({ projectId }: { projectId: string }) {
   return (
     <span title={title} data-testid="cycle-pill">
       <Pill tone={testing ? 'blue' : 'gray'} mono>
-        cycle {shown.seq} · {shown.tasks.total}/{shown.size}
+        cycle {shown.seq} · {shown.tasks.total}
+        {shown.size > 0 ? `/${shown.size}` : ''}
         {testing && c.filling ? ` · cycle ${c.testing!.seq} testing` : testing ? ' testing' : ''}
       </Pill>
     </span>

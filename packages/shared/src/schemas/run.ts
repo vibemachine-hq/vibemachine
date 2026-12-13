@@ -1109,15 +1109,13 @@ export const NextModeView = named(
         untested_since: Timestamp.nullable().optional(),
         ever_tested: z.boolean().optional(),
         /**
-         * The filling work cycle (VM-1606): `size`, `max_hours`, dev tasks `in_progress` and in `review`, `room` =
-         * size − both (≤ 0: full), when the oldest of those review tasks moved into review.
+         * The filling work cycle (VM-1606; its size went with VM-1786): `max_hours` (the longest direct-mode dev
+         * phase), dev tasks `in_progress` and in `review`, when the oldest of those review tasks moved into review.
          */
         cycle: z.object({
-          size: z.int(),
           max_hours: z.number(),
           in_progress: z.int().min(0),
           review: z.int().min(0),
-          room: z.int(),
           oldest_review_at: Timestamp.nullable(),
         }),
       })

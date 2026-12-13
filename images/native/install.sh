@@ -376,8 +376,30 @@ fi
 # (EnvironmentFile overrides Environment).
 master_env=""
 if [ -x "$app/bin/gitleaks" ]; then master_env="Environment=VIBEM_GITLEAKS=$app/bin/gitleaks"; fi
+# The run image of this release (VM-1848): run containers, tool installs and the account logins start from it. Without
+# it the node looks for a local vibemachine-run:latest that a native install never has. Published like the compose
+# install's (docker-compose.release.yml): ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z (or vX.Y.Z-rc.N) for a release,
+# :X.Y.Z-nightly.YYYYMMDD for a nightly; a build of another version (a local bundle) has none. The unit is regenerated
+# by every install, so an upgrade moves it; VIBEM_RUN_IMAGE at install time (or in the settings file, which wins over
+# the unit's Environment=) names another one.
+run_image="${VIBEM_RUN_IMAGE:-}"
+if [ -z "$run_image" ]; then
+  v="${version#v}"
+  run_tag=""
+  if printf '%s' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}'; then
+    run_tag="$v"
+  elif printf '%s' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?'; then
+    run_tag="v$v"
+  fi
+  if [ -n "$run_tag" ]; then run_image="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:$run_tag"; fi
+fi
+case "$run_image" in *[!A-Za-z0-9./:@_-]*) die "bad run image '$run_image'" ;; esac
+run_env=""
+if [ -n "$run_image" ]; then run_env="Environment=VIBEM_RUN_IMAGE=$run_image"; fi
+if [ -n "$run_env" ]; then master_env="${master_env:+$master_env
+}$run_env"; fi
 unit() {
-  # unit <name> <description> <env file> <entry> <default memory max> [<Environment= line>]
+  # unit <name> <description> <env file> <entry> <default memory max> [<Environment= lines, newline-separated>]
   mem="${memory_max:-$5}"
   env_line="${6:-}"
   mkdir -p "$unitdir"
@@ -412,8 +434,17 @@ if [ "$master_role" = 1 ]; then
   installed="vibemachine-master"
 fi
 if [ "$node_role" = 1 ]; then
-  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M
+  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M "$run_env"
   installed="$installed vibemachine-node"
+fi
+
+# The run image before the services start (VM-1848): the first tool installs and logins need it at once. Like the
+# compose install's pull; a failed pull is not fatal (runs pull a published run image themselves).
+if [ "$start" = 1 ] && [ -n "$run_image" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 &&
+  ! docker image inspect "$run_image" >/dev/null 2>&1; then
+  echo "pulling the run image $run_image (about 1 GB: runs, tool installs and logins start from it)"
+  docker pull -q "$run_image" >/dev/null 2>&1 ||
+    echo "note: could not pull $run_image now; pull it later with: docker pull $run_image"
 fi
 
 if [ "$start" = 1 ] && systemd_up; then

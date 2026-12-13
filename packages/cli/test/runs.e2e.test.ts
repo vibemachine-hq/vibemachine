@@ -333,7 +333,7 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(none.code, none.err.join('\n')).toBe(0);
     expect(none.out).toEqual([
       'none  no work in any mode',
-      'work: none  cycle: 0 in progress + 0 in review of 10 (room 10)  last test: never  oldest in review: none (max 4 h)',
+      'work: none  cycle: 0 in progress + 0 in review  last test: never  oldest in review: none (max 4 h)',
       // workflow.mode direct (the default, VM-1785): the phase that chose it.
       'phase: idle',
     ]);

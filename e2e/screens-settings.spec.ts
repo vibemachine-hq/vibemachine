@@ -1419,8 +1419,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await check(page, w, info, 'settings-general-basic');
       // A preset stages its values; the slider follows; Discard drops them (nothing is saved by this test).
       await page.getByRole('radiogroup', { name: 'Preset' }).getByRole('radio', { name: 'Thorough' }).click();
-      await expect(page.getByText('2 unsaved changes')).toBeVisible();
-      await expect(page.getByRole('spinbutton', { name: 'Cycle size' })).toHaveValue('3');
+      await expect(page.getByText(/^\d+ unsaved changes?$/)).toBeVisible();
+      await expect(page.getByRole('spinbutton', { name: 'Longest dev phase' })).toHaveValue('2');
       await page.getByRole('button', { name: 'Discard' }).click();
       await page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Advanced' }).click();
       await expect(page).toHaveURL(/advanced=1/);
@@ -1432,6 +1432,53 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await check(page, w, info, 'settings-general-advanced');
     },
   );
+
+  await step(page, 'settings: internal tuning only in the closed Advanced section (VM-1731)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      // Closed in the Basic and the Advanced view alike: no internal key anywhere else on the page.
+      for (const url of ['/settings', '/settings?advanced=1']) {
+        await page.goto(`${base()}${url}`);
+        await settle(page);
+        const section = page.getByRole('region', { name: 'Advanced' });
+        await expect(section.getByRole('button', { name: /internal tuning/ })).toHaveAttribute(
+          'aria-expanded',
+          'false',
+        );
+        for (const key of [
+          'db_health.wal_mb',
+          'placement.memory_mode',
+          'git.proxy_max_active',
+          'context.repo_map_tokens',
+        ]) {
+          await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(0);
+        }
+      }
+      // Show opens it with every internal key.
+      const section = page.getByRole('region', { name: 'Advanced' });
+      await section.getByRole('button', { name: /internal tuning/ }).click();
+      for (const key of [
+        'db_health.wal_mb',
+        'doctor.watch.fail_after',
+        'placement.memory_mode',
+        'git.proxy_max_active',
+        'integrations.secret_cache_seconds',
+        'context.repo_map_tokens',
+      ]) {
+        await expect(section.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+      }
+      await check(page, w, info, `vm1731-advanced-open-${width}`);
+      // A deep link to one of its keys opens the section, not the Advanced view.
+      await page.goto(`${base()}/settings?setting=db_health.wal_mb`);
+      await settle(page);
+      await expect(page.locator('[data-setting="db_health.wal_mb"]')).toBeInViewport();
+      await expect(
+        page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Basic' }),
+      ).toBeChecked();
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
 
   await step(
     page,
@@ -1497,17 +1544,17 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       );
       await expect(section.getByRole('link', { name: 'Board › Lanes' })).toBeVisible();
       await check(page, w, info, 'settings-work-cycle');
-      // The platform's cycle size: change, save, put back.
+      // The platform's longest dev phase: change, save, put back (cycle.size retired by VM-1786).
       await page.goto(`${base()}/settings`);
       await settle(page);
-      const size = page.getByRole('spinbutton', { name: 'Cycle size' });
+      const size = page.getByRole('spinbutton', { name: 'Longest dev phase' });
       const before = await size.inputValue();
       const saved = (v: number) =>
         expect
           .poll(async () =>
             page.evaluate(async () => {
-              const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { size?: unknown } } };
-              return c.data.cycle?.size ?? null;
+              const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { max_hours?: unknown } } };
+              return c.data.cycle?.max_hours ?? null;
             }),
           )
           .toBe(v);
@@ -1528,12 +1575,12 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       const w = watch(page);
       const sizeOf = () =>
         page.evaluate(async () => {
-          const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { size?: unknown } } };
-          return c.data.cycle?.size ?? null;
+          const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { max_hours?: unknown } } };
+          return c.data.cycle?.max_hours ?? null;
         });
       await page.goto(`${base()}/settings`);
       await settle(page);
-      const size = page.getByRole('spinbutton', { name: 'Cycle size' });
+      const size = page.getByRole('spinbutton', { name: 'Longest dev phase' });
       const before = await size.inputValue();
       const next = before === '9' ? '8' : '9';
       await size.fill(next);
@@ -1541,22 +1588,24 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect.poll(sizeOf).toBe(Number(next));
       // The panel lists the change (key, before → after, who · when); the field shows the same under it.
       const panel = page.getByRole('list', { name: 'Recent changes' });
-      const row = panel.locator('li', { hasText: 'cycle.size' }).first();
-      await expect(row).toContainText(`→ ${next}`);
+      const row = panel.locator('li', { hasText: 'cycle.max_hours' }).first();
+      await expect(row).toContainText(`→ ${next} h`);
       await expect(row).toContainText('owner');
-      const line = page.locator('[data-setting="cycle.size"]').getByTestId('field-change');
+      const line = page.locator('[data-setting="cycle.max_hours"]').getByTestId('field-change');
       await expect(line).toContainText(/Changed .* by owner/);
       await check(page, w, info, 'vm1751-recent-changes');
       // Revert from the field line: a confirm dialog, then the value is back and a new change is listed.
-      await line.getByRole('button', { name: 'Revert Cycle size' }).click();
+      await line.getByRole('button', { name: 'Revert Longest dev phase' }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog).toContainText('Revert Cycle size?');
+      await expect(dialog).toContainText('Revert Longest dev phase?');
       await check(page, w, info, 'vm1751-revert-dialog');
       await dialog.getByRole('button', { name: 'Revert', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect.poll(sizeOf).toBe(Number(before));
       await expect(size).toHaveValue(before);
-      await expect(panel.locator('li', { hasText: 'cycle.size' }).first()).toContainText(`${next} → ${before}`);
+      await expect(panel.locator('li', { hasText: 'cycle.max_hours' }).first()).toContainText(
+        `${next} h → ${before} h`,
+      );
 
       // Project settings: a change made through the API, set back from the panel (the key leaves the layer).
       const cooldownOf = () =>
@@ -1638,7 +1687,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.goto(`${base()}/settings/general`);
       await settle(page);
       await page.getByLabel('Search settings').fill('cycle');
-      await expect(results).toContainText('Cycle size');
+      await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');
       await page.getByLabel('Search settings').fill('close a cycle');
       await results.getByRole('link', { name: 'Open' }).first().click();

@@ -114,21 +114,21 @@ const DROPPED: readonly {
 }[] = [
   {
     path: ['alternation', 'test_every_runs'],
-    use: 'cycle.size',
-    why: () => 'the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
+    use: 'workflow.mode',
+    why: () => 'the count trigger is gone; `workflow.mode` decides when test runs start',
   },
   {
     path: ['alternation', 'review_gate'],
     use: null,
-    why: () => 'dev runs always stop at a full cycle',
+    why: () => 'the review gate is gone; `workflow.mode` decides when test runs start',
   },
   ...(['dev', 'test'] as const).map((m) => ({
     path: ['prompt_builder', m, 'max_tasks'],
-    use: 'cycle.size',
+    use: null,
     why: () =>
       m === 'dev'
-        ? 'dev runs take tasks while the cycle has room (`cycle.size`) and time is left'
-        : 'a test pass verifies at most `cycle.size` tasks of its cycle',
+        ? 'dev runs take tasks while dev work and run time are left'
+        : 'a test pass verifies the tasks of its work cycle',
   })),
   ...(['dev', 'test', 'merge'] as const).map((m) => ({
     path: ['schedule', 'mode_windows', m],
@@ -261,19 +261,44 @@ function migrateVerification(out: Record<string, unknown>, changes: ConfigLayerC
   return next === pb ? out : { ...out, prompt_builder: next };
 }
 
+/** Why `cycle.size` (and `alternation.test_review_threshold`, which became it) went (VM-1786). */
+const CYCLE_SIZE_GONE =
+  'the cycle size is gone: `workflow.mode` decides when test runs start (direct: after the dev phase, which ends ' +
+  'without dev work or at `cycle.max_hours`; parallel: as soon as a task waits in review)';
+
 /**
- * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_review_threshold` → `cycle.size`,
- * `test_max_hours` → `cycle.max_hours` (a `cycle.*` set in the same layer wins); any other `alternation` key goes.
+ * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_max_hours` → `cycle.max_hours` (a `cycle.*`
+ * set in the same layer wins); any other `alternation` key goes. `cycle.size` goes too (VM-1786), and with it
+ * `test_review_threshold`, which had become it.
  */
 function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (isPlainObject(out.cycle) && 'size' in out.cycle) {
+    const { size, ...cycle } = out.cycle;
+    changes.push({
+      key: 'cycle.size',
+      value: size,
+      use: 'workflow.mode',
+      note: `\`cycle.size\` ${shown(size)} dropped: ${CYCLE_SIZE_GONE}`,
+    });
+    out = Object.keys(cycle).length > 0 ? { ...out, cycle } : (({ cycle: _, ...rest }) => rest)(out);
+  }
   if (!('alternation' in out)) return out;
   const { alternation, ...rest } = out;
   const cycle: Record<string, unknown> = isPlainObject(rest.cycle) ? { ...rest.cycle } : {};
-  const renames = { test_review_threshold: 'size', test_max_hours: 'max_hours' } as const;
+  const renames = { test_max_hours: 'max_hours' } as const;
   if (isPlainObject(alternation)) {
     for (const [k, v] of Object.entries(alternation)) {
       const key = `alternation.${k}`;
       const target = renames[k as keyof typeof renames];
+      if (k === 'test_review_threshold') {
+        changes.push({
+          key,
+          value: v,
+          use: 'workflow.mode',
+          note: `\`${key}\` ${shown(v)} dropped: ${CYCLE_SIZE_GONE}`,
+        });
+        continue;
+      }
       if (!target) {
         changes.push({ key, value: v, use: null, note: `\`${key}\` ${shown(v)} dropped: the setting is gone` });
         continue;
@@ -286,7 +311,7 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
         value: v,
         use,
         note: kept
-          ? `\`${key}\` ${shown(v)} → \`${use}\`${target === 'size' ? ' (the tasks one cycle holds and one test pass verifies)' : ' (counted from the oldest task in review)'}`
+          ? `\`${key}\` ${shown(v)} → \`${use}\` (the longest dev phase of workflow.mode direct)`
           : `\`${key}\` ${shown(v)} dropped: \`${use}\` is set in the same layer`,
       });
     }

@@ -7,8 +7,8 @@ describe('searchSettings', () => {
   it("'cycle' finds the test cadence keys, label matches first", () => {
     const hits = searchSettings('cycle');
     const ids = hits.map((h) => h.id);
-    expect(ids).toContain('cycle.size');
-    expect(ids.indexOf('cycle.size')).toBeLessThan(10);
+    expect(ids).toContain('cycle.max_hours');
+    expect(ids.indexOf('cycle.max_hours')).toBeLessThan(10);
     const firstDescOnly = hits.findIndex((h) => !h.label.toLowerCase().includes('cycle'));
     const lastLabel = hits.map((h) => h.label.toLowerCase().includes('cycle')).lastIndexOf(true);
     if (firstDescOnly >= 0) expect(firstDescOnly).toBeGreaterThan(lastLabel);
@@ -26,9 +26,9 @@ describe('searchSettings', () => {
   });
 
   it('links: platform and project jumps; dedicated keys go to their section; platform-only sections', () => {
-    const key = { kind: 'setting' as const, id: 'cycle.size' };
-    expect(platformHref(key)).toBe('/settings?setting=cycle.size');
-    expect(projectHref(key, 'shop')).toBe('/projects/shop/settings?setting=cycle.size');
+    const key = { kind: 'setting' as const, id: 'cycle.max_hours' };
+    expect(platformHref(key)).toBe('/settings?setting=cycle.max_hours');
+    expect(projectHref(key, 'shop')).toBe('/projects/shop/settings?setting=cycle.max_hours');
     expect(platformHref({ kind: 'setting', id: 'mcp.dev' })).toBe('/integrations/mcp');
     expect(projectHref({ kind: 'setting', id: 'prompt_builder.dev.max_tasks' }, 'shop')).toBe(
       '/projects/shop/settings?section=prompts',
@@ -52,7 +52,7 @@ describe('project settings search (VM-1020)', () => {
     );
     expect(platformOnlyKey('controllers.danger_mode_until')).toBe(true);
     expect(platformOnlyKey('controllers.allow_all')).toBe(false);
-    const listed = searchSettings('close a cycle', undefined, 20, {
+    const listed = searchSettings('longest dev phase', undefined, 20, {
       project: true,
       listed: (p) => p !== 'cycle.max_hours',
     });
@@ -63,11 +63,11 @@ describe('project settings search (VM-1020)', () => {
 
 describe('palette setting jumps', () => {
   it('a few setting targets, to the project when inside one', () => {
-    const outside = settingJumps('cycle size', null);
+    const outside = settingJumps('longest dev phase', null);
     expect(outside[0]).toMatchObject({ kind: 'setting', hint: 'setting' });
-    expect(outside[0]!.href).toMatch(/^\/settings\?setting=cycle\.size$/);
-    const inside = settingJumps('cycle size', 'shop');
-    expect(inside[0]!.href).toBe('/projects/shop/settings?setting=cycle.size');
+    expect(outside[0]!.href).toMatch(/^\/settings\?setting=cycle\.max_hours$/);
+    const inside = settingJumps('longest dev phase', 'shop');
+    expect(inside[0]!.href).toBe('/projects/shop/settings?setting=cycle.max_hours');
     expect(inside[0]!.hint).toBe('shop setting');
     expect(settingJumps('test', null).length).toBeLessThanOrEqual(4);
     expect(settingJumps('t', null)).toEqual([]);

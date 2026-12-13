@@ -33,6 +33,7 @@ import type { Repositories } from '../db/index.js';
 import type { PipelineInput } from '../db/repositories/pipelines.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { matchesWorkflow, WORKFLOW_RUN_EVENT } from '../git/ci-workflow-runs.js';
 import { lineFingerprint } from '../git/ssh.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
@@ -458,6 +459,10 @@ export class PipelineService {
       case 'webhook':
         checkSecret(t.secret, `${where}.secret`);
         break;
+      case 'ci':
+        // The runs come from the project's repos (VM-1845): a global pipeline has none to watch.
+        if (!p.project_id) out.push(`${where}: a ci trigger needs a project pipeline (its repos' CI runs)`);
+        break;
       default:
         break;
     }
@@ -855,6 +860,20 @@ export function triggerMatches(
         ctx.type === 'repo.tagged' &&
         (!t.repo || str(data.repo) === t.repo) &&
         (!t.pattern || globMatch(t.pattern, str(data.tag) ?? ''))
+      );
+    case 'ci':
+      // A completed CI workflow run (VM-1845): by workflow name or file, branch, conclusion.
+      return (
+        ctx.type === WORKFLOW_RUN_EVENT &&
+        matchesWorkflow(
+          {
+            workflow: str(data.workflow) ?? '',
+            branch: str(data.branch) ?? '',
+            ...(str(data.workflow_file) ? { workflow_file: str(data.workflow_file)! } : {}),
+          },
+          { workflow: t.workflow, branch: t.branch },
+        ) &&
+        (!t.conclusion || str(data.conclusion) === t.conclusion)
       );
     default:
       return false;

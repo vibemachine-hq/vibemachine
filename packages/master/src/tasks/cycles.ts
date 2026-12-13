@@ -1,6 +1,6 @@
 /**
- * Stored work cycles (task VM-1607, proposal VM-1592 §4.5): a numbered batch of at most `cycle.size` tasks that dev
- * runs take and one test pass verifies.
+ * Stored work cycles (task VM-1607, proposal VM-1592 §4.5): a numbered batch of tasks that dev runs take and one test
+ * pass verifies. Cycles opened since VM-1786 have no size (0): they close when a test pass starts.
  *
  * ```
  * filling ──(size reached / closed early)──▶ full ──(a test pass starts)──▶ testing ──(the pass ends)──▶ done
@@ -44,7 +44,7 @@ export function cycleSettings(repos: CycleRepos, project: Pick<Project, 'config_
       project: project.config_overrides as ConfigOverrides,
     }).config.cycle;
   } catch {
-    return { size: 10, max_hours: 4 };
+    return { max_hours: 4 };
   }
 }
 
@@ -53,9 +53,9 @@ export function fillingCycle(repos: CycleRepos, projectId: string): Cycle | null
   if (!repos.cycles) return null;
   const open = repos.cycles.list(projectId, ['filling'])[0];
   if (open) return open;
-  const project = repos.projects.get(projectId);
-  if (!project) return null;
-  return repos.cycles.open(projectId, cycleSettings(repos, project).size);
+  if (!repos.projects.get(projectId)) return null;
+  // No size since VM-1786: the cycle closes when a test pass starts.
+  return repos.cycles.open(projectId, 0);
 }
 
 /** Tasks of cycle `seq` that hold a slot. */
@@ -80,7 +80,8 @@ export function cycleMoved(repos: CycleRepos, task: Task, from: string, devStart
   if (!cycle) return task;
   const joined = repos.tasks.update(task.id, { cycle_seq: cycle.seq } as never) ?? task;
   const held = members(repos, task.project_id, cycle.seq).filter((t) => HOLDS.has(t.status)).length;
-  if (held >= cycle.size) repos.cycles.update(cycle.id, { state: 'full', full_at: repos.cycles.now() });
+  if (cycle.size > 0 && held >= cycle.size)
+    repos.cycles.update(cycle.id, { state: 'full', full_at: repos.cycles.now() });
   return joined;
 }
 
@@ -155,7 +156,10 @@ export function projectCycles(repos: CycleRepos, projectId: string): ProjectCycl
 
 /** One line for prompts, the scheduler and the CLI: `cycle 4 filling 3/10 · cycle 3 testing 6/10`. */
 export function cycleLine(c: ProjectCycles): string | null {
-  const part = (v: CycleView | null) => (v ? `cycle ${v.seq} ${v.state} ${v.tasks.total}/${v.size}` : null);
+  const part = (v: CycleView | null) =>
+    v
+      ? `cycle ${v.seq} ${v.state} ${v.tasks.total}${v.size > 0 ? `/${v.size}` : ` task${v.tasks.total === 1 ? '' : 's'}`}`
+      : null;
   const parts = [part(c.filling), part(c.testing)].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
 }

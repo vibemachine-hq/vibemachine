@@ -178,6 +178,11 @@ describe('pipelines page model (VM-990)', () => {
     // In words like Automations › Schedules; an uncommon expression stays raw (VM-1252).
     expect(triggerText({ type: 'schedule', cron: '0 3 * * *' })).toBe('every day at 03:00');
     expect(triggerText({ type: 'schedule', cron: '7 3 1-7 * 1' })).toBe('schedule 7 3 1-7 * 1');
+    // A completed CI workflow run (VM-1845).
+    expect(triggerText({ type: 'ci', workflow: 'nightly.yml', branch: 'develop', conclusion: 'success' })).toBe(
+      'CI nightly.yml on develop: success',
+    );
+    expect(triggerText({ type: 'ci', workflow: 'Nightly' })).toBe('CI Nightly finished');
     expect(stepSummary(pipeline.steps[0]!)).toBe('any node: scripts/build.sh');
     expect(stepSummary(pipeline.steps[1]!)).toBe('GET https://app.example.com/health');
     expect(
@@ -288,6 +293,10 @@ describe('pipelines page model (VM-990)', () => {
     ).toEqual([
       { path: 'rollback_steps.0', text: 'Rollback step 1: needs a target' },
       { path: null, text: 'the master is busy' },
+    ]);
+    // The pipeline checks write `steps[0]` (the master's own problems, not the request schema's).
+    expect(problemList({ details: { problems: ['steps[0]: a node step needs run (the command)'] } }, draft)).toEqual([
+      { path: 'steps.0', text: 'Step 1 "deploy": a node step needs run (the command)' },
     ]);
     expect(problemList(new Error('x'))).toBeNull();
     expect(pathLabel('steps.2.target.agent.inputs.1')).toBe('Step 3: Inputs 2');

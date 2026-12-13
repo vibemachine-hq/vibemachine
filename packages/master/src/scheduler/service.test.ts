@@ -657,8 +657,13 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     const overrides = mdb.repos.projects.get(p.id)!.config_overrides;
     mdb.repos.projects.update(p.id, { config_overrides: { ...overrides, cycle: { max_hours: 100_000 } } } as never);
     const pass = await laneScheduler().tick();
-    expect(pass.started).toHaveLength(1);
-    expect(active().map(laneKeyOf)).toEqual(['B']);
+    // Lane B goes on; web 1 in review gets its test session at once (workflow.mode parallel, VM-1786).
+    expect(pass.started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
+    expect(
+      active()
+        .filter((r) => r.mode === 'dev')
+        .map(laneKeyOf),
+    ).toEqual(['B']);
   });
 
   it('workflow.max_dev_runs caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
@@ -726,18 +731,17 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
         return;
       }
       const pass = await s.tick();
-      // Never nothing: the merge run starts beside the main-stream dev run.
-      expect(pass.started.map((x) => x.mode)).toEqual(['merge']);
+      // Parallel (VM-1786): the merge run and the test session start beside the main-stream dev run in one pass.
+      expect(pass.started.map((x) => x.mode)).toEqual(['merge', 'test']);
       expect(
         active()
           .map((r) => r.mode)
           .sort(),
-      ).toEqual(['dev', 'merge']);
-      // The due test follows the merge run; the status says so.
+      ).toEqual(['dev', 'merge', 'test']);
       const st = s.status().projects.find((x) => x.slug === 'lanes')!;
       expect(st.state).toBe('running');
-      expect(st.waits).toEqual([expect.stringMatching(/^test waits: merge run [0-9A-Z]{6} running$/)]);
-      expect(st.reason).toContain('; test waits: merge run');
+      // The queued merge run claims the merge task at dispatch: no second one for it meanwhile.
+      expect(st.waits).toEqual([expect.stringMatching(/^merge waits: merge run [0-9A-Z]{6} picks its tasks first$/)]);
     },
   );
 
@@ -837,33 +841,36 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(raised).toHaveLength(1);
   });
 
-  it('status explains a waiting merge and the test behind it (VM-506)', async () => {
-    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 1 } });
+  it('status explains a waiting merge and test (parallel, VM-506, VM-1786): only merges in flight hold them', async () => {
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
     let merging = false;
     const s = scheduler({
       merging: () => merging,
       lanes: {
         open: (id) => lanes.openLanes(id),
-        hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
+        hasDevWork: () => false,
       },
     });
+    // A running test session holds no merge back (parallel mode): the merge run starts beside it.
     const test = await runs.start(p, { mode: 'test' }, 'owner');
     mdb.repos.tasks.create({ project_id: p.id, title: 'merge it', type: 'merge', status: 'ready' } as never);
-    let st = s.status().projects.find((x) => x.slug === 'lanes')!;
-    expect(st.waits).toEqual([`merge waits: test run ${test.id.slice(-6).toUpperCase()} running`]);
-    expect((await s.tick()).started).toHaveLength(0);
-    runs.end(test, 'succeeded', 'done', 'test');
+    expect(s.status().projects.find((x) => x.slug === 'lanes')!.waits).toBeUndefined();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
+    expect(test.mode).toBe('test');
     // A merge of the ended run is in flight: merge and the due test both wait, and the status says why.
     merging = true;
     mdb.repos.tasks.create({ project_id: p.id, title: 'r', status: 'review' } as never);
-    st = s.status().projects.find((x) => x.slug === 'lanes')!;
+    const st = s.status().projects.find((x) => x.slug === 'lanes')!;
     expect(st.state).toBe('waiting');
     expect(st.waits).toEqual([
       'merge waits: merges of ended runs are in flight',
-      'test waits: merge pending (1 tasks in review)',
+      'test waits: merges of ended runs are in flight',
     ]);
+    expect((await s.tick()).started).toHaveLength(0);
     merging = false;
     expect(s.status().projects.find((x) => x.slug === 'lanes')!.state).toBe('ready');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge', 'test']);
   });
 
   it('direct (VM-1785): the test phase waits until the dev phase ends and its dev runs are done, then runs alone', async () => {
@@ -1554,16 +1561,23 @@ describe('test sessions beside dev (workflow.mode parallel, VM-183, VM-1608, VM-
     expect((await s.tick()).started).toHaveLength(0);
   });
 
-  it('on: a chosen merge waits for a running test session (not for dev runs, VM-506); nothing starts beside it', async () => {
+  it('on: a merge starts beside a running test session and dev run (VM-1786); dev goes on beside it', async () => {
     concurrent(true);
     review('to verify');
     const s = scheduler();
     expect((await s.tick()).started).toHaveLength(2);
     mdb.repos.tasks.create({ project_id: p.id, title: 'merge it', type: 'merge', status: 'ready' } as never);
-    expect((await s.tick()).started).toHaveLength(0);
-    for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
-    // Nothing starts beside the merge run.
+    expect(modes()).toEqual(['dev', 'merge', 'test']);
+    // The dev run ends: the next one starts beside the merge run and the test session.
+    runs.end(
+      active().find((r) => r.mode === 'dev')!,
+      'succeeded',
+      'done',
+      'test',
+    );
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['dev']);
+    // The merge run is queued (it claims its tasks at dispatch): no second merge run for the same task.
     expect((await s.tick()).started).toHaveLength(0);
   });
 
@@ -1752,11 +1766,13 @@ describe('parallel test sessions (workflow.max_merge_test_runs, VM-333)', () => 
     mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
     expect((await s.tick()).started).toHaveLength(0);
     expect(active().map((r) => r.mode)).toEqual(['test', 'test']);
-    // A merge run of the project: no test session starts beside it.
+    // A merge run of the project: in direct mode no test session starts beside it ...
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
     await runs.start(p, { mode: 'merge' }, 'owner');
-    configure(2, { workflow: { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 2 } });
     expect((await s.tick()).started).toHaveLength(0);
+    // ... in parallel mode (VM-1786) both sessions and the dev run start beside it.
+    configure(2, { workflow: { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 2 } });
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test', 'test', 'dev']);
   });
 
   it('beside dev: parallel sessions start beside dev, and further ones beside a running session', async () => {
@@ -2004,5 +2020,98 @@ describe('automatic parallelism: the auto stream (VM-1644, proposal VM-1592 §4.
     expect((await s.tick()).started).toHaveLength(1);
     dispatch();
     expect((await s.tick()).started).toHaveLength(0);
+  });
+});
+
+describe('workflow.mode parallel: dev, merge and test at once up to their limits (VM-1786)', () => {
+  let p: Project;
+  const service = () => new TaskService({ db: mdb });
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  const count = (mode: string) => active().filter((r) => r.mode === mode).length;
+  const add = (title: string, extra: object = {}) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', ...extra } as never);
+  const merge = (r: string) => add(`Merge vibem/run-${r} into main (workspace)`, { type: 'merge' });
+  /** What dispatch does: a queued run claims its first task (a merge run every ready merge task, VM-327). */
+  const dispatch = () => {
+    for (const r of active().filter((x) => x.task_ids.length === 0 && x.mode !== 'test')) {
+      const svc = service();
+      const ids: string[] = [];
+      for (let t = svc.next(p.id, r.mode as 'dev' | 'merge', { runId: r.id }).task; t;) {
+        mdb.repos.tasks.update(t.id, { status: 'in_progress' } as never);
+        ids.push(t.id);
+        t = r.mode === 'merge' ? service().next(p.id, 'merge', { runId: r.id }).task : null;
+        if (t && ids.includes(t.id)) break;
+      }
+      mdb.repos.runs.update(r.id, { task_ids: ids, status: 'running' } as never);
+    }
+  };
+  const sched = () =>
+    scheduler({
+      testBacklog: (id) => unclaimedReview(mdb.repos, id),
+      lanes: {
+        open: () => [],
+        hasDevWork: (id, lane) => service().next(id, 'dev', { lane }).task !== null,
+      },
+    });
+
+  beforeEach(() => {
+    node('pi', 16);
+    setGlobal({ cluster: { max_parallel_runs: 16 } });
+    p = project('par', { work: false });
+    mdb.repos.projects.update(p.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 2, max_merge_test_runs: 2 } },
+    } as never);
+    p = mdb.repos.projects.get(p.id)!;
+  });
+
+  it('every mode starts as soon as its work is ready, each up to its limit; nothing waits for a cycle', async () => {
+    merge('A');
+    for (let i = 0; i < 6; i += 1)
+      mdb.repos.tasks.create({ project_id: p.id, title: `r${i}`, status: 'review' } as never);
+    add('dev 1', { paths: ['packages/web/**'] });
+    add('dev 2', { paths: ['packages/cli/**'] });
+    add('dev 3', { paths: ['packages/node/**'] });
+    const s = sched();
+    // One pass: the merge run, two test sessions (6 tasks feed them) and the first dev run.
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge', 'test', 'test', 'dev']);
+    // Queued runs claim their tasks first: nothing is started twice for the same work.
+    expect((await s.tick()).started).toHaveLength(0);
+    dispatch();
+    // A second dev run (max_dev_runs 2), never a third test session (max_merge_test_runs 2).
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['dev']);
+    dispatch();
+    expect((await s.tick()).started).toHaveLength(0);
+    expect([count('dev'), count('merge'), count('test')]).toEqual([2, 1, 2]);
+    // A merge task filed after the first merge run took its batch: a second merge run beside it ...
+    merge('B');
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    dispatch();
+    // ... and no third: the status says why.
+    merge('C');
+    expect((await s.tick()).started).toHaveLength(0);
+    expect(count('merge')).toBe(2);
+    const st = s.status().projects.find((x) => x.slug === 'par')!;
+    expect(st.waits).toEqual(['merge waits: 2 merge runs active (workflow.max_merge_test_runs 2)']);
+    // A merge run ends: the next one starts for C at once, while dev and test go on.
+    runs.end(
+      active().find((r) => r.mode === 'merge')!,
+      'succeeded',
+      'done',
+      'test',
+    );
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+    expect([count('dev'), count('merge'), count('test')]).toEqual([2, 2, 2]);
+  });
+
+  it('a task in review gets a test session right away beside busy dev runs (no cycle to fill)', async () => {
+    add('dev 1', { paths: ['packages/web/**'] });
+    const s = sched();
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['dev']);
+    dispatch();
+    mdb.repos.tasks.create({ project_id: p.id, title: 'one done', status: 'review' } as never);
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
+    expect(s.status().projects.find((x) => x.slug === 'par')!.reason).toContain(
+      'test running beside dev (workflow.mode parallel)',
+    );
   });
 });

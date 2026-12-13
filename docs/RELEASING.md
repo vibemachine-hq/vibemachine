@@ -27,7 +27,9 @@ The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested
   when no Nightly started that night (UTC) on the same develop head yet (a head that moved after the night's run is
   tested, VM-1837).
 - `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
-  `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges into `main` the newest
+  `docs/pipelines/nightly-promote.yaml`, no approval) runs as soon as a Nightly on `develop` ends green (its `ci`
+  trigger, VM-1845: the `workflow_run` webhook or the master's poll of the Actions API, within ~3 min) and every
+  morning at 07:00 owner time as a fallback; it merges into `main` the newest
   of the last 50 `develop` commits whose `Nightly gate` check is green: a fast-forward where `main` has nothing of its
   own, else a merge commit; exactly the checked commit, also when `develop` moved on since the gate (VM-1405: runs
   merge into `develop` all day; the newer commits wait for the next night). No green gate among them leaves `main`

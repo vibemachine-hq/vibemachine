@@ -15,13 +15,15 @@ export function cycleLiveLine(c: ProjectCycles | null | undefined): string | nul
   const f = c.filling;
   if (f) {
     parts.push(
-      `Cycle ${f.seq} · ${f.state} ${f.tasks.total}/${f.size} (${f.tasks.in_progress} in progress, ${f.tasks.review} in review)`,
+      `Cycle ${f.seq} · ${f.state} ${f.tasks.total}${f.size > 0 ? `/${f.size}` : ''} (${f.tasks.in_progress} in progress, ${f.tasks.review} in review)`,
     );
   }
   const t = c.testing;
   if (t) {
     const what = t.state === 'testing' ? 'testing' : 'waits for a test pass';
-    parts.push(f ? `cycle ${t.seq} ${what}` : `Cycle ${t.seq} ${what} (${t.tasks.total}/${t.size} tasks)`);
+    parts.push(
+      f ? `cycle ${t.seq} ${what}` : `Cycle ${t.seq} ${what} (${t.tasks.total}${t.size > 0 ? `/${t.size}` : ''} tasks)`,
+    );
   }
   return parts.join(' · ');
 }

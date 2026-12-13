@@ -4,7 +4,7 @@
  * `cycle.size` (VM-1606; `prompt_builder.test.max_tasks` before) is not reached gets one continuation nudge: the summary is stored, and the answer
  * (printed by `vibem summary`) tells it how many tasks still wait. Once per run (`run.continue_nudge` event).
  */
-import { resolveConfig, type ConfigOverrides, type Run } from '@vibem/shared';
+import { TEST_RUN_MAX_TASKS, type Run } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { TaskService } from '../tasks/service.js';
@@ -56,7 +56,7 @@ export function settledByRun(repos: Pick<Repositories, 'events'>, run: Run): num
 
 /**
  * The nudge for a test run that writes its summary (task VM-511), or null: not a running test run, nudged before,
- * near its deadline (`min_minutes_for_new_task`), `cycle.size` settled, or nothing left for it. Records the nudge.
+ * near its deadline (`min_minutes_for_new_task`), {@link TEST_RUN_MAX_TASKS} settled, or nothing left for it. Records the nudge.
  */
 export function testContinuation(
   deps: TestContinuationDeps,
@@ -70,15 +70,7 @@ export function testContinuation(
   }
   const project = repos.projects.get(run.project_id);
   if (!project) return null;
-  let maxTasks: number;
-  try {
-    maxTasks = resolveConfig({
-      global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
-      project: project.config_overrides as ConfigOverrides,
-    }).config.cycle.size;
-  } catch {
-    return null;
-  }
+  const maxTasks = TEST_RUN_MAX_TASKS;
   const deadline = runDeadline(repos, project, run);
   if (deadline) {
     const left = Math.floor((deadline.at - now) / 60_000);
@@ -92,7 +84,7 @@ export function testContinuation(
   const message =
     `Not done yet: ${tasks} still wait${waiting === 1 ? 's' : ''} in review and time is left (you settled ${settled} ` +
     `of at most ${maxTasks}). Continue with \`vibem next\`: verify or reject each task it gives you, then call ` +
-    '`vibem next` again. End only when it has no task, the cycle size is reached or it answers ' +
+    '`vibem next` again. End only when it has no task, you settled that many or it answers ' +
     '`too_late_in_run`; then write the summary again and say which of these ended the run.';
   const event = {
     type: CONTINUE_NUDGE_EVENT,

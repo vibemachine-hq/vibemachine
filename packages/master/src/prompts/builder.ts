@@ -7,7 +7,7 @@
  * A mode prompt the owner edited in the prompt store (`vibem prompt edit dev`) replaces the built-in blocks; the
  * option blocks that add text (not allowed actions, subagents, focus, additional instructions) are still appended.
  */
-import { DEFAULT_CONFIG, type Config } from '@vibem/shared';
+import { DEFAULT_CONFIG, TEST_RUN_MAX_TASKS, type Config } from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
 type Builder = Config['prompt_builder'];
@@ -290,10 +290,11 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
       "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
     );
   }
-  // One test pass verifies its work cycle (task 532, VM-1606: at most `cycle.size` tasks), not only the first task.
+  // One test pass verifies its work cycle (task 532, VM-1606; at most TEST_RUN_MAX_TASKS since VM-1786), not only the
+  // first task.
   const step2 = step(
     2,
-    `Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
+    `Verify the tasks of the work cycle (at most ${TEST_RUN_MAX_TASKS}, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
   );
   // The loop ends only on one of three conditions (task VM-511: test runs kept ending after one task).
   const step6 = step(

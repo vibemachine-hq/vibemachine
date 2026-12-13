@@ -1,7 +1,7 @@
 /**
  * The release pipelines (tasks VM-1361, VM-1388: docs/pipelines/release.yaml and nightly-promote.yaml) through the
- * app on the fake git provider. nightly-promote: saves as shipped (schedule + manual, no approval); merges into main
- * the newest develop commit that passed the `Nightly gate` check, letting the host fast-forward — also when develop
+ * app on the fake git provider. nightly-promote: saves as shipped (green Nightly + schedule + manual, no approval);
+ * merges into main the newest develop commit that passed the `Nightly gate` check, letting the host fast-forward — also when develop
  * moved on since the gate (VM-1405); no green gate among the last 50 commits leaves main alone. release: tags main v<version> (no
  * merge) once CI of main is green; a version tagged before and a red main are refused before the tag. The same flow
  * against a real Gitea is in gitea.it.test.ts.
@@ -55,13 +55,18 @@ afterEach(async () => {
 });
 
 describe('nightly-promote pipeline (VM-1388)', () => {
-  it('saves as shipped (schedule and manual, no approval); its dry-run finds the gate green', async () => {
+  it('saves as shipped (green Nightly, schedule fallback and manual, no approval); its dry-run finds the gate green', async () => {
     const id = await m.addRelease(PROMOTE_YAML);
     const created = await m.call('GET', `/pipelines/${id}`, m.owner);
     expect(created.body).toMatchObject({
       name: 'nightly-promote',
       approval: false,
-      triggers: [{ type: 'schedule', cron: '0 7 * * *' }, { type: 'manual' }],
+      // VM-1845: a green Nightly on develop starts it at once; the 07:00 cron stays as the fallback.
+      triggers: [
+        { type: 'ci', workflow: 'nightly.yml', branch: 'develop', conclusion: 'success' },
+        { type: 'schedule', cron: '0 7 * * *' },
+        { type: 'manual' },
+      ],
     });
     const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
     expect(plan.status, JSON.stringify(plan.body)).toBe(200);
