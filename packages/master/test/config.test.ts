@@ -155,23 +155,21 @@ describe('global config', () => {
   });
 
   it('a per-mode group takes a default plus exceptions; stored as written, effective flat (VM-1664)', async () => {
-    const res = await call('PATCH', '/config', { run_as: { default: 'root', research: 'user' } });
+    const res = await call('PATCH', '/config', { run_as: { default: 'root', merge: 'user' } });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.data).toEqual({ run_as: { default: 'root', research: 'user' } });
+    expect(res.body.data).toEqual({ run_as: { default: 'root', merge: 'user' } });
     const eff = await call('GET', '/config?effective=1');
     expect((eff.body.effective as { run_as: unknown }).run_as).toEqual({
       dev: 'root',
       test: 'root',
-      merge: 'root',
-      research: 'user',
-      design: 'root',
+      merge: 'user',
     });
     // ?form=flat (VM-1683, for one release): the stored layer with its defaults expanded.
     const flat = await call('GET', '/config?form=flat');
     expect(flat.body.data).toEqual({
-      run_as: { dev: 'root', test: 'root', merge: 'root', research: 'user', design: 'root' },
+      run_as: { dev: 'root', test: 'root', merge: 'user' },
     });
-    expect((await call('GET', '/config')).body.data).toEqual({ run_as: { default: 'root', research: 'user' } });
+    expect((await call('GET', '/config')).body.data).toEqual({ run_as: { default: 'root', merge: 'user' } });
     expect((await call('GET', '/projects/sync-music/config?form=flat', undefined, owner)).status).toBe(200);
     // A bad default is named through the modes it fills.
     const bad = await call<ErrorBody>('PATCH', '/config', { runtime: { default: 'vm' } });
