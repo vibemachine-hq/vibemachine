@@ -1,22 +1,22 @@
-// VM-1721 bug hunt, wave 2 (runs2): a soft-stopped run (budget / guard / controller stop, VM-1656) that hits a usage
+// VM-1803 (bug hunt VM-1721, wave 2, runs2): a soft-stopped run (budget / guard / controller stop, VM-1656) that hits a usage
 // limit inside its 2-minute window is kept idle on the limit (VM-1677) instead of being stopped: finishSoftStops only
 // looks at `running` runs, so the stop never happens; LimitedSessions resumes the session after the reset (spending
 // the provider usage a budget stop was meant to stop) and holds its tasks up to 36 h meanwhile.
 // Expected (SPEC §17.19): "2 minutes later the master stops it through its node like any stop"; §VM-1677: "Stopping it
 // ends it like any idle run". The node-side exit path is simulated with RunService.idle(), exactly what
 // NodeRunDispatcher.onExit does for `run.exit {outcome: limited, session_kept: true}` (dispatch.ts onExit).
-import { SOFT_STOP_MS, type Account, type Node, type Project, type Run } from '../../../../packages/shared/src/index.js';
+import { SOFT_STOP_MS, type Account, type Node, type Project, type Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import type { RunDispatcher, RunService } from '../../../../packages/master/src/runs/index.js';
-import { LimitedSessions, isLimitKept } from '../../../../packages/master/src/runs/limit-resume.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { FakeGitProvider } from '../git/index.js';
+import type { RunDispatcher, RunService } from './index.js';
+import { LimitedSessions, isLimitKept } from './limit-resume.js';
+import { memoryDb } from '../../test/db.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -80,7 +80,7 @@ it('a soft-stopped run kept idle on a usage limit is stopped when its window is 
 
   clock += SOFT_STOP_MS;
   await runs().finishSoftStops();
-  // BUG: still idle, the budget stop never happens.
+  // The budget stop happens (it stayed idle before VM-1803).
   expect(get(run.id).status).toBe('stopped');
 
   // And the limit resumer must not wake it up again.
