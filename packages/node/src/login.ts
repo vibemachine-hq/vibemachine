@@ -51,6 +51,11 @@ export interface AccountLoginOptions {
   promptTimeoutMs?: number;
   loginTimeoutMs?: number;
   log?: (msg: string) => void;
+  /**
+   * Installs the provider CLI into the data dir when this node has none yet (VM-1851: first use, like a run's, task
+   * 259); resolves with the installed version, or null when it was there.
+   */
+  ensureCli?: (provider: string) => Promise<string | null>;
 }
 
 // eslint-disable-next-line no-control-regex
@@ -85,6 +90,18 @@ export class AccountLogin {
           'vault (`vibem secret set CLAUDE_SETUP_TOKEN`, `vibem account set <a> --secret CLAUDE_SETUP_TOKEN`)',
         'unsupported_provider',
       );
+    }
+    // First use of the CLI on this node (VM-1851), before the account lock: an install may take minutes.
+    if (this.opts.ensureCli) {
+      try {
+        const installed = await this.opts.ensureCli(provider);
+        if (installed) this.opts.log?.(`login of ${key}: installed ${provider} ${installed} (first use)`);
+      } catch (err) {
+        throw new LoginError(
+          `installing the ${provider} CLI failed: ${(err as Error).message}`.slice(0, 1000),
+          'failed',
+        );
+      }
     }
     let lease;
     try {

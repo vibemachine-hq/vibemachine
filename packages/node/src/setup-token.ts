@@ -60,6 +60,11 @@ export interface SetupTokenOptions {
   promptTimeoutMs?: number;
   codeTimeoutMs?: number;
   log?: (msg: string) => void;
+  /**
+   * Installs the Claude CLI into the data dir when this node has none yet (VM-1851: first use, like a run's, task
+   * 259); resolves with the installed version, or null when it was there. Absent: the image's CLI or none.
+   */
+  ensureCli?: () => Promise<string | null>;
 }
 
 /** Error with a lower-case code the node channel passes on. */
@@ -97,6 +102,15 @@ export class SetupTokenLogins {
     if (this.logins.has(loginId)) throw coded('busy', `login ${loginId} is already running`);
     if (this.logins.size >= SETUP_TOKEN_MAX_PENDING) {
       throw coded('busy', `${this.logins.size} Claude logins are already waiting on this node; finish or cancel one`);
+    }
+    // First use of the CLI on this node (VM-1851): no image carries it, a fresh node has not installed it yet.
+    if (this.opts.ensureCli) {
+      try {
+        const installed = await this.opts.ensureCli();
+        if (installed) this.opts.log?.(`claude setup-token ${loginId}: installed claude ${installed} (first use)`);
+      } catch (err) {
+        throw coded('failed', `installing the Claude CLI failed: ${(err as Error).message}`.slice(0, 1000));
+      }
     }
     const session = await this.opts.dataDir.sessionData({});
     const ttl = this.opts.ttlMs ?? SETUP_TOKEN_TTL_MS;

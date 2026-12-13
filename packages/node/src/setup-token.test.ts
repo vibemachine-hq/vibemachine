@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeDataDir } from './data-dir.js';
+import { ToolManager, type ToolInstaller } from './tools.js';
 import { parseSetupTokenUrl, plainLine, SETUP_TOKEN_MAX_PENDING, SetupTokenLogins } from './setup-token.js';
 
 const LOGIN = '01JZ0000000000000000000001';
@@ -20,6 +21,20 @@ const SCREEN = [
   'Paste\u001b[1Ccode\u001b[1Chere\u001b[1Cif\u001b[1Cprompted\u001b[1C>\r\r',
   '\u001b[>0q\u001b]7501;?\u0007',
 ];
+
+/** Fake npm for the first-use install (VM-1851): writes `bin/VERSION`, its smoke prints it. */
+function fakeInstaller(installs: string[]): ToolInstaller {
+  return {
+    async install(pkg, version, dir) {
+      installs.push(`${pkg}@${version}`);
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      await writeFile(join(dir, 'bin', 'VERSION'), version);
+    },
+    async smoke(dir) {
+      return `${await readFile(join(dir, 'bin', 'VERSION'), 'utf8')} (Claude Code)`;
+    },
+  };
+}
 
 let tmp: string;
 let data: NodeDataDir;
@@ -132,5 +147,33 @@ describe('claude setup-token relay (task 545)', () => {
     await new Promise((r) => setTimeout(r, 120));
     expect(l.pending).toBe(0);
     await expect(l.code(LOGIN, 'a#b')).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('a node without the Claude CLI installs it first, then reaches the sign-in URL with it on PATH (VM-1851)', async () => {
+    const installs: string[] = [];
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve('2.1.400') },
+      installer: fakeInstaller(installs),
+    });
+    const runtime = new FakeRuntime().script({ output: SCREEN, hang: true });
+    const { l, logged } = logins(runtime, { ensureCli: () => tools.ensureCurrent('claude') });
+    await expect(l.start(LOGIN)).resolves.toMatchObject({ url: URL });
+    expect(installs).toEqual(['@anthropic-ai/claude-code@2.1.400']);
+    expect(await data.currentTool('claude')).toBe('2.1.400');
+    expect(runtime.started[0]!.env.PATH).toContain('/claude/2.1.400/bin');
+    expect(logged.join('\n')).toContain('installed claude 2.1.400 (first use)');
+    await l.cancel(LOGIN);
+  });
+
+  it('a failed first-use install fails the login without starting a container (VM-1851)', async () => {
+    const runtime = new FakeRuntime().script({ output: SCREEN, hang: true });
+    const { l } = logins(runtime, { ensureCli: () => Promise.reject(new Error('npm ERR! 404')) });
+    await expect(l.start(LOGIN)).rejects.toMatchObject({
+      code: 'failed',
+      message: expect.stringContaining('installing the Claude CLI failed: npm ERR! 404'),
+    });
+    expect(runtime.started).toHaveLength(0);
+    expect(l.pending).toBe(0);
   });
 });

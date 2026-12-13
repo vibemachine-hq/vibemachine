@@ -358,8 +358,13 @@ export const ACCOUNT_PROBE_PROTOCOL = 22;
 export const ACCOUNT_PROBE_TIMEOUT_MS = 180_000;
 /** Claude "Log in here" (task 545): `account.setup_token*`. */
 export const SETUP_TOKEN_PROTOCOL = 23;
-/** The node waits up to 60 s for the URL (plus image and CLI start). */
-export const SETUP_TOKEN_START_TIMEOUT_MS = 120_000;
+/**
+ * The node waits up to 60 s for the URL (plus image and CLI start), after installing the Claude CLI on first use
+ * (VM-1851: an npm install on a Pi takes minutes).
+ */
+export const SETUP_TOKEN_START_TIMEOUT_MS = 8 * 60_000;
+/** A device login (task 281): up to 60 s for URL and code, after installing the CLI on first use (VM-1851). */
+export const ACCOUNT_LOGIN_START_TIMEOUT_MS = 8 * 60_000;
 /** The node waits up to 60 s for the token after typing the code. */
 export const SETUP_TOKEN_CODE_TIMEOUT_MS = 90_000;
 /** `attachments` on `run.start` / `run.input` / `run.steer` (task 537). */
@@ -998,7 +1003,7 @@ export class NodeService {
       node.id,
       TOOLS_PROTOCOL,
       'account logins',
-      90_000,
+      ACCOUNT_LOGIN_START_TIMEOUT_MS,
       (request_id) => ({
         type: 'account.login',
         request_id,

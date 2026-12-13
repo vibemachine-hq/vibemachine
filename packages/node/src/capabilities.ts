@@ -390,6 +390,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     get image() {
       return runImageState.current();
     },
+    ensureCli: (provider) => tools.ensureCurrent(provider),
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
@@ -399,6 +400,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     get image() {
       return runImageState.current();
     },
+    ensureCli: () => tools.ensureCurrent('claude'),
     ...(nodeUser ? { user: nodeUser } : {}),
     ...(input.nodeId ? { nodeId: input.nodeId } : {}),
   });
