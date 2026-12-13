@@ -5215,3 +5215,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run end merges after the guard. A dev run started for such a task gets the kind's model (until the model table has
   type rows); one that picks it up later keeps its own. Design variants keep their slot (`modes.design.concurrency`)
   and start dev runs with the variant's profile. Runs recorded in mode research/design keep their mode and rules.
+- 2026-12-13 (task VM-1734, owner request, plan 01M9QTSKPQF564SDM6Y9Q358YV): **notifications are one event × channel
+  table.** `notifications.routes` is the table (rows = events, columns = channels and added notify integrations by
+  name); `notifications.channels` is retired — a channel is on where a row names it, and a sender counts as set up
+  when its integration is enabled and configured (the table alone picks its events, so the "Send test" buttons and the
+  Telegram chat no longer need a channel switch). `notifications.allow_approvals` + `allow_approvals_channels.*`
+  become one owner-only flag per column, `notifications.approvals.{webpush,ntfy,telegram,slack}` (default on; an added
+  integration follows its provider's flag). Migration per layer with a notice: each row keeps only the channels that
+  were on (a row the layer does not set is read from the defaults — exact for the global layer, which alone drives
+  delivery; project layers only feed the notify role's display), and an override wins over the general switch. A patch
+  from an older client that sets `notifications.channels` narrows the layer's current table instead. Choices made
+  here: a channel that was on but routed nowhere sent nothing and now is off — it also leaves the master-down watchdog,
+  which takes the channels the table names; the notify role rewrites the layer's rows (a target left out leaves every
+  row, null leaves the table), since there is no switch list left to set. `urgent_bypass_quiet`, `digest_inbox` and
+  `watchdog` stay separate keys ("Other notification keys" on the same page): they are not per channel. Settings ›
+  Notifications shows a table at ≥ 768 px and one card per event below; Integrations › Notifications lists each
+  built-in channel with the number of events it gets instead of a switch.

@@ -1707,9 +1707,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(row).toHaveClass(/vm-flash/);
       // A platform-only section is not found in a project; the link takes the query to the platform's search.
       await page.getByLabel('Search settings').fill('telegram');
-      // The project's notification keys are found (the channel list names telegram since VM-1693 moved the bot's
-      // settings to its integration); the platform's Notifications section is not.
-      await expect(results).toContainText('notifications.channels');
+      // The project's notification keys are found (the approve-from-here flags name Telegram, VM-1734); the platform's
+      // Notifications section is not.
+      await expect(results).toContainText('notifications.approvals');
       await expect(results.getByText('Settings section')).toHaveCount(0);
       await page.getByTestId('settings-search-platform').first().click();
       await expect(page).toHaveURL(/\/settings\?q=telegram$/);
@@ -1723,63 +1723,49 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
-    'settings: approvals from notifications — switch, per-channel override, warning (task 488)',
+    'settings: notifications as one table — event rows, a column per connected channel, approve-from-here flags (VM-1734)',
     async () => {
       const w = watch(page);
       await page.goto(`${base()}/settings?section=notifications`);
       await settle(page);
-      const card = page
-        .locator('section, div')
-        .filter({ has: page.getByText('Approvals from notifications', { exact: true }) })
-        .last();
+      // A table at 1280 px, one card per event at 390 px: the same labelled checkboxes in both.
+      const table = page
+        .getByRole('table', { name: 'Notification routing' })
+        .or(page.getByRole('list', { name: 'Notification routing' }));
+      await expect(table).toBeVisible();
+      const failed = page.getByRole('checkbox', { name: 'Run failed: web push' });
+      await expect(failed).toBeChecked();
+      await failed.click();
+      await expect(failed).not.toBeChecked();
+      await expect(page.getByRole('checkbox', { name: 'Milestone done: web push' })).not.toBeChecked();
+      // Web push answers approvals by default (task 488): its flag is on, with the warning; off → links only.
       const note = page.getByRole('note').filter({ hasText: 'can answer approvals' });
-      // Slack answers approvals too since VM-840 (VM-1199).
-      await expect(note).toContainText('Web push, Telegram, ntfy, Slack can answer approvals');
-      await card
-        .getByRole('radiogroup', { name: 'Approvals from Telegram' })
-        .getByRole('radio', { name: 'Off' })
-        .click();
-      await expect(note).toContainText('Web push, ntfy, Slack can answer approvals');
-      await card.getByRole('switch', { name: 'Approve or reject from a notification' }).click();
+      await expect(note).toContainText('Web push can answer approvals');
+      await page.getByRole('checkbox', { name: 'Approve from Web push' }).click();
       await expect(note).toHaveCount(0);
       await expect(
         page.getByText('Approvals are answered in VibeMachine only; notifications link to them.'),
       ).toBeVisible();
-      await check(page, w, info, 'settings-notifications-approvals');
+      await check(page, w, info, 'settings-notifications-table');
+      // Saved, the flag is the same key All keys shows.
+      await page.getByRole('button', { name: 'Save', exact: true }).first().click();
+      const stored = async () =>
+        (
+          (await (await page.request.get(`${base()}/api/v1/config`)).json()) as {
+            data: { notifications?: { approvals?: Record<string, boolean>; routes?: Record<string, string[]> } };
+          }
+        ).data.notifications;
+      await expect.poll(async () => (await stored())?.approvals?.webpush).toBe(false);
+      expect((await stored())?.routes?.run_failed).toEqual([]);
+      await page.goto(`${base()}/settings?section=advanced&setting=notifications.approvals.webpush`);
+      await settle(page);
+      const row = page.locator('[data-setting="notifications.approvals.webpush"]').locator('visible=true').first();
+      await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
+      // Back as it was for the steps after this one.
+      await page.request.patch(`${base()}/api/v1/config`, {
+        data: { notifications: { approvals: { webpush: null }, routes: { run_failed: null } } },
+      });
       expect(w.problems).toEqual([]);
-    },
-  );
-
-  await step(
-    page,
-    'settings: All keys and Notifications agree on the per-channel approval overrides (null = Default (on)) (VM-406)',
-    async () => {
-      // Two themes × four page loads plus a full-page shot of the very tall All keys page each: 13–22 s alone, past the
-      // default 30 s under load. A budget of its own (stretched by load; VM-629, as VM-588).
-      const w = watch(page);
-      // One theme since VM-1430: the screen sweeps render both.
-      {
-        const theme = 'light';
-        await page.goto(`${base()}/settings?section=notifications`);
-        await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
-        await page.reload();
-        await settle(page);
-        for (const ch of ['Web push', 'Telegram', 'ntfy']) {
-          await expect(
-            page.getByRole('radiogroup', { name: `Approvals from ${ch}` }).getByRole('radio', { checked: true }),
-          ).toHaveText('Default (on)');
-        }
-        for (const ch of ['webpush', 'telegram', 'ntfy']) {
-          const path = `notifications.allow_approvals_channels.${ch}`;
-          await page.goto(`${base()}/settings?section=advanced&setting=${path}`);
-          await settle(page);
-          const row = page.locator(`[data-setting="${path}"]`).locator('visible=true').first();
-          await expect(row.getByRole('radio', { checked: true })).toHaveText('Default (on)');
-          await expect(row.getByRole('switch')).toHaveCount(0);
-          await row.screenshot({ path: join(SHOTS, info.project.name, `settings-nullable-switch-${ch}-${theme}.png`) });
-        }
-        await check(page, w, info, `settings-all-keys-nullable-switch-${theme}`);
-      }
     },
   );
 
