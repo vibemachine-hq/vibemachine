@@ -226,6 +226,24 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
   expect(w.problems).toEqual([]);
 });
 
+test('glossary term hints open on hover and tap, then link to their entry', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await page.goto(`${base()}/settings?section=general`);
+  const term = page.getByRole('button', { name: 'cycle', exact: true });
+  await term.hover();
+  const hint = page.getByRole('tooltip');
+  await expect(hint).toContainText('A cycle is one pass through development, merge and test work.');
+  await expect(hint.getByRole('link', { name: 'Read in glossary' })).toHaveAttribute('href', '/glossary#cycle');
+
+  await page.setViewportSize(PHONE);
+  await page.goto(`${base()}/settings?section=general`);
+  const phoneTerm = page.getByRole('button', { name: 'cycle', exact: true });
+  await phoneTerm.click();
+  await expect(page.getByRole('tooltip')).toBeVisible();
+  await page.getByRole('tooltip').getByRole('link', { name: 'Read in glossary' }).click();
+  await expect(page).toHaveURL(/\/glossary#cycle$/);
+});
+
 test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
   test.setTimeout(240_000);
   const w = watch(page);
