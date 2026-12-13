@@ -355,9 +355,9 @@ export function TaskFormDialog({
               id={f('verification')}
               value={form.verification}
               onChange={(e) => set('verification', e.target.value)}
-              rows={2}
+              rows={3}
               placeholder="run scripts/cluster-it.sh"
-              className={`${input} resize-y`}
+              className={`${textarea} resize-y`}
             />
           </Row>
           <Row
@@ -371,7 +371,7 @@ export function TaskFormDialog({
               onChange={(e) => set('paths', e.target.value)}
               rows={2}
               placeholder="packages/web/src/pages/**"
-              className={`${input} resize-y font-mono`}
+              className={`${textarea} resize-y font-mono`}
             />
           </Row>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">

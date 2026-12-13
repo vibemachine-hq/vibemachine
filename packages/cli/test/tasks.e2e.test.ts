@@ -207,6 +207,27 @@ describe('vibem task', () => {
     expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([]);
     expect((await vibem(['task', 'add', 'Bad', '--paths', '../etc/**'], { env })).code).not.toBe(0);
     expect((await vibem(['task', 'rm', k5])).code).toBe(0);
+    // VM-1746: verification round-trip on add and set; task show prints it; none clears on set.
+    const k6 = keyOf(
+      (
+        await vibem(['task', 'add', 'Verify', '--verify', '  run `scripts/cluster-it.sh`\ncheck on a 390 px phone  '], {
+          env,
+        })
+      ).out,
+    );
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBe(
+      'run `scripts/cluster-it.sh`\ncheck on a 390 px phone',
+    );
+    expect((await vibem(['task', 'show', k6])).out.join('\n')).toContain(
+      'verification:\n  run `scripts/cluster-it.sh`\n  check on a 390 px phone',
+    );
+    expect((await vibem(['task', 'set', k6, '--verify', 'e2e/screens-settings.spec.ts'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBe(
+      'e2e/screens-settings.spec.ts',
+    );
+    expect((await vibem(['task', 'set', k6, '--verify', 'none'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBeNull();
+    expect((await vibem(['task', 'rm', k6])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');

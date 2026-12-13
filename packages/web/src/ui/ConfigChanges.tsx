@@ -4,8 +4,8 @@
  * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, HistoryEntry } from '@vibem/shared';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { settingMeta, type ConfigDocument, type HistoryEntry } from '@vibem/shared';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button, Dialog } from '../pages/controls.js';
@@ -50,6 +50,14 @@ export function useConfigChanges(
     queryKey: ['history', entity, id],
     queryFn: async () => (await api.ops.listHistory({ query: { entity, id, limit: 100 } })).items as HistoryEntry[],
   });
+  // Any save of the layer (the Save bar, another tab, a controller) moves its version: list the new change too.
+  const seen = useRef(doc?.version);
+  useEffect(() => {
+    if (doc?.version === undefined || seen.current === doc.version) return;
+    const first = seen.current === undefined;
+    seen.current = doc.version;
+    if (!first) void qc.invalidateQueries({ queryKey: ['history', entity, id] });
+  }, [doc?.version, qc, entity, id]);
   const revert = useMutation({
     mutationFn: (change: ConfigChange) => revertChange(change, doc?.version, patch),
     onSettled: async () => {
@@ -70,8 +78,24 @@ export function ConfigChangesProvider({ value, children }: { value: ConfigChange
   return <ChangesContext.Provider value={value}>{children}</ChangesContext.Provider>;
 }
 
+/** A key's label: its setting's label, else the words of its path. */
+const labelOf = (path: string) => settingMeta(path)?.label ?? keyLabel(path);
+
 /** `inherited` for a value this layer does not set. */
 const valueText = (path: string, v: unknown) => (v === undefined ? 'inherited' : displayValue(path, v));
+
+/** Values longer than this are cut in the panel; the full value is the tooltip (long prompts, lists). */
+const CLIP = 160;
+
+function ClippedValue({ path, value, className }: { path: string; value: unknown; className: string }) {
+  const text = valueText(path, value);
+  const long = text.length > CLIP;
+  return (
+    <span className={className} title={long ? text : undefined}>
+      {long ? `${text.slice(0, CLIP)}…` : text}
+    </span>
+  );
+}
 
 /** Confirms and runs a revert; the master's refusal (an owner-only key, a stale version) shows in the dialog. */
 function RevertDialog({
@@ -99,7 +123,7 @@ function RevertDialog({
   };
   return (
     <Dialog
-      title={`Revert ${keyLabel(change.path)}?`}
+      title={`Revert ${labelOf(change.path)}?`}
       onClose={onClose}
       actions={
         <>
@@ -136,7 +160,7 @@ export function FieldChangeLine({ path }: { path: string }) {
           <button
             type="button"
             className="text-blue hover:underline max-md:min-h-11"
-            aria-label={`Revert ${keyLabel(change.path)}`}
+            aria-label={`Revert ${labelOf(change.path)}`}
             onClick={() => setConfirm(true)}
           >
             Revert
@@ -182,20 +206,20 @@ export function RecentChangesPanel() {
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-2 text-[13px] text-tx">
-                  {keyLabel(c.path)}
+                  {labelOf(c.path)}
                   {isOwnerOnly(c.path) ? <Pill tone="tx3">owner-only</Pill> : null}
                 </span>
                 <span className="font-mono text-[11px] break-all text-tx3">{c.path}</span>
                 <span className="min-w-0 font-mono text-[12px] break-all">
-                  <span className="text-tx3 line-through">{valueText(c.path, c.before)}</span>
+                  <ClippedValue path={c.path} value={c.before} className="text-tx3 line-through" />
                   <span className="text-tx3">{' → '}</span>
-                  <span className="text-tx">{valueText(c.path, c.after)}</span>
+                  <ClippedValue path={c.path} value={c.after} className="text-tx" />
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-3 text-[12px] text-tx3">
                 <span title={fullTime(c.at)}>{`${changedBy(c.actor)} · ${ago(c.at)}`}</span>
                 {isLatest(changes, c) ? (
-                  <Button label={`Revert ${keyLabel(c.path)}`} onClick={() => setConfirm(c)}>
+                  <Button label={`Revert ${labelOf(c.path)}`} onClick={() => setConfirm(c)}>
                     Revert
                   </Button>
                 ) : (
