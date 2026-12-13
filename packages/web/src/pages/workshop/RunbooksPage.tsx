@@ -103,6 +103,15 @@ export function RunbooksPage({
           <span>Runbook</span>
         </Button>
       }
+      dialog={
+        editing ? (
+          <RunbookDialog
+            project={project}
+            runbook={editing === 'new' ? null : editing}
+            onClose={() => setEditing(null)}
+          />
+        ) : null
+      }
     >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
@@ -121,13 +130,6 @@ export function RunbooksPage({
           ))}
         </AutomationRows>
       )}
-      {editing ? (
-        <RunbookDialog
-          project={project}
-          runbook={editing === 'new' ? null : editing}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
     </AutomationSection>
   );
 }

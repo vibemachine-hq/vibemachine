@@ -2308,7 +2308,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `memory.*` events whose actor is the run (`run:<id>`); the run's own summary (`vibem summary`, the report every
   run writes; task 56) and the master's generated summaries/handoffs do not count.
   Stall = the last `stall.limit` started runs that ended `succeeded`/`failed` (stopped and limited runs are not
-  counted), since the previous stall, all without progress → event `project.stalled {until, item_id, runs}` + one
+  counted), since the previous stall or setup hold (VM-1806), all without progress → event `project.stalled {until, item_id, runs}` + one
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
   call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
   (anything but `wait`) or dismisses the item. Runs that failed in setup (ended `failed` without `started_at`) count as
@@ -2319,7 +2319,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `project.setup_held {reason, item_id, runs}` + one `blocked` inbox item (non-blocking; the error, a fix hint; options
   `resume` / `wait`) instead of a new failing run every few seconds. The hold ends when the owner answers (anything but
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
-  fix); only failures after the last hold count again. `GET /scheduler` (and the project page line) shows the project
+  fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
+  stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
 - Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
   run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
@@ -2355,7 +2356,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
-  ends `lost` with the node's other runs. Stopping it ends it like any idle run. Quick ends (under
+  ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
+  (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
+  window is over (VM-1803). Quick ends (under
   5 min, VM-1655) still end `limited`: a new run loses little there.
 - Spend/credit exhaustion → account `exhausted`, inbox item.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no

@@ -6,7 +6,7 @@
  * (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
  *
  * A project stalls when its last `stall.limit` runs that ended on their own (succeeded/failed; stopped and limited runs
- * say nothing about the agent) all made no progress — counting only runs since the previous stall. Runs that failed in
+ * say nothing about the agent) all made no progress — counting only runs since the previous stall or setup hold. Runs that failed in
  * setup (never started, task VM-49) count too: they made no progress either.
  * Then the master publishes `project.stalled {until, item_id, runs}` and opens one `blocked` inbox item with a cheap
  * diagnosis (the runs' summaries, no model call). The scheduler skips the project until `until`, or until the owner
@@ -25,6 +25,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { runTag } from './summary.js';
 import { utcTime } from './limit-drift.js';
+import { SETUP_HOLD_EVENT } from './setup-hold.js';
 
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 /** Ended statuses that say something about the agent's progress. */
@@ -99,7 +100,11 @@ export class StallMonitor {
       project: project.config_overrides as ConfigOverrides,
     }).config;
     const limit = config.stall.limit;
-    const since = this.lastStall(project.id)?.at;
+    // Runs a stall or a setup hold (VM-49) already reported do not count again (VM-1806): after the owner's Resume
+    // on a setup hold, the held runs must not add up to a stall pause.
+    const lastHold = repos.events.list({ project_id: project.id, type: SETUP_HOLD_EVENT, limit: 1 })[0]?.ts;
+    const lastStall = this.lastStall(project.id)?.at;
+    const since = lastHold && (!lastStall || lastHold > lastStall) ? lastHold : lastStall;
     const at = (r: Pick<Run, 'started_at' | 'created_at'>) => r.started_at ?? r.created_at;
     const counted = repos.runs
       .list({ project_id: project.id })
