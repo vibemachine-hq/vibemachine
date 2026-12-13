@@ -3208,8 +3208,9 @@ event's `data.placement`.
   tz?}`, fires once at the next match (the master stores it as `at`); `pushed:<run>` / `ended:<run>` → `run_pushed`
   (a `run.pushed`, or a `run.agent_push` with result ok, after it was registered) / `run_ended`; `review:` /
   `verified:` / `done:<KEY>` → `task_review|task_verified|task_done` (the task is at that status or past it; review <
-  verified < done); `merged:<KEY>` → `task_merged` (a `run.merged` after it was registered of a run working on the
-  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
+  verified < done); `merged:<KEY>` → `task_merged` (after it was registered: the task's own `task.merged` — the
+  per-task merge on review, VM-1603/VM-1790 — or a `run.merged` of a run working on the task; or the task is verified
+  or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
   `project_id`), else the session's, and for the global controller without one its **global** pipelines);
