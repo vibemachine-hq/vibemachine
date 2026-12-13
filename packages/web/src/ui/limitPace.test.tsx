@@ -4,7 +4,14 @@ import type { AccountUsage, AccountUsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { resetLabel } from '../pages/AccountsPage.js';
-import { accountPaces, bindingPace, PaceSummary, projectSubscriptions, windowPace } from './limitPace.js';
+import {
+  accountPaces,
+  bindingPace,
+  limitsStatusItem,
+  PaceSummary,
+  projectSubscriptions,
+  windowPace,
+} from './limitPace.js';
 
 const NOW = Date.parse('2026-12-13T12:00:00Z');
 const H = 3_600_000;
@@ -100,5 +107,36 @@ describe('limit pace text (VM-1810)', () => {
     expect(html).toContain('Claude Max');
     expect(html).toContain(`5 h lasts until ~${resetLabel(iso(NOW + 2 * H), NOW)} at this pace`);
     expect(renderToString(<PaceSummary accounts={[]} now={NOW} />)).toBe('');
+  });
+});
+
+describe('limitsStatusItem (the phone strip, VM-1834)', () => {
+  const lasting = account({
+    id: 'A1',
+    name: 'Calm',
+    windows: [win({ forecast: { exhaust_at: iso(NOW + 9 * H), resets_first: true } })],
+  });
+  const soon = account({
+    id: 'A2',
+    name: 'Soon',
+    windows: [win({ forecast: { exhaust_at: iso(NOW + 2 * H), resets_first: false } })],
+  });
+  const capped = account({ id: 'A3', name: 'Capped', limited_until: iso(NOW + H), windows: [win({})] });
+
+  it('none while every account lasts until its reset or has no estimate', () => {
+    expect(limitsStatusItem([], NOW)).toBeNull();
+    expect(limitsStatusItem([lasting, account({ windows: [win({})] })], NOW)).toBeNull();
+  });
+
+  it('a limited account first and red; the sheet text names every warning; Usage link and the limits detail', () => {
+    expect(limitsStatusItem([lasting, soon, capped], NOW)).toMatchObject({
+      key: 'limits',
+      tone: 'red',
+      short: 'Capped limited',
+      text: `Limits: Soon 5 h lasts until ~${resetLabel(iso(NOW + 2 * H), NOW)} at this pace · Capped limited until ${resetLabel(iso(NOW + H), NOW)}`,
+      detail: 'limits',
+      action: { kind: 'link', to: '/usage' },
+    });
+    expect(limitsStatusItem([lasting, soon], NOW)).toMatchObject({ tone: 'yellow', short: 'Soon limit near' });
   });
 });

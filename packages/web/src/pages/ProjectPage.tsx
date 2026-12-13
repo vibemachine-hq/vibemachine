@@ -805,7 +805,8 @@ function ProjectHeader({
               {scheduler}
             </div>
           ) : null}
-          {!workshop && !editing ? <ProjectPaceLine projectId={project.id} /> : null}
+          {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
+          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} /> : null}
           {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
           {forceRun ? (
             <StartAnyway
