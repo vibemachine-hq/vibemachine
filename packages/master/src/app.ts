@@ -829,6 +829,7 @@ export async function buildApp({
         events: bus,
         now,
         masterCommit: masterBuildInfo.commit,
+        setupAt: () => db.repos.owner.firstRun()?.setup_at ?? null,
         master: () => {
           const release = releaseCheck?.available();
           if (!release) return null;
@@ -914,6 +915,7 @@ export async function buildApp({
         app.log.warn({ err }, 'updates digest');
       }
     });
+    app.addHook('onClose', async () => updateDigest.stop());
   }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('redactor', redactor);

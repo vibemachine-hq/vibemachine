@@ -62,6 +62,69 @@ function setup(policy: Record<string, string> = { claude: 'notify', codex: 'noti
   return { digest, node, check, open, events };
 }
 
+describe('the first day after setup is quiet (VM-1869)', () => {
+  it('no new updates item within 24 h of the owner setup; the armed re-check creates it when the day is over', () => {
+    db = memoryDb();
+    db.repos.config.put({ tools: { policy: { claude: 'notify' } } });
+    let now = Date.parse('2026-12-13T10:00:00.000Z');
+    const timers: { fn: () => void; at: number; cancelled: boolean }[] = [];
+    const digest = new UpdateDigest({
+      repos: db.repos,
+      now: () => now,
+      setupAt: () => '2026-12-13T09:55:00.000Z',
+      timer: (fn, ms) => {
+        const t = { fn, at: now + ms, cancelled: false };
+        timers.push(t);
+        return () => void (t.cancelled = true);
+      },
+    });
+    const pi = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+    db.repos.nodes.update(pi.id, { last_heartbeat: { system: { updates: osUpdates(3) } } } as never);
+    expect(digest.refresh()).toBeNull();
+    expect(digest.refresh()).toBeNull();
+    expect(db.repos.inbox.list({ status: 'open' })).toEqual([]);
+    // One re-check, at the end of the first day.
+    expect(timers).toHaveLength(1);
+    expect(timers[0]!.at).toBeGreaterThanOrEqual(Date.parse('2026-12-14T09:55:00.000Z'));
+    now = timers[0]!.at;
+    timers[0]!.fn();
+    const open = db.repos.inbox.list({ status: 'open' });
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ type: 'update', dedup_key: UPDATES_KEY });
+    expect(open[0]!.title).toContain('3 OS updates on pi');
+    // Later refreshes keep the one item and arm nothing new.
+    expect(digest.refresh()!.id).toBe(open[0]!.id);
+    expect(timers).toHaveLength(1);
+  });
+
+  it('an install set up a day ago, or one without a setup time, gets the item at once; stop() cancels the re-check', () => {
+    db = memoryDb();
+    db.repos.config.put({ tools: { policy: { claude: 'notify' } } });
+    const now = Date.parse('2026-12-13T10:00:00.000Z');
+    let setup: string | null = '2026-12-12T09:00:00.000Z';
+    const cancelled: boolean[] = [];
+    const digest = new UpdateDigest({
+      repos: db.repos,
+      now: () => now,
+      setupAt: () => setup,
+      timer: () => () => void cancelled.push(true),
+    });
+    const pi = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+    db.repos.nodes.update(pi.id, { last_heartbeat: { system: { updates: osUpdates(2) } } } as never);
+    expect(digest.quietUntil()).toBeNull();
+    expect(digest.refresh()).not.toBeNull();
+    setup = null;
+    expect(digest.quietUntil()).toBeNull();
+    setup = '2026-12-13T09:00:00.000Z';
+    // An open item still follows inside the hold (only new ones wait).
+    expect(digest.refresh()).not.toBeNull();
+    db.repos.inbox.list({ status: 'open' }).forEach((i) => db.repos.inbox.update(i.id, { status: 'resolved' }));
+    expect(digest.refresh()).toBeNull();
+    digest.stop();
+    expect(cancelled).toEqual([true]);
+  });
+});
+
 describe('UpdateDigest (VM-486)', () => {
   it('3 tools on 2 nodes and OS updates are one calm update item, announced once', () => {
     const t = setup();

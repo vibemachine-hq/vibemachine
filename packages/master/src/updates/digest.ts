@@ -95,7 +95,23 @@ export interface UpdateDigestDeps {
   masterCommit?: string | null;
   /** A newer master release the update check found (task VM-1334); none when omitted. */
   master?: () => MasterDue | null;
+  /**
+   * When the owner set the master up (VM-1869): no new digest item in the first {@link SETUP_QUIET_MS} after it; null
+   * or omitted = no hold (not set up yet, older data).
+   */
+  setupAt?: () => string | null;
+  /** A one-shot timer (tests: a fake); returns its cancel. Default `setTimeout`, unref'd. */
+  timer?: (fn: () => void, ms: number) => () => void;
 }
+
+/** A new install's first day (VM-1869): its updates item waits, so day one's "Needs you" is about the owner's own work. */
+export const SETUP_QUIET_MS = 24 * 3_600_000;
+
+const realTimer = (fn: () => void, ms: number): (() => void) => {
+  const t = setTimeout(fn, ms);
+  t.unref?.();
+  return () => clearTimeout(t);
+};
 
 interface ToolJobResult {
   tools?: Record<string, { outcome?: string; current?: string | null; latest?: string | null }>;
@@ -233,7 +249,25 @@ export class UpdateDigest {
    */
   private readonly installed = new Map<string, { version: string; job: string | null }>();
 
+  /** The re-check armed when the first-day hold ends (VM-1869). */
+  private holdCancel: (() => void) | null = null;
+
   constructor(private readonly deps: UpdateDigestDeps) {}
+
+  /** Until when a new digest item waits after the owner setup (ms), null when it does not wait (VM-1869). */
+  quietUntil(): number | null {
+    const at = this.deps.setupAt?.();
+    const setup = at ? Date.parse(at) : NaN;
+    if (!Number.isFinite(setup)) return null;
+    const until = setup + SETUP_QUIET_MS;
+    return this.now() < until ? until : null;
+  }
+
+  /** Stops the armed re-check (master shutdown). */
+  stop(): void {
+    this.holdCancel?.();
+    this.holdCancel = null;
+  }
 
   private now(): number {
     return (this.deps.now ?? Date.now)();
@@ -357,6 +391,21 @@ export class UpdateDigest {
     if (open) {
       if (open.title === digest.title && open.context === digest.context) return open;
       return this.deps.repos.inbox.update(open.id, { title: digest.title, context: digest.context }) ?? open;
+    }
+    // The first day after setup holds a new item (VM-1869); refresh() otherwise runs only on events, so one re-check
+    // waits for the hold's end.
+    const quiet = this.quietUntil();
+    if (quiet !== null) {
+      if (!this.holdCancel) {
+        this.holdCancel = (this.deps.timer ?? realTimer)(
+          () => {
+            this.holdCancel = null;
+            this.refresh();
+          },
+          quiet - this.now() + 1000,
+        );
+      }
+      return null;
     }
     const item = this.deps.repos.inbox.create({
       project_id: null,

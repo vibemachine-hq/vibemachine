@@ -1040,6 +1040,17 @@ health(
       },
     },
   });
+  // The e2e owner is set up at seed time, inside the first day whose new updates item waits (VM-1869); an open item
+  // still follows the digest, so the master rewrites this one at start from the node's OS updates and tool check.
+  r.inbox.create({
+    project_id: null,
+    type: 'update',
+    title: 'Updates available',
+    context: 'Seeded: the master writes the digest at start.',
+    urgency: 'low',
+    dedup_key: 'updates',
+    created_by: 'system',
+  });
   const applied = r.inbox.create({
     project_id: null,
     type: 'update',
