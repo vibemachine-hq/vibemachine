@@ -1244,7 +1244,7 @@ export class TaskService {
     const runId = this.designRunOf(task, who);
     const context = [
       who.kind === 'run'
-        ? `A design run finished **${task.key} ${task.title}** and sent it to review.`
+        ? `A ${who.mode} run finished the design **${task.key} ${task.title}** and sent it to review.`
         : `${who.actor} sent the design **${task.key} ${task.title}** to review` +
           (runId ? ` for its design run ${runId}.` : '.'),
       `Proposal: \`${designFolder(task)}\` on the run's branch (merged into the merge branch after the run).`,
@@ -1294,12 +1294,12 @@ export class TaskService {
    * task. Null while a variant is still drawn or an item is open already. Whatever `modes.design.approval` says, a
    * pick needs the reviewer: with `none` it is the owner's.
    */
-  /** The run a design review item names (VM-939): the reviewing design run, else the task's newest design run. */
+  /** The run a design review item names (VM-939): the reviewing run, else the newest run that drew the task. */
   private designRunOf(task: Task, who: TaskActor): string | null {
     if (who.kind === 'run') return who.runId;
     const runs = this.repos.runs
       .list({ project_id: task.project_id })
-      .filter((r) => r.mode === 'design' && r.task_ids.includes(task.id))
+      .filter((r) => (r.mode === 'design' || r.mode === 'dev') && r.task_ids.includes(task.id))
       .sort((a, b) => b.created_at.localeCompare(a.created_at));
     return runs[0]?.id ?? null;
   }
@@ -2357,9 +2357,14 @@ export class TaskService {
           waiting_on: null,
         });
       case 'review':
-        // A design run's finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests;
-        // so does one the owner or a controller sends to review for its design run (VM-939: e.g. while the run could not).
-        if (task.type === 'design' && (who.kind !== 'run' || who.mode === 'design')) {
+        // A finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests — sent by the
+        // dev run that drew it (VM-1839; a design run before), or by the owner or a controller for it (VM-939: e.g.
+        // while the run could not). With the design rules off a design task is plain dev work.
+        if (
+          task.type === 'design' &&
+          (who.kind !== 'run' || who.mode === 'design' || who.mode === 'dev') &&
+          this.kindOf(task.project_id, task.type) === 'design'
+        ) {
           // A design variant (VM-504) waits in review for its siblings; the last one makes the one item for all.
           if (isVariant(task)) {
             const updated = repos.tasks.update(task.id, { status: 'review' });

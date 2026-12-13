@@ -66,7 +66,6 @@ const scheduler = (over: Partial<SchedulerOptions> = {}) =>
     runs,
     selectMode: (p, config) =>
       selectMode({ repos: mdb.repos, tasks: new TaskService({ db: mdb }) }, p.id, config, null, now),
-    sideWork: (p, mode) => new TaskService({ db: mdb }).next(p.id, mode).task !== null,
     placementWait: waitHooks,
     now: () => now,
     ...over,
@@ -94,11 +93,11 @@ beforeEach(() => {
 afterEach(() => mdb.close());
 
 describe('stuck placement items (VM-948)', () => {
-  it('a ready design task no node takes for 15 min raises one item with per-node reasons; a start resolves it', async () => {
-    // The 2026-12-06 case: master has no room (here: cordoned), steamdeck does not allow design runs. Not every node
+  it('a ready design task (dev work, VM-1839) no node takes for 15 min raises one item with per-node reasons; a start resolves it', async () => {
+    // The 2026-12-06 case: master has no room (here: cordoned), steamdeck does not allow dev runs. Not every node
     // refuses the mode, so the VM-770 item stays quiet — this one reports it.
     const master = node('master', { status: 'cordoned' });
-    const deck = node('steamdeck', { settings: { 'runtime.allowed_modes': ['dev', 'test', 'merge'] } });
+    const deck = node('steamdeck', { settings: { 'runtime.allowed_modes': ['test', 'merge'] } });
     const a = project('a');
     const t = mdb.repos.tasks.create({ project_id: a.id, title: 'Page', type: 'design', status: 'ready' } as never);
     const side: string[] = [];
@@ -113,23 +112,23 @@ describe('stuck placement items (VM-948)', () => {
     expect(open()).toHaveLength(1); // one per episode, not one per pass
     expect(side).toEqual([]);
     const item = open()[0]!;
-    expect(item.dedup_key).toBe(placementWaitKey(a.id, { mode: 'design' }));
+    expect(item.dedup_key).toBe(placementWaitKey(a.id, { mode: 'dev' }));
     expect(item.urgency).toBe('urgent');
-    expect(item.title).toBe('Design runs wait for a node in a');
+    expect(item.title).toBe('Dev runs wait for a node in a');
     expect(item.context).toContain('- **master** (cordoned): cordoned');
     expect(item.context).toContain(
-      '- **steamdeck** (mode not allowed): design runs not allowed (node setting runtime.allowed_modes)',
+      '- **steamdeck** (mode not allowed): dev runs not allowed (node setting runtime.allowed_modes)',
     );
-    expect(item.context).toContain('allow design runs on a node');
+    expect(item.context).toContain('allow dev runs on a node');
     expect(item.context).toContain('uncordon a node');
     expect(item.options.map((o) => o.key)).toEqual([`allow:${deck.id}`]);
-    expect(item.options[0]!.label).toBe('Allow design runs on steamdeck');
+    expect(item.options[0]!.label).toBe('Allow dev runs on steamdeck');
 
     // The master comes back: the run starts there and the item resolves itself.
     mdb.repos.nodes.update(master.id, { status: 'ready' } as never);
-    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['design']);
+    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['dev']);
     expect(open()).toEqual([]);
-    expect(items()[0]!.context).toMatch(/Recovered after .+: a design run started\./);
+    expect(items()[0]!.context).toMatch(/Recovered after .+: a dev run started\./);
 
     // A new episode that ends because the work is gone resolves too.
     for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r as Run, 'succeeded', 'done', 'test');
@@ -266,7 +265,7 @@ describe('stuck placement fixes (VM-948)', () => {
     const item = open()[0]!;
     expect(item.context).toContain('- **master** (resources): not enough allocatable resources');
     expect(item.options.map((o) => o.key)).toEqual([`start:${master.id}`]);
-    expect(item.options[0]!.label).toBe('Start a design run now on master');
+    expect(item.options[0]!.label).toBe('Start a dev run now on master');
 
     refuse = false;
     const forgotten: string[] = [];
@@ -278,10 +277,10 @@ describe('stuck placement fixes (VM-948)', () => {
       forget: (k) => forgotten.push(k),
     });
     expect(await fixes.onAnswered(answer(item, `start:${master.id}`))).toBe('applied');
-    expect(calls.at(-1)).toEqual({ mode: 'design', node: master.id, force: true });
+    expect(calls.at(-1)).toEqual({ mode: 'dev', node: master.id, force: true });
     const after = mdb.repos.inbox.get(item.id)!;
     expect(after.status).toBe('resolved');
-    expect(after.context).toMatch(/Fixed: Started design run \S+ on master\.$/);
+    expect(after.context).toMatch(/Fixed: Started dev run \S+ on master\.$/);
     expect(forgotten).toEqual([item.dedup_key]);
   });
 

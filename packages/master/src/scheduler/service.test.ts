@@ -13,6 +13,7 @@ import { RunService } from '../runs/service.js';
 import { SecretVault } from '../secrets/vault.js';
 import { TaskService } from '../tasks/index.js';
 import { unclaimedReview } from '../tasks/test-scope.js';
+import { isVariant } from '../tasks/design-variants.js';
 import { BudgetMonitor } from '../usage/budget.js';
 import { DeviceService, requiredDevices } from '../nodes/devices.js';
 import { UsageService } from '../usage/service.js';
@@ -891,56 +892,6 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     // While it runs, no dev lane starts.
     expect((await laneScheduler().tick()).started).toHaveLength(0);
   });
-
-  it('a parent whose subtask runs in a mode no node allows: the stream and the project say so (VM-770)', async () => {
-    const pi = mdb.repos.nodes.list()[0]!;
-    mdb.repos.nodes.update(pi.id, { settings: { 'runtime.allowed_modes': ['dev', 'test', 'merge'] } } as never);
-    const parent = mdb.repos.tasks.get(tasks.web!)!;
-    const sub = mdb.repos.tasks.create({
-      project_id: p.id,
-      title: 'Draw the page',
-      type: 'design',
-      status: 'ready',
-      parent_id: parent.id,
-    } as never);
-    // The other streams have no work either: the project's only work waits on the design.
-    for (const k of ['node', 'docs']) mdb.repos.tasks.update(tasks[k]!, { status: 'done' } as never);
-    const s = scheduler({
-      lanes: {
-        open: (id) => lanes.openLanes(id),
-        hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
-        whyIdle: (id, lane) =>
-          new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane, explain: true }).reason ?? null,
-      },
-      sideWork: (pr, mode) => new TaskService({ db: mdb }).next(pr.id, mode).task !== null,
-      blockedParents: (pr, lane) =>
-        new TaskService({ db: mdb, laneScope })
-          .blockedParents(pr.id, lane)
-          .map((b) => ({ parent: b.parent.key, subtasks: b.subtasks.map((c) => ({ key: c.task.key, mode: c.mode })) })),
-      modeNowhere: (mode) =>
-        mdb.repos.nodes
-          .list()
-          .some((n) => (nodeSetting(n.settings, 'runtime.allowed_modes') as readonly string[]).includes(mode))
-          ? null
-          : `no node allows ${mode} runs`,
-    });
-    const entry = () => s.status().projects.find((x) => x.project_id === p.id)!;
-    const want = `${parent.key} waits for ${sub.key} (design), and no node allows design runs`;
-    expect(entry().streams?.find((x) => x.stream === 'A')).toMatchObject({ state: 'waiting', reason: want });
-    expect(entry().state).toBe('waiting');
-    expect(entry().reason).toContain(want);
-    expect(entry().reason).toContain('ready design work cannot start: no node allows design runs');
-    expect(entry().reason).not.toContain('no work in any mode');
-    // The side slot says so with the types it takes (the board marks ready tasks of them).
-    expect(entry().side?.find((x) => x.mode === 'design')?.nowhere).toEqual({
-      reason: 'no node allows design runs',
-      types: expect.arrayContaining(['design']),
-    });
-    // Allowed again: the stream is idle for its open subtask, as before.
-    mdb.repos.nodes.update(pi.id, { settings: {} } as never);
-    expect(entry().streams?.find((x) => x.stream === 'A')).toMatchObject({ state: 'idle' });
-    expect(entry().side?.find((x) => x.mode === 'design')?.nowhere).toBeUndefined();
-  });
 });
 
 describe('Scheduler status (task 530)', () => {
@@ -1345,112 +1296,38 @@ describe('node mount sources in placement (VM-226)', () => {
   });
 });
 
-describe('side modes (VM-112)', () => {
-  const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
-    new TaskService({ db: mdb }).next(p.id, mode).task !== null;
+describe('research and design tasks are dev work (VM-1839)', () => {
   const research = (p: Project, title = 'Compare queues') =>
     mdb.repos.tasks.create({ project_id: p.id, title, type: 'research' } as never);
 
-  it('a research run starts beside the dev run without taking the work slot; one per project (concurrency 1)', async () => {
+  it('a ready research task starts a dev run in the work slot; no side run beside it', async () => {
     node('pi', 5);
     setGlobal({ cluster: { max_parallel_runs: 1 } });
-    const a = project('a');
-    research(a);
-    research(a, 'Second question');
-    const s = scheduler({ sideWork });
-    const first = await s.tick();
-    expect(first.started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:dev', 'a:research']);
-    const run = mdb.repos.runs.list({ project_id: a.id }).find((r) => r.mode === 'research')!;
-    expect(run).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' });
-    // The work slot is full; the side slot too (concurrency 1) although research work is left.
-    expect(await s.tick()).toMatchObject({ skipped: 'full', started: [] });
-    // Beside a test run as well: the dev run ends, review work makes the next work run a test run.
-    for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r, 'succeeded', 'done', 'test');
-    const t = mdb.repos.tasks.list(a.id, {}).find((x) => x.type === 'feature')!;
-    mdb.repos.tasks.update(t.id, { status: 'review' });
-    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:test', 'a:research']);
-  });
-
-  it('a research run uses the saved provider, model and effort of modes.research; a project override wins (VM-262)', async () => {
-    node('pi', 5);
-    setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'medium' } } });
     const a = project('a', { work: false });
     research(a);
-    const s = scheduler({ sideWork });
-    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:research']);
-    expect(mdb.repos.runs.list({ project_id: a.id })[0]).toMatchObject({
-      provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'medium',
-    });
-    const b = project('b', { work: false });
-    mdb.repos.projects.update(b.id, { config_overrides: { modes: { research: { effort: 'max' } } } } as never);
-    research(b);
-    await s.tick();
-    expect(mdb.repos.runs.list({ project_id: b.id })[0]).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'max' });
+    research(a, 'Second question');
+    const s = scheduler();
+    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['a:dev']);
+    // The work slot is full; nothing starts beside it although research work is left.
+    expect(await s.tick()).toMatchObject({ skipped: 'full', started: [] });
+    // No side slot in the status without design variants.
+    expect(s.status().projects.find((x) => x.slug === 'a')?.side).toBeUndefined();
   });
 
-  it('no idle side runs: nothing starts without a ready research task; research off hands the task to dev', async () => {
+  it('a dev run started for a research task uses the provider, model and effort of modes.research (VM-262)', async () => {
     node('pi', 5);
+    setGlobal({ modes: { research: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' } } });
+    const a = project('a', { work: false });
+    const t = research(a);
+    const run = await runs.start(a, { task: t.key }, 'owner');
+    expect(run).toMatchObject({ mode: 'dev', model: 'claude-sonnet-5-5', effort: 'max', task_ids: [t.id] });
+    // Research off: a research task is plain dev work with the dev profile.
+    setGlobal({ modes: { research: { enabled: false } } });
     const b = project('b', { work: false });
-    const s = scheduler({ sideWork });
-    expect((await s.tick()).started).toEqual([]);
-    research(b);
-    setGlobal({ modes: { research: { enabled: false } } });
-    expect((await s.tick()).started.map((x) => `${x.project}:${x.mode}`)).toEqual(['b:dev']);
-  });
-
-  it('paused projects and the scheduler switch hold side runs too', async () => {
-    node('pi', 5);
-    const c = project('c', { work: false });
-    research(c);
-    mdb.repos.projects.update(c.id, { status: 'paused' } as never);
-    const s = scheduler({ sideWork });
-    expect((await s.tick()).started).toEqual([]);
-    mdb.repos.projects.update(c.id, { status: 'active' } as never);
-    setGlobal({ cluster: { scheduler: 'off' } });
-    expect((await s.tick()).started).toEqual([]);
-    setGlobal({});
-    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
-  });
-  it('GET /scheduler shows the side slot per project: idle, ready, running and why it waits (VM-224)', async () => {
-    node('pi', 5);
-    const d = project('d', { work: false });
-    const s = scheduler({ sideWork });
-    const slots = () => s.status().projects.find((x) => x.slug === 'd')?.side;
-    // Design (VM-521) has its own slot beside research.
-    expect(slots()?.find((x) => x.mode === 'design')).toEqual({
-      mode: 'design',
-      state: 'idle',
-      reason: 'no ready design task',
-      runs: 0,
-    });
-    const side = () => slots()?.filter((x) => x.mode === 'research');
-    expect(side()).toEqual([{ mode: 'research', state: 'idle', reason: 'no ready research task', runs: 0 }]);
-    research(d);
-    expect(side()).toEqual([
-      { mode: 'research', state: 'ready', reason: 'research run starts on the next pass', runs: 0 },
-    ]);
-    expect((await s.tick()).started.map((x) => x.mode)).toEqual(['research']);
-    expect(side()).toEqual([{ mode: 'research', state: 'running', reason: '1 research run (at most 1)', runs: 1 }]);
-    for (const r of mdb.repos.runs.list({ project_id: d.id })) runs.end(r, 'succeeded', 'done', 'research');
-    research(d, 'Another question');
-    mdb.repos.projects.update(d.id, { status: 'paused' } as never);
-    expect(side()).toEqual([
-      {
-        mode: 'research',
-        state: 'waiting',
-        reason: 'the project is paused: automatic runs stopped; manual runs and active runs continue',
-        runs: 0,
-      },
-    ]);
-    // Research off: no side slot at all.
-    mdb.repos.projects.update(d.id, { status: 'active' } as never);
-    setGlobal({ modes: { research: { enabled: false } } });
-    expect(side()).toEqual([]);
-    // Every side mode off: no side slot at all.
-    setGlobal({ modes: { research: { enabled: false }, design: { enabled: false } } });
-    expect(slots()).toBeUndefined();
+    const u = research(b);
+    const plain = await runs.start(b, { task: u.key }, 'owner');
+    expect(plain.mode).toBe('dev');
+    expect([plain.model, plain.effort]).not.toEqual(['claude-sonnet-5-5', 'max']);
   });
 });
 
@@ -1480,74 +1357,7 @@ describe('admission by real load (VM-1042)', () => {
   });
 });
 
-describe('side modes no node may run (VM-770)', () => {
-  const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
-    new TaskService({ db: mdb }).next(p.id, mode).task !== null;
-
-  it.each(['design', 'research'] as const)(
-    'a ready %s task with the mode disallowed on every node raises one urgent item per episode; allowing it resolves',
-    async (mode) => {
-      const pi = node('pi', 5);
-      const deny = () =>
-        mdb.repos.nodes.update(pi.id, { settings: { 'runtime.allowed_modes': ['dev', 'test', 'merge'] } } as never);
-      deny();
-      const a = project('a', { work: false });
-      const t = mdb.repos.tasks.create({ project_id: a.id, title: 'Question', type: mode, status: 'ready' } as never);
-      const raised: { mode: string; reason: string }[] = [];
-      const resolved: string[] = [];
-      const s = scheduler({
-        sideWork,
-        sideStuck: {
-          raise: (_p, m, reason) => raised.push({ mode: m, reason }),
-          // Only this mode's: the other side mode resolves a possible stale item once after start.
-          resolve: (_p, m, why) => void (m === mode && resolved.push(`${m}: ${why}`)),
-        },
-      });
-      await s.tick();
-      expect(resolved).toEqual([]);
-      const slot = () =>
-        s
-          .status()
-          .projects.find((x) => x.slug === 'a')!
-          .side!.find((x) => x.mode === mode)!;
-      expect(slot().state).toBe('waiting');
-      expect(slot().reason).toContain(`${mode} runs not allowed (node setting runtime.allowed_modes)`);
-      // Not "no work in any mode": the project waits on the side mode.
-      const entry = s.status().projects.find((x) => x.slug === 'a')!;
-      expect(entry.state).toBe('waiting');
-      expect(entry.reason).toMatch(
-        new RegExp(`^ready ${mode} work cannot start: no node can take the run: pi: ${mode} runs not allowed`),
-      );
-      now += 9 * 60_000;
-      await s.tick();
-      expect(raised).toEqual([]);
-      now += 2 * 60_000;
-      await s.tick();
-      await s.tick();
-      expect(raised).toHaveLength(1); // one per episode
-      expect(raised[0]!.mode).toBe(mode);
-      expect(raised[0]!.reason).toContain(`${mode} runs not allowed`);
-      // Allowed on the node: the run starts and the item resolves.
-      mdb.repos.nodes.update(pi.id, { settings: {} } as never);
-      expect((await s.tick()).started.map((x) => x.mode)).toEqual([mode]);
-      expect(resolved).toEqual([`${mode}: a ${mode} run started`]);
-      expect(slot().state).toBe('running');
-
-      // A new episode ends when the task leaves ready.
-      for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r, 'succeeded', 'done', mode);
-      deny();
-      await s.tick();
-      now += 11 * 60_000;
-      await s.tick();
-      expect(raised).toHaveLength(2);
-      mdb.repos.tasks.update(t.id, { status: 'cancelled' } as never);
-      await s.tick();
-      expect(resolved).toEqual([`${mode}: a ${mode} run started`, `${mode}: no ready task of it is left`]);
-      await s.tick();
-      expect(resolved).toHaveLength(2);
-    },
-  );
-
+describe('owner-fixable refusals (VM-770)', () => {
   it('ownerFixable counts a mode or runtime a node does not allow', () => {
     expect(
       ownerFixable('no node can take the run: pi: design runs not allowed (node setting runtime.allowed_modes)'),
@@ -1561,9 +1371,11 @@ describe('side modes no node may run (VM-770)', () => {
   });
 });
 
-describe('design variants (VM-504)', () => {
-  const sideWork: SchedulerOptions['sideWork'] = (p, mode) =>
-    new TaskService({ db: mdb }).next(p.id, mode).task !== null;
+describe('design variants (VM-504; dev runs since VM-1839)', () => {
+  const variantRuns: SchedulerOptions['variantRuns'] = (p) =>
+    mdb.repos.runs
+      .list({ project_id: p.id, mode: 'dev' })
+      .filter((r) => !r.ended_at && r.task_ids.some((id) => isVariant(mdb.repos.tasks.get(id)!))).length;
   const designVariants: SchedulerOptions['designVariants'] = (p, preview) =>
     new TaskService({ db: mdb }).variantWork(p.id, preview).map(({ task, variant }) => ({ task: task.key, variant }));
   const design = (p: Project, labels: string[] = []) =>
@@ -1598,7 +1410,7 @@ describe('design variants (VM-504)', () => {
     });
     const a = project('a', { work: false });
     const parent = design(a);
-    const s = scheduler({ sideWork, designVariants });
+    const s = scheduler({ variantRuns, designVariants });
     // Read-only status: the pending split counts as design work, nothing is created yet.
     expect(
       s
@@ -1609,7 +1421,7 @@ describe('design variants (VM-504)', () => {
     expect(mdb.repos.tasks.children(parent.id)).toEqual([]);
     const pass = await s.tick();
     expect(pass.refused).toEqual([]);
-    expect(pass.started.map((x) => x.mode)).toEqual(['design', 'design']);
+    expect(pass.started.map((x) => x.mode)).toEqual(['dev', 'dev']);
     const children = mdb.repos.tasks.children(parent.id);
     expect(children.map((c) => c.labels)).toEqual([['design-variant:claude'], ['design-variant:codex']]);
     expect(children[0]!.description).toContain(`docs/design/proposals/${parent.key}/claude/`);
@@ -1624,7 +1436,7 @@ describe('design variants (VM-504)', () => {
     expect(byTask(children[1]!.id)).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'high' });
     // No third run: both variants are held by their runs, the parent is a container.
     expect((await s.tick()).started).toEqual([]);
-    expect(new TaskService({ db: mdb }).next(a.id, 'design', { explain: true }).task).toBeNull();
+    expect(new TaskService({ db: mdb }).next(a.id, 'dev', { explain: true }).task).toBeNull();
   });
 
   it('concurrency 1: variants run one after another; a label variants:1 draws the design once', async () => {
@@ -1632,12 +1444,12 @@ describe('design variants (VM-504)', () => {
     setGlobal({ modes: { design: { variants: [{ provider: 'claude' }, { provider: 'claude', effort: 'max' }] } } });
     const a = project('a', { work: false });
     const parent = design(a);
-    const s = scheduler({ sideWork, designVariants });
+    const s = scheduler({ variantRuns, designVariants });
     expect((await s.tick()).started).toHaveLength(1);
     const [first, second] = mdb.repos.tasks.children(parent.id);
     expect(second!.labels).toEqual(['design-variant:claude-2']);
     expect((await s.tick()).started).toEqual([]);
-    for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r, 'succeeded', 'done', 'design');
+    for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r, 'succeeded', 'done', 'dev');
     mdb.repos.tasks.update(first!.id, { status: 'review' });
     expect((await s.tick()).started).toHaveLength(1);
     expect(mdb.repos.runs.list({ project_id: a.id }).find((r) => r.task_ids.includes(second!.id))).toMatchObject({
