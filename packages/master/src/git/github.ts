@@ -94,6 +94,8 @@ export const GITHUB_DEGRADED = [
 ];
 
 const RULESET_NAME = 'VibeMachine protected branches';
+/** Annotated tags `tagsAt` dereferences at most (one request each; release tags are annotated, nightly ones not). */
+const ANNOTATED_DEREF = 30;
 
 interface GhRepo {
   name: string;
@@ -1023,6 +1025,32 @@ export class GitHubProvider implements GitProvider {
       allow: [404],
     });
     return t.body?.object?.sha ?? null;
+  }
+
+  /**
+   * The tags at a commit (VM-1846): every tag ref (at most 1000), lightweight ones by their commit, annotated ones (at
+   * most {@link ANNOTATED_DEREF} of them, the newest names last) dereferenced; sorted by name.
+   */
+  async tagsAt(name: string, sha: string): Promise<string[]> {
+    const repo = await this.repoPath(name);
+    const refs = await this.pages<{ ref?: string; object?: { sha?: string; type?: string } }>(
+      `${repo}/git/matching-refs/tags`,
+    );
+    const out: string[] = [];
+    const annotated: { tag: string; object: string }[] = [];
+    for (const r of refs) {
+      const tag = r.ref?.replace(/^refs\/tags\//, '');
+      if (!tag || !r.object?.sha) continue;
+      if (r.object.type === 'tag') annotated.push({ tag, object: r.object.sha });
+      else if (r.object.sha === sha) out.push(tag);
+    }
+    for (const a of annotated.slice(-ANNOTATED_DEREF)) {
+      const t = await this.request<{ object?: { sha?: string } }>('GET', `${repo}/git/tags/${a.object}`, {
+        allow: [404],
+      });
+      if (t.body?.object?.sha === sha) out.push(a.tag);
+    }
+    return out.sort();
   }
 
   /**

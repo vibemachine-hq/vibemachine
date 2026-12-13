@@ -22,6 +22,7 @@ const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 export const RELEASE_YAML = readFileSync(join(ROOT, 'docs/pipelines/release.yaml'), 'utf8');
 export const PROMOTE_YAML = readFileSync(join(ROOT, 'docs/pipelines/nightly-promote.yaml'), 'utf8');
 export const DISPATCH_YAML = readFileSync(join(ROOT, 'docs/pipelines/nightly-dispatch.yaml'), 'utf8');
+export const NIGHTLY_YAML = readFileSync(join(ROOT, 'docs/pipelines/release-nightly.yaml'), 'utf8');
 export const SET_VERSION_YAML = readFileSync(join(ROOT, 'docs/pipelines/set-version.yaml'), 'utf8');
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'skipped', 'rejected'];
 
@@ -70,6 +71,8 @@ export async function releaseMaster(opts: { git: GitProvider; repo: string }): P
       git: opts.git,
       scrub: (t) => t,
     }),
+    // wait_ci (VM-1846): the fake's runs move along on reads; no 30 s polls.
+    pollMs: 1,
   });
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),

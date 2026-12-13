@@ -29,6 +29,13 @@
  * - `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a manual trigger: GitHub
  *   `workflow_dispatch`, the integration needs Actions: Read and write) on the branch `ref` with `inputs`, e.g. the
  *   nightly-dispatch pipeline's fallback Nightly. Outputs `run_id` (empty when the host does not name it yet) and `url`.
+ * - `wait_ci {workflow, ref, run_id?, sha?}` (VM-1846): waits until a CI workflow run completes — the run `run_id`
+ *   (what a `run_ci` step output), else the newest run of `workflow` on the branch `ref` (of the commit `sha` when given;
+ *   none listed yet = it keeps waiting: the Images run of a push to main appears a few seconds after it). It polls every
+ *   30 s until the step's `timeout_minutes`; a host that fails now and then is asked again (up to
+ *   {@link WAIT_ERRORS_MAX} errors in a row). A conclusion other than `success` fails the step with the run's URL and
+ *   failed jobs. Outputs `run_id`, `conclusion`, `url`, `sha` and `tags` (the tags at the run's commit, space-separated,
+ *   e.g. the `X.Y.Z-nightly.YYYYMMDD` the Images run of main wrote; empty when the host cannot list them).
  * - `check_tag {name}` (VM-1361): fails when the tag `name` exists already (a release refuses a version that was
  *   tagged before, before it merges anything). Outputs `tag`.
  * - `set_version {ref, version, bump?, files, message?}` (VM-1479): the branch `ref`'s version is `version` of the first
@@ -45,13 +52,15 @@
  *
  * Fields may hold placeholders (`{{steps.version.outputs.tag}}`), filled before the step runs.
  */
-import type {
-  CreateTagResult,
-  GitIdentity,
-  GitProvider,
-  MergeBranchResult,
-  PipelineCheck,
-  PipelineStep,
+import {
+  type CiRunInfo,
+  type CreateTagResult,
+  type GitIdentity,
+  type GitProvider,
+  GitProviderError,
+  type MergeBranchResult,
+  type PipelineCheck,
+  type PipelineStep,
 } from '@vibem/shared';
 import type {
   PipelineStepContext,
@@ -80,6 +89,10 @@ export interface GitTargetOptions {
   identity?(projectId: string): GitIdentity | undefined;
   /** A step moved a branch or created a tag of the project repo `repo` (VM-1389: auto mirror pushes); never throws. */
   onRefWritten?(projectId: string, repo: string, ref: { branch: string } | { tag: string }): void;
+  /** `wait_ci`: how often the run is read (default 30 s; tests pass a few ms). */
+  pollMs?: number;
+  /** `wait_ci`: waits `ms` or until `signal` aborts (tests inject a fake). */
+  sleep?(ms: number, signal: AbortSignal): Promise<void>;
 }
 
 type GitSettings = NonNullable<PipelineStep['target']['git']>;
@@ -88,6 +101,11 @@ type GitSettings = NonNullable<PipelineStep['target']['git']>;
 const CONFLICT_PATHS = 20;
 /** How far back `expect` may lie on `from` (VM-1405; `check_ci` `search` is at most 100 too). */
 const EXPECT_SEARCH = 100;
+/** `wait_ci`: provider errors in a row before the step fails (a short outage does not end a 3-hour wait). */
+export const WAIT_ERRORS_MAX = 10;
+const WAIT_POLL_MS = 30_000;
+const SHA = /^[0-9a-f]{7,64}$/;
+const RUN_ID = /^\d{1,20}$/;
 const REF = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,255}$/;
 
 function settings(step: PipelineStep): GitSettings {
@@ -203,6 +221,11 @@ export class GitTarget implements PipelineTargetRunner {
         const at = await head(t.ref!);
         if (at === null) return [{ check, status: 'error', detail: `${where}: branch ${t.ref} not found` }];
         return [{ check, status: 'ok', detail: `would start ${t.workflow} on ${t.ref} in ${where}` }];
+      }
+      if (t.action === 'wait_ci') {
+        if (!g.ciRun || !g.ciRuns)
+          return [{ check, status: 'error', detail: `${target.integration} cannot read CI runs` }];
+        return [{ check, status: 'ok', detail: `would wait for ${waitingFor(t)} in ${where}` }];
       }
       if (t.action === 'check_tag') {
         if (!g.tagSha) return [{ check, status: 'error', detail: `${target.integration} cannot look up tags` }];
@@ -385,6 +408,7 @@ export class GitTarget implements PipelineTargetRunner {
         );
         return { exit_code: 0, output: `run_id=${res.run?.id ?? ''}\nurl=${res.run?.url ?? res.runs_url}\n` };
       }
+      if (t.action === 'wait_ci') return await this.waitCi(ctx, t, target);
       if (t.action === 'check_tag') {
         if (!g.tagSha) return { exit_code: 1, error: `${target.integration} cannot look up tags` };
         const exists = await g.tagSha(target.repo, t.name!);
@@ -470,6 +494,72 @@ export class GitTarget implements PipelineTargetRunner {
     return { current, to: plan.to, files };
   }
 
+  /** `wait_ci` (VM-1846): polls the run until it completes or the step's signal aborts (timeout, cancel). */
+  private async waitCi(ctx: PipelineStepContext, t: GitSettings, target: GitStepTarget): Promise<PipelineStepResult> {
+    const g = target.git;
+    if (!g.ciRun || !g.ciRuns) return { exit_code: 1, error: `${target.integration} cannot read CI runs` };
+    const sleep = this.opts.sleep ?? abortableSleep;
+    const pollMs = this.opts.pollMs ?? WAIT_POLL_MS;
+    ctx.log(`waiting for ${waitingFor(t)} in ${target.label} on ${target.integration}\n`);
+    let seen = '';
+    let errors = 0;
+    while (!ctx.signal.aborted) {
+      let run: CiRunInfo | null;
+      try {
+        run = t.run_id
+          ? await g.ciRun(target.repo, t.run_id)
+          : ((
+              await g.ciRuns(target.repo, {
+                workflow: t.workflow!,
+                branch: t.ref!,
+                ...(t.sha ? { sha: t.sha } : {}),
+                limit: 10,
+              })
+            )[0] ?? null);
+        errors = 0;
+      } catch (err) {
+        if (!(err instanceof GitProviderError && err.code === 'unavailable') || ++errors >= WAIT_ERRORS_MAX) throw err;
+        ctx.log(`${target.scrub(message(err))} (asking again, ${errors} of ${WAIT_ERRORS_MAX})\n`);
+        await sleep(pollMs, ctx.signal);
+        continue;
+      }
+      if (!run && t.run_id)
+        return { exit_code: 1, error: `run ${t.run_id} of ${t.workflow} not found in ${target.label}` };
+      const now = run ? `${run.id}:${run.status}` : 'none';
+      if (now !== seen) {
+        seen = now;
+        ctx.log(
+          run ? `${t.workflow} run ${run.id} (${short(run.sha)}): ${run.status} ${run.url}\n` : 'no run listed yet\n',
+        );
+      }
+      if (run?.status === 'completed') return this.waited(ctx, t, target, run);
+      await sleep(pollMs, ctx.signal);
+    }
+    // The executor words the abort (timeout, cancel, shutdown).
+    return { exit_code: 1, error: 'stopped while waiting' };
+  }
+
+  private async waited(
+    ctx: PipelineStepContext,
+    t: GitSettings,
+    target: GitStepTarget,
+    run: CiRunInfo,
+  ): Promise<PipelineStepResult> {
+    const conclusion = run.conclusion ?? 'unknown';
+    if (conclusion !== 'success') {
+      const jobs = run.failed_jobs.length ? ` (failed: ${run.failed_jobs.join(', ')})` : '';
+      return { exit_code: 1, error: `${t.workflow} run ${run.id} ended ${conclusion}${jobs}: ${run.url}` };
+    }
+    const tags = run.sha && target.git.tagsAt ? await target.git.tagsAt(target.repo, run.sha) : [];
+    if (target.git.tagsAt && run.sha) {
+      ctx.log(tags.length ? `tags at ${short(run.sha)}: ${tags.join(' ')}\n` : `no tags at ${short(run.sha)}\n`);
+    }
+    return {
+      exit_code: 0,
+      output: `run_id=${run.id}\nconclusion=${conclusion}\nurl=${run.url}\nsha=${run.sha}\ntags=${tags.join(' ')}\n`,
+    };
+  }
+
   private written(projectId: string, target: GitStepTarget, ref: { branch: string } | { tag: string }): void {
     try {
       this.opts.onRefWritten?.(projectId, target.label, ref);
@@ -524,16 +614,42 @@ const pick = (t: GitSettings) => ({
   ...(t.repo ? { repo: t.repo } : {}),
 });
 
+/** What a `wait_ci` step waits for, in words. */
+const waitingFor = (t: GitSettings) =>
+  t.run_id
+    ? `run ${t.run_id} of ${t.workflow}`
+    : `the newest ${t.workflow} run on ${t.ref}${t.sha ? ` of ${SHA.test(t.sha) ? short(t.sha) : t.sha}` : ''}`;
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done, { once: true });
+  });
+}
+
 const short = (sha: string | null) => (sha && /^[0-9a-f]{12,}$/.test(sha) ? sha.slice(0, 12) : (sha ?? '?'));
 
 /** The settings with placeholders filled; a filled ref that is no valid ref fails the step. */
 function fillAll(t: GitSettings, ctx: PipelineStepContext): GitSettings {
   const out: Record<string, unknown> = { ...t };
-  for (const k of ['from', 'into', 'name', 'ref', 'message', 'expect', 'version'] as const) {
+  for (const k of ['from', 'into', 'name', 'ref', 'message', 'expect', 'version', 'run_id', 'sha'] as const) {
     const v = t[k];
     if (v === undefined) continue;
     const filled = fill(v, ctx, (x) => x).trim();
-    if (k === 'version') {
+    if ((k === 'run_id' || k === 'sha') && !filled) {
+      throw new Error(`${k} is empty after its placeholders were filled`);
+    }
+    if (k === 'run_id') {
+      if (!RUN_ID.test(filled)) throw new Error(`run_id ${JSON.stringify(filled.slice(0, 100))} is not a run id`);
+    } else if (k === 'sha') {
+      if (!SHA.test(filled)) throw new Error(`sha ${JSON.stringify(filled.slice(0, 100))} is not a commit sha`);
+    } else if (k === 'version') {
       if (!SEMVER.test(filled))
         throw new Error(`version ${JSON.stringify(filled.slice(0, 100))} is not a version X.Y.Z`);
     } else if (k !== 'message' && !REF.test(filled)) {

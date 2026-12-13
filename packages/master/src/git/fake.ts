@@ -463,6 +463,14 @@ export class FakeGitProvider implements GitProvider {
     return sha ? { sha, checks: this.checks.get(`${repo}:${sha}`) ?? [] } : null;
   }
 
+  async tagsAt(repo: string, sha: string): Promise<string[]> {
+    this.guard(`tagsAt:${repo}:${sha}`);
+    return [...this.tags.entries()]
+      .filter(([k, v]) => k.startsWith(`${repo}:`) && v === sha)
+      .map(([k]) => k.slice(repo.length + 1))
+      .sort();
+  }
+
   async tagSha(repo: string, name: string): Promise<string | null> {
     this.guard(`tagSha:${repo}:${name}`);
     return this.tags.get(`${repo}:${name}`) ?? null;
