@@ -33,6 +33,7 @@ import {
   RUN_LEFTOVER_GRACE_MINUTES,
   TEST_RUN_MAX_TASKS,
   FINISHED_ON_REQUEST_REASON,
+  pinsOfKind,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -1527,8 +1528,8 @@ export class NodeRunDispatcher implements RunDispatcher {
         ? { docker_in_run: dockerInRunBudget(config.docker_in_run.mem_limit_mb, run.resources?.services) }
         : {}),
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
-      // Tool versions the project pins (task 280).
-      ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
+      // Tool versions the project pins (task 280); its nixpkgs-commit pins are the packages' (VM-1732).
+      ...((pins) => (Object.keys(pins).length ? { tools: pins } : {}))(pinsOfKind(config.tools.pins, 'version')),
       ...((needs) => (needs.length ? { needs } : {}))(
         this.needs(
           run,

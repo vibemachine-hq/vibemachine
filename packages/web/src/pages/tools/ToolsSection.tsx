@@ -6,6 +6,7 @@
  */
 import { useMutation } from '@tanstack/react-query';
 import type { PackagesOverview } from '@vibem/shared';
+import { pinsOfKind } from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -59,7 +60,10 @@ export function toolsConfig(rows: readonly ConfigRow[], editing: ConfigEditing, 
     preinstall: v<string[]>('tools.preinstall', catalogPreinstall),
     exclude: v<Record<string, string[]>>('tools.exclude', {}),
     policy: v<Record<string, string>>('tools.policy', {}),
+    /** The whole pin list (VM-1732: tool versions and nixpkgs commits); write it back whole. */
     pins: v<Record<string, string>>('tools.pins', {}),
+    /** Its tool versions only (the commit pins are the packages', `GET /packages` shows them). */
+    versions: pinsOfKind(v<Record<string, string>>('tools.pins', {}), 'version'),
   };
 }
 
@@ -411,7 +415,7 @@ function CatalogCard({
                       updates.has(t.name) ||
                       open === t.name ||
                       wanted(t.name) !== stored.includes(t.name) ||
-                      !!cfg.pins[t.name],
+                      !!cfg.versions[t.name],
                   )
                 : { visible: items, hidden: 0 };
               return [
@@ -434,7 +438,7 @@ function CatalogCard({
                     cells={cells.get(t.name)!}
                     wanted={wanted(t.name)}
                     staged={wanted(t.name) !== stored.includes(t.name)}
-                    pinned={!!cfg.pins[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
+                    pinned={!!cfg.versions[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
                     active={open === t.name}
                     onOpen={() => onOpen(t.name)}
                     extra={updates.has(t.name) ? <Pill tone="yellow">update</Pill> : null}
@@ -655,7 +659,7 @@ function VersionMatrix({
                   <span className="text-[12px] text-tx3">{t.source === 'nix' ? 'with nixpkgs' : '—'}</span>
                 )}
               </td>
-              <td className="px-4 py-1.5 font-mono text-[12px] text-tx3">{cfg.pins[t.name] ?? '–'}</td>
+              <td className="px-4 py-1.5 font-mono text-[12px] text-tx3">{cfg.versions[t.name] ?? '–'}</td>
             </tr>
           ))}
         </tbody>

@@ -1007,7 +1007,13 @@ describe('NodeRunDispatcher', () => {
     // The agent's own `task start` of it is a no-op for the run that holds it.
     const devWho = { kind: 'run', actor: `run:${devRun.id}`, runId: devRun.id, mode: 'dev' } as const;
     expect(tasks.act(mdb.repos.tasks.get(devTask.id)!, 'start', devWho).status).toBe('in_progress');
-    mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 1 } } } as never);
+    // The direct-mode dev phase closes after `cycle.max_hours` while review work waits (VM-1785/VM-1786; `cycle.size`
+    // is retired): a later dev run's first task then stays ready.
+    tasks.act(mdb.repos.tasks.get(devTask.id)!, 'review', devWho);
+    mdb.repos.runs.update(devRun.id, { started_at: new Date(Date.now() - 3 * 3_600_000).toISOString() } as never);
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { workflow: { mode: 'direct' }, cycle: { max_hours: 2 } },
+    } as never);
     const later = tasks.create(project.id, { title: 'more dev work' } as never, {
       kind: 'controller',
       actor: 'system',

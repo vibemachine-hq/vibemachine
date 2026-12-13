@@ -641,6 +641,77 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
 }
 
 /**
+ * One agent policy and one pin list (VM-1732): `packages.agent_policy` becomes `tools.agent_policy` of the same layer
+ * (the per-layer alias it was: a layer's own `tools.agent_policy` wins), a stored `tools.agent_policy: null` (= "the
+ * older setting") goes, and `packages.pins` (attr → nixpkgs commit) joins `tools.pins` (a key the layer already pins
+ * there keeps that value).
+ */
+function migrateToolKnobs(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const pkgs = out.packages;
+  const hasPolicy = isPlainObject(pkgs) && 'agent_policy' in pkgs;
+  const hasPins = isPlainObject(pkgs) && 'pins' in pkgs;
+  const nullPolicy = isPlainObject(out.tools) && 'agent_policy' in out.tools && out.tools.agent_policy === null;
+  if (!hasPolicy && !hasPins && !nullPolicy) return out;
+  const tools: Record<string, unknown> = isPlainObject(out.tools) ? { ...out.tools } : {};
+  const packages: Record<string, unknown> = isPlainObject(pkgs) ? { ...pkgs } : {};
+  if (nullPolicy && !hasPolicy) {
+    delete tools.agent_policy;
+    changes.push({
+      key: 'tools.agent_policy',
+      value: null,
+      use: 'tools.agent_policy',
+      note:
+        '`tools.agent_policy` null dropped: it meant "follow Agents adding packages", which is now this one setting ' +
+        '(VM-1732); the layer inherits the policy',
+    });
+  }
+  if (hasPolicy) {
+    const value = packages.agent_policy;
+    delete packages.agent_policy;
+    const own = typeof tools.agent_policy === 'string';
+    if (!own) tools.agent_policy = value;
+    changes.push({
+      key: 'packages.agent_policy',
+      value,
+      use: 'tools.agent_policy',
+      note: own
+        ? `\`packages.agent_policy\` ${shown(value)} dropped: \`tools.agent_policy\` is set in the same layer and wins (one agent policy, VM-1732)`
+        : `\`packages.agent_policy\` ${shown(value)} → \`tools.agent_policy\` (one agent policy for tools and packages, VM-1732)`,
+    });
+  }
+  if (hasPins) {
+    const value = packages.pins;
+    delete packages.pins;
+    const pins: Record<string, unknown> = isPlainObject(tools.pins) ? { ...tools.pins } : {};
+    const moved: string[] = [];
+    const kept: string[] = [];
+    if (isPlainObject(value)) {
+      for (const [attr, commit] of Object.entries(value)) {
+        if (attr in pins) kept.push(attr);
+        else {
+          pins[attr] = commit;
+          moved.push(attr);
+        }
+      }
+    }
+    if (moved.length > 0 || isPlainObject(tools.pins)) tools.pins = pins;
+    changes.push({
+      key: 'packages.pins',
+      value,
+      use: 'tools.pins',
+      note:
+        `\`packages.pins\` ${shown(value)} → \`tools.pins\` (one pin list: a version pins a tool, a nixpkgs commit a ` +
+        `package, VM-1732)` +
+        (kept.length ? `; \`tools.pins\` already pinned ${kept.map((k) => `\`${k}\``).join(', ')}, kept` : ''),
+    });
+  }
+  const next: Record<string, unknown> = { ...out };
+  if (isPlainObject(out.tools) || Object.keys(tools).length > 0) next.tools = tools;
+  if (isPlainObject(pkgs)) next.packages = packages;
+  return next;
+}
+
+/**
  * Context thresholds in one explicit unit (VM-1730): a bare fraction (≤ 1, the share of the context window that
  * `controller.refresh_after` and early VM-1679 layers stored) is written as a percentage (`0.4` → `"40%"`), tokens
  * stay numbers.
@@ -725,6 +796,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateModelRules(out, changes);
   out = migrateRefresh(out, changes);
   out = migrateContextUnits(out, changes);
+  out = migrateToolKnobs(out, changes);
   out = migrateRemovedProviders(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {

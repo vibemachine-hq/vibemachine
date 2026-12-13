@@ -24,6 +24,7 @@ import {
   type JsonObject,
   type Node,
   type NodeToolChange,
+  pinsOfKind,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -46,17 +47,20 @@ export function pinnedVersions(repos: Pick<Repositories, 'config' | 'projects'>,
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
     try {
-      const pin = resolveConfig({
-        ...(global ? { global } : {}),
-        project: project.config_overrides as ConfigOverrides,
-      }).config.tools.pins[name];
+      const pin = pinsOfKind(
+        resolveConfig({
+          ...(global ? { global } : {}),
+          project: project.config_overrides as ConfigOverrides,
+        }).config.tools.pins,
+        'version',
+      )[name];
       if (pin) out.add(pin);
     } catch {
       // an invalid project config pins nothing
     }
   }
   try {
-    const pin = resolveConfig(global ? { global } : {}).config.tools.pins[name];
+    const pin = pinsOfKind(resolveConfig(global ? { global } : {}).config.tools.pins, 'version')[name];
     if (pin) out.add(pin);
   } catch {
     // invalid global config

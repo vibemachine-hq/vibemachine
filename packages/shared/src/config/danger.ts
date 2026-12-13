@@ -13,9 +13,10 @@ export type DangerSwitch = (typeof DANGER_SWITCHES)[number];
 export const SECURITY_CONFIG_PATHS = [
   'gates',
   'gate_hooks',
-  'packages.agent_policy',
-  /** Its new name (SPEC §17.32.1, task VM-872). */
+  /** The one agent policy (SPEC §17.32.1, VM-872/VM-1732). */
   'tools.agent_policy',
+  /** Retired into `tools.agent_policy` (VM-1732); kept so older history entries and raw patches stay owner-only. */
+  'packages.agent_policy',
   'network',
   'run_as',
   /** `host` runs have weaker isolation than containers (task 467). */
