@@ -4,6 +4,7 @@
  * component the header used to show (the scheduler line with its lane lines, the draining line with Cancel…).
  */
 import type { Project } from '@vibem/shared';
+import { limitsStatusItem, ProjectLimitsLine, useProjectPace } from '../ui/limitPace.js';
 import { usePageStatus } from '../ui/StatusStrip.js';
 import { runsOnDownNodes, useNodesQuery } from '../ui/nodeDown.js';
 import { ProjectSchedulerLine, useSchedulerStatus } from '../ui/scheduler.js';
@@ -25,6 +26,8 @@ export function useProjectStatusStrip(
   const needs = useSecretNeeds(project.id);
   const points = usePausePoints(project.id);
   const missing = needs.data?.missing ?? [];
+  // VM-1810: an account of the project near its limit or limited.
+  const limits = limitsStatusItem(useProjectPace(project.id));
   const items = projectStatusItems({
     slug: project.slug,
     entry: workshop ? undefined : scheduler.data?.projects.find((p) => p.project_id === project.id),
@@ -37,11 +40,13 @@ export function useProjectStatusStrip(
     held: missing.length ? heldLine({ missing }) : null,
     pausePoints: (points.data ?? []).filter((p) => isPending(p) && !isDraining(p)).length,
   });
+  if (limits && !workshop) items.push(limits);
   return usePageStatus(`project:${project.id}`, items, {
     scheduler: <ProjectSchedulerLine projectId={project.id} />,
     draining: <DrainingLine projectId={project.id} />,
     blocker: opts.blocker ? <ProjectBlockerLine project={project} blocker={opts.blocker} /> : null,
     secrets: <SecretNeedsBanner project={project} />,
     'pause-points': <PendingPausePoints projectId={project.id} />,
+    limits: <ProjectLimitsLine projectId={project.id} />,
   });
 }

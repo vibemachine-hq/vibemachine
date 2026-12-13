@@ -5,7 +5,7 @@ import type { Account, AccountUsage, AccountUsageReport, AccountUsageWindow } fr
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { accountUsageKey } from '../pages/usage/AccountsSection.js';
-import { accountPace, ProjectLimitsLine, projectAccounts, windowPace } from './limitPace.js';
+import { accountPace, limitsStatusItem, ProjectLimitsLine, projectAccounts, windowPace } from './limitPace.js';
 
 // Midday local time, so "today" labels stay on the same day.
 const NOW = new Date(2026, 11, 14, 12, 0, 0).getTime();
@@ -137,5 +137,29 @@ describe('ProjectLimitsLine', () => {
 
   it('nothing without an estimate', () => {
     expect(render([usage()], [account('A1', [], 0)])).toBe('');
+  });
+});
+
+describe('limitsStatusItem (the phone strip)', () => {
+  const row = (name: string, tone: 'red' | 'yellow' | null, window: 'five_hour' | null = 'five_hour') => ({
+    a: usage({ name }),
+    pace: { window, text: tone === null ? '5 h lasts until the reset (15:00)' : `${name} text`, tone },
+  });
+
+  it('none while every account lasts until its reset', () => {
+    expect(limitsStatusItem([])).toBeNull();
+    expect(limitsStatusItem([row('calm', null)])).toBeNull();
+  });
+
+  it('red first, the full text of every warning in the sheet, the limits detail', () => {
+    expect(limitsStatusItem([row('calm', null), row('soon', 'yellow'), row('capped', 'red', null)])).toMatchObject({
+      key: 'limits',
+      tone: 'red',
+      short: 'capped limited',
+      text: 'soon: soon text · capped: capped text',
+      detail: 'limits',
+      action: { kind: 'link', to: '/usage' },
+    });
+    expect(limitsStatusItem([row('soon', 'yellow')])).toMatchObject({ tone: 'yellow', short: 'soon limit near' });
   });
 });
