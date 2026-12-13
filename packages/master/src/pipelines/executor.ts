@@ -400,16 +400,22 @@ export class PipelineRunService {
   }
 
   /** Who may start, cancel and rerun runs of a pipeline (§17.45.6). */
-  private mayRun(p: PipelineDefinition & { runs_may_run?: boolean; approval?: boolean }, caller: PipelineCaller) {
+  /** Who may start a run of `p`; cancelling one follows the same rules (VM-1800). */
+  private mayRun(
+    p: Pick<PipelineDefinition, 'name' | 'project_id'> & { runs_may_run?: boolean },
+    caller: PipelineCaller,
+    verb: 'start' | 'cancel' = 'start',
+  ) {
     if (caller.kind === 'run' && !p.runs_may_run) {
       throw new HttpError(
         403,
         'forbidden',
-        `runs may not start pipeline ${p.name}: the owner has not turned on runs_may_run`,
+        `runs may not ${verb} ${verb === 'start' ? 'pipeline' : 'runs of pipeline'} ${p.name}: the owner has not ` +
+          'turned on runs_may_run',
       );
     }
     if (caller.kind === 'other')
-      throw new HttpError(403, 'forbidden', 'only the owner, controllers and runs run pipelines');
+      throw new HttpError(403, 'forbidden', `only the owner, controllers and runs ${verb} pipeline runs`);
     if (p.project_id === null && caller.kind !== 'owner') {
       throw new HttpError(403, 'forbidden', 'global pipelines are the owner’s (SPEC §17.45.6)');
     }
@@ -667,9 +673,13 @@ export class PipelineRunService {
   cancel(id: string, caller: PipelineCaller): PipelineRun {
     const run = this.get(id, caller);
     const pipeline = this.deps.repos.pipelines.get(run.pipeline_id);
-    if (caller.kind === 'run' && !pipeline?.runs_may_run) {
-      throw new HttpError(403, 'forbidden', 'runs may not cancel runs of this pipeline');
-    }
+    // The rules of starting one (VM-1800): global pipelines are the owner's, callers of kind `other` run none, runs
+    // only with runs_may_run (a removed pipeline's run: the run's own project and name, runs refused).
+    this.mayRun(
+      pipeline ?? { name: run.pipeline_name, project_id: run.project_id, runs_may_run: false },
+      caller,
+      'cancel',
+    );
     if (PIPELINE_RUN_TERMINAL.includes(run.status)) {
       throw new HttpError(409, 'invalid_transition', `cannot cancel a run that is ${run.status}`, { from: run.status });
     }
