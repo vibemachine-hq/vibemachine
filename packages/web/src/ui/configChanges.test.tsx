@@ -4,7 +4,13 @@ import type { HistoryEntry } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { ConfigChangesProvider, FieldChangeLine, RecentChangesPanel, type ConfigChanges } from './ConfigChanges.js';
+import {
+  ConfigChangesProvider,
+  defaultValueText,
+  FieldChangeLine,
+  RecentChangesPanel,
+  type ConfigChanges,
+} from './ConfigChanges.js';
 import {
   changedBy,
   changeOf,
@@ -167,7 +173,7 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html).toMatch(/filtered<\/span>.*→.*open/s);
     expect(html).toContain('Controller · 1 h ago');
     expect(html).toContain('owner-only');
-    expect(html).toContain('inherited');
+    expect(html).toContain('not set in this layer');
     expect(html.match(/>Revert</g)).toHaveLength(2);
     expect(html).toContain('href="/activity/history?entity=config"');
   });
@@ -185,6 +191,11 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     const html = render(ctx({ changes: [change] }), <RecentChangesPanel />);
     expect(html).toContain(`title="${long}"`);
     expect(html).toContain(`>${long.slice(0, 160)}…<`);
+  });
+
+  it('explains the default value a global revert inherits', () => {
+    expect(defaultValueText('modes.dev.effort')).toBe('medium (default)');
+    expect(defaultValueText('unknown.path')).toBe('the default');
   });
 
   it('empty, loading and error states', () => {
