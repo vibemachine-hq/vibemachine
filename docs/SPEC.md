@@ -4013,7 +4013,7 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   tool allowlist (e.g. only tasks + inbox + memory). Since the CLI became the controllers' primary interface
   (decision VM-801, task VM-854), controllers and chats — sessions with a shell — get only the small set for long
   structured writes by default (`CONTROLLER_MCP_TOOLS`: create/update/bulk tasks, task attachments, memory and inbox
-  writes, ≈ 3.7k tokens); everything else is the `vibem` CLI.
+  writes, ≈ 4.4k tokens); everything else is the `vibem` CLI.
 - **Parity with the CLI** (task VM-854): the tools are generated from the route table the CLI calls, and
   `packages/cli/src/mcp-parity.test.ts` fails when a CLI command calls an operation without an MCP tool that is not
   on its explicit exclusion list (auth/tokens/secrets groups, public health/version, danger switches, raw artifact
@@ -4046,7 +4046,7 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   like any server — `mcp` has keys for every session mode (`dev`, `test`, `merge`, `controller`, `chat`); defaults
   `controller: [vibem]`, `chat: [vibem]`, off for work runs. `vibem_mcp.tools.<mode>` is the allowlist the dispatcher
   passes as `VIBEM_MCP_TOOLS` (default for project controllers and the global controller
-  (`vibem_mcp.tools.global_controller`) the structured-write set above, ≈ 3.7k tokens (task VM-854; before: decision
+  (`vibem_mcp.tools.global_controller`) the structured-write set above, ≈ 4.4k tokens (task VM-854; before: decision
   61's groups, ≈ 12–16k); chats hold a run token, so theirs is the part of that set a run token may call — create/update
   task, task attachments, create memory, create inbox item, inbox message — and their context cost is computed as a
   run token's (VM-813); dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
