@@ -46,8 +46,7 @@ const doc = {
     { path: 'mcp.merge', value: [], source: 'default', overridden: [] },
     { path: 'tools.project', value: ['nix:ffmpeg'], source: 'project', overridden: [{ source: 'default', value: [] }] },
     { path: 'tools.preinstall', value: ['claude'], source: 'global', overridden: [] },
-    { path: 'tools.agent_policy', value: null, source: 'default', overridden: [] },
-    { path: 'packages.agent_policy', value: 'catalog', source: 'default', overridden: [] },
+    { path: 'tools.agent_policy', value: 'catalog', source: 'default', overridden: [] },
     { path: 'integrations.roles.repo_host', value: 'gitea-lab', source: 'project', overridden: [] },
     { path: 'integrations.roles.notify', value: ['webpush'], source: 'global', overridden: [] },
     { path: 'context.repo_map_tokens', value: 2000, source: 'default', overridden: [] },
@@ -260,13 +259,13 @@ describe('project settings (task 70)', () => {
       expect(html).toContain('for internal tuning');
       expect(html).not.toContain('data-setting="context.repo_map_tokens"');
     }
-    expect(render('/projects/shop/settings?advanced=1')).toContain('data-setting="packages.agent_policy"');
+    expect(render('/projects/shop/settings?advanced=1')).toContain('data-setting="tools.agent_policy"');
     const open = render('/projects/shop/settings?setting=context.repo_map_tokens');
     expect(open).toMatch(/aria-expanded="true"[^>]*aria-controls="settings-advanced-body"/);
     expect(open).toContain('data-setting="context.repo_map_tokens"');
     // The deep link opens the section, not the Advanced view: other non-basic keys stay hidden.
     expect(open).toContain('data-setting="budget.daily_usd"');
-    expect(open).not.toContain('data-setting="packages.agent_policy"');
+    expect(open).not.toContain('data-setting="tools.agent_policy"');
   });
 
   it('the danger zone: switches with the warning and archive', () => {

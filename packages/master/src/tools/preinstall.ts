@@ -24,6 +24,7 @@ import {
   type Node,
   type ToolCatalog,
   type ToolCatalogCustom,
+  pinsOfKind,
 } from '@vibem/shared';
 import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
@@ -258,7 +259,7 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         continue;
       }
       // The global pin (if any) instead of the latest: projects without their own pin run that version anyway.
-      const pin = resolveConfig(global ? { global } : {}).config.tools.pins[name];
+      const pin = pinsOfKind(resolveConfig(global ? { global } : {}).config.tools.pins, 'version')[name];
       log(`${name}: installing ${pin ?? 'the latest version'}…`);
       try {
         const change = await deps.nodes.changeTool(

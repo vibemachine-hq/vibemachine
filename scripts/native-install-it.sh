@@ -161,6 +161,15 @@ token="$(inside "$a" "vibem-master token create --name native-it" 2>/dev/null | 
 join="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/tokens "$token" POST '{"scope":"join","name":"native-it"}' |
   node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).secret)')"
 echo "native-install-it: master healthy, join token issued" >&2
+# git (VM-1849): the slim base has none; install.sh put it in, so the built-in git provider answers and a new project
+# gets its repos (before: 'git init failed: spawn git ENOENT', 503).
+inside "$a" "git --version >/dev/null" || fail "no git after the install (VM-1849)"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/git/providers/builtin/test "$token" POST '{}' |
+  node -e 'const b=JSON.parse(require("fs").readFileSync(0,"utf8")); if (!b.ok) { console.error(JSON.stringify(b)); process.exit(1); }' ||
+  fail "the built-in git provider is not reachable"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/projects "$token" POST '{"name":"Native git"}' >/dev/null ||
+  fail "creating a project on the built-in git provider failed"
+echo "native-install-it: git installed, the built-in git provider answers, a project was created (VM-1849)" >&2
 
 # ── 2. node, through the one-liner (VM-1484) ──
 # install.sh --native fetches the release's bundle (a file:// release dir here; a curl stand-in that copies, the slim
@@ -214,22 +223,18 @@ clone_script="$(inside "$b" "cd /opt/vibemachine/current/master && /opt/vibemach
     const m = await import('/opt/vibemachine/current/master/node_modules/@vibem/node/dist/runs.js');
     console.log(m.hostCloneScript() ?? 'none');\"")" || fail "clone script lookup did not run"
 case "$clone_script" in /opt/vibemachine/*/vibem-clone.mjs) ;; *) fail "the installed node finds no clone step script (got: $clone_script)" ;; esac
-# A node that runs host sessions has git; the slim base has none (best effort: skipped without a package mirror).
-inside "$b" "command -v git >/dev/null || (apt-get update -qq && apt-get install -y -qq --no-install-recommends git) >/dev/null 2>&1" || true
-if inside "$b" "command -v git >/dev/null"; then
-  inside "$b" "set -e; rm -rf /tmp/vc && mkdir -p /tmp/vc/meta && git init -q --bare -b main /tmp/vc/up.git &&
-    git init -q -b main /tmp/vc/seed && cd /tmp/vc/seed && echo hi > a.txt && git add a.txt &&
-    git -c user.name=it -c user.email=it@it commit -qm seed && git push -q /tmp/vc/up.git main &&
-    printf '%s' '{\"version\":1,\"branch\":\"vibem/run-NATIVE\",\"repos\":[{\"name\":\"workspace\",\"role\":\"workspace\",\"dir\":\"/tmp/vc/ws\",\"remote\":\"/tmp/vc/up.git\",\"track\":\"main\"}]}' > /tmp/vc/meta/clone-plan.json &&
-    /opt/vibemachine/current/node/bin/node $clone_script /tmp/vc/meta/clone-plan.json 2>/tmp/vc/clone.log" ||
-    fail "the bundled clone step failed: $(inside "$b" 'cat /tmp/vc/clone.log' || true)"
-  inside "$b" "grep -q '^vibem: clone: ok' /tmp/vc/clone.log && test -f /tmp/vc/ws/a.txt && ! test -e /tmp/vc/ws/.git/objects/info/alternates" ||
-    fail "the bundled clone step did not clone fresh: $(inside "$b" 'cat /tmp/vc/clone.log' || true)"
-  inside "$b" "rm -rf /tmp/vc"
-  echo "native-install-it: the installed node's clone step script clones fresh (VM-972)" >&2
-else
-  echo "native-install-it: the installed node finds its clone step script ($clone_script); no git on $b to run it" >&2
-fi
+# A node that runs host sessions has git: install.sh put it in (VM-1849; the slim base has none).
+inside "$b" "git --version >/dev/null" || fail "no git on the node after the install (VM-1849)"
+inside "$b" "set -e; rm -rf /tmp/vc && mkdir -p /tmp/vc/meta && git init -q --bare -b main /tmp/vc/up.git &&
+  git init -q -b main /tmp/vc/seed && cd /tmp/vc/seed && echo hi > a.txt && git add a.txt &&
+  git -c user.name=it -c user.email=it@it commit -qm seed && git push -q /tmp/vc/up.git main &&
+  printf '%s' '{\"version\":1,\"branch\":\"vibem/run-NATIVE\",\"repos\":[{\"name\":\"workspace\",\"role\":\"workspace\",\"dir\":\"/tmp/vc/ws\",\"remote\":\"/tmp/vc/up.git\",\"track\":\"main\"}]}' > /tmp/vc/meta/clone-plan.json &&
+  /opt/vibemachine/current/node/bin/node $clone_script /tmp/vc/meta/clone-plan.json 2>/tmp/vc/clone.log" ||
+  fail "the bundled clone step failed: $(inside "$b" 'cat /tmp/vc/clone.log' || true)"
+inside "$b" "grep -q '^vibem: clone: ok' /tmp/vc/clone.log && test -f /tmp/vc/ws/a.txt && ! test -e /tmp/vc/ws/.git/objects/info/alternates" ||
+  fail "the bundled clone step did not clone fresh: $(inside "$b" 'cat /tmp/vc/clone.log' || true)"
+inside "$b" "rm -rf /tmp/vc"
+echo "native-install-it: the installed node's clone step script clones fresh (VM-972)" >&2
 
 # ── 3. upgrade ──
 stop_unit "$a" vibemachine-master

@@ -16,8 +16,10 @@
 # <etc>/vibemachine-node.env (node) — written once, kept on upgrades — the commands vibem, vibem-master and vibem-node
 # in <bin>, and the units vibemachine-master.service / vibemachine-node.service. Running a newer bundle's install.sh
 # upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
-# the units. The bundle carries its own Node.js 22, so nothing else is installed. --memory-max caps each unit (systemd
-# MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a node; kept on upgrades).
+# the units. The bundle carries its own Node.js 22; git, which it needs, is installed with the system's package
+# manager when missing (apt-get, dnf, yum, zypper, apk, pacman; else the install stops naming the command, VM-1849).
+# --memory-max caps each unit (systemd MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a
+# node; kept on upgrades).
 #
 # Service user (VM-1665): a new install runs its services as the system user vibemachine (created here, put in the
 # docker group when Docker is installed); root is needed only for this script. An upgrade keeps the install's user;
@@ -160,6 +162,39 @@ if [ -n "$existing_role" ] && [ "$existing_role" != "$role" ]; then
 fi
 if [ "$role" = node ] && [ ! -f "$data/node/node.json" ] && { [ -z "$master_url" ] || [ -z "$join_token" ]; }; then
   die "role node needs --master <url> --token <join token> for the first install"
+fi
+
+# ── git (VM-1849) ───────────────────────────────────────────────────────────
+# The built-in git provider (master) and every run's clone (node) call git; the bundle does not carry it. Missing:
+# installed with the system's package manager, else the install stops and names the command to run.
+if ! command -v git >/dev/null 2>&1; then
+  git_cmd=""
+  if command -v apt-get >/dev/null 2>&1; then
+    git_cmd="apt-get install -y git"
+    git_install() { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git; }
+  elif command -v dnf >/dev/null 2>&1; then
+    git_cmd="dnf install -y git"
+    git_install() { dnf install -y -q git; }
+  elif command -v yum >/dev/null 2>&1; then
+    git_cmd="yum install -y git"
+    git_install() { yum install -y -q git; }
+  elif command -v zypper >/dev/null 2>&1; then
+    git_cmd="zypper install -y git"
+    git_install() { zypper --non-interactive --quiet install git; }
+  elif command -v apk >/dev/null 2>&1; then
+    git_cmd="apk add git"
+    git_install() { apk add -q git; }
+  elif command -v pacman >/dev/null 2>&1; then
+    git_cmd="pacman -S --noconfirm git"
+    git_install() { pacman -S --noconfirm --needed git; }
+  fi
+  if [ -n "$git_cmd" ] && [ "$(id -u)" = 0 ]; then
+    echo "git is missing (VibeMachine's git provider and the runs' clones need it): installing it ($git_cmd)"
+    git_install >/dev/null 2>&1 || true
+  fi
+  command -v git >/dev/null 2>&1 ||
+    die "git is missing and could not be installed: run ${git_cmd:-your package manager's install of git} as root, then this installer again"
+  echo "installed $(git --version)"
 fi
 
 # ── Service user ────────────────────────────────────────────────────────────

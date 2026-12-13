@@ -10,6 +10,8 @@
 #   5. --uninstall --purge removes the user it created;
 #   6. the units name the release's run image (VM-1848): vX.Y.Z / vX.Y.Z-rc.N for a release, the nightly's own tag,
 #      VIBEM_RUN_IMAGE at install time, none for a local build's version.
+#   7. git (VM-1849): the plain image has none; with its package mirror gone the install stops naming the command and
+#      writes nothing, with it back the install puts git in (the network for the package mirror is needed).
 # Runs on the host and inside runs (no ports, no mounts). The full bundle flow is scripts/native-install-it.sh.
 #
 #   scripts/native-user-it.sh [debian:bookworm-slim alpine:3.20]
@@ -54,10 +56,26 @@ for image in "${images[@]}"; do
   run_in() { docker exec "$c" sh -c "$1"; }
   inst() { run_in "/tmp/bundle/install.sh --role master --no-start $1"; }
 
-  # 1. A new install: the system user, the docker group, the data.
+  # 7. git (VM-1849): no git and no package mirror → refused with the command; with the mirror → installed.
+  run_in "! command -v git >/dev/null" || fail "$image" "the base image already has git"
+  run_in "if [ -f /etc/apk/repositories ]; then cp /etc/apk/repositories /tmp/repos && : >/etc/apk/repositories; \
+    else mkdir -p /tmp/apt && mv /etc/apt/sources.list.d /tmp/apt/ && mkdir /etc/apt/sources.list.d && \
+    { ! test -f /etc/apt/sources.list || mv /etc/apt/sources.list /tmp/apt/; }; fi"
+  if out="$(inst "" 2>&1)"; then fail "$image" "installed without git: $out"; fi
+  case "$out" in *"git is missing and could not be installed: run apt-get install -y git"* | \
+    *"git is missing and could not be installed: run apk add git"*) ;;
+  *) fail "$image" "no refusal naming the command: $out" ;;
+  esac
+  run_in "test ! -e /opt/vibemachine && test ! -e /etc/vibemachine" || fail "$image" "the refused install wrote files"
+  run_in "if [ -f /tmp/repos ]; then cp /tmp/repos /etc/apk/repositories; \
+    else rm -rf /etc/apt/sources.list.d && mv /tmp/apt/* /etc/apt/; fi"
+
+  # 1. A new install: the system user, the docker group, the data (and git, VM-1849).
   run_in "grep -q '^docker:' /etc/group || (command -v groupadd >/dev/null && groupadd --system docker || addgroup -S docker)"
   out="$(inst "")"
   case "$out" in *"created system user vibemachine"*) ;; *) fail "$image" "no system user created: $out" ;; esac
+  case "$out" in *"installed git version"*) ;; *) fail "$image" "git not installed: $out" ;; esac
+  run_in "git --version >/dev/null" || fail "$image" "no git after the install"
   case "$out" in *"added vibemachine to the docker group"*) ;; *) fail "$image" "not added to the docker group: $out" ;; esac
   run_in "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-master.service" || fail "$image" "unit user"
   run_in "grep -qx VIBEM_INSTALL_USER=vibemachine /etc/vibemachine/install.conf" || fail "$image" "install.conf user"

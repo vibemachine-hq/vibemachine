@@ -1,6 +1,7 @@
 // Retired settings of workflow v2 (VM-1601): every layer reads them as their mapping and names each change.
 import { describe, expect, it } from 'vitest';
 import { runTimings } from '../constants.js';
+import { pinKind, pinsOfKind } from './schema.js';
 import {
   migrateConfigLayer,
   normalizeConfigLayer,
@@ -492,5 +493,72 @@ describe('context thresholds (VM-1679)', () => {
     for (const warn of ['40', '140%', '0%', 500]) {
       expect(validateConfigOverrides({ context_limits: { dev: { warn } } }).ok, String(warn)).toBe(false);
     }
+  });
+});
+
+describe('one agent policy and one pin list (VM-1732)', () => {
+  const COMMIT = 'a'.repeat(40); // a nixpkgs commit
+  const vm = { packages: { project: ['docker-client', 'crane', 'gdb'], agent_policy: 'ask', pins: { gdb: COMMIT } } };
+
+  it('packages.agent_policy → tools.agent_policy of the same layer, packages.pins → tools.pins, with notes', () => {
+    const { doc, changes } = migrateConfigLayer({ ...vm, tools: { pins: { claude: '2.1.325' } } });
+    expect(doc).toEqual({
+      packages: { project: ['docker-client', 'crane', 'gdb'] },
+      tools: { pins: { claude: '2.1.325', gdb: COMMIT }, agent_policy: 'ask' },
+    });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['packages.agent_policy', 'tools.agent_policy'],
+      ['packages.pins', 'tools.pins'],
+    ]);
+    expect(changes[0]!.note).toContain('`packages.agent_policy` ask → `tools.agent_policy`');
+    expect(changes[1]!.note).toContain('one pin list');
+    // The result validates, the effective config is the same, and migrating again changes nothing.
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+    const eff = resolveConfig({ project: vm as never }).config;
+    expect(eff.tools.agent_policy).toBe('ask');
+    expect(eff.tools.pins).toEqual({ gdb: COMMIT });
+    expect(eff.packages.project).toEqual(['docker-client', 'crane', 'gdb']);
+  });
+
+  it("a layer's own tools.agent_policy and tools pins win; a stored null goes; an emptied packages goes", () => {
+    const own = migrateConfigLayer({
+      tools: { agent_policy: 'catalog', pins: { gdb: 'b'.repeat(40) } },
+      packages: { agent_policy: 'allow', pins: { gdb: COMMIT } },
+    });
+    expect(own.doc).toEqual({ tools: { agent_policy: 'catalog', pins: { gdb: 'b'.repeat(40) } } });
+    expect(own.changes[0]!.note).toContain('dropped: `tools.agent_policy` is set in the same layer');
+    expect(own.changes[1]!.note).toContain('`tools.pins` already pinned `gdb`, kept');
+    const nul = migrateConfigLayer({ tools: { agent_policy: null, require: ['playwright'] } });
+    expect(nul.doc).toEqual({ tools: { require: ['playwright'] } });
+    expect(nul.changes.map((c) => c.key)).toEqual(['tools.agent_policy']);
+    // null next to the older key: the older key's value is the layer's policy.
+    expect(migrateConfigLayer({ tools: { agent_policy: null }, packages: { agent_policy: 'allow' } }).doc).toEqual({
+      tools: { agent_policy: 'allow' },
+    });
+  });
+
+  it('the default is one policy (catalog) and tools.pins takes versions and commits, nothing else', () => {
+    expect(resolveConfig({}).config.tools.agent_policy).toBe('catalog');
+    expect(() =>
+      validateConfigOverrides({ tools: { pins: { claude: '2.1.325', 'python3Packages.x': COMMIT } } }),
+    ).not.toThrow();
+    expect(validateConfigOverrides({ tools: { pins: { claude: '2.1.325', 'python3Packages.x': COMMIT } } }).ok).toBe(
+      true,
+    );
+    expect(validateConfigOverrides({ tools: { pins: { claude: 'latest' } } }).ok).toBe(false);
+    // A stored null is migrated on read, so an older layer stays valid.
+    expect(validateConfigOverrides({ tools: { agent_policy: null } }).ok).toBe(true);
+  });
+});
+
+describe('pinKind (VM-1732)', () => {
+  it('tells a tool version from a nixpkgs commit', () => {
+    expect(pinKind('2.1.325')).toBe('version');
+    expect(pinKind('1.0.0-beta.2')).toBe('version');
+    expect(pinKind('0dc498bfe49baeb18b0f9891e800b53bb2603193')).toBe('commit');
+    expect(pinKind('latest')).toBeNull();
+    expect(pinsOfKind({ claude: '2.1.325', gdb: 'c'.repeat(40) }, 'commit')).toEqual({ gdb: 'c'.repeat(40) });
+    expect(pinsOfKind(undefined, 'version')).toEqual({});
   });
 });

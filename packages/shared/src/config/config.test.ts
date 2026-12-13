@@ -101,7 +101,7 @@ describe('defaults', () => {
       require: [],
       preinstall: [],
       project: [],
-      agent_policy: null,
+      agent_policy: 'catalog',
       custom: {},
       conformance: 'on',
       skip: {},

@@ -129,7 +129,7 @@ describe('setting metadata (task 546)', () => {
       'notifications.allow_approvals',
       'notifications.allow_approvals_channels.telegram',
       'terminal.network',
-      'packages.agent_policy',
+      'tools.agent_policy',
       'gates',
       'budget.daily_usd',
     ]) {

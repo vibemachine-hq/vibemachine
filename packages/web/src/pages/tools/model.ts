@@ -240,7 +240,7 @@ export function installLabel(u: Pick<HeldUpdate, 'nodes'>): string {
   return u.nodes.length === 1 ? `Install on ${u.nodes[0]!.node_name}` : `Install on ${u.nodes.length} nodes`;
 }
 
-/** Human labels of `tools.agent_policy` / `packages.agent_policy` (design VM-877: `catalog` reads Allowlist). */
+/** Human labels of `tools.agent_policy` (design VM-877: `catalog` reads Allowlist). */
 export const AGENT_POLICY_LABEL: Record<string, string> = { catalog: 'Allowlist', ask: 'Ask', allow: 'Allow' };
 export const AGENT_POLICY_HINT =
   'Allowlist: packages on the agent allowlist (Advanced (Nix)) are added at once, anything else asks you in the Inbox. Ask: every request asks. Allow: every request is added.';

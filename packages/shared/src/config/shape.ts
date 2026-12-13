@@ -351,11 +351,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "channel": true,
     "shared": true,
     "project": true,
-    "pins": {
-      "*": true
-    },
-    "catalog": true,
-    "agent_policy": true
+    "catalog": true
   },
   "mcp": {
     "dev": true,

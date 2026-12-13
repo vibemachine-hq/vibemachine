@@ -93,6 +93,24 @@ const AutoSleepMinutes = z
 const ToolEntry = z.string().regex(TOOL_ENTRY, 'expected a catalog tool name or nix:<nixpkgs attribute>');
 /** A nixpkgs git commit. */
 export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
+/** An exact tool version (`2.1.325`, `1.0.0-beta.2`). */
+export const TOOL_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
+/** A `tools.pins` value (VM-1732): an exact tool version or a 40-hex nixpkgs commit. */
+export const PIN_VALUE = /^(?:\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?|[0-9a-f]{40})$/;
+
+/** What a `tools.pins` value pins (VM-1732): a tool `version` or a package's nixpkgs `commit`. */
+export function pinKind(value: string): 'version' | 'commit' | null {
+  if (NIXPKGS_REVISION.test(value)) return 'commit';
+  return TOOL_VERSION.test(value) ? 'version' : null;
+}
+
+/** The entries of a pin list of one kind (`version`: tool versions, `commit`: nixpkgs commits). */
+export function pinsOfKind(
+  pins: Readonly<Record<string, string>> | undefined,
+  kind: 'version' | 'commit',
+): Record<string, string> {
+  return Object.fromEntries(Object.entries(pins ?? {}).filter(([, v]) => pinKind(v) === kind));
+}
 /** nixos-26.05 on 2026-11-26 (channels.nixos.org/nixos-26.05/git-revision); `vibem pkg update-nixpkgs` moves it. */
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
@@ -610,12 +628,14 @@ function build() {
       policy: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'), z.enum(TOOL_POLICIES)),
       check_interval_hours: z.number().positive().max(720),
       /**
-       * Exact tool versions a project's runs use instead of the node's `current` (task 280), e.g. `{claude:
-       * "2.1.325"}`; installed on the node when missing and kept by updates while pinned.
+       * The one pin list (VM-1732; `packages.pins` merged into it): a tool name → an exact version a project's runs use
+       * instead of the node's `current` (task 280), e.g. `{claude: "2.1.325"}`, installed when missing and kept by
+       * updates while pinned; a nixpkgs attribute → the 40-hex nixpkgs commit its package is kept at instead of
+       * `packages.nixpkgs` (task 298), e.g. `{postgresql: "<commit>"}`. The value tells which (`pinKind`).
        */
       pins: z.record(
-        z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'),
-        z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected an exact version such as 2.1.325'),
+        z.string().regex(NIX_ATTR, 'expected a tool name or a nixpkgs attribute'),
+        z.string().regex(PIN_VALUE, 'expected an exact version such as 2.1.325 or a 40-hex nixpkgs commit'),
       ),
       /**
        * Tools every run of the project needs besides its provider CLI (task 288), e.g. `[playwright]` for a project's
@@ -634,10 +654,10 @@ function build() {
        */
       project: z.array(ToolEntry).max(500),
       /**
-       * Which packages agents may add during runs without asking (SPEC §17.32.1); null = `packages.agent_policy`
-       * (the legacy name, still honoured). Owner-only like it.
+       * Which tools and packages agents may add during runs without asking (SPEC §17.32.1); the one agent policy
+       * (VM-1732: `packages.agent_policy` migrated into it). Owner-only.
        */
-      agent_policy: z.enum(PACKAGE_AGENT_POLICIES).nullable(),
+      agent_policy: z.enum(PACKAGE_AGENT_POLICIES),
       /**
        * Format-drift conformance (task 217, SPEC §17.31): after an update of claude/codex the node makes one cheap real
        * call with a node login of the provider (none → skipped) and compares its output with the mock's schema;
@@ -675,8 +695,8 @@ function build() {
     }),
     /**
      * Nix packages (SPEC §17.32, task 298): declarative lists every node converges to. `shared` (global layer) goes
-     * into every node's shared profile, `project` (effective per project) into the project's profile; `pins` keep a
-     * package at another nixpkgs commit than `nixpkgs` (global).
+     * into every node's shared profile, `project` (effective per project) into the project's profile; pins live in
+     * `tools.pins` (a 40-hex commit keeps a package at another nixpkgs commit than `nixpkgs`, VM-1732).
      */
     packages: obj({
       nixpkgs: z.string().regex(NIXPKGS_REVISION, 'expected a 40-hex nixpkgs commit'),
@@ -684,13 +704,8 @@ function build() {
       channel: z.string().regex(/^(nixos|nixpkgs)-[a-z0-9.-]{1,40}$/, 'expected a channel such as nixos-26.05'),
       shared: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute such as ripgrep')).max(500),
       project: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute such as ripgrep')).max(500),
-      pins: z.record(
-        z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute'),
-        z.string().regex(NIXPKGS_REVISION, 'expected a 40-hex nixpkgs commit'),
-      ),
-      /** Packages agents may add during runs without approval under `agent_policy: catalog`. */
+      /** Packages agents may add during runs without approval under `tools.agent_policy: catalog`. */
       catalog: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute')).max(1000),
-      agent_policy: z.enum(PACKAGE_AGENT_POLICIES),
     }),
     /** MCP catalog names enabled per session mode (controller/chat sessions too, task 350). */
     mcp: byRunMode(z.array(z.string().min(1))),
@@ -1524,7 +1539,7 @@ export const DEFAULT_CONFIG: Config = {
     require: [],
     preinstall: [],
     project: [],
-    agent_policy: null,
+    agent_policy: 'catalog',
     conformance: 'on',
     custom: {},
     skip: {},
@@ -1535,7 +1550,6 @@ export const DEFAULT_CONFIG: Config = {
     channel: 'nixos-26.05',
     shared: [],
     project: [],
-    pins: {},
     catalog: [
       'ripgrep',
       'fd',
@@ -1558,7 +1572,6 @@ export const DEFAULT_CONFIG: Config = {
       'gnumake',
       'protobuf',
     ],
-    agent_policy: 'catalog',
   },
   mcp: {
     dev: ['context7', 'gitea'],
