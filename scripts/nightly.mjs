@@ -90,19 +90,26 @@ export const FALLBACK_CRON = '47 2 * * *';
 
 /**
  * Whether a fallback run (VM-1563) goes ahead (pure): only when no other Nightly run of the workflow started since
- * `since` (the night's start, 00:00 UTC) — cancelled ones do not count. Its own run is passed over.
- * @param {{runs: {id: number, event?: string, created_at?: string, conclusion?: string | null, html_url?: string}[] | undefined, ownId?: string | number, since: string}} input
+ * `since` (the night's start, 00:00 UTC) for the same develop head `head` — cancelled ones do not count. Its own run
+ * is passed over. A run of the night on an older head does not count (VM-1837): develop moved after it, the new head
+ * is untested, and a fallback that skipped it would leave a red `Nightly gate` ("no green one before") on it.
+ * @param {{runs: {id: number, event?: string, created_at?: string, conclusion?: string | null, head_sha?: string, html_url?: string}[] | undefined, ownId?: string | number, since: string, head?: string}} input
+ *   `head`: the commit this run tests; without it every run of the night counts.
  * @returns {{go: true} | {go: false, reason: string}}
  */
-export function decideFallback({ runs, ownId, since }) {
+export function decideFallback({ runs, ownId, since, head }) {
   const earlier = (runs ?? []).filter(
-    (r) => String(r.id) !== String(ownId ?? '') && String(r.created_at ?? '') >= since && r.conclusion !== 'cancelled',
+    (r) =>
+      String(r.id) !== String(ownId ?? '') &&
+      String(r.created_at ?? '') >= since &&
+      r.conclusion !== 'cancelled' &&
+      (!head || r.head_sha === head),
   );
   if (!earlier.length) return { go: true };
   const r = earlier.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))[0];
   return {
     go: false,
-    reason: `fallback: tonight's Nightly ran already (run ${r.id}, ${r.event ?? 'unknown event'}, ${r.created_at})`,
+    reason: `fallback: tonight's Nightly ran already${head ? ` on ${GATE_BRANCH} ${head.slice(0, 8)}` : ''} (run ${r.id}, ${r.event ?? 'unknown event'}, ${r.created_at})`,
   };
 }
 
@@ -178,6 +185,7 @@ async function main() {
       runs: (await runs.json()).workflow_runs,
       ownId: process.env.GITHUB_RUN_ID,
       since,
+      head,
     });
     out = f.go
       ? { ...out, reason: `fallback (no Nightly ran tonight): ${out.reason}` }
