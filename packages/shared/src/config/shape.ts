@@ -44,25 +44,29 @@ export const CONFIG_SHAPE: ConfigShape = {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true
+      "max_run_minutes": true,
+      "finish_timeout_minutes": true
     },
     "test": {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true
+      "max_run_minutes": true,
+      "finish_timeout_minutes": true
     },
     "merge": {
       "provider": true,
       "model": true,
       "effort": true,
-      "max_run_minutes": true
+      "max_run_minutes": true,
+      "finish_timeout_minutes": true
     },
     "research": {
       "provider": true,
       "model": true,
       "effort": true,
       "max_run_minutes": true,
+      "finish_timeout_minutes": true,
       "enabled": true,
       "concurrency": true,
       "max_tasks": true,
@@ -74,6 +78,7 @@ export const CONFIG_SHAPE: ConfigShape = {
       "model": true,
       "effort": true,
       "max_run_minutes": true,
+      "finish_timeout_minutes": true,
       "enabled": true,
       "concurrency": true,
       "max_tasks": true,

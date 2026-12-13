@@ -127,7 +127,7 @@ still works),
 release is not healthy either — restore it with `vibem-master restore`). Paths come from
 `/etc/vibemachine/install.conf` (written by `install.sh`). `--no-restart` only installs (no restart, health check or
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
-Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs, it waits for the active ones to end): the restart ends its sessions.
+Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs, it waits for the active ones to end; add `--finish` to have each running run finish its current task and end instead of working on): the restart ends its sessions.
 
 ## Moving to a new install
 

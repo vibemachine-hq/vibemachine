@@ -56,6 +56,7 @@ import {
   accountLimitedUntil,
   providerNearLimit,
   SOFT_STOP_MS,
+  FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
@@ -271,6 +272,8 @@ export function sessionContextWindow(
 
 /** Runs that count toward run caps (SPEC §7: controllers and chats do not). */
 const WORK_RUN_MODES = new Set(['dev', 'test', 'merge']);
+/** The modes "Finish and stop" applies to (VM-1713): runs that work on tasks (not controller or chat sessions). */
+const FINISH_MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
 
 /**
  * How activity summaries name a run (task 435): its kind and the short id the UI shows (`dev run 4X9964`,
@@ -1183,6 +1186,151 @@ export class RunService {
   }
 
   /**
+   * "Finish and stop" (VM-1713, SPEC §17.19): a running work run is steered to finish its current task (tests, commit,
+   * push, `vibem task review` or a handoff), take no new one and end. It is stamped `stamps.finish_request`: task
+   * start/next of a task it has not claimed answers 409 `finish_requested`, a succeeded end says "finished on request"
+   * and {@link finishSoftStops} gives it a soft stop (kind `finish`) after `modes.<mode>.finish_timeout_minutes`. A
+   * session without live input (Codex exec) is stamped all the same (`delivered: false`): its next `vibem next` tells
+   * it. Asking again while one is pending changes nothing; an ended run answers 409.
+   */
+  async requestFinish(run: Run, actor: string, why?: string): Promise<Run> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (ENDED_RUN_STATUSES.has(fresh.status)) {
+      throw HttpError.conflict(`run ${fresh.id} already ended (${fresh.status})`);
+    }
+    if (!(FINISH_MODES as readonly string[]).includes(fresh.mode)) {
+      throw HttpError.conflict(
+        `run ${fresh.id} is a ${fresh.mode} session: only task runs (${FINISH_MODES.join(', ')}) finish their task; stop it instead`,
+        { reason: 'not_work_run' },
+      );
+    }
+    if (fresh.status !== 'running') {
+      throw HttpError.conflict(
+        `run ${fresh.id} is ${fresh.status}: only a running run can finish and stop; stop it instead`,
+        {
+          reason: 'not_running',
+        },
+      );
+    }
+    if (fresh.stamps?.finish_request) return fresh;
+    const reason = why ?? `requested by ${stopActorText(actor)}`;
+    const task = this.currentTaskOf(fresh);
+    let minutes = FINISH_TIMEOUT_DEFAULT_MINUTES;
+    try {
+      const mode = this.config(this.projectOf(fresh)).modes[fresh.mode as (typeof FINISH_MODES)[number]];
+      minutes = mode.finish_timeout_minutes ?? FINISH_TIMEOUT_DEFAULT_MINUTES;
+    } catch {
+      // an invalid config keeps the default
+    }
+    const text = finishRequestMessage(task?.key ?? null, stopActorText(actor));
+    let undelivered: string | null = null;
+    try {
+      if (!this.dispatcher?.steer) throw new Error('this master cannot reach the run on its node');
+      await this.dispatcher.steer(fresh, text, 'system');
+    } catch (err) {
+      undelivered = err instanceof Error ? err.message : String(err);
+    }
+    const latest = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+    if (ENDED_RUN_STATUSES.has(latest.status)) return latest;
+    const at = this.now();
+    const updated = this.opts.repos.runs.update(run.id, {
+      stamps: {
+        ...latest.stamps,
+        finish_request: {
+          actor,
+          reason,
+          task_key: task?.key ?? null,
+          at: new Date(at).toISOString(),
+          until: new Date(at + minutes * 60_000).toISOString(),
+          ...(undelivered ? { delivered: false as const } : {}),
+        },
+      },
+    }) as Run;
+    const what = task ? `finishing ${task.key}` : 'finishing';
+    this.opts.runLog?.record(run.id, {
+      step: 'session',
+      state: 'info',
+      output:
+        `Finish and stop ${reason}: ${what}, then the run ends (no new task; a soft stop after ${minutes} min)` +
+        (undelivered ? `; the steer was not delivered (${undelivered}), its next \`vibem next\` tells it` : ''),
+    });
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary:
+        `${runLabel(run)}: ${what}, stops after this task (${reason}; soft stop after ${minutes} min)` +
+        (undelivered ? `; the steer was not delivered (${undelivered})` : ''),
+      data: {
+        text,
+        finish_request: { actor, reason, task_key: task?.key ?? null, minutes },
+        ...(undelivered ? { delivered: false, error: undelivered } : {}),
+      } as unknown as JsonObject,
+    });
+    return updated;
+  }
+
+  /**
+   * Cancel of "Finish and stop" (VM-1713): the stamp goes and the run is told to carry on (best effort: a session
+   * without live input just gets tasks again). A run without a pending request answers 409.
+   */
+  async cancelFinish(run: Run, actor: string): Promise<Run> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (ENDED_RUN_STATUSES.has(fresh.status)) {
+      throw HttpError.conflict(`run ${fresh.id} already ended (${fresh.status})`);
+    }
+    const pending = fresh.stamps?.finish_request;
+    if (!pending) {
+      throw HttpError.conflict(`run ${fresh.id} has no pending "Finish and stop"`, { reason: 'no_finish_request' });
+    }
+    if (fresh.stamps?.soft_stop) {
+      throw HttpError.conflict(`run ${fresh.id} is already being stopped (${fresh.stamps.soft_stop.reason})`, {
+        reason: 'stopping',
+      });
+    }
+    const updated = this.opts.repos.runs.update(run.id, { unstamp: ['finish_request'] }) as Run;
+    const text = finishCancelMessage(stopActorText(actor));
+    let undelivered: string | null = null;
+    if (fresh.status === 'running' && this.dispatcher?.steer && pending.delivered !== false) {
+      try {
+        await this.dispatcher.steer(fresh, text, 'system');
+      } catch (err) {
+        undelivered = err instanceof Error ? err.message : String(err);
+      }
+    }
+    this.opts.runLog?.record(run.id, {
+      step: 'session',
+      state: 'info',
+      output: `Finish and stop cancelled by ${stopActorText(actor)}: the run carries on`,
+    });
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: Finish and stop cancelled by ${stopActorText(actor)}; carries on`,
+      data: {
+        text,
+        finish_request: null,
+        ...(undelivered ? { delivered: false, error: undelivered } : {}),
+      } as unknown as JsonObject,
+    });
+    return updated;
+  }
+
+  /** The task a run works on now: its last claimed task still in progress (VM-1713), else null. */
+  private currentTaskOf(run: Run): Task | null {
+    for (const id of [...run.task_ids].reverse()) {
+      const task = this.opts.repos.tasks.get(id) as Task | undefined;
+      if (task?.status === 'in_progress') return task;
+    }
+    return null;
+  }
+
+  /**
    * Context thresholds of unattended runs (VM-1679, `context_limits.<mode>`), checked as the transcript reports the
    * session's context: past `warn` the run is steered once to finish its step, commit, push, hand over and end
    * (`stamps.context_warn`; no new task, a succeeded end says "context limit"); past `critical` it gets a soft stop
@@ -1281,6 +1429,35 @@ export class RunService {
     const now = this.now();
     const out: Run[] = [];
     for (const run of this.opts.repos.runs.list({ status: 'running' }) as Run[]) {
+      // "Finish and stop" past its limit (VM-1713): the soft stop's 2 minutes to commit and hand off, then the stop.
+      const finish = run.stamps?.finish_request;
+      if (
+        finish &&
+        !run.stamps.soft_stop &&
+        Date.parse(finish.until) <= now &&
+        !this.opts.repos.runs.stopRequest(run.id)
+      ) {
+        const minutes = Math.round((Date.parse(finish.until) - Date.parse(finish.at)) / 60_000);
+        this.opts.runLog?.record(run.id, {
+          step: 'session',
+          state: 'info',
+          output: `Finish and stop: still running after ${minutes} min; soft stop (${SOFT_STOP_MS / 60_000} min to commit and hand off)`,
+        });
+        try {
+          await this.softStop(
+            run,
+            'finish',
+            finish.actor,
+            `finish and stop ${finish.reason}: not finished after ${minutes} min`,
+          );
+        } catch (err) {
+          this.opts.log?.('the finish-and-stop timeout failed', {
+            run_id: run.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+        continue;
+      }
       const soft = run.stamps?.soft_stop;
       if (!soft || Date.parse(soft.until) > now || this.opts.repos.runs.stopRequest(run.id)) continue;
       try {
@@ -3499,7 +3676,29 @@ function describeControl(a: RunControlAction): string {
   }
 }
 
-/** The steer message of a soft stop (VM-1656). */
+/** The steer of "Finish and stop" (VM-1713). */
+export function finishRequestMessage(taskKey: string | null, by: string): string {
+  const what = taskKey ? `finish ${taskKey}` : 'finish the task you are working on';
+  return (
+    `[VibeMachine] ${whoAsked(by)} asked you to stop after the current task: ${what} (tests, commit, push, ` +
+    '`vibem task review` or a handoff), take no new task (`vibem next` answers `finish_requested`), write the run ' +
+    'summary, then end the run.'
+  );
+}
+
+/** The steer when "Finish and stop" is cancelled (VM-1713). */
+export function finishCancelMessage(by: string): string {
+  return `[VibeMachine] Carry on: ${whoAsked(by).toLowerCase()} cancelled the request to stop after the current task. Take tasks as usual.`;
+}
+
+/** `The owner`, `The project controller`, `The Controller`, `The master`, `Run …` (who of {@link stopActorText}). */
+function whoAsked(by: string): string {
+  if (by === 'the master') return 'The master';
+  if (by === 'Controller') return 'The Controller';
+  if (by === 'owner' || by === 'project controller') return `The ${by}`;
+  return by.charAt(0).toUpperCase() + by.slice(1);
+}
+
 /** The steer of a work run past its context warning (VM-1679). */
 export function contextWarnMessage(used: number, window: number | null, warn: number): string {
   const k = (n: number) => `${Math.round(n / 1000)}k`;
@@ -3510,6 +3709,7 @@ export function contextWarnMessage(used: number, window: number | null, warn: nu
   );
 }
 
+/** The steer message of a soft stop (VM-1656). */
 export function softStopMessage(why: string): string {
   return (
     `[VibeMachine] Stop now (${why}): commit your work, write the handoffs of your tasks and the run summary, then ` +

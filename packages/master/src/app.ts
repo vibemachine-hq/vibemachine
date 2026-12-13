@@ -163,6 +163,7 @@ import {
   runBranch,
   runStartRepo,
   selectMode,
+  stopActorText,
 } from './runs/index.js';
 import { RunSalvage } from './runs/salvage.js';
 import { recordProxyPush, type PushedRuns } from './runs/git-status.js';
@@ -5274,6 +5275,10 @@ export async function buildApp({
           ...(updateDigest ? { digest: updateDigest } : {}),
           allowInsecure,
           now,
+          // Update with --finish (VM-1713): the running task runs finish their current task first.
+          ...(runService
+            ? { finishRun: (run: Run, actor: string, why: string) => runService.requestFinish(run, actor, why) }
+            : {}),
         });
         // Runs in the node update queue (VM-1130); `jobs` hands the registration and the enqueues to it.
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
@@ -5317,6 +5322,10 @@ export async function buildApp({
           nodeLogService,
           () => inboxService,
           runService ? (node, active) => runService.nodeMemoryAccount(node, active) : undefined,
+          // Drain with "Finish and stop" (VM-1713).
+          runService
+            ? (run, actor) => runService.requestFinish(run, actor, `requested by ${stopActorText(actor)} (node drain)`)
+            : undefined,
         );
         // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
         // orphan reaping when a node connects and every few minutes.

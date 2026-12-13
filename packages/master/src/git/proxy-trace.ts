@@ -3,7 +3,8 @@
  * master was unknowable without the owner-only `/system/git-proxy` and the master log. The proxy now writes short lines
  * into the run's system log (step `git`, `vibem run log <run> --system`): the ref advertisement served (status, ms), a
  * pack transfer queued (position), admitted (waited ms), refused, given up by the client while it waited, and ended
- * (outcome, bytes down/up, ms). Lines name the repo and the service, never a token or URL; the node's own token
+ * (outcome, bytes down/up, ms), and on a stall, a cut or a client that gave up the proxy's view of it (VM-1716: upstream
+ * bytes read vs written to the client, last read/write, the sockets' kernel queues). Lines name the repo and the service, never a token or URL; the node's own token
  * (post-run push, SSH repos, VM-963) traces under the run it serves, marked `node`. At most {@link TRACE_MAX_LINES} per
  * run and repo in {@link TRACE_WINDOW_MS}; then one line says the rest is left out.
  */
@@ -44,6 +45,8 @@ export interface GitProxyOpTrace {
   /** The upstream answered (`status`) or failed (`error`). */
   upstream(status: number | undefined, error?: string): void;
   bytes(direction: 'down' | 'up', n: number): void;
+  /** The proxy's own view of a stalled, cut or abandoned transfer (VM-1716: bytes read vs written, queues). */
+  view(detail: string): void;
   /** The transfer ended (once; later calls are no-ops). */
   ended(outcome: GitProxyOutcome, reason?: string): void;
 }
@@ -149,6 +152,7 @@ export class GitProxyTracer {
         if (direction === 'down') down += n;
         else up += n;
       },
+      view: (detail) => line('warn', `${name} ${detail}`),
       ended: (outcome, reason) => {
         if (done) return;
         done = true;

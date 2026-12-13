@@ -1276,12 +1276,12 @@ function ciRunOf(r: GhWorkflowRun, failedJobs: string[] = []): CiRunInfo {
   };
 }
 
-/** A workflow named by its path (`.github/workflows/nightly.yml`) as GitHub's API takes it: the file name or id. */
 /** `nightly.yml` of a run's `path` (`.github/workflows/nightly.yml`, sometimes with `@<ref>`; VM-1710), or ''. */
 export function workflowFileOf(path: string | null | undefined): string {
   return (path ?? '').split('@')[0]!.trim().split('/').pop() ?? '';
 }
 
+/** A workflow named by its path (`.github/workflows/nightly.yml`) as GitHub's API takes it: the file name or id. */
 function workflowFile(workflow: string): string {
   return workflow.trim().split('/').pop() ?? workflow;
 }

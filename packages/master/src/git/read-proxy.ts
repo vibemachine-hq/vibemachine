@@ -15,14 +15,16 @@
  * gets a busy message git prints ({@link busyReply}), and a slot ends after `git.proxy_op_timeout_min`.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { request as httpsRequest } from 'node:https';
+import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { checkPush, parseReceivePack, refusalResponse, withNoThin, type ReceivePackRequest } from './receive-pack.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
+import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
 import { sshRemote } from './ssh.js';
 
@@ -429,15 +431,24 @@ async function serve(
     return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send, grant.node);
   }
   if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
-  forward(
-    request,
-    reply,
-    target!,
-    found.authorization,
-    undefined,
-    op ? (status, error) => op.upstream(status, error) : undefined,
-    slot,
-  );
+  const upstreamDone = op ? (status: number | undefined, error?: string) => op.upstream(status, error) : undefined;
+  const spoolMb = uploadPackSpoolMb();
+  if (spoolMb > 0 && request.method === 'POST' && /\/git-upload-pack(?:\?|$)/.test(request.url)) {
+    // A fetch's pack is read from the upstream at full speed and retried when it is cut short (VM-1716).
+    const limits = {
+      maxBytes: spoolMb << 20,
+      maxMs: UPLOAD_PACK_SPOOL_MAX_MS,
+      attempts: UPLOAD_PACK_ATTEMPTS,
+      retryDelayMs: 1000,
+    };
+    return forwardUploadPack(request, reply, target!, found.authorization, upstreamDone, slot, limits).catch((err) => {
+      request.log.warn({ err }, 'git proxy upload-pack failed');
+      slot?.release('error', err instanceof Error ? err.message : String(err));
+      if (!reply.raw.headersSent) reply.raw.writeHead(502);
+      reply.raw.end();
+    });
+  }
+  forward(request, reply, target!, found.authorization, undefined, upstreamDone, slot);
 }
 
 /** A slot (or none, without a limiter) whose bytes and end also go to the run's trace (VM-1570). */
@@ -451,6 +462,10 @@ function tracedSlot(inner: GitProxySlot | undefined, op: GitProxyOpTrace): GitPr
     release: (outcome = 'ok', reason) => {
       inner?.release(outcome, reason);
       op.ended(outcome, reason);
+    },
+    view: (detail) => {
+      inner?.view?.(detail);
+      op.view(detail);
     },
   };
 }
@@ -551,7 +566,30 @@ function forward(
   reply.hijack();
   const res = reply.raw;
   const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+  // A fetch's pack answer is watched for an upstream that stops sending mid-answer (VM-1716); every traced transfer
+  // records the proxy's view when it is stalled, cut or abandoned by the client.
+  const fetchPack = isFetchPack(request);
+  let answer: IncomingMessage | undefined;
+  let stalled: string | undefined;
+  const watch =
+    slot || fetchPack
+      ? watchTransfer(
+          request,
+          res,
+          slot,
+          fetchPack ? upstreamIdleMs() : undefined,
+          () => upstreamSide(up, answer),
+          (r) => {
+            stalled = r;
+            // The view first: it shows the upstream connection as the stall found it.
+            watch?.tell(r);
+            up.destroy(new Error(r));
+          },
+        )
+      : undefined;
   const up = send(target, { method: request.method, headers, timeout: 120_000 }, (ures: IncomingMessage) => {
+    answer = ures;
+    watch?.upstream(ures);
     const out: Record<string, string> = {};
     for (const h of ['content-type', 'cache-control', 'expires', 'pragma', 'content-encoding']) {
       const v = ures.headers[h];
@@ -589,11 +627,33 @@ function forward(
     res.writeHead(ures.statusCode === 401 ? 502 : (ures.statusCode ?? 502), out);
     // Streamed with backpressure (VM-857): never more than the socket buffers in memory.
     if (slot) ures.on('data', (chunk: Buffer) => slot.bytes('down', chunk.length));
+    if (watch) ures.on('data', (chunk: Buffer) => (watch.view.read(chunk.length), watch.view.wrote(chunk.length)));
     ures.pipe(res);
-    ures.on('end', () => done?.(ures.statusCode));
+    ures.on('end', () => {
+      watch?.stop();
+      done?.(ures.statusCode);
+    });
+    // pipe() never ends the client's answer when the upstream connection is cut mid-answer: without this the client
+    // waited for bytes that could no longer come until its own stall timeout (VM-1716).
+    ures.on('error', (err) => {
+      // Our own destroy after the client went away (res 'close' below) is the client's end, not the upstream's.
+      if (res.destroyed) return;
+      const reason = stalled ?? `upstream connection cut mid-answer: ${err.message}`;
+      watch?.stop();
+      watch?.tell(stalled ?? 'upstream connection cut');
+      done?.(undefined, reason);
+      slot?.release('error', stalled ?? err.message);
+      res.destroy(err);
+    });
   });
-  up.on('timeout', () => up.destroy(new Error('upstream timed out')));
+  up.on('timeout', () => {
+    // A client that takes no bytes pauses the upstream read: that is the client's stall, not the upstream's.
+    if (res.writableNeedDrain) return;
+    up.destroy(new Error('upstream timed out'));
+  });
   up.on('error', (err) => {
+    watch?.stop();
+    if (stalled) watch?.tell(stalled);
     done?.(undefined, err.message);
     slot?.release('error', err.message);
     if (!res.headersSent) res.writeHead(502);
@@ -610,6 +670,323 @@ function forward(
     if (slot) stream.on('data', (chunk: Buffer) => slot.bytes('up', chunk.length));
     stream.pipe(up);
   } else up.end();
+}
+
+/** `POST …/git-upload-pack`: a fetch's pack answer. */
+function isFetchPack(request: FastifyRequest): boolean {
+  return request.method === 'POST' && /\/git-upload-pack(?:\?|$)/.test(request.url);
+}
+
+/**
+ * How long a fetch's upstream may send nothing (before or during its answer) while the client takes every byte:
+ * `VIBEM_GIT_PROXY_IDLE_S` (default 30). Well under the node's clone watchdog (no progress for 120 s), so a stalled
+ * upstream ends at the proxy with a named reason (VM-1716). Git's upload-pack sends keep-alive packets every 5 s while
+ * it prepares a pack, so silence this long is a stall.
+ */
+export function upstreamIdleMs(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.VIBEM_GIT_PROXY_IDLE_S);
+  return (Number.isFinite(n) && n > 0 ? n : 30) * 1000;
+}
+
+function upstreamSide(up: { socket?: Socket | null } | undefined, answer?: IncomingMessage) {
+  const state = !answer
+    ? 'no answer yet'
+    : answer.complete
+      ? 'answer complete'
+      : answer.destroyed
+        ? 'connection closed'
+        : 'answer open';
+  return { ports: portsOf(up?.socket), state };
+}
+
+interface TransferWatch {
+  view: TransferView;
+  /** The upstream answer arrived: its socket's ports are kept for the view. */
+  upstream(answer: IncomingMessage): void;
+  /** Records the proxy's view once (stalled, cut, client gone, client not reading). */
+  tell(why: string): void;
+  /** A new upstream try (VM-1716 retries): idle time and upstream bytes count from now, the check runs again. */
+  restart(): void;
+  stop(): void;
+}
+
+/**
+ * Watches one traced pack transfer (VM-1716). Every `idleMs / 4` (≤ 5 s) it checks: an upstream that sent nothing for
+ * `idleMs` while the client took every byte is stalled (`onStall`: the caller ends or retries it and records the view
+ * with {@link TransferWatch.tell}); a client that took no
+ * bytes for twice that (the answer waits for `drain`) gets the view recorded while its connection is still open, so
+ * the kernel's send queue shows whether the bytes sit at the master. A client that goes away before the answer is
+ * complete records the view too. `idleMs` undefined: no stall check, only the views.
+ */
+function watchTransfer(
+  request: FastifyRequest,
+  res: ServerResponse,
+  slot: GitProxySlot | undefined,
+  idleMs: number | undefined,
+  upstream: () => { ports?: Ports; state: string },
+  onStall: (reason: string) => void,
+): TransferWatch {
+  const view = new TransferView();
+  const clientPorts = portsOf(res.socket);
+  let upstreamPorts: Ports | undefined;
+  // Idle time counts from the request, and again from each drain (a paused read is the client's wait, not upstream's).
+  let since = Date.now();
+  let drainWait: number | undefined;
+  const watchMs = idleMs ?? upstreamIdleMs();
+  const tell = (why: string) => {
+    const up = upstream();
+    const line = view.describe(
+      why,
+      { ports: clientPorts, buffered: res.writableLength, needDrain: res.writableNeedDrain },
+      { ports: up.ports ?? upstreamPorts, state: up.state },
+    );
+    if (!line) return;
+    request.log.warn({ git_proxy: { view: line } }, 'git proxy transfer view');
+    slot?.view?.(line);
+  };
+  const onDrain = () => {
+    since = Date.now();
+    drainWait = undefined;
+  };
+  const check = () => {
+    const now = Date.now();
+    if (res.writableNeedDrain) {
+      drainWait ??= now;
+      if (now - drainWait >= 2 * watchMs) tell(`the client has taken no bytes for ${secs(now - drainWait)}`);
+      return;
+    }
+    if (idleMs === undefined) return;
+    const idle = now - Math.max(view.lastReadAt ?? 0, since);
+    if (idle < idleMs) return;
+    stop();
+    onStall(
+      `upstream stalled: no bytes for ${secs(idle)}${view.bytesRead ? ` after ${sizeText(view.bytesRead)}` : ''}`,
+    );
+  };
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const start = () => {
+    timer = setInterval(check, Math.max(20, Math.min(5000, Math.floor(watchMs / 4))));
+    timer.unref?.();
+  };
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = undefined;
+  };
+  start();
+  res.on('drain', onDrain);
+  res.on('close', () => {
+    stop();
+    res.off('drain', onDrain);
+    if (!res.writableFinished) tell('client gone');
+  });
+  return {
+    view,
+    upstream: (answer) => {
+      upstreamPorts = portsOf(answer.socket);
+    },
+    tell,
+    restart: () => {
+      stop();
+      view.restartUpstream();
+      upstreamPorts = undefined;
+      since = Date.now();
+      if (!res.destroyed) start();
+    },
+    stop,
+  };
+}
+
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+
+/** At most this much of a fetch's pack is held in memory before it goes to the client (VM-1716). */
+export const UPLOAD_PACK_SPOOL_MAX_BYTES = 96 << 20;
+
+/**
+ * The spool limit in MiB: `VIBEM_GIT_PROXY_SPOOL_MB` (default 96); 0 streams every fetch pack as before VM-1716 (no
+ * retry), the switch for an installation where holding packs in memory does not fit.
+ */
+export function uploadPackSpoolMb(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.VIBEM_GIT_PROXY_SPOOL_MB;
+  const n = raw === undefined || raw.trim() === '' ? UPLOAD_PACK_SPOOL_MAX_BYTES >> 20 : Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 1024) : 0;
+}
+/** Spooling ends after this long: the rest streams, so a client never waits near its own stall timeout (120 s). */
+export const UPLOAD_PACK_SPOOL_MAX_MS = 60_000;
+/** Upstream tries of a fetch's pack while nothing has gone to the client yet. */
+export const UPLOAD_PACK_ATTEMPTS = 3;
+
+/**
+ * A fetch's pack (`POST …/git-upload-pack`, VM-1716). The request body (wants/haves, small) is held, the upstream's
+ * answer is read at full speed into memory and only then sent to the client; when the upstream cuts the answer short
+ * (seen with GitHub: clones stopped at ~44 of 51 MiB and the client waited forever), the request is sent again, up to
+ * {@link UPLOAD_PACK_ATTEMPTS} times. A pack over {@link UPLOAD_PACK_SPOOL_MAX_BYTES} or slower than
+ * {@link UPLOAD_PACK_SPOOL_MAX_MS} switches to streaming (with backpressure, as before) and is not retried after that;
+ * a cut then ends the client's answer at once instead of leaving it hanging.
+ */
+export async function forwardUploadPack(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  target: URL,
+  auth: string | undefined,
+  done?: (status: number | undefined, error?: string) => void,
+  slot?: GitProxySlot,
+  limits: { maxBytes: number; maxMs: number; attempts: number; retryDelayMs: number; idleMs?: number } = {
+    maxBytes: UPLOAD_PACK_SPOOL_MAX_BYTES,
+    maxMs: UPLOAD_PACK_SPOOL_MAX_MS,
+    attempts: UPLOAD_PACK_ATTEMPTS,
+    retryDelayMs: 1000,
+  },
+): Promise<void> {
+  const raw = await readBody(request, 64 << 20);
+  reply.hijack();
+  const res = reply.raw;
+  if (raw.over) {
+    done?.(undefined, 'the fetch request is over 64 MiB');
+    slot?.release('error', 'the fetch request is over 64 MiB');
+    res.writeHead(413);
+    return void res.end();
+  }
+  const headers: Record<string, string> = {
+    'user-agent': String(request.headers['user-agent'] ?? 'git/vibem-proxy'),
+    ...(auth ? { authorization: auth } : {}),
+    'content-length': String(raw.body.length),
+  };
+  for (const h of ['content-type', 'content-encoding', 'accept', 'git-protocol']) {
+    const v = request.headers[h];
+    if (typeof v === 'string') headers[h] = v;
+  }
+  slot?.bytes('up', raw.body.length);
+  const send = target.protocol === 'https:' ? httpsRequest : httpRequest;
+  let current: ReturnType<typeof httpRequest> | undefined;
+  let answer: IncomingMessage | undefined;
+  let stalled: string | undefined;
+  let clientGone = false;
+  let streaming = false;
+  const watch = watchTransfer(
+    request,
+    res,
+    slot,
+    limits.idleMs ?? upstreamIdleMs(),
+    () => upstreamSide(current, answer),
+    (reason) => {
+      stalled = reason;
+      // While spooling the try is repeated (its own trace line); once streaming the view shows the connection as is.
+      if (streaming) watch.tell(reason);
+      current?.destroy(new Error(reason));
+    },
+  );
+  res.on('close', () => {
+    clientGone = !res.writableFinished;
+    current?.destroy();
+  });
+  // The client sees nothing while the pack is spooled: tries and spooling together end `maxMs` after the first try,
+  // then the answer streams, so the client's own stall watchdog (120 s) never fires first (VM-1716).
+  const deadline = Date.now() + limits.maxMs;
+  type Outcome = { kind: 'done' } | { kind: 'retry'; reason: string };
+  for (let attempt = 1; ; attempt++) {
+    stalled = undefined;
+    answer = undefined;
+    watch.restart();
+    const outcome = await new Promise<Outcome>((resolve) => {
+      let settled = false;
+      const settle = (o: Outcome) => {
+        if (settled) return;
+        settled = true;
+        resolve(o);
+      };
+      streaming = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // The answer cut short: retried while nothing went to the client, else the client's answer ends with it.
+      const cut = (cause: string) => {
+        if (settled) return;
+        if (timer) clearTimeout(timer);
+        const reason = stalled ?? cause;
+        if (clientGone || res.destroyed) return settle({ kind: 'done' });
+        if (!streaming) return settle({ kind: 'retry', reason });
+        watch.stop();
+        watch.tell(stalled ?? 'upstream connection cut');
+        done?.(undefined, stalled ?? `upstream connection cut mid-answer: ${reason}`);
+        slot?.release('error', reason);
+        res.destroy(new Error(reason));
+        settle({ kind: 'done' });
+      };
+      const up = send(target, { method: 'POST', headers, timeout: 120_000 }, (ures: IncomingMessage) => {
+        answer = ures;
+        watch.upstream(ures);
+        const out: Record<string, string> = {};
+        for (const h of ['content-type', 'cache-control', 'expires', 'pragma', 'content-encoding']) {
+          const v = ures.headers[h];
+          if (typeof v === 'string') out[h] = v;
+        }
+        // The provider's challenge would make git ask for (and log) other credentials: a failure stays a plain status.
+        const status = ures.statusCode === 401 ? 502 : (ures.statusCode ?? 502);
+        const chunks: Buffer[] = [];
+        let size = 0;
+        const onData = (chunk: Buffer) => {
+          chunks.push(chunk);
+          size += chunk.length;
+          if (size > limits.maxBytes) startStreaming();
+        };
+        const startStreaming = () => {
+          if (streaming || settled) return;
+          streaming = true;
+          if (timer) clearTimeout(timer);
+          ures.off('data', onData);
+          res.writeHead(status, out);
+          for (const c of chunks.splice(0)) {
+            watch.view.wrote(c.length);
+            res.write(c);
+          }
+          ures.on('data', (chunk: Buffer) => watch.view.wrote(chunk.length));
+          ures.pipe(res);
+        };
+        ures.on('data', (chunk: Buffer) => {
+          slot?.bytes('down', chunk.length);
+          watch.view.read(chunk.length);
+        });
+        ures.on('data', onData);
+        timer = setTimeout(startStreaming, Math.max(0, deadline - Date.now()));
+        timer.unref?.();
+        ures.on('aborted', () => cut('the upstream closed the connection'));
+        ures.on('error', (err) => cut(err.message));
+        ures.on('end', () => {
+          if (timer) clearTimeout(timer);
+          if (ures.readableAborted) return cut('the upstream closed the connection');
+          watch.stop();
+          if (!streaming) {
+            const body = Buffer.concat(chunks);
+            watch.view.wrote(body.length);
+            res.writeHead(status, { ...out, 'content-length': String(body.length) });
+            res.end(body);
+          }
+          done?.(ures.statusCode);
+          settle({ kind: 'done' });
+        });
+      });
+      current = up;
+      up.on('timeout', () => {
+        if (res.writableNeedDrain) return; // the client's wait, not the upstream's
+        up.destroy(new Error('upstream timed out'));
+      });
+      up.on('error', (err) => cut(err.message));
+      up.end(raw.body);
+    });
+    if (outcome.kind === 'done') return;
+    if (clientGone) return;
+    if (attempt >= limits.attempts || Date.now() >= deadline) {
+      const reason = `${outcome.reason} (${attempt} attempt${attempt === 1 ? '' : 's'})`;
+      watch.stop();
+      watch.tell(reason);
+      done?.(undefined, reason);
+      slot?.release('error', reason);
+      if (!res.headersSent) res.writeHead(502);
+      return void res.end();
+    }
+    done?.(undefined, `${outcome.reason}; trying again (attempt ${attempt + 1} of ${limits.attempts})`);
+    request.log.warn({ attempt, reason: outcome.reason }, 'git proxy upload-pack cut short by the upstream, retrying');
+    await new Promise((r) => setTimeout(r, limits.retryDelayMs * attempt));
+    if (clientGone) return;
+  }
 }
 
 /** Reads a request body up to `max` bytes; `over` = it was longer (the rest is not read). */

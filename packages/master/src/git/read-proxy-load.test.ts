@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listenOnTestPort } from '../../test/ports.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { registerGitHttp } from './http.js';
@@ -165,6 +165,18 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const s of servers) await s.close();
   await rm(tmp, { recursive: true, force: true });
+});
+
+// These suites test the streamed path (VM-857, VM-1570): fetch packs are spooled and retried by default since VM-1716
+// (read-proxy-upload-pack.test.ts), VIBEM_GIT_PROXY_SPOOL_MB=0 streams them as before.
+let spoolBefore: string | undefined;
+beforeAll(() => {
+  spoolBefore = process.env.VIBEM_GIT_PROXY_SPOOL_MB;
+  process.env.VIBEM_GIT_PROXY_SPOOL_MB = '0';
+});
+afterAll(() => {
+  if (spoolBefore === undefined) delete process.env.VIBEM_GIT_PROXY_SPOOL_MB;
+  else process.env.VIBEM_GIT_PROXY_SPOOL_MB = spoolBefore;
 });
 
 describe('git proxy streaming (VM-857)', () => {
@@ -568,10 +580,48 @@ describe("the run's git proxy trace (VM-1570)", () => {
     });
     await new Promise((r) => b.once('data', r));
     b.destroy();
-    await until(() => traced.length === 1);
+    await until(() => traced.length === 2);
     expect(mine()[0]).toMatch(
       /^warn git proxy b: upload-pack ended: client gone after [\d.]+ m?s, 1\.0 KiB down, 4 B up$/,
     );
+    // The proxy's own view of it (VM-1716): read from the upstream vs written to the client, queues.
+    expect(mine()[1]).toMatch(
+      /^warn git proxy b: upload-pack proxy view \(client gone\): upstream 1\.0 KiB read, last read [\d.]+ s ago, answer open, .*; client 1\.0 KiB written, .*send-q /,
+    );
+  });
+
+  it('an upstream that stalls mid-answer ends it with "upstream stalled" and the proxy view (VM-1716)', async () => {
+    const before = process.env.VIBEM_GIT_PROXY_IDLE_S;
+    process.env.VIBEM_GIT_PROXY_IDLE_S = '0.3';
+    try {
+      await startProxy(await startScriptedUpstream());
+      const a = post('a');
+      await until(() => upstreamPosts.length === 1);
+      // 1 KiB, then nothing more on an open connection.
+      upstreamPosts[0]!.release(4 << 20, new Promise(() => undefined));
+      const { res } = await a;
+      const t0 = Date.now();
+      const ended = await readAll(res).then(
+        () => 'end',
+        () => 'error',
+      );
+      // The answer ends (cut short: git fails at once) instead of waiting for the node's watchdog.
+      expect(['end', 'error']).toContain(ended);
+      expect(Date.now() - t0).toBeLessThan(3000);
+      await until(() => mine().some((l) => l.includes('ended:')));
+      expect(mine()).toEqual([
+        expect.stringMatching(
+          /^warn git proxy a: upload-pack proxy view \(upstream stalled: no bytes for 0\.\d s after 1\.0 KiB\): upstream 1\.0 KiB read, .* — nothing is queued towards the client: the upstream stopped sending$/,
+        ),
+        expect.stringMatching(/^warn git proxy a: upload-pack upstream error: upstream stalled: no bytes for 0\.\d s/),
+        expect.stringMatching(
+          /^warn git proxy a: upload-pack ended: error \(upstream stalled: no bytes for 0\.\d s after 1\.0 KiB\) after [\d.]+ m?s, 1\.0 KiB down, 4 B up$/,
+        ),
+      ]);
+    } finally {
+      if (before === undefined) delete process.env.VIBEM_GIT_PROXY_IDLE_S;
+      else process.env.VIBEM_GIT_PROXY_IDLE_S = before;
+    }
   });
 
   it("goes into the run's system log as step git, without the token", async () => {

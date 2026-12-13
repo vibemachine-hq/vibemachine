@@ -669,6 +669,49 @@ test(
     );
     await step(
       page,
+      'run page Finish and stop: the Stop dialog offers it, the finishing note and list pill, Cancel lifts it (VM-1713)',
+      async () => {
+        const p = await api<Item>(page, '/projects/sync-music');
+        const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+        const run = runs.find((r) => r.status === 'running' && r.mode === 'dev')!;
+        expect(run).toBeTruthy();
+        const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+        await page.goto(`${base()}/projects/sync-music/runs/${run.id}`);
+        await settle(page);
+        await header.getByRole('button', { name: 'Stop', exact: true }).click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByRole('button', { name: 'Finish and stop' })).toBeVisible();
+        await expect(dialog).toContainText('Finish and stop lets the agent finish the task it is working on');
+        await check(page, w, info, 'run-stop-finish-dialog');
+        await dialog.getByRole('button', { name: 'Finish and stop' }).click();
+        const note = page.getByTestId('run-finishing');
+        await expect(note).toContainText(/stops after this task \(requested by owner, just now\)/);
+        await expect(note.getByRole('button', { name: 'Cancel Finish and stop' })).toBeVisible();
+        await check(page, w, info, 'run-finishing');
+
+        // Runs list: the finishing pill beside the status.
+        await page.goto(`${base()}/projects/sync-music/runs`);
+        await settle(page);
+        await expect(page.locator('[data-testid="run-finishing-pill"]:visible').first()).toBeVisible();
+
+        // Phone: the note wraps without overflow; Cancel lifts it and the Stop dialog offers Finish and stop again.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${base()}/projects/sync-music/runs/${run.id}`);
+        await settle(page);
+        await expect(note).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+        await check(page, w, info, 'run-finishing-390');
+        await note.getByRole('button', { name: 'Cancel Finish and stop' }).click();
+        await expect(note).toHaveCount(0);
+        await header.getByRole('button', { name: 'Stop', exact: true }).click();
+        await expect(page.getByRole('dialog').getByRole('button', { name: 'Finish and stop' })).toBeVisible();
+        await check(page, w, info, 'run-stop-finish-dialog-390');
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      },
+    );
+    await step(
+      page,
       'run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer, fits at 1280×800 (VM-937, VM-1235)',
       async () => {
         const shop = await api<Item>(page, '/projects/shop');
@@ -1801,26 +1844,50 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.evaluate(() => localStorage.setItem('vm-lanes-panel', 'open'));
       await page.reload();
       await settle(page);
-      const panel = page.getByRole('region', { name: 'Lanes' });
-      await panel
+      const panel = page.getByRole('region', { name: 'Lanes', exact: true });
+      // Lane A by its name, not the strip's first item; its button says whether the details are open.
+      const laneA = panel
         .getByRole('list', { name: 'Open lanes' })
-        .getByRole('listitem')
-        .first()
+        .getByRole('listitem', { name: /^Lane A: / })
         .getByRole('button')
-        .first()
-        .click();
+        .first();
       const details = panel.getByRole('article', { name: 'Lane A details' });
       const order = details.getByRole('region', { name: 'Lane A task order' });
-      await expect(order).toContainText('strict: runs take the first unfinished task');
       const rows = order.locator('[data-drag-item]');
-      await expect(rows).toHaveCount(3);
+      // VM-1714: the rows are in the DOM before they are laid out, and a test run once found the third one without a
+      // box for 30 s (scrollIntoViewIfNeeded timed out; earlier boundingBox() answered null). Wait until all three are
+      // visible, opening the details again (never toggling them shut) should they have folded meanwhile.
+      const showRows = () =>
+        expect(async () => {
+          if ((await laneA.getAttribute('aria-expanded')) !== 'true') await laneA.click({ timeout: loadMs(2000) });
+          await expect(rows).toHaveCount(3, { timeout: loadMs(2000) });
+          for (const i of [0, 1, 2]) await expect(rows.nth(i)).toBeVisible({ timeout: loadMs(2000) });
+        }).toPass({ timeout: loadMs(20_000) });
+      await showRows();
+      await expect(order).toContainText('strict: runs take the first unfinished task');
       // Seeded: done, in progress, ready — the in-progress one is next.
       await expect(rows.nth(1)).toContainText('next');
       await check(page, w, info, 'vm863-lane-order');
       try {
-        // Drag the last task to the top.
-        const from = (await rows.nth(2).boundingBox())!;
-        const to = (await rows.nth(0).boundingBox())!;
+        // Drag the last task to the top. Both rows are measured in one pass in the page (the last one scrolled into
+        // view first), so a re-render between two measurements cannot mix boxes of two lists; no actionability wait.
+        await showRows();
+        type Box = { x: number; y: number; width: number; height: number };
+        let boxes: Box[] = [];
+        await expect
+          .poll(async () => {
+            boxes = await rows.evaluateAll((els) => {
+              els[2]?.scrollIntoView({ block: 'center' });
+              return els.map((e) => {
+                const r = e.getBoundingClientRect();
+                return { x: r.x, y: r.y, width: r.width, height: r.height };
+              });
+            });
+            return boxes.length === 3 && boxes.every((b) => b.width > 0 && b.height > 0);
+          })
+          .toBe(true);
+        const from = boxes[2]!;
+        const to = boxes[0]!;
         await page.mouse.move(from.x + 40, from.y + from.height / 2);
         await page.mouse.down();
         await page.mouse.move(from.x + 40, from.y - 10, { steps: 5 });
@@ -1832,7 +1899,10 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
         await check(page, w, info, 'vm863-lane-order-moved');
         // Add a free task first, then remove it again.
         const add = order.getByRole('combobox', { name: 'Task to add to lane A' });
-        const option = (await add.locator('option').nth(1).getAttribute('value'))!;
+        // The first option is the placeholder; the free tasks follow once the board's tasks are loaded.
+        const options = add.locator('option');
+        await expect.poll(() => options.count()).toBeGreaterThan(1);
+        const option = (await options.nth(1).getAttribute('value'))!;
         await add.selectOption(option);
         await order.getByRole('combobox', { name: 'Where to add it' }).selectOption('start');
         await order.getByRole('button', { name: 'Add', exact: true }).click();

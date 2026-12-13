@@ -691,7 +691,15 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
   **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
-  memory; pushes alone are held, as above). Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
+  memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
+  first read from the upstream at full speed into memory, at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
+  A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
+  streams every pack. The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
+  nothing for `VIBEM_GIT_PROXY_IDLE_S` (30 s; before or during the answer) while the client takes every byte is
+  stalled: tried again while spooling, else the client's answer ends with `upstream stalled: no bytes for … after …`,
+  well before the node's clone watchdog (120 s without progress). A client that takes no bytes is not an upstream
+  stall. Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
   at most `git.proxy_max_active` (default 4) at once, the next `git.proxy_max_queued` (50) wait in arrival order for at
   most `git.proxy_queue_wait_s` (600), a slot ends after `git.proxy_op_timeout_min` (30); master-wide, read from the
   global layer, owner-only, applied to the next operation. Beyond the queue, or after the wait, the proxy refuses with
@@ -1070,6 +1078,9 @@ global controller) stops new runs and lets the active (queued/starting/running) 
 left, then `cordoned` with `cordon_reason: drain` (at once on an empty node; else on the next drain call or the 10 s
 sweep), so the node stays empty until uncordoned. Uncordon ends a drain in progress. An offline node holds the drain
 like an owner's cordon (VM-557), and a draining node that goes offline keeps it: either comes back `cordoned` (drain).
+`?finish=1` (`--finish`, the dialog's "Finish tasks and drain", VM-1713) also asks each running task run on it to
+"Finish and stop" (§17.19): finish its current task, take no new one, end; `vibem node update <node> --drain` (body
+`finish`) does the same while the update job drains the node.
 *Offline nodes (task VM-557):* cordoning an `unreachable` node keeps it `unreachable` with `cordon_reason: owner` (the
 cordon is held), so its "Node is offline" item stays open and no "recovered" is logged; when it is back (hello or
 heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;
@@ -1910,6 +1921,11 @@ levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` a
    gone`, `error (<upstream error>)`, `timed out`; ms, bytes down and up). Lines name the repo and the service (`node`
    for the node's own token, VM-963), never a token or URL; at most 12 per run and repo in 10 min, then one line says
    the rest is left out. So a clone that hangs shows whether it reached the master and where it stopped.
+   A transfer that stalls, is cut, or that the client gives up on (the node's watchdog) or stops reading for 60 s adds
+   one `proxy view (<why>)` line (task VM-1716): bytes read from the upstream vs written to the client, the time of the
+   last read and write, the upstream answer's state and kernel recv-q, the proxy's own write buffer and the client
+   socket's kernel send-q (from `/proc/net/tcp`, what `ss` shows), and a verdict — the upstream stopped sending, the
+   proxy holds unwritten bytes, or the client side takes none (client or network).
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
@@ -2452,7 +2468,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   dev run's `POST /tasks/:id/review` may name `integrate: [{repo, sha}]` (from `vibem task review`, which first brings
   the run branch up to date with `merge_to` and pushes it). The master queues the merge with the project's other
   merges (`MergeService.integrateTask`), runs the secret scan above and merges that commit into `merge_to`
-  (fast-forward, else a clean merge commit) **without deleting the run branch**. A merged repo is recorded on the task
+  (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
+  reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
+  `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
+  `error` naming `vibem run push`. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
@@ -4897,8 +4916,8 @@ call and against the rate, never against the content guards (tasks, inbox items,
 **Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
 (task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
 steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run
-(`stamps.soft_stop {kind: guard|budget|controller|system|context, reason, actor, at, until}`, event `run.steer`;
-`context` = past the critical context threshold, VM-1679); 2 minutes
+(`stamps.soft_stop {kind: guard|budget|controller|system|context|finish, reason, actor, at, until}`, event `run.steer`;
+`context` = past the critical context threshold, VM-1679; `finish` = a "Finish and stop" past its limit, below); 2 minutes
 later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
 node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
 usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during
@@ -4908,6 +4927,23 @@ input (Codex, scripted sessions), is stopped at once — still through its node,
 stop and kill, a run stopping itself, and the time limit (§6.1 step 7, which has its own warning and grace) are not
 soft. The run page shows `stopping (<kind>) at HH:MM` during the window and `stopped (<kind>): N commits saved`
 afterwards. The research harness tells runs to commit the proposal before they file its follow-ups.
+**Stop kinds (VM-1713, owner request 2026-12-12):** a run can be stopped three ways — **Stop** (interrupt + grace
+period; soft for non-owners, above), **Kill** (at once) and **Finish and stop** (graceful; `POST /runs/:id/stop
+{finish: true}`, `vibem run stop <id> --finish`, the owner and controllers alike). Finish and stop applies to running
+task runs (dev, test, merge, research, design; a controller or chat session, a queued or idle run → 409): the master
+steers "the owner asked you to stop after the current task: finish <KEY> (tests, commit, push, `vibem task review` or
+a handoff), take no new task, write the run summary, then end" into the session (Codex: at its next turn boundary)
+and stamps `stamps.finish_request {actor, reason, task_key, at, until, delivered?}` (event `run.steer`, a `session`
+line in the run log). While it is set, `task next` and `task start` of a task the run has not claimed answer 409
+`finish_requested` (its own in-progress task stays open); a session without live input is stamped all the same
+(`delivered: false`) and learns it from that 409. The run then ends normally: a succeeded end says `finished on
+request`, its branch merges as usual, its tasks still `in_progress` go back to `ready` (VM-128) and a split parent
+stays as it is. The run keeps its slot until it ended, so the scheduler starts no follow-up for it before. A ceiling:
+past `modes.<mode>.finish_timeout_minutes` (default 30) the master falls back to the soft stop (kind `finish`, "not
+finished after N min", said in the run log). `{cancel_finish: true}` (`--cancel-finish`, the run page's Cancel)
+removes the stamp and steers "carry on"; Stop and Kill escalate at any time. **Drain** with it: `POST
+/nodes/:id/drain?finish=1` (`vibem node drain <node> --finish`) drains the node (no new runs) and asks each running
+task run on it to finish and stop, so a node update or restart waits for the current tasks rather than cutting them.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP

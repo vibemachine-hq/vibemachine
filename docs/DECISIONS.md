@@ -5069,3 +5069,31 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test run. The gates come as a list on the test run's `tasks/next` answer, not as tasks to start: a hold task is
   settled by a report, never claimed or verified, and a separate route for the list would be one more call for the
   harness to forget.
+- 2026-12-13 (task VM-1713): **"Finish and stop" is a stamp on a running run, not a new run status.** The task asked
+  for the run to be marked `finishing`. A new `RunStatus` would have touched every consumer of run states (placement,
+  the scheduler's slot count, the node channel, list filters, stats) for a state in which the run is in every respect
+  still running. So the request is `stamps.finish_request` (like the context warning, VM-1679): the task routes refuse
+  new tasks with 409 `finish_requested`, the UI shows "finishing <KEY>" from it, Cancel removes it, and the run keeps
+  its slot until it ends, which is what keeps the scheduler from starting a follow-up for it. It rides on `POST
+  /runs/:id/stop` (`finish`, `cancel_finish`) instead of a route of its own, so rights stay those of Stop (owner and
+  controllers). The ceiling is `modes.<mode>.finish_timeout_minutes` (default 30, optional in the schema so stored
+  configs stay valid), after which the VM-1656 soft stop takes over with kind `finish`. Node drains (`?finish=1`,
+  `vibem node drain --finish`) and node image updates (`finish`, `vibem node update --drain`) reuse it.
+- 2026-12-13 (task VM-1716, owner hotfix): **fetch packs through the git read proxy are spooled and retried.** Clones
+  through the master's proxy stopped at ~44 of 51 MiB and the client waited until the node killed it at 120 s; during
+  the stall the master had no connection to GitHub left: the upstream had cut the answer, and `pipe()` never ends the
+  destination when its source is cut, so the client was never told. The same request without the proxy (anonymous,
+  fast or throttled, with pauses up to 70 s) always got the whole pack. Fix: a cut of a streamed answer destroys the
+  client's answer (git fails at once); and a fetch's pack answer is read into memory at full speed (≤ 96 MiB and 60 s,
+  `VIBEM_GIT_PROXY_SPOOL_MB`, 0 = off) and only then sent, so the upstream is never throttled to the client's pace and a
+  cut short answer is requested again (3 tries) before the client has seen a byte. This amends VM-857's "never a whole
+  pack in memory" for fetches: with `git.proxy_max_active` 4, at most ~384 MiB; past the limit it streams as before.
+- 2026-12-13 (task VM-1716): **a fetch's upstream is stalled after 30 s of silence, and a stall writes the proxy's
+  view into the run log.** The proxy's 120 s upstream socket timeout equalled the node's clone watchdog, so a mid-pack
+  stall always ended at the node as "no progress for 120 s" with nothing said about the master side. Fetch packs now
+  count 30 s (`VIBEM_GIT_PROXY_IDLE_S`) without upstream bytes as a stall, since git's upload-pack sends keep-alives
+  every 5 s while it prepares a pack; the check is skipped while the answer waits for the client to drain, so a slow
+  client is never taken for a stalled upstream. Tries and spooling share one 60 s deadline so the client sees its
+  first byte in time. The view line reads the kernel queues from `/proc/net/tcp` instead of running `ss`: no extra
+  tool in the image, no process per stall, and it is read while the client's connection is still open (a slow client
+  is recorded after 60 s, before the node gives up), because after the client closed its queue says nothing.

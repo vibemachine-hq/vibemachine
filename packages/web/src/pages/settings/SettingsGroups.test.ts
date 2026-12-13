@@ -71,7 +71,9 @@ describe('Work cycle section (VM-1646)', () => {
     ]);
     expect(of('parallelism')).toEqual(['modes.research.concurrency', 'modes.design.concurrency', 'parallel.dev_runs']);
     expect(of('time')).toContain('modes.dev.max_run_minutes');
-    expect(of('time').every((p) => /^modes\.\w+\.max_run_minutes$/.test(p))).toBe(true);
+    // Run lengths and the "Finish and stop" limit (VM-1713) per mode.
+    expect(of('time')).toContain('modes.dev.finish_timeout_minutes');
+    expect(of('time').every((p) => /^modes\.\w+\.(max_run_minutes|finish_timeout_minutes)$/.test(p))).toBe(true);
     expect(of('review').sort()).toEqual([
       // The pre-merge gate (VM-1696).
       'merge.pre_gate.commands',

@@ -72,6 +72,8 @@ export function registerNodeRoutes(
   inbox?: () => InboxService | undefined,
   /** How placement counts a node's run memory (VM-1311, `runs_resources.memory`); absent = not shown. */
   memoryAccount?: (node: Node, active: readonly Run[]) => NonNullable<Node['runs_resources']>['memory'],
+  /** "Finish and stop" of one run (VM-1713): a drain with `finish=1` asks it of each running task run on the node. */
+  finishRun?: (run: Run, actor: string) => Promise<Run>,
 ): void {
   const docker = new DockerActionService(nodes, events, api.permissions, deps.repos.runs);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -385,9 +387,19 @@ export function registerNodeRoutes(
     withRuns(nodes.uncordon(params.id, actorOf(principal))),
   );
   // Drain (task VM-5): draining until its active runs ended, then cordoned (`drain`) until uncordoned.
-  registerRoute(api, routes.drainNode, deps, ({ params, principal }) =>
-    withRuns(nodes.drain(params.id, actorOf(principal))),
-  );
+  // With `finish=1` (VM-1713) each running task run on it finishes its current task and ends (no new one).
+  registerRoute(api, routes.drainNode, deps, async ({ params, query, principal }) => {
+    const actor = actorOf(principal);
+    const drained = nodes.drain(params.id, actor);
+    if (query.finish === true) {
+      if (!finishRun) throw new HttpError(503, 'unavailable', 'this master cannot ask runs to finish');
+      for (const run of deps.repos.runs.list({ node_id: drained.id, status: 'running' })) {
+        if (run.stamps?.finish_request) continue;
+        await finishRun(run, actor).catch(() => run); // a controller or chat session just keeps running
+      }
+    }
+    return withRuns(drained);
+  });
   // Remove a joined node, keeping its data on the machine (task VM-274): refused while it is connected with active runs.
   registerRoute(api, routes.deleteNode, deps, ({ params, query, principal }) => {
     const node = nodes.load(params.id);

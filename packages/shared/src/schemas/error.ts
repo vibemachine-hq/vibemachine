@@ -55,6 +55,11 @@ export const ERROR_CODES = [
    * claimed: `details {context_tokens, threshold}`; finish and hand over the tasks it has, then end the run.
    */
   'context_limit',
+  /**
+   * A run asked to "Finish and stop" (VM-1713) asked for a task it has not claimed (409): `details {requested_by,
+   * task_key}`; finish the current task, hand it over, write the run summary and end the run.
+   */
+  'finish_requested',
   /** A run of a paused project asked for a task it has not claimed (409, task VM-95): finish and end the run. */
   'project_paused',
   /**

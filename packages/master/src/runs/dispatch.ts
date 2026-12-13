@@ -34,6 +34,7 @@ import {
   runTimings,
   RUN_BACKGROUND_HOLD_MINUTES,
   RUN_LEFTOVER_GRACE_MINUTES,
+  FINISHED_ON_REQUEST_REASON,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -679,14 +680,16 @@ export class NodeRunDispatcher implements RunDispatcher {
       msg.outcome === 'stopped' && requested
         ? requested
         : // A work run that ended itself after its context warning (VM-1679): the reason the run stats group by.
-          !interactive && msg.outcome === 'succeeded' && run.stamps?.context_warn
-          ? CONTEXT_LIMIT_REASON
-          : msg.reason ||
-            (interactive && msg.outcome === 'succeeded'
-              ? 'the session ended by itself'
-              : msg.outcome === 'stopped'
-                ? 'stopped on its node'
-                : msg.reason);
+          !interactive && msg.outcome === 'succeeded' && run.stamps?.finish_request
+          ? FINISHED_ON_REQUEST_REASON
+          : !interactive && msg.outcome === 'succeeded' && run.stamps?.context_warn
+            ? CONTEXT_LIMIT_REASON
+            : msg.reason ||
+              (interactive && msg.outcome === 'succeeded'
+                ? 'the session ended by itself'
+                : msg.outcome === 'stopped'
+                  ? 'stopped on its node'
+                  : msg.reason);
     // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
     // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
     const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;

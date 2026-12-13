@@ -49,6 +49,8 @@ export interface GitProxySlot {
    * connection first (counted as an error); `reason` names an upstream error for the run's trace (VM-1570).
    */
   release(outcome?: 'ok' | 'error' | 'timeout' | 'gone', reason?: string): void;
+  /** The proxy's view of a stalled, cut or abandoned transfer, for the run's trace (VM-1716; absent: not traced). */
+  view?(detail: string): void;
 }
 
 interface Op extends GitProxyOpInfo {

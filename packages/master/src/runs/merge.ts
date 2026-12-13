@@ -971,7 +971,9 @@ export class MergeService {
         out.push({ repo: item.repo, status: 'error', message: `the project has no repo ${item.repo}` });
         continue;
       }
-      const branch = fresh.branches?.[repo.name];
+      // `branches` comes from the node (run end, older nodes); a plain `git push` of the run branch through the
+      // master's git proxy (or `vibem run push`) records the pushed tip (VM-1715): either names the branch to merge.
+      const branch = fresh.branches?.[repo.name] ?? fresh.pushed?.[repo.name]?.branch;
       const later = `its work merges when the run ends`;
       if (repo.readonly || repo.role === 'reference') {
         out.push({ repo: repo.name, status: 'skipped', message: `repo ${repo.name} is read-only for runs` });
@@ -981,7 +983,9 @@ export class MergeService {
         out.push({
           repo: repo.name,
           status: 'error',
-          message: `the run pushed no branch to repo ${repo.name} yet: push the run branch first (git push)`,
+          message:
+            `VibeMachine has seen no push of the run branch to repo ${repo.name} yet: run \`vibem run push\` ` +
+            '(it pushes the run branch from the node and records it), then review again',
         });
         continue;
       }

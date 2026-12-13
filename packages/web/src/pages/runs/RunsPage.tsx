@@ -21,6 +21,7 @@ import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
 import { OomRetryPills } from './OomRetry.js';
+import { finishingText } from './RunStop.js';
 import { useRunActivity, WaitingChip } from '../../ui/activity.js';
 import { useNodeList } from '../NodesPage.js';
 import {
@@ -456,6 +457,7 @@ function RunRow({
             </span>
             {run.takeover ? <StatusPill status="takeover" /> : null}
             <NodeDownPill node={names.nodeDown(run)} />
+            <FinishingPill run={run} />
             <RunPlacePills run={run} />
             <OomRetryPills run={run} retry={retry} />
             <RunWaiting run={run} />
@@ -519,6 +521,19 @@ export function NodeDownPill({ node }: { node: Node | null }) {
   );
 }
 
+/** "finishing" beside the status of a run asked to "Finish and stop" (VM-1713); the tooltip says which task and who. */
+export function FinishingPill({ run }: { run: Run }) {
+  const text = finishingText(run);
+  if (!text) return null;
+  return (
+    <span data-testid="run-finishing-pill" className="inline-flex">
+      <Pill tone="yellow" title={text}>
+        finishing
+      </Pill>
+    </span>
+  );
+}
+
 /** The Started cell: "2 h ago", "queued 3 min ago", or "created 4 min ago" for a run that ended before it started (VM-391). */
 function startText(run: Run): string {
   const f = startFact(run);
@@ -563,6 +578,7 @@ function RunCard({
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
           <RunStatusPill status={run.status} />
           <NodeDownPill node={names.nodeDown(run)} />
+          <FinishingPill run={run} />
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />
           <RunWaiting run={run} />
