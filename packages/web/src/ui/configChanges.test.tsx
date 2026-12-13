@@ -103,6 +103,7 @@ describe('configChanges (VM-1751)', () => {
     expect(changedBy('controller:01M9ABC')).toBe('controller');
     expect(changedBy('run:01M9QXAV5QDHEHCRRHCC935X1P')).toBe('run 935X1P');
     expect(changedBy('migration')).toBe('migration');
+    expect(changedBy('system:config-migration')).toBe('migration');
   });
 
   it('a revert patch sets the key back, removes a key that was unset and keeps an explicit null', () => {
@@ -171,6 +172,21 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html).toContain('href="/activity/history?entity=config"');
   });
 
+  it('a long value is cut with the full text as its tooltip', () => {
+    const long = 'Проверка 長い '.repeat(30);
+    const change: ConfigChange = {
+      path: 'prompt_builder.dev.extra',
+      before: undefined,
+      after: long,
+      actor: 'owner',
+      at: at(1),
+      version: 3,
+    };
+    const html = render(ctx({ changes: [change] }), <RecentChangesPanel />);
+    expect(html).toContain(`title="${long}"`);
+    expect(html).toContain(`>${long.slice(0, 160)}…<`);
+  });
+
   it('empty, loading and error states', () => {
     expect(render(ctx({ changes: [] }), <RecentChangesPanel />)).toContain('No changes recorded yet.');
     expect(render(ctx({ loading: true, changes: [] }), <RecentChangesPanel />)).toContain('Loading…');
@@ -190,6 +206,8 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html.match(/>Revert</g)).toHaveLength(1);
     expect(html).toContain('superseded');
     expect(html).toContain('Show more (2)');
+    // Rows carry the setting's label, not the words of its path.
+    expect(html).toContain('aria-label="Revert Cycle size"');
   });
 
   it('the field line names who and when with Revert; nothing for an unchanged key or outside a provider', () => {

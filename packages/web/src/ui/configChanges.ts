@@ -84,6 +84,7 @@ export function changedBy(actor: string): string {
   if (actor.startsWith('controller:')) return 'controller';
   if (actor.startsWith('run:')) return `run ${actor.slice(4).slice(-6)}`;
   if (actor.startsWith('automation:')) return 'automation';
+  if (actor === 'system:config-migration') return 'migration';
   return actor;
 }
 
