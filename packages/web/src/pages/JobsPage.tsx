@@ -223,7 +223,8 @@ export function JobsPage() {
               {/* Progress gets the room (VM-432: 'installing playwri…' was cut beside a half-empty Attempts). */}
               <col className="w-[34%]" />
               <col className="w-[72px]" />
-              <col className="w-[120px]" />
+              {/* Fits 'queued 59 min ago' with its padding (VM-1818: 120 px let it touch the card border). */}
+              <col className="w-[144px]" />
             </colgroup>
             <thead>
               {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
