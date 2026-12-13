@@ -796,7 +796,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (unlisted.length === 0 && outside.length === 0) return null;
     const shown = outside.slice(0, 10).join(', ') + (outside.length > 10 ? `, … ${outside.length - 10} more` : '');
     const reason =
-      `${run.mode === kind ? run.mode : `dev run of ${kind} work`} refused: it may only change ${paths.join(', ')}` +
+      `${run.mode === kind ? `${kind} run` : `dev run of ${kind} work`} refused: it may only change ${paths.join(', ')}` +
       (outside.length ? `; it changed ${shown}` : '') +
       (unlisted.length ? `; changed paths of ${unlisted.join(', ')} unknown` : '') +
       ' — not merged (the branch stays for review)';

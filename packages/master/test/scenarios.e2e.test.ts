@@ -313,15 +313,15 @@ describe('loop scenarios (task 218)', () => {
     },
   );
   it(
-    'design side mode (task VM-521): a ready design task starts a design run; its proposal is merged, the task goes to review',
+    'design work (task VM-521, VM-1839): a dev run takes a ready design task; its proposal is merged, the task goes to design review',
     { timeout: 180_000 },
     async () => {
       world = await createWorld();
-      world.byMode = { dev: 'happy', test: 'happy', design: 'design-run' };
+      world.byMode = { dev: 'design-run', test: 'happy' };
       const task = await world.addTask('Registry usage page', { type: 'design' });
 
       const [design] = await world.tick();
-      expect(design, world.diagnose(design)).toMatchObject({ mode: 'design', status: 'succeeded' });
+      expect(design, world.diagnose(design)).toMatchObject({ mode: 'dev', status: 'succeeded' });
       expect(world.task(task.key)).toMatchObject({ status: 'review' });
       await expect.poll(() => world!.provider.merges.length, { timeout: 15_000 }).toBe(1);
       expect(world.ls('main')).toEqual(
@@ -330,18 +330,21 @@ describe('loop scenarios (task 218)', () => {
           `docs/design/proposals/${task.key}/README.md`,
         ]),
       );
-      // Design tasks never go to dev runs.
-      expect(world.db.repos.runs.list({ project_id: world.project.id }).map((r) => r.mode)).toEqual(['design']);
+      // One dev run did it, and the design waits for its reviewer, not for a test run.
+      expect(world.db.repos.runs.list({ project_id: world.project.id }).map((r) => r.mode)).toEqual(['dev']);
+      expect(world.db.repos.inbox.list({ project_id: world.project.id })).toEqual(
+        expect.arrayContaining([expect.objectContaining({ type: 'approval', gate: 'design' })]),
+      );
 
       // A design run that also changed product code is refused by the path guard: nothing merged.
       // The owner approved the first design (VM-218 will do that from the inbox): no test run competes for the node.
       world.db.repos.tasks.update(task.id, { status: 'done' } as never);
-      world.byMode.design = 'design-run-code';
+      world.byMode.dev = 'design-run-code';
       const other = await world.addTask('Settings page', { type: 'design' });
       const [refused] = await world.tick();
-      expect(refused, world.diagnose(refused)).toMatchObject({ mode: 'design', status: 'failed' });
+      expect(refused, world.diagnose(refused)).toMatchObject({ mode: 'dev', status: 'failed' });
       expect(refused!.reason).toMatch(
-        /^design run refused: it may only change docs\/design\/\*\*; it changed workspace:src\/page.txt/,
+        /^dev run of design work refused: it may only change docs\/design\/\*\*; it changed workspace:src\/page.txt/,
       );
       expect(world.provider.merges).toHaveLength(1);
       expect(world.ls('main')).not.toContain('src/page.txt');
