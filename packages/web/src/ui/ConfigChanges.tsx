@@ -4,7 +4,7 @@
  * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { settingMeta, type ConfigDocument, type HistoryEntry } from '@vibem/shared';
+import { DEFAULT_CONFIG, settingMeta, type ConfigDocument, type HistoryEntry } from '@vibem/shared';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -81,8 +81,18 @@ export function ConfigChangesProvider({ value, children }: { value: ConfigChange
 /** A key's label: its setting's label, else the words of its path. */
 const labelOf = (path: string) => settingMeta(path)?.label ?? keyLabel(path);
 
-/** `inherited` for a value this layer does not set. */
-const valueText = (path: string, v: unknown) => (v === undefined ? 'inherited' : displayValue(path, v));
+/** Values missing from this layer are explicitly shown as such in history. */
+const valueText = (path: string, v: unknown) => (v === undefined ? 'not set in this layer' : displayValue(path, v));
+
+/** Default value for a config path, used to explain what a global revert inherits when no override exists. */
+export function defaultValueText(path: string): string {
+  let value: unknown = DEFAULT_CONFIG;
+  for (const part of path.split('.')) {
+    if (!value || typeof value !== 'object' || !(part in value)) return 'the default';
+    value = (value as Record<string, unknown>)[part];
+  }
+  return `${displayValue(path, value)} (default)`;
+}
 
 /** Values longer than this are cut in the panel; the full value is the tooltip (long prompts, lists). */
 const CLIP = 160;
@@ -137,7 +147,7 @@ function RevertDialog({
       <p className="font-mono text-[12px] break-all text-tx3">{change.path}</p>
       <p className="mt-2">
         {change.before === undefined
-          ? `Removes the value from this layer, so it inherits again (now ${valueText(change.path, change.after)}).`
+          ? `Removes the value from this layer; it inherits ${defaultValueText(change.path)} again (now ${valueText(change.path, change.after)}).`
           : `Sets it back to ${valueText(change.path, change.before)} (now ${valueText(change.path, change.after)}).`}{' '}
         The revert is saved as a new version; nothing is lost.
       </p>
