@@ -1236,6 +1236,90 @@ export const adminCommands: Command[] = [
     },
   },
   {
+    path: ['repo', 'heads'],
+    summary:
+      "branch heads of a project's repo through the master's git proxy, newest state, no clone: <repo> [pattern…] " +
+      '[--tags] (a pattern is a substring or a * glob)',
+    args: [
+      { name: 'repo', required: true },
+      { name: 'patterns', rest: true },
+    ],
+    options: {
+      project: projectOpt,
+      tags: { type: 'boolean', description: 'tags too (annotated ones as their commit)' },
+    },
+    async run(ctx) {
+      const { gitRunner, proxyAccess, repoHeads } = await import('../repo-git.js');
+      const access = proxyAccess(ctx.io.env);
+      if (typeof access === 'string') throw new Error(access);
+      const project = ctx.project();
+      const repo = ctx.arg('repo') as string;
+      const patterns = (ctx.args.patterns as string[] | undefined) ?? [];
+      const heads = await repoHeads(gitRunner(ctx.io.env), access, { project, repo, tags: ctx.flag('tags'), patterns });
+      ctx.print({ project, repo, items: heads }, () =>
+        heads.length
+          ? heads.map((h) => line(h.sha, h.kind === 'tag' ? `tag ${h.name}` : h.name))
+          : [
+              `no ${ctx.flag('tags') ? 'branches or tags' : 'branches'}${patterns.length ? ` matching ${patterns.join(' ')}` : ''}`,
+            ],
+      );
+    },
+  },
+  {
+    path: ['repo', 'cat'],
+    summary:
+      "print a file of a project's repo at a branch, tag or commit without cloning: <repo> [<ref>:]<path> (default " +
+      'ref: the remote HEAD); a directory lists its entries',
+    args: [
+      { name: 'repo', required: true },
+      { name: 'spec', required: true },
+    ],
+    options: {
+      project: projectOpt,
+      ref: { type: 'string', value: '<ref>', description: 'branch, tag or commit (instead of <ref>: in the path)' },
+      'no-fetch': { type: 'boolean', description: 'read the cached copy as it is (no fetch)' },
+    },
+    details: () => [
+      "Reads through the master's git read proxy like vibem repo clone: a bare copy per repo under",
+      '$VIBEM_REPO_CACHE (default ~/.cache/vibem/repos) fetches all branches and tags once, later calls only what is new.',
+      'Examples: vibem repo cat workspace develop:package.json · vibem repo cat -p other app v1.2.0:docs/ ·',
+      'vibem repo cat internal HEAD~1:README.md · vibem repo cat workspace --ref 1a2b3c4 docs/API.md',
+    ],
+    async run(ctx) {
+      const { gitRunner, proxyAccess, repoCacheDir, repoCat } = await import('../repo-git.js');
+      const access = proxyAccess(ctx.io.env);
+      if (typeof access === 'string') throw new Error(access);
+      const project = ctx.project();
+      const repo = ctx.arg('repo') as string;
+      const spec = ctx.arg('spec') as string;
+      const colon = spec.indexOf(':');
+      const fromSpec = colon > 0 ? spec.slice(0, colon) : undefined;
+      const ref = ctx.str('ref') ?? fromSpec ?? 'HEAD';
+      if (ctx.str('ref') && fromSpec) throw new UsageError('give the ref once: --ref or <ref>:<path>', ctx.command);
+      const path = colon >= 0 ? spec.slice(colon + 1) : spec;
+      const res = await repoCat(gitRunner(ctx.io.env), access, {
+        project,
+        repo,
+        ref,
+        path,
+        cacheDir: repoCacheDir(ctx.io.env),
+        fetch: !ctx.flag('no-fetch'),
+      });
+      if (ctx.json) {
+        ctx.print({ project, repo, ref, path, ...res }, () => []);
+        return;
+      }
+      if (res.type === 'tree') {
+        for (const e of res.entries ?? []) ctx.out(e);
+        return;
+      }
+      // The file as it is: no line added or trimmed.
+      const content = res.content ?? '';
+      if (ctx.io.writeStdout) await ctx.io.writeStdout(new TextEncoder().encode(content));
+      else ctx.out(content.replace(/\n$/, ''));
+    },
+  },
+  {
     path: ['repo', 'push-mirror'],
     summary: "push a branch (default merge_to) to one of the repo's mirrors, as a job (owner)",
     args: [

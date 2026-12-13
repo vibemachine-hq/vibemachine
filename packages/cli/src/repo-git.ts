@@ -8,6 +8,9 @@
  * push, their node does (the run branch of the session repos only).
  */
 import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 /** The user name the proxy expects (any is accepted; the token decides). */
 const PROXY_USER = 'vibem-run';
@@ -150,7 +153,7 @@ export async function fetchRepo(
   return res.stderr.trim();
 }
 
-function cloneError(stderr: string, project: string, repo: string): string {
+function cloneError(stderr: string, project: string, repo: string, what = 'git clone'): string {
   const text = stderr.trim();
   if (/\b404\b|not found/i.test(text)) {
     return `repo ${repo} of project ${project} not found, or this session may not read it (project runs read only their own project's repos; the run context lists their names)`;
@@ -159,5 +162,150 @@ function cloneError(stderr: string, project: string, repo: string): string {
   if (/\b401\b|Authentication failed|could not read Username/i.test(text)) {
     return `the git read token was refused (revoked at run end, or the session started before the master issued one): ${text}`;
   }
-  return `git clone failed: ${text || 'no output'}`;
+  return `${what} failed: ${text || 'no output'}`;
+}
+
+/** A branch or tag head as `vibem repo heads` lists it (VM-1769). */
+export interface RepoHead {
+  /** `develop`, `v0.5.1` (without `refs/heads/` / `refs/tags/`). */
+  name: string;
+  kind: 'branch' | 'tag';
+  sha: string;
+}
+
+/** `*` and `?` glob, else a substring; case-sensitive like ref names. */
+function nameMatches(pattern: string, name: string): boolean {
+  if (!/[*?]/.test(pattern)) return name.includes(pattern);
+  const re = pattern
+    .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*/g, '.*')
+    .replace(/\?/g, '.');
+  return new RegExp(`^${re}$`).test(name);
+}
+
+/**
+ * The branch heads (and with `tags` the tags, annotated ones dereferenced) of a project's repo through the read proxy
+ * (VM-1769: `git ls-remote`, nothing cloned), sorted by name; `patterns` keep names that contain one (or match it as a
+ * glob with `*`/`?`).
+ */
+export async function repoHeads(
+  git: GitRunner,
+  access: ProxyAccess,
+  input: { project: string; repo: string; tags?: boolean; patterns?: readonly string[] },
+): Promise<RepoHead[]> {
+  const url = proxyRepoUrl(access, input.project, input.repo);
+  const res = await git([...cflags(proxyConfig(access)), 'ls-remote', url]);
+  if (res.code !== 0) throw new Error(cloneError(res.stderr, input.project, input.repo, 'git ls-remote'));
+  const heads = new Map<string, RepoHead>();
+  for (const row of res.stdout.split('\n')) {
+    const [sha, ref] = row.trim().split(/\s+/);
+    if (!sha || !ref) continue;
+    const branch = ref.startsWith('refs/heads/') ? ref.slice(11) : null;
+    const tag = input.tags && ref.startsWith('refs/tags/') ? ref.slice(10) : null;
+    if (branch) heads.set(`b:${branch}`, { name: branch, kind: 'branch', sha });
+    else if (tag) {
+      // `v1^{}` (the commit of an annotated tag) wins over the tag object.
+      const peeled = tag.endsWith('^{}');
+      const name = peeled ? tag.slice(0, -3) : tag;
+      if (peeled || !heads.has(`t:${name}`)) heads.set(`t:${name}`, { name, kind: 'tag', sha });
+    }
+  }
+  const patterns = input.patterns ?? [];
+  return [...heads.values()]
+    .filter((h) => !patterns.length || patterns.some((p) => nameMatches(p, h.name)))
+    .sort((a, b) => (a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === 'branch' ? -1 : 1));
+}
+
+/** Where `vibem repo cat` keeps its bare copies: `$VIBEM_REPO_CACHE`, else `$XDG_CACHE_HOME` or `~/.cache` + `vibem/repos`. */
+export function repoCacheDir(env: Readonly<Record<string, string | undefined>>): string {
+  if (env.VIBEM_REPO_CACHE?.trim()) return env.VIBEM_REPO_CACHE.trim();
+  const base = env.XDG_CACHE_HOME?.trim() || join(env.HOME?.trim() || homedir(), '.cache');
+  return join(base, 'vibem', 'repos');
+}
+
+/** `vibem repo cat` (VM-1769): a file's content, or a directory's entries (subdirectories end in `/`). */
+export interface RepoCatResult {
+  /** The commit the ref named. */
+  commit: string;
+  type: 'blob' | 'tree';
+  content?: string;
+  entries?: string[];
+}
+
+const FULL_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
+
+/**
+ * One file (or directory listing) of a project's repo at a ref, read through the proxy without a working tree
+ * (VM-1769): a bare copy per project and repo under `cacheDir` fetches every branch and tag (the first call like a clone,
+ * later ones only what is new; skipped for a commit sha it already has, or with `fetch: false`), then git reads
+ * `<ref>:<path>`. `ref`: a branch, tag or commit, with `~n`/`^` suffixes; branches are read as the remote has them.
+ */
+export async function repoCat(
+  git: GitRunner,
+  access: ProxyAccess,
+  input: { project: string; repo: string; ref: string; path: string; cacheDir: string; fetch?: boolean },
+): Promise<RepoCatResult> {
+  const url = proxyRepoUrl(access, input.project, input.repo);
+  const dir = join(input.cacheDir, input.project, `${input.repo.replace(/\.git$/, '')}.git`);
+  if (!existsSync(join(dir, 'HEAD'))) {
+    mkdirSync(dir, { recursive: true });
+    const init = await git(['init', '--bare', '--quiet', dir]);
+    if (init.code !== 0) throw new Error(`git init failed in ${dir}: ${init.stderr.trim()}`);
+  }
+  const commitOf = async (rev: string) => {
+    const r = await git(['-C', dir, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`]);
+    return r.code === 0 ? r.stdout.trim() : null;
+  };
+  const known = FULL_SHA.test(input.ref) ? await commitOf(input.ref) : null;
+  if (input.fetch !== false && !known) {
+    const res = await git([
+      '-C',
+      dir,
+      ...cflags(proxyConfig(access)),
+      'fetch',
+      '--quiet',
+      '--prune',
+      '--no-tags',
+      '--force',
+      url,
+      '+HEAD:refs/remotes/origin/HEAD',
+      '+refs/heads/*:refs/remotes/origin/*',
+      '+refs/tags/*:refs/tags/*',
+    ]);
+    if (res.code !== 0) throw new Error(cloneError(res.stderr, input.project, input.repo, 'git fetch'));
+  }
+  // A branch as the remote has it first (`develop~2` → `origin/develop~2`), then tags and commits.
+  const m = /^([^~^]+)(.*)$/.exec(input.ref);
+  const candidates = m ? [`refs/remotes/origin/${m[1]}${m[2]}`, input.ref] : [input.ref];
+  let commit = known;
+  for (const c of candidates) {
+    if (commit) break;
+    commit = await commitOf(c);
+  }
+  if (!commit) {
+    throw new Error(
+      `no branch, tag or commit ${input.ref} in ${input.project}/${input.repo} (vibem repo heads ${input.repo} lists the branches)`,
+    );
+  }
+  const path = input.path.replace(/^(\.\/|\/)+/, '').replace(/\/+$/, '');
+  const object = `${commit}:${path === '.' ? '' : path}`;
+  const type = (await git(['-C', dir, 'cat-file', '-t', object])).stdout.trim();
+  if (type === 'blob') {
+    const blob = await git(['-C', dir, 'cat-file', 'blob', object]);
+    if (blob.code !== 0) throw new Error(`git cat-file failed: ${blob.stderr.trim()}`);
+    return { commit, type: 'blob', content: blob.stdout };
+  }
+  if (type === 'tree') {
+    const tree = await git(['-C', dir, 'ls-tree', object]);
+    if (tree.code !== 0) throw new Error(`git ls-tree failed: ${tree.stderr.trim()}`);
+    const entries = tree.stdout
+      .split('\n')
+      .filter(Boolean)
+      .map((row) => {
+        const [meta, name] = row.split('\t');
+        return meta?.split(' ')[1] === 'tree' ? `${name}/` : (name ?? '');
+      });
+    return { commit, type: 'tree', entries };
+  }
+  throw new Error(`no ${path || '/'} at ${input.ref} (${commit.slice(0, 12)}) in ${input.project}/${input.repo}`);
 }

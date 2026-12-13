@@ -111,3 +111,75 @@ describe('vibem repo clone / fetch (VM-804)', () => {
     expect(none.stderr.join('\n')).toMatch(/no git read token/);
   });
 });
+
+describe('vibem repo heads / repo cat (VM-1769)', () => {
+  const text = (io: ReturnType<typeof fakeIO>) => Buffer.concat(io.stdoutBytes).toString('utf8');
+
+  it('lists branch heads and reads files at a branch, tag, commit and older commit without a clone', async () => {
+    const { token } = stand.proxy.issue(RUN);
+    const env = sessionEnv(token, { VIBEM_REPO_CACHE: join(tmp, 'cache') });
+    await stand.seeder.seedFiles({
+      repo: 'shop-ws',
+      branch: 'develop',
+      files: [{ path: 'docs/a.md', content: 'one\n' }],
+      message: 'one',
+    });
+    const first = (await git(stand.seeder.repoDir('shop-ws'), 'rev-parse', 'develop')).out;
+    await stand.seeder.seedFiles({
+      repo: 'shop-ws',
+      branch: 'develop',
+      files: [{ path: 'docs/a.md', content: 'two\n' }],
+      message: 'two',
+    });
+    const second = (await git(stand.seeder.repoDir('shop-ws'), 'rev-parse', 'develop')).out;
+    await git(stand.seeder.repoDir('shop-ws'), 'tag', 'v1.0.0', first);
+
+    const heads = fakeIO({ env });
+    expect(await main(['repo', 'heads', '-p', 'shop', 'workspace'], heads), heads.stderr.join('\n')).toBe(0);
+    expect(heads.stdout).toContain(`${second}  develop`);
+    expect(heads.stdout.some((l) => l.endsWith('  main'))).toBe(true);
+    const filtered = fakeIO({ env });
+    expect(await main(['repo', 'heads', '-p', 'shop', 'workspace', 'dev*', '--tags', '--json'], filtered)).toBe(0);
+    expect(JSON.parse(filtered.stdout.join('\n')).items).toEqual([{ name: 'develop', kind: 'branch', sha: second }]);
+    const tags = fakeIO({ env });
+    expect(await main(['repo', 'heads', '-p', 'shop', 'workspace', 'v1', '--tags'], tags)).toBe(0);
+    expect(tags.stdout).toEqual([`${first}  tag v1.0.0`]);
+
+    const cat = async (...args: string[]) => {
+      const io = fakeIO({ env });
+      const code = await main(['repo', 'cat', '-p', 'shop', 'workspace', ...args], io);
+      return { code, out: text(io), lines: io.stdout, err: io.stderr.join('\n') };
+    };
+    expect(await cat('develop:docs/a.md')).toMatchObject({ code: 0, out: 'two\n' });
+    expect(await cat('develop~1:docs/a.md')).toMatchObject({ code: 0, out: 'one\n' });
+    expect(await cat('v1.0.0:docs/a.md')).toMatchObject({ code: 0, out: 'one\n' });
+    expect(await cat('docs/a.md', '--ref', first.slice(0, 10), '--no-fetch')).toMatchObject({ code: 0, out: 'one\n' });
+    expect(await cat('main:README.md')).toMatchObject({ code: 0, out: '# shop-ws\n' });
+    expect(await cat('develop:')).toMatchObject({ code: 0, lines: ['docs/'] });
+    expect(await cat('develop:docs')).toMatchObject({ code: 0, lines: ['a.md'] });
+    const json = await cat('develop:docs/a.md', '--json');
+    expect(JSON.parse(json.lines.join('\n'))).toMatchObject({ commit: second, type: 'blob', content: 'two\n' });
+    const missing = await cat('develop:nope.txt');
+    expect(missing.code).toBe(1);
+    expect(missing.err).toMatch(/no nope\.txt at develop/);
+    const noRef = await cat('nobranch:README.md');
+    expect(noRef.err).toMatch(/no branch, tag or commit nobranch/);
+    // A branch pushed after the first read: the next read fetches it.
+    await stand.seeder.seedFiles({
+      repo: 'shop-ws',
+      branch: 'feat/x',
+      files: [{ path: 'x.txt', content: 'x' }],
+      message: 'x',
+    });
+    expect(await cat('feat/x:x.txt')).toMatchObject({ code: 0, out: 'x' });
+    // The token is never stored in the cached copy.
+    expect(readFileSync(join(tmp, 'cache', 'shop', 'workspace.git', 'config'), 'utf8')).not.toContain(token);
+  });
+
+  it("refuses another project's repo for a project run", async () => {
+    const { token } = stand.proxy.issue(RUN);
+    const io = fakeIO({ env: sessionEnv(token, { VIBEM_REPO_CACHE: join(tmp, 'cache2') }) });
+    expect(await main(['repo', 'heads', '-p', 'other', 'workspace'], io)).not.toBe(0);
+    expect(io.stderr.join('\n')).toMatch(/not found, or this session may not read it/);
+  });
+});

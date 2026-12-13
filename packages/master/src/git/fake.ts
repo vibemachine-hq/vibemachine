@@ -31,6 +31,7 @@ import {
   type ProtectBranchesInput,
   type ReadFileInput,
   type RepoFile,
+  type RepoRuleset,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -374,6 +375,16 @@ export class FakeGitProvider implements GitProvider {
   async checkAnnotations(repo: string, checkRunId: string): Promise<CheckAnnotation[]> {
     this.guard(`checkAnnotations:${repo}:${checkRunId}`);
     return this.annotations.get(checkRunId) ?? [];
+  }
+
+  /** Rulesets by repo name (VM-1769), each with the branches it applies to (absent: every branch). */
+  readonly rulesetList = new Map<string, (RepoRuleset & { branches?: string[] })[]>();
+
+  async rulesets(repo: string, opts: { branch?: string } = {}): Promise<RepoRuleset[]> {
+    this.guard(`rulesets:${repo}`);
+    return (this.rulesetList.get(repo) ?? [])
+      .filter((r) => !opts.branch || !r.branches || r.branches.includes(opts.branch))
+      .map(({ branches: _b, ...r }) => r);
   }
 
   async ciJobs(repo: string, runId: string): Promise<CiJobInfo[]> {

@@ -1,8 +1,9 @@
 // Friendly integration commands (SPEC §17.44.6, task VM-1056): `vibem pr ls|show`, `vibem issue ls|show|comment` and
-// `vibem ci ls|run|wait|logs` (VM-1470, VM-1382: GitHub Actions runs of the project's repo and their job logs) over the op catalog (`POST /integrations/:ref/ops/:op`). They name the project's role instead of an integration —
+// `vibem ci ls|run|wait|logs|jobs|checks` (VM-1470, VM-1382, VM-1769: GitHub Actions runs of the project's repo, their
+// jobs and logs, the checks of a ref) and `vibem repo rulesets` (VM-1769) over the op catalog (`POST /integrations/:ref/ops/:op`). They name the project's role instead of an integration —
 // `repo_host` for pull requests, `issue_sources` (falling back to the repo host) for issues — so runs need not read
 // the project's roles. The master runs the op with the integration's credential; text from outside is untrusted.
-import type { IntegrationOpResult } from '@vibem/shared';
+import type { BranchChecks, CiJobInfo, IntegrationOpResult, RepoRule, RepoRuleset } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { line, oneLine } from '../output.js';
@@ -154,6 +155,75 @@ async function ciWait(ctx: Context, id: string, repo: string | undefined): Promi
     }
     await sleep(Math.min(CI_POLL_MS, left));
   }
+}
+
+/** Seconds between two ISO times, or null. */
+function seconds(from: string | null, to: string | null): number | null {
+  if (!from || !to) return null;
+  const s = Math.round((Date.parse(to) - Date.parse(from)) / 1000);
+  return Number.isFinite(s) && s >= 0 ? s : null;
+}
+
+/** One line of a CI job (VM-1769): name, state, duration, the first failed step. */
+export function ciJobLine(j: CiJobInfo): string {
+  return line(
+    j.conclusion ?? j.status,
+    j.name,
+    duration(seconds(j.started_at, j.completed_at)),
+    j.failed_step ? `step: ${j.failed_step}` : undefined,
+  );
+}
+
+/** `vibem ci checks` lines (VM-1769): a count by state, then the failing and pending checks first. */
+export function checksLines(ref: string, res: BranchChecks): string[] {
+  const order = { failure: 0, pending: 1, success: 2 } as const;
+  const count = (s: keyof typeof order) => res.checks.filter((c) => c.state === s).length;
+  const head =
+    `${ref} at ${res.sha.slice(0, 12)}: ` +
+    (res.checks.length
+      ? `${res.checks.length} checks — ${count('success')} success, ${count('failure')} failure, ${count('pending')} pending`
+      : 'no checks');
+  const sorted = [...res.checks].sort((a, b) => order[a.state] - order[b.state] || a.name.localeCompare(b.name));
+  return [
+    head,
+    ...sorted.map((c) =>
+      line(c.state, c.name, c.description ? oneLine(c.description, 120) : undefined, c.url ?? undefined),
+    ),
+  ];
+}
+
+/** A rule's settings in one line: scalars as k=v, required checks by name, other lists by count. */
+export function ruleText(r: RepoRule): string {
+  const parts: string[] = [];
+  for (const [k, v] of Object.entries(r.parameters ?? {})) {
+    if (v === null || v === undefined || v === '') continue;
+    if (typeof v !== 'object') parts.push(`${k}=${String(v)}`);
+    else if (Array.isArray(v)) {
+      const names = v.map((x) =>
+        typeof x === 'object' && x !== null
+          ? String((x as Record<string, unknown>).context ?? (x as Record<string, unknown>).name ?? '')
+          : String(x),
+      );
+      parts.push(names.every(Boolean) ? `${k}=${names.join(',')}` : `${k}=${v.length} entries`);
+    } else parts.push(`${k}={${Object.keys(v).join(',')}}`);
+  }
+  return parts.length ? `${r.type}: ${parts.join(' ')}` : r.type;
+}
+
+/** `vibem repo rulesets` lines (VM-1769). */
+export function rulesetLines(sets: RepoRuleset[]): string[] {
+  return sets.flatMap((r) => [
+    line(
+      r.name || `ruleset ${r.id}`,
+      r.enforcement,
+      r.target,
+      `on: ${r.include.join(', ') || '-'}`,
+      r.exclude.length ? `not: ${r.exclude.join(', ')}` : undefined,
+      r.source || undefined,
+    ),
+    ...r.rules.map((x) => `  - ${ruleText(x)}`),
+    ...(r.bypass.length ? [`  bypass: ${r.bypass.join(', ')}`] : []),
+  ]);
 }
 
 const ciTimeout = {
@@ -465,6 +535,82 @@ export const forgeCommands: Command[] = [
     args: [{ name: 'id', required: true }],
     options: { repo: repoOpt, timeout: ciTimeout, project: projectOpt },
     run: (ctx) => ciWait(ctx, ctx.arg('id')!, ctx.str('repo')),
+  },
+  {
+    path: ['ci', 'jobs'],
+    summary:
+      "a CI workflow run's jobs (latest attempt): <run id>; each job's conclusion or status, duration and first " +
+      'failed step (exit 0; 1 when the run is not found)',
+    args: [{ name: 'id', required: true }],
+    options: {
+      repo: repoOpt,
+      failed: { type: 'boolean', description: 'only jobs that did not succeed (failure, cancelled, timed_out)' },
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const id = ctx.arg('id')!;
+      const r = await op(ctx, 'repo_host', 'ci.jobs', { repo: ctx.str('repo'), id });
+      const res = r.result as { run: CiRun | null; jobs: CiJobInfo[] } | null;
+      if (!res?.run) {
+        ctx.io.err(`vibem: CI run ${id} not found (${r.integration})`);
+        return 1;
+      }
+      const run = res.run;
+      const bad = (j: CiJobInfo) => j.conclusion !== null && !['success', 'skipped', 'neutral'].includes(j.conclusion);
+      const jobs = ctx.flag('failed') ? res.jobs.filter(bad) : res.jobs;
+      ctx.print({ ...r, result: { run, jobs } }, () => [
+        ...untrusted(r),
+        `${run.workflow} #${run.id} on ${run.branch || '-'} at ${run.sha.slice(0, 12)}: ${run.conclusion ?? run.status}` +
+          ` after ${duration(run.duration_s)}`,
+        `url: ${run.url}`,
+        ...(jobs.length ? jobs.map(ciJobLine) : [ctx.flag('failed') ? 'no failed jobs' : 'no jobs']),
+      ]);
+      return 0;
+    },
+  },
+  {
+    path: ['ci', 'checks'],
+    summary:
+      'the CI checks of a branch, tag or commit: <ref>; check runs and commit statuses with their state (failing and ' +
+      'pending first); exit 0, 1 when the ref does not exist',
+    args: [{ name: 'ref', required: true }],
+    options: {
+      repo: repoOpt,
+      history: { type: 'boolean', description: 'every run of each check, not only the newest' },
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const ref = ctx.arg('ref')!;
+      const r = await op(ctx, 'repo_host', 'ci.checks', {
+        repo: ctx.str('repo'),
+        ref,
+        history: ctx.flag('history') || undefined,
+      });
+      const res = r.result as (BranchChecks & { ref: string }) | null;
+      if (!res) {
+        ctx.io.err(`vibem: no branch, tag or commit ${ref} (${r.integration})`);
+        return 1;
+      }
+      ctx.print(r, () => [...untrusted(r), ...checksLines(ref, res)]);
+      return 0;
+    },
+  },
+  {
+    path: ['repo', 'rulesets'],
+    summary:
+      "the rulesets of the project's repo on its repo host (GitHub), with their rules and bypass actors: [<repo>] " +
+      "[--branch b] (the GitHub App needs 'Administration: Read')",
+    args: [{ name: 'repo', required: false }],
+    options: {
+      branch: { type: 'string', value: '<branch>', description: 'only rulesets that apply to this branch' },
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const r = await op(ctx, 'repo_host', 'repo.rulesets', { repo: ctx.arg('repo'), branch: ctx.str('branch') });
+      const sets = (r.result ?? []) as RepoRuleset[];
+      const on = ctx.str('branch') ? ` for ${ctx.str('branch')}` : '';
+      ctx.print(r, () => (sets.length ? rulesetLines(sets) : [`no rulesets${on} (${r.integration})`]));
+    },
   },
   {
     path: ['issue', 'comment'],
