@@ -60,12 +60,12 @@ afterEach(async () => {
 async function seed(): Promise<void> {
   const { call, db } = src;
   expect((await call('POST', '/projects', { name: 'Shop', key_prefix: 'SH' })).status).toBe(201);
-  expect((await call('POST', '/secrets', { name: 'GEMINI_KEY', value: KEY_VALUE })).status).toBe(201);
+  expect((await call('POST', '/secrets', { name: 'ANTHROPIC_KEY', value: KEY_VALUE })).status).toBe(201);
   const gem = await call<Integration>('POST', '/integrations', {
     name: 'gem',
-    provider: 'gemini',
+    provider: 'claude',
     kinds: ['ai'],
-    auth: { method: 'token', secret: 'GEMINI_KEY' },
+    auth: { method: 'token', secret: 'ANTHROPIC_KEY' },
   });
   expect(gem.status, JSON.stringify(gem.body)).toBe(201);
   // Its place in the account pool and its colour.
@@ -88,7 +88,7 @@ async function seed(): Promise<void> {
     triggers: [{ type: 'manual' }],
     rules: {},
     vars: {},
-    secrets: [{ env: 'KEY', secret: 'GEMINI_KEY' }],
+    secrets: [{ env: 'KEY', secret: 'ANTHROPIC_KEY' }],
     steps: [{ name: 'check', target: { http: { url: 'https://status.example.com/health' } } }],
     rollback_steps: [],
     created_by: 'owner',
@@ -103,10 +103,10 @@ describe('master settings export / import (VM-1543)', () => {
     expect(res.status).toBe(200);
     const archive = res.body;
     expect(JSON.stringify(archive)).not.toContain(KEY_VALUE);
-    expect(archive.secrets).toEqual([{ name: 'GEMINI_KEY', where: ['integration gem', 'pipeline nightly-check'] }]);
+    expect(archive.secrets).toEqual([{ name: 'ANTHROPIC_KEY', where: ['integration gem', 'pipeline nightly-check'] }]);
     expect(archive.config).toMatchObject({ modes: { dev: { effort: 'low' } } });
     const gem = archive.entities.integrations.find((i) => i.name === 'gem')!;
-    expect(gem).toMatchObject({ provider: 'gemini', auth: { method: 'token', secret: 'GEMINI_KEY' } });
+    expect(gem).toMatchObject({ provider: 'claude', auth: { method: 'token', secret: 'ANTHROPIC_KEY' } });
     expect(gem.account).toMatchObject({ priority: 5, color: 3 });
     expect(archive.entities.integrations.find((i) => i.name === 'shop-alerts')).toMatchObject({
       allowed_projects: ['shop'],
@@ -118,19 +118,19 @@ describe('master settings export / import (VM-1543)', () => {
     // Without the secrets file: the account waits for its secret; nothing is written on a dry run.
     const dry = await dst.call<SettingsImportResult>('POST', '/settings/import', { archive, dry_run: true });
     expect(dry.status).toBe(201);
-    expect(dry.body.missing_secrets).toEqual(['GEMINI_KEY']);
+    expect(dry.body.missing_secrets).toEqual(['ANTHROPIC_KEY']);
     // The account pool order is config (by name) and comes along.
     expect(dry.body.config).toEqual(['limits.account_order: (unset) → ["gem"]', 'modes.dev.effort: (unset) → "low"']);
     const item = (r: SettingsImportResult, name: string) => r.items.find((i) => i.name === name);
     expect(item(dry.body, 'gem')).toMatchObject({
       action: 'skipped',
-      reason: expect.stringMatching(/needs secret GEMINI_KEY/),
+      reason: expect.stringMatching(/needs secret ANTHROPIC_KEY/),
     });
     expect(item(dry.body, 'shop-alerts')).toMatchObject({ action: 'created', disabled: true });
     expect(item(dry.body, 'steamdeck')).toMatchObject({ action: 'skipped' });
     expect(dst.db.repos.config.get()?.data ?? {}).not.toHaveProperty('modes');
 
-    expect((await dst.call('POST', '/secrets', { name: 'GEMINI_KEY', value: KEY_VALUE })).status).toBe(201);
+    expect((await dst.call('POST', '/secrets', { name: 'ANTHROPIC_KEY', value: KEY_VALUE })).status).toBe(201);
     dst.db.repos.nodes.create({ name: 'steamdeck', arch: 'amd64' });
     const done = await dst.call<SettingsImportResult>('POST', '/settings/import', { archive });
     expect(done.status).toBe(201);
@@ -138,10 +138,10 @@ describe('master settings export / import (VM-1543)', () => {
     expect(item(done.body, 'gem')).toMatchObject({ action: 'created' });
     expect(item(done.body, 'steamdeck')).toMatchObject({ action: 'updated' });
     const integrations = (await dst.call<{ items: Integration[] }>('GET', '/integrations')).body.items;
-    expect(integrations.find((i) => i.name === 'gem')).toMatchObject({ enabled: true, auth: { secret: 'GEMINI_KEY' } });
+    expect(integrations.find((i) => i.name === 'gem')).toMatchObject({ enabled: true, auth: { secret: 'ANTHROPIC_KEY' } });
     // Restricted to a project this master does not have yet: disabled, unrestricted until the owner sets it.
     expect(integrations.find((i) => i.name === 'shop-alerts')).toMatchObject({ enabled: false, allowed_projects: [] });
-    expect(dst.db.repos.accounts.getByName('gem')).toMatchObject({ priority: 5, color: 3, secret: 'GEMINI_KEY' });
+    expect(dst.db.repos.accounts.getByName('gem')).toMatchObject({ priority: 5, color: 3, secret: 'ANTHROPIC_KEY' });
     expect(dst.db.repos.config.get()?.data).toMatchObject({ modes: { dev: { effort: 'low' } } });
     expect((await dst.call<{ body: string }>('GET', '/prompts/house-rules')).body.body).toBe('Be brief.\n');
     expect(dst.db.repos.skills.byName(null, 'changelog')).toBeTruthy();

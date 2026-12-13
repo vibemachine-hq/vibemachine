@@ -546,10 +546,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     "health_minutes": true,
     "poll_seconds": true,
     "secret_cache_seconds": true,
-    "smoke_spend_cap_usd": {
-      "gemini": true,
-      "openrouter": true
-    },
     "roles": {
       "repo_host": true,
       "registry": true,

@@ -6,6 +6,7 @@ import {
   RUN_LEFTOVER_GRACE_MINUTES,
   runTimings,
 } from '../constants.js';
+import { isRemovedProvider, REMOVED_PROVIDERS } from '../schemas/common.js';
 import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
 import {
@@ -93,6 +94,8 @@ function shown(value: unknown): string {
   return JSON.stringify(value);
 }
 
+const REMOVED_WHY = 'Gemini and OpenRouter were removed from VibeMachine (VM-1726)';
+
 /** The work and side modes whose run timings are derived from `max_run_minutes` (VM-1601). */
 const TIMED_MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
 
@@ -166,6 +169,17 @@ const DROPPED: readonly {
     why: () => `the channel's settings moved to its \`${channel}\` integration (Integrations › Notifications)`,
     hideValue: true,
   })),
+  // Gemini and OpenRouter removed (VM-1726): their profiles and the paid live smoke checks' spend caps.
+  ...REMOVED_PROVIDERS.map((p) => ({
+    path: ['model_policy', 'providers', p],
+    use: null,
+    why: () => REMOVED_WHY,
+  })),
+  {
+    path: ['integrations', 'smoke_spend_cap_usd'],
+    use: null,
+    why: () => 'the paid live smoke checks went with Gemini and OpenRouter (VM-1726)',
+  },
 ];
 
 /** Objects whose keys all went: removed with the key (`schedule.mode_windows` with its three modes). */
@@ -470,6 +484,93 @@ function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerCha
   return rules.length === policy.rules.length ? out : { ...out, model_policy: { ...policy, rules } };
 }
 
+/** Model ids of the removed providers: `gemini-*` (also `google/gemini-*`) and `openrouter/<vendor>/<model>`. */
+const REMOVED_MODEL = /^\s*((google\/)?gemini-|openrouter\/)/i;
+const isRemovedModel = (v: unknown): boolean => typeof v === 'string' && REMOVED_MODEL.test(v);
+
+/**
+ * Gemini and OpenRouter removed (VM-1726): a run profile (`modes.<mode>`, `controller`) whose provider or model is
+ * theirs loses that provider and model (the layer below applies), a design variant of theirs goes, a fallback to them
+ * goes (the layer below applies), and a model rule loses them from `when.providers` — and goes when it can no longer
+ * match or would set one of them. `model_policy.providers.<p>` and the spend caps are {@link DROPPED} rows.
+ */
+function migrateRemovedProviders(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const drop = (key: string, value: unknown, what: string) =>
+    changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: ${what}` });
+  const profile = (path: string, p: unknown): unknown => {
+    if (!isPlainObject(p)) return p;
+    const provider = isRemovedProvider(p.provider);
+    const model = isRemovedModel(p.model);
+    if (!provider && !model) return p;
+    const next: Record<string, unknown> = { ...p };
+    if (provider) {
+      drop(`${path}.provider`, p.provider, `${REMOVED_WHY}; the provider of the layer below applies`);
+      delete next.provider;
+    }
+    if (model) {
+      drop(`${path}.model`, p.model, `${REMOVED_WHY}; the model of the layer below applies`);
+      delete next.model;
+    }
+    return next;
+  };
+  let next = out;
+  if (isPlainObject(next.modes)) {
+    const modes: Record<string, unknown> = {};
+    for (const [mode, p] of Object.entries(next.modes)) modes[mode] = profile(`modes.${mode}`, p);
+    const design = modes.design;
+    if (isPlainObject(design) && Array.isArray(design.variants)) {
+      const variants = design.variants.filter((v, i) => {
+        if (!isPlainObject(v) || !(isRemovedProvider(v.provider) || isRemovedModel(v.model))) return true;
+        drop(`modes.design.variants.${i}`, v, REMOVED_WHY);
+        return false;
+      });
+      if (variants.length !== design.variants.length) modes.design = { ...design, variants };
+    }
+    next = { ...next, modes };
+  }
+  if ('controller' in next) next = { ...next, controller: profile('controller', next.controller) };
+  const limits = next.limits;
+  if (isPlainObject(limits) && isPlainObject(limits.fallback)) {
+    const fallback: Record<string, unknown> = {};
+    for (const [mode, p] of Object.entries(limits.fallback)) {
+      if (isRemovedProvider(p)) drop(`limits.fallback.${mode}`, p, `${REMOVED_WHY}; the fallback of the layer below applies`);
+      else fallback[mode] = p;
+    }
+    next = { ...next, limits: { ...limits, fallback } };
+  }
+  const policy = next.model_policy;
+  if (isPlainObject(policy) && Array.isArray(policy.rules)) {
+    let changed = false;
+    const rules = policy.rules.flatMap((rule: unknown) => {
+      if (!isPlainObject(rule)) return [rule];
+      const when = isPlainObject(rule.when) ? rule.when : {};
+      const set = isPlainObject(rule.set) ? rule.set : {};
+      const reason = `the model rule "${String(rule.reason)}"`;
+      if (isRemovedProvider(set.provider) || isRemovedModel(set.model)) {
+        changed = true;
+        drop('model_policy.rules', rule, `${reason} switches to a removed provider (VM-1726)`);
+        return [];
+      }
+      if (!Array.isArray(when.providers) || !when.providers.some(isRemovedProvider)) return [rule];
+      changed = true;
+      const providers = when.providers.filter((p) => !isRemovedProvider(p));
+      if (providers.length === 0) {
+        drop('model_policy.rules', rule, `${reason} matched only removed providers (VM-1726)`);
+        return [];
+      }
+      changes.push({
+        key: 'model_policy.rules',
+        value: rule,
+        use: 'model_policy.rules',
+        note: `${reason}: \`when.providers\` ${shown(when.providers)} → ${shown(providers)} (${REMOVED_WHY})`,
+      });
+      return [{ ...rule, when: { ...when, providers } }];
+    });
+    if (changed) next = { ...next, model_policy: { ...policy, rules } };
+  }
+  return next;
+}
+
 /**
  * The controller refresh threshold (`controller.refresh_after_tokens`, else `controller.refresh_after`, task VM-78) is
  * the controllers' context warning since VM-1679: `context_limits.controller.warn` and `context_limits.global_controller.warn`
@@ -565,6 +666,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateWorkflow(out, changes);
   out = migrateModelRules(out, changes);
   out = migrateRefresh(out, changes);
+  out = migrateRemovedProviders(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({

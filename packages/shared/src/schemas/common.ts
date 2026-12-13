@@ -135,17 +135,22 @@ export const SESSION_MODES = [...SCHEDULED_MODES, 'controller', 'chat'] as const
 export type SessionMode = (typeof SESSION_MODES)[number];
 export const isSideMode = (mode: string): mode is SideMode => (SIDE_MODES as readonly string[]).includes(mode);
 
-export const PROVIDERS = ['claude', 'codex', 'gemini', 'openrouter'] as const;
+/** Run providers. Gemini and OpenRouter were removed (VM-1726): see {@link REMOVED_PROVIDERS}. */
+export const PROVIDERS = ['claude', 'codex'] as const;
 export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
 
 /**
- * Whether an MCP server whose `providers` list is `providers` is configured for a run of `provider` (VM-1156): the list
- * picks between Claude and Codex (the CLIs with their own config formats); providers run through opencode (gemini, openrouter) take
- * every server, as the node renders them all into opencode's inline config (VM-1154).
+ * Providers VibeMachine no longer runs (VM-1726, owner decision 2026-12-13): stored configs, accounts and integrations
+ * naming them are migrated with a notice; run history keeps them as it was.
  */
+export const REMOVED_PROVIDERS = ['gemini', 'openrouter'] as const;
+export const isRemovedProvider = (value: unknown): boolean =>
+  typeof value === 'string' && (REMOVED_PROVIDERS as readonly string[]).includes(value);
+
+/** Whether an MCP server whose `providers` list is `providers` is configured for a run of `provider`. */
 export function mcpServesProvider(providers: readonly string[], provider: string): boolean {
-  return providers.includes(provider) || (provider !== 'claude' && provider !== 'codex');
+  return providers.includes(provider);
 }
 
 /**
@@ -157,9 +162,6 @@ export function modelProvider(model: string): Provider | null {
   const m = model.trim().toLowerCase();
   if (/^claude-/.test(m) || /^(opus|sonnet|haiku|fable|default)(\[.*\])?$/.test(m)) return 'claude';
   if (/^(gpt-|codex-|o\d)/.test(m)) return 'codex';
-  if (/^(google\/)?gemini-/.test(m)) return 'gemini';
-  // OpenRouter ids as opencode names them (VM-1313): `openrouter/<vendor>/<model>`.
-  if (/^openrouter\//.test(m)) return 'openrouter';
   return null;
 }
 

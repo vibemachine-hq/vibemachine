@@ -70,8 +70,8 @@ export async function pruneProviderSessions(
       result.errors.push(`run ${s.run_id}: invalid session or account id`);
       continue;
     }
-    // No account dir: a vault credential, or a provider without node logins (gemini's sessions live in the session
-    // dir, removed with it; VM-1155).
+    // No account dir: a vault credential, or a provider without node logins (its sessions live in the session dir,
+    // removed with it).
     if (s.account_id === null || (s.provider !== 'claude' && s.provider !== 'codex')) {
       result.pruned.push(s.run_id);
       continue;

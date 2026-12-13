@@ -519,7 +519,7 @@ function ScheduleDialog({
           </>
         ) : kind === 'integration_smoke' ? (
           <p className="text-tx3">
-            The master checks each cloud provider (GitHub, GitLab, Slack, Gemini, …) with one read-only call, using the
+            The master checks each cloud provider (GitHub, GitLab, Slack, …) with one read-only call, using the
             test-account tokens stored as <span className="font-mono">SMOKE_*</span> secrets. Providers without tokens
             are skipped and listed in one owner check; failures raise a health item.
           </p>

@@ -1019,15 +1019,6 @@ function build() {
        */
       secret_cache_seconds: z.number().int().min(0).max(3600),
       /**
-       * Spend caps (USD) of the paid APIs' live smoke test accounts (task VM-861, SPEC §17.44.9): a smoke run skips the
-       * provider as `capped` once its test account has spent this much (the provider's own meter, else the master's
-       * ledger of smoke costs this month). 0 = never call it. Owner-only.
-       */
-      smoke_spend_cap_usd: obj({
-        gemini: z.number().min(0).max(1000),
-        openrouter: z.number().min(0).max(1000),
-      }),
-      /**
        * Project roles (SPEC §17.44.5, task VM-818): the integration (by name) a project uses per role; global default →
        * project override. Owner-only. Null/empty = not set (the platform's behaviour without integrations).
        */
@@ -1477,8 +1468,6 @@ export const DEFAULT_CONFIG: Config = {
     providers: {
       claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
-      gemini: { model: 'gemini-4-hydrogen', effort: 'medium' },
-      openrouter: { model: 'openrouter/anthropic/claude-sonnet-5.5', effort: 'medium' },
     },
   },
   placement: {
@@ -1709,7 +1698,6 @@ export const DEFAULT_CONFIG: Config = {
     health_minutes: 15,
     poll_seconds: 300,
     secret_cache_seconds: 60,
-    smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
     roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], ai: [], deploy: null },
     issue_intake: {
       // Owner decision in VM-843: the owner and collaborators get a backlog task, everyone else an inbox card first.

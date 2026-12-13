@@ -1121,15 +1121,6 @@ export async function buildApp({
           ...(inlineSecrets ? { usedSecrets: () => inlineSecrets.uses() } : {}),
           redact: (text) => redactor.redactString(text),
           now,
-          // Paid APIs stop at their test account's spend cap (VM-861).
-          spendCaps: () => {
-            try {
-              return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
-                .integrations.smoke_spend_cap_usd;
-            } catch {
-              return DEFAULT_CONFIG.integrations.smoke_spend_cap_usd; // invalid global config: the defaults
-            }
-          },
         })
       : undefined;
   if (integrationService) {
@@ -2046,20 +2037,14 @@ export async function buildApp({
       }
     });
   }
-  // Claude, Codex, Gemini and OpenRouter accounts as AI integrations (VM-824, VM-1155, VM-1313): Test and health
-  // report on the account; OpenRouter's Test also hands the key's credits to the account.
+  // Claude and Codex accounts as AI integrations (VM-824): Test and health report on the account.
   if (db) {
-    for (const provider of ['claude', 'codex', 'gemini', 'openrouter'] as const) {
+    for (const provider of ['claude', 'codex'] as const) {
       registry.registerBuiltin(
         'adapter',
         new AccountIntegrationAdapter(provider, {
           account: (id) => db.repos.accounts.get(id),
-          ...(accountService
-            ? {
-                credits: (id, c) => accountService.recordCredits(id, c),
-                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
-              }
-            : {}),
+          ...(accountService ? { refused: (id, reason) => accountService.recordRefusedKey(id, reason) } : {}),
         }),
       );
     }
@@ -2683,12 +2668,7 @@ export async function buildApp({
           : {}),
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
-        ...(nodeService
-          ? {
-              connectedNodes: () => nodeService.connectedNodes(),
-              protocolOf: (id) => nodeService.protocolOf(id) ?? undefined,
-            }
-          : {}),
+        ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
         // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);

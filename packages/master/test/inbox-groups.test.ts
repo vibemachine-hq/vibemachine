@@ -82,7 +82,7 @@ describe('one question per card', () => {
       {
         type: 'question',
         title: 'Integrations: open points',
-        context: 'Q1: Gemini auth?\nQ2: Ollama host?\nQ3: trials?',
+        context: 'Q1: Vault auth?\nQ2: Ollama host?\nQ3: trials?',
         options,
         default: 'a',
       },
@@ -119,7 +119,7 @@ describe('one question per card', () => {
       (
         await ask({
           type: 'question',
-          title: 'Gemini: API key or OAuth?',
+          title: 'Vault: token or AppRole?',
           context: 'Background: docs/proposals/VM-823.md. Q1 of the set.',
           options,
           default: 'a',
@@ -135,15 +135,15 @@ describe('question groups', () => {
   it('stores the group and the recommendation and lists a group', async () => {
     const dev = runToken();
     const a = await ask(
-      { type: 'question', title: 'Gemini auth?', options, default: 'a', recommended: 'b', group: 'VM-823-ai' },
+      { type: 'question', title: 'Vault auth?', options, default: 'a', recommended: 'b', group: 'VM-823-ai' },
       dev,
     );
     expect(a.status).toBe(201);
     expect(a.body).toMatchObject({ group_key: 'VM-823-ai', recommended_option: 'b', default_option: 'a' });
     await ask({ type: 'question', title: 'Ollama host?', options, group: 'VM-823-ai' }, dev);
     await ask({ type: 'question', title: 'Unrelated?', options }, dev);
-    expect(await list('group=VM-823-ai')).toEqual(['Gemini auth?', 'Ollama host?']);
-    expect(await list('filter[group_key]=VM-823-ai')).toEqual(['Gemini auth?', 'Ollama host?']);
+    expect(await list('group=VM-823-ai')).toEqual(['Vault auth?', 'Ollama host?']);
+    expect(await list('filter[group_key]=VM-823-ai')).toEqual(['Vault auth?', 'Ollama host?']);
     expect((await ask({ type: 'question', title: 'x?', options, recommended: 'z' })).status).toBe(400);
     expect((await ask({ type: 'question', title: 'x?', options, group: 'has space' })).status).toBe(400);
   });

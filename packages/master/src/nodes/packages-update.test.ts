@@ -42,7 +42,7 @@ const tools: JobRunner = async ({ params, log, progress }) => {
       claude: { outcome: 'updated', current: '2.2.0', latest: '2.2.0', previous: '2.1.0' },
       codex: { outcome: 'failed', current: '0.9.0', latest: '0.10.0', error: 'smoke test failed' },
       playwright: { outcome: 'up_to_date', current: '1.64.1', latest: '1.64.1' },
-      gemini: { outcome: 'not_installed', current: null, latest: null },
+      axe: { outcome: 'not_installed', current: null, latest: null },
     },
   } as unknown as JsonObject;
 };
@@ -94,7 +94,7 @@ describe('packages_update job (VM-489)', () => {
       updated: [{ name: 'claude', from: '2.1.0', to: '2.2.0' }],
       failed: [{ name: 'codex', latest: '0.10.0', error: 'smoke test failed' }],
       up_to_date: ['playwright'],
-      skipped: ['gemini'],
+      skipped: ['axe'],
       error: null,
     });
     expect(result.nix).toMatchObject({

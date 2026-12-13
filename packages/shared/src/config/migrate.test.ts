@@ -109,6 +109,82 @@ describe('migrateConfigLayer (VM-1601)', () => {
     ]);
   });
 
+  it('drops every setting naming Gemini or OpenRouter, with a note each; the layer stays valid (VM-1726)', () => {
+    const layer = {
+      modes: {
+        dev: { provider: 'gemini', model: 'gemini-4-hydrogen', effort: 'high' },
+        research: { provider: 'openrouter', model: 'openrouter/moonshotai/kimi-k3' },
+        test: { provider: 'codex' },
+        design: {
+          variants: [
+            { name: 'a', provider: 'claude' },
+            { name: 'b', provider: 'gemini' },
+          ],
+        },
+      },
+      controller: { model: 'google/gemini-4-neon', effort: 'low' },
+      limits: { fallback: { dev: 'openrouter', test: 'claude' }, on_limit: 'fallback' },
+      model_policy: {
+        providers: { gemini: { model: 'gemini-4-neon' }, openrouter: { effort: 'low' }, codex: { model: 'gpt-5.5' } },
+        rules: [
+          { when: { providers: ['gemini'] }, set: { effort: 'low' }, reason: 'gemini cheap' },
+          { when: { providers: ['claude', 'openrouter'] }, set: { effort: 'high' }, reason: 'both' },
+          { when: { modes: ['dev'] }, set: { provider: 'openrouter' }, reason: 'to openrouter' },
+          { when: { modes: ['test'] }, set: { model: 'claude-opus-5-5' }, reason: 'kept' },
+        ],
+      },
+      integrations: { smoke_spend_cap_usd: { gemini: 2, openrouter: 0 }, health_minutes: 15 },
+    };
+    expect(validateConfigOverrides(layer).ok).toBe(true);
+    const { doc, changes } = migrateConfigLayer(layer);
+    expect(doc).toEqual({
+      modes: {
+        dev: { effort: 'high' },
+        test: { provider: 'codex' },
+        design: { variants: [{ name: 'a', provider: 'claude' }] },
+      },
+      controller: { effort: 'low' },
+      limits: { fallback: { test: 'claude' }, on_limit: 'fallback' },
+      model_policy: {
+        providers: { codex: { model: 'gpt-5.5' } },
+        rules: [
+          { when: { providers: ['claude'] }, set: { effort: 'high' }, reason: 'both' },
+          { when: { modes: ['test'] }, set: { model: 'claude-opus-5-5' }, reason: 'kept' },
+        ],
+      },
+      integrations: { health_minutes: 15 },
+    });
+    expect(changes.map((c) => c.key)).toEqual([
+      'model_policy.providers.gemini',
+      'model_policy.providers.openrouter',
+      'integrations.smoke_spend_cap_usd',
+      'modes.dev.provider',
+      'modes.dev.model',
+      'modes.research.provider',
+      'modes.research.model',
+      'modes.design.variants.1',
+      'controller.model',
+      'limits.fallback.dev',
+      'model_policy.rules',
+      'model_policy.rules',
+      'model_policy.rules',
+    ]);
+    const notes = changes.map((c) => c.note);
+    expect(notes).toContain(
+      '`modes.dev.provider` gemini dropped: Gemini and OpenRouter were removed from VibeMachine (VM-1726); the provider of the layer below applies',
+    );
+    expect(notes).toContain(
+      'the model rule "both": `when.providers` [claude, openrouter] → [claude] (Gemini and OpenRouter were removed from VibeMachine (VM-1726))',
+    );
+    expect(notes.filter((n) => n.includes('dropped: the model rule'))).toHaveLength(2);
+    // Read like any stored layer: no retired provider survives, and a second pass changes nothing.
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+    const { config } = resolveConfig({ global: layer as never });
+    expect(config.modes.dev.provider).toBe('claude');
+    expect(Object.keys(config.model_policy.providers)).toEqual(['claude', 'codex']);
+  });
+
   it('drops registry.* with one notice and no values: the registry is the role and its row (VM-1695)', () => {
     const { doc, changes } = migrateConfigLayer({
       registry: { kind: 'external', url: 'https://ghcr.io', secret: 'GHCR_TOKEN' },

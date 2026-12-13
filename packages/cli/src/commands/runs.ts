@@ -835,7 +835,7 @@ export const runCommands: Command[] = [
       project: projectOpt,
       provider: {
         type: 'string',
-        value: '<claude|codex|gemini|openrouter>',
+        value: '<claude|codex>',
         description: 'provider (default: the dev profile)',
       },
       model: { type: 'string', value: '<model>', description: 'model (default: the profile of the provider)' },

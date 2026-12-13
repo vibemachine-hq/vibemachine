@@ -20,7 +20,7 @@ const Q_MARKER = /(?:^|[\s([*#_>|])Q\s?(\d{1,2})\s*(?:\*\*)?\s*[:.)\-–—]/gim
 const QUESTION_N = /\bquestion\s+#?(\d{1,2})\b/gi;
 /** A numbered line that asks something: `1. Should …?`, `2) Which …?`, `(3) …?`, `- **4.** …?` */
 const NUMBERED_LINE = /^\s*(?:[-*]\s+)?(?:\*\*)?\(?(\d{1,2})[.)](?:\*\*)?\s+.*\?\s*(?:\*\*)?\s*$/gm;
-/** Numbered questions inside one line (a title): `1) Gemini auth? 2) Ollama host?` */
+/** Numbered questions inside one line (a title): `1) Vault auth? 2) Ollama host?` */
 const NUMBERED_INLINE = /(?:^|\s)\(?(\d{1,2})[.)]\s[^?]{1,300}\?/g;
 /** Option keys of several questions: `q1a`, `q2-yes`, `Q3_b`. */
 const Q_OPTION_KEY = /^q(\d{1,2})(?:[._:-]?[a-z0-9]+)$/i;

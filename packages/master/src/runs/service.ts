@@ -206,8 +206,6 @@ export interface RunServiceOptions {
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
-  /** The protocol of a connected node (gemini runs need {@link OPENCODE_RUN_PROTOCOL}, VM-1155); absent = not checked. */
-  protocolOf?: (nodeId: string) => number | undefined;
   /**
    * The build identities stamped on a run (task VM-533): the master's and the node's `<version>+<short sha>`; default
    * the bare versions.
@@ -360,21 +358,6 @@ export function automaticStart(actor: string): boolean {
   return (
     actor === 'scheduler' || actor === 'system' || actor.startsWith('schedule:') || actor.startsWith('automation:')
   );
-}
-
-/** First protocol whose nodes run the opencode-harness providers (`run.start.provider` `gemini`, VM-1155). */
-export const OPENCODE_RUN_PROTOCOL = 41;
-/**
- * First protocol whose nodes take `run.start.provider` `openrouter` (VM-1313) with its routing (`run.start.openrouter`,
- * VM-1314): an older node would drop `data_collection: deny`, so it gets no openrouter run.
- */
-export const OPENROUTER_RUN_PROTOCOL = 45;
-
-/** An opencode-harness provider on a node too old for it (VM-1155); null = fine or unknown. */
-export function harnessRefusal(provider: string, protocol: number | undefined): string | null {
-  const needs = provider === 'gemini' ? OPENCODE_RUN_PROTOCOL : provider === 'openrouter' ? OPENROUTER_RUN_PROTOCOL : 0;
-  if (!needs || protocol === undefined || protocol >= needs) return null;
-  return `node protocol ${protocol} cannot run ${provider} (needs ${needs}: update the node)`;
 }
 
 /**
@@ -3722,7 +3705,6 @@ export class RunService {
         ...(fullAccess ? { fullAccess } : {}),
         ...(devices.length || gpu ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) } : {}),
         mountRefusal: (node: Node) =>
-          harnessRefusal(provider, this.opts.protocolOf?.(node.id)) ??
           requiredMountRefusal(node, {
             projectId: project.id,
             projectSlug: project.slug,
