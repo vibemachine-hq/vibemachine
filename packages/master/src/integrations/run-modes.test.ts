@@ -13,12 +13,10 @@ describe('run modes of ai integrations (VM-903)', () => {
   it('defaults per provider; an own list wins; empty = default', () => {
     expect(aiRunModes('claude', null)).toEqual([...RUN_MODES]);
     expect(aiRunModes('codex', [])).toEqual([...RUN_MODES]);
-    expect(aiRunModes('gemini', null)).toEqual(['chat', 'research', 'dev']);
-    expect(aiRunModes('openrouter', undefined)).toEqual(['chat', 'research', 'dev']);
     expect(aiRunModes('ollama', null)).toEqual(['chat', 'research']);
     expect(aiRunModes('someday-ai', null)).toEqual(['chat', 'research', 'dev']);
     expect(aiRunModes('ollama', ['dev'])).toEqual(['dev']);
-    for (const p of ['gemini', 'openrouter', 'ollama']) {
+    for (const p of ['someday-ai', 'ollama']) {
       for (const m of ['controller', 'test', 'merge'] as const) expect(aiRunModes(p, null)).not.toContain(m);
     }
   });

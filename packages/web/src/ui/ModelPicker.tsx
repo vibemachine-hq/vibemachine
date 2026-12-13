@@ -10,8 +10,6 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 const PROVIDER_NAMES: Record<Provider, string> = {
   claude: 'Claude',
   codex: 'Codex',
-  gemini: 'Gemini',
-  openrouter: 'OpenRouter',
 };
 
 type Option = { kind: 'model'; model: CatalogModel } | { kind: 'custom'; id: string };

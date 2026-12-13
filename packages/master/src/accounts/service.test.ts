@@ -181,68 +181,16 @@ describe('AccountService credential in one step (task 527)', () => {
 });
 
 describe('AccountService selection (SPEC §9)', () => {
-  it('gemini (VM-1155): an API key only, delivered as GEMINI_API_KEY + GOOGLE_GENERATIVE_AI_API_KEY, selected for gemini', () => {
-    vault.put({ name: 'GEMINI_KEY', value: 'AIza-fake-gemini-0123456789' });
-    expect(() => svc.create({ provider: 'gemini', name: 'g-sub', kind: 'subscription' }, 'owner')).toThrow(/API key/);
-    const g = svc.create({ provider: 'gemini', name: 'gemini-key', kind: 'api_key', secret: 'GEMINI_KEY' }, 'owner');
-    expect(svc.sessionEnv(runOf(g.id))).toEqual({
-      GEMINI_API_KEY: 'AIza-fake-gemini-0123456789',
-      GOOGLE_GENERATIVE_AI_API_KEY: 'AIza-fake-gemini-0123456789',
-    });
-    vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
-    svc.create({ provider: 'claude', name: 'claude-v', kind: 'subscription', secret: 'TOK' }, 'owner');
-    const n = node('pi');
-    // A vault key works on every node; a claude account never serves a gemini run.
-    expect(svc.select({ provider: 'gemini', projectId: project.id, nodeId: n.id })?.name).toBe('gemini-key');
-    expect(svc.select({ provider: 'claude', projectId: project.id, nodeId: n.id })?.name).toBe('claude-v');
-  });
-
-  it('openrouter (VM-1313): an API key only, delivered as OPENROUTER_API_KEY, selected for openrouter', () => {
-    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
-    expect(() => svc.create({ provider: 'openrouter', name: 'or-sub', kind: 'subscription' }, 'owner')).toThrow(
-      /API key/,
-    );
-    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
-    expect(svc.sessionEnv(runOf(o.id))).toEqual({ OPENROUTER_API_KEY: 'sk-or-v1-fake-0123456789' });
-    const n = node('pi');
-    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: n.id })?.name).toBe('or-key');
-    expect(svc.select({ provider: 'gemini', projectId: project.id, nodeId: n.id })).toBeUndefined();
-  });
-
-  it('credits (VM-1313): a credits window, exhausted when used up, ok again when credits are back', () => {
-    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
-    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
-    const reset = '2026-12-01T00:00:00.000Z';
-    svc.recordCredits(o.id, { limit: 10, remaining: 2.5, usage: 7.5, resetsAt: reset });
-    let a = mdb.repos.accounts.get(o.id)!;
-    expect(a.state).toBe('ok');
-    expect(a.provider_limits?.windows).toEqual([
-      { name: 'credits', utilization: 0.75, resets_at: reset, status: 'allowed', window_minutes: null },
-    ]);
-    svc.recordCredits(o.id, { limit: 10, remaining: 0, usage: 10, resetsAt: reset });
-    a = mdb.repos.accounts.get(o.id)!;
-    expect(a).toMatchObject({ state: 'exhausted', limited_until: null });
-    expect(a.state_reason).toContain("credits used up: $0.00 left of the key's $10.00 limit");
-    expect(a.provider_limits?.windows[0]).toMatchObject({ utilization: 1, status: 'rejected' });
-    const n = node('pi');
-    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: n.id })).toBeUndefined();
-    svc.recordCredits(o.id, { limit: 20, remaining: 10, usage: 10, resetsAt: null });
-    expect(mdb.repos.accounts.get(o.id)).toMatchObject({ state: 'ok', state_reason: null });
-    // A key without a credit limit changes nothing.
-    svc.recordCredits(o.id, { limit: null, remaining: null, usage: 99, resetsAt: null });
-    expect(mdb.repos.accounts.get(o.id)!.provider_limits?.windows[0]).toMatchObject({ utilization: 0.5 });
-  });
-
   it('a key refused on an integration Test makes an API-key account invalid; a fresh key makes it ok (VM-1351)', () => {
-    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
-    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
+    vault.put({ name: 'ANT_KEY', value: 'sk-ant-api03-fake-0123456789' }); // secret-scan: allow (fake)
+    const o = svc.create({ provider: 'claude', name: 'ant-key', kind: 'api_key', secret: 'ANT_KEY' }, 'owner');
     svc.recordRefusedKey(o.id, 'the provider refused the API key (HTTP 401)');
     expect(mdb.repos.accounts.get(o.id)).toMatchObject({
       state: 'invalid',
       state_reason: 'the provider refused the API key (HTTP 401) (integration Test)',
     });
-    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: node('pi').id })).toBeUndefined();
-    svc.update(mdb.repos.accounts.get(o.id)!, { credential: 'sk-or-v1-fake-9876543210' }, 'owner');
+    expect(svc.select({ provider: 'claude', projectId: project.id, nodeId: node('pi').id })).toBeUndefined();
+    svc.update(mdb.repos.accounts.get(o.id)!, { credential: 'sk-ant-api03-fake-9876543210' }, 'owner');
     expect(mdb.repos.accounts.get(o.id)).toMatchObject({ state: 'ok', state_reason: null });
     // A subscription (no key of the master's) is never touched.
     const sub = svc.create({ provider: 'claude', name: 'max-x', kind: 'subscription' }, 'owner');

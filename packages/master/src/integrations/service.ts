@@ -321,7 +321,7 @@ export function settingsFields(
       help: typeof prop.description === 'string' ? prop.description : null,
       placeholder: null,
       required: required.includes(key),
-      // An enum (OpenRouter's harness, data_collection) is a select, not a free-text field (VM-1340).
+      // An enum is a select, not a free-text field (VM-1340).
       ...(Array.isArray(prop.enum) && prop.enum.length && prop.enum.every((v) => typeof v === 'string')
         ? { options: prop.enum as string[] }
         : {}),
@@ -1053,8 +1053,7 @@ export class IntegrationService {
     const rest = {
       ...(recordAuth ? { auth: recordAuth } : {}),
       ...(kinds ? { kinds } : {}),
-      // Settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner or OpenRouter
-      // routing (VM-1314) goes too. Account rows keep what their record derives (`account_kind`) under the patch.
+      // Settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner goes too. Account rows keep what their record derives (`account_kind`) under the patch.
       ...(settings
         ? {
             settings:

@@ -27,6 +27,11 @@ import {
   NOTIFY_CHANNELS_MIGRATION_ID,
 } from '../integrations/notify-channels-migration.js';
 import { migrateRegistry, registryMigrationNeeded, REGISTRY_MIGRATION_ID } from '../integrations/registry-migration.js';
+import {
+  migrateRemovedProviders,
+  removedProvidersNeeded,
+  REMOVED_PROVIDERS_MIGRATION_ID,
+} from '../integrations/removed-providers-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
@@ -130,6 +135,19 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: registryMigrationNeeded,
     up: (db) => {
       migrateRegistry(db);
+    },
+  },
+  {
+    // VM-1726: Gemini and OpenRouter are gone. Their accounts and integration rows are deleted (run history stays),
+    // their names leave the stored account and ai role lists, and the owner gets a notice; the config sweep then
+    // drops the settings that name the providers with its own notice.
+    id: REMOVED_PROVIDERS_MIGRATION_ID,
+    title: 'Gemini and OpenRouter accounts and integrations are removed',
+    infrastructure: true,
+    tables: ['accounts', 'integrations', 'integration_legacy_state', 'config', 'projects'],
+    needed: removedProvidersNeeded,
+    up: (db) => {
+      migrateRemovedProviders(db);
     },
   },
 ];

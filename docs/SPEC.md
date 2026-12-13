@@ -6878,9 +6878,8 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   resolving it.
 - `provider`: the adapter (table below), e.g. `gitea`, `forgejo`, `github`, `gitlab`, `bitbucket`, `vibemachine`
   (built-in git hosting + built-in registry), `oci` (any OCI registry), `harbor`, `ghcr`, `dockerhub`, `webpush`,
-  `ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp`, `webhook`, `claude`, `codex`, `gemini`, `openrouter`,
-  `ollama`, `jira`, `plane`, `ssh`, `docker`, `portainer`, `kubernetes`, `vault`, `mcp` (a bare third-party MCP server
-  with credentials).
+  `ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp`, `webhook`, `claude`, `codex`, `ollama`, `jira`, `plane`,
+  `ssh`, `docker`, `portainer`, `kubernetes`, `vault`, `mcp` (a bare third-party MCP server with credentials).
 - `kinds[]`: the roles this integration serves, a non-empty subset of the provider's kinds: `git`, `registry`,
   `notify`, `ai`, `tracker`, `deploy`, `secrets`, `mcp`. Defaults to every kind the provider supports that the
   detected capabilities allow; the owner may narrow it (a GitLab used only as a registry). The UI shows an integration
@@ -6902,8 +6901,8 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   separate from `health`, which only checks set.
 - `mcp`: the "MCP for agents" toggle (§17.44.6).
 - `run_modes` (ai only, task VM-903; owner-only, never opened by permissions): the run modes it may serve; null or
-  empty = the provider's default — `claude`, `codex` every mode; `gemini`, `openrouter` chat, research, dev; `ollama`
-  chat, research; other ai providers like Gemini (never controller, test or merge unless the owner adds them). The
+  empty = the provider's default — `claude`, `codex` every mode; `ollama` chat, research (never controller, test or
+  merge unless the owner adds them). The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
   a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
   `limits.fallback.<m>`, `modes.design.variants[].provider`, `model_policy.rules[].set.provider` (for `when.modes`,
@@ -6926,69 +6925,15 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | `git` | repo hosting: create, protect, clone/push, merge, PRs, webhooks | `vibemachine` (built-in), `gitea`, `forgejo` (+ Codeberg preset), `github`, `gitlab` (cloud + self-managed), `bitbucket` (M15); any other remote stays a per-repo URL with an SSH key or login/password from secrets (VM-833), not an integration |
 | `registry` | run and deploy images of projects (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
 | `notify` | owner notifications and answers (§11) | `webpush` (built-in), `ntfy`, `telegram` (incl. two-way controller chat), `discord`, `slack`, `matrix`, `smtp`, `webhook` (signed) (M17) |
-| `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `gemini`, `openrouter`, `ollama` (local, on a node) (M14) |
+| `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `ollama` (local, on a node) (M14) |
 | `tracker` | issue intake and sync (§17.13) | `github`, `gitlab`, `gitea`/`forgejo` issues, `jira` (Cloud), `plane` (M18) |
 | `deploy` | pipeline step targets (§17.45.2) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); a pipeline's `node` step stays the built-in target |
 | `secrets` | secret backend for secret refs | built-in vault (always), `vault` (HashiCorp, M20) |
 | `mcp` | a third-party MCP server with credentials and no core adapter | `mcp` (e.g. Sentry, Atlassian before a Jira adapter) |
 AI harnesses (VM-823 decision; `HARNESS_OF` in `packages/agent-adapters`): a provider runs on the CLI that fits it —
-`claude` and `ollama` on Claude Code, `codex` on Codex, `gemini` and `openrouter` on opencode (`OpencodeAdapter`, task
-VM-1153: `opencode run --standalone --format json --auto --model <p/m> [--title t | --session id]`, prompt on stdin,
-config in `OPENCODE_CONFIG_CONTENT` with autoupdate, the models.dev fetch and the repo's `opencode.json` off; a
-rate-limit `retry` event is a `limit` and the node stops the CLI; drift checked against `OPENCODE_OUTPUT_SCHEMA`).
-On the node (VM-1154) tools, skills, MCP config and the version stamp follow the harness CLI, accounts the provider:
-an opencode run installs the `opencode` tool on first use (catalog entry `@opencode/cli`; npm fetches every platform
-package of the arch, the post-install step keeps only the launcher's copied binary, ~260 MB), keeps opencode's
-sessions under `XDG_DATA_HOME` = `<session dir>/opencode-data` (a later `--session` of the same session finds them; an
-unknown id would start an empty session), gets the run's MCP servers inline (`mcp` + `tools` of
-`OPENCODE_CONFIG_CONTENT`: stdio → `local` with `{env:X}` references, http/sse → `remote`; an allowlist →
-`tools: {"<server>_*": false, "<server>_<tool>": true}`; a server's `providers` list picks between Claude and Codex, so
-opencode takes every server of the run) and its skills under `OPENCODE_CONFIG_DIR=/tmp/vibem-opencode` (`skills/`).
-opencode's Claude Code compatibility (`CLAUDE.md`, `.claude/skills`) stays on. Node logins are Claude's and Codex's
-only; an opencode provider's key comes with the session env (VM-1155).
-**Gemini** (VM-1155): `gemini` is a provider (`PROVIDERS`); a gemini integration (or the deprecated `vibem account add
---provider gemini`) is an account of kind `api_key` only (a subscription is refused: no node login) whose vault secret
-reaches the run as `GEMINI_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` (opencode 2.4.5 sends either as
-`x-goog-api-key`); Test = the Gemini API model list (`GET generativelanguage.googleapis.com/v1beta/models?pageSize=1`
-with the key; 400/401/403 = refused key); default run modes chat, research, dev; egress
-`generativelanguage.googleapis.com`; models `gemini-4-hydrogen` (default, `model_policy.providers.gemini`),
-`gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite` (opencode's own list; `modelProvider` maps `gemini-*` and
-`google/gemini-*` to gemini); effort is accepted and not passed. Selection, usage windows and cost work as for Claude
-accounts; a positive per-step `cost` from opencode is kept, else the price table prices the usage (Gemini API paid
-tier as of 2026-12-07, VM-1168; context window 1M for Gemini 4, none listed for Flash-Lite). Gemini runs need nodes
-of protocol ≥ 41 (placement refuses older ones). Not yet: Vertex AI (service-account credentials), chats on gemini
-(opencode takes no live input).
-**OpenRouter** (VM-1313, part of VM-826): `openrouter` is a provider; an openrouter integration (or `vibem account add
---provider openrouter`) is an account of kind `api_key` only whose vault secret reaches the run as `OPENROUTER_API_KEY`
-(opencode 2.4.5's `openrouter` provider sends it as `Authorization: Bearer`). Test = the key's own record
-(`GET openrouter.ai/api/v1/key`; 401/403 = refused key): its label joins the identity (`api key · <label>`), and the
-`limits` capability shows the credits (`$4.20 left of $10.00`, or `no credit limit · $1.23 used`). A key with a
-credit limit hands them to the account (`recordCredits`): a provider window `credits` (used share of the limit;
-`resets_at` the next UTC day/Monday/1st for a `limit_reset` of daily/weekly/monthly) for the limit bars; remaining ≤ 0
-makes the account `exhausted` (the Test fails) and credits back make an exhausted account `ok`; a 402 in a run is
-`exhausted` too (the opencode adapter's `credits` limit). Model ids are `openrouter/<vendor>/<model>` (`modelProvider`
-maps `openrouter/*`); the catalog offers `openrouter/anthropic/claude-sonnet-5.5` (default,
-`model_policy.providers.openrouter`), `openrouter/openai/gpt-6-luna`, `openrouter/google/gemini-4-hydrogen`,
-`openrouter/deepseek/deepseek-v4-pro` and `openrouter/moonshotai/kimi-k3`, and any other id may be typed: the node
-declares the run's model under `provider.openrouter.models` in opencode's config, because opencode allows only the
-models of the key's `GET /api/v1/models/user` list (which it fetches even with `OPENCODE_DISABLE_MODELS_FETCH`) plus
-declared ones. The cost is OpenRouter's billed `usage.cost`, which opencode reports as each step's `cost`. Default run
-modes chat, research, dev; egress `openrouter.ai`; effort accepted and not passed; nodes of protocol ≥ 45 (VM-1314). Routing
-(VM-1314): the integration's settings `provider_order` (OpenRouter provider slugs such as `anthropic`,
-`google-vertex`, `deepinfra/fp8`; 1–20, no repeats) or `preset` (a preset slug, not both), and `data_collection`
-(`allow|deny`, default `deny` = only providers that neither store nor train on prompts). The schema is strict: an
-unknown key, a list with a preset or a bad slug is a 400 (`vibem integration set <name> --setting
-provider_order='["anthropic"]' --setting data_collection=deny`; `--setting` replaces the settings, the account's
-`account_kind` stays). The master sends them as `run.start.openrouter` and the node writes them into opencode's
-`provider.openrouter.options` (`{provider: {order?, data_collection}, preset?}`), which opencode sends as the request's
-`provider` object and `preset`; without settings the run still gets `data_collection: deny`. Harness (VM-1316):
-`settings.harness` `opencode` (default) or `claude` = Claude Code for the integration's `anthropic/*` models (other
-models stay on opencode). The master sends `run.start.harness: claude` for such a run; the node runs Claude Code with
-`ANTHROPIC_BASE_URL=https://openrouter.ai/api`, the key as `ANTHROPIC_AUTH_TOKEN` (a session secret copied from
-`OPENROUTER_API_KEY`), `ANTHROPIC_API_KEY` empty, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `--model` without
-`openrouter/anthropic/` (`claude-sonnet-5.5`). Claude Code cannot send OpenRouter's routing, so `harness: claude` with
-`provider_order`/`preset` is a 400, and it needs `data_collection: allow` said explicitly (privacy then follows the
-OpenRouter account's own settings); MCP config, skills and tools follow the CLI (Claude's).
+`claude` and `ollama` on Claude Code, `codex` on Codex. On the node (VM-1154) tools, skills, MCP config and the version
+stamp follow the harness CLI, accounts the provider. Gemini and OpenRouter (with the opencode harness) were removed in
+VM-1726 (owner 2026-12-13); stored configs, accounts and integrations naming them are migrated with a notice (§17.44.8).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 
@@ -7492,6 +7437,12 @@ key's model list; health: the account state without network calls and without a 
 each account's integration health and Test beside its state. A key the provider refuses (401/403) on a Test makes the
 API-key account `invalid` (VM-1351), so runs skip it and its health stays failing until Replace token stores a fresh key
 or `vibem account set <name> --state ok`.
+Removed providers (VM-1726, owner 2026-12-13): Gemini, OpenRouter and their opencode harness are gone. At master start
+the config sweep drops `gemini`/`openrouter` from the stored layers — `modes.*.provider`, `controller.provider`, design
+variants, `limits.fallback.*`, model rules, `model_policy.providers.*` — and the whole
+`integrations.smoke_spend_cap_usd`, with an owner notice; the infrastructure data migration
+`VM-1726-removed-providers` (backup first) deletes their accounts and integrations and tells the owner in a notice. Run
+history keeps its old provider values.
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the
@@ -7569,31 +7520,19 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    `_ADMIN_PASSWORD` for `packages/master/test/harbor.contract.test.ts`. Ollama was dropped from the plan (owner
    2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Codeberg (VM-829), Bitbucket, Docker Hub, Jira
-   Cloud, Slack, Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
-   spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
-   secret names, spend cap and what runs). On demand or nightly; a missing token skips with one owner-check item.
-   Paid APIs (Gemini, OpenRouter) run only below `integrations.smoke_spend_cap_usd.<provider>` (default 1 USD): the
-   provider's own meter (OpenRouter: the key's usage) or, without one (Gemini), the master's ledger of the costs smoke
-   checks reported this calendar month (from the `integration.smoke` events); at the cap the result is `capped` and
-   nothing is called (`0` = never); an unknown spend does not stop today's free checks.
+   Cloud, Slack, Discord, Telegram) with owner-provided test accounts and tokens under fixed secret names (checklist
+   VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes, secret names and what runs). On
+   demand or nightly; a missing token skips with one owner-check item. No live smoke check spends money (the paid
+   Gemini and OpenRouter checks and their spend caps went with VM-1726).
    Never part of the gate; never spends the owner's main accounts (rule 5).
    The master runs them (principle 1, tokens never enter a run): fixed vault secrets `SMOKE_<PROVIDER>_…`
    (`LIVE_SMOKE_PROVIDERS`), one read-only call each that spends nothing (GitHub `/user`, a GHCR and a Docker Hub
    registry token, GitLab `/user`, Bitbucket `/user`, Jira `/myself`, Slack `auth.test`, Discord `/users/@me`, Telegram
-   `getMe`, the Gemini model list, the OpenRouter key info with its spend cap). Missing secrets → the provider is
+   `getMe`). Missing secrets → the provider is
    skipped and one `owner_task` item (`live-smoke:tokens`) lists the `vibem secret set` commands; a smoke secret equal
    to a secret any integration, provider, account or setting uses is refused (the main-account guard); failures keep
    one `health` item. On demand: `vibem integration smoke`; nightly: a global schedule with action
    `integration_smoke`.
-   Gemini end to end (VM-1156): CI covers it with a recorded opencode transcript (`run-lifecycle.e2e.test.ts`: a dev
-   task on a gemini integration, opencode installed on first use, the key only in the session secrets, the mode's MCP
-   servers inline, usage on the account). The live check is the owner's, once a Gemini **test** key exists: (1)
-   `vibem secret set SMOKE_GEMINI_API_KEY` and `vibem integration smoke gemini` (model list, nothing spent); (2) for a
-   real run, a second test key (the main-account guard refuses a smoke secret an integration uses):
-   `vibem secret set GEMINI_TEST_KEY`, `vibem integration add gemini-test --provider gemini --token-secret
-   GEMINI_TEST_KEY --projects <throwaway>`, `vibem config set modes.dev.provider gemini --project <throwaway>` and
-   `modes.dev.model gemini-3.5-flash-lite`, one small task ("create hi.txt with hello"), check the run succeeded with
-   usage and cost on `gemini-test`, then `vibem integration rm gemini-test` and the throwaway config.
 4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
    (VM-858/819).
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or

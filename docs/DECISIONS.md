@@ -5171,3 +5171,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   owner that approving still calls the hook (task 314): after that the hook could never run. The rule now skips
   approvals whose gate has a `gate_hooks` entry in the project's effective config (SPEC Stale items). Gated approvals
   without a hook still go stale: approving them would only record the decision.
+- 2026-12-13 (task VM-1726, owner decision, plan 01M9QSTD23Q55DE41YN5VA2ARD): **Gemini and OpenRouter are removed,
+  and the opencode harness with them.** This supersedes the provider decisions of VM-1155, VM-1168, VM-1313..VM-1316
+  and the paid live smoke checks of VM-861. `PROVIDERS` is `claude`, `codex` again (Ollama stays an ai integration on
+  Claude Code); the model catalog, prices, egress hosts, the `opencode` tool, the opencode MCP and skills formats,
+  `run.start.openrouter` / `run.start.harness` and `integrations.smoke_spend_cap_usd` are gone (the protocol version
+  is not bumped: the fields were optional and only sent for the removed providers). Choices made here: stored config
+  layers lose every setting that names them on the next read and in the startup sweep, with a notice line each
+  (a profile's provider/model, a design variant, a fallback, model rules that can no longer match or would switch to
+  them, `model_policy.providers.<p>`); the data migration `VM-1726-removed-providers` (infrastructure: backup first)
+  deletes their accounts and integration rows, prunes their names from stored account lists and `integrations.roles.ai`,
+  and keeps the vault secrets (the notice names them for the owner to delete). Run history keeps its provider values.
+  VM-1522..VM-1526 (Google subscription / Antigravity) are cancelled.

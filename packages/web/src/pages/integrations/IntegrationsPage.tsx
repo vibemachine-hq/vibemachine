@@ -897,7 +897,7 @@ function IntegrationDialog({
                   {f.required ? <span className="text-tx3"> (required)</span> : null}
                 </span>
                 {f.options ? (
-                  // An enum setting (VM-1340: OpenRouter's harness, data collection): a select, blank = the default.
+                  // An enum setting (VM-1340): a select, blank = the default.
                   <select
                     className={`${field} font-mono`}
                     value={current}

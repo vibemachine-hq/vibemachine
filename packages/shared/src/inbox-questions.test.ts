@@ -6,7 +6,7 @@ describe('multipleQuestions (VM-927)', () => {
     expect(
       multipleQuestions({
         title: 'AI integrations: five open points',
-        context: 'Q1: Gemini auth — API key or OAuth?\nQ2: Ollama host?\nQ3) Trials with capped keys?',
+        context: 'Q1: Vault auth — token or AppRole?\nQ2: Ollama host?\nQ3) Trials with capped keys?',
       }),
     ).toEqual(['Q1', 'Q2', 'Q3']);
     expect(multipleQuestions({ title: 'Rights', context: '**Q1.** presets\n\n**Q2.** audit' })).toEqual(['Q1', 'Q2']);
@@ -20,7 +20,7 @@ describe('multipleQuestions (VM-927)', () => {
         context: 'Open points:\n1. Should presets be global?\n2) Who may grant "everything"?\n',
       }),
     ).toEqual(['1.', '2.']);
-    expect(multipleQuestions({ title: '1) Gemini auth? 2) Ollama host?' })).toEqual(['1.', '2.']);
+    expect(multipleQuestions({ title: '1) Vault auth? 2) Ollama host?' })).toEqual(['1.', '2.']);
   });
 
   it('finds options of several questions', () => {
@@ -36,7 +36,7 @@ describe('multipleQuestions (VM-927)', () => {
   });
 
   it('lets single questions pass', () => {
-    expect(multipleQuestions({ title: 'Gemini: API key or OAuth?', context: 'We need one for VM-861.' })).toEqual([]);
+    expect(multipleQuestions({ title: 'Vault: token or AppRole?', context: 'We need one for VM-861.' })).toEqual([]);
     expect(multipleQuestions({ title: 'Q3: trials with capped test keys?', context: 'Q3 of the VM-823 set.' })).toEqual(
       [],
     );

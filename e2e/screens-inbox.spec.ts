@@ -1141,8 +1141,8 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
     expect(packed.status()).toBe(400);
     expect(await packed.text()).toContain('one question/decision item per question');
 
-    const q1 = await ask(`Gemini: API key or OAuth? (${tag})`);
-    const q2 = await ask(`OpenRouter: one shared key? (${tag})`);
+    const q1 = await ask(`Vault: token or AppRole? (${tag})`);
+    const q2 = await ask(`Registry: one shared key? (${tag})`);
     const q3 = await ask(`Trials: capped test keys? (${tag})`, { auto_resolve_after: 1 });
     await page.goto(`${base()}/inbox?project=${project.id}`);
     const head = page.getByTestId('question-group').filter({ hasText: group });
@@ -1155,7 +1155,7 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
     await shot(page, info, 'inbox-question-group');
 
     // Answer one question from its detail: only that one closes; the head counts it.
-    await head.getByText(`OpenRouter: one shared key? (${tag})`).click();
+    await head.getByText(`Registry: one shared key? (${tag})`).click();
     await page
       .getByRole('group', { name: 'Options' })
       .last()

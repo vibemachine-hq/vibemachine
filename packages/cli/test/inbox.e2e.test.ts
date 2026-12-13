@@ -449,7 +449,7 @@ describe('question groups (VM-927)', () => {
           ])
         ).out,
       );
-    const one = await ask('Gemini auth?');
+    const one = await ask('Vault auth?');
     const two = await ask('Ollama host?');
     const ls = await vibem(['inbox', 'ls', '-p', 'inbox-proj', '--group', 'VM-1-setup']);
     expect(ls.out).toHaveLength(2);

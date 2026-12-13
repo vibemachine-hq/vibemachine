@@ -738,39 +738,39 @@ describe('notify channel settings in the dialog (VM-1692)', () => {
 });
 
 describe('enum settings and refused saves in the dialog (VM-1340)', () => {
-  const harness = {
-    key: 'harness',
-    label: 'Harness',
+  const security = {
+    key: 'security',
+    label: 'Security',
     help: null,
     placeholder: null,
     required: false,
-    options: ['opencode', 'claude'],
+    options: ['tls', 'starttls'],
   };
 
   it("keeps the master's options and checks a value against them", () => {
-    const fields = settingFieldsOf({ provider: 'openrouter', settings_fields: [harness] });
-    expect(fields[0]!.options).toEqual(['opencode', 'claude']);
-    expect(settingProblem(harness, '')).toBeNull();
-    expect(settingProblem(harness, 'claude')).toBeNull();
-    expect(settingProblem(harness, 'bogus')).toBe('Harness is one of opencode, claude.');
+    const fields = settingFieldsOf({ provider: 'smtp', settings_fields: [security] });
+    expect(fields[0]!.options).toEqual(['tls', 'starttls']);
+    expect(settingProblem(security, '')).toBeNull();
+    expect(settingProblem(security, 'starttls')).toBeNull();
+    expect(settingProblem(security, 'bogus')).toBe('Security is one of tls, starttls.');
   });
 
   it("puts the API's settings problems under their fields, the rest in one message", () => {
     const refused = Object.assign(new Error('x'), {
       details: {
         problems: [
-          'settings.harness: Invalid option: expected one of "opencode"|"claude"',
-          'settings.data_collection: harness claude cannot enforce data_collection deny per request: set allow',
-          'settings.provider_order.0: expected an OpenRouter provider slug',
+          'settings.security: Invalid option: expected one of "tls"|"starttls"',
+          'settings.from: starttls needs a sender address: set from',
+          'settings.to.0: expected an e-mail address',
         ],
       },
     });
-    expect(settingErrorsOf(refused, ['harness', 'data_collection', 'preset'])).toEqual({
+    expect(settingErrorsOf(refused, ['security', 'from', 'port'])).toEqual({
       fields: {
-        harness: 'Invalid option: expected one of "opencode"|"claude".',
-        data_collection: 'harness claude cannot enforce data_collection deny per request: set allow.',
+        security: 'Invalid option: expected one of "tls"|"starttls".',
+        from: 'starttls needs a sender address: set from.',
       },
-      rest: 'settings.provider_order.0: expected an OpenRouter provider slug',
+      rest: 'settings.to.0: expected an e-mail address',
     });
     // From the message when there are no details; a secret-looking value has no colon after its key.
     expect(settingErrorsOf(new Error('settings.token looks like a secret: store it in the vault'), ['token'])).toEqual({
@@ -778,7 +778,7 @@ describe('enum settings and refused saves in the dialog (VM-1340)', () => {
       rest: null,
     });
     // Nothing for the dialog's fields: the whole message stays.
-    expect(settingErrorsOf(new Error('name taken'), ['harness'])).toEqual({ fields: {}, rest: 'name taken' });
+    expect(settingErrorsOf(new Error('name taken'), ['security'])).toEqual({ fields: {}, rest: 'name taken' });
   });
 });
 
@@ -918,8 +918,7 @@ describe('external secret refs in the dialog and on cards (VM-1194)', () => {
     // A secrets integration's own credential stays a local vault secret (no chains).
     expect(externalRefAllowed('vault', null)).toBe(false);
     // Accounts and git providers keep their credential in a legacy record.
-    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex', 'gemini', 'openrouter'])
-      expect(externalRefAllowed(p, null)).toBe(false);
+    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex']) expect(externalRefAllowed(p, null)).toBe(false);
     expect(externalRefAllowed('gitea', base)).toBe(false);
     expect(externalRefAllowed('ntfy', list[2]!)).toBe(false);
     // A plugin provider the page does not know: the master decides.

@@ -29,8 +29,6 @@ import {
   type Task,
   PUSH_FILE_LIMIT_BYTES,
   PUSH_REFUSED,
-  openrouterHarness,
-  openrouterRouting,
   runTimings,
   RUN_BACKGROUND_HOLD_MINUTES,
   RUN_LEFTOVER_GRACE_MINUTES,
@@ -1519,15 +1517,6 @@ export class NodeRunDispatcher implements RunDispatcher {
         ? { docker_in_run: dockerInRunBudget(config.docker_in_run.mem_limit_mb, run.resources?.services) }
         : {}),
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
-      // OpenRouter routing (VM-1314): the account's integration settings (same id, VM-819); `deny` without any. Its
-      // harness (VM-1316): Claude Code for an anthropic/* model when the integration says `harness: claude`.
-      ...((settings) =>
-        run.provider === 'openrouter'
-          ? {
-              openrouter: openrouterRouting(settings),
-              ...(openrouterHarness(settings, run.model) ? { harness: 'claude' as const } : {}),
-            }
-          : {})(account ? repos.integrations?.get(account.id)?.settings : undefined),
       // Tool versions the project pins (task 280).
       ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
       ...((needs) => (needs.length ? { needs } : {}))(

@@ -12,10 +12,6 @@ import type { NetworkPolicy } from './schema.js';
 export const PROVIDER_ENDPOINTS: Readonly<Record<Provider, readonly string[]>> = {
   claude: ['api.anthropic.com', 'statsig.anthropic.com', 'console.anthropic.com', 'claude.ai'],
   codex: ['api.openai.com', 'chatgpt.com', 'auth.openai.com', 'ab.chatgpt.com'],
-  // opencode on the Gemini API (VM-1155; Vertex AI would add aiplatform.googleapis.com).
-  gemini: ['generativelanguage.googleapis.com'],
-  // opencode's openrouter provider (VM-1313): the API, its model list and the key's credits all live there.
-  openrouter: ['openrouter.ai'],
 };
 
 /** Port of the egress sidecar's HTTP proxy. */
