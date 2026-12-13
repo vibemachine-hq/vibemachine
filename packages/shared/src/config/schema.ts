@@ -888,20 +888,19 @@ function build() {
       stale_resolve_minutes: z.int().min(0).max(AUTO_RESOLVE_MAX_MINUTES),
     }),
     notifications: obj({
-      channels: channelList,
       urgent_bypass_quiet: z.boolean(),
       /**
-       * Approvals answered from notifications (decision 66, task 488): approval items get their Approve/Reject
-       * buttons in every channel (one-time signed answers, like other inbox items). Default on; a compromised
-       * channel (a hijacked Telegram account, a readable ntfy topic) could then approve deploys or package installs.
+       * Approvals answered from notifications (decision 66, task 488; one flag per channel column since VM-1734, which
+       * replaced `allow_approvals` and `allow_approvals_channels`): approval items get their Approve/Reject buttons in
+       * a channel whose flag is on (one-time signed answers, like other inbox items). A notify integration the owner
+       * added follows the flag of its provider (an added ntfy server: `ntfy`). Owner-only: a compromised channel (a
+       * hijacked Telegram account, a readable ntfy topic) could approve deploys or package installs.
        */
-      allow_approvals: z.boolean(),
-      /** Per-channel override of `allow_approvals`; null = follow it. */
-      allow_approvals_channels: obj({
-        webpush: z.boolean().nullable(),
-        ntfy: z.boolean().nullable(),
-        telegram: z.boolean().nullable(),
-        slack: z.boolean().nullable(),
+      approvals: obj({
+        webpush: z.boolean(),
+        ntfy: z.boolean(),
+        telegram: z.boolean(),
+        slack: z.boolean(),
       } satisfies Record<(typeof ANSWERING_CHANNELS)[number], z.ZodType>),
       /**
        * Time of the morning digest (owner timezone): notifications held during quiet hours go out as one push, and the
@@ -929,7 +928,11 @@ function build() {
         enabled: z.boolean(),
         after_minutes: z.number().int().min(1).max(1440),
       }),
-      /** Channels per event kind (task 86); a channel also has to be in `channels`. */
+      /**
+       * The notification table (VM-1734): the channels each event kind goes to (task 86) — built-in channels and notify
+       * integrations the owner added, by name. A channel is on where the table names it; one no event names sends
+       * nothing (`notifications.channels` was retired into this table, VM-1734).
+       */
       routes: obj({
         inbox_blocking: channelList,
         inbox_approval: channelList,
@@ -1670,10 +1673,8 @@ export const DEFAULT_CONFIG: Config = {
     stale_resolve_minutes: 60,
   },
   notifications: {
-    channels: ['webpush'],
     urgent_bypass_quiet: true,
-    allow_approvals: true,
-    allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
+    approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
     digest: '08:30',
     digest_inbox: true,
     ui_url: null,

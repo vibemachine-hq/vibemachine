@@ -288,29 +288,7 @@ describe('nullable settings switched on (task 558)', () => {
 });
 
 describe('nullable switches (VM-406)', () => {
-  const path = 'notifications.allow_approvals_channels.webpush';
-  const meta = resolveSetting(path, null);
-  const render = (value: unknown, general: boolean, onChange: (v: unknown) => void = () => undefined) =>
-    wrap(
-      <SettingInput
-        path={path}
-        meta={meta}
-        value={value}
-        onChange={onChange}
-        ctx={{ valueOf: (p) => (p === 'notifications.allow_approvals' ? general : undefined) }}
-      />,
-    );
-  const checked = (html: string) => /role="radio" aria-checked="true"[^>]*>([^<]*)</.exec(html)?.[1];
-
-  it('null shows the state it follows, not off', () => {
-    expect(meta.inherits).toBe('notifications.allow_approvals');
-    expect(checked(render(null, true))).toBe('Default (on)');
-    expect(checked(render(null, false))).toBe('Default (off)');
-    expect(render(null, true)).not.toContain('role="switch"');
-    expect(checked(render(true, false))).toBe('On');
-    expect(checked(render(false, true))).toBe('Off');
-  });
-
+  // VM-1734 retired the last nullable switch (the per-channel approval overrides): only the value mapping is left.
   it('Default stores null again (the way back from an explicit on/off)', () => {
     expect(triStateValue('')).toBeNull();
     expect(triStateValue('on')).toBe(true);

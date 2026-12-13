@@ -572,12 +572,12 @@ export function addedNotify(i: Pick<Integration, 'kinds' | 'source'>): boolean {
   return !notifyRouted(i);
 }
 
-/** The events routed to an added notify integration (its name in `notifications.channels` and the event's route). */
+/** The events routed to an added notify integration (its name in the event's row of the notification table). */
 export function notifyEventsOf(
   name: string,
-  n: { channels: readonly string[]; routes: Readonly<Record<string, readonly string[]>> } | undefined,
+  n: { routes: Readonly<Record<string, readonly string[]>> } | undefined,
 ): string[] {
-  if (!n || !n.channels.includes(name)) return [];
+  if (!n) return [];
   return Object.entries(n.routes)
     .filter(([, list]) => list.includes(name))
     .map(([event]) => event);

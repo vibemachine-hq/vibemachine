@@ -1,6 +1,6 @@
 /**
  * Web push answer buttons (task 488): inbox items carry up to two actions whose URLs are signed one-time answer links
- * of the `webpush` channel; approvals only while `notifications.allow_approvals` allows web push.
+ * of the `webpush` channel; approvals only while `notifications.approvals.webpush` allows it.
  */
 import { createECDH, randomBytes } from 'node:crypto';
 import type { EventEnvelope, InboxItem } from '@vibem/shared';
@@ -86,7 +86,7 @@ describe('web push answer buttons (task 488)', () => {
     const token = payloads[0]!.actions![0]!.url.split('/').pop()!;
     db.repos.config.put({
       schedule: { quiet_hours: null },
-      notifications: { routes: { inbox_question: ['webpush'] }, allow_approvals_channels: { webpush: false } },
+      notifications: { routes: { inbox_question: ['webpush'] }, approvals: { webpush: false } },
     });
     await push.onEvent(created('approval'));
     expect(payloads[1]!.actions).toBeUndefined();

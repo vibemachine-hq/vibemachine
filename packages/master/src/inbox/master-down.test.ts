@@ -1,6 +1,6 @@
 // Master-down watchdog, master side (task VM-144): what a node may push with (credentials only over TLS/loopback or
 // with the opt-in), and the nodes' queued outages becoming one `master-down` health item.
-import { NodeWatchdogConfigMessage, type WatchdogEvent, type WatchdogTarget } from '@vibem/shared';
+import { NodeWatchdogConfigMessage, NOTIFY_EVENTS, type WatchdogEvent, type WatchdogTarget } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -21,6 +21,9 @@ afterEach(() => db.close());
 function setNotifications(n: Record<string, unknown>) {
   db.repos.config.put({ notifications: n } as never);
 }
+
+/** A notification table that names `on` (in that order) on its first row and nothing else (VM-1734). */
+const table = (on: string[]) => Object.fromEntries(NOTIFY_EVENTS.map((e, i) => [e, i === 0 ? on : []]));
 
 const sources = (over: Partial<WatchdogConfigSources> = {}): WatchdogConfigSources => ({
   repos: db.repos,
@@ -50,7 +53,7 @@ const event = (over: Partial<WatchdogEvent> = {}): WatchdogEvent => ({
 describe('watchdogConfig', () => {
   it('hands the enabled, configured channels to a secure node channel', () => {
     setNotifications({
-      channels: ['ntfy', 'webpush'],
+      routes: table(['ntfy', 'webpush']),
       ui_url: 'http://10.0.1.5:3100/',
       watchdog: { after_minutes: 5 },
     });
@@ -60,7 +63,7 @@ describe('watchdogConfig', () => {
       ui_url: 'http://10.0.1.5:3100',
       channels: {
         ntfy: { server: 'https://ntfy.example.com', topic: 'vibem', token: null },
-        telegram: null, // not in notifications.channels
+        telegram: null, // no row of the notification table names it
         webpush: {
           vapid: { publicKey: 'pub', privateKey: 'priv' },
           subject: 'mailto:owner@vibemachine.invalid',
@@ -75,7 +78,7 @@ describe('watchdogConfig', () => {
   });
 
   it('hands the enabled notify integrations by name, with their own credentials (VM-1354)', () => {
-    setNotifications({ channels: ['telegram', 'ntfy-phone', 'webpush', 'tg-ops', 'slack-x', 'ntfy-off', 'ntfy'] });
+    setNotifications({ routes: table(['telegram', 'ntfy-phone', 'webpush', 'tg-ops', 'slack-x', 'ntfy-off', 'ntfy']) });
     const targets: Record<string, WatchdogTarget> = {
       'ntfy-phone': {
         name: 'ntfy-phone',
@@ -93,7 +96,7 @@ describe('watchdogConfig', () => {
       }),
       { secure: true },
     );
-    // In the order of notifications.channels; the built-in channels under their own names.
+    // In the order of the notification table; the built-in channels under their own names.
     expect(cfg.integrations).toEqual([
       { name: 'telegram', provider: 'telegram', token: '1:x', chat_id: '42' },
       targets['ntfy-phone'],
@@ -116,7 +119,7 @@ describe('watchdogConfig', () => {
   });
 
   it('withholds credentials over plain HTTP unless the owner opted in; a failing source is left out', () => {
-    setNotifications({ channels: ['ntfy', 'telegram'] });
+    setNotifications({ routes: table(['ntfy', 'telegram']) });
     const plain = watchdogConfig(sources(), { secure: false });
     expect(plain.channels).toEqual({ ntfy: null, telegram: null, webpush: null });
     expect(plain.withheld).toMatch(/plain HTTP/);
@@ -136,7 +139,7 @@ describe('watchdogConfig', () => {
   });
 
   it('sends nothing secret while the watchdog is off', () => {
-    setNotifications({ channels: ['ntfy'], watchdog: { enabled: false } });
+    setNotifications({ routes: table(['ntfy']), watchdog: { enabled: false } });
     expect(watchdogConfig(sources(), { secure: true })).toMatchObject({
       enabled: false,
       after_s: 180,

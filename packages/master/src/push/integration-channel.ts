@@ -1,9 +1,9 @@
 /**
- * Notifications through notify integrations the owner added (task VM-1352, SPEC §17.44.5): `notifications.channels`
- * and `notifications.routes.*` name such an integration (e.g. a second ntfy server `ntfy-phone`) besides the built-in
+ * Notifications through notify integrations the owner added (task VM-1352, SPEC §17.44.5): the notification table
+ * (`notifications.routes.*`, VM-1734) names such an integration (e.g. a second ntfy server `ntfy-phone`) besides the built-in
  * channels, whose names stay aliases of their migrated rows and keep their own senders. A routed event is sent through
  * the integration's adapter `notify` facet with the row's own config (credentials resolved on the master). ntfy rows
- * get the signed answer buttons of the ntfy channel (`allow_approvals_channels.ntfy` decides approvals for them too);
+ * get the signed answer buttons of the ntfy channel (`notifications.approvals.ntfy` decides approvals for them too);
  * other providers list the options and link to the item, where it is answered.
  */
 import { NOTIFICATION_CHANNELS, type IntegrationAdapter, type IntegrationConfig, type InboxItem } from '@vibem/shared';

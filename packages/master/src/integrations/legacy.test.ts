@@ -164,11 +164,10 @@ describe('integrations migration (VM-819)', () => {
     // Roles: global from the defaults, projects pinned; `none` = null. Legacy keys stay.
     expect(roles(db)).toMatchObject({ repo_host: 'gitea', registry: 'gitea', notify: ['webpush', 'ntfy'] });
     expect(roles(db, ids.web)).toMatchObject({ repo_host: 'gitea', registry: 'gitea' });
-    expect(roles(db, ids.tools)).toMatchObject({
-      repo_host: 'builtin',
-      registry: 'registry-tools',
-      notify: ['webpush', 'telegram'],
-    });
+    // The project's own channel list routed nothing to Telegram, and a channel is on where the notification table
+    // ticks it (VM-1734): the project pins no notify role of its own.
+    expect(roles(db, ids.tools)).toMatchObject({ repo_host: 'builtin', registry: 'registry-tools' });
+    expect(roles(db, ids.tools).notify).toEqual(['webpush', 'ntfy']);
     expect(roles(db, ids.plain).repo_host).toBeNull();
     expect(db.repos.config.get()!.data).toMatchObject({
       registry: { kind: 'gitea' },

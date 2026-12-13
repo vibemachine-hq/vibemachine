@@ -438,7 +438,14 @@ describe('global controller standing rights on the global layer (task VM-346)', 
     expect(changed).toHaveLength(open.length);
     // Ordinary notification keys are open; destinations, the approve-link URL and approval switches are not.
     expect((await call('PATCH', '/config', { notifications: { digest: '09:00' } }, globalCtl)).status).toBe(200);
+    // The table's event rows are ordinary keys too (where notifications go, not who may approve).
+    expect(
+      (await call('PATCH', '/config', { notifications: { routes: { health: ['webpush'] } } }, globalCtl)).status,
+    ).toBe(200);
+    // The approve-from-here flags of the notification table (VM-1734), and their retired forms an older client sends.
     for (const notifications of [
+      { approvals: { telegram: false } },
+      { approvals: { ntfy: true, slack: true } },
       { allow_approvals: false },
       { allow_approvals_channels: { ntfy: true } },
       { ui_url: 'https://example.com' },

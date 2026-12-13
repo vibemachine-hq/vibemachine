@@ -1,7 +1,7 @@
 // Retired settings of workflow v2 (VM-1601): every layer reads them as their mapping and names each change.
 import { describe, expect, it } from 'vitest';
 import { runTimings } from '../constants.js';
-import { pinKind, pinsOfKind } from './schema.js';
+import { DEFAULT_CONFIG, pinKind, pinsOfKind } from './schema.js';
 import {
   migrateConfigLayer,
   normalizeConfigLayer,
@@ -105,11 +105,97 @@ describe('migrateConfigLayer (VM-1601)', () => {
         smtp: { server: null },
       },
     });
-    expect(doc).toEqual({ notifications: { channels: ['webpush', 'telegram'] } });
+    // The channels go into the table (VM-1734): every default route was on, so nothing is left.
+    expect(doc).toEqual({});
     expect(changes.map((c) => c.note)).toEqual([
       "`notifications.telegram` dropped: the channel's settings moved to its `telegram` integration (Integrations › Notifications)",
       "`notifications.smtp` dropped: the channel's settings moved to its `smtp` integration (Integrations › Notifications)",
+      '`notifications.channels` [webpush, telegram] dropped: a channel is on where the notification table (`notifications.routes`) ticks it (VM-1734); every routed channel was on, the table is unchanged',
     ]);
+  });
+
+  describe('notifications as one table (VM-1734)', () => {
+    it('channels narrow the routes to the channels that were on; events the layer leaves out come from the defaults', () => {
+      const { doc, changes } = migrateConfigLayer({
+        notifications: {
+          channels: ['telegram', 'ntfy-phone'],
+          routes: { inbox_blocking: ['webpush', 'telegram', 'ntfy-phone'], inbox_question: ['ntfy'] },
+        },
+      });
+      const layer = doc as { notifications: { routes: Record<string, string[]>; channels?: unknown } };
+      expect(layer.notifications.channels).toBeUndefined();
+      expect(layer.notifications.routes).toEqual({
+        inbox_blocking: ['telegram', 'ntfy-phone'],
+        inbox_question: [],
+        // Web push was off: every default route to it goes.
+        inbox_approval: [],
+        run_failed: [],
+        account_limit: [],
+        node_offline: [],
+        health: [],
+        digest: [],
+      });
+      expect(changes).toHaveLength(1);
+      expect(changes[0]).toMatchObject({ key: 'notifications.channels', use: 'notifications.routes' });
+      expect(changes[0]!.note).toContain('`inbox_blocking` [webpush, telegram, ntfy-phone] → [telegram, ntfy-phone]');
+      // The migrated layer is valid and delivers exactly what the old one did.
+      expect(validateConfigOverrides(doc).ok).toBe(true);
+    });
+
+    it('no channel on: every event routes nowhere', () => {
+      const { doc } = migrateConfigLayer({ notifications: { channels: [] } });
+      const routes = (doc as { notifications: { routes: Record<string, string[]> } }).notifications.routes;
+      expect(Object.values(routes).every((r) => r.length === 0)).toBe(true);
+      expect(Object.keys(routes).sort()).toEqual(
+        Object.entries(DEFAULT_CONFIG.notifications.routes)
+          .filter(([, r]) => r.length > 0)
+          .map(([e]) => e)
+          .sort(),
+      );
+    });
+
+    it('a null channels (a removed notify role) is dropped with a note', () => {
+      const { doc, changes } = migrateConfigLayer({ notifications: { channels: null, digest_inbox: false } });
+      expect(doc).toEqual({ notifications: { digest_inbox: false } });
+      expect(changes[0]!.note).toBe('`notifications.channels` null dropped: the notification table decides (VM-1734)');
+    });
+
+    it('allow_approvals and its overrides become one flag per channel; a flag already set wins', () => {
+      const { doc, changes } = migrateConfigLayer({
+        notifications: {
+          allow_approvals: false,
+          allow_approvals_channels: { webpush: true, ntfy: null, telegram: null, slack: false },
+          approvals: { telegram: true },
+        },
+      });
+      expect(doc).toEqual({
+        notifications: { approvals: { webpush: true, ntfy: false, telegram: true, slack: false } },
+      });
+      expect(changes.map((c) => c.key)).toEqual([
+        'notifications.allow_approvals',
+        'notifications.allow_approvals_channels',
+      ]);
+      expect(changes[0]!.note).toContain('`webpush` on, `ntfy` off, `slack` off');
+      expect(changes[0]!.note).toContain('`notifications.approvals` already set `telegram`, kept');
+      expect(validateConfigOverrides(doc).ok).toBe(true);
+    });
+
+    it('overrides without the general switch carry only what they set', () => {
+      const { doc } = migrateConfigLayer({
+        notifications: { allow_approvals_channels: { webpush: null, ntfy: false, telegram: null, slack: null } },
+      });
+      expect(doc).toEqual({ notifications: { approvals: { ntfy: false } } });
+      const nothing = migrateConfigLayer({
+        notifications: { allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null } },
+      });
+      expect(nothing.doc).toEqual({});
+      expect(nothing.changes[0]!.note).toContain('nothing to carry over');
+    });
+
+    it('a stored current layer is left as it is', () => {
+      const layer = { notifications: { routes: { health: ['ntfy'] }, approvals: { ntfy: false } } };
+      expect(migrateConfigLayer(layer)).toEqual({ doc: layer, changes: [] });
+    });
   });
 
   it('drops every setting naming Gemini or OpenRouter, with a note each; the layer stays valid (VM-1726)', () => {

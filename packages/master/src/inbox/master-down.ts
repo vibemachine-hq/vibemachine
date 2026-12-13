@@ -1,7 +1,7 @@
 /**
  * Master-down watchdog, master side (task VM-144, SPEC §17.37). The inbox cannot announce the master's own outage, so
  * every node gets the push channels it may use on its own (`watchdog.config`): the enabled, configured ones of
- * `notifications.channels`, ntfy and Telegram by name (`integrations`, VM-1354: the built-in channels and the notify
+ * the channels the notification table names (`notifications.routes`, VM-1734), ntfy and Telegram by name (`integrations`, VM-1354: the built-in channels and the notify
  * integrations the owner added, each with its own credentials) — and only over a channel that is TLS or loopback (or with the owner's opt-in
  * `VIBEM_NODE_SECRETS_INSECURE`), like session secrets. When the master is back, the outages the nodes queued
  * (`watchdog.events`) become one health item, key `master-down`: one item per open episode, later reports (other
@@ -16,6 +16,7 @@ import {
   type NodeWatchdogConfigMessage,
   type WatchdogEvent,
   type WatchdogTarget,
+  notifyChannelsOn,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
@@ -76,13 +77,15 @@ export function watchdogConfig(
       return null;
     }
   };
-  const ntfy = n.channels.includes('ntfy') ? safe(src.ntfy) : null;
-  const telegram = n.channels.includes('telegram') ? safe(src.telegram) : null;
-  const webpush = n.channels.includes('webpush') ? safe(src.webpush) : null;
-  // By name (VM-1354), in the order of notifications.channels: the built-in ntfy / Telegram channels under their
+  // The channels that are on: those the notification table names (VM-1734).
+  const on = notifyChannelsOn(n);
+  const ntfy = on.includes('ntfy') ? safe(src.ntfy) : null;
+  const telegram = on.includes('telegram') ? safe(src.telegram) : null;
+  const webpush = on.includes('webpush') ? safe(src.webpush) : null;
+  // By name (VM-1354), in the order of the notification table: the built-in ntfy / Telegram channels under their
   // channel names, then any added notify integration that is set up.
   const integrations: WatchdogTarget[] = [];
-  for (const name of n.channels) {
+  for (const name of on) {
     if (integrations.length >= 20) break;
     if (name === 'ntfy' && ntfy) {
       integrations.push({

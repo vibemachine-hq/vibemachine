@@ -34,14 +34,26 @@ export const SECURITY_CONFIG_PATHS = [
 ] as const;
 
 /**
- * Whether approval items get answer buttons in a notification channel (decision 66, task 488):
- * `notifications.allow_approvals`, overridden per channel by `notifications.allow_approvals_channels.<channel>`.
+ * Whether approval items get answer buttons in a notification channel (decision 66, task 488): the channel's column
+ * flag `notifications.approvals.<channel>` (VM-1734).
  */
 export function approvalsAllowed(
-  notifications: Pick<Config['notifications'], 'allow_approvals' | 'allow_approvals_channels'>,
-  channel: keyof Config['notifications']['allow_approvals_channels'],
+  notifications: Pick<Config['notifications'], 'approvals'>,
+  channel: keyof Config['notifications']['approvals'],
 ): boolean {
-  return notifications.allow_approvals_channels[channel] ?? notifications.allow_approvals;
+  return notifications.approvals[channel];
+}
+
+/**
+ * The notification channels that are on (VM-1734): every channel or added notify integration some event of the
+ * notification table (`notifications.routes`) names, in event order, each once.
+ */
+export function notifyChannelsOn(notifications: Pick<Config['notifications'], 'routes'>): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(notifications.routes)) {
+    for (const name of list ?? []) if (!out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 /** Warning shown wherever a switch is turned on (UI Danger zone, CLI). */

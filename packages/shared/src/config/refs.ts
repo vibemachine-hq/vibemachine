@@ -29,7 +29,6 @@ export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'mcp.*', kind: 'mcp', onUnknown: 'reject' },
   { path: 'skills.*', kind: 'skill', onUnknown: 'reject' },
   // Notification targets (VM-1352): a built-in channel or an added notify integration's name.
-  { path: 'notifications.channels', kind: 'notify', onUnknown: 'reject' },
   { path: 'notifications.routes.*', kind: 'notify', onUnknown: 'reject' },
 ];
 

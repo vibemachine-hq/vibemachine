@@ -6,7 +6,7 @@
  * Answer buttons come with the app-level token (the row's extra secret `app_token`, `xapp-…`): the master keeps a
  * Socket Mode WebSocket open (`apps.connections.open`) and button presses arrive over it — no public interactions
  * endpoint, like Telegram's long poll. A press answers the item as the owner (approvals only while
- * `notifications.allow_approvals` allows them for Slack, checked again on the press), acknowledges the envelope and
+ * `notifications.approvals.slack` allows them, checked again on the press), acknowledges the envelope and
  * replaces the message through the payload's `response_url` without its buttons, with who answered what. With a bot,
  * presses from another channel are refused. Without the app token inbox items list their options and are answered in
  * VibeMachine.
@@ -111,11 +111,11 @@ export class SlackChannel {
     }
   }
 
-  /** The secrets and settings while the channel is on (`slack` in channels, the secret readable). */
+  /** The secrets and settings while the channel is set up (its integration enabled, the secret readable). */
   configured(): SlackConfigured | null {
     const n = notificationSettings(this.deps.repos);
     const slack = channelSettings(this.deps.repos, 'slack');
-    if (!n.channels.includes('slack') || !slack.secret) return null;
+    if (!slack.secret) return null;
     const secret = this.reveal(slack.secret);
     if (!secret) return null;
     return {

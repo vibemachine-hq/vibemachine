@@ -42,7 +42,10 @@ import {
   type ConfigOverrides,
   type JsonObject,
   type Project,
+  NOTIFY_EVENTS,
+  type NotifyEvent,
 } from '@vibem/shared';
+import { isDeepStrictEqual } from 'node:util';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -284,6 +287,8 @@ const GATE_PATHS = ['gates', 'gate_hooks'] as const;
 const GLOBAL_CONTROLLER_KEPT = [
   'gates',
   'gate_hooks',
+  'notifications.approvals',
+  // Retired into `notifications.approvals` (VM-1734); kept so raw patches of old clients stay owner-only.
   'notifications.allow_approvals',
   'notifications.allow_approvals_channels',
   // The channels' destinations and credentials live on their integration rows since VM-1693: url, settings and auth
@@ -578,7 +583,7 @@ export class ConfigService {
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
       // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
-      const migrated = deprecatedKeys(patch);
+      const migrated = deprecatedKeys(patch, () => effectiveOf({ global: before as ConfigOverrides }));
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
@@ -814,7 +819,9 @@ export class ConfigService {
       const before = current.config_overrides;
       const global = this.globalData();
       // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
-      const migrated = deprecatedKeys(patch);
+      const migrated = deprecatedKeys(patch, () =>
+        effectiveOf({ global: global as ConfigOverrides, project: before as ConfigOverrides }),
+      );
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
       if (this.opts.rolePatch) {
@@ -1072,13 +1079,45 @@ export class ConfigService {
   }
 }
 
-/** A patch with its retired keys mapped (VM-1601) and what the answer names for them. */
-function deprecatedKeys(patch: JsonObject): {
+/**
+ * A patch with its retired keys mapped (VM-1601) and what the answer names for them. `effective` = the layer's
+ * effective config before the patch: a retired `notifications.channels` in a patch (an older client) narrows the
+ * layer's current notification table, not the defaults (VM-1734), and only the rows it changes are written.
+ */
+function deprecatedKeys(
+  patch: JsonObject,
+  effective?: () => Config | null,
+): {
   patch: JsonObject;
   deprecated: NonNullable<ConfigDocument['deprecated']>;
 } {
-  const { doc, changes } = migrateConfigLayer(patch);
+  const n = isJsonObject(patch.notifications) ? patch.notifications : undefined;
+  const current = n && Array.isArray(n.channels) ? effective?.()?.notifications.routes : undefined;
+  const own = n && isJsonObject(n.routes) ? n.routes : {};
+  let input = patch;
+  if (n && current) {
+    const routes: JsonObject = { ...own };
+    for (const e of NOTIFY_EVENTS) if (!(e in own)) routes[e] = [...current[e]];
+    input = { ...patch, notifications: { ...n, routes } };
+  }
+  const migrated = migrateConfigLayer(input);
+  let doc = migrated.doc as JsonObject;
+  if (current) {
+    // Rows the patch did not set and the narrowing left as they are stay out of the layer.
+    const { routes: all, ...rest } = doc.notifications as JsonObject;
+    const routes = Object.fromEntries(
+      Object.entries((all ?? {}) as JsonObject).filter(
+        ([e, v]) => e in own || !isDeepStrictEqual(v, current[e as NotifyEvent]),
+      ),
+    );
+    doc = { ...doc, notifications: Object.keys(routes).length ? { ...rest, routes } : rest };
+  }
+  const { changes } = migrated;
   return { patch: doc as JsonObject, deprecated: changes.map((c) => ({ key: c.key, use: c.use, note: c.note })) };
+}
+
+function isJsonObject(v: unknown): v is JsonObject {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /** A patch answer with its warnings and deprecated keys, each only when there are any. */

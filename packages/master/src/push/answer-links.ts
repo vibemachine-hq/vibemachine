@@ -3,7 +3,7 @@
  * `/api/v1/notifications/answer/<token>`; the token names the item, the option and the channel that showed it, expires
  * after 7 days and is HMAC-signed with a key the master keeps in the vault (`VIBEM_ANSWER_KEY`). It works once — the
  * item is answered afterwards, so a replay is refused. Approvals are answered this way only while
- * `notifications.allow_approvals` (per-channel override) allows it for the token's channel, checked when the button is
+ * the channel's flag `notifications.approvals.<channel>` (VM-1734) allows it for the token's channel, checked when the button is
  * pressed — turning it off disables buttons already sent (decision 66).
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';

@@ -478,10 +478,8 @@ export const CONFIG_SHAPE: ConfigShape = {
     "stale_resolve_minutes": true
   },
   "notifications": {
-    "channels": true,
     "urgent_bypass_quiet": true,
-    "allow_approvals": true,
-    "allow_approvals_channels": {
+    "approvals": {
       "webpush": true,
       "ntfy": true,
       "telegram": true,

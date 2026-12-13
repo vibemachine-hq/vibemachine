@@ -185,7 +185,7 @@ describe('Slack channel (task VM-840)', () => {
       notifications: {
         channels: ['slack'],
         slack: { secret: 'SLACK_BOT', channel_id: CHANNEL, app_token_secret: 'SLACK_APP' },
-        allow_approvals_channels: { slack: false },
+        approvals: { slack: false },
       },
     });
     const approval = ask('approval');

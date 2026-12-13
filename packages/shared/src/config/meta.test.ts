@@ -126,8 +126,7 @@ describe('setting metadata (task 546)', () => {
       'runtime.test',
       'network.merge.policy',
       'docker_in_run.enabled',
-      'notifications.allow_approvals',
-      'notifications.allow_approvals_channels.telegram',
+      'notifications.approvals.telegram',
       'terminal.network',
       'tools.agent_policy',
       'gates',
@@ -217,7 +216,7 @@ describe('human labels (VM-734)', () => {
     expect(settingMeta('ui.send_with')?.control).toMatchObject({
       labels: { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' },
     });
-    expect(settingMeta('notifications.channels')?.control).toMatchObject({
+    expect(settingMeta('notifications.routes.health')?.control).toMatchObject({
       labels: { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' },
     });
   });

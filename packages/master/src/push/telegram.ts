@@ -2,7 +2,7 @@
  * Telegram channel (task 88, SPEC §11): the owner's own bot writes routed notifications into one chat — inbox items
  * with an inline button per option — and long-polls `getUpdates` for the answers: a button press answers the item with
  * that option, a text reply to an item's message answers it with the text. Only updates from the configured chat
- * count. Approvals get their buttons too while `notifications.allow_approvals` allows them for Telegram (decision 66,
+ * count. Approvals get their buttons too while `notifications.approvals.telegram` allows them (decision 66,
  * task 488; checked again when a button is pressed); an approval is answered by a button only, never by a text reply.
  * With approvals off for Telegram their message links to the UI, so a hijacked account cannot grant a gated action.
  *
@@ -15,7 +15,7 @@
  * from other chats are ignored and audited (`telegram.ignored`).
  *
  * Config: the `telegram` integration row (VM-1693, `channelSettings`: auth token = the bot token, settings `chat_id`,
- * `controller_chat`; links: `notifications.ui_url`); the channel is on while `telegram` is in `notifications.channels`
+ * `controller_chat`; links: `notifications.ui_url`); the channel is on while its integration is enabled and set up (the notification table picks its events, VM-1734)
  * and both the token and the chat id are set.
  */
 import {
@@ -158,11 +158,11 @@ export class TelegramChannel {
     }
   }
 
-  /** Token and chat when the channel is on, else null (also when the secret is missing or unreadable). */
+  /** Token and chat when the channel is set up, else null (also when the secret is missing or unreadable). */
   configured(): { token: string; chatId: string; uiUrl: string | null } | null {
     const n = this.settings();
     const t = channelSettings(this.deps.repos, 'telegram');
-    if (!n.channels.includes('telegram') || !t.bot_token_secret || !t.chat_id || !this.deps.vault) return null;
+    if (!t.bot_token_secret || !t.chat_id || !this.deps.vault) return null;
     if (!this.deps.vault.get(t.bot_token_secret)) return null;
     try {
       return { token: this.deps.vault.reveal(t.bot_token_secret), chatId: t.chat_id, uiUrl: n.ui_url };

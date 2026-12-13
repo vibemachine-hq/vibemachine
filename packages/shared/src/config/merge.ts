@@ -10,9 +10,11 @@ import { isRemovedProvider, REMOVED_PROVIDERS } from '../schemas/common.js';
 import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
 import {
+  ANSWERING_CHANNELS,
   ConfigOverridesSchema,
   ConfigSchema,
   DEFAULT_CONFIG,
+  NOTIFY_EVENTS,
   guardLevelTable,
   shareText,
   type Config,
@@ -741,6 +743,105 @@ function migrateContextUnits(out: Record<string, unknown>, changes: ConfigLayerC
   return changed ? { ...out, context_limits: context } : out;
 }
 
+/**
+ * Notifications as one table (VM-1734): `notifications.channels` (the channels that are on) goes into the table
+ * `notifications.routes` — each event keeps only the channels that were on (an event the layer does not route is read
+ * from the defaults) — and `notifications.allow_approvals` with its per-channel overrides
+ * `notifications.allow_approvals_channels.*` becomes one flag per channel column, `notifications.approvals.*` (an
+ * override wins over the general switch; a flag the layer already sets wins over both). Delivery is unchanged.
+ */
+function migrateNotificationTable(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const n = out.notifications;
+  if (!isPlainObject(n)) return out;
+  const hasChannels = 'channels' in n;
+  const hasApprovals = 'allow_approvals' in n || 'allow_approvals_channels' in n;
+  if (!hasChannels && !hasApprovals) return out;
+  const {
+    channels,
+    allow_approvals: all,
+    allow_approvals_channels: overrides,
+    ...rest
+  } = n as Record<string, unknown> & {
+    channels?: unknown;
+    allow_approvals?: unknown;
+    allow_approvals_channels?: unknown;
+  };
+  const next: Record<string, unknown> = { ...rest };
+  if (hasChannels) {
+    if (Array.isArray(channels)) {
+      const on = new Set(channels.filter((c): c is string => typeof c === 'string'));
+      const routes: Record<string, unknown> = isPlainObject(n.routes) ? { ...n.routes } : {};
+      const narrowed: string[] = [];
+      for (const event of NOTIFY_EVENTS) {
+        const own = routes[event];
+        const base = Array.isArray(own) ? (own as unknown[]) : DEFAULT_CONFIG.notifications.routes[event];
+        const kept = base.filter((c) => typeof c === 'string' && on.has(c));
+        if (kept.length === base.length) continue;
+        routes[event] = kept;
+        narrowed.push(`\`${event}\` ${shown(base)} → ${shown(kept)}`);
+      }
+      if (narrowed.length > 0 || isPlainObject(n.routes)) next.routes = routes;
+      changes.push({
+        key: 'notifications.channels',
+        value: channels,
+        use: 'notifications.routes',
+        note:
+          `\`notifications.channels\` ${shown(channels)} dropped: a channel is on where the notification table ` +
+          `(\`notifications.routes\`) ticks it (VM-1734)` +
+          (narrowed.length > 0
+            ? `; events keep only the channels that were on: ${narrowed.join(', ')}`
+            : '; every routed channel was on, the table is unchanged'),
+      });
+    } else {
+      changes.push({
+        key: 'notifications.channels',
+        value: channels,
+        use: 'notifications.routes',
+        note: `\`notifications.channels\` ${shown(channels)} dropped: the notification table decides (VM-1734)`,
+      });
+    }
+  }
+  if (hasApprovals) {
+    const general = typeof all === 'boolean' ? all : undefined;
+    const per: Record<string, unknown> = isPlainObject(overrides) ? overrides : {};
+    const approvals: Record<string, unknown> = isPlainObject(n.approvals) ? { ...n.approvals } : {};
+    const set: string[] = [];
+    const kept: string[] = [];
+    for (const ch of ANSWERING_CHANNELS) {
+      const o = per[ch];
+      const value = typeof o === 'boolean' ? o : general;
+      if (value === undefined) continue;
+      if (ch in approvals) {
+        kept.push(ch);
+        continue;
+      }
+      approvals[ch] = value;
+      set.push(`\`${ch}\` ${value ? 'on' : 'off'}`);
+    }
+    if (set.length > 0 || isPlainObject(n.approvals)) next.approvals = approvals;
+    const tail =
+      (set.length > 0 ? `: ${set.join(', ')}` : ': nothing to carry over (every channel followed the layer below)') +
+      (kept.length > 0
+        ? `; \`notifications.approvals\` already set ${kept.map((k) => `\`${k}\``).join(', ')}, kept`
+        : '');
+    for (const [key, value] of [
+      ['allow_approvals', all],
+      ['allow_approvals_channels', overrides],
+    ] as const) {
+      if (!(key in n)) continue;
+      changes.push({
+        key: `notifications.${key}`,
+        value,
+        use: 'notifications.approvals',
+        note:
+          `\`notifications.${key}\` ${shown(value)} → \`notifications.approvals\` (one “approvals from this ` +
+          `channel” flag per column of the notification table, VM-1734)${tail}`,
+      });
+    }
+  }
+  return { ...out, notifications: next };
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -798,6 +899,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateContextUnits(out, changes);
   out = migrateToolKnobs(out, changes);
   out = migrateRemovedProviders(out, changes);
+  out = migrateNotificationTable(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({

@@ -151,7 +151,7 @@ function render(
   path: string,
   data: Integration[] | null = list,
   scope: string | null = 'owner',
-  notifications?: { channels: string[]; routes: Record<string, string[]> },
+  notifications?: { routes: Record<string, string[]> },
 ) {
   const c = new QueryClient();
   c.setQueryData(ME_KEY, { scope });
@@ -228,10 +228,12 @@ describe('integrations page (VM-1037)', () => {
     expect(notif).not.toContain('not used yet');
     // Routed: the card counts its events and drops the hint.
     const routes = { inbox_blocking: ['webpush', 'team-discord'], run_failed: ['team-discord'], digest: ['webpush'] };
-    const on = render('/integrations/notifications', list, 'owner', { channels: ['webpush', 'team-discord'], routes });
+    const on = render('/integrations/notifications', list, 'owner', { routes });
     expect(on.slice(on.indexOf('team-discord'))).toContain('notifications: 2 events');
     expect(on).not.toContain('notify-route-hint');
-    expect(notifyEventsOf('team-discord', { channels: ['webpush'], routes })).toEqual([]);
+    // The notification table alone decides (VM-1734: no channel list besides it).
+    expect(notifyEventsOf('team-discord', { routes })).toEqual(['inbox_blocking', 'run_failed']);
+    expect(notifyEventsOf('pager', { routes })).toEqual([]);
     // Rows of other kinds keep the bare dash.
     const deploy = render('/integrations/deploy');
     expect(deploy).not.toContain('not routed');

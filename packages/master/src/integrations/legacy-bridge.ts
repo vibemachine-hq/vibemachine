@@ -10,8 +10,8 @@
  *   rows (VM-1693, VM-1695).
  * - The global `repo_host` role written by the owner goes back to the default git provider (project roles stay
  *   integration-side; projects keep their provider, decision 59). The `registry` role is read as it is (VM-1695). The
- *   `notify` role is no legacy mapping any more: a config patch setting it sets the layer's `notifications.channels`
- *   itself, added integrations by name (VM-1354, `notify-role.ts`).
+ *   `notify` role is no legacy mapping any more: a config patch setting it rewrites the layer's notification table
+ *   (`notifications.routes`, VM-1734) itself, added integrations by name (VM-1354, `notify-role.ts`).
  */
 import type {
   IntegrationCreate,

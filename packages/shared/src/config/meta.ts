@@ -1627,20 +1627,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('notifications', {
-    'notifications.channels': {
-      label: 'Notification channels',
-      description:
-        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
-        '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token), ' +
-        'matrix (a room), smtp (email) or webhook (a signed POST to your own receiver); the last three have no ' +
-        'answer buttons. Each channel sends through its integration (Integrations › Notifications). Another notify ' +
-        'integration (e.g. a second ntfy server) is named here and in the routes by its name.',
-      control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
-      basic: true,
-      effect: 'immediate',
-      risk: 'careful',
-      related: ['notifications.routes.*'],
-    },
     'notifications.urgent_bypass_quiet': {
       label: 'Urgent items bypass quiet hours',
       description:
@@ -1650,25 +1636,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
     },
-    'notifications.allow_approvals': {
-      label: 'Approve from notifications',
-      description:
-        'Approval items get Approve/Reject buttons in notifications. Convenient, but anyone who can read a channel ' +
-        '(a hijacked Telegram account, a guessable ntfy topic) could approve deploys or package installs.',
-      control: sw,
-      effect: 'immediate',
-      risk: 'dangerous',
-    },
-    'notifications.allow_approvals_channels.*': {
+    'notifications.approvals.*': {
       label: 'Approve from {1}',
       description:
-        'Overrides “Approve from notifications” for the {1} channel: on or off for this channel only. Empty = ' +
-        'follow the general setting.',
+        'Approval items get Approve/Reject buttons in {1} notifications. Convenient, but anyone who can read the ' +
+        'channel (a hijacked Telegram account, a guessable ntfy topic) could approve deploys or package installs. ' +
+        'An added notify integration follows the flag of its provider.',
       control: sw,
       effect: 'immediate',
       risk: 'dangerous',
-      nullLabel: 'follow the general setting',
-      inherits: 'notifications.allow_approvals',
     },
     'notifications.digest': {
       label: 'Morning digest',
@@ -1723,8 +1699,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.routes.*': {
       label: 'Channels for {1}',
       description:
-        'Which channels (or added notify integrations, by name) notify you of {1} events. A channel must also be ' +
-        'enabled in Notification channels; empty = this event only shows in the UI.',
+        'One row of the notification table: which channels (or added notify integrations, by name) notify you of ' +
+        '{1} events. A channel is on where the table ticks it; empty = this event only shows in the UI.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       effect: 'immediate',
       risk: 'careful',

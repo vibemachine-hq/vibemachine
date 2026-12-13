@@ -551,18 +551,22 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(set.statusCode, set.body).toBe(200);
     await tick();
     await tick();
-    const global = db.repos.config.get()!.data as { notifications: { channels: string[] } };
-    expect(global.notifications.channels).toEqual(['webpush']);
+    // Web push alone: every row of the notification table keeps only web push (VM-1734).
+    const global = db.repos.config.get()!.data as { notifications?: { routes?: Record<string, string[]> } };
+    for (const list of Object.values(global.notifications?.routes ?? {}))
+      expect(list).toEqual(list.filter((c) => c === 'webpush'));
     // The registry role is read as it is (VM-1695): no registry.* is written back.
     expect(global).not.toHaveProperty('registry');
-    // And the other way: the old config key moves the role.
-    expect((await api('PATCH', '/config', { notifications: { channels: ['webpush', 'ntfy'] } })).statusCode).toBe(200);
+    // And the other way: a channel the notification table names moves the role.
+    expect(
+      (await api('PATCH', '/config', { notifications: { routes: { run_failed: ['webpush', 'ntfy'] } } })).statusCode,
+    ).toBe(200);
     await tick();
     await tick();
     const eff = (await api('GET', '/config?effective=1')).json() as { effective: JsonObject };
     expect(eff.effective).toMatchObject({
       integrations: { roles: { notify: ['webpush', 'ntfy'], registry: 'builtin' } },
-      notifications: { channels: ['webpush', 'ntfy'] },
+      notifications: { routes: { run_failed: ['webpush', 'ntfy'] } },
     });
   });
 

@@ -152,10 +152,8 @@ describe('defaults', () => {
     expect(c.inbox.auto_resolve_minutes.assumption).toBe(2880);
     expect(c.inbox.pause_in_quiet_hours).toBe(false);
     expect(c.notifications).toEqual({
-      channels: ['webpush'],
       urgent_bypass_quiet: true,
-      allow_approvals: true,
-      allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
+      approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
       digest: '08:30',
       digest_inbox: true,
       ui_url: null,

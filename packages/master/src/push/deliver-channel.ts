@@ -17,7 +17,7 @@ export interface DeliverChannelDeps {
 }
 
 export interface DeliverChannelSpec<C extends 'smtp' | 'webhook' = 'smtp' | 'webhook'> {
-  /** The channel name in `notifications.channels` and routes (= the provider). */
+  /** The channel name in the notification table (`notifications.routes`, = the provider). */
   name: C;
   /** Human name for messages ("Email"). */
   label: string;
@@ -49,10 +49,9 @@ export class DeliverChannel {
     }
   };
 
-  /** The integration config while the channel is on and set up, else null. */
+  /** The integration config while the channel is set up, else null (the notification table picks its events). */
   configured(): { cfg: IntegrationConfig; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
-    if (!(n.channels as readonly string[]).includes(this.spec.name)) return null;
     const cfg = this.spec.config(channelSettings(this.deps.repos, this.spec.name), this.reveal);
     return cfg ? { cfg, uiUrl: n.ui_url?.replace(/\/+$/, '') ?? null } : null;
   }

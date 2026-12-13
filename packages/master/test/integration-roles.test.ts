@@ -165,8 +165,12 @@ describe('integration roles (VM-818)', () => {
     const notify = await role('notify');
     expect(notify.effective.map((e) => e.name)).toEqual(['ntfy']);
     expect(notify.warnings).toEqual([]);
-    const overrides = db.repos.projects.get(shopId)!.config_overrides as { notifications?: { channels?: string[] } };
-    expect(overrides.notifications?.channels).toEqual(['ntfy']);
+    // The project's notification table now names ntfy where web push was routed, and web push no more (VM-1734).
+    const overrides = db.repos.projects.get(shopId)!.config_overrides as {
+      notifications?: { routes?: Record<string, string[]> };
+    };
+    expect(overrides.notifications?.routes?.inbox_blocking).toEqual(['ntfy']);
+    expect(overrides.notifications?.routes?.inbox_question).toBeUndefined();
   });
 
   it('roles are owner-only: controllers cannot change them', async () => {
