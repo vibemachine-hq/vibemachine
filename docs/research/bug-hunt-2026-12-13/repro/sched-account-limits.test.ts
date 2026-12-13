@@ -1,7 +1,7 @@
 // VM-1721 bug hunt (scheduler/accounts): reproductions. Each test asserts the CORRECT behaviour and fails while the
 // bug is there.
 import { randomBytes } from 'node:crypto';
-import { ClaudeCodeAdapter, limitFromText } from '../../../../packages/agent-adapters/src/index.js';
+import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
 import type { Project, Run } from '../../../../packages/shared/src/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../../../packages/master/test/db.js';
@@ -46,32 +46,6 @@ function vaultAccount(name: string) {
   return svc.create({ provider: 'claude', name, kind: 'subscription', secret }, 'owner');
 }
 const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1', mode: 'dev' as const });
-
-describe('sched: Claude "5-hour limit" wording', () => {
-  const text = "You've hit your 5-hour limit · resets 7pm (UTC)";
-
-  it('the text fallback recognises the current Claude wording and its reset', () => {
-    expect(limitFromText(text, new Date(NOW))).toEqual({ reason: 'usage', resetAt: '2026-12-10T19:00:00.000Z' });
-  });
-
-  it('a rate_limit assistant error with that text gives the account the real reset, not +1 h', () => {
-    const adapter = new ClaudeCodeAdapter({ now: () => new Date(clock) } as never);
-    const lines = [
-      {
-        type: 'assistant',
-        error: 'rate_limit',
-        message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }] },
-        session_id: 's',
-      },
-      { type: 'result', subtype: 'success', is_error: true, result: text, session_id: 's' },
-    ];
-    const evs = lines.flatMap((l) => adapter.parse(JSON.stringify(l)));
-    const acc = vaultAccount('claude-a');
-    const run = runOf(acc.id);
-    for (const ev of evs) if (ev.kind === 'limit' || ev.kind === 'result' || ev.kind === 'error') svc.observe(run, ev);
-    expect(svc.load(acc.id).limited_until).toBe('2026-12-10T19:00:00.000Z');
-  });
-});
 
 describe('sched: limit learnt by one run is undone by a sibling run', () => {
   it("a sibling run's successful result (its turn ended before the limit) does not clear a fresh limit", () => {

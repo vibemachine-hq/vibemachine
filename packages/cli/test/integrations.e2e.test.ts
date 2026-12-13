@@ -52,6 +52,9 @@ describe('vibem integration (VM-817)', () => {
 
     const ls = await run(['integration', 'ls']);
     expect(ls.out).toMatch(/^hub {2}fakehub {2}git,tracker {2}https:\/\/hub\.example\.com {2}ok {2}1 projects$/);
+    // `--kind` (VM-1766): any of the integration's kinds.
+    expect((await run(['integration', 'ls', '--kind', 'git'])).out).toMatch(/^hub {2}/);
+    expect((await run(['integration', 'ls', '--kind', 'registry'])).out).toBe('');
 
     adapter.missing = { pull_requests: ['pull_requests: write'] };
     const test = await run(['integration', 'test', 'hub']);

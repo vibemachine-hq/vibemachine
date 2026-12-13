@@ -8,7 +8,9 @@ import type { OperationId, RouteOutput, RouteParamsInput, Routes } from '@vibem/
 type CallInput<R> = RouteParamsInput<R> & { query?: object; body?: object };
 import {
   ApiError,
+  CALL_CONTEXT_HEADER,
   createClient,
+  encodeCallContext,
   deprecationNotice,
   ROUTE_MANIFEST,
   type RequestOptions,
@@ -32,6 +34,9 @@ function confirmHeader(id: string | undefined): Record<string, string> {
  * How long a controller's call that needs the owner's approval waits for it by default (task VM-1035): the master
  * executes the call itself when the owner approves, the CLI prints the result as the call's own.
  */
+/** Priority words `--priority` takes beside 0-3 (VM-1766). */
+export const PRIORITY_WORDS: Readonly<Record<string, number>> = { urgent: 0, high: 1, medium: 2, low: 3 };
+
 export const APPROVAL_WAIT_S = 120;
 /** Longest server-side wait of one `GET /confirmations/:id?wait=` (CONFIRMATION_WAIT_MAX_S). */
 const APPROVAL_POLL_S = 60;
@@ -54,6 +59,8 @@ export interface OwnerOnlyDetails {
   why?: string;
   owner_page?: string;
   actor?: string;
+  /** The owner_action card the master filed for it (task VM-1767). */
+  owner_action_request?: string;
 }
 
 function ownerOnly(err: ApiError): OwnerOnlyDetails | undefined {
@@ -94,8 +101,20 @@ export class Context {
         'user-agent': 'vibem-cli',
         // Task 147: a controller repeats a destructive call with the owner's approval (inbox item id).
         ...confirmHeader(typeof values.confirm === 'string' ? values.confirm : io.env.VIBEM_CONFIRM),
+        // VM-1767: in a session, what the owner reads on the owner_action card the master files for an owner-only call.
+        ...(io.env.VIBEM_RUN_ID && !command.list && !isShow(command) ? this.callContextHeader() : {}),
       },
     });
+  }
+
+  /** {@link CALL_CONTEXT_HEADER} with `--why`, the command line and the command's name (task VM-1767). */
+  private callContextHeader(): Record<string, string> {
+    const v = encodeCallContext({
+      ...(typeof this.values.why === 'string' ? { why: this.values.why } : {}),
+      command: this.commandLine(),
+      title: this.command.path.join(' '),
+    });
+    return v ? { [CALL_CONTEXT_HEADER]: v } : {};
   }
 
   get json(): boolean {
@@ -153,6 +172,19 @@ export class Context {
   arg(name: string): string | undefined {
     const v = this.args[name];
     return typeof v === 'string' ? v : undefined;
+  }
+
+  /**
+   * A task priority (VM-1766): 0-3 or its word, urgent|high|medium|low (agents write `--priority high`). Usage error
+   * otherwise.
+   */
+  priority(name = 'priority'): number | undefined {
+    const raw = this.str(name);
+    if (raw === undefined) return undefined;
+    const word = PRIORITY_WORDS[raw.trim().toLowerCase()];
+    if (word !== undefined) return word;
+    if (/^[0-3]$/.test(raw.trim())) return Number(raw.trim());
+    throw new UsageError(`--${name} must be 0-3 or urgent|high|medium|low (0 = urgent; got ${raw})`, this.command);
   }
 
   int(name: string, opts: { min?: number; max?: number } = {}): number | undefined {
@@ -358,25 +390,28 @@ export class Context {
     if (!runId || d.owner_action !== true || !OFFERABLE_METHODS.has(d.method)) throw err;
     const line = this.commandLine();
     let req: { id: string };
-    try {
-      req = await this.call('createChatRequest', {
-        params: { id: runId },
-        body: {
-          kind: 'owner_action',
-          spec: {
-            title: `${this.command.path.join(' ')}: ${d.method} ${d.path}`.slice(0, 200),
-            method: d.method,
-            path: d.path,
-            ...(d.body !== undefined ? { body: d.body } : {}),
-            what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
-            why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
+    // The master filed the card itself (VM-1767): wait for that one.
+    if (typeof d.owner_action_request === 'string') req = { id: d.owner_action_request };
+    else
+      try {
+        req = await this.call('createChatRequest', {
+          params: { id: runId },
+          body: {
+            kind: 'owner_action',
+            spec: {
+              title: `${this.command.path.join(' ')}: ${d.method} ${d.path}`.slice(0, 200),
+              method: d.method,
+              path: d.path,
+              ...(d.body !== undefined ? { body: d.body } : {}),
+              what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
+              why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
+            },
           },
-        },
-      });
-    } catch {
-      // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
-      throw err;
-    }
+        });
+      } catch {
+        // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
+        throw err;
+      }
     this.io.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
     const waitS = this.approvalWait(d.actor);
     const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));

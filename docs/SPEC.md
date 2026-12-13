@@ -2846,6 +2846,16 @@ event's `data.placement`.
   utilization), VM-969; an implausible estimate gives way to its peers' or plan's, VM-1163; expected cost = median of
   the last runs of the project and mode, VM-968) is skipped (`<name> 5h window too full for the run (about $x of $y
   left, run about $z)`); without a reported utilization, a measured capacity or a cost history nothing is skipped.
+  Runs in flight on the account (queued with it, starting, running; VM-1808) reserve their expected cost minus what
+  they spent so far: the room left is the capacity left minus those reservations (`…, $r reserved for runs in
+  flight, …`), so parallel starts stop at the window's room instead of all hitting the limit together; a sleeping
+  session reserves nothing. Each subscription window of `GET /usage/accounts` also carries an **outlook** (VM-1808):
+  `room_usd` (capacity left minus the reservations), `in_flight_usd`, `queue_usd` (the ready tasks of the active
+  projects whose dev runs may use the account, each at its expected cost by size: the median of the project's last dev
+  runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
+  `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
+  without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
+  is VM-1809, its display VM-1810.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
@@ -3127,7 +3137,11 @@ event's `data.placement`.
   **From a refused call** (task VM-1419): the session need not build the proposal by hand — an owner-only call from
   the CLI in a controller or chat session answers 403 `owner_only` with the exact call (API.md "Owner-only routes"),
   and the CLI posts it as this card (`what` = the command line, `why` from `--why`) and waits for the answer like an
-  approval; calls the card may not carry name the owner's page instead.
+  approval; calls the card may not carry name the owner's page instead. Since task VM-1767 the **master** files that
+  card for every offerable owner-only refusal of a live controller or chat session — owner-only routes and owner-only
+  config keys or fields of routes it may call alike, from the CLI and from vibem-mcp (a write tool's `why`) — with a
+  diff, one card per call, and names it in the 403 (`owner_action_request`); credentials, secret values, tokens,
+  logins and danger switches stay excluded.
 - **Plans with checkboxes** (owner 2026-12-06, task VM-999): several proposed items in one window — `vibem chat
   request plan '{"title": "…", "items": [{"id": "api", "kind": "task", "title": "…", "details": "…", "fields":
   [{"key": "priority", "value": 1}, {"key": "type", "value": "feature", "options": ["feature", "bug"]},

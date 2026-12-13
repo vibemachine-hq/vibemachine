@@ -4,12 +4,25 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { imageRelease, tagCommit } from './image-release.mjs';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'image-release.mjs');
 const now = new Date('2026-12-05T12:00:00Z');
+
+/**
+ * The script's environment: the test's own without the CI's `GITHUB_*` values, plus `extra` (VM-1812: a scheduled
+ * Nightly's inherited `GITHUB_EVENT_NAME=schedule` turned `push` off and the test red).
+ */
+const scriptEnv = (extra) => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GITHUB_'))),
+  ...extra,
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('image release metadata (VM-61)', () => {
   it('a main push is the pre-release (VM-1386): main, nightly and the nightly version, stamped with it', () => {
@@ -101,7 +114,7 @@ describe('image release metadata (VM-61)', () => {
       git('commit', '-q', '--allow-empty', '-m', 'two');
       const second = git('rev-parse', 'HEAD');
       const run = (sha) => {
-        const env = { ...process.env, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, GITHUB_OUTPUT: '' };
+        const env = scriptEnv({ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, GITHUB_OUTPUT: '' });
         return execFileSync('node', [SCRIPT, '--release-tags-from', dir], { env, encoding: 'utf8' });
       };
       const core = version.replace(/-.*$/, '');
@@ -166,22 +179,45 @@ describe('image release metadata (VM-61)', () => {
     expect(() => imageRelease({ ref: 'refs/heads/main', sha: 'abc', version: '0.4.0' })).toThrow(/full commit sha/);
   });
 
-  it('writes GITHUB_OUTPUT lines and fails on a mismatched tag', () => {
+  // The CI running this test is a push, a dispatch or a scheduled Nightly (VM-1812): its own event never leaks in.
+  it.each(['schedule', 'push', 'workflow_dispatch'])(
+    'writes GITHUB_OUTPUT lines and fails on a mismatched tag (CI event %s)',
+    (ambient) => {
+      vi.stubEnv('GITHUB_EVENT_NAME', ambient);
+      vi.stubEnv('GITHUB_REF', 'refs/heads/develop');
+      const dir = mkdtempSync(join(tmpdir(), 'image-release-'));
+      try {
+        const out = join(dir, 'out');
+        const version = JSON.parse(readFileSync(resolve(dirname(SCRIPT), '..', 'package.json'), 'utf8')).version;
+        const env = scriptEnv({ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: SHA, GITHUB_OUTPUT: out });
+        execFileSync('node', [SCRIPT], { env, encoding: 'utf8' });
+        const text = readFileSync(out, 'utf8');
+        expect(text).toMatch(/^tags=sha-01234567 main nightly \d+\.\d+\.\d+-nightly\.\d{8}$/m);
+        expect(text).toContain('push=true\n');
+        expect(text).toMatch(/^ident=\d+\.\d+\.\d+-nightly\.\d{8}\+01234567$/m);
+        expect(text).toMatch(/^nightly=\d+\.\d+\.\d+-nightly\.\d{8}$/m);
+        expect(version).toMatch(/^\d+\.\d+\.\d+/);
+        expect(() =>
+          execFileSync('node', [SCRIPT], { env: { ...env, GITHUB_REF: 'refs/tags/v999.0.0' }, stdio: 'pipe' }),
+        ).toThrow();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it('a scheduled run of the script itself builds main without pushing (VM-1812)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'image-release-'));
     try {
       const out = join(dir, 'out');
-      const version = JSON.parse(readFileSync(resolve(dirname(SCRIPT), '..', 'package.json'), 'utf8')).version;
-      const env = { ...process.env, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: SHA, GITHUB_OUTPUT: out };
+      const env = scriptEnv({
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: SHA,
+        GITHUB_OUTPUT: out,
+        GITHUB_EVENT_NAME: 'schedule',
+      });
       execFileSync('node', [SCRIPT], { env, encoding: 'utf8' });
-      const text = readFileSync(out, 'utf8');
-      expect(text).toMatch(/^tags=sha-01234567 main nightly \d+\.\d+\.\d+-nightly\.\d{8}$/m);
-      expect(text).toContain('push=true\n');
-      expect(text).toMatch(/^ident=\d+\.\d+\.\d+-nightly\.\d{8}\+01234567$/m);
-      expect(text).toMatch(/^nightly=\d+\.\d+\.\d+-nightly\.\d{8}$/m);
-      expect(version).toMatch(/^\d+\.\d+\.\d+/);
-      expect(() =>
-        execFileSync('node', [SCRIPT], { env: { ...env, GITHUB_REF: 'refs/tags/v999.0.0' }, stdio: 'pipe' }),
-      ).toThrow();
+      expect(readFileSync(out, 'utf8')).toContain('push=false\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -383,6 +383,25 @@ export const AccountUsageQuery = named(
 );
 export type AccountUsageQuery = z.input<typeof AccountUsageQuery>;
 
+/**
+ * A window's room against the work in flight and waiting (VM-1808): `room_usd` = the estimated capacity left minus
+ * what the account's runs in flight are still expected to spend; `queue_usd` = the expected cost of the ready tasks
+ * of the projects whose dev runs may use the account (by task size, from past runs); `runs_left` = how many runs of
+ * the usual cost still fit; `queue_fits` = whether the waiting work fits before the window resets.
+ */
+export const AccountWindowOutlook = named(
+  'AccountWindowOutlook',
+  z.object({
+    room_usd: z.number().min(0),
+    in_flight_usd: z.number().min(0),
+    queue_usd: z.number().min(0).nullable(),
+    queue_tasks: z.int().min(0),
+    runs_left: z.int().min(0).nullable(),
+    queue_fits: z.boolean().nullable(),
+  }),
+);
+export type AccountWindowOutlook = z.infer<typeof AccountWindowOutlook>;
+
 /** One of an account's limit windows now (VM-1008). */
 export const AccountUsageWindow = named(
   'AccountUsageWindow',
@@ -398,6 +417,8 @@ export const AccountUsageWindow = named(
     capacity_usd: z.number().min(0).nullable(),
     /** When it runs out at the current pace; null = no pace yet. */
     forecast: z.object({ exhaust_at: Timestamp, resets_first: z.boolean() }).nullable(),
+    /** Room against the work in flight and waiting (VM-1808); null/absent = no capacity or use reported yet. */
+    outlook: AccountWindowOutlook.nullable().optional(),
   }),
 );
 export type AccountUsageWindow = z.infer<typeof AccountUsageWindow>;

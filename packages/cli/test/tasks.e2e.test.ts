@@ -126,6 +126,10 @@ describe('vibem task', () => {
     expect((await vibem(['task', 'ls', '--filter', 'priority=0'], { env })).out.map((l) => l.split('  ')[0])).toEqual([
       k2,
     ]);
+    // Types (VM-1766): one or several, a wrong one is a usage error.
+    expect((await vibem(['task', 'ls', '--type', 'bug'], { env })).out.map((l) => l.split('  ')[0])).toEqual([k2]);
+    expect((await vibem(['task', 'ls', '--type', 'bug,feature'], { env })).out).toHaveLength(3);
+    expect((await vibem(['task', 'ls', '--type', 'bogus'], { env })).code).toBe(2);
     const page = await vibem(['task', 'ls', '-n', '2'], { env });
     expect(page.out).toHaveLength(2);
     expect(page.err[0]).toMatch(/^more: --cursor /);
@@ -135,6 +139,13 @@ describe('vibem task', () => {
     const fields = await vibem(['task', 'ls', '--fields', 'key,status', '--json'], { env });
     expect(parse<{ items: object[] }>(fields.out).items[0]).toEqual({ key: k1, status: 'ready' });
 
+    // Priority words (VM-1766): urgent|high|medium|low = 0-3; anything else is a usage error naming them.
+    const high = await vibem(['task', 'add', 'Worded', '--priority', 'high', '--json'], { env });
+    expect(JSON.parse(high.out.join('\n')).priority).toBe(1);
+    const bad = await vibem(['task', 'add', 'Wrong', '--priority', 'soon'], { env });
+    expect(bad.code).toBe(2);
+    expect(bad.err[0]).toContain('urgent|high|medium|low');
+    expect((await vibem(['task', 'rm', JSON.parse(high.out.join('\n')).key])).code).toBe(0);
     const show = await vibem(['task', 'show', k2]);
     expect(show.out[0]).toBe(`task: ${k2} Second`);
     expect(show.out).toContain('labels: ui, api');
