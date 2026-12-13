@@ -106,6 +106,18 @@ export function closedDevPhase(
 }
 
 /**
+ * The scheduler's side of the gate (VM-1873): why a new dev run could take no task now, else null. A dev run started
+ * while the dev phase is closed would get `cycle_full` and end empty, so no start path starts one.
+ */
+export function cycleFullReason(repos: CycleRepos, project: Project, now = Date.now()): string | null {
+  const closed = closedDevPhase(repos, project, now);
+  return closed
+    ? `work cycle full: the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}), ` +
+        'waits for the merge and test pass'
+    : null;
+}
+
+/**
  * 409 `cycle_full` when a dev run asks for a task that is not its own (`taskId` = the task it wants; null = `task
  * next` found none of its own) after the direct-mode dev phase closed ({@link closedDevPhase}). Its own tasks stay
  * allowed, so the one in progress is finished.

@@ -71,6 +71,7 @@ import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import { FollowupService } from './tasks/followups.js';
+import { cycleFullReason } from './tasks/review-gate.js';
 import { DiagnosisService } from './runs/diagnoses.js';
 import { registerDiagnosisRoutes } from './api/diagnoses.js';
 import { registerFlakyTestRoutes } from './api/flaky-tests.js';
@@ -3080,6 +3081,8 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
+      cycleFull: (project) => cycleFullReason(db.repos, project, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
       deviceTask: (project, lane, mode) => {
         // Test sessions (VM-502): a review task that requires hardware a ready node can give now.

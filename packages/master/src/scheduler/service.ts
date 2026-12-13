@@ -96,6 +96,12 @@ export interface SchedulerOptions {
     /** Why a stream has no dev task now (the `tasks/next` reason, VM-505), shown per stream in the status (VM-184). */
     whyIdle?(projectId: string, lane: string | null): string | null;
   };
+  /**
+   * Why a new dev run could take no task now (VM-1873): the work cycle gate of `vibem next` (`closedDevPhase`, 409
+   * `cycle_full`), else null. While it is set no start path starts a dev run — it would end empty — and the streams
+   * show it as their waiting reason. Active runs keep their own tasks.
+   */
+  cycleFull?: (project: Project) => string | null;
   /** Env hard lock (task 530, `VIBEM_SCHEDULER_LOCK=off`): the variable's name; the scheduler never starts runs. */
   lockedBy?: string | null;
   /** Cooldown end of a project (ms) after stalls (task 49); none when omitted. */
@@ -368,6 +374,14 @@ export class Scheduler {
       // A test session starting now may bring parallel ones (task VM-333) when enough review tasks wait for them.
       if (!concurrent && mode === 'test' && starts.length > 0) {
         starts = [...starts, ...this.testStarts(this.moreTestSessions(project, config, running, 1), lanes)];
+      }
+      // The work cycle gate (VM-1873): no dev run starts that `vibem next` would answer `cycle_full`.
+      if (starts.some((st) => (st.body.mode ?? mode) === 'dev')) {
+        const gate = this.cycleGate(project);
+        if (gate) {
+          starts = starts.filter((st) => (st.body.mode ?? mode) !== 'dev');
+          if (starts.length === 0) this.refuse(result, project, gate);
+        }
       }
       if (starts.length === 0) continue;
       if (this.opts.deviceTask) {
@@ -795,6 +809,13 @@ export class Scheduler {
         this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
         continue;
       }
+      // Dev chosen while the work cycle is full (VM-1873): no dev run starts until the test pass frees it.
+      const gate = choice.mode === 'dev' ? this.cycleGate(project) : null;
+      if (gate) {
+        entry('waiting', gate);
+        this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
+        continue;
+      }
       const refused = this.reported.get(project.id);
       const stuck = this.stuckSince.get(project.id);
       if (refused) {
@@ -873,6 +894,7 @@ export class Scheduler {
     const devRuns = running.filter((r) => r.mode === 'dev');
     const testing = running.some((r) => r.mode === 'test');
     const refused = this.streamRefused.get(project.id);
+    const gate = this.cycleGate(project);
     const streams: NonNullable<SchedulerStatus['projects'][number]['streams']> = [];
     for (const lane of [...lanes, null]) {
       const id = lane?.id ?? null;
@@ -890,6 +912,8 @@ export class Scheduler {
           push('waiting', `workflow.max_dev_runs reached (${devRuns.length} dev runs)`);
         } else if (main.some((r) => r.task_ids.length === 0)) {
           push('waiting', 'a queued auto run picks its task first');
+        } else if (gate) {
+          push('waiting', gate);
         } else if (!this.opts.lanes!.hasDevWork(project.id, null)) {
           push('idle', this.opts.lanes!.whyIdle?.(project.id, null) ?? 'no dev task can run beside the running ones');
         } else if (full) push('waiting', 'waits for a free slot (max_parallel_runs)');
@@ -907,7 +931,8 @@ export class Scheduler {
         continue;
       }
       const why = refused?.get(id ?? 'main');
-      if (why) push('waiting', `cannot start: ${why}`);
+      if (gate) push('waiting', gate);
+      else if (why) push('waiting', `cannot start: ${why}`);
       else if (choice.phase && choice.mode !== 'dev') push('waiting', choice.reason);
       else if (!concurrent && testing) push('waiting', 'a test session runs alone (workflow.mode direct)');
       else if (choice.mode === 'test' && !concurrent) {
@@ -1059,8 +1084,10 @@ export class Scheduler {
     const devRuns = running.filter((r) => r.mode === 'dev');
     let room = workCycle(config).devRuns - devRuns.length;
     const busyLanes = new Set(running.map((r) => r.lane_id).filter((id): id is string => id !== null));
+    const gate = this.cycleGate(project);
     const hasWork = (lane: string | null) =>
-      this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? mode === 'dev');
+      !gate &&
+      (this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? mode === 'dev'));
     for (const lane of lanes) {
       if (room <= 0) break;
       if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
@@ -1075,6 +1102,7 @@ export class Scheduler {
     // could be the paused lane's own work.
     const verify = canVerify(choice);
     if (verify) return { starts: [{ body: { mode: 'test' }, lane: null }] };
+    if (gate) return { starts, idle: gate };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
       starts,
@@ -1105,8 +1133,9 @@ export class Scheduler {
     const devRuns = running.filter((r) => r.mode === 'dev');
     let room = maxDevRuns - devRuns.length;
     const busy = new Set(devRuns.map((r) => r.lane_id));
+    const gate = this.cycleGate(project);
     const hasWork = (lane: string | null) =>
-      this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? true);
+      !gate && (this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? true));
     const starts: Candidate['starts'] = [];
     for (const lane of lanes) {
       if (room <= 0) break;
@@ -1118,6 +1147,7 @@ export class Scheduler {
     if (starts.length > 0 || running.length > 0) return { starts };
     // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
     if (canVerify(choice)) return { starts: [{ body: { mode: 'test' }, ...laneOpt(null) }] };
+    if (gate) return { starts, idle: gate };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
       starts,
@@ -1174,8 +1204,10 @@ export class Scheduler {
     const devRuns = running.filter((r) => r.mode === 'dev');
     let room = cycle.devRuns - devRuns.length;
     const busyLanes = new Set(devRuns.map((r) => r.lane_id).filter((id): id is string => id !== null));
+    const gate = this.cycleGate(project);
     const hasWork = (lane: string | null) =>
-      this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (i?.dev_work ?? choice.mode === 'dev');
+      !gate &&
+      (this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (i?.dev_work ?? choice.mode === 'dev'));
     for (const lane of lanes) {
       if (room <= 0) break;
       if (lane.paused || busyLanes.has(lane.id) || !hasWork(lane.id)) continue;
@@ -1186,6 +1218,7 @@ export class Scheduler {
       starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
     }
     if (starts.length > 0 || running.length > 0 || choice.mode !== 'dev') return { starts };
+    if (gate) return { starts, idle: gate };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
       starts,
@@ -1193,6 +1226,11 @@ export class Scheduler {
         ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
         : 'no stream can start its dev work',
     };
+  }
+
+  /** {@link SchedulerOptions.cycleFull}: why no new dev run may start now (VM-1873), else null. */
+  private cycleGate(project: Project): string | null {
+    return this.opts.cycleFull?.(project) ?? null;
   }
 
   /**

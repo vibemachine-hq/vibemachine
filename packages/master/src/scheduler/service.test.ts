@@ -12,6 +12,7 @@ import { selectMode } from '../runs/mode.js';
 import { RunService } from '../runs/service.js';
 import { SecretVault } from '../secrets/vault.js';
 import { TaskService } from '../tasks/index.js';
+import { cycleFullReason } from '../tasks/review-gate.js';
 import { unclaimedReview } from '../tasks/test-scope.js';
 import { isVariant } from '../tasks/design-variants.js';
 import { BudgetMonitor } from '../usage/budget.js';
@@ -898,6 +899,102 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(active()[0]).toMatchObject({ mode: 'test', lane_id: null });
     // While it runs, no dev lane starts.
     expect((await laneScheduler().tick()).started).toHaveLength(0);
+  });
+
+  describe('a full work cycle starts no dev run (VM-1873)', () => {
+    const GATE = 'work cycle full: the dev phase is over (5 h, cycle.max_hours 4), waits for the merge and test pass';
+    let full: boolean;
+    beforeEach(() => {
+      full = true;
+    });
+    const gated = (over: Partial<SchedulerOptions> = {}) =>
+      scheduler({
+        cycleFull: () => (full ? GATE : null),
+        lanes: {
+          open: (id) => lanes.openLanes(id),
+          hasDevWork: (id, lane) => new TaskService({ db: mdb, laneScope }).next(id, 'dev', { lane }).task !== null,
+        },
+        ...over,
+      });
+    const devStarted = (pass: { started: { mode: string }[] }) => pass.started.filter((x) => x.mode === 'dev');
+    const streamsOf = (s: Scheduler) =>
+      s
+        .status()
+        .projects.find((x) => x.slug === 'lanes')!
+        .streams!.map((x) => [x.stream, x.state, x.reason]);
+    const direct = () =>
+      mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 } } } as never);
+
+    it('parallel path: lanes and the auto stream wait with the reason; dev runs start once the cycle is freed', async () => {
+      const s = gated();
+      const pass = await s.tick();
+      expect(devStarted(pass)).toHaveLength(0);
+      expect(pass.refused).toContainEqual({ project: 'lanes', reason: GATE });
+      expect(streamsOf(s)).toEqual([
+        ['A', 'waiting', GATE],
+        ['B', 'waiting', GATE],
+        ['auto', 'waiting', GATE],
+      ]);
+      full = false;
+      expect(devStarted(await s.tick())).toHaveLength(3);
+    });
+
+    it('direct path: no dev phase start while the cycle is full; the project waits with the reason', async () => {
+      direct();
+      const s = gated();
+      expect(devStarted(await s.tick())).toHaveLength(0);
+      const entry = s.status().projects.find((x) => x.slug === 'lanes')!;
+      expect(entry).toMatchObject({ state: 'waiting', reason: GATE });
+      expect(streamsOf(s).map((x) => x[2])).toEqual([GATE, GATE, GATE]);
+      full = false;
+      expect(devStarted(await s.tick())).toHaveLength(3);
+    });
+
+    it('lane path (a dev choice without a phase): neither lanes nor the main stream start', async () => {
+      direct();
+      const s = gated({ selectMode: () => ({ mode: 'dev', reason: 'dev task ready' }) });
+      expect(devStarted(await s.tick())).toHaveLength(0);
+      full = false;
+      expect(devStarted(await s.tick())).toHaveLength(3);
+    });
+
+    it('main stream path (no lanes, one stream): the plain start is held too', async () => {
+      direct();
+      const s = gated({
+        lanes: undefined,
+        selectMode: () => ({ mode: 'dev', reason: 'dev task ready' }),
+      });
+      const pass = await s.tick();
+      expect(pass.started).toHaveLength(0);
+      expect(pass.refused).toContainEqual({ project: 'lanes', reason: GATE });
+      full = false;
+      expect(devStarted(await s.tick())).toHaveLength(1);
+    });
+
+    it("the real gate (`vibem next`'s closed dev phase) holds dev runs until a test pass frees the cycle", async () => {
+      mdb.repos.projects.update(p.id, {
+        config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 }, cycle: { max_hours: 1 } },
+      } as never);
+      p = mdb.repos.projects.get(p.id)!;
+      const s = gated({
+        cycleFull: (pr) => cycleFullReason(mdb.repos, pr, now),
+        selectMode: () => ({ mode: 'dev', reason: 'dev task ready' }),
+      });
+      // A dev phase that started 2 h ago (cycle.max_hours 1) and left a task in review: the dev phase is closed.
+      const dev = await runs.start(p, { mode: 'dev' }, 'owner');
+      mdb.repos.runs.update(dev.id, { status: 'running', started_at: new Date(now - 2 * HOUR).toISOString() });
+      runs.end(mdb.repos.runs.get(dev.id)!, 'succeeded', 'done', 'test');
+      mdb.repos.tasks.update(tasks.node!, { status: 'review' } as never);
+      const pass = await s.tick();
+      expect(devStarted(pass)).toHaveLength(0);
+      expect(pass.refused[0]!.reason).toMatch(/^work cycle full: the dev phase is over \(2 h, cycle\.max_hours 1\)/);
+      // The test pass ran: a new dev phase may start.
+      const test = await runs.start(p, { mode: 'test' }, 'owner');
+      mdb.repos.runs.update(test.id, { status: 'running', started_at: new Date(now).toISOString() });
+      runs.end(mdb.repos.runs.get(test.id)!, 'succeeded', 'done', 'test');
+      mdb.repos.tasks.update(tasks.node!, { status: 'done' } as never);
+      expect(devStarted(await s.tick()).length).toBeGreaterThan(0);
+    });
   });
 });
 

@@ -2015,7 +2015,10 @@ direct, once the dev phase is `cycle.max_hours` old and a following phase has wo
 task), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
 and `tasks/:id/start` — gets 409 `cycle_full {hours, max_hours}` ("the dev phase is over") and its prompt tells it to
 finish the current task, hand it over and end the run, so the merge and test phases follow. Parallel mode has no gate
-(before VM-1786 a full cycle of `cycle.size` tasks gated both). The scheduler **starts a dev run's first task at
+(before VM-1786 a full cycle of `cycle.size` tasks gated both). While the gate is closed the scheduler starts no dev
+run in any start path (lanes, the main/auto stream, direct, parallel; VM-1873): it would get `cycle_full` and end
+empty; the project and its streams wait with `work cycle full: … waits for the merge and test pass` until a test pass
+frees the cycle. The scheduler **starts a dev run's first task at
 dispatch** (unless the dev phase closed; as merge runs do, VM-195), so a queued run holds its task, and `start` of a
 task the master already started for the run is a no-op. Test runs and the owner are not gated. A task the run
 filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
