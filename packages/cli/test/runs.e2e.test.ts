@@ -357,8 +357,8 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     const sched = await vibem(['run', 'scheduler']);
     expect(sched.code, sched.err.join('\n')).toBe(0);
     expect(sched.out[0]).toMatch(/^scheduler off {2}setting: on {2}— this master runs without a scheduler/);
-    // The side slot of each project (VM-224): research beside the work run.
-    expect(sched.out.join('\n')).toMatch(/\n {2}research: (idle|waiting|ready) — /);
+    // Research work is the work slot's (VM-1839): no side slot without design variants.
+    expect(sched.out.join('\n')).not.toMatch(/\n {2}research: /);
   });
 
   it('vibem summary writes the run summary as memory; only the run itself may (task 54)', async () => {

@@ -9,10 +9,10 @@ const modes = {
 };
 
 describe('TaskRouteNote (VM-1618)', () => {
-  it('names the mode for the type; a side-mode task asking for code gets the hint, a dev task never', () => {
+  it('names the mode for the type; a research task asking for code gets the hint, a dev task never', () => {
     const research = renderToString(<TaskRouteNote type="research" text="Audit and remove leftovers" modes={modes} />);
-    expect(research).toContain('research → research run: writes only docs/proposals/**, docs/research/**');
-    expect(research).toContain('a research run only files them as dev tasks');
+    expect(research).toContain('research → dev run (research rules): writes only docs/proposals/**, docs/research/**');
+    expect(research).toContain('research work only files them as dev tasks');
     const question = renderToString(<TaskRouteNote type="research" text="Compare two caches" modes={modes} />);
     expect(question).not.toContain('role="note"');
     const chore = renderToString(<TaskRouteNote type="chore" text="remove the old flow" modes={modes} />);

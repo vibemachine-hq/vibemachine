@@ -1,4 +1,4 @@
-// Side modes (VM-112): routing of side tasks, the path guard and the research harness.
+// Research and design work (VM-112, VM-1839): routing of their tasks, the path guard and the harnesses.
 import { DEFAULT_CONFIG, type Run, type TaskType } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -18,20 +18,58 @@ afterEach(() => db.close());
 const task = (title: string, type: TaskType = 'feature', extra: Record<string, unknown> = {}) =>
   db.repos.tasks.create({ project_id: projectId, title, type, status: 'ready', ...extra } as never);
 
-describe('side-mode task routing (VM-112)', () => {
-  it('research tasks go only to research runs; dev and test never take them while research is on', () => {
+const devRun = (taskIds: string[] = []) =>
+  db.repos.runs.create({
+    project_id: projectId,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+    task_ids: taskIds,
+  } as never) as Run;
+
+describe('research and design task routing (VM-112, VM-1839)', () => {
+  it('dev runs take research and design tasks; a dev run keeps the kind of its first task', () => {
     const r = task('Compare queues', 'research', { priority: 0 });
-    const f = task('Build the page', 'feature', { priority: 1 });
+    const d = task('Draw the page', 'design', { priority: 1 });
+    const f = task('Build the page', 'feature', { priority: 2 });
     const svc = new TaskService({ db });
-    expect(svc.next(projectId, 'research').task?.id).toBe(r.id);
-    expect(svc.next(projectId, 'dev').task?.id).toBe(f.id);
+    // The scheduler's view (no run): research and design tasks are dev work.
+    expect(svc.next(projectId, 'dev').task?.id).toBe(r.id);
+    // A fresh dev run takes the best task of any kind.
+    expect(svc.next(projectId, 'dev', { runId: devRun().id }).task?.id).toBe(r.id);
+    // A dev run of research work takes only research tasks; one of dev work none of them.
+    const researching = devRun([r.id]);
+    db.repos.tasks.update(r.id, { status: 'done' });
+    const none = svc.next(projectId, 'dev', { runId: researching.id, explain: true });
+    expect(none.task).toBeNull();
+    expect(none.reason).toContain('this run works on research tasks: 2 ready design/feature task(s) are for another');
+    const developing = devRun([f.id]);
     db.repos.tasks.update(f.id, { status: 'done' });
-    expect(svc.next(projectId, 'dev').task).toBeNull();
-    expect(svc.next(projectId, 'test').task).toBeNull();
-    // A research task in review is still verified by a test run.
+    expect(svc.next(projectId, 'dev', { runId: developing.id }).task).toBeNull();
+    // A design run of the old mode still gets its types.
+    expect(svc.next(projectId, 'design').task?.id).toBe(d.id);
+    expect(svc.next(projectId, 'dev', { runId: devRun().id }).task?.id).toBe(d.id);
+    // A research task in review is verified by a test run.
     db.repos.tasks.update(r.id, { status: 'review' });
     expect(svc.next(projectId, 'test').task?.id).toBe(r.id);
-    expect(svc.next(projectId, 'research').task).toBeNull();
+  });
+
+  it("a dev run starts only its kind's tasks; a run without tasks any (VM-1839)", () => {
+    const r = task('Compare queues', 'research');
+    const f = task('Build the page', 'feature');
+    const svc = new TaskService({ db });
+    const actor = (run: Run) => ({ kind: 'run' as const, actor: `run:${run.id}`, runId: run.id, mode: 'dev' as const });
+    const researching = devRun([task('Earlier question', 'research').id]);
+    expect(() => svc.act(svc.load(f.id), 'start', actor(researching))).toThrow(
+      /a dev run of research work starts only research tasks; P-\d+ is a feature task/,
+    );
+    const developing = devRun([task('Earlier feature').id]);
+    expect(() => svc.act(svc.load(r.id), 'start', actor(developing))).toThrow(
+      /a dev run that works on dev tasks starts no research task/,
+    );
+    expect(svc.act(svc.load(r.id), 'start', actor(devRun())).status).toBe('in_progress');
   });
 
   it('research tasks of any task mode reach the research run; other types never do', () => {
@@ -48,7 +86,7 @@ describe('side-mode task routing (VM-112)', () => {
     expect(svc.sideModesOf(projectId)).toEqual([{ mode: 'design', types: ['design'] }]);
   });
 
-  it("a run's own started research task stays its own; a dev run's own research task is not given back", () => {
+  it("a run's own started research task stays its own, in a research run (recorded) and a dev run", () => {
     const r = task('Compare queues', 'research');
     db.repos.tasks.update(r.id, { status: 'in_progress' });
     const run = (mode: Run['mode']) =>
@@ -63,7 +101,7 @@ describe('side-mode task routing (VM-112)', () => {
       } as never) as Run;
     const svc = new TaskService({ db });
     expect(svc.next(projectId, 'research', { runId: run('research').id }).task?.id).toBe(r.id);
-    expect(svc.next(projectId, 'dev', { runId: run('dev').id }).task).toBeNull();
+    expect(svc.next(projectId, 'dev', { runId: run('dev').id }).task?.id).toBe(r.id);
   });
 });
 

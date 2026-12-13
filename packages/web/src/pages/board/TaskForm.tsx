@@ -111,7 +111,7 @@ export function TaskRouteNote({
       <p className="break-words text-[11px] text-tx3">{taskRouteText(type, route)}</p>
       {hint ? (
         <p role="note" className="break-words text-[12px] text-yellow">
-          {`The text asks for code changes, removals or migrations: a ${route.mode} run only files them as dev tasks. ` +
+          {`The text asks for code changes, removals or migrations: ${route.kind ?? route.mode} work only files them as dev tasks. ` +
             'For the change itself, pick feature, bug or chore.'}
         </p>
       ) : null}

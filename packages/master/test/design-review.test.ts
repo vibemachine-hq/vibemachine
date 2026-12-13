@@ -87,16 +87,26 @@ describe('design run finish (VM-523)', () => {
     expect(item!.context).toContain('open question: show bytes or GB?');
   });
 
-  it('no item for other tasks or a dev run sending a design to review', () => {
-    const dev = runOf('dev');
+  it('a dev run sending a design to review creates its item (VM-1839); none for other tasks or with design off', () => {
+    const dev = runOf('dev') as Extract<TaskActor, { kind: 'run' }>;
     const feature = tasks.create(projectId, { title: 'Feature' }, owner);
     tasks.act(feature, 'start', dev);
     tasks.act(tasks.load(feature.id), 'review', dev);
-    // A design task a dev run took (design mode off): no design review item.
-    const d1 = tasks.create(projectId, { title: 'Design A', type: 'design' }, owner);
-    tasks.act(d1, 'start', dev);
-    tasks.act(tasks.load(d1.id), 'review', dev);
     expect(items()).toEqual([]);
+    // A design task a dev run drew goes to its reviewer, not to tests (a dev run holds one kind of work).
+    const drawer = runOf('dev') as Extract<TaskActor, { kind: 'run' }>;
+    const d1 = tasks.create(projectId, { title: 'Design A', type: 'design' }, owner);
+    tasks.act(d1, 'start', drawer);
+    tasks.act(tasks.load(d1.id), 'review', drawer);
+    expect(items()).toEqual([expect.objectContaining({ type: 'approval', gate: 'design', run_id: drawer.runId })]);
+    expect(items()[0]!.context).toContain(`A dev run finished the design **${d1.key}`);
+    // Design rules off: a design task is plain dev work, tested like any other.
+    mdb.repos.config.put({ modes: { design: { enabled: false } } } as never);
+    const d2 = tasks.create(projectId, { title: 'Design B', type: 'design' }, owner);
+    tasks.act(d2, 'start', dev);
+    tasks.act(tasks.load(d2.id), 'review', dev);
+    expect(tasks.load(d2.id).status).toBe('review');
+    expect(items()).toHaveLength(1);
   });
 
   it('the owner or a controller sending a finished design to review creates its review item (VM-939)', () => {

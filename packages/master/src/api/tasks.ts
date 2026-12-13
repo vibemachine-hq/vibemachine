@@ -18,7 +18,7 @@ import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
-import { projectConfigOf } from '../runs/side-modes.js';
+import { kindOfType, projectConfigOf, runSideRules, sideKindRules, sideRoutes } from '../runs/side-modes.js';
 import { checkVerificationReported } from '../tasks/verification-gate.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
@@ -202,12 +202,23 @@ export function registerTaskRoutes(
       const gates = pendingPreGates(all, p.id, projectConfigOf(all, p.id).merge.pre_gate.commands);
       if (gates.length) return { ...withNotes, pre_gates: gates };
     }
+    // A dev run's first research or design task (VM-1839): the rules of that kind of work come with it (a run that
+    // holds a task has them in its prompt or got them here).
+    let answer: typeof withNotes & { rules?: string } = withNotes;
+    if (mode === 'dev' && runId && next.task && config) {
+      const run = deps.repos.runs.get(runId);
+      const cfg = projectConfigOf({ ...deps.repos, config }, p.id);
+      const kind = kindOfType(sideRoutes(cfg), next.task.type);
+      if (kind && run && run.task_ids.length === 0) {
+        answer = { ...answer, rules: sideKindRules(kind, cfg) };
+      }
+    }
     // The approved designs the task depends on (VM-218): a dev run matches them.
     if (mode === 'dev' && next.task) {
       const designs = approvedDesigns(deps.repos, next.task);
-      if (designs.length) return { ...withNotes, designs };
+      if (designs.length) return { ...answer, designs };
     }
-    return withNotes;
+    return answer;
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     withLane(service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true })),
@@ -302,11 +313,16 @@ export function registerTaskRoutes(
     const own = task.status === 'ready' && task.created_by === `run:${run.id}`;
     if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own)) return review(call);
     let integration: TaskIntegration[];
-    if (!deps.merges) {
+    // Research and design work (VM-1839) merges when the run ends, after its path guard (`write_paths`).
+    const { config } = deps.repos;
+    const kind = config ? runSideRules({ ...deps.repos, config }, run) : null;
+    if (!deps.merges || kind) {
       integration = items.map((i) => ({
         repo: i.repo,
         status: 'skipped' as const,
-        message: 'per-task merge is not available here; the work merges when the run ends',
+        message: kind
+          ? `${kind} work merges when the run ends, once its path guard passed (only ${kind} write_paths)`
+          : 'per-task merge is not available here; the work merges when the run ends',
       }));
     } else {
       integration = await within(
