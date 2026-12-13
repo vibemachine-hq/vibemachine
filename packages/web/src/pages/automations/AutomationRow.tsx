@@ -24,6 +24,7 @@ export function AutomationSection({
   count,
   actions,
   empty,
+  dialog,
   children,
 }: {
   /** The region's accessible name stays the title ("Pipelines", "Automations", "Schedules", "Runbooks"). */
@@ -34,6 +35,11 @@ export function AutomationSection({
   actions?: ReactNode;
   /** The one-line empty state (with its add action) when there are no rows. */
   empty?: ReactNode;
+  /**
+   * The section's add/edit dialog: mounted with or without rows (VM-1815: inside `children` it never opened from the
+   * empty state, which replaces them).
+   */
+  dialog?: ReactNode;
   children?: ReactNode;
 }) {
   return (
@@ -52,6 +58,7 @@ export function AutomationSection({
       ) : (
         children
       )}
+      {dialog}
     </section>
   );
 }

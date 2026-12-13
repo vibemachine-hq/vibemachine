@@ -156,6 +156,16 @@ export function SchedulesSection({ project }: { project: Project | null }) {
           </>
         )
       }
+      dialog={
+        editing ? (
+          <ScheduleDialog
+            project={project}
+            schedule={editing === 'new' ? null : editing}
+            tz={tz}
+            onClose={() => setEditing(null)}
+          />
+        ) : null
+      }
     >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
@@ -174,14 +184,6 @@ export function SchedulesSection({ project }: { project: Project | null }) {
           ))}
         </AutomationRows>
       )}
-      {editing ? (
-        <ScheduleDialog
-          project={project}
-          schedule={editing === 'new' ? null : editing}
-          tz={tz}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
     </AutomationSection>
   );
 }
