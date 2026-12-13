@@ -265,8 +265,8 @@ function ProjectView({
           // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
           compact={tab.path === 'runs' && !!runId}
           nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
+          notice={<MovedToast />}
         />
-        <MovedToast />
         {tab.path === 'board' ? (
           taskPageRef(rest) ? (
             <TaskPage project={project} taskRef={taskPageRef(rest)!} />
@@ -560,6 +560,7 @@ function ProjectHeader({
   current,
   rest,
   nav,
+  notice,
   compact = false,
   sectionExtra = null,
 }: {
@@ -568,6 +569,11 @@ function ProjectHeader({
   current: ProjectTabItem;
   rest: string;
   nav: ReactNode;
+  /**
+   * The one-time "moved" notice after an old tab URL (VM-1816): in the sticky head on desktop, sticky at the top of
+   * main on phones — the Controller tab jumps its transcript to the end on open, which scrolled it out of view.
+   */
+  notice?: ReactNode;
   sectionExtra?: SectionExtra | null;
   /**
    * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
@@ -821,6 +827,7 @@ function ProjectHeader({
             <ProjectFullAccess projectId={project.id} />
           </div>
         </div>
+        {notice}
         {choose ? (
           <StartRunDialog
             project={project}
@@ -863,6 +870,7 @@ function ProjectHeader({
         />
       ) : null}
       <SecretNeedsBanner project={project} />
+      {notice}
       {nav}
     </div>
   );
