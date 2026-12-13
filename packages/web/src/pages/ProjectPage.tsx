@@ -46,6 +46,7 @@ import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
+import { ProjectPhaseLine } from '../ui/phase.js';
 import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -735,6 +736,8 @@ function ProjectHeader({
       ) : compact && !phone ? null : (
         <ProjectSchedulerLine projectId={project.id} />
       )}
+      {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
+      {compact && !phone ? null : <ProjectPhaseLine projectId={project.id} />}
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>
