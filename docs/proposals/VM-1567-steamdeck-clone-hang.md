@@ -216,3 +216,62 @@ confirm or drop H1/H2 for this incident; C is the only remaining way to settle t
   "after 131seconds" (https://www.kernel.org/doc/Documentation/networking/ip-sysctl.rst, read 2026-12-11). libcurl's default connect timeout is 300 s and covers
   "all protocol handshakes and negotiations until there is an established connection": `CURLOPT_CONNECTTIMEOUT`
   (https://curl.se/libcurl/c/CURLOPT_CONNECTTIMEOUT.html, read 2026-12-11).
+
+## 8. Addendum 2026-12-13 (VM-1717): the stall classified, H1/H2 closed
+
+Written by dev run 01M9Q385R27SV8R9VQTXE08G6D after VM-1716. Sources: VM-1716's description, notes and handoff (the
+owner's hotfix note of 03:23Z, the controller's notes of 00:36–03:31Z), the activity log since 03:00Z
+(`vibem activity --since 2026-12-13T03:00:00Z`: `run.ended` events with their stamps) and this run's own system log.
+A dev run reads only its own run's system log, so the other runs' proxy lines were not read directly (see §8.4).
+
+### 8.1 What stalled on 2026-12-12/13: upstream cut, hidden by the proxy
+
+| fact | source |
+|---|---|
+| 3 runs in a row on steamdeck (00:27, 00:29, 00:30Z) stalled at 44.0–44.8 of 50.7 MiB, `client gone after ~128 s` at the proxy | run system logs quoted in VM-1716 |
+| The node's snapshot (VM-1569): `git-remote-https` in `do_select`, one ESTABLISHED socket to the master with send-q 0 / recv-q 0 | VM-1716 description |
+| Clones through the proxy **from the master node** hung too (1–2 of 3); direct clones from GitHub never did | controller notes 00:36Z, 00:49Z, 01:08Z |
+| During a stall the master had **no connection to GitHub left**: the upstream had cut the upload-pack answer; `forward()` piped the cut answer into the client's and never ended it | owner note 03:23Z (ss in the master's netns every 5 s; reproduced with plain Node 22) |
+| The same POST from the master container without the proxy (fast, throttled, or paused 15/40/70 s) always got the whole pack | owner note 03:23Z |
+| A master restart cleared it (5/5 ok); the hotfix (spool fetch packs at full speed, retry a cut pack 3x, end the client's answer on a cut) went to prod at 03:23Z as `0.5.2+8313f250` | controller note 03:31Z, owner note, run stamps |
+| **Since the hotfix every run cloned: 7 of 7** (03:27Z–07:00Z, all on steamdeck, `vibem_version` `0.5.2+8313f250`); this run: 50.7 MiB in 4.0 s and 20.5 MiB in 1.3 s, no `trying again` line | activity log `run.ended`; `vibem run log 01M9Q385R27SV8R9VQTXE08G6D --system` |
+
+**Class: upstream (GitHub cut the answer), turned into a silent hang by a proxy bug.** Not the network, not the node.
+The proxy read the upstream at the client's pace (backpressure through the pipe), and the authenticated, slowly-read
+answer was the one that got cut; read at full speed (direct clone, now the spooled path) it was not. The proxy's
+"44 MiB down" counted bytes read from the upstream (`ures` data, `read-proxy.ts` at `339f3bec`); with the node's
+queues empty and no upstream connection left, the missing ~6 MiB never reached the master.
+
+### 8.2 H1 and H2
+
+- **H1 (the entrypoint never got its secrets line): closed, not observed.** Every recorded stall since VM-1569/1570
+  reached the pack stage with a proxy trace (ref listing served, upload-pack admitted, MiB transferred), so the
+  container started and read its secrets. VM-1560's "the clone step did not start" reason has not been seen.
+- **H2 (a set-up TCP connection stalls on the project network): closed, disproved for the observed stalls.** The node's
+  socket had nothing queued in either direction, the master had nothing left to send (no upstream), the same hang
+  happened from the master node (no steamdeck project network involved), and it went away with a master restart and
+  then with a master-only fix while the node and its networks stayed as they were (node `0.5.2+339f3bec` before and
+  after).
+- **The 2026-12-11 incident (§2):** its evidence is gone (§2.5), so it cannot be classified with certainty. It fits the
+  same mechanism: a silent git with no error and no low-speed limit at `6c9a98df`, and every clone on one node
+  failing for 20 minutes while a controller clone at 07:33Z worked fits the intermittent proxy stall as well as H2's
+  carry-over. §2.3's row "the master's upstream (GitHub) stalling — ruled out" was wrong for a cut (as opposed to a
+  silent) upstream: the 120 s socket timeout never fires when the upstream socket is closed, and nothing ended the
+  client's answer. Recorded here instead of editing §2.3, which reflects what was known then.
+
+### 8.3 What prod does not show yet
+
+The proxy view and the upstream idle check (`c0f7797a`: `upstream stalled: no bytes for N s`, `proxy view (<why>): …`)
+are on develop and main, not on prod: prod's master is the owner's local hotfix build `0.5.2+8313f250` (stamps of
+every run since 03:27Z). The follow-up that made VM-1717 ready fired on `nightly-promote` succeeding (07:00Z), i.e.
+main moved, not prod. Until prod runs a build with `c0f7797a`, a stall can only show `trying again (attempt n of 3)`
+lines (the hotfix's retry), never `upstream stalled` or `proxy view`.
+
+### 8.4 Left to watch (no code change needed)
+
+- How often GitHub still cuts a spooled pack: the number of `trying again` lines in run system logs since 03:23Z.
+  A dev run cannot read other runs' logs; asked the controller (VM-1717 handoff). Zero failures in 7 runs means
+  either no cuts at full read speed (expected from §8.1) or cuts that the retry absorbed.
+- After the next prod update carrying `c0f7797a`: any `upstream stalled` or `proxy view` line classifies a stall by
+  itself (the view's verdict names the upstream, the proxy's buffer or the client). A recurrence with the client side
+  quiet and the upstream still connected would reopen the question; nothing points there now.
