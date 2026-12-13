@@ -5069,3 +5069,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test run. The gates come as a list on the test run's `tasks/next` answer, not as tasks to start: a hold task is
   settled by a report, never claimed or verified, and a separate route for the list would be one more call for the
   harness to forget.
+- 2026-12-13 (task VM-1713): **"Finish and stop" is a stamp on a running run, not a new run status.** The task asked
+  for the run to be marked `finishing`. A new `RunStatus` would have touched every consumer of run states (placement,
+  the scheduler's slot count, the node channel, list filters, stats) for a state in which the run is in every respect
+  still running. So the request is `stamps.finish_request` (like the context warning, VM-1679): the task routes refuse
+  new tasks with 409 `finish_requested`, the UI shows "finishing <KEY>" from it, Cancel removes it, and the run keeps
+  its slot until it ends, which is what keeps the scheduler from starting a follow-up for it. It rides on `POST
+  /runs/:id/stop` (`finish`, `cancel_finish`) instead of a route of its own, so rights stay those of Stop (owner and
+  controllers). The ceiling is `modes.<mode>.finish_timeout_minutes` (default 30, optional in the schema so stored
+  configs stay valid), after which the VM-1656 soft stop takes over with kind `finish`. Node drains (`?finish=1`,
+  `vibem node drain --finish`) and node image updates (`finish`, `vibem node update --drain`) reuse it.

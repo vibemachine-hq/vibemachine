@@ -669,6 +669,49 @@ test(
     );
     await step(
       page,
+      'run page Finish and stop: the Stop dialog offers it, the finishing note and list pill, Cancel lifts it (VM-1713)',
+      async () => {
+        const p = await api<Item>(page, '/projects/sync-music');
+        const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+        const run = runs.find((r) => r.status === 'running' && r.mode === 'dev')!;
+        expect(run).toBeTruthy();
+        const header = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+        await page.goto(`${base()}/projects/sync-music/runs/${run.id}`);
+        await settle(page);
+        await header.getByRole('button', { name: 'Stop', exact: true }).click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByRole('button', { name: 'Finish and stop' })).toBeVisible();
+        await expect(dialog).toContainText('Finish and stop lets the agent finish the task it is working on');
+        await check(page, w, info, 'run-stop-finish-dialog');
+        await dialog.getByRole('button', { name: 'Finish and stop' }).click();
+        const note = page.getByTestId('run-finishing');
+        await expect(note).toContainText(/stops after this task \(requested by owner, just now\)/);
+        await expect(note.getByRole('button', { name: 'Cancel Finish and stop' })).toBeVisible();
+        await check(page, w, info, 'run-finishing');
+
+        // Runs list: the finishing pill beside the status.
+        await page.goto(`${base()}/projects/sync-music/runs`);
+        await settle(page);
+        await expect(page.locator('[data-testid="run-finishing-pill"]:visible').first()).toBeVisible();
+
+        // Phone: the note wraps without overflow; Cancel lifts it and the Stop dialog offers Finish and stop again.
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.goto(`${base()}/projects/sync-music/runs/${run.id}`);
+        await settle(page);
+        await expect(note).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow).toBeLessThanOrEqual(0);
+        await check(page, w, info, 'run-finishing-390');
+        await note.getByRole('button', { name: 'Cancel Finish and stop' }).click();
+        await expect(note).toHaveCount(0);
+        await header.getByRole('button', { name: 'Stop', exact: true }).click();
+        await expect(page.getByRole('dialog').getByRole('button', { name: 'Finish and stop' })).toBeVisible();
+        await check(page, w, info, 'run-stop-finish-dialog-390');
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+      },
+    );
+    await step(
+      page,
       'run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer, fits at 1280×800 (VM-937, VM-1235)',
       async () => {
         const shop = await api<Item>(page, '/projects/shop');
