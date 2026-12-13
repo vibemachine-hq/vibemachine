@@ -49,6 +49,9 @@ const doc = {
     { path: 'prompt_builder.dev.max_tasks', value: 3, source: 'default', overridden: [] },
     // A stored name no account answers to (task VM-120).
     { path: 'limits.account_order', value: ['claude-main', 'ghost-acct'], source: 'global', overridden: [] },
+    // Records are explained per entry (VM-1866).
+    { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
+    { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 const secrets = [
@@ -461,6 +464,10 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Tool claude"');
     expect(html).toContain('tools.policy.claude');
     expect(html).toContain('tools.pins.claude');
+    // VM-1866: the record entries' rows reach the drawer (pin and policy were read as empty records).
+    expect(html).toMatch(/Pinned at <b[^>]*>2\.1\.325<\/b>/);
+    expect(html).not.toContain('Not pinned');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Auto</);
     expect(html).toContain('aria-label="claude on nodes"');
     expect(html).toContain('Changes join the page');
   });

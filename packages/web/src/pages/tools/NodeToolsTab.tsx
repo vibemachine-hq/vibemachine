@@ -17,6 +17,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { plural } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Tag } from '../controls.js';
+import { recordValue } from '../settings/GeneralSettings.js';
 import { useGlobalConfigExplain } from '../settings/GlobalSettings.js';
 import { rowsOf } from '../../ui/config.js';
 import {
@@ -54,6 +55,8 @@ interface Row {
 }
 
 const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}/settings?section=tools`;
+
+const NO_EDITS = { pending: new Map() };
 
 export function NodeToolsTab({ node: n }: { node: Node }) {
   const refresh = useToolsRefresh();
@@ -105,9 +108,11 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
   const rows = rowsOf(config.data);
   const get = <T,>(p: string, d: T) => (rows.find((r) => r.path === p)?.value as T | undefined) ?? d;
   const preinstall = get<string[]>('tools.preinstall', catalog.data?.preinstall ?? []);
-  const exclude = get<Record<string, string[]>>('tools.exclude', {});
-  const policy = get<Record<string, string>>('tools.policy', {});
-  const pins = pinsOfKind(get<Record<string, string>>('tools.pins', {}), 'version');
+  // Records are explained per entry (`tools.pins.claude`, VM-1866).
+  const record = <T,>(p: string) => recordValue(rows, NO_EDITS, p) as Record<string, T>;
+  const exclude = record<string[]>('tools.exclude');
+  const policy = record<string>('tools.policy');
+  const pins = pinsOfKind(record<string>('tools.pins'), 'version');
   const all = catalog.data?.tools ?? [];
   // The node's own profiles once it answered; else the shared overview (every-node entries) and 'unknown'.
   const nix = profiles.data?.state === 'ok' ? profiles.data : undefined;

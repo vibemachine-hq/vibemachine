@@ -17,7 +17,7 @@ import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
-import { configValue, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageRecord, stageValue } from '../settings/GeneralSettings.js';
 import { AdvancedNix } from './AdvancedNix.js';
 import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
 import {
@@ -55,15 +55,17 @@ export const DEFAULT_POLICY = 'notify';
 
 /** The typed config values the Tools pages read (staged edits included). */
 export function toolsConfig(rows: readonly ConfigRow[], editing: ConfigEditing, catalogPreinstall: string[] = []) {
-  const v = <T,>(p: string, d: T) => (configValue(rows, editing, p) as T | undefined) ?? d;
+  // Records come from their entry rows (`tools.pins.claude`, VM-1866); stage them back with `stageRecord`.
+  const record = <T,>(p: string) => recordValue(rows, editing, p) as Record<string, T>;
+  const pins = record<string>('tools.pins');
   return {
-    preinstall: v<string[]>('tools.preinstall', catalogPreinstall),
-    exclude: v<Record<string, string[]>>('tools.exclude', {}),
-    policy: v<Record<string, string>>('tools.policy', {}),
-    /** The whole pin list (VM-1732: tool versions and nixpkgs commits); write it back whole. */
-    pins: v<Record<string, string>>('tools.pins', {}),
+    preinstall: (configValue(rows, editing, 'tools.preinstall') as string[] | undefined) ?? catalogPreinstall,
+    exclude: record<string[]>('tools.exclude'),
+    policy: record<string>('tools.policy'),
+    /** The whole pin list (VM-1732: tool versions and nixpkgs commits). */
+    pins,
     /** Its tool versions only (the commit pins are the packages', `GET /packages` shows them). */
-    versions: pinsOfKind(v<Record<string, string>>('tools.pins', {}), 'version'),
+    versions: pinsOfKind(pins, 'version'),
   };
 }
 
@@ -645,7 +647,7 @@ function VersionMatrix({
                     aria-label={`Update policy of ${t.name}`}
                     value={cfg.policy[t.name] ?? DEFAULT_POLICY}
                     onChange={(e) =>
-                      stageValue(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: e.target.value })
+                      stageRecord(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: e.target.value })
                     }
                     className={`${INPUT} h-8 w-[110px]!`}
                   >

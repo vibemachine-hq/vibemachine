@@ -14,7 +14,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, INPUT, Segmented, Tag } from '../controls.js';
-import { configValue, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageValue } from '../settings/GeneralSettings.js';
 import {
   AGENT_POLICY_HINT,
   AGENT_POLICY_LABEL,
@@ -72,8 +72,8 @@ export function ProjectTools({
   const stored = (rows.find((r) => r.path === 'tools.project')?.value as string[] | undefined) ?? [];
   const source = rows.find((r) => r.path === 'tools.project')?.source;
   const platform = (configValue(rows, editing, 'tools.preinstall') as string[] | undefined) ?? [];
-  const exclude = (configValue(rows, editing, 'tools.exclude') as Record<string, string[]> | undefined) ?? {};
-  const pins = pinsOfKind(configValue(rows, editing, 'tools.pins') as Record<string, string> | undefined, 'version');
+  const exclude = recordValue(rows, editing, 'tools.exclude') as Record<string, string[]>;
+  const pins = pinsOfKind(recordValue(rows, editing, 'tools.pins') as Record<string, string>, 'version');
   const policy = configValue(rows, editing, 'tools.agent_policy') as string | null | undefined;
   const policyRow = rows.find((r) => r.path === 'tools.agent_policy');
   const tools = catalog.data?.tools ?? [];

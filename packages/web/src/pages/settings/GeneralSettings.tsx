@@ -41,6 +41,61 @@ export function stageValue(rows: readonly ConfigRow[], editing: ConfigEditing, p
 }
 
 /**
+ * A record key with free keys (`tools.pins`, `tools.policy`, `tools.exclude`; VM-1866): records merge key by key, so
+ * the explain rows are its entries (`tools.pins.claude`), never the record itself. Assembles the record from those
+ * rows and the staged edits of its entries (a reset entry falls back to the layer below, or goes).
+ */
+export function recordValue(
+  rows: readonly ConfigRow[],
+  editing: Pick<ConfigEditing, 'pending'>,
+  path: string,
+): Record<string, unknown> {
+  const prefix = `${path}.`;
+  const whole = editing.pending.get(path);
+  const out: Record<string, unknown> =
+    whole?.kind === 'set' && whole.value && typeof whole.value === 'object' ? { ...whole.value } : {};
+  if (whole?.kind !== 'set') {
+    for (const r of rows) if (r.path.startsWith(prefix)) out[r.path.slice(prefix.length)] = r.value;
+  }
+  for (const [p, e] of editing.pending) {
+    if (!p.startsWith(prefix)) continue;
+    const key = p.slice(prefix.length);
+    if (e.kind === 'set') out[key] = e.value;
+    else {
+      const below = rows.find((r) => r.path === p)?.overridden.at(-1);
+      if (below) out[key] = below.value;
+      else delete out[key];
+    }
+  }
+  return out;
+}
+
+/**
+ * Stages `next` as the record at `path` entry by entry (VM-1866): a changed or new entry is set, a removed one reset
+ * (the patch sends `null`, which removes the key from the layer), an entry back at its stored value unstaged.
+ */
+export function stageRecord(
+  rows: readonly ConfigRow[],
+  editing: ConfigEditing,
+  path: string,
+  next: Record<string, unknown>,
+) {
+  const prefix = `${path}.`;
+  const keys = new Set(Object.keys(next));
+  for (const r of rows) if (r.path.startsWith(prefix)) keys.add(r.path.slice(prefix.length));
+  for (const p of editing.pending.keys()) if (p.startsWith(prefix)) keys.add(p.slice(prefix.length));
+  if (editing.pending.has(path)) editing.undo(path);
+  for (const key of keys) {
+    const leaf = `${prefix}${key}`;
+    const row = rows.find((r) => r.path === leaf);
+    if (Object.hasOwn(next, key)) stageValue(rows, editing, leaf, next[key]);
+    // A built-in default entry cannot be removed, only overridden.
+    else if (row && row.source !== 'default') editing.edit(leaf, { kind: 'reset' });
+    else editing.undo(leaf);
+  }
+}
+
+/**
  * A text field for a nullable string key: empty = null ("off" / host default). Shows a format error inline and
  * stages only valid values.
  */
