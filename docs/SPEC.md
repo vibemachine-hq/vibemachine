@@ -2496,7 +2496,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
   reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
   `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
-  `error` naming `vibem run push`. A merged repo is recorded on the task
+  `error` naming `vibem run push`. The named commit must be a commit of that branch — its tip or an ancestor (VM-1788:
+  the secret scan and the untrusted hold look at the run's own branch, so a commit of another branch would land
+  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run

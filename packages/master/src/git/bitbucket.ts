@@ -26,6 +26,7 @@ import {
   sleep,
   stripQuery,
   type JsonResponse,
+  notOnHead,
 } from './provider-http.js';
 import {
   GitProviderError,
@@ -564,11 +565,14 @@ export class BitbucketProvider implements GitProvider {
     if (input.sha) {
       // A given commit of `head` (VM-1438: what a gate tested, the branch may have moved on): a pull request merges
       // branches only, so a temporary branch at the commit is merged and removed again.
-      if ((await this.branchHead(input.repo, input.head)) === null) {
-        return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
-      }
+      const tip = await this.branchHead(input.repo, input.head);
+      if (tip === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
       const sha = await this.commitSha(input.repo, input.sha);
       if (sha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+      // VM-1788: only a commit of `head` (its tip or an ancestor: their merge base is the commit), never one of another
+      // branch.
+      if (sha !== tip && (await this.mergeBase(input.repo, sha, tip)) !== sha)
+        return { status: 'missing', message: notOnHead(input.sha, input.head, input.repo) };
       const temp = mergeBranchAt(sha);
       await this.deleteBranch(input.repo, temp);
       await this.request('POST', `${repo}/refs/branches`, { body: { name: temp, target: { hash: sha } } });

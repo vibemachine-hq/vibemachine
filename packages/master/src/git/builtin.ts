@@ -47,6 +47,7 @@ import {
   type ScopedTokenInput,
   type SeedInput,
 } from '@vibem/shared';
+import { notOnHead } from './provider-http.js';
 
 /** Owner shown for built-in repos. */
 export const BUILTIN_OWNER = 'vibemachine';
@@ -368,6 +369,15 @@ export class BuiltinGitProvider implements GitProvider {
       // VM-1405: a given commit of `head` (what a gate tested) instead of its tip.
       const head = input.sha ? await this.commitOf(dir, input.sha) : tip;
       if (!head) return { status: 'missing', message: `commit ${input.sha} does not exist` };
+      // VM-1788: only a commit of `head` (its tip or an ancestor), never one of another branch.
+      if (
+        head !== tip &&
+        !(await git(['-C', dir, 'merge-base', '--is-ancestor', head, tip]).then(
+          () => true,
+          () => false,
+        ))
+      )
+        return { status: 'missing', message: notOnHead(input.sha!, input.head, input.repo) };
       if (!base) {
         // The base branch does not exist yet (an empty repo, task VM-69): the merge creates it at the head.
         if (!BRANCH.test(input.base)) return { status: 'missing', message: `invalid branch ${input.base}` };
