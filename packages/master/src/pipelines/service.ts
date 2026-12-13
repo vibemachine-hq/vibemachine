@@ -769,7 +769,7 @@ export class PipelineService {
       return { type: event.type, event_seq: seq, matches: false, detail: `event ${seq} belongs to another project` };
     }
     const ctx = contextOf(event);
-    const hit = row.triggers.find((t) => triggerMatches(t, ctx));
+    const hit = row.triggers.find((t) => triggerMatches(t, ctx, (c) => eventMergeTo(this.deps.repos, c)));
     if (!hit) {
       return {
         type: event.type,
@@ -799,8 +799,29 @@ export class PipelineService {
   }
 }
 
-/** Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event). */
-export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext): boolean {
+/**
+ * The `merge_to` of the repo an event names (by `repo_id`, else by name in the event's project), for `merge` triggers
+ * without `branch` on `repo.pushed` (VM-1799: no publisher puts `merge_to` into the event data).
+ */
+export function eventMergeTo(repos: Pick<Repositories, 'repos'>, ctx: AutomationContext): string | undefined {
+  const data = (ctx.data ?? {}) as Record<string, unknown>;
+  const byId = typeof data.repo_id === 'string' ? repos.repos.get(data.repo_id) : undefined;
+  const repo =
+    byId ??
+    (typeof data.repo === 'string' && ctx.project_id ? repos.repos.getByName(ctx.project_id, data.repo) : undefined);
+  return repo?.merge_to ?? undefined;
+}
+
+/**
+ * Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event).
+ * `mergeTo` resolves the pushed repo's `merge_to` (`eventMergeTo`); a push fires a `merge` trigger without `branch`
+ * only on that branch (or `data.merge_to` when the event carries one), never on a hard-coded `main`.
+ */
+export function triggerMatches(
+  t: PipelineTrigger,
+  ctx: AutomationContext,
+  mergeTo?: (ctx: AutomationContext) => string | undefined,
+): boolean {
   const data = (ctx.data ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
   switch (t.type) {
@@ -822,11 +843,10 @@ export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext): bool
       if (t.repo && str(data.repo) !== t.repo) return false;
       if (ctx.type === 'repo.pushed') {
         const branch = str(data.branch);
-        return (
-          branch !== undefined &&
-          data.after !== null &&
-          (t.branch ? branch === t.branch : branch === str(data.merge_to) || branch === 'main')
-        );
+        if (branch === undefined || data.after === null) return false;
+        if (t.branch) return branch === t.branch;
+        const target = str(data.merge_to) ?? mergeTo?.(ctx);
+        return target !== undefined && branch === target;
       }
       return !t.branch || str(data.branch) === t.branch || str(data.base) === t.branch;
     }
