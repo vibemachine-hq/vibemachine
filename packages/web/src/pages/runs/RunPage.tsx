@@ -1075,8 +1075,8 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
         </dl>
       </Card>
       {s?.permissions ? <RunPermissions run={run} /> : null}
-      {/* What the run was given rather than which versions it ran (VM-623): model choice, GPUs, a raised limit. */}
-      {runGpusText(run) || s?.model_reason || s?.account_reason || s?.guard_raise ? (
+      {/* What the run was given rather than which versions it ran (VM-623): model choice, GPUs, a raised limit, setup retries. */}
+      {runGpusText(run) || s?.model_reason || s?.account_reason || s?.guard_raise || s?.setup_retry?.attempts.length ? (
         <Card>
           <CardHeader title="Setup" />
           <dl className="py-2">
@@ -1106,6 +1106,17 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
                 <span className={mono}>{runGpusText(run)}</span>
               </Row>
             ) : null}
+            {s?.setup_retry?.attempts.length ? (
+              <Row label="Setup retries">
+                <ul className="flex min-w-0 flex-col gap-0.5" data-testid="run-setup-retries">
+                  {setupRetryLines(s.setup_retry.attempts).map((line, i) => (
+                    <li key={i} className="break-words">
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+              </Row>
+            ) : null}
             {s?.guard_raise ? (
               <Row label="Tasks it may create">
                 <span title={`${s.guard_raise.reason} (${s.guard_raise.at})`}>
@@ -1118,6 +1129,15 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
         </Card>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * The automatic retries of a run's setup failures (VM-1744), one line each: `1. 15:00 UTC: <error> → again at 15:01`.
+ */
+export function setupRetryLines(attempts: readonly { at: string; reason: string; retry_at: string }[]): string[] {
+  return attempts.map(
+    (a, i) => `${i + 1}. ${a.at.slice(11, 16)} UTC: ${a.reason} → again at ${a.retry_at.slice(11, 16)}`,
   );
 }
 
