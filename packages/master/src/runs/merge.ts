@@ -53,6 +53,8 @@ export const MERGE_RULES_PROMPT = 'merge-rules';
 export const MERGE_RULES_DEFAULT = `# Merge rules of this project
 - Keep the intent of both sides; when two changes do the same thing, keep the newer, more complete one.
 - Generated files (lockfiles, snapshots, built assets): take the target branch's version, then regenerate them.
+- A generated file the target branch no longer tracks (ignored there, e.g. a generated reference doc): remove it from
+  the index (\`git rm --cached <file>\`) instead of merging it.
 - Never drop tests from either side; run the tests covering every file that had a conflict.
 - Edit these rules (\`vibem prompt edit ${MERGE_RULES_PROMPT}\`) when you learn something that would have made this
   merge easier.

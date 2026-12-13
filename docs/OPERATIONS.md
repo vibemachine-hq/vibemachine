@@ -77,7 +77,7 @@ by themselves (above).
 ## Backups
 
 The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in
-Settings › General › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](CONFIG.md)).
+Settings › General › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 A copy on the same volume does not survive the loss of the disk: mount another disk at the path you set in
 `backups.path`, or copy the directories off the machine regularly.
 

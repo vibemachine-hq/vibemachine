@@ -3113,7 +3113,11 @@ event's `data.placement`.
   **From a refused call** (task VM-1419): the session need not build the proposal by hand — an owner-only call from
   the CLI in a controller or chat session answers 403 `owner_only` with the exact call (API.md "Owner-only routes"),
   and the CLI posts it as this card (`what` = the command line, `why` from `--why`) and waits for the answer like an
-  approval; calls the card may not carry name the owner's page instead.
+  approval; calls the card may not carry name the owner's page instead. Since task VM-1767 the **master** files that
+  card for every offerable owner-only refusal of a live controller or chat session — owner-only routes and owner-only
+  config keys or fields of routes it may call alike, from the CLI and from vibem-mcp (a write tool's `why`) — with a
+  diff, one card per call, and names it in the 403 (`owner_action_request`); credentials, secret values, tokens,
+  logins and danger switches stay excluded.
 - **Plans with checkboxes** (owner 2026-12-06, task VM-999): several proposed items in one window — `vibem chat
   request plan '{"title": "…", "items": [{"id": "api", "kind": "task", "title": "…", "details": "…", "fields":
   [{"key": "priority", "value": 1}, {"key": "type", "value": "feature", "options": ["feature", "bug"]},

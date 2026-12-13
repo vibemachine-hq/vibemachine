@@ -10,6 +10,7 @@ export * from './build-ident.js';
 export * from './native-bundles.js';
 export * from './deprecation.js';
 export * from './wait.js';
+export * from './api/call-context.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
