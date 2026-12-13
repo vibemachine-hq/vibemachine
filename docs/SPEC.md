@@ -797,7 +797,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
-  and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
+  and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
+  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
