@@ -152,3 +152,20 @@ describe('StatusStrip', () => {
     ).toBe('');
   });
 });
+
+describe('work cycle phase in the strip (VM-1787)', () => {
+  it('direct mode: the running phase after the runs, its line in the sheet; idle and parallel mode add nothing', () => {
+    const items = project({
+      liveRuns: 1,
+      phase: { phase: 'merge', head: 'Merge phase', reason: '1 merge run active, then the test phase' },
+    });
+    expect(keys(sortStatus(items))).toEqual(['running', 'phase']);
+    expect(items.find((i) => i.key === 'phase')).toMatchObject({
+      tone: 'gray',
+      short: 'merge phase',
+      text: 'Merge phase: 1 merge run active, then the test phase',
+    });
+    expect(keys(project({ phase: { phase: 'idle', head: 'Idle', reason: 'no work in any mode' } }))).toEqual([]);
+    expect(keys(project({ phase: null }))).toEqual([]);
+  });
+});

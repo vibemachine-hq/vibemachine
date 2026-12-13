@@ -1991,7 +1991,9 @@ closed after 5 h (max 4 h): waits for 2 dev runs, then merge and test`). With no
 `workflow.max_merge_test_runs`), then the next dev phase; with no dev work, tasks to verify go to test. An active merge
 or test run is its phase alone (only further test sessions join a running one). A forced mode keeps its rule. `GET
 /projects/:id/next-mode` (`vibem run mode`) carries `phase {current: dev|merge|test|idle, dev_since, max_hours}` in
-direct mode; the scheduler's lane streams say which phase they wait for.
+direct mode; the scheduler's lane streams say which phase they wait for. The project header shows it under the
+scheduler line (VM-1787: "Dev phase · 35 min of 4 h: more dev work", the reason without its phase prefix; the phone
+status strip has a "dev phase" item after the limits, its line in the sheet); parallel mode shows none.
 **`workflow.mode` parallel (task VM-1786):** no phases and no cycle size: every mode starts as soon as its work is
 ready, each up to its limit, beside the others (§17.35 "Parallel mode"). The choice (what a start without a mode takes,
 and the next-mode view) is `merge` if a merge task waits → `test` for a pending pre-merge gate or a task in review a

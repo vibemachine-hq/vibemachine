@@ -33,6 +33,53 @@ export function configValue(rows: readonly ConfigRow[], editing: ConfigEditing, 
   return row?.value;
 }
 
+/**
+ * A record key with free keys (`tools.pins`, `tools.policy`, `tools.exclude`; VM-1866): records merge per key, so the
+ * explain has one row per key (`tools.pins.claude`) and none for the record itself. Assembled from those rows and the
+ * staged per-key edits; a key reset at this layer falls back to the layer below or drops out.
+ */
+export function recordValue(
+  rows: readonly ConfigRow[],
+  editing: ConfigEditing | null,
+  path: string,
+): Record<string, unknown> {
+  const whole = editing?.pending.get(path);
+  if (whole?.kind === 'set') return (whole.value ?? {}) as Record<string, unknown>;
+  const prefix = `${path}.`;
+  const keys = new Set<string>();
+  for (const r of rows) if (r.path.startsWith(prefix)) keys.add(r.path.slice(prefix.length));
+  for (const p of editing?.pending.keys() ?? []) if (p.startsWith(prefix)) keys.add(p.slice(prefix.length));
+  const out: Record<string, unknown> = {};
+  for (const k of keys) {
+    const leaf = `${prefix}${k}`;
+    const v = editing ? configValue(rows, editing, leaf) : rows.find((r) => r.path === leaf)?.value;
+    if (v !== undefined && v !== null) out[k] = v;
+  }
+  return out;
+}
+
+/**
+ * Stages a record key as per-key edits (VM-1866): a changed or new key is set, a removed key is reset (the merge patch
+ * sends `null`, which removes it from this layer). Staging the whole record would merge into the stored one and
+ * never remove a key (Unpin kept the pin).
+ */
+export function stageRecord(
+  rows: readonly ConfigRow[],
+  editing: ConfigEditing,
+  path: string,
+  next: Record<string, unknown>,
+): void {
+  const cur = recordValue(rows, editing, path);
+  if (editing.pending.has(path)) editing.undo(path);
+  for (const k of new Set([...Object.keys(cur), ...Object.keys(next)])) {
+    const leaf = `${path}.${k}`;
+    if (k in next) {
+      if (JSON.stringify(next[k]) !== JSON.stringify(cur[k])) stageValue(rows, editing, leaf, next[k]);
+    } else if (rows.some((r) => r.path === leaf)) editing.edit(leaf, { kind: 'reset' });
+    else editing.undo(leaf);
+  }
+}
+
 /** Stages `value` for `path`, or drops the staged edit when it equals the stored value again. */
 export function stageValue(rows: readonly ConfigRow[], editing: ConfigEditing, path: string, value: unknown) {
   const row = rows.find((r) => r.path === path);

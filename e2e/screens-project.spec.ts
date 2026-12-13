@@ -616,6 +616,19 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       await check(page, w, info, 'run-log-pr-opened');
     },
   );
+
+  await step(page, 'project header: the work cycle phase in direct mode, none in parallel mode (VM-1787)', async () => {
+    // Shop keeps the default workflow.mode direct; the seeded Sync Music project runs in parallel mode.
+    const w = watch(page);
+    await page.goto(`${base()}/projects/shop/board`);
+    const line = page.getByTestId('project-phase-line');
+    await expect(line).toHaveAttribute('data-phase', /^(dev|merge|test|idle)$/);
+    await expect(line).toContainText(/^(Dev|Merge|Test) phase( · \d+ (min|h)[^:]* of \d+ h)?: \S|^Idle: \S/);
+    await check(page, w, info, 'vm1787-project-phase');
+    await page.goto(`${base()}/projects/sync-music/board`);
+    await expect(page.getByTestId('project-scheduler-line').or(page.getByTestId('project-cannot-start'))).toBeVisible();
+    await expect(line).toHaveCount(0);
+  });
 });
 
 test('workshop: automations and schedules', async ({ page }, info) => {
