@@ -6,11 +6,12 @@
  * merge) once CI of main is green; a version tagged before and a red main are refused before the tag. The same flow
  * against a real Gitea is in gitea.it.test.ts.
  */
-import type { MergeBranchInput } from '@vibem/shared';
+import type { CiRunInfo, MergeBranchInput } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeGitProvider } from '../src/git/fake.js';
 import {
   DISPATCH_YAML,
+  NIGHTLY_YAML,
   PROMOTE_YAML,
   releaseMaster,
   SET_VERSION_YAML,
@@ -220,6 +221,104 @@ describe('nightly-dispatch pipeline (VM-1563)', () => {
     const step = run.steps.find((s) => s.name === 'nightly')!;
     expect(step.outputs.run_id).toBe('1000');
     expect(step.outputs.url).toContain('/actions/runs/1000');
+  });
+});
+
+describe('release-nightly pipeline (VM-1846)', () => {
+  const TAG = '0.5.1-nightly.20261213';
+  const IMAGES_URL = 'https://forge.example.com/acme/vibemachine/actions/runs/2000';
+  /** The forced Nightly ends `nightly` on develop's head; the push to main starts an Images run ending `images`. */
+  const night = (nightly: string, images: string) => {
+    git.onCiRead = (r) => {
+      if (r.path.endsWith('/nightly.yml')) Object.assign(r, { status: 'completed', conclusion: nightly, sha: DEV });
+    };
+    const merge = git.mergeBranch.bind(git);
+    git.mergeBranch = async (input: MergeBranchInput) => {
+      const r = await merge(input);
+      if ('sha' in r && r.sha) {
+        const run: CiRunInfo = {
+          ...git.ciRunList.get('vibemachine')![0]!,
+          id: '2000',
+          workflow: 'Images',
+          path: '.github/workflows/images.yml',
+          branch: 'main',
+          sha: r.sha,
+          event: 'push',
+          status: 'completed',
+          conclusion: images,
+          url: IMAGES_URL,
+          failed_jobs: images === 'success' ? [] : ['Merge manifests'],
+        };
+        git.ciRunList.set('vibemachine', [run, ...git.ciRunList.get('vibemachine')!]);
+        if (images === 'success') git.tags.set(`vibemachine:${TAG}`, r.sha);
+      }
+      return r;
+    };
+  };
+
+  it('saves as shipped (manual, no approval); its dry-run says what each step waits for', async () => {
+    const id = await m.addRelease(NIGHTLY_YAML);
+    expect((await m.call('GET', `/pipelines/${id}`, m.owner)).body).toMatchObject({
+      name: 'release-nightly',
+      approval: false,
+      triggers: [{ type: 'manual' }],
+    });
+    const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+    expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+    const steps = plan.body.steps as { name: string; checks: { check: string; detail: string }[] }[];
+    expect(steps.map((s) => s.name)).toEqual(['nightly', 'nightly-done', 'gate', 'promote', 'images']);
+    const detail = (name: string) => steps.find((s) => s.name === name)!.checks.find((c) => c.check === 'git')!.detail;
+    expect(detail('nightly-done')).toBe(
+      'would wait for run {{steps.nightly.outputs.run_id}} of nightly.yml in workspace on repo-host',
+    );
+    expect(detail('images')).toBe(
+      'would wait for the newest images.yml run on main of {{steps.promote.outputs.sha}} in workspace on repo-host',
+    );
+  });
+
+  it('a green night ends with the pre-release tag of the promoted commit', async () => {
+    night('success', 'success');
+    const run = await m.promote(await m.addRelease(NIGHTLY_YAML));
+    expect(run.status, JSON.stringify(run.steps)).toBe('succeeded');
+    expect(git.dispatched).toEqual([
+      { repo: 'vibemachine', workflow: 'nightly.yml', ref: 'develop', inputs: { force: 'true' } },
+    ]);
+    expect(run.steps.find((s) => s.name === 'nightly-done')!.outputs).toMatchObject({
+      run_id: '1000',
+      conclusion: 'success',
+      sha: DEV,
+    });
+    expect(git.heads.get('vibemachine:main')).toBe(DEV);
+    expect(run.steps.find((s) => s.name === 'images')!.outputs).toEqual({
+      run_id: '2000',
+      conclusion: 'success',
+      url: IMAGES_URL,
+      sha: DEV,
+      tags: TAG,
+    });
+    expect(run.logs.images).toContain(`tags at ${DEV.slice(0, 12)}: ${TAG}`);
+  });
+
+  it('a red Nightly fails at nightly-done with its URL; main stays', async () => {
+    night('failure', 'success');
+    const run = await m.promote(await m.addRelease(NIGHTLY_YAML));
+    expect(run.status).toBe('failed');
+    expect(status(run)).toMatchObject({ nightly: 'succeeded', 'nightly-done': 'failed', promote: 'skipped' });
+    expect(run.steps.find((s) => s.name === 'nightly-done')!.error).toBe(
+      'nightly.yml run 1000 ended failure: https://forge.example.com/acme/vibemachine/actions/runs/1000',
+    );
+    expect(git.heads.get('vibemachine:main')).toBe(MAIN);
+  });
+
+  it('a red Images run fails at images with its URL and failed jobs', async () => {
+    night('success', 'failure');
+    const run = await m.promote(await m.addRelease(NIGHTLY_YAML));
+    expect(run.status).toBe('failed');
+    expect(status(run)).toMatchObject({ promote: 'succeeded', images: 'failed' });
+    expect(run.steps.find((s) => s.name === 'images')!.error).toBe(
+      `images.yml run 2000 ended failure (failed: Merge manifests): ${IMAGES_URL}`,
+    );
+    expect(git.tags.has(`vibemachine:${TAG}`)).toBe(false);
   });
 });
 

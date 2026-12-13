@@ -7658,9 +7658,9 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci, repo?,
-  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path, field?,
-  version, bump?, files, workflow, inputs?}` (`run_ci`, VM-1563), run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci|wait_ci,
+  repo?, integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path,
+  field?, version, bump?, files, workflow, inputs?, run_id?, sha?}` (`run_ci`, VM-1563; `wait_ci`, VM-1846), run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -7709,13 +7709,25 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a file name such as `nightly.yml`
   with a manual trigger — GitHub `workflow_dispatch`, the integration needs Actions: Read and write) on the branch
   `ref` with `inputs` (≤ 20 strings); outputs `run_id` (empty when the host does not name the run yet) and `url`;
-  hosts without CI dispatch fail the step. The
-  reference uses (docs/RELEASING.md, VM-1388, VM-1479):
+  hosts without CI dispatch fail the step. `wait_ci {workflow, ref, run_id?, sha?}` (VM-1846): waits until a CI
+  workflow run completes — the run `run_id` (digits or a placeholder, usually `{{steps.<run_ci step>.outputs.run_id}}`;
+  an unknown run fails the step, one that fills empty too), else the newest run of `workflow` on the branch `ref` (of
+  the commit `sha` when given; while none is listed it keeps waiting: the push run of a merge appears seconds later).
+  It reads the run every 30 s until the step's `timeout_minutes` ends it (set it: the default 15 is short for a
+  Nightly), logs each state change with the run's URL and asks again after a host outage (`unavailable`, at most 10 in
+  a row; other errors fail the step); a conclusion other than `success` fails the step with `<workflow> run <id> ended
+  <conclusion> (failed: <jobs>): <url>`. Outputs `run_id`, `conclusion`, `url`, `sha` and `tags`: the tags at the
+  run's commit, space-separated (`GitProvider.tagsAt`; GitHub: the tag refs, annotated ones dereferenced; empty on
+  hosts without it), e.g. the `X.Y.Z-nightly.YYYYMMDD` the Images run of a main push wrote. A safe wait: mark it
+  `resume_after_restart`. The
+  reference uses (docs/RELEASING.md, VM-1388, VM-1479, VM-1846):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
   package.json on main → tag free → CI of main green → tag that checked commit → develop to the next patch; manual,
   approval on) and `docs/pipelines/set-version.yaml` (`VERSION` on develop, a minor or major bump; manual, approval
-  on). The fields take placeholders
+  on) and `docs/pipelines/release-nightly.yaml` (a forced Nightly on develop → wait for it → the nightly-promote steps
+  → wait for the Images run of main's new head; it ends with the pre-release tag in that step's `tags` or fails at
+  the step whose CI run is not green, with its URL; manual, no approval, no deploy step). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`

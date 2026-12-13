@@ -1173,6 +1173,26 @@ describe('GitHubProvider (VM-16)', () => {
       });
     });
 
+    it('tagsAt: lightweight tags at the commit and annotated ones dereferenced, sorted (VM-1846)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/matching-refs/tags': () => [
+          200,
+          [
+            { ref: 'refs/tags/0.5.1-nightly.20261213', object: { sha: MAIN, type: 'commit' } },
+            { ref: 'refs/tags/0.5.1-nightly.20261212', object: { sha: 'f'.repeat(40), type: 'commit' } },
+            { ref: 'refs/tags/v0.5.0', object: { sha: TAGOBJ, type: 'tag' } },
+          ],
+        ],
+        [`GET /repos/octo/app/git/tags/${TAGOBJ}`]: () => [200, { object: { sha: MAIN, type: 'commit' } }],
+      });
+      expect(await provider(s.fetchFn).tagsAt('app', MAIN)).toEqual(['0.5.1-nightly.20261213', 'v0.5.0']);
+      expect(s.calls.find((c) => c.path.includes('matching-refs'))!.path).toBe(
+        '/repos/octo/app/git/matching-refs/tags?per_page=100&page=1',
+      );
+      expect(await provider(s.fetchFn).tagsAt('app', 'e'.repeat(40))).toEqual([]);
+    });
+
     it("createTag: a ruleset refusing the tag is an error with GitHub's message", async () => {
       const s = scripted({
         ...me,

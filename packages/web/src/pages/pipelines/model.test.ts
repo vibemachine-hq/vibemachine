@@ -324,6 +324,17 @@ describe('git steps (VM-1359)', () => {
     expect(stepSummary(read)).toBe('read package.json version of develop');
     const free = { name: 'free', target: { git: { action: 'check_tag', name: 'v1' } } } as PipelineStep;
     expect(stepSummary(free)).toBe('no tag v1 yet');
+    // VM-1846: run_ci and wait_ci in words.
+    const git = (g: Record<string, unknown>) => ({ name: 's', target: { git: g } }) as PipelineStep;
+    expect(stepSummary(git({ action: 'run_ci', workflow: 'nightly.yml', ref: 'develop' }))).toBe(
+      'start nightly.yml on develop',
+    );
+    expect(stepSummary(git({ action: 'wait_ci', workflow: 'nightly.yml', ref: 'develop', run_id: '{{x}}' }))).toBe(
+      'wait for nightly.yml run {{x}}',
+    );
+    expect(stepSummary(git({ action: 'wait_ci', workflow: 'images.yml', ref: 'main' }))).toBe(
+      'wait for images.yml on main',
+    );
     expect(defaultTarget('git')).toEqual({ git: { action: 'merge' } });
     const edited = {
       name: 'tag',

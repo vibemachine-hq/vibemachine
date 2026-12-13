@@ -959,6 +959,11 @@ export function summary(s: PipelineStep): string {
       const to = g.bump === 'patch' ? `the patch after ${g.version}` : g.version;
       return `git set_version: ${to} on ${g.ref} in ${g.files?.length ?? 0} files (${on}, one commit)`;
     }
+    if (g.action === 'run_ci') return `git run_ci: start ${g.workflow} on ${g.ref} (${on})`;
+    if (g.action === 'wait_ci') {
+      const which = g.run_id ? `run ${g.run_id}` : `the newest run on ${g.ref}${g.sha ? ` of ${g.sha}` : ''}`;
+      return `git wait_ci: ${g.workflow} ${which} ends green (${on})`;
+    }
     return `git check_ci of ${g.ref} (${on})`;
   }
   return 'unknown target';

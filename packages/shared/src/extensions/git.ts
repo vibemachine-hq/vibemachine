@@ -636,6 +636,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   createTag?(input: CreateTagInput): Promise<CreateTagResult>;
   /** The commit a tag points at (annotated tags dereferenced); null when it does not exist (task VM-1359). */
   tagSha?(repo: string, name: string): Promise<string | null>;
+  /**
+   * The tags at the commit `sha` (VM-1846: the pipeline `git` step's `wait_ci` names the nightly pre-release tag the
+   * Images run wrote), sorted by name; annotated tags dereferenced. Empty when there are none.
+   */
+  tagsAt?(repo: string, sha: string): Promise<string[]>;
   ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 
