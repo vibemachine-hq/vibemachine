@@ -63,6 +63,10 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
   install; credentials stay on the node's data directory and are never put into images.
 - Your user in the `docker` group (or `sudo` for the docker commands below).
 
+If the installer finds an older Docker Engine or Compose plugin, upgrade from Docker's official packages at
+[`docs.docker.com/engine/install`](https://docs.docker.com/engine/install/) (remove conflicting distro packages such
+as `docker.io` first), then re-run it. Or install the standalone bundle with `--native` as shown above.
+
 ## 1. Released images or the source
 
 There are two ways to run VibeMachine with Compose; the rest of this page shows both where they differ.
