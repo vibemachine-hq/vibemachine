@@ -33,6 +33,7 @@ const globalV = (version: number, data: object, actor = 'owner', hoursAgo = 1): 
   op: version === 1 ? 'create' : 'update',
   data: { data, version } as never,
   actor,
+  reason: version === 4 ? 'Use the safer policy for the rollout.' : null,
   event_seq: null,
   at: at(hoursAgo),
 });
@@ -173,6 +174,7 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html).toMatch(/filtered<\/span>.*→.*open/s);
     expect(html).toContain('Controller · 1 h ago');
     expect(html).toContain('owner-only');
+    expect(html).toContain('Use the safer policy for the rollout.');
     expect(html).toContain('not set in this layer');
     expect(html.match(/>Revert</g)).toHaveLength(2);
     expect(html).toContain('href="/activity/history?entity=config"');

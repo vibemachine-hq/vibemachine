@@ -166,6 +166,7 @@ export function FieldChangeLine({ path }: { path: string }) {
     <>
       <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-tx3" data-testid="field-change">
         <span title={fullTime(change.at)}>{`Changed ${ago(change.at)} by ${changedBy(change.actor)}`}</span>
+        {change.reason ? <span>{change.reason}</span> : null}
         {isLatest(ctx.changes, change) ? (
           <button
             type="button"
@@ -225,6 +226,7 @@ export function RecentChangesPanel() {
                   <span className="text-tx3">{' → '}</span>
                   <ClippedValue path={c.path} value={c.after} className="text-tx" />
                 </span>
+                {c.reason ? <span className="text-[12px] text-tx2">{c.reason}</span> : null}
               </div>
               <div className="flex shrink-0 items-center gap-3 text-[12px] text-tx3">
                 <span title={fullTime(c.at)}>{`${changedBy(c.actor)} · ${ago(c.at)}`}</span>
