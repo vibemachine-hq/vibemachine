@@ -5159,3 +5159,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   list alone when a custom `file-bug` skill answers for that layer: the owner's instance pins exactly the old default
   next to its custom `file-bug`, and stripping it there would undo the owner's setup. Patches are taken as written
   (the shared `migrateConfigLayer` also runs on reads and patches, where it cannot see the skills table).
+- 2026-12-13 (task VM-1785): **Direct mode phases are read from the runs; `cycle.size` stays until parallel mode
+  drops it.** `workflow.mode` direct chooses by phase (SPEC §6.2): the current phase is derived from the project's active runs and
+  the mode of the last started work run, the dev phase's start from its first dev run after the last merge or test run
+  — nothing is stored, like the cycle. A test phase is one batch of test runs (review left over waits for the next test
+  phase) so a test that cannot settle its tasks never starves dev; a merge phase is one merge run at a time, as before.
+  The task asked to retire `cycle.size` here, but `parallel` mode still chooses test by the cycle until VM-1786 gives
+  it its own trigger: `cycle.size` and its migration move to VM-1786.

@@ -5,7 +5,15 @@ import { describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { CycleState } from '../tasks/review-gate.js';
 import { TaskService } from '../tasks/service.js';
-import { chooseMode, runCounters, selectMode, type ModeInput } from './mode.js';
+import {
+  chooseMode,
+  directChoice,
+  directRuns,
+  runCounters,
+  selectMode,
+  type DirectRuns,
+  type ModeInput,
+} from './mode.js';
 import { taskMode } from './service.js';
 
 const NOW = Date.parse('2026-11-26T12:00:00.000Z');
@@ -308,6 +316,150 @@ describe('pending pre-merge gates make a test due (VM-1706)', () => {
     // Settled: the gate is gone and dev goes on.
     db.repos.tasks.update(hold.id, { status: 'done' });
     expect(pick().inputs).not.toHaveProperty('pre_gates');
+    db.close();
+  });
+});
+
+describe('workflow.mode direct: dev -> merge -> test phases never overlap (VM-1785)', () => {
+  const work = { forced: null, merge: false, dev: false, test: false, now: NOW };
+  const idle: DirectRuns = { active: { dev: 0, merge: 0, test: 0 }, last: null, devSince: null };
+  const pick = (w: Partial<typeof work> & { testHeld?: string; preGates?: number }, r: Partial<DirectRuns> = {}) =>
+    directChoice({ ...work, ...w }, { ...idle, ...r }, 4);
+
+  it('an active test or merge run is its phase alone: nothing else is chosen', () => {
+    const all = { merge: true, dev: true, test: true };
+    expect(pick(all, { active: { dev: 0, merge: 0, test: 2 } })).toMatchObject({
+      mode: null,
+      reason: 'test phase: 2 test runs active',
+      phase: { current: 'test', dev_since: null, max_hours: 4 },
+    });
+    expect(pick(all, { active: { dev: 0, merge: 1, test: 0 } })).toMatchObject({
+      mode: null,
+      phase: { current: 'merge' },
+      reason: /^merge phase: 1 merge run active/,
+    });
+  });
+
+  it('a dev phase adds dev runs while dev work is left and it is younger than max_hours; never merge or test', () => {
+    const running = { active: { dev: 1, merge: 0, test: 0 }, last: 'dev' as const, devSince: hoursAgo(1) };
+    expect(pick({ dev: true, merge: true, test: true }, running)).toMatchObject({
+      mode: 'dev',
+      phase: { current: 'dev', dev_since: hoursAgo(1) },
+    });
+    expect(pick({ merge: true, test: true }, running)).toMatchObject({
+      mode: null,
+      reason: 'dev phase: waiting for 1 dev run, then merge and test',
+    });
+    expect(pick({ dev: true }, { ...running, devSince: hoursAgo(5) })).toMatchObject({
+      mode: null,
+      reason: 'dev phase closed after 5 h (max 4 h): waits for 1 dev run, then merge and test',
+    });
+  });
+
+  it('nothing active: merge first, then test after a dev phase that ended or a merge phase, else dev', () => {
+    // A new project: dev before verification while dev work is ready.
+    expect(pick({ dev: true, test: true })).toMatchObject({ mode: 'dev', phase: { current: 'dev', dev_since: null } });
+    expect(pick({ test: true })).toMatchObject({ mode: 'test', reason: 'test phase: no dev task, tasks to verify' });
+    expect(pick({ merge: true, dev: true, test: true }, { last: 'dev', devSince: hoursAgo(1) })).toMatchObject({
+      mode: 'merge',
+      phase: { current: 'merge' },
+    });
+    // The dev phase goes on with the next task (one dev run after the other) while it is young.
+    expect(pick({ dev: true, test: true }, { last: 'dev', devSince: hoursAgo(1) })).toMatchObject({
+      mode: 'dev',
+      reason: 'dev phase: next dev task (since 1 h, max 4 h)',
+      phase: { dev_since: hoursAgo(1) },
+    });
+    // It ends when no dev task is left or at max_hours: the test phase follows.
+    expect(pick({ test: true }, { last: 'dev', devSince: hoursAgo(1) })).toMatchObject({
+      mode: 'test',
+      reason: 'test phase: no dev task left',
+    });
+    expect(pick({ dev: true, test: true }, { last: 'dev', devSince: hoursAgo(4) })).toMatchObject({
+      mode: 'test',
+      reason: 'test phase: the dev phase reached 4 h',
+    });
+    // After the merge phase: test, even with dev work.
+    expect(pick({ dev: true, test: true }, { last: 'merge' })).toMatchObject({
+      mode: 'test',
+      reason: 'test phase: after the merge phase',
+    });
+    // A test phase is one batch: the next dev phase follows, the rest of the review waits for the next test phase.
+    expect(pick({ dev: true, test: true }, { last: 'test' })).toMatchObject({
+      mode: 'dev',
+      phase: { dev_since: null },
+    });
+    // Held review (VM-1540) and pre-merge gates (VM-1706).
+    expect(pick({ dev: false, testHeld: 'held' }, { last: 'dev', devSince: hoursAgo(1) })).toMatchObject({
+      mode: null,
+      reason: 'no work in any mode; test waits: held',
+      phase: { current: 'idle' },
+    });
+    expect(pick({ dev: true, preGates: 1 }, { last: 'dev', devSince: hoursAgo(1) })).toMatchObject({ mode: 'test' });
+  });
+
+  it('a forced mode keeps the rule of SPEC §6.2 and reports the phase', () => {
+    expect(pick({ forced: 'dev', dev: true }, { active: { dev: 0, merge: 1, test: 0 } })).toMatchObject({
+      mode: 'dev',
+      phase: { current: 'merge' },
+    });
+  });
+
+  it('reads the phase from the runs: active per mode, the last started, the dev phase start', () => {
+    const db = memoryDb();
+    const project = db.repos.projects.create({ slug: 'p', name: 'P' });
+    const node = db.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+    let t = 0;
+    const run = (mode: WorkMode, status: string, startedHoursAgo: number) => {
+      const r = db.repos.runs.create({
+        project_id: project.id,
+        mode,
+        node_id: node.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never);
+      db.repos.runs.update(r.id, {
+        status,
+        started_at: hoursAgo(startedHoursAgo),
+        created_at: new Date(NOW - 10_000_000 + ++t * 1000).toISOString(),
+      } as never);
+    };
+    expect(directRuns(db.repos, project.id)).toEqual(idle);
+    run('dev', 'succeeded', 9);
+    run('test', 'succeeded', 8);
+    run('dev', 'succeeded', 3);
+    run('dev', 'running', 2);
+    expect(directRuns(db.repos, project.id)).toEqual({
+      active: { dev: 1, merge: 0, test: 0 },
+      last: 'dev',
+      devSince: hoursAgo(3),
+    });
+    run('merge', 'queued', 0);
+    expect(directRuns(db.repos, project.id)).toMatchObject({
+      active: { dev: 1, merge: 1 },
+      last: 'merge',
+      devSince: null,
+    });
+
+    // selectMode switches to the phase rule in direct mode and reports the phase.
+    const tasks = new TaskService({ db });
+    db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
+    const cycle = { size: 2, max_hours: 4 };
+    const workflow = { mode: 'direct' as const, max_dev_runs: 8, max_merge_test_runs: 2 };
+    expect(selectMode({ repos: db.repos, tasks }, project.id, { cycle, workflow }, null, NOW)).toMatchObject({
+      mode: null,
+      phase: { current: 'merge' },
+    });
+    expect(
+      selectMode(
+        { repos: db.repos, tasks },
+        project.id,
+        { cycle, workflow: { ...workflow, mode: 'parallel' } },
+        null,
+        NOW,
+      ),
+    ).not.toHaveProperty('phase');
     db.close();
   });
 });

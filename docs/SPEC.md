@@ -1960,7 +1960,20 @@ controller has the `projects` group).
 **Pre-merge gates (task VM-1706):** after `merge`, a pending pre-merge gate hold (§6.5) chooses `test` (`N pre-merge
 gates waiting (held merges)`) before the cycle rules below: its branches are unmerged and its review tasks wait for
 it, so the VM-1540 "test waits" note does not apply to them; a forced mode still wins.
-**Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5):** `merge` if a merge task exists (a due test
+**Direct mode phases (task VM-1785, `workflow.mode` direct, the default):** dev, merge and test take turns and never
+overlap; the phase is read from the project's runs (nothing extra is stored) and replaces the cycle rules below in that
+mode. A **dev phase** is one dev run, or one per unpaused lane with dev work (at most `workflow.max_dev_runs`); more dev
+runs start only beside dev runs, while dev work is left and the phase (from its first dev run's start, after the last
+merge or test run) is younger than `cycle.max_hours`. It ends when no dev task is left or at `max_hours` (`dev phase
+closed after 5 h (max 4 h): waits for 2 dev runs, then merge and test`). With nothing active: a merge task first (the
+**merge phase**: one merge run, leftovers the review handoff could not merge), a pending pre-merge gate, then the
+**test phase** after a dev phase that ended or after a merge phase (one batch of test runs, up to
+`workflow.max_merge_test_runs`), then the next dev phase; with no dev work, tasks to verify go to test. An active merge
+or test run is its phase alone (only further test sessions join a running one). A forced mode keeps its rule. `GET
+/projects/:id/next-mode` (`vibem run mode`) carries `phase {current: dev|merge|test|idle, dev_since, max_hours}` in
+direct mode; the scheduler's lane streams say which phase they wait for. `cycle.size` still drives `parallel` mode
+until VM-1786 replaces it.
+**Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5; `workflow.mode` parallel since VM-1785):** `merge` if a merge task exists (a due test
 then waits for the merge run, which starts beside dev runs — §17.35, VM-506) → `test` if forced, or when a **work cycle**
 is ready to test: full (`cycle.size` dev tasks in progress or in review, default 10) with nothing in progress, closed
 early because its oldest review task waited `cycle.max_hours` (default 4; counted per task from its move into review:

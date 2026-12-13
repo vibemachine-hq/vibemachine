@@ -342,6 +342,13 @@ export const runCommands: Command[] = [
                   `  oldest in review: ${i.cycle.oldest_review_at ?? 'none'} (max ${i.cycle.max_hours} h)`,
               ]
             : []),
+          // workflow.mode direct (VM-1785): the phase that chose it.
+          ...(r.phase
+            ? [
+                `phase: ${r.phase.current}` +
+                  (r.phase.dev_since ? `  dev phase since ${r.phase.dev_since} (max ${r.phase.max_hours} h)` : ''),
+              ]
+            : []),
           ...pauseLines(r.pause),
         ];
       });

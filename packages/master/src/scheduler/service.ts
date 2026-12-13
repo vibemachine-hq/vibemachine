@@ -348,6 +348,11 @@ export class Scheduler {
         const planned = this.concurrentStarts(project, config, choice, lanes, running);
         starts = planned.starts;
         if (planned.idle) this.refuse(result, project, planned.idle);
+      } else if (choice.phase) {
+        // workflow.mode direct (VM-1785): the phase decides; dev, merge and test never overlap.
+        const planned = this.directStarts(project, choice, lanes, running, workCycle(config).devRuns);
+        starts = planned.starts;
+        if (planned.idle) this.refuse(result, project, planned.idle);
       } else if (lanes.length > 0 || auto) {
         const planned = this.laneStarts(project, config, choice, lanes, running);
         starts = planned.starts;
@@ -915,6 +920,7 @@ export class Scheduler {
       }
       const why = refused?.get(id ?? 'main');
       if (why) push('waiting', `cannot start: ${why}`);
+      else if (choice.phase && choice.mode !== 'dev') push('waiting', choice.reason);
       else if (!concurrent && testing) push('waiting', 'a test session runs alone (workflow.mode direct)');
       else if (concurrent && merging) push('waiting', 'a merge run is active (tests beside dev: dev waits for it)');
       else if (choice.mode === 'test' && !concurrent) {
@@ -1082,6 +1088,49 @@ export class Scheduler {
     // could be the paused lane's own work.
     const verify = canVerify(choice);
     if (verify) return { starts: [{ body: { mode: 'test' }, lane: null }] };
+    const paused = lanes.filter((l) => l.paused && hasWork(l.id));
+    return {
+      starts,
+      idle: paused.length
+        ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
+        : 'no stream can start its dev work',
+    };
+  }
+
+  /**
+   * Starts for a project in `workflow.mode` direct (VM-1785, SPEC §6.2): the choice carries the phase. A merge or test
+   * phase starts its run only when nothing of the project is active (further test sessions join a running one in the
+   * scheduler's tests-only path); a dev phase starts dev runs on every free stream with dev work (unpaused lanes, then
+   * the main stream, one dev run each), together at most `workflow.max_dev_runs`, and only beside other dev runs.
+   */
+  private directStarts(
+    project: Project,
+    choice: ModeChoice,
+    lanes: readonly Lane[],
+    running: readonly Run[],
+    maxDevRuns: number,
+  ): { starts: Candidate['starts']; idle?: string } {
+    const mode = choice.mode;
+    const laneOpt = (lane: Lane | null) => (lanes.length > 0 ? { lane } : {});
+    if (mode === null) return { starts: [] };
+    if (mode !== 'dev') return { starts: running.length === 0 ? [{ body: { mode }, ...laneOpt(null) }] : [] };
+    if (running.some((r) => r.mode !== 'dev')) return { starts: [] };
+    const devRuns = running.filter((r) => r.mode === 'dev');
+    let room = maxDevRuns - devRuns.length;
+    const busy = new Set(devRuns.map((r) => r.lane_id));
+    const hasWork = (lane: string | null) =>
+      this.opts.lanes ? this.opts.lanes.hasDevWork(project.id, lane) : (choice.inputs?.dev_work ?? true);
+    const starts: Candidate['starts'] = [];
+    for (const lane of lanes) {
+      if (room <= 0) break;
+      if (lane.paused || busy.has(lane.id) || !hasWork(lane.id)) continue;
+      starts.push({ body: { mode: 'dev' }, lane });
+      room -= 1;
+    }
+    if (room > 0 && !busy.has(null) && hasWork(null)) starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
+    if (starts.length > 0 || running.length > 0) return { starts };
+    // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
+    if (canVerify(choice)) return { starts: [{ body: { mode: 'test' }, ...laneOpt(null) }] };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
       starts,

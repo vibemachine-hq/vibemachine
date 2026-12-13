@@ -26,7 +26,10 @@ beforeEach(async () => {
   owner = tokens.create({ scope: 'owner' }).secret;
   project = mdb.repos.projects.create({ slug: 'gate', name: 'Gate' });
   // Cycle size 2 for this project (the template database's clock is far behind: no early close here).
-  mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 2, max_hours: 100_000 } } } as never);
+  // The cycle chooses the mode in workflow.mode parallel; direct mode goes by phase (VM-1785).
+  mdb.repos.projects.update(project.id, {
+    config_overrides: { workflow: { mode: 'parallel' }, cycle: { size: 2, max_hours: 100_000 } },
+  } as never);
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
@@ -107,7 +110,9 @@ describe('the work cycle gate for dev runs (VM-88, VM-1606)', () => {
   });
 
   it('size 3 and two parallel dev runs: concurrent starts never overshoot the cycle', async () => {
-    mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 3 } } } as never);
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { workflow: { mode: 'parallel' }, cycle: { size: 3 } },
+    } as never);
     const tasks = await Promise.all(['A', 'B', 'C', 'D', 'E', 'F'].map((t) => create(t)));
     const [r1, r2] = [runToken('dev'), runToken('dev')];
     // Both runs race for every task at once.
@@ -145,7 +150,10 @@ describe('the work cycle gate for dev runs (VM-88, VM-1606)', () => {
 describe('old gate settings migrate to the cycle (VM-1601, VM-1606)', () => {
   it('a stored review_gate false is dropped and the threshold becomes the cycle size', async () => {
     mdb.repos.projects.update(project.id, {
-      config_overrides: { alternation: { test_review_threshold: 2, review_gate: false, test_max_hours: 100_000 } },
+      config_overrides: {
+        workflow: { mode: 'parallel' },
+        alternation: { test_review_threshold: 2, review_gate: false, test_max_hours: 100_000 },
+      },
     } as never);
     const [a, b] = [await create('A'), await create('B')];
     toReview(await create('R1'));

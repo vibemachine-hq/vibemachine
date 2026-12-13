@@ -714,6 +714,16 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
       for (const t of ['a', 'b']) mdb.repos.tasks.create({ project_id: p.id, title: t, status: 'review' } as never);
       mdb.repos.tasks.create({ project_id: p.id, title: 'merge it', type: 'merge', status: 'ready' } as never);
       const s = laneScheduler();
+      if (!concurrent) {
+        // Direct mode (VM-1785): phases never overlap — the merge run waits for the dev run.
+        expect((await s.tick()).started).toEqual([]);
+        runs.end(dev, 'succeeded', 'done', 'dev');
+        expect((await s.tick()).started.map((x) => x.mode)).toEqual(['merge']);
+        // The merge phase runs alone: the due test (two tasks in review) waits for it.
+        expect((await s.tick()).started).toEqual([]);
+        expect(active().map((r) => r.mode)).toEqual(['merge']);
+        return;
+      }
       const pass = await s.tick();
       // Never nothing: the merge run starts beside the main-stream dev run.
       expect(pass.started.map((x) => x.mode)).toEqual(['merge']);
@@ -855,7 +865,7 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(s.status().projects.find((x) => x.slug === 'lanes')!.state).toBe('ready');
   });
 
-  it('exclusive: a due test session waits until the dev lanes are done, then runs alone', async () => {
+  it('direct (VM-1785): the test phase waits until the dev phase ends and its dev runs are done, then runs alone', async () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_review_threshold: 2 },
@@ -865,11 +875,12 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     // The runs started (only started runs count for the alternation).
     for (const r of active())
       mdb.repos.runs.update(r.id, { status: 'running', started_at: new Date(now).toISOString() });
-    // Two dev runs end with two tasks in review: a test is due (threshold 2) — the third dev run still works, so
-    // nothing starts.
+    // Two dev runs end with two tasks in review and no dev task is left: the dev phase is over, but its third dev run
+    // still works, so nothing starts (no test beside it).
     const [first, second] = active();
     runs.end(first!, 'succeeded', 'done', 'test');
     runs.end(second!, 'succeeded', 'done', 'test');
+    for (const t of mdb.repos.tasks.list(p.id)) mdb.repos.tasks.update(t.id, { status: 'done' } as never);
     for (const title of ['r1', 'r2']) mdb.repos.tasks.create({ project_id: p.id, title, status: 'review' } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(0);
     runs.end(active()[0]!, 'succeeded', 'done', 'test');
@@ -1658,6 +1669,14 @@ describe('test sessions beside dev (workflow.mode parallel, VM-183, VM-1608, VM-
   const review = (title: string) =>
     mdb.repos.tasks.create({ project_id: p.id, title, status: 'review' } as never) as { id: string; key: string };
 
+  // Direct mode (VM-1785): a dev phase that began past `cycle.max_hours` (4 h) ago is over, so a test is due even with
+  // dev work left.
+  const pastDevPhase = async () => {
+    const r = await runs.start(p, { mode: 'dev' }, 'owner');
+    runs.end(r, 'succeeded', 'done', 'dev');
+    mdb.repos.runs.update(r.id, { started_at: new Date(now - 5 * 3_600_000).toISOString() } as never);
+  };
+
   beforeEach(() => {
     node('pi', 8);
     p = project('shop');
@@ -1665,6 +1684,7 @@ describe('test sessions beside dev (workflow.mode parallel, VM-183, VM-1608, VM-
 
   it('off (default): a running test session blocks dev starts, as before', async () => {
     concurrent(false);
+    await pastDevPhase();
     review('to verify');
     const s = scheduler();
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
@@ -1676,6 +1696,7 @@ describe('test sessions beside dev (workflow.mode parallel, VM-183, VM-1608, VM-
 
   it('off (default): a due test session waits while merges of ended runs are in flight (VM-1141)', async () => {
     concurrent(false);
+    await pastDevPhase();
     review('to verify');
     let merging = true;
     const s = scheduler({ merging: () => merging });

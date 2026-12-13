@@ -1073,6 +1073,19 @@ export const NextModeView = named(
     pause: PauseState.optional(),
     /** The stored work cycles (VM-1607): the filling one and the one a test pass verifies. */
     cycles: ProjectCycles.optional(),
+    /**
+     * `workflow.mode` direct (VM-1785): the project's current phase — dev, merge and test take turns and never overlap;
+     * `idle` = nothing runs and nothing is due. Absent in parallel mode.
+     */
+    phase: z
+      .object({
+        current: z.enum(['dev', 'merge', 'test', 'idle']),
+        /** When the current dev phase began (its first dev run's start); null outside a dev phase. */
+        dev_since: Timestamp.nullable(),
+        /** The dev phase's limit (`cycle.max_hours`): no new dev run starts after it, the merge and test phases follow. */
+        max_hours: z.number(),
+      })
+      .optional(),
     inputs: z
       .object({
         /** Actionable work per mode (`vibem next` would find a task). */

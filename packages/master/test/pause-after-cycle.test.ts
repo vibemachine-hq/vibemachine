@@ -106,10 +106,11 @@ describe('pause after cycle (VM-945)', () => {
     expect(why.body.reason).toContain('the project drains for a pause after cycle');
     endRun(other.id);
 
-    // The scheduler's mode choice: dev has no work any more, the cycle's review task makes a test run due.
+    // The scheduler's mode choice: dev has no work any more, but the dev phase's run still works (workflow.mode
+    // direct, VM-1785: no test beside it).
     const mode = (await call<NextModeView>('GET', '/projects/drain/next-mode')).body;
     expect(mode.inputs?.dev_work).toBe(false);
-    expect(mode.mode).toBe('test');
+    expect(mode).toMatchObject({ mode: null, phase: { current: 'dev' } });
     expect(mode.pause?.draining).toMatchObject({ id: added.body.id, fixups: 'leave' });
     // The scheduler status line says the project drains.
     const sched = (await call<SchedulerStatus>('GET', '/scheduler')).body;
@@ -119,6 +120,8 @@ describe('pause after cycle (VM-945)', () => {
     expect((await act(a, 'review', dev.token)).status).toBe(200);
     endRun(dev.id);
     expect(status()).toBe('active');
+    // The dev phase is over: the cycle's review tasks make a test run due.
+    expect((await call<NextModeView>('GET', '/projects/drain/next-mode')).body.mode).toBe('test');
     const list = (await call<{ items: PausePoint[] }>('GET', '/projects/drain/pause-points')).body.items;
     expect(list[0]!.waiting).toEqual([
       `${a.key} in review, waits for a test run`,
