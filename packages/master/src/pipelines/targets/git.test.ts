@@ -2,12 +2,20 @@
  * The git pipeline target (tasks VM-1359, VM-1361, VM-1479) on the fake git provider: merge, tag, check_ci,
  * read_file, check_tag, set_version, placeholders, dry-run.
  */
-import { PipelineStep as PipelineStepSchema, type PipelineStep } from '@vibem/shared';
+import { type CiRunInfo, PipelineStep as PipelineStepSchema, type PipelineStep } from '@vibem/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { stepContext } from '../../../test/pipeline-step-context.js';
 import { FakeGitProvider } from '../../git/fake.js';
 import { GitProviderError } from '../../git/provider.js';
-import { fileValue, GitTarget, targetVersion, verdict, versionEdit, type GitTargetOptions } from './git.js';
+import {
+  fileValue,
+  GitTarget,
+  targetVersion,
+  verdict,
+  versionEdit,
+  WAIT_ERRORS_MAX,
+  type GitTargetOptions,
+} from './git.js';
 
 const PROJECT = '01JPROJ0000000000000000000';
 const DEV = 'd'.repeat(40);
@@ -518,6 +526,146 @@ describe('GitTarget', () => {
     expect(await target.run(stepContext(st))).toEqual({ exit_code: 1, error: 'github-hq cannot start CI workflows' });
   });
 
+  describe('wait_ci (VM-1846)', () => {
+    const ciRun = (over: Partial<CiRunInfo>): CiRunInfo => ({
+      id: '77',
+      workflow: 'Images',
+      path: '.github/workflows/images.yml',
+      title: 'Merge',
+      branch: 'main',
+      sha: MAIN,
+      event: 'push',
+      status: 'in_progress',
+      conclusion: null,
+      url: 'https://forge.example.com/acme/app/actions/runs/77',
+      created_at: '2026-12-13T07:00:00Z',
+      started_at: null,
+      updated_at: '2026-12-13T07:00:00Z',
+      duration_s: null,
+      attempt: 1,
+      failed_jobs: [],
+      ...over,
+    });
+    let sleeps: number;
+    let onSleep: (n: number) => void;
+    const waiting = () =>
+      new GitTarget(
+        options({
+          pollMs: 5,
+          sleep: async () => {
+            onSleep(++sleeps);
+          },
+        }),
+      );
+    beforeEach(() => {
+      sleeps = 0;
+      onSleep = () => {};
+    });
+
+    it('waits for the run run_ci started until it completes; outputs the run and the tags at its commit', async () => {
+      git.ciRunList.set('app', [ciRun({ id: '1000', workflow: 'Nightly', path: '.github/workflows/nightly.yml' })]);
+      git.tags.set('app:0.5.1-nightly.20261213', MAIN);
+      git.tags.set('app:v0.5.0', DEV);
+      onSleep = (n) => {
+        if (n === 2) Object.assign(git.ciRunList.get('app')![0]!, { status: 'completed', conclusion: 'success' });
+      };
+      const st = step({
+        action: 'wait_ci',
+        workflow: 'nightly.yml',
+        ref: 'develop',
+        run_id: '{{steps.nightly.outputs.run_id}}',
+      });
+      const ctx = stepContext(st, { outputs: { nightly: { run_id: '1000' } } });
+      const res = await waiting().run(ctx);
+      expect(res).toEqual({
+        exit_code: 0,
+        output: `run_id=1000\nconclusion=success\nurl=https://forge.example.com/acme/app/actions/runs/77\nsha=${MAIN}\ntags=0.5.1-nightly.20261213\n`,
+      });
+      expect(sleeps).toBe(2);
+      // Each state is logged once.
+      expect(ctx.logged()).toBe(
+        'waiting for run 1000 of nightly.yml in workspace on github-hq\n' +
+          `nightly.yml run 1000 (${MAIN.slice(0, 12)}): in_progress https://forge.example.com/acme/app/actions/runs/77\n` +
+          `nightly.yml run 1000 (${MAIN.slice(0, 12)}): completed https://forge.example.com/acme/app/actions/runs/77\n` +
+          `tags at ${MAIN.slice(0, 12)}: 0.5.1-nightly.20261213\n`,
+      );
+      expect((await target.dryRun(st, pipeline))[0]).toEqual({
+        check: 'git',
+        status: 'ok',
+        detail: 'would wait for run {{steps.nightly.outputs.run_id}} of nightly.yml in workspace on github-hq',
+      });
+    });
+
+    it('a run that does not end green fails with its URL and failed jobs; an unknown run fails at once', async () => {
+      git.ciRunList.set('app', [ciRun({ status: 'completed', conclusion: 'failure', failed_jobs: ['Gate', 'e2e'] })]);
+      const st = step({ action: 'wait_ci', workflow: 'images.yml', ref: 'main', run_id: '77' });
+      expect(await waiting().run(stepContext(st))).toEqual({
+        exit_code: 1,
+        error:
+          'images.yml run 77 ended failure (failed: Gate, e2e): https://forge.example.com/acme/app/actions/runs/77',
+      });
+      expect(await waiting().run(stepContext(step({ ...st.target.git, run_id: '78' })))).toEqual({
+        exit_code: 1,
+        error: 'run 78 of images.yml not found in workspace',
+      });
+      // A placeholder that fills empty (run_ci did not name its run) or with no number fails the step clearly.
+      const empty = step({ ...st.target.git, run_id: '{{steps.nightly.outputs.run_id}}' });
+      await expect(waiting().run(stepContext(empty, { outputs: { nightly: { run_id: '' } } }))).rejects.toThrow(
+        'run_id is empty after its placeholders were filled',
+      );
+    });
+
+    it('with sha: waits until a run of that commit is listed (the push run appears late), then until it ends', async () => {
+      const other = ciRun({ id: '70', sha: DEV, status: 'completed', conclusion: 'success' });
+      git.ciRunList.set('app', [other]);
+      onSleep = (n) => {
+        if (n === 2) git.ciRunList.set('app', [ciRun({}), other]);
+        if (n === 3) Object.assign(git.ciRunList.get('app')![0]!, { status: 'completed', conclusion: 'success' });
+      };
+      const st = step({ action: 'wait_ci', workflow: 'images.yml', ref: 'main', sha: '{{steps.promote.outputs.sha}}' });
+      const ctx = stepContext(st, { outputs: { promote: { sha: MAIN } } });
+      const res = await waiting().run(ctx);
+      expect(res.exit_code).toBe(0);
+      expect(res.output).toContain('run_id=77\n');
+      expect(res.output).toContain('tags=\n');
+      expect(ctx.logged()).toContain(
+        `waiting for the newest images.yml run on main of ${MAIN.slice(0, 12)} in workspace`,
+      );
+      expect(ctx.logged()).toContain('no run listed yet\n');
+      expect(sleeps).toBe(3);
+    });
+
+    it('a host outage is asked again; other errors and a host without CI runs fail; an abort stops the wait', async () => {
+      git.ciRunList.set('app', [ciRun({ status: 'completed', conclusion: 'success' })]);
+      git.failWith = new GitProviderError('unavailable', 'GitHub 502 s3cret');
+      onSleep = (n) => {
+        if (n === 3) git.failWith = undefined;
+      };
+      const st = step({ action: 'wait_ci', workflow: 'images.yml', ref: 'main' });
+      const ctx = stepContext(st);
+      expect((await waiting().run(ctx)).exit_code).toBe(0);
+      expect(ctx.logged()).toContain(`GitHub 502 *** (asking again, 3 of ${WAIT_ERRORS_MAX})`);
+      git.failWith = new GitProviderError('unavailable', 'GitHub 502');
+      onSleep = () => {};
+      sleeps = 0;
+      expect(await waiting().run(stepContext(st))).toEqual({ exit_code: 1, error: 'GitHub 502' });
+      expect(sleeps).toBe(WAIT_ERRORS_MAX - 1);
+      git.failWith = new GitProviderError('unauthorized', 'Actions: Read missing');
+      expect(await waiting().run(stepContext(st))).toEqual({ exit_code: 1, error: 'Actions: Read missing' });
+      git.failWith = undefined;
+      // Still running when the step's timeout aborts it: the executor words the timeout.
+      git.ciRunList.set('app', [ciRun({})]);
+      const aborted = stepContext(st);
+      sleeps = 0;
+      onSleep = (n) => {
+        if (n === 2) aborted.abort('timeout');
+      };
+      expect(await waiting().run(aborted)).toEqual({ exit_code: 1, error: 'stopped while waiting' });
+      (git as { ciRun?: unknown }).ciRun = undefined;
+      expect(await waiting().run(stepContext(st))).toEqual({ exit_code: 1, error: 'github-hq cannot read CI runs' });
+    });
+  });
+
   it('provider errors are scrubbed of the credential; a provider without the method fails clearly', async () => {
     git.failWith = new GitProviderError('unavailable', 'token s3cret refused');
     const res = await target.run(stepContext(step({ action: 'check_ci', ref: 'main' })));
@@ -625,6 +773,18 @@ describe('GitTarget', () => {
       'git check_ci takes no workflow',
     ]);
     expect(parse({ action: 'run_ci', workflow: 'n.yml', ref: 'd', check: 'x' })).toEqual(['git run_ci takes no check']);
+    // VM-1846: wait_ci needs workflow and ref; run_id and sha only there, digits / a sha or placeholders.
+    const wait = { action: 'wait_ci', workflow: 'images.yml', ref: 'main' };
+    expect(parse({ ...wait, run_id: '{{steps.nightly.outputs.run_id}}' })).toEqual([]);
+    expect(parse({ ...wait, run_id: '123', sha: 'abc1234' })).toEqual([]);
+    expect(parse({ ...wait, run_id: 'abc' })).toEqual(['expected a run id (digits) or a placeholder']);
+    expect(parse({ ...wait, sha: 'main' })).toEqual(['expected a commit sha or a placeholder']);
+    expect(parse({ ...wait, inputs: { a: 'b' } })).toEqual(['git wait_ci takes no inputs']);
+    expect(parse({ action: 'wait_ci', ref: 'main' })).toEqual(['git wait_ci needs workflow']);
+    expect(parse({ action: 'run_ci', workflow: 'n.yml', ref: 'd', run_id: '1' })).toEqual([
+      'git run_ci takes no run_id',
+    ]);
+    expect(parse({ action: 'check_ci', ref: 'main', sha: 'abc1234' })).toEqual(['git check_ci takes no sha']);
     // VM-1563: on_not_green only on check_ci.
     expect(parse({ action: 'check_ci', ref: 'develop', check: 'g', search: 5, on_not_green: 'end_run' })).toEqual([]);
     expect(parse({ action: 'merge', from: 'a', into: 'b', on_not_green: 'end_run' })).toEqual([
