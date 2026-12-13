@@ -55,14 +55,14 @@ export const DEFAULT_POLICY = 'notify';
 
 /** The typed config values the Tools pages read (staged edits included). */
 export function toolsConfig(rows: readonly ConfigRow[], editing: ConfigEditing, catalogPreinstall: string[] = []) {
-  // Records come from their entry rows (`tools.pins.claude`, VM-1866); stage them back with `stageRecord`.
-  const record = <T,>(p: string) => recordValue(rows, editing, p) as Record<string, T>;
-  const pins = record<string>('tools.pins');
+  const v = <T,>(p: string, d: T) => (configValue(rows, editing, p) as T | undefined) ?? d;
+  // Records merge per key: read from their per-key rows, write with `stageRecord` (VM-1866).
+  const pins = recordValue(rows, editing, 'tools.pins') as Record<string, string>;
   return {
-    preinstall: (configValue(rows, editing, 'tools.preinstall') as string[] | undefined) ?? catalogPreinstall,
-    exclude: record<string[]>('tools.exclude'),
-    policy: record<string>('tools.policy'),
-    /** The whole pin list (VM-1732: tool versions and nixpkgs commits). */
+    preinstall: v<string[]>('tools.preinstall', catalogPreinstall),
+    exclude: recordValue(rows, editing, 'tools.exclude') as Record<string, string[]>,
+    policy: recordValue(rows, editing, 'tools.policy') as Record<string, string>,
+    /** The whole pin list (VM-1732: tool versions and nixpkgs commits); stage changes with `stageRecord`. */
     pins,
     /** Its tool versions only (the commit pins are the packages', `GET /packages` shows them). */
     versions: pinsOfKind(pins, 'version'),
