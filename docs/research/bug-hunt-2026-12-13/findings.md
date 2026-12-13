@@ -46,7 +46,7 @@ VM-1767 and VM-1759. No product code was changed.
 | VM-1806 | P2 | Runs / owner gates (setup hold, stall pause) | A setup-failure hold and a stall pause are raised for the same runs, and the owner's Resume on the hold does not resume | `repro/inbox2-setup-hold-plus-stall-item.test.ts` |
 | VM-1791 | P3 | Chat follow-ups / CI | A ci:<file> follow-up never fires for a run first recorded without its workflow file: the run is never re-recorded | fixed; test in `packages/master/test/ci-follow-ups.test.ts` |
 | VM-1793 | P3 | Run follow-ups (vibem followup) | Run follow-ups wait for ever when their trigger task is cancelled or deleted | `repro/inbox-followup-never-cancelled.test.ts (test 2)` |
-| VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | `repro/git-proxy-retry-bytes-down.test.ts` |
+| VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | fixed; test in `packages/master/src/git/read-proxy-upload-pack.test.ts` |
 | VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | `repro/pipe2-rerun-of-disabled-pipeline.test.ts` |
 | VM-1804 | P3 | Runs / time limits × kept sessions | Resuming a kept session sends the config time limit, dropping the owner's live change and the limit fixed at start | `repro/runs2-limit-resume-time-limit.test.ts` |
 | VM-1805 | P3 | Runs / stall monitor × kept sessions | A resumed kept run loses the progress it made before its usage limit and can count as a run without progress | `repro/runs2-limit-resume-progress.test.ts` |
@@ -228,7 +228,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Git read proxy / traces, P3
 - **Symptom and evidence:** The run system-log trace "upload-pack ended: ok … N MiB down" (VM-1570) and limiter bytes_down overcount by every cut try (up to 3 tries: a 50 MiB clone shows ~140 MiB) — the numbers used to classify clone stalls (VM-1717 had to reason around it).
 - **Where:** packages/master/src/git/read-proxy.ts:943 forwardUploadPack (ures.on data → slot.bytes("down") for every upstream try, including discarded ones)
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/git-proxy-retry-bytes-down.test.ts` — fails with: expected 4194304 to be 3145728
+- **Repro:** fixed by VM-1797; the test moved to `packages/master/src/git/read-proxy-upload-pack.test.ts` ("counts the bytes down the client got once")
 - **Expected:** proxy-limiter.ts:45 GitProxySlot.bytes: "Bytes sent to the client (down)".
 - **Fix hint:** Count down where bytes are written to the client (spooled res.end and streamed chunks); keep upstream reads in the view only.
 
