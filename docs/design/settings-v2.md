@@ -64,6 +64,11 @@ built-in limit (at least 1) and `self_raise_max: null`. `resolveConfig` applies 
 `guards.run.<mode>.<key>` that only the built-in layer set, so a value any layer sets (directly or through
 `guards.run.default`) wins, and a project may set `level: normal` under a strict global layer.
 
+VM-1729 adds `loose` (`LOOSE_RUN_GUARDS` = twice each mode's built-in limit, the own raise at least the doubled task
+limit) for trusted projects. The settings pages show only the level and the run/controller guard numbers some layer
+sets (the exceptions, each with its reset); numbers that follow the level are left out, and new exceptions are set
+with `vibem config set guards.run.<mode>.<key> <n>`.
+
 ## UI
 
 Each group shows one row for the default and one row per mode that differs, with "+ exception for <mode>" to add one

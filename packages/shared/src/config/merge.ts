@@ -13,7 +13,7 @@ import {
   ConfigOverridesSchema,
   ConfigSchema,
   DEFAULT_CONFIG,
-  STRICT_RUN_GUARDS,
+  guardLevelTable,
   type Config,
   type ConfigOverrides,
 } from './schema.js';
@@ -791,15 +791,16 @@ export class ConfigValidationError extends Error {
 }
 
 /**
- * The guard level (VM-1684): under `strict` every `guards.run.<mode>.<key>` no layer set takes
- * {@link STRICT_RUN_GUARDS}; a value any layer set wins. `normal` changes nothing.
+ * The guard level (VM-1684, VM-1729): under `strict` / `loose` every `guards.run.<mode>.<key>` no layer set takes
+ * `STRICT_RUN_GUARDS` / `LOOSE_RUN_GUARDS`; a value any layer set wins. `normal` changes nothing.
  */
 function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLayer; value: unknown }[]>): unknown {
   const c = merged as Config;
-  if (c.guards?.level !== 'strict') return merged;
+  const table = c.guards?.level ? guardLevelTable(c.guards.level) : null;
+  if (!table) return merged;
   const run: Record<string, Record<string, unknown>> = structuredClone(c.guards.run) as never;
-  for (const [mode, strict] of Object.entries(STRICT_RUN_GUARDS)) {
-    for (const [key, value] of Object.entries(strict)) {
+  for (const [mode, level] of Object.entries(table)) {
+    for (const [key, value] of Object.entries(level)) {
       const set = (sources.get(`guards.run.${mode}.${key}`) ?? []).some((e) => e.source !== 'default');
       if (!set && run[mode]) run[mode][key] = value;
     }

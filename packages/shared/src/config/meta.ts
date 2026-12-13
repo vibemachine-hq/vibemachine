@@ -1163,8 +1163,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'How tight the runaway guards of work runs are. Normal = the built-in limits; strict = about half the API ' +
         'calls, tasks, inbox items, prompt edits and memory entries per run, and no run may raise its own task ' +
-        'limit. A limit you set below for a mode wins over the level.',
-      control: sel(['normal', 'strict']),
+        'limit; loose = twice the built-in limits, for projects you trust. Settings shows only the level and the ' +
+        'limits a layer sets as exceptions, which win over the level; set one with ' +
+        '`vibem config set guards.run.<mode>.<key> <n>`.',
+      control: sel(['normal', 'strict', 'loose']),
       basic: true,
       risk: 'careful',
       effect: 'next_run',
