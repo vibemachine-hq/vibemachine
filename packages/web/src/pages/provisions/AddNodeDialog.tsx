@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   nodeInstallCommand,
+  type Account,
   type NodeJoinTokenCreated,
   type Probe,
   type ProvisionSession,
@@ -23,6 +24,8 @@ import { Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { clock } from '../../ui/format.js';
+import { AddAccountDialog } from '../AccountAdd.js';
+import { loginConfirmed } from '../AccountLogins.js';
 
 type Method = 'autonomous' | 'manual';
 
@@ -443,8 +446,23 @@ function Manual() {
   );
 }
 
+/**
+ * The method the dialog opens on (VM-1863): Autonomous runs an agent session, so without an account that has a
+ * confirmed login it cannot finish — then Manual. `usable` null = the accounts are still loading (Autonomous).
+ */
+export function defaultMethod(usable: boolean | null): Method {
+  return usable === false ? 'manual' : 'autonomous';
+}
+
 export function AddNodeDialog({ onClose }: { onClose: () => void }) {
-  const [method, setMethod] = useState<Method>('autonomous');
+  const [picked, setPicked] = useState<Method | null>(null);
+  const [adding, setAdding] = useState(false);
+  const accounts = useQuery({
+    queryKey: ['accounts', 'list'],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+  });
+  const usable = accounts.data ? accounts.data.some((a) => a.enabled !== false && loginConfirmed(a)) : null;
+  const method = picked ?? defaultMethod(usable);
   return (
     <Dialog title="Add node" onClose={onClose} wide anchor="top" actions={<Button onClick={onClose}>Close</Button>}>
       <div className="flex flex-col gap-4">
@@ -452,11 +470,21 @@ export function AddNodeDialog({ onClose }: { onClose: () => void }) {
           label="Method"
           value={method}
           options={['autonomous', 'manual'] as const}
-          labels={{ autonomous: 'Autonomous (recommended)', manual: 'Manual' }}
-          onChange={setMethod}
+          labels={{ autonomous: usable === false ? 'Autonomous' : 'Autonomous (recommended)', manual: 'Manual' }}
+          onChange={setPicked}
         />
+        {usable === false ? (
+          <div data-testid="autonomous-unavailable" className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-[13px] text-yellow">
+              Autonomous needs a signed-in AI account: an agent sets the machine up. Use Manual, or add an account
+              first.
+            </p>
+            <Button onClick={() => setAdding(true)}>Add account</Button>
+          </div>
+        ) : null}
         {method === 'autonomous' ? <Autonomous onClose={onClose} /> : <Manual />}
       </div>
+      {adding ? <AddAccountDialog onClose={() => setAdding(false)} /> : null}
     </Dialog>
   );
 }

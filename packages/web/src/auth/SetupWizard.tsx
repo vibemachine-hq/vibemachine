@@ -22,7 +22,7 @@ import {
 } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from '../pages/AccountAdd.js';
 import { loginConfirmed } from '../pages/AccountLogins.js';
@@ -77,6 +77,69 @@ function setGuided(on: boolean): void {
   } catch {
     // No session storage: the guided steps end with a reload.
   }
+}
+
+/**
+ * The setup steps entered so far (VM-1858): a reload or a phone switching apps keeps them for this tab. Never the
+ * password, never a token; dropped once setup succeeded.
+ */
+export const DRAFT_KEY = 'vm-setup-draft';
+export interface SetupDraft {
+  step: number;
+  code: string;
+  tools: string[] | null;
+  pick: GitPick | null;
+  gitea: { url: string; owner: string };
+  defaults: SetupDefaults | null;
+}
+
+function draftStorage(): Storage | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The saved draft, or null (none, unreadable, another shape). */
+export function loadDraft(storage: Storage | null = draftStorage()): SetupDraft | null {
+  try {
+    const raw = storage?.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Partial<SetupDraft>;
+    if (typeof d.step !== 'number' || typeof d.code !== 'string') return null;
+    return {
+      step: d.step,
+      code: d.code,
+      tools: Array.isArray(d.tools) ? d.tools.filter((t): t is string => typeof t === 'string') : null,
+      pick: typeof d.pick === 'string' ? (d.pick as GitPick) : null,
+      gitea: {
+        url: typeof d.gitea?.url === 'string' ? d.gitea.url : '',
+        owner: typeof d.gitea?.owner === 'string' ? d.gitea.owner : '',
+      },
+      defaults: d.defaults && typeof d.defaults === 'object' ? d.defaults : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveDraft(draft: SetupDraft | null, storage: Storage | null = draftStorage()): void {
+  try {
+    if (draft) storage?.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else storage?.removeItem(DRAFT_KEY);
+  } catch {
+    // No session storage: a reload starts over.
+  }
+}
+
+/**
+ * The step a restored draft opens on: the password is never kept, so anything past the password step comes back on
+ * it (with the code and every choice in place).
+ */
+export function draftStep(draft: SetupDraft | null): number {
+  if (!draft) return 0;
+  return Math.max(0, Math.min(draft.step, 1));
 }
 
 /** First-run defaults (VM-1658): the browser's time zone, the address the wizard was opened at, the scheduler. */
@@ -217,7 +280,9 @@ export function SetupWizard({
     retry: 1,
     enabled: !resume,
   });
-  const [step, setStep] = useState(resume ? SETUP_STEP + 1 : 0);
+  // A reload before the setup request keeps what was entered (VM-1858).
+  const [draft] = useState(() => (resume ? null : loadDraft()));
+  const [step, setStep] = useState(resume ? SETUP_STEP + 1 : draftStep(draft));
   const [skipped, setSkipped] = useState<ReadonlySet<number>>(() => new Set());
   const markSkipped = (i: number, on: boolean) =>
     setSkipped((prev) => {
@@ -250,15 +315,15 @@ export function SetupWizard({
       finish();
     },
   });
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(draft?.code ?? '');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
-  const [selected, setSelected] = useState<string[] | null>(null);
+  const [selected, setSelected] = useState<string[] | null>(draft?.tools ?? null);
   const tools = info.data?.tools ?? [];
   const chosen = selected ?? info.data?.default_tools ?? [];
   const choices = info.data?.git.choices ?? [];
   const deployed = info.data?.git.provider ?? 'builtin';
-  const [pick, setPick] = useState<GitPick | null>(null);
+  const [pick, setPick] = useState<GitPick | null>(draft?.pick ?? null);
   // Default: the deploy-time provider when it can be chosen, else the built-in server (task VM-44).
   const gitPick: GitPick =
     pick ??
@@ -267,8 +332,12 @@ export function SetupWizard({
       : choices.includes('builtin')
         ? 'builtin'
         : 'keep');
-  const [gitea, setGitea] = useState<GiteaForm>({ url: '', owner: '', token: null });
-  const [defaults, setDefaults] = useState<SetupDefaults>(browserDefaults);
+  const [gitea, setGitea] = useState<GiteaForm>({ ...(draft?.gitea ?? { url: '', owner: '' }), token: null });
+  const [defaults, setDefaults] = useState<SetupDefaults>(() => draft?.defaults ?? browserDefaults());
+  useEffect(() => {
+    if (step > SETUP_STEP) return;
+    saveDraft({ step, code, tools: selected, pick, gitea: { url: gitea.url, owner: gitea.owner }, defaults });
+  }, [step, code, selected, pick, gitea.url, gitea.owner, defaults]);
   const defaultsProblem = setupDefaultsProblem(defaults);
   const gitChoice = setupGitChoice(gitPick, gitea);
   const setup = useMutation({
@@ -284,6 +353,7 @@ export function SetupWizard({
       }) as Promise<AuthMe>,
     onSuccess: (me) => {
       // Signed in: the guided steps follow (VM-1657); the gate keeps the wizard while the flag is set.
+      saveDraft(null);
       setGuided(true);
       onGuided?.();
       setStep(SETUP_STEP + 1);
@@ -366,6 +436,7 @@ export function SetupWizard({
               setRepeat={setRepeat}
               short={short}
               mismatch={mismatch}
+              restored={(draft?.step ?? 0) > 1 && password === ''}
             />
           ) : step === 2 ? (
             info.data ? (
@@ -595,11 +666,18 @@ function PasswordStep(p: {
   setRepeat: (v: string) => void;
   short: boolean;
   mismatch: boolean;
+  /** Back after a reload (VM-1858): the password is never kept, the later steps are. */
+  restored?: boolean;
 }) {
   return (
     <>
       <h2 className="text-[16px] font-[650]">Choose the owner password</h2>
       <p className="text-tx2">It signs you in to this master. Long passphrases are welcome.</p>
+      {p.restored ? (
+        <p className="text-[13px] text-tx2" data-testid="setup-restored">
+          The page was reloaded: enter the password again. Your setup code and later choices are kept.
+        </p>
+      ) : null}
       <label className="vm-label mt-2 block" htmlFor="new-password">
         Password
       </label>
@@ -751,7 +829,7 @@ function GitStep({
         <div className="flex items-center gap-3 rounded-md border-2 border-[var(--ac)] px-4 py-3">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="font-semibold">{GIT_LABELS[provider] ?? provider}</span>
-            <span className="font-mono text-[12px] text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
+            <span className="text-[12px] text-tx3">Set by the installer</span>
           </span>
         </div>
         <Summary items={[['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)']]} />
@@ -791,7 +869,7 @@ function GitStep({
                   {o === 'keep' ? 'Decide later' : GIT_LABELS[o]}
                   {o === 'builtin' ? <span className="text-[11px] font-normal text-tx3">default</span> : null}
                   {o === provider ? (
-                    <span className="font-mono text-[11px] font-normal text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
+                    <span className="text-[11px] font-normal text-tx3">set by the installer</span>
                   ) : null}
                 </span>
                 <span className="text-[12px] text-tx2">
