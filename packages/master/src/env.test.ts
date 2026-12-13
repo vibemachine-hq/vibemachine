@@ -69,6 +69,7 @@ describe('loadEnv', () => {
       giteaOwner: undefined,
       giteaTokenSecret: 'GITEA_ADMIN_TOKEN',
       nativeBundleDir: join(resolve('.data'), 'bundles'),
+      installKind: 'compose',
       setupCode: undefined,
     });
   });
@@ -86,6 +87,11 @@ describe('loadEnv', () => {
     expect(loadEnv({ VIBEM_GIT_PROVIDER: 'github' }).gitProvider).toBe('github');
     expect(() => loadEnv({ VIBEM_GIT_PROVIDER: 'Git Hub!' })).toThrow(/provider name/);
     expect(() => loadEnv({ VIBEM_GITEA_URL: 'gitea:3000' })).toThrow(/http\(s\) URL/);
+  });
+
+  it('reads the install kind for first-run instructions', () => {
+    expect(loadEnv({ VIBEM_INSTALL_KIND: 'native' }).installKind).toBe('native');
+    expect(loadEnv({ VIBEM_INSTALL_KIND: 'compose' }).installKind).toBe('compose');
   });
 
   it('reads public hosts and allowed origins, rejecting malformed entries', () => {

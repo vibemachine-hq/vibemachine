@@ -46,6 +46,7 @@ describe('setup wizard (task 379)', () => {
     const c = new QueryClient();
     c.setQueryData(SETUP_INFO_KEY, {
       tools,
+      install_kind: 'compose',
       default_tools: ['claude'],
       git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
     });
@@ -55,10 +56,9 @@ describe('setup wizard (task 379)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('Enter the setup code');
-    // Both installs: the compose service log and the native unit's journal (VM-622).
-    // One command per install kind (VM-1658), as in INSTALL.md and the README.
-    expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;setup code&#x27;');
-    expect(html).toContain('journalctl -u vibemachine-master | grep &#x27;setup code&#x27;');
+    expect(html).toContain('Docker Compose install');
+    expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;Setup code:&#x27;');
+    expect(html).not.toContain('journalctl -u vibemachine-master');
     expect(html).not.toContain('break-all');
     expect(html).toContain('1 / 6');
     for (const s of [
@@ -72,6 +72,24 @@ describe('setup wizard (task 379)', () => {
       expect(html).toContain(s);
     expect(html).toContain('aria-current="step"');
     expect(html).toContain('Continue — owner password');
+  });
+
+  it('shows only the native journal command for a native install', () => {
+    const c = new QueryClient();
+    c.setQueryData(SETUP_INFO_KEY, {
+      tools,
+      install_kind: 'native',
+      default_tools: ['claude'],
+      git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
+    });
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <SetupWizard />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Native install (systemd)');
+    expect(html).toContain('journalctl -u vibemachine-master | grep &#x27;Setup code:&#x27;');
+    expect(html).not.toContain('docker logs vibem-master-1');
   });
 
   it('turns the git pick into the setup body: builtin/none as is, Gitea with URL and pasted token, keep = absent', () => {

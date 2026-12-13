@@ -3599,7 +3599,7 @@ routing stays in Settings.
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
   is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
-  setup code** (16 base32 characters, printed as a warning in the master log on every start while no password exists, or
+  setup code** (16 base32 characters, printed as a plain `Setup code: …` line to stderr and as a warning in the master log on every start while no password exists, or
   fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
   (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
   new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
@@ -3609,7 +3609,7 @@ routing stays in Settings.
   the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
   on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
   when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
-  'setup code'` (Compose) and `journalctl -u vibemachine-master | grep 'setup code'` (native, whose installer prints the
+  'Setup code:'` (Compose) and `journalctl -u vibemachine-master | grep 'Setup code:'` (native, whose installer prints the
   machine's address and the code itself). **Guided first run** (VM-1657, owner
   decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
   5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an

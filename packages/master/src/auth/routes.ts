@@ -182,7 +182,14 @@ export async function registerAuth(
   // Public, but only before setup: afterwards the wizard data is nobody's business (Settings › Tools/Git show it).
   api.get('/auth/setup', async (): Promise<AuthSetupInfo> => {
     if (!auth.setupRequired()) throw HttpError.conflict('owner password is already set');
-    return setupTools?.info?.() ?? { tools: [], default_tools: [], git: { provider: 'builtin', choices: [] } };
+    return (
+      setupTools?.info?.() ?? {
+        tools: [],
+        default_tools: [],
+        install_kind: 'compose',
+        git: { provider: 'builtin', choices: [] },
+      }
+    );
   });
 
   api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {

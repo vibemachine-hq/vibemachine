@@ -400,7 +400,12 @@ export function SetupWizard({
         </header>
         <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
           {step === 0 ? (
-            <CodeStep code={code} setCode={setCode} error={setup.isError && isCodeError(setup.error)} />
+            <CodeStep
+              code={code}
+              setCode={setCode}
+              error={setup.isError && isCodeError(setup.error)}
+              installKind={info.data?.install_kind ?? null}
+            />
           ) : step === 1 ? (
             <PasswordStep
               password={password}
@@ -571,18 +576,38 @@ function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number>
 
 /** Where the master prints its setup code: the compose service log or the native unit's journal (VM-622). */
 // One command per install kind (VM-1658), the same in INSTALL.md and the README.
-export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'setup code'";
-export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'setup code'";
+export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'Setup code:'";
+export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'Setup code:'";
 
-function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string) => void; error: boolean }) {
+function CodeStep({
+  code,
+  setCode,
+  error,
+  installKind,
+}: {
+  code: string;
+  setCode: (v: string) => void;
+  error: boolean;
+  installKind: AuthSetupInfo['install_kind'] | null;
+}) {
   return (
     <>
       <h2 className="text-[16px] font-[650]">Enter the setup code</h2>
       <p className="text-tx2">It proves you are the one who installed this master. Find it in the master log:</p>
-      <p className="text-[12px] text-tx3">Docker Compose install</p>
-      <CommandBlock text={COMPOSE_LOG_CMD} label="Docker Compose log command" wrap="words" />
-      <p className="text-[12px] text-tx3">Native install (systemd)</p>
-      <CommandBlock text={NATIVE_LOG_CMD} label="native install log command" wrap="words" />
+      {installKind ? (
+        <>
+          <p className="text-[12px] text-tx3">
+            {installKind === 'native' ? 'Native install (systemd)' : 'Docker Compose install'}
+          </p>
+          <CommandBlock
+            text={installKind === 'native' ? NATIVE_LOG_CMD : COMPOSE_LOG_CMD}
+            label={installKind === 'native' ? 'Native install log command' : 'Docker Compose log command'}
+            wrap="words"
+          />
+        </>
+      ) : (
+        <p className="text-[12px] text-tx3">Checking the install type…</p>
+      )}
       <label className="vm-label mt-2 block" htmlFor="setup-code">
         Setup code
       </label>
