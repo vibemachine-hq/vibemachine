@@ -12,6 +12,18 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
   return `${Math.round(h / 24)} d ago`;
 }
 
+/** "in 5 min", "in 3 h", "in 2 d" — future relative to `now` (ms). */
+export function until(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return '—';
+  const s = Math.max(0, Math.round((Date.parse(iso) - now) / 1000));
+  if (s < 45) return 'soon';
+  const m = Math.round(s / 60);
+  if (m < 60) return `in ${m} min`;
+  const h = Math.round(m / 60);
+  if (h < 36) return `in ${h} h`;
+  return `in ${Math.round(h / 24)} d`;
+}
+
 /** Clock time `14:05` in the browser's zone, always 24 h (a 12 h locale's `09:40 PM` overflows the time columns). */
 export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
