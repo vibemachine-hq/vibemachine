@@ -52,7 +52,7 @@ describe('sweepConfigLayers (VM-1601)', () => {
     ]);
     // New versions with the history entry; the clean project is untouched.
     expect(db.repos.config.get()).toMatchObject({
-      data: { cycle: { size: 20 } },
+      data: {},
       version: globalVersion + 1,
     });
     expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
@@ -64,8 +64,14 @@ describe('sweepConfigLayers (VM-1601)', () => {
     expect(notices).toHaveLength(2);
     const global = notices.find((n) => n.project_id === null)!;
     expect(global).toMatchObject({ urgency: 'low', title: 'Settings of the global config were migrated (3 changes)' });
-    expect(global.context).toContain('- `alternation.review_gate` false dropped: dev runs always stop at a full cycle');
+    expect(global.context).toContain(
+      '- `alternation.review_gate` false dropped: the review gate is gone; `workflow.mode` decides when test runs start',
+    );
     expect(global.context).toContain('- `runs.background_hold_minutes` 20 dropped: now fixed at 10');
+    // `cycle.size`, which the threshold had become, is gone too (VM-1786).
+    expect(global.context).toContain(
+      '- `alternation.test_review_threshold` 20 dropped: the cycle size is gone: `workflow.mode` decides',
+    );
     const project = notices.find((n) => n.project_id === shop.id)!;
     expect(project.title).toBe('Settings of project Shop were migrated (3 changes)');
     expect(project.context).toContain(
@@ -122,10 +128,10 @@ describe('sweepConfigLayers (VM-1601)', () => {
       'alternation.test_review_threshold',
       'alternation.test_max_hours',
     ]);
-    // vibe-machine's layer (VM-1606): size 20, max_hours 2; the per-run task caps are gone.
+    // vibe-machine's layer (VM-1606): max_hours 2; the per-run task caps and the cycle size (VM-1786) are gone.
     expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
       prompt_builder: { dev: { verification: 'targeted' }, test: { verification: 'full' } },
-      cycle: { size: 20, max_hours: 2 },
+      cycle: { max_hours: 2 },
     });
     const [notice] = db.repos.inbox.list({ type: 'notice' });
     expect(notice!.context).toContain(
@@ -227,7 +233,7 @@ describe('at master start and in patches (VM-1601)', () => {
   };
 
   it('the start sweeps stored layers', () => {
-    expect(db.repos.config.get()!.data).toEqual({ cycle: { size: 20 } });
+    expect(db.repos.config.get()!.data).toEqual({});
     expect(db.repos.projects.get(shopId)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
     expect(db.repos.events.list({ type: 'config.migrated' })).toHaveLength(2);
   });
@@ -240,14 +246,13 @@ describe('at master start and in patches (VM-1601)', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.data).toEqual({
       failures: { auto_diagnose: 'notify' },
-      cycle: { size: 3 },
       modes: { dev: { max_run_minutes: 60 } },
     });
     expect(r.body.deprecated).toEqual([
       {
         key: 'alternation.review_gate',
         use: null,
-        note: '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
+        note: '`alternation.review_gate` false dropped: the review gate is gone; `workflow.mode` decides when test runs start',
       },
       {
         key: 'modes.dev.warn_before_minutes',
@@ -256,8 +261,8 @@ describe('at master start and in patches (VM-1601)', () => {
       },
       {
         key: 'alternation.test_review_threshold',
-        use: 'cycle.size',
-        note: '`alternation.test_review_threshold` 3 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+        use: 'workflow.mode',
+        note: expect.stringMatching(/^`alternation.test_review_threshold` 3 dropped: the cycle size is gone: /),
       },
     ]);
     const g = await patch('/config', { schedule: { mode_windows: { dev: ['09:00-17:00'] } } });
@@ -265,7 +270,7 @@ describe('at master start and in patches (VM-1601)', () => {
     expect(g.body.deprecated).toEqual([
       expect.objectContaining({ key: 'schedule.mode_windows.dev', use: 'schedule.work_windows' }),
     ]);
-    expect(g.body.data).toEqual({ cycle: { size: 20 } });
+    expect(g.body.data).toEqual({});
     // Only old keys: nothing changes, still answered. A patch without them has no `deprecated`.
     const plain = await patch('/projects/shop/config', { cycle: { max_hours: 2 } });
     expect(plain.status).toBe(200);
