@@ -69,7 +69,7 @@ describe('Advanced section (VM-1731)', () => {
 
   it('places record leaves and unknown keys', () => {
     expect(groupOfKey('permissions_until.dev')).toBe(COLLAPSED_GROUP);
-    expect(groupOfKey('cycle.size')).toBe('cadence');
+    expect(groupOfKey('schedule.timezone')).toBe('schedule');
     expect(groupOfKey('no.such.key')).toBeUndefined();
   });
 });
