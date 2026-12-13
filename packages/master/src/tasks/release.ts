@@ -98,7 +98,7 @@ export const reopenedNote = (runId: string) => `Back from review: run ${runId} e
  * run cannot verify them, and a merge task in review keeps its lanes paused while no merge run picks it up. They go
  * back to `ready` with a note on top of the handoff (the run, why it ended, the branch it pushed if any; a later salvage
  * adds its branch). No attempt is counted: the work was done, the merge did not happen. Tasks another active run holds
- * are left alone.
+ * and tasks this run merged on review (VM-1789) are left alone.
  */
 export function reopenUnmergedReview(deps: ReleaseDeps, run: Run, reason: string, actor = 'system'): Task[] {
   if (!UNMERGED_OUTCOMES.has(run.status) || !BRANCH_MODES.has(run.mode)) return [];
@@ -116,6 +116,9 @@ export function reopenUnmergedReview(deps: ReleaseDeps, run: Run, reason: string
     const task = deps.repos.tasks.get(id);
     if (!task || task.status !== 'review') continue;
     if (heldElsewhere(deps, task, run.id)) continue;
+    // Merged on review by this run (VM-1603/1605): its work is in the merge branch already, so it stays test work
+    // (SPEC §6.5 "After per-task merges"; VM-1789). Salvage skips the same tasks.
+    if (Object.values(task.merged ?? {}).some((m) => m?.run_id === run.id)) continue;
     const line =
       `${reopenedNote(run.id)} ${run.status} (${reason}) at ${at} before its branch was merged, so this task's ` +
       `work is not in the merge branch.${where}`;
