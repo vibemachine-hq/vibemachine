@@ -28,6 +28,15 @@ import { useIntegrations } from '../integrations/query.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
+/** The HTTPS how-to (docs/INSTALL.md › HTTPS): plain HTTP leaves a browser without web push (VM-1862). */
+export const HTTPS_DOCS_URL =
+  'https://github.com/vibemachine-hq/vibemachine/blob/main/docs/INSTALL.md#7-https-optional';
+
+/** "a Telegram", "an Email": the indefinite article by the label's first letter (VM-1862). */
+export function withArticle(label: string): string {
+  return `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;
+}
+
 /**
  * The `notifications.*` keys the cards of this page edit (prefixes): "Other notification keys" leaves them out, so each
  * setting is edited in one place with one label and one look (task VM-360). A new card key belongs here too.
@@ -190,7 +199,13 @@ function WebPushCard() {
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
           <span className="block max-w-[72ch]">
             This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine
-            over HTTPS (or on localhost) to enable them here; devices enabled elsewhere keep working.
+            over HTTPS (or on localhost) to enable them here: put the master behind a TLS reverse proxy (the bundled{' '}
+            <code className="font-mono">docker-compose.proxy.yml</code>) or a tunnel —{' '}
+            <a href={HTTPS_DOCS_URL} target="_blank" rel="noreferrer" className="text-blue hover:underline">
+              how to set up HTTPS
+            </a>
+            . Without HTTPS, an ntfy or Telegram channel below notifies your phone. Devices enabled elsewhere keep
+            working.
           </span>
         </p>
       ) : denied && !enabledHere ? (
@@ -587,7 +602,7 @@ function BuiltinChannelRow({
             <Pill tone="yellow">not set up</Pill>
             {onAdd ? (
               <button type="button" className="text-blue hover:underline" onClick={onAdd}>
-                {`Add a ${channel.label} integration`}
+                {`Add ${withArticle(channel.label)} integration`}
               </button>
             ) : null}
           </span>
