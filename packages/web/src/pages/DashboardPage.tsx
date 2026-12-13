@@ -59,6 +59,7 @@ import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
+import { accountPace, PaceText, useAccountPace } from '../ui/limitPace.js';
 import { useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
@@ -671,6 +672,12 @@ function AccountsCard({
   error: unknown;
 }) {
   const now = useLimitResetNow(accounts);
+  // VM-1810: how long each account's limit lasts at this pace (its binding window).
+  const pace = useAccountPace().data;
+  const paceOf = (a: Account) => {
+    const u = pace?.accounts.find((x) => x.id === a.id);
+    return u ? accountPace(u, now) : null;
+  };
   const used = (a: Account) => {
     const w = liveWindow(a);
     return w.input + w.output + w.cache_read + w.cache_write;
@@ -720,6 +727,10 @@ function AccountsCard({
                       }`
                     }
                   />
+                  {/* Limited: the meter's value says until when already. */}
+                  {state !== 'limited' && paceOf(a) ? (
+                    <PaceText pace={paceOf(a)!} className="mt-0.5 block truncate text-[11.5px]" />
+                  ) : null}
                 </li>
               ))}
           </ul>
