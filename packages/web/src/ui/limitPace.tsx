@@ -10,7 +10,6 @@ import { api } from '../lib/api.js';
 import { resetLabel } from '../pages/AccountsPage.js';
 import { accountUsageKey } from '../pages/usage/AccountsSection.js';
 import { AccountLabel } from './accountColors.js';
-import { STATUS_ORDER, type StatusItem } from './status.js';
 
 export type PaceTone = 'red' | 'yellow' | null;
 
@@ -114,49 +113,20 @@ export function projectAccounts(
     .sort((x, y) => byId.get(x.id)!.priority - byId.get(y.id)!.priority);
 }
 
-export interface ProjectPaceRow {
-  a: AccountUsage;
-  pace: AccountPace;
-}
-
-/** The project's accounts with an estimate and their line, in priority order (empty while loading). */
-export function useProjectPace(projectId: string): ProjectPaceRow[] {
+/** The project page's limits line: each usable account with an estimate, binding window first; nothing without one. */
+export function ProjectLimitsLine({ projectId }: { projectId: string }) {
   const usage = useAccountPace();
   const accounts = useQuery({
     queryKey: ['accounts', 'pace'],
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 50 } })).items as Account[],
     staleTime: 60_000,
   });
-  if (!usage.data || !accounts.data) return [];
+  if (!usage.data || !accounts.data) return null;
   const now = Date.now();
-  return projectAccounts(usage.data.accounts, accounts.data, projectId).flatMap((a) => {
+  const rows = projectAccounts(usage.data.accounts, accounts.data, projectId).flatMap((a) => {
     const pace = accountPace(a, now);
     return pace ? [{ a, pace }] : [];
   });
-}
-
-/**
- * The phone status strip's item (design VM-1598): only when an account of the project runs out before its reset or
- * is limited; the Status sheet shows the whole limits line.
- */
-export function limitsStatusItem(rows: readonly ProjectPaceRow[]): StatusItem | null {
-  const warn = rows.filter((r) => r.pace.tone !== null);
-  const first = warn.find((r) => r.pace.tone === 'red') ?? warn[0];
-  if (!first) return null;
-  return {
-    key: 'limits',
-    tone: first.pace.tone === 'red' ? 'red' : 'yellow',
-    short: `${first.a.name} ${first.pace.window === null ? 'limited' : 'limit near'}`,
-    text: warn.map((r) => `${r.a.name}: ${r.pace.text}`).join(' · '),
-    order: STATUS_ORDER.limits,
-    action: { kind: 'link', label: 'Usage', to: '/usage' },
-    detail: 'limits',
-  };
-}
-
-/** The project page's limits line: each usable account with an estimate, binding window first; nothing without one. */
-export function ProjectLimitsLine({ projectId }: { projectId: string }) {
-  const rows = useProjectPace(projectId);
   if (!rows.length) return null;
   return (
     <p

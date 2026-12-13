@@ -815,8 +815,8 @@ function ProjectHeader({
             />
           ) : null}
           {inStrip ? null : <SecretNeedsBanner project={project} />}
-          {/* VM-1810: how long the project's accounts last; with the status strip it is the strip's limits item. */}
-          {workshop || editing || inStrip ? null : <ProjectLimitsLine projectId={project.id} />}
+          {/* VM-1810: how long the project's accounts last at this pace (also with the status strip). */}
+          {workshop || editing ? null : <ProjectLimitsLine projectId={project.id} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
             <KindPill kind={project.kind} />
             <ProjectFullAccess projectId={project.id} />

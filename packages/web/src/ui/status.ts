@@ -18,7 +18,7 @@ export type StatusAction =
   | { kind: 'button'; label: string; onClick: () => void };
 
 /** A page component that shows the item in full in the sheet, with its own controls (Cancel, the lane lines…). */
-export type StatusDetail = 'scheduler' | 'draining' | 'blocker' | 'secrets' | 'pause-points' | 'limits';
+export type StatusDetail = 'scheduler' | 'draining' | 'blocker' | 'secrets' | 'pause-points';
 
 export interface StatusItem {
   key: string;
@@ -47,7 +47,6 @@ export const STATUS_ORDER = {
   waiting: 9,
   running: 10,
   pause: 11,
-  limits: 12,
 } as const;
 
 export function schedulerIsOff(s: Pick<SchedulerStatus, 'setting' | 'locked_by'> | undefined): boolean {
