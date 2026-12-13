@@ -150,11 +150,12 @@ describe('harness prompts (task 44)', () => {
     expect(HARNESS_DEFAULTS.controller).toMatch(/`workflow\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
   });
 
-  it('global controller: finding and filing VibeMachine bugs, and who creates join tokens (VM-890)', () => {
+  it("global controller: tasks for projects and other projects' code, and who creates join tokens (VM-890, VM-1733)", () => {
     const g = GLOBAL_CONTROLLER_HARNESS;
-    const section = /^## Finding and filing VibeMachine bugs$([\s\S]*?)^## /m.exec(g)?.[1] ?? '';
+    const section = /^## Tasks for projects and other projects' code$([\s\S]*?)^## /m.exec(g)?.[1] ?? '';
     expect(section).not.toBe('');
-    expect(section).toContain('`file-bug` skill');
+    // VM-1733: filing VibeMachine bugs is not the product's job (the owner's instance has its own skill for it).
+    expect(g).not.toMatch(/file-bug|VibeMachine bugs?\b/);
     expect(section).toMatch(/Source of any project, read-only/);
     // VM-1427: tasks from owner requests come from what is visible; no required code step.
     expect(section.replace(/\s+/g, ' ')).toContain(
