@@ -14,6 +14,7 @@ import {
   ConfigSchema,
   DEFAULT_CONFIG,
   guardLevelTable,
+  shareText,
   type Config,
   type ConfigOverrides,
 } from './schema.js';
@@ -589,7 +590,8 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
     for (const kind of ['controller', 'global_controller']) {
       const t: Record<string, unknown> = isPlainObject(context[kind]) ? { ...context[kind] } : {};
       if ('warn' in t) continue;
-      context[kind] = { ...t, warn: value };
+      // A share is written as one (VM-1730: `0.4` → `"40%"`).
+      context[kind] = { ...t, warn: value <= 1 ? shareText(value) : value };
       set.push(`context_limits.${kind}.warn`);
     }
   }
@@ -611,6 +613,36 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
     });
   }
   return { ...out, controller, ...(set.length > 0 ? { context_limits: context } : {}) };
+}
+
+/**
+ * Context thresholds in one explicit unit (VM-1730): a bare fraction (≤ 1, the share of the context window that
+ * `controller.refresh_after` and early VM-1679 layers stored) is written as a percentage (`0.4` → `"40%"`), tokens
+ * stay numbers.
+ */
+function migrateContextUnits(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (!isPlainObject(out.context_limits)) return out;
+  let changed = false;
+  const context: Record<string, unknown> = { ...out.context_limits };
+  for (const [kind, t] of Object.entries(context)) {
+    if (!isPlainObject(t)) continue;
+    const next: Record<string, unknown> = { ...t };
+    for (const key of ['warn', 'critical'] as const) {
+      const v = t[key];
+      if (typeof v !== 'number' || !(v > 0 && v <= 1)) continue;
+      next[key] = shareText(v);
+      const path = `context_limits.${kind}.${key}`;
+      changes.push({
+        key: path,
+        value: v,
+        use: path,
+        note: `\`${path}\` ${shown(v)} → "${shareText(v)}" (a share of the context window, written as one; VM-1730)`,
+      });
+      changed = true;
+    }
+    context[kind] = next;
+  }
+  return changed ? { ...out, context_limits: context } : out;
 }
 
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
@@ -667,6 +699,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateWorkflow(out, changes);
   out = migrateModelRules(out, changes);
   out = migrateRefresh(out, changes);
+  out = migrateContextUnits(out, changes);
   out = migrateRemovedProviders(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {

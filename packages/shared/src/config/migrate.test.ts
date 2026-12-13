@@ -442,23 +442,50 @@ describe('context thresholds (VM-1679)', () => {
     expect(migrateConfigLayer(doc).changes).toEqual([]);
   });
 
-  it('a share alone moves as the share; a warn set in the same layer wins; an emptied controller goes', () => {
+  it('a share alone moves as the share ("60%", VM-1730); a warn set in the same layer wins; an emptied controller goes', () => {
     const { doc, changes } = migrateConfigLayer({
       controller: { refresh_after: 0.6 },
       context_limits: { controller: { warn: 0.5 } },
     });
-    expect(doc).toEqual({ context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.6 } } });
-    expect(changes).toHaveLength(1);
+    expect(doc).toEqual({ context_limits: { controller: { warn: '50%' }, global_controller: { warn: '60%' } } });
+    expect(changes.map((c) => c.key)).toEqual(['controller.refresh_after', 'context_limits.controller.warn']);
     expect(changes[0]!.note).toContain('`context_limits.global_controller.warn`');
     const both = migrateConfigLayer({
       controller: { refresh_after: 0.6 },
       context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.4 } },
     });
-    expect(both.doc).toEqual({ context_limits: { controller: { warn: 0.5 }, global_controller: { warn: 0.4 } } });
+    expect(both.doc).toEqual({ context_limits: { controller: { warn: '50%' }, global_controller: { warn: '40%' } } });
     expect(both.changes[0]!.note).toContain('is set in the same layer');
     expect(resolveConfig({ global: doc as never }).config.context_limits.global_controller).toEqual({
-      warn: 0.6,
+      warn: '60%',
       critical: 700_000,
     });
+  });
+
+  it('context thresholds in one explicit unit: a bare fraction becomes a percentage, tokens stay (VM-1730)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      context_limits: { dev: { warn: 0.4, critical: 0.925 }, test: { warn: 250_000, critical: null } },
+    });
+    expect(doc).toEqual({
+      context_limits: { dev: { warn: '40%', critical: '92.5%' }, test: { warn: 250_000, critical: null } },
+    });
+    expect(changes.map((c) => [c.key, c.note])).toEqual([
+      [
+        'context_limits.dev.warn',
+        '`context_limits.dev.warn` 0.4 → "40%" (a share of the context window, written as one; VM-1730)',
+      ],
+      [
+        'context_limits.dev.critical',
+        '`context_limits.dev.critical` 0.925 → "92.5%" (a share of the context window, written as one; VM-1730)',
+      ],
+    ]);
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+    // A bare fraction is read as its share (the migration runs first); a share without its unit, out of range, or
+    // tokens below 1000 are refused.
+    expect(validateConfigOverrides({ context_limits: { dev: { warn: 0.4 } } }).ok).toBe(true);
+    for (const warn of ['40', '140%', '0%', 500]) {
+      expect(validateConfigOverrides({ context_limits: { dev: { warn } } }).ok, String(warn)).toBe(false);
+    }
   });
 });
