@@ -157,9 +157,18 @@ test(
         await expect(add).toHaveCount(0);
         await shot(page, info, 'integrations-notifications');
         await page.goto(`${base()}/settings?section=notifications`);
-        await expect(
-          page.getByRole('table', { name: 'Notification routing' }).getByRole('columnheader', { name: 'Web push' }),
-        ).toBeVisible();
+        // The event × channel table (VM-1734); phones get one row per event with a labelled checkbox per channel.
+        if (info.project.name === 'phone')
+          await expect(
+            page
+              .getByRole('list', { name: 'Notification routing' })
+              .getByRole('checkbox', { name: /: web push$/i })
+              .first(),
+          ).toBeVisible();
+        else
+          await expect(
+            page.getByRole('table', { name: 'Notification routing' }).getByRole('columnheader', { name: 'Web push' }),
+          ).toBeVisible();
         await expect(page.getByLabel('Bot token value')).toHaveCount(0);
         await page.getByRole('link', { name: 'Integrations › Notifications' }).click();
         await expect(page).toHaveURL(/\/integrations\/notifications$/);
