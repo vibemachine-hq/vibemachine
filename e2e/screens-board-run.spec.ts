@@ -1861,9 +1861,19 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await expect(rows.nth(1)).toContainText('next');
       await check(page, w, info, 'vm863-lane-order');
       try {
-        // Drag the last task to the top.
-        const from = (await rows.nth(2).boundingBox())!;
-        const to = (await rows.nth(0).boundingBox())!;
+        // Drag the last task to the top. Measure only once both rows are laid out: right after the screenshot a
+        // refetch may re-render the list and boundingBox() answers null for a moment (VM-1714).
+        await rows.nth(2).scrollIntoViewIfNeeded();
+        type Box = { x: number; y: number; width: number; height: number };
+        const boxes: { from: Box | null; to: Box | null } = { from: null, to: null };
+        await expect
+          .poll(async () => {
+            [boxes.from, boxes.to] = await Promise.all([rows.nth(2).boundingBox(), rows.nth(0).boundingBox()]);
+            return !!boxes.from?.height && !!boxes.to?.height;
+          })
+          .toBe(true);
+        const from = boxes.from!;
+        const to = boxes.to!;
         await page.mouse.move(from.x + 40, from.y + from.height / 2);
         await page.mouse.down();
         await page.mouse.move(from.x + 40, from.y - 10, { steps: 5 });

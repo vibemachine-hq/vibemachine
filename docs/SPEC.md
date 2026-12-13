@@ -2455,7 +2455,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   dev run's `POST /tasks/:id/review` may name `integrate: [{repo, sha}]` (from `vibem task review`, which first brings
   the run branch up to date with `merge_to` and pushes it). The master queues the merge with the project's other
   merges (`MergeService.integrateTask`), runs the secret scan above and merges that commit into `merge_to`
-  (fast-forward, else a clean merge commit) **without deleting the run branch**. A merged repo is recorded on the task
+  (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
+  reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
+  `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
+  `error` naming `vibem run push`. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
