@@ -1523,6 +1523,71 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
+    'settings: Recent changes shows who/when; Revert from the field line and from the panel (VM-1751)',
+    async () => {
+      const w = watch(page);
+      const sizeOf = () =>
+        page.evaluate(async () => {
+          const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { size?: unknown } } };
+          return c.data.cycle?.size ?? null;
+        });
+      await page.goto(`${base()}/settings`);
+      await settle(page);
+      const size = page.getByRole('spinbutton', { name: 'Cycle size' });
+      const before = await size.inputValue();
+      const next = before === '9' ? '8' : '9';
+      await size.fill(next);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect.poll(sizeOf).toBe(Number(next));
+      // The panel lists the change (key, before → after, who · when); the field shows the same under it.
+      const panel = page.getByRole('list', { name: 'Recent changes' });
+      const row = panel.locator('li', { hasText: 'cycle.size' }).first();
+      await expect(row).toContainText(`→ ${next}`);
+      await expect(row).toContainText('owner');
+      const line = page.locator('[data-setting="cycle.size"]').getByTestId('field-change');
+      await expect(line).toContainText(/Changed .* by owner/);
+      await check(page, w, info, 'vm1751-recent-changes');
+      // Revert from the field line: a confirm dialog, then the value is back and a new change is listed.
+      await line.getByRole('button', { name: 'Revert Cycle size' }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toContainText('Revert Cycle size?');
+      await check(page, w, info, 'vm1751-revert-dialog');
+      await dialog.getByRole('button', { name: 'Revert', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect.poll(sizeOf).toBe(Number(before));
+      await expect(size).toHaveValue(before);
+      await expect(panel.locator('li', { hasText: 'cycle.size' }).first()).toContainText(`${next} → ${before}`);
+
+      // Project settings: a change made through the API, set back from the panel (the key leaves the layer).
+      const cooldownOf = () =>
+        page.evaluate(async () => {
+          const c = (await (await fetch('/api/v1/projects/shop/config')).json()) as {
+            data: { stall?: { cooldown_minutes?: unknown } };
+          };
+          return c.data.stall?.cooldown_minutes ?? null;
+        });
+      const patched = await page.request.patch(`${base()}/api/v1/projects/shop/config`, {
+        data: { stall: { cooldown_minutes: 17 } },
+      });
+      expect(patched.ok(), 'PATCH /projects/shop/config').toBe(true);
+      await page.goto(`${base()}/projects/shop/settings`);
+      await settle(page);
+      const projectRow = page
+        .getByRole('list', { name: 'Recent changes' })
+        .locator('li', { hasText: 'stall.cooldown_minutes' })
+        .first();
+      await expect(projectRow).toContainText('17');
+      await check(page, w, info, 'vm1751-project-recent-changes');
+      await projectRow.getByRole('button', { name: 'Revert Stall cooldown' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Revert', exact: true }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect.poll(cooldownOf).toBe(null);
+      expect(w.problems).toEqual([]);
+    },
+  );
+
+  await step(
+    page,
     'settings: the Daily budget switch turns on with a USD amount, saves, and off saves null (task 558)',
     async () => {
       const w = watch(page);

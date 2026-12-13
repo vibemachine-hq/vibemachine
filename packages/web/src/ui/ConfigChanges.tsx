@@ -4,7 +4,7 @@
  * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ConfigDocument, HistoryEntry } from '@vibem/shared';
+import { settingMeta, type ConfigDocument, type HistoryEntry } from '@vibem/shared';
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -70,6 +70,9 @@ export function ConfigChangesProvider({ value, children }: { value: ConfigChange
   return <ChangesContext.Provider value={value}>{children}</ChangesContext.Provider>;
 }
 
+/** A key's label: its setting's label, else the words of its path. */
+const labelOf = (path: string) => settingMeta(path)?.label ?? keyLabel(path);
+
 /** `inherited` for a value this layer does not set. */
 const valueText = (path: string, v: unknown) => (v === undefined ? 'inherited' : displayValue(path, v));
 
@@ -99,7 +102,7 @@ function RevertDialog({
   };
   return (
     <Dialog
-      title={`Revert ${keyLabel(change.path)}?`}
+      title={`Revert ${labelOf(change.path)}?`}
       onClose={onClose}
       actions={
         <>
@@ -136,7 +139,7 @@ export function FieldChangeLine({ path }: { path: string }) {
           <button
             type="button"
             className="text-blue hover:underline max-md:min-h-11"
-            aria-label={`Revert ${keyLabel(change.path)}`}
+            aria-label={`Revert ${labelOf(change.path)}`}
             onClick={() => setConfirm(true)}
           >
             Revert
@@ -182,7 +185,7 @@ export function RecentChangesPanel() {
             >
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="flex flex-wrap items-center gap-2 text-[13px] text-tx">
-                  {keyLabel(c.path)}
+                  {labelOf(c.path)}
                   {isOwnerOnly(c.path) ? <Pill tone="tx3">owner-only</Pill> : null}
                 </span>
                 <span className="font-mono text-[11px] break-all text-tx3">{c.path}</span>
@@ -195,7 +198,7 @@ export function RecentChangesPanel() {
               <div className="flex shrink-0 items-center gap-3 text-[12px] text-tx3">
                 <span title={fullTime(c.at)}>{`${changedBy(c.actor)} · ${ago(c.at)}`}</span>
                 {isLatest(changes, c) ? (
-                  <Button label={`Revert ${keyLabel(c.path)}`} onClick={() => setConfirm(c)}>
+                  <Button label={`Revert ${labelOf(c.path)}`} onClick={() => setConfirm(c)}>
                     Revert
                   </Button>
                 ) : (
