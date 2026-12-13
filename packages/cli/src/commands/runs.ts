@@ -22,6 +22,7 @@ import {
   redactLoose,
   runLogEntryLines,
   runScanLines,
+  runEnded,
   scanTotalsLines,
   scanTranscript,
   toolCallLine,
@@ -1259,7 +1260,8 @@ async function systemLog(ctx: Context, id: string): Promise<void> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (;;) {
     const run = await ctx.call('getRun', { params: { id } });
-    const ended = ['succeeded', 'failed', 'stopped', 'limited', 'lost', 'yielded', 'idle'].includes(run.status);
+    // A work run kept idle on a usage limit resumes later (VM-1794): it has not ended.
+    const ended = runEnded(run);
     show((await fetchLog()).items);
     // The end step comes last (merge entries may follow shortly after for merged runs: one more poll).
     if (ended) {

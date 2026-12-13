@@ -59,6 +59,7 @@ import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
+import { PaceLine, accountPaces, useAccountPace } from '../ui/limitPace.js';
 import { useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
@@ -671,6 +672,12 @@ function AccountsCard({
   error: unknown;
 }) {
   const now = useLimitResetNow(accounts);
+  // How long each subscription window lasts at this pace (VM-1810).
+  const pace = useAccountPace(!!accounts?.length);
+  const paceOf = (id: string) => {
+    const u = pace.data?.accounts.find((x) => x.id === id);
+    return u && u.kind === 'subscription' ? accountPaces(u, now) : [];
+  };
   const used = (a: Account) => {
     const w = liveWindow(a);
     return w.input + w.output + w.cache_read + w.cache_write;
@@ -720,6 +727,17 @@ function AccountsCard({
                       }`
                     }
                   />
+                  {paceOf(a.id).length ? (
+                    <p
+                      className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-[11px]"
+                      data-testid="account-pace"
+                      aria-label={`${a.name} pace`}
+                    >
+                      {paceOf(a.id).map((p) => (
+                        <PaceLine key={p.key} label={p.label} pace={p} />
+                      ))}
+                    </p>
+                  ) : null}
                 </li>
               ))}
           </ul>

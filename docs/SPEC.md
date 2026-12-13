@@ -797,7 +797,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
-  and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
+  and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
+  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
@@ -2873,7 +2877,11 @@ event's `data.placement`.
   runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
   `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
   without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
-  is VM-1809, its display VM-1810.
+  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
+  one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
+  (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the
+  hour, yellow within three hours.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
@@ -3211,8 +3219,9 @@ event's `data.placement`.
   tz?}`, fires once at the next match (the master stores it as `at`); `pushed:<run>` / `ended:<run>` → `run_pushed`
   (a `run.pushed`, or a `run.agent_push` with result ok, after it was registered) / `run_ended`; `review:` /
   `verified:` / `done:<KEY>` → `task_review|task_verified|task_done` (the task is at that status or past it; review <
-  verified < done); `merged:<KEY>` → `task_merged` (a `run.merged` after it was registered of a run working on the
-  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
+  verified < done); `merged:<KEY>` → `task_merged` (after it was registered: the task's own `task.merged` — the
+  per-task merge on review, VM-1603/VM-1790 — or a `run.merged` of a run working on the task; or the task is verified
+  or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
   `project_id`), else the session's, and for the global controller without one its **global** pipelines);
@@ -5054,7 +5063,9 @@ on the What's new card; a failure also opens an urgent one-shot `health` item `w
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
-(a run waited for `running` that ended, a failed provisioning step). The same waits are `POST /wait` (MCP `wait_for`)
+(a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
+and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
+`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 

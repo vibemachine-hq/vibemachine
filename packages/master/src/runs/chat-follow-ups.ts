@@ -67,6 +67,8 @@ export const FOLLOW_UP_TRIGGER_TYPES: ReadonlySet<string> = new Set([
   'run.pushed',
   'run.agent_push',
   'run.merged',
+  // The per-task merge on review (VM-1603, workflow v2): the task's work reaches merge_to then (VM-1790).
+  'task.merged',
   'task.updated',
   'task.done',
   'task.deleted',
@@ -200,8 +202,19 @@ export class ChatFollowUps {
     }
   }
 
-  /** A merge into its merge branch of a run of the task, after `since`. */
+  /**
+   * A merge of the task into its merge branch after `since`: the per-task merge on review (`task.merged`, VM-1603;
+   * VM-1790) or a run-end merge of a run of the task (`run.merged`).
+   */
   private mergedSince(task: Task, since: string): string | null {
+    const own = this.deps.repos.events.list({
+      type: 'task.merged',
+      task_id: task.id,
+      since,
+      order: 'asc',
+      limit: 1,
+    })[0];
+    if (own) return `${task.key} is merged: ${own.summary ?? 'on review'}`;
     for (const e of this.deps.repos.events.list({
       type: 'run.merged',
       project_id: task.project_id,

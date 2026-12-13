@@ -46,6 +46,7 @@ import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
+import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
@@ -804,6 +805,7 @@ function ProjectHeader({
               {scheduler}
             </div>
           ) : null}
+          {!workshop && !editing ? <ProjectPaceLine projectId={project.id} /> : null}
           {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
           {forceRun ? (
             <StartAnyway
@@ -848,6 +850,8 @@ function ProjectHeader({
           {actions}
         </div>
         {scheduler}
+        {/* How long the subscription accounts last at this pace (VM-1810). */}
+        {workshop ? null : <ProjectPaceLine projectId={project.id} />}
       </header>
       {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
       {forceRun ? (
