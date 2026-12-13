@@ -6,6 +6,7 @@ import {
   keyBytes,
   NOTIFICATION_CARD_KEYS,
   NOTIFY_LABELS,
+  withArticle,
 } from './NotificationsSettings.js';
 
 describe('notification settings (task 86)', () => {
@@ -59,5 +60,13 @@ describe('other notification keys (VM-360)', () => {
       'notifications.watchdog.after_minutes',
       'notifications.watchdog.enabled',
     ]);
+  });
+});
+
+describe('channel wording (VM-1862)', () => {
+  it('picks the article by the first letter', () => {
+    expect(withArticle('Email')).toBe('an Email');
+    expect(withArticle('Telegram')).toBe('a Telegram');
+    expect(withArticle('Slack')).toBe('a Slack');
   });
 });
