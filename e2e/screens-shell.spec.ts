@@ -204,7 +204,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
             await page.setViewportSize(size);
             await page.goto(`${base()}/inbox`);
             await settle(page);
-            await expect(tabs).toHaveText(['Controller', 'Dashboard', /^Inbox/, 'Projects', 'More']);
+            await expect(tabs).toHaveText(['Controller', 'Dashboard', /Inbox$/, 'Projects', 'More']);
             await tabs.first().click();
             await expect(page).toHaveURL(/\/controller$/);
             await expect(tabs.first()).toHaveAttribute('aria-current', 'page');
