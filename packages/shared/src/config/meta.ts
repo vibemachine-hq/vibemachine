@@ -1001,16 +1001,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'immediate',
     },
-    'packages.agent_policy': {
-      label: 'Agents adding packages',
-      description:
-        'Which Nix packages agents may add during runs without asking: catalog = only catalog packages; ask = ' +
-        'every addition needs your approval; allow = any package.',
-      control: sel(PACKAGE_AGENT_POLICIES),
-      risk: 'dangerous',
-      effect: 'immediate',
-      related: ['packages.catalog'],
-    },
     'terminal.network': {
       label: 'Network of your terminals',
       description:
@@ -1423,11 +1413,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'tools.pins': {
-      label: 'Pinned tool versions',
+      label: 'Pinned tools and packages',
       description:
-        'Exact tool versions the project’s runs use instead of the node’s current one, e.g. {"claude": "2.1.325"}; ' +
-        'installed when missing and kept while pinned. Use it when a new version breaks something.',
+        'One pin list for tools and Nix packages. A tool name with an exact version: the project’s runs use it ' +
+        'instead of the node’s current one, e.g. {"claude": "2.1.325"}, installed when missing and kept while ' +
+        'pinned. A nixpkgs attribute with a 40-hex commit: the package is kept at that nixpkgs commit instead of the ' +
+        'cluster’s revision, e.g. an older postgresql. Use it when a new version breaks something.',
       control: json,
+      example: '{"claude": "2.1.325"}',
     },
     'tools.require': {
       label: 'Required tools',
@@ -1456,12 +1449,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'tools.agent_policy': {
       label: 'Agents adding tools',
       description:
-        'Which tools agents may add during runs without asking: catalog = only catalog tools; ask = every addition ' +
-        'needs your approval; allow = any package. Empty = the older “Agents adding packages” setting.',
+        'Which tools and Nix packages agents may add during runs without asking: catalog = only catalog tools and ' +
+        'the package allowlist; ask = every addition needs your approval; allow = any package. The one agent policy ' +
+        '(it replaced “Agents adding packages”).',
       control: sel(PACKAGE_AGENT_POLICIES),
       risk: 'dangerous',
       effect: 'immediate',
-      related: ['packages.agent_policy', 'packages.catalog'],
+      related: ['packages.catalog'],
     },
     'tools.conformance': {
       label: 'Format check after updates',
@@ -1523,16 +1517,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description: 'Nix packages installed into this project’s profile and available to its runs only.',
       control: chips(),
     },
-    'packages.pins': {
-      label: 'Pinned packages',
-      description:
-        'Packages kept at another nixpkgs commit than the global revision, e.g. an older postgresql: package → ' +
-        '40-hex commit.',
-      control: json,
-    },
     'packages.catalog': {
       label: 'Package catalog',
-      description: 'Packages agents may add during runs without approval while “Agents adding packages” is catalog.',
+      description: 'Packages agents may add during runs without approval while “Agents adding tools” is catalog.',
       control: chips(),
       risk: 'careful',
       effect: 'immediate',

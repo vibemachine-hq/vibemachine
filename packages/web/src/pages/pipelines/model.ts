@@ -421,6 +421,10 @@ export function stepSummary(s: PipelineStep): string {
           return `no tag ${str('name') || '?'} yet`;
         case 'set_version':
           return `version ${str('bump') === 'patch' ? `after ${str('version') || '?'}` : str('version') || '?'} on ${str('ref') || '?'}`;
+        case 'run_ci':
+          return `start ${str('workflow') || '?'} on ${str('ref') || '?'}`;
+        case 'wait_ci':
+          return `wait for ${str('workflow') || '?'} ${str('run_id') ? `run ${str('run_id')}` : `on ${str('ref') || '?'}`}`;
         default:
           return `CI of ${str('ref') || '?'}`;
       }

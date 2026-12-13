@@ -1,8 +1,9 @@
 /**
- * Which run mode takes a task type (VM-1596/VM-1617, SPEC §6.2.1): an enabled side mode (`research`, `design`) whose
- * `task_types` list it, else `merge` for merge tasks, else `dev`. Pure and zod-free (the CLI's light entry uses it):
- * clients pass the effective `modes` config (`GET /projects/:id/config?effective=1`) and print or show
- * {@link taskRouteText} next to a task's type, plus {@link codeChangeHint} for side-mode tasks whose text asks for code.
+ * Which run takes a task type (VM-1596/VM-1617, SPEC §6.2.1): merge tasks a merge run, every other type a dev run —
+ * research and design tasks too since VM-1839, by the rules of an enabled `research`/`design` entry whose `task_types`
+ * list it (its `write_paths`). Pure and zod-free (the CLI's light entry uses it): clients pass the effective `modes`
+ * config (`GET /projects/:id/config?effective=1`) and print or show {@link taskRouteText} next to a task's type, plus
+ * {@link codeChangeHint} for research/design tasks whose text asks for code.
  */
 
 /** The parts of a side mode's config that route task types. */
@@ -13,8 +14,11 @@ export interface SideModeRouting {
 }
 
 export interface TaskRoute {
+  /** The run mode: `merge` or `dev`. */
   mode: string;
-  /** The side mode's `write_paths`: all such a run may change; null for dev and merge runs. */
+  /** The rules of research or design work (VM-1839); null for other dev work and merge tasks. */
+  kind: string | null;
+  /** The kind's `write_paths`: all such a run may change; null for other work. */
   write_paths: readonly string[] | null;
 }
 
@@ -28,15 +32,16 @@ export function taskRoute(
 ): TaskRoute {
   for (const mode of ROUTED_SIDE_MODES) {
     const m = modes?.[mode];
-    if (m?.enabled && m.task_types?.includes(type)) return { mode, write_paths: m.write_paths ?? [] };
+    if (m?.enabled && m.task_types?.includes(type))
+      return { mode: 'dev', kind: mode, write_paths: m.write_paths ?? [] };
   }
-  return { mode: type === 'merge' ? 'merge' : 'dev', write_paths: null };
+  return { mode: type === 'merge' ? 'merge' : 'dev', kind: null, write_paths: null };
 }
 
-/** `research → research run: writes only docs/proposals/**, docs/research/**` / `chore → dev run`. */
+/** `research → dev run (research rules): writes only docs/proposals/**, docs/research/**` / `chore → dev run`. */
 export function taskRouteText(type: string, route: TaskRoute): string {
   const paths = route.write_paths?.length ? `: writes only ${route.write_paths.join(', ')}` : '';
-  return `${type} → ${route.mode} run${paths}`;
+  return `${type} → ${route.mode} run${route.kind ? ` (${route.kind} rules)` : ''}${paths}`;
 }
 
 /**
@@ -54,7 +59,8 @@ const CODE_CHANGE =
 export function codeChangeHint(type: string, text: string, route: TaskRoute): string | null {
   if (!route.write_paths || !CODE_CHANGE.test(text)) return null;
   return (
-    `hint: a ${type} task goes to a ${route.mode} run, which writes only ${route.write_paths.join(', ')}; the ` +
+    `hint: a ${type} task goes to a ${route.mode} run${route.kind ? ` of ${route.kind} work` : ''}, which writes only ` +
+    `${route.write_paths.join(', ')}; the ` +
     'text asks for code changes, removals or migrations — that run files them as dev tasks; for the change itself ' +
     'use the type feature, bug or chore.'
   );

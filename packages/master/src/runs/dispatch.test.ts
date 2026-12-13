@@ -816,6 +816,52 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.runs.get(coder.id)?.reason).toMatch(
       /^design run refused: it may only change docs\/design\/\*\*; it changed workspace:packages\/web\/src\/App.tsx/,
     );
+    // A dev run of research work (VM-1839): its first task's kind decides; guarded like a research run.
+    const question = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Compare queues',
+      type: 'research',
+    } as never);
+    const researching = mkRun({ status: 'running', task_ids: [question.id] } as never);
+    d.onExit(nodeId, pushed(researching.id, { workspace: ['docs/research/q.md', 'packages/master/src/app.ts'] }));
+    expect(merged).toHaveLength(3);
+    expect(mdb.repos.runs.get(researching.id)?.reason).toMatch(
+      /^dev run of research work refused: it may only change docs\/proposals\/\*\*, docs\/research\/\*\*; it changed workspace:packages\/master\/src\/app.ts/,
+    );
+    expect(mdb.repos.events.list({ type: 'run.path_guard' }).find((e) => e.run_id === researching.id)).toMatchObject({
+      data: { mode: 'dev', kind: 'research' },
+    });
+    const inside = mkRun({ status: 'running', task_ids: [question.id] } as never);
+    d.onExit(nodeId, pushed(inside.id, { workspace: ['docs/research/q.md'] }));
+    expect(merged.map((r) => r.id)).toContain(inside.id);
+    // A dev run whose first task is a feature is not guarded, whatever it holds later.
+    const feature = mdb.repos.tasks.create({ project_id: project.id, title: 'Build it' } as never);
+    const building = mkRun({ status: 'running', task_ids: [feature.id, question.id] } as never);
+    d.onExit(nodeId, pushed(building.id, { workspace: ['packages/master/src/app.ts'] }));
+    expect(merged.map((r) => r.id)).toContain(building.id);
+  });
+
+  it("a dev run's research or design task brings that kind's rules into the prompt (VM-1839)", async () => {
+    const research = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Compare queues',
+      type: 'research',
+    } as never);
+    await dispatcher.start(mkRun({ task_ids: [research.id] } as never));
+    const prompt = sent[0]!.run.prompt;
+    expect(prompt).toContain('# Development run');
+    expect(prompt).toContain('# Research work\nYour task is a research task: this dev run follows the research rules');
+    expect(prompt).toContain('Write only under `docs/proposals/**`, `docs/research/**`.');
+    expect(prompt).not.toContain("This run works beside the project's dev and test runs.");
+    expect(prompt.indexOf('# Research work')).toBeLessThan(prompt.indexOf(`## Your task: ${research.key}`));
+    const design = mdb.repos.tasks.create({ project_id: project.id, title: 'Draw it', type: 'design' } as never);
+    await dispatcher.start(mkRun({ task_ids: [design.id] } as never));
+    expect(sent[1]!.run.prompt).toContain('# Design work');
+    expect(sent[1]!.run.prompt).toContain('Write only under `docs/design/**`.');
+    // Other dev work: the dev harness alone.
+    const feature = mdb.repos.tasks.create({ project_id: project.id, title: 'Build it' } as never);
+    await dispatcher.start(mkRun({ task_ids: [feature.id] } as never));
+    expect(sent[2]!.run.prompt).not.toMatch(/# (Research|Design) work/);
   });
 
   it('run.exit with pushed branches hands the ended run to the merge; merge runs get the merge rules (task 52)', async () => {
@@ -961,7 +1007,13 @@ describe('NodeRunDispatcher', () => {
     // The agent's own `task start` of it is a no-op for the run that holds it.
     const devWho = { kind: 'run', actor: `run:${devRun.id}`, runId: devRun.id, mode: 'dev' } as const;
     expect(tasks.act(mdb.repos.tasks.get(devTask.id)!, 'start', devWho).status).toBe('in_progress');
-    mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 1 } } } as never);
+    // The direct-mode dev phase closes after `cycle.max_hours` while review work waits (VM-1785/VM-1786; `cycle.size`
+    // is retired): a later dev run's first task then stays ready.
+    tasks.act(mdb.repos.tasks.get(devTask.id)!, 'review', devWho);
+    mdb.repos.runs.update(devRun.id, { started_at: new Date(Date.now() - 3 * 3_600_000).toISOString() } as never);
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { workflow: { mode: 'direct' }, cycle: { max_hours: 2 } },
+    } as never);
     const later = tasks.create(project.id, { title: 'more dev work' } as never, {
       kind: 'controller',
       actor: 'system',

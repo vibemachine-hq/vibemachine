@@ -1646,12 +1646,12 @@ full_access: false                                  # owner-only full machine ac
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }; planned (§17.32.1): shared/project derived from tools.*, agent_policy → tools.agent_policy
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: null, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
+packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], catalog: [ripgrep, fd, jq, …] }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile; pins and the agent policy are tools.pins / tools.agent_policy (VM-1732: packages.pins and packages.agent_policy migrate into them)
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: catalog, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins = the one pin list (VM-1732): a tool version e.g. { claude: "2.1.325" } or a nixpkgs commit per attribute e.g. { postgresql: <40-hex> }; agent_policy = the one agent policy (catalog | ask | allow); require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
 vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, send_chat_files, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message], chat: [create_task, update_task, add_task_attachments, send_chat_files, create_memory, create_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854; chats hold a run token: only what it may call, VM-813)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
-gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
+gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { publish: { webhook: https://ci.lan/hooks/publish, secret: PUBLISH_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
 controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
@@ -2070,6 +2070,30 @@ still runs and Cancel; resuming a draining project (`vibem project resume`, Canc
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
+**Since VM-1839 (owner 2026-12-13, part 1 of VM-1727) research and design are kinds of dev work, not run modes.** Dev
+runs take `ready` research and design tasks like any other (no side slot, no routing to side runs; `taskRoute` says
+`research → dev run (research rules): writes only …`). The task's type picks the rules, read from the enabled
+`modes.research` / `modes.design` entry whose `task_types` list it until VM-1840 moves them to task-type config:
+- **One kind per dev run.** A dev run's kind is its first task's (dev, research or design): `tasks/next` hands it only
+  tasks of that kind (any while it holds none; the reason names the others), and `task start` of another kind
+  answers 403 (`a dev run of research work starts only research tasks …` / `a dev run that works on dev tasks starts
+  no research task …`, with the research/design `hint` below).
+- **Rules.** The kind's harness steps (below, with its `write_paths` and `max_tasks`) follow the dev harness in the
+  prompt of a dev run whose task is of that kind (`# Research work` / `# Design work`), and come as `rules` with
+  `tasks/next` when a dev run without tasks gets such a task. A dev run started for such a task (`vibem run start
+  --task`) gets the kind's provider/model/effort. Its run guards are `guards.run.<kind>` (`vibem guard raise`), and
+  its filing rules are the kind's (other types to `backlog` unless a task allows tasks).
+- **Path guard and merge.** Its review merges nothing per task (`integrate` answers `skipped`): the work merges when
+  the run ends, after the path guard below (reason `dev run of research work refused: …`, `run.path_guard` data
+  `kind`).
+- **Design review and variants** are unchanged: a dev run's finished design goes to its reviewer (with the design
+  rules off a design task is plain dev work), and the scheduler still starts one dev run per ready design variant
+  with the variant's profile while fewer than `modes.design.concurrency` variant runs are active (`GET /scheduler`
+  `side` lists `design` only while variants run or wait).
+- Runs recorded with mode `research` / `design` keep their mode in history and its rules while they run.
+The rest of this section describes side runs as they were; where it says "side run", read "a dev run of research or
+design work" for the rules above.
+
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
 same list (`SIDE_MODES`) with their own config, task type, paths and harness.
@@ -2333,8 +2357,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   error key of the setup hold) at most 3 within an hour; then the run fails as before with `(after <n> automatic
   retries)` in its reason — one failed run, one diagnosis, the setup hold. A cause that cannot be transient (repository
   not found, authentication, a missing secret, an invalid config or Dockerfile, an OOM kill) fails at once. A stop
-  while it waits ends it like any queued run. The retry runs on the same node and account (moving to another node is
-  a later step).
+  while it waits ends it like any queued run. Before each retry (VM-1813) the run is placed again on the nodes where
+  its setup has not failed yet — its provider, its resources (automatic limits are the new node's again), runtime,
+  the mode's and task's labels, devices and GPUs, the scheduler's per-node caps, and a fresh account there — and moves
+  when one fits (system log `setup retry moves from <a> to node <b>`); else, or when the start named the node (by hand,
+  the lane's node, a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
+  retry, it stays on <a>: <why per node>`).
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
@@ -5627,7 +5655,7 @@ System-level packages (what one would `apt install`) are installed **without roo
   so a new node or a project moved to another node gets the same packages.
 - **Who installs**: owner (UI/CLI), controllers (vibem-mcp), and agents during a run via `vibem tool add <attr>`
   (since VM-874; `vibem pkg install` is its deprecated alias; the run waits for the job). **Policy for agents**
-  (config `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
+  (config `tools.agent_policy`, VM-1732; formerly `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
   approval — default), `ask` (everything needs approval), `allow`.
   Approvals are inbox items with package name, version, size, and the requesting task.
 - **Visibility and control** — **Packages UI**, since VM-875 part of the one **Tools** section (§17.32.1: Settings →
@@ -5664,8 +5692,8 @@ System-level packages (what one would `apt install`) are installed **without roo
   project's then the shared profile's `bin` on PATH (after data-dir tools) and `MANPATH`; no `LD_LIBRARY_PATH`. The
   store counts as `disk_usage.nix_mb` and the disk GC's first step `nix_store` collects unreferenced paths.
 - Implemented on the master (task 298): the lists are **config** (`packages.shared` global, `packages.project`
-  effective per project, `packages.pins`, `packages.nixpkgs`, `packages.channel`, `packages.catalog`,
-  `packages.agent_policy`; config §5), so changes have history, undo and `config.changed` audit. A `package_sync` job
+  effective per project, the commit pins of `tools.pins`, `packages.nixpkgs`, `packages.channel`, `packages.catalog`,
+  `tools.agent_policy`; config §5), so changes have history, undo and `config.changed` audit. A `package_sync` job
   per connected node (protocol ≥ 11) runs on node connect (only when anything is wanted — no Nix bootstrap for
   nothing) and on every `packages.*` change; it converges the shared profile and every live project's profile and
   empties profiles of projects that no longer want packages. Failed packages → one `node` inbox item per node and
@@ -5675,7 +5703,7 @@ System-level packages (what one would `apt install`) are installed **without roo
 - Agent requests (task 305; since VM-874 `vibem tool add <attr>`, `POST /tools/requests`): `vibem pkg install <attr>`
   inside a run (`VIBEM_RUN_ID` set) calls `POST /packages/requests` and waits (default 30 min) until the packages are
   on the run's node — the session already has the project profile on PATH and `/nix` live, so the run continues
-  with them. `packages.agent_policy`: `catalog` (default; packages in
+  with them. `tools.agent_policy`: `catalog` (default; packages in
   `packages.catalog` are added at once), `ask`, `allow`; everything else becomes an `approval` inbox item (gate
   `package_install`) whose approval adds the packages to the project list (audited as the answering owner); a
   rejection ends the wait with exit 1. The vibem-mcp tools (`pkg_search`, `pkg_list`, `pkg_install`) come with the
@@ -5717,16 +5745,17 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   the derived profiles, so an upgrade never removes a package.
 - **Agent requests.** `vibem tool add <name|attr…>` inside a run (and `vibem pkg install`, its alias) calls
   `POST /tools/requests` (alias `POST /packages/requests`) and waits as today. The policy key is
-  `tools.agent_policy` (null = `packages.agent_policy`, owner-only like before): `catalog` adds the packages on the
+  `tools.agent_policy` (owner-only like before; since VM-1732 the only one: `packages.agent_policy` migrated into it): `catalog` adds the packages on the
   agent allowlist `packages.catalog` at once and asks for the rest; `ask`; `allow`. The allowlist stays a list of its
   own and is not the tool catalog: the seed catalog has tools (scanners, SDKs) that agents should not add unasked, so
   the auto-allowed set does not change. An added or approved request lists the packages in the project's
   `tools.project` (as catalog names where a `nix` entry has the attribute, else `nix:<attr>`).
 - **What stays Nix machinery** (shown under Tools → Advanced (Nix), keys unchanged): `packages.nixpkgs`,
-  `packages.channel`, `packages.pins` (per-attribute commit), the agent allowlist `packages.catalog`, update nixpkgs
-  with the version diff, `package_sync`,
-  `package_gc`, store usage. A tool's pin in the UI writes `tools.pins` for `tool` entries and `packages.pins` for
-  `nix` entries.
+  `packages.channel`, the agent allowlist `packages.catalog`, update nixpkgs with the version diff, `package_sync`,
+  `package_gc`, store usage, and the list of pinned packages. **One pin list** (VM-1732): `tools.pins` holds a tool
+  version for `tool` entries and a 40-hex nixpkgs commit for a package's attribute (the value tells which,
+  `pinKind`); readers of tool versions ignore commits and the Nix profiles read only commits. `packages.pins` is
+  migrated into it.
 - **Rights do not change.** Who may patch `packages.shared`/`packages.project` today may edit `tools.preinstall` /
   `tools.project`. Custom catalog entries stay owner-only (`POST /tools/catalog/custom`). `tools.agent_policy` joins
   the owner-only security keys (§5, task 306) in place of `packages.agent_policy`.
@@ -5757,8 +5786,15 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   tool add`.
 - Split: contract VM-871 → config model VM-872 → migration VM-873, CLI VM-874, UI VM-875 (design VM-877) → prompts
   and docs VM-876.
-- Implemented so far (task VM-872): config `tools.project`, `tools.agent_policy` (nullable; resolved per layer before
-  `packages.agent_policy`, so a project's stricter legacy value is not overridden by a global new one), `nix:<attr>`
+- **One agent policy and one pin list (VM-1732).** The startup config sweep (and every patch) migrates per layer:
+  `packages.agent_policy` → that layer's `tools.agent_policy` (a value the layer already has there wins; a stored
+  `tools.agent_policy: null`, which meant "the older setting", goes, so the layer inherits), `packages.pins` → that
+  layer's `tools.pins` (a key it already pins there keeps its value); each change is in the layer's migration notice.
+  The effective policy and pins are what they were, so runs get the same tools and packages. `tools.agent_policy` is
+  no longer nullable (default `catalog`). `tools.require` stays the only require list (Nix packages have none). The
+  legacy package lists keep their owner-run migration below.
+- Implemented so far (task VM-872): config `tools.project`, `tools.agent_policy` (then nullable and resolved per
+  layer before `packages.agent_policy`; one key since VM-1732), `nix:<attr>`
   entries and 500 entries in `tools.preinstall`; derived shared/project profiles (unioned with the legacy lists) and
   `package_sync` on `tools.project` changes; the `tool_preinstall` job reports `nix:` entries as `packages`;
   `GET`/`POST /tools/list` (`packages/master/src/tools/list.ts`) and `POST /tools/requests`; agent requests and their
@@ -7626,9 +7662,9 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci, repo?,
-  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path, field?,
-  version, bump?, files, workflow, inputs?}` (`run_ci`, VM-1563), run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci|wait_ci,
+  repo?, integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path,
+  field?, version, bump?, files, workflow, inputs?, run_id?, sha?}` (`run_ci`, VM-1563; `wait_ci`, VM-1846), run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -7677,13 +7713,25 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a file name such as `nightly.yml`
   with a manual trigger — GitHub `workflow_dispatch`, the integration needs Actions: Read and write) on the branch
   `ref` with `inputs` (≤ 20 strings); outputs `run_id` (empty when the host does not name the run yet) and `url`;
-  hosts without CI dispatch fail the step. The
-  reference uses (docs/RELEASING.md, VM-1388, VM-1479):
+  hosts without CI dispatch fail the step. `wait_ci {workflow, ref, run_id?, sha?}` (VM-1846): waits until a CI
+  workflow run completes — the run `run_id` (digits or a placeholder, usually `{{steps.<run_ci step>.outputs.run_id}}`;
+  an unknown run fails the step, one that fills empty too), else the newest run of `workflow` on the branch `ref` (of
+  the commit `sha` when given; while none is listed it keeps waiting: the push run of a merge appears seconds later).
+  It reads the run every 30 s until the step's `timeout_minutes` ends it (set it: the default 15 is short for a
+  Nightly), logs each state change with the run's URL and asks again after a host outage (`unavailable`, at most 10 in
+  a row; other errors fail the step); a conclusion other than `success` fails the step with `<workflow> run <id> ended
+  <conclusion> (failed: <jobs>): <url>`. Outputs `run_id`, `conclusion`, `url`, `sha` and `tags`: the tags at the
+  run's commit, space-separated (`GitProvider.tagsAt`; GitHub: the tag refs, annotated ones dereferenced; empty on
+  hosts without it), e.g. the `X.Y.Z-nightly.YYYYMMDD` the Images run of a main push wrote. A safe wait: mark it
+  `resume_after_restart`. The
+  reference uses (docs/RELEASING.md, VM-1388, VM-1479, VM-1846):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
   package.json on main → tag free → CI of main green → tag that checked commit → develop to the next patch; manual,
   approval on) and `docs/pipelines/set-version.yaml` (`VERSION` on develop, a minor or major bump; manual, approval
-  on). The fields take placeholders
+  on) and `docs/pipelines/release-nightly.yaml` (a forced Nightly on develop → wait for it → the nightly-promote steps
+  → wait for the Images run of main's new head; it ends with the pre-release tag in that step's `tags` or fails at
+  the step whose CI run is not green, with its URL; manual, no approval, no deploy step). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`

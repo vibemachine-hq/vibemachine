@@ -4644,7 +4644,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/packages/requests',
     summary:
-      'An agent asks for packages for its project: packages.agent_policy decides — added at once (allow, catalog ' +
+      'An agent asks for packages for its project: tools.agent_policy decides — added at once (allow, catalog ' +
       'packages) or an approval inbox item (gate package_install) whose approval adds them (task 305)',
     tags: ['nodes'],
     scopes: [O, C, R],
@@ -4705,7 +4705,7 @@ const nodeRoutes = defineRoutes({
   pinPackage: {
     method: 'POST',
     path: '/packages/pins',
-    summary: 'Keep a package at a nixpkgs commit (config packages.pins), or unpin it with revision null',
+    summary: 'Keep a package at a nixpkgs commit (config tools.pins, VM-1732), or unpin it with revision null',
     tags: ['nodes'],
     scopes: [O, CG],
     body: PackagePinRequest,

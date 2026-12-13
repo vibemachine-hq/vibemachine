@@ -238,6 +238,11 @@ export const RunStamps = named(
      * again (`retry_at`). `next_at` is set while the run waits `queued` for its next dispatch, null otherwise. Absent
      * when it had none.
      */
+    /**
+     * The start named the run's node (by hand, the lane's node or a danger session's, VM-1813): automatic setup retries
+     * keep it instead of trying another node. Absent otherwise.
+     */
+    node_pinned: z.boolean().optional(),
     setup_retry: z
       .object({
         attempts: z.array(

@@ -356,6 +356,7 @@ import {
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService, type TaskActor } from './tasks/index.js';
 import { unclaimedReview } from './tasks/test-scope.js';
+import { isVariant } from './tasks/design-variants.js';
 import {
   InlineSecrets,
   redactExceptSecretInputs,
@@ -3092,8 +3093,11 @@ export async function buildApp({
       // (VM-1540: not those behind a held merge or a pending dependency).
       testBacklog: (projectId: string) =>
         Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
-      // Side modes (VM-112): a side run starts only when a task of its types is ready.
-      sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
+      // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `modes.design.concurrency`.
+      variantRuns: (project) =>
+        (['queued', 'starting', 'running', 'idle'] as const)
+          .flatMap((status) => db.repos.runs.list({ project_id: project.id, status, mode: 'dev' }))
+          .filter((r) => r.task_ids.some((id) => [db.repos.tasks.get(id)].some((t) => t && isVariant(t)))).length,
       // Design variants (VM-504): splits designs into variant subtasks and lists those to start, one run each.
       designVariants: (project, preview) =>
         new TaskService({ db, ...(bus ? { events: bus } : {}) })

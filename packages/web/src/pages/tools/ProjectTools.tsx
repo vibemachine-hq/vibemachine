@@ -5,6 +5,7 @@
  * once through `POST /tools/list`) and the agent request policy (`tools.agent_policy`, owner-only).
  */
 import type { Project } from '@vibem/shared';
+import { pinsOfKind } from '@vibem/shared';
 import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -72,9 +73,8 @@ export function ProjectTools({
   const source = rows.find((r) => r.path === 'tools.project')?.source;
   const platform = (configValue(rows, editing, 'tools.preinstall') as string[] | undefined) ?? [];
   const exclude = (configValue(rows, editing, 'tools.exclude') as Record<string, string[]> | undefined) ?? {};
-  const pins = (configValue(rows, editing, 'tools.pins') as Record<string, string> | undefined) ?? {};
+  const pins = pinsOfKind(configValue(rows, editing, 'tools.pins') as Record<string, string> | undefined, 'version');
   const policy = configValue(rows, editing, 'tools.agent_policy') as string | null | undefined;
-  const legacyPolicy = configValue(rows, editing, 'packages.agent_policy') as string | undefined;
   const policyRow = rows.find((r) => r.path === 'tools.agent_policy');
   const tools = catalog.data?.tools ?? [];
   const set = (next: string[]) => stageValue(rows, editing, 'tools.project', next);
@@ -305,7 +305,7 @@ export function ProjectTools({
             </span>
             <Segmented
               label="When an agent asks for a tool"
-              value={policy ?? legacyPolicy ?? 'catalog'}
+              value={policy ?? 'catalog'}
               options={['catalog', 'ask', 'allow'] as const}
               labels={AGENT_POLICY_LABEL}
               onChange={(v) => stageValue(rows, editing, 'tools.agent_policy', v)}

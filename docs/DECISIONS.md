@@ -5197,3 +5197,21 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   queue cap, which `cycle.size` set, is a fixed 20 (`TEST_RUN_MAX_TASKS`). Stored cycles keep their table; new ones get
   size 0 and close when a test pass starts. vibe-machine's project layer (`parallel {dev_runs 4, test_sessions 2}`,
   `cycle {size 30, max_hours 2}`) migrates to `workflow {parallel, 4, 2}` + `cycle {max_hours 2}` with a notice.
+- 2026-12-13 (task VM-1732, owner request, plan 01M9QSTD23Q55DE41YN5VA2ARD): **one agent policy and one pin list for
+  tools and packages.** `packages.agent_policy` is migrated into `tools.agent_policy` (no longer nullable, default
+  `catalog`) and `packages.pins` into `tools.pins`, whose value tells what it pins: an exact version pins a tool, a
+  40-hex nixpkgs commit pins a package's attribute (`pinKind`). The startup sweep rewrites each layer with a notice;
+  the effective policy and pins do not change, so runs get the same tools and packages. One merged tools-and-packages
+  list was declined by the owner the same day (memory 01M9QSY9), so the Tools section keeps its views (Tools /
+  Projects / Advanced (Nix), VM-875) with the duplicated knobs made one; `tools.require` already was the only require
+  list, and the legacy `packages.shared`/`packages.project` lists keep their owner-run migration (`vibem tool migrate`,
+  VM-873).
+- 2026-12-13 (task VM-1839, part 1 of VM-1727, owner plan 01M9QSTD23Q55DE41YN5VA2ARD): **Research and design tasks
+  run in dev runs; a dev run keeps one kind of work.** The scheduler no longer starts research/design runs: dev runs
+  take those tasks, and the task's type picks the rules (harness steps, `write_paths`, guards, filing, design review)
+  from the existing `modes.research` / `modes.design` entries until VM-1840 moves them. Choices made here: a dev run's
+  kind is its first task's, and it takes and starts only tasks of that kind, so the path guard can judge the whole
+  run branch at its end like a side run's; for the same reason its review does not merge per task (`skipped`), the
+  run end merges after the guard. A dev run started for such a task gets the kind's model (until the model table has
+  type rows); one that picks it up later keeps its own. Design variants keep their slot (`modes.design.concurrency`)
+  and start dev runs with the variant's profile. Runs recorded in mode research/design keep their mode and rules.

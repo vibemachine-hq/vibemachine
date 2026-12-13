@@ -654,8 +654,8 @@ describe('the mode that takes a task type (VM-1617)', () => {
     );
     expect(audit.code, audit.err.join('\n')).toBe(0);
     expect(audit.out.slice(1)).toEqual([
-      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
-      expect.stringMatching(/^hint: a research task goes to a research run, .* files them as dev tasks/),
+      'mode: research → dev run (research rules): writes only docs/proposals/**, docs/research/**',
+      expect.stringMatching(/^hint: a research task goes to a dev run of research work, .* files them as dev tasks/),
     ]);
     const k = keyOf(audit.out);
     const set = await vibem(['task', 'set', k, '--type', 'chore'], { env });
@@ -667,7 +667,7 @@ describe('the mode that takes a task type (VM-1617)', () => {
       env,
     });
     expect(question.out.slice(1)).toEqual([
-      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
+      'mode: research → dev run (research rules): writes only docs/proposals/**, docs/research/**',
     ]);
   });
 });
