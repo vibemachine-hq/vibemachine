@@ -95,7 +95,8 @@ export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?:
         onKeyDown={(event) => {
           if (event.key === 'Escape') setOpen(false);
         }}
-        className="rounded-sm underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-blue"
+        // Phones get a 44 px tall touch area around the one-line term (VM-1879, the sweep's touch-target rule).
+        className="rounded-sm underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-blue max-md:relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[13px] max-md:after:content-['']"
       >
         {children ?? entry.label}
       </button>
