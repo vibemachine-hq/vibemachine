@@ -12,8 +12,6 @@
  * open across a reload until it is finished or skipped; the dashboard checklist takes over from there.
  */
 import {
-  isSshRemoteUrl,
-  repoRemoteProblem,
   type Account,
   type AuthMe,
   type AuthSetupInfo,
@@ -31,7 +29,7 @@ import { loginConfirmed } from '../pages/AccountLogins.js';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { FinishLoginDialog } from '../pages/FirstRunChecklist.js';
 import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
-import { TemplatePicker, useTemplates } from '../pages/templates/Templates.js';
+import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from '../pages/FirstProjectFields.js';
 import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
 import { Logo } from '../shell/Logo.js';
 import { SecretField } from '../ui/SecretField.js';
@@ -131,52 +129,6 @@ export function setupDefaultsBody(d: SetupDefaults): {
   };
 }
 
-/** A repo name from a remote URL (`https://host/me/app.git` → `app`), for an existing repository (VM-1657). */
-export function repoNameFromUrl(url: string): string {
-  const last =
-    url
-      .trim()
-      .replace(/\/+$/, '')
-      .replace(/\.git$/, '')
-      .split(/[/:]/)
-      .pop() ?? '';
-  const name = last.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64);
-  return name || 'app';
-}
-
-export interface FirstProjectForm {
-  source: 'new' | 'existing';
-  name: string;
-  url: string;
-  credential: SecretInput | null;
-  template: string;
-  sample: boolean;
-}
-
-/** The `POST /projects` body of the first project, or why it cannot be sent yet (VM-1657). */
-export function firstProjectBody(f: FirstProjectForm): { body: Record<string, unknown> } | { problem: string } {
-  const name = f.name.trim();
-  if (!name) return { problem: 'Name the project.' };
-  const body: Record<string, unknown> = { name, ...(f.template !== 'generic' ? { template: f.template } : {}) };
-  if (f.sample) body.sample_task = true;
-  if (f.source === 'existing') {
-    const url = f.url.trim();
-    if (!url) return { problem: 'Paste the repository URL.' };
-    const problem = repoRemoteProblem(url);
-    if (problem) return { problem };
-    const value =
-      f.credential && typeof f.credential === 'object' && 'value' in f.credential ? f.credential.value.trim() : '';
-    body.repos = [
-      {
-        name: repoNameFromUrl(url),
-        role: 'code',
-        remote: url,
-        ...(value && !isSshRemoteUrl(url) ? { credential: { value } } : {}),
-      },
-    ];
-  }
-  return { body };
-}
 const PASSWORD_MIN = 8;
 
 const PRESET_LABELS: Record<Preset, string> = {
@@ -400,7 +352,12 @@ export function SetupWizard({
         </header>
         <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
           {step === 0 ? (
-            <CodeStep code={code} setCode={setCode} error={setup.isError && isCodeError(setup.error)} />
+            <CodeStep
+              code={code}
+              setCode={setCode}
+              error={setup.isError && isCodeError(setup.error)}
+              installKind={info.data?.install_kind ?? null}
+            />
           ) : step === 1 ? (
             <PasswordStep
               password={password}
@@ -423,7 +380,7 @@ export function SetupWizard({
           ) : step === SETUP_STEP + 1 ? (
             <AccountStep />
           ) : step === SETUP_STEP + 2 ? (
-            <ProjectStep
+            <FirstProjectFields
               form={project}
               setForm={setProject}
               problem={'problem' in projectBody ? projectBody.problem : null}
@@ -571,18 +528,38 @@ function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number>
 
 /** Where the master prints its setup code: the compose service log or the native unit's journal (VM-622). */
 // One command per install kind (VM-1658), the same in INSTALL.md and the README.
-export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'setup code'";
-export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'setup code'";
+export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'Setup code:'";
+export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'Setup code:'";
 
-function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string) => void; error: boolean }) {
+function CodeStep({
+  code,
+  setCode,
+  error,
+  installKind,
+}: {
+  code: string;
+  setCode: (v: string) => void;
+  error: boolean;
+  installKind: AuthSetupInfo['install_kind'] | null;
+}) {
   return (
     <>
       <h2 className="text-[16px] font-[650]">Enter the setup code</h2>
       <p className="text-tx2">It proves you are the one who installed this master. Find it in the master log:</p>
-      <p className="text-[12px] text-tx3">Docker Compose install</p>
-      <CommandBlock text={COMPOSE_LOG_CMD} label="Docker Compose log command" wrap="words" />
-      <p className="text-[12px] text-tx3">Native install (systemd)</p>
-      <CommandBlock text={NATIVE_LOG_CMD} label="native install log command" wrap="words" />
+      {installKind ? (
+        <>
+          <p className="text-[12px] text-tx3">
+            {installKind === 'native' ? 'Native install (systemd)' : 'Docker Compose install'}
+          </p>
+          <CommandBlock
+            text={installKind === 'native' ? NATIVE_LOG_CMD : COMPOSE_LOG_CMD}
+            label={installKind === 'native' ? 'Native install log command' : 'Docker Compose log command'}
+            wrap="words"
+          />
+        </>
+      ) : (
+        <p className="text-[12px] text-tx3">Checking the install type…</p>
+      )}
       <label className="vm-label mt-2 block" htmlFor="setup-code">
         Setup code
       </label>
@@ -1010,120 +987,6 @@ function AccountRow({ account: a }: { account: Account }) {
       )}
       {login ? <FinishLoginDialog account={a} onClose={() => setLogin(false)} /> : null}
     </li>
-  );
-}
-
-/** Step 6 (VM-1657): a new project or an existing repository, a template and its sample task. */
-function ProjectStep({
-  form,
-  setForm,
-  problem,
-}: {
-  form: FirstProjectForm;
-  setForm: (f: FirstProjectForm) => void;
-  problem: string | null;
-}) {
-  const templates = useTemplates();
-  const sample = templates.data?.find((t) => t.name === form.template)?.sample_task ?? null;
-  const edit = (patch: Partial<FirstProjectForm>) => setForm({ ...form, ...patch });
-  const url = form.url.trim();
-  const ssh = url !== '' && isSshRemoteUrl(url);
-  const urlProblem = url ? (repoRemoteProblem(url) ?? null) : null;
-  return (
-    <>
-      <h2 className="text-[16px] font-[650]">First project</h2>
-      <p className="text-tx2">A project holds the tasks, the runs and the repositories they work on.</p>
-      <fieldset className="flex flex-wrap gap-2" aria-label="Project source">
-        {(
-          [
-            ['new', 'New project', 'Repositories are created for it.'],
-            ['existing', 'Existing repository', 'Agents work on a repository you already have.'],
-          ] as const
-        ).map(([key, label, hint]) => (
-          <label
-            key={key}
-            className={`flex min-w-[220px] flex-1 cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
-              form.source === key
-                ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]'
-                : 'border-bd'
-            }`}
-          >
-            <input
-              type="radio"
-              name="project-source"
-              className="mt-1 size-4 shrink-0 accent-[var(--ac)]"
-              checked={form.source === key}
-              onChange={() => edit({ source: key })}
-            />
-            <span className="flex flex-col gap-0.5">
-              <span className="font-semibold">{label}</span>
-              <span className="text-[12px] text-tx2">{hint}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <label className="flex flex-col gap-1 text-[12px] text-tx2">
-        Name
-        <input
-          className={field}
-          value={form.name}
-          maxLength={200}
-          placeholder="e.g. Sync Music"
-          autoComplete="off"
-          onChange={(e) => edit({ name: e.target.value })}
-        />
-      </label>
-      {form.source === 'existing' ? (
-        <div className="flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3">
-          <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            Repository URL
-            <input
-              className={`${field} font-mono`}
-              value={form.url}
-              placeholder="https://git.example.com/me/app.git"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => edit({ url: e.target.value })}
-              aria-invalid={urlProblem !== null}
-            />
-            {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
-          </label>
-          {ssh ? (
-            <p className="text-[12px] text-tx2">
-              SSH remotes use the project&apos;s deploy key: add it to the repository from the project&apos;s Settings ›
-              Repos after creating it (write access for pushes).
-            </p>
-          ) : (
-            <SecretField
-              label="Credential"
-              value={form.credential}
-              onChange={(credential) => edit({ credential })}
-              placeholder="Paste user:password or a token"
-              hint="For private http(s) repositories; leave empty for public ones. Only the node uses it."
-              pasteOnly
-            />
-          )}
-        </div>
-      ) : null}
-      <TemplatePicker value={form.template} onChange={(template) => edit({ template })} />
-      {sample ? (
-        <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
-            checked={form.sample}
-            onChange={(e) => edit({ sample: e.target.checked })}
-          />
-          <span className="flex flex-col gap-0.5">
-            <span>
-              Add a sample first task: <b className="font-semibold">{sample.title}</b>
-            </span>
-            <span className="text-[12px] text-tx3">{sample.description}</span>
-          </span>
-        </label>
-      ) : null}
-      {problem && (form.name.trim() || form.url.trim()) ? <p className="text-[12px] text-tx3">{problem}</p> : null}
-    </>
   );
 }
 

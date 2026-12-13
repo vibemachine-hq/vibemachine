@@ -15,6 +15,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -159,7 +160,7 @@ export function LaneBadge({ lane }: { lane: Pick<LaneView, 'key'> | null }) {
         ...(tone.outline ? { boxShadow: `inset 0 0 0 1px ${color}` } : {}),
       }}
     >
-      {lane ? `lane ${lane.key}` : 'main stream'}
+      {lane ? <GlossaryTerm term="lane">{`lane ${lane.key}`}</GlossaryTerm> : 'main stream'}
     </span>
   );
 }

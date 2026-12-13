@@ -13,7 +13,7 @@ import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { ago, fullTime } from '../ui/format.js';
+import { ago, fullTime, until } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
@@ -544,7 +544,7 @@ function JobDrawer({
           {job.next_attempt_at && job.status === 'queued' ? (
             <>
               <dt className="text-tx3">Next attempt</dt>
-              <dd title={fullTime(job.next_attempt_at)}>{new Date(job.next_attempt_at).toLocaleString()}</dd>
+              <dd title={fullTime(job.next_attempt_at)}>{until(job.next_attempt_at)}</dd>
             </>
           ) : null}
         </dl>

@@ -21,6 +21,7 @@ export type HistoryRecorder = (input: {
   version: number;
   op: 'create' | 'update' | 'delete';
   data: object;
+  reason?: string;
 }) => void;
 
 /** Drops keys whose value is `undefined`, so partial patches only touch the given columns. */

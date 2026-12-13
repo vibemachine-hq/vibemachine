@@ -15,6 +15,7 @@ export interface ConfigChange {
   /** The layer's value after (undefined = removed from this layer). */
   after: unknown;
   actor: string;
+  reason?: string | null;
   at: string;
   /** The version the change made. */
   version: number;
@@ -62,7 +63,7 @@ export function configChanges(entries: readonly HistoryEntry[], limit = 50): Con
       const before = a.get(path);
       const after = b.get(path);
       if (JSON.stringify(before) === JSON.stringify(after)) continue;
-      out.push({ path, before, after, actor: entry.actor, at: entry.at, version: entry.version });
+      out.push({ path, before, after, actor: entry.actor, reason: entry.reason, at: entry.at, version: entry.version });
     }
   }
   return out.slice(0, limit);
