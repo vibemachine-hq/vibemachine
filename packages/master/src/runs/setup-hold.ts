@@ -100,12 +100,17 @@ export class SetupHoldMonitor {
     return hold;
   }
 
-  /** After a run ended: holds the loop on the second identical setup failure in a row. */
+  /**
+   * After a run ended: holds the loop on the second identical setup failure in a row. `held` is also true for a setup
+   * failure while a hold is already active (a manual run that fails the same way): the hold covers it, so no other
+   * monitor (the stall check) reports the same runs again (VM-1806).
+   */
   check(ended: Run): { held: boolean } {
     if (!isSetupFailure(ended)) return { held: false };
     const { repos } = this.opts;
     const project = repos.projects.get(ended.project_id);
-    if (!project || this.heldBy(project)) return { held: false };
+    if (!project) return { held: false };
+    if (this.heldBy(project)) return { held: true };
     const since = this.lastHold(project.id)?.at;
     const recent = repos.runs
       .list({ project_id: project.id })

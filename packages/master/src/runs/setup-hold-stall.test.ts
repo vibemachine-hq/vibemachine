@@ -1,19 +1,18 @@
-// Bug hunt 2026-12-13 (wave 2, inbox2): while a setup-failure hold is active, a further setup failure (a manual run
-// the owner starts to check the fix, which fails the same way) goes past `setupHold.check` (held: false, because the
-// hold already exists) and app.ts then runs the stall check: the same setup-failed runs open a second `blocked` item
-// ("3 runs without progress") with its own 60 min cooldown. Answering "Resume" on the setup hold then leaves the
-// project paused by the stall cooldown — the owner's resume does not resume.
-// Wiring copied from packages/master/src/app.ts afterEnd: recordProgress, then
+// One inbox item per cause (VM-1806, found by the bug hunt 2026-12-13): while a setup-failure hold is active, a
+// further setup failure (a manual run the owner starts to check the fix, which fails the same way) is covered by the
+// hold, so the stall check does not open a second `blocked` item for the same runs; and runs a setup hold reported do
+// not count towards a stall after the owner's Resume.
+// Wiring as in packages/master/src/app.ts afterEnd: recordProgress, then
 //   if (!setupHold?.check(run).held) stallMonitor?.check(run);
 import type { InboxCreate, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { InboxService } from '../../../../packages/master/src/inbox/index.js';
-import { TaskService } from '../../../../packages/master/src/tasks/index.js';
-import { SetupHoldMonitor } from '../../../../packages/master/src/runs/setup-hold.js';
-import { StallMonitor } from '../../../../packages/master/src/runs/stall.js';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { InboxService } from '../inbox/index.js';
+import { TaskService } from '../tasks/index.js';
+import { SetupHoldMonitor } from './setup-hold.js';
+import { StallMonitor } from './stall.js';
 
 let mdb: MasterDatabase;
 let inbox: InboxService;
@@ -66,7 +65,7 @@ describe('setup hold + stall (inbox2)', () => {
 
     setupFailure(); // the owner's manual run, same error, while held
     // One inbox item per cause (app.ts comment; SPEC §6.4): the hold already covers these runs.
-    expect.soft(blocked().map((i) => i.title)).toEqual(['Loop: runs fail before the agent starts']);
+    expect(blocked().map((i) => i.title)).toEqual(['Loop: runs fail before the agent starts']);
 
     // The owner fixes it and answers Resume on the setup hold: the loop may run again.
     const hold = blocked().find((i) => i.title.includes('fail before the agent starts'))!;
@@ -84,7 +83,7 @@ describe('setup hold + stall (inbox2)', () => {
 
     setupFailure(); // the fix did not work: one more failure after the resume
     // Counting restarts after the hold (setup-hold.ts: "Runs before the last hold do not count again"): one failure
-    // is no new cause yet, and the two held runs were reported already. Instead a stall pauses the project 60 min.
+    // is no new cause yet, and the two held runs were reported already: no stall pause either.
     expect(blocked().map((i) => i.title)).toEqual([]);
     expect(stall.cooldownUntil(project)).toBeNull();
   });
