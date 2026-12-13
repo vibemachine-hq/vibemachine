@@ -7,6 +7,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { FirstProjectFields, type FirstProjectForm } from './FirstProjectFields.js';
 import { currentTab, ProjectPage, projectKey, projectTabs, taskPageRef } from './ProjectPage.js';
 import { movedTab } from './ProjectFrame.js';
 import {
@@ -240,6 +241,32 @@ describe('new project dialog (task 413)', () => {
       <NewProjectDialog onClose={() => undefined} />,
     );
     expect(single).not.toContain('Git provider');
+  });
+});
+
+describe('new project dialog from the first-run checklist (VM-1859)', () => {
+  it('offers the shared new and existing repository choices', () => {
+    const html = render('/projects', () => undefined, <NewProjectDialog onClose={() => undefined} />);
+    expect(html).toContain('aria-label="Project source"');
+    expect(html).toContain('New project');
+    expect(html).toContain('Existing repository');
+    expect(html).not.toContain('Repository URL');
+
+    const existing: FirstProjectForm = {
+      source: 'existing',
+      name: 'Shop',
+      url: 'https://git.example.com/team/shop.git',
+      credential: null,
+      template: 'generic',
+      sample: false,
+    };
+    const form = render(
+      '/projects',
+      () => undefined,
+      <FirstProjectFields form={existing} setForm={() => undefined} problem={null} intro={false} showSample={false} />,
+    );
+    expect(form).toContain('Repository URL');
+    expect(form).toContain('Credential');
   });
 });
 

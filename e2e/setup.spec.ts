@@ -77,7 +77,7 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   // Both installs (VM-622): the compose log and the native unit's journal; no word of a command is split across lines.
   for (const label of ['Docker Compose log command', 'native install log command']) {
     const block = page.getByLabel(label, { exact: true });
-    await expect(block).toContainText("grep 'setup code'");
+    await expect(block).toContainText("grep 'Setup code:'");
     const split = await block.evaluate((pre) => {
       const node = pre.firstChild!;
       const text = node.textContent ?? '';

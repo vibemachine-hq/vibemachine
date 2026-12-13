@@ -94,10 +94,15 @@ describe('search helpers (task 72)', () => {
       { text: 'cart', mark: true },
       { text: '*', mark: false },
     ]);
-    // A pair cut by the snippet, globs and spaced asterisks stay as they are.
+    // The half of a pair the snippet cut off goes too (VM-1823); globs and spaced asterisks stay as they are.
     expect(splitHighlights(`…badge** ${m('cart')}`)).toEqual([
-      { text: '…badge** ', mark: false },
+      { text: '…badge ', mark: false },
       { text: 'cart', mark: true },
+    ]);
+    expect(splitHighlights(`see **${m('cart')} badge…`)).toEqual([
+      { text: 'see ', mark: false },
+      { text: 'cart', mark: true },
+      { text: ' badge…', mark: false },
     ]);
     expect(splitHighlights('src/** and 2 ** 3')).toEqual([{ text: 'src/** and 2 ** 3', mark: false }]);
     // Unclosed or stray delimiters are dropped, their text stays plain.
@@ -108,6 +113,21 @@ describe('search helpers (task 72)', () => {
     ]);
     expect(splitHighlights('')).toEqual([]);
     expect(splitHighlights('plain')).toEqual([{ text: 'plain', mark: false }]);
+  });
+
+  it('an inbox digest snippet cut inside bold and a link reads as plain text (VM-1823)', () => {
+    const m = (t: string) => `\uE000${t}\uE001`;
+    const parts = splitHighlights(
+      `…done** (1) [milestone M1 done: ${m('Playlist')} export — длинное название этапа](/projects/sync…`,
+    );
+    expect(parts.map((p) => p.text).join('')).toBe(
+      '…done (1) milestone M1 done: Playlist export — длинное название этапа…',
+    );
+    expect(parts.find((p) => p.mark)?.text).toBe('Playlist');
+    expect(plainMarkdown('…M1 export](/projects/sync-music/milestones) and more')).toBe('…M1 export and more');
+    expect(plainMarkdown('1 merge · [milestone M1 do…')).toBe('1 merge · milestone M1 do…');
+    expect(plainMarkdown('[a](/x) and [b](/y)')).toBe('a and b');
+    expect(plainMarkdown('arr[0] = x')).toBe('arr[0] = x');
   });
 
   it('links each hit type to its screen', () => {

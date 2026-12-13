@@ -91,7 +91,7 @@ runtime as it was. To move it to the system user, run the newer bundle's `instal
 chowned to it, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
 host-runtime runs stop, as a service user cannot start them.
 
-The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'setup code'`. Change a setting in the
+The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'Setup code:'`. Change a setting in the
 `.env` file, then `systemctl restart vibemachine-master` (or `vibemachine-node`).
 
 ## Upgrade

@@ -65,6 +65,8 @@ export const AuthSetupInfo = named(
   'AuthSetupInfo',
   z.object({
     tools: ToolCatalog.shape.tools,
+    /** How this master is installed so the wizard can show one working setup-code log command. */
+    install_kind: z.enum(['compose', 'native']),
     /** Names pre-selected by default (`recommended` resolved, or `VIBEM_SETUP_TOOLS`). */
     default_tools: z.array(z.string()),
     git: z.object({

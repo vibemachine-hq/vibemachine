@@ -4,7 +4,13 @@ import type { HistoryEntry } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { ConfigChangesProvider, FieldChangeLine, RecentChangesPanel, type ConfigChanges } from './ConfigChanges.js';
+import {
+  ConfigChangesProvider,
+  defaultValueText,
+  FieldChangeLine,
+  RecentChangesPanel,
+  type ConfigChanges,
+} from './ConfigChanges.js';
 import {
   changedBy,
   changeOf,
@@ -27,6 +33,7 @@ const globalV = (version: number, data: object, actor = 'owner', hoursAgo = 1): 
   op: version === 1 ? 'create' : 'update',
   data: { data, version } as never,
   actor,
+  reason: version === 4 ? 'Use the safer policy for the rollout.' : null,
   event_seq: null,
   at: at(hoursAgo),
 });
@@ -99,8 +106,8 @@ describe('configChanges (VM-1751)', () => {
 
   it('names who changed it', () => {
     expect(changedBy('owner')).toBe('owner');
-    expect(changedBy('controller:global')).toBe('global controller');
-    expect(changedBy('controller:01M9ABC')).toBe('controller');
+    expect(changedBy('controller:global')).toBe('Controller');
+    expect(changedBy('controller:01M9ABC')).toBe('project controller');
     expect(changedBy('run:01M9QXAV5QDHEHCRRHCC935X1P')).toBe('run 935X1P');
     expect(changedBy('migration')).toBe('migration');
     expect(changedBy('system:config-migration')).toBe('migration');
@@ -165,9 +172,10 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html).toContain('Recent changes');
     expect(html).toContain('network.policy');
     expect(html).toMatch(/filtered<\/span>.*→.*open/s);
-    expect(html).toContain('global controller · 1 h ago');
+    expect(html).toContain('Controller · 1 h ago');
     expect(html).toContain('owner-only');
-    expect(html).toContain('inherited');
+    expect(html).toContain('Use the safer policy for the rollout.');
+    expect(html).toContain('not set in this layer');
     expect(html.match(/>Revert</g)).toHaveLength(2);
     expect(html).toContain('href="/activity/history?entity=config"');
   });
@@ -185,6 +193,11 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     const html = render(ctx({ changes: [change] }), <RecentChangesPanel />);
     expect(html).toContain(`title="${long}"`);
     expect(html).toContain(`>${long.slice(0, 160)}…<`);
+  });
+
+  it('explains the default value a global revert inherits', () => {
+    expect(defaultValueText('modes.dev.effort')).toBe('medium (default)');
+    expect(defaultValueText('unknown.path')).toBe('the default');
   });
 
   it('empty, loading and error states', () => {
@@ -212,7 +225,7 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
 
   it('the field line names who and when with Revert; nothing for an unchanged key or outside a provider', () => {
     const html = render(ctx(), <FieldChangeLine path="network.policy" />);
-    expect(html).toContain('Changed 1 h ago by global controller');
+    expect(html).toContain('Changed 1 h ago by Controller');
     expect(html).toContain('aria-label="Revert');
     expect(render(ctx(), <FieldChangeLine path="cycle.size" />)).toBe('');
     expect(renderToString(<FieldChangeLine path="network.policy" />)).toBe('');

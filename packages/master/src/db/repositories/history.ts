@@ -16,6 +16,7 @@ export interface HistoryRecord {
   op: HistoryOp;
   data: JsonObject;
   actor: string;
+  reason: string | null;
   event_seq: number | null;
   at: string;
 }
@@ -27,6 +28,7 @@ export interface HistoryInput {
   version: number;
   op: HistoryOp;
   data: object;
+  reason?: string;
 }
 
 /** Entity history (SPEC §17.18). `actor` defaults to the context's actor (the request's caller, else `system`). */
@@ -42,6 +44,7 @@ export function historyRepository({ db, now, actor }: RepoContext & { actor?: ()
           op: input.op,
           data: JSON.parse(JSON.stringify(input.data)) as JsonObject,
           actor: actor?.() ?? 'system',
+          reason: input.reason ?? null,
           event_seq: null,
           at: now(),
         })

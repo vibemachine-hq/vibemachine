@@ -10,6 +10,7 @@
  * moves are refused before any request, with the reason shown.
  */
 import { nodeDownText } from '../../ui/nodeDown.js';
+import { GlossaryTerm } from '../../ui/Glossary.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   InboxItem,
@@ -595,10 +596,14 @@ function Toolbar({
             placeholder="Search"
             value={filter.q}
             onChange={(e) => set('q', e.target.value)}
-            className="h-11 w-full rounded-md border border-bd bg-s1 pr-16 pl-8 text-[13px] text-tx placeholder:text-tx3"
+            className="h-11 w-full rounded-md border border-bd bg-s1 pr-8 pl-8 text-[13px] text-tx placeholder:text-tx3"
           />
-          {/* The bare number fits a 390 px row next to the placeholder; the full text is for screen readers. */}
-          <span className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3" aria-hidden="true">
+          {/* Keep the compact count visible; its title and screen-reader text explain the number. */}
+          <span
+            className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3"
+            aria-hidden="true"
+            title={countText}
+          >
             {count === total ? total : `${count}/${total}`}
           </span>
           <span className="sr-only">{countText}</span>
@@ -773,7 +778,7 @@ export function FiltersPanel({
   stuck: number;
 }) {
   const select = 'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
-  const field = (label: string, control: ReactNode) => (
+  const field = (label: ReactNode, control: ReactNode) => (
     <div className="flex flex-col gap-1">
       <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase" aria-hidden="true">
         {label}
@@ -803,7 +808,7 @@ export function FiltersPanel({
       {/* Work cycles (VM-1647): shown once a task belongs to one, or a cycle comes from the URL. */}
       {cycles.length || filter.cycle !== null
         ? field(
-            'Cycle',
+            <GlossaryTerm term="cycle">Cycle</GlossaryTerm>,
             <select
               aria-label="Cycle"
               value={filter.cycle ?? ''}
@@ -1034,7 +1039,9 @@ function ViewSheetButton({
           </div>
           {extra ? (
             <div className="flex flex-col gap-1.5 px-4 pt-3">
-              <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Lanes</span>
+              <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+                <GlossaryTerm term="lane">Lanes</GlossaryTerm>
+              </span>
               {extra}
             </div>
           ) : null}
@@ -1868,7 +1875,7 @@ export function TaskCard({
               {live ? <LiveMark live={live} /> : null}
               {lane ? <span data-testid="card-source">{sourceLabel(task.source, projectName)}</span> : null}
               {ms ? <span>{ms}</span> : null}
-              {task.mode !== 'any' ? <span>{task.mode}</span> : null}
+              {task.mode !== 'any' ? <GlossaryTerm term="run mode">{task.mode}</GlossaryTerm> : null}
               {task.type !== 'feature' ? <span>{task.type}</span> : null}
               {task.depends_on.length ? <span>{`deps ${task.depends_on.length}`}</span> : null}
               {files ? (

@@ -87,6 +87,8 @@ export interface MasterEnv {
    * the compose `.env`, task VM-1332); shown with the master update (task VM-1334).
    */
   install?: { method: string; dir: string | null };
+  /** `VIBEM_INSTALL_KIND`: Compose or native, set by the installer for the first-run setup instructions. */
+  installKind: 'compose' | 'native';
   /** `VIBEM_GITEA_URL`: base URL of an external Gitea server (the bundled one is gone, VM-1453). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -234,6 +236,7 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     ...(env.VIBEM_INSTALL_METHOD?.trim()
       ? { install: { method: env.VIBEM_INSTALL_METHOD.trim(), dir: env.VIBEM_INSTALL_DIR?.trim() || null } }
       : {}),
+    installKind: env.VIBEM_INSTALL_KIND?.trim() === 'native' ? 'native' : 'compose',
   };
 }
 

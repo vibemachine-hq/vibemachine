@@ -223,7 +223,14 @@ export function displayValue(path: string, v: unknown): string {
   }
   if (typeof v === 'boolean') return v ? 'on' : 'off';
   if (typeof v === 'number') return withUnit(v, keyUnit(path));
-  if (typeof v === 'string') return v === '' ? 'empty' : v;
+  if (typeof v === 'string') {
+    if (v === '') return 'empty';
+    const control = settingMeta(path)?.control;
+    if (control?.kind === 'select' && control.options.includes(v)) return control.labels?.[v] ?? v;
+    // The built-in git integration is exposed by id in config but by this label in pickers.
+    if (v === 'builtin') return 'Built-in';
+    return v;
+  }
   if (Array.isArray(v)) {
     if (v.length === 0) return 'none';
     if (v.every((x) => x === null || typeof x !== 'object')) return v.map((x) => String(x)).join(', ');

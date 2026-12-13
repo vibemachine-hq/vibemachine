@@ -2,6 +2,8 @@
 // explain, If-Match, audit events, history, retention in the gc job.
 import {
   DEFAULT_CONFIG,
+  CALL_CONTEXT_HEADER,
+  encodeCallContext,
   type ConfigDocument,
   type HistoryEntry,
   type JobAccepted,
@@ -99,6 +101,7 @@ describe('global config', () => {
   it('PATCH merges, validates, versions, records history and announces the changed paths', async () => {
     const res = await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, gates: ['push'] }, owner, {
       'if-match': '"0"',
+      [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use high effort for this difficult work.' })!,
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ data: { modes: { dev: { effort: 'high' } }, gates: ['push'] }, version: 1 });
@@ -119,6 +122,7 @@ describe('global config', () => {
     expect(events[0]?.actor).toBe('owner');
     const history = await call<{ items: HistoryEntry[] }>('GET', '/history?entity=config&id=global');
     expect(history.body.items.map((h) => h.version)).toEqual([2, 1]);
+    expect(history.body.items[1]?.reason).toBe('Use high effort for this difficult work.');
   });
 
   it('null removes a key (back to the default) and empty objects are pruned; a no-op changes nothing', async () => {
@@ -186,7 +190,9 @@ describe('global config', () => {
 describe('project config', () => {
   it('layers defaults → global → project with provenance', async () => {
     await call('PATCH', '/config', { modes: { dev: { effort: 'high', model: 'big' } } });
-    const res = await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } }, ctl);
+    const res = await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } }, ctl, {
+      [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use the project-specific run policy.' })!,
+    });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       layer: 'project',
@@ -207,6 +213,13 @@ describe('project config', () => {
     expect((view.body.effective as { modes: { dev: { effort: string } } }).modes.dev.effort).toBe('low');
     const ev = mdb.repos.events.list({ types: ['config.changed'], limit: 1 })[0];
     expect(ev).toMatchObject({ project_id: project.id, actor: `controller:${project.id}` });
+    const history = await call<{ items: HistoryEntry[] }>(
+      'GET',
+      `/history?entity=project&id=${project.id}`,
+      undefined,
+      ctl,
+    );
+    expect(history.body.items[0]?.reason).toBe('Use the project-specific run policy.');
   });
 
   it('If-Match uses the project version; runs read but cannot write; invalid overrides → 400', async () => {
