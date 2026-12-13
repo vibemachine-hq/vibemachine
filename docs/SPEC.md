@@ -4926,6 +4926,10 @@ A revert of a config layer or of a project's `config_overrides` follows the rule
 keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
 and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
 `POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
+Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
+consecutive versions (key, before → after, who, when; newest first) with a Revert on each key's newest change, and
+a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
+config PATCH (If-Match), not a layer revert, so it has the rights of an edit.
 
 ### 17.19 Runaway guards and rate limits
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
