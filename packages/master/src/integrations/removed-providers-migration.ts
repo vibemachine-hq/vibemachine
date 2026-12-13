@@ -5,7 +5,7 @@
  * placed, and its integration row (mirrored from the account, VM-819, or a row of that provider) has no adapter. This
  * data migration deletes both — run history keeps its rows (a run's `account_id` turns null, its provider stays) —
  * removes their names from the stored config layers that list accounts or ai integrations (`limits.account_order`,
- * `limits.reserved_accounts`, `limits.accounts.*`, design variant `accounts`, `integrations.roles.ai`) and tells the
+ * `limits.reserved_accounts`, `limits.accounts.*`, design variant `accounts` (`task_types.design` or legacy `modes.design`), `integrations.roles.ai`) and tells the
  * owner in one notice which records went and which vault secrets held their keys (the secrets stay: the owner deletes
  * them). The config sweep then drops the settings that name the providers (`migrateConfigLayer`) with its own notice.
  * Idempotent: once no such account or row is left it changes nothing.
@@ -76,16 +76,22 @@ export function withoutRemovedNames(
     }
     out.limits = limits;
   }
-  const design = isObj(layer.modes) && isObj(layer.modes.design) ? layer.modes.design : null;
-  if (design && Array.isArray(design.variants)) {
+  // Design variants: the legacy `modes.design` and `task_types.design` (VM-1840) both list accounts.
+  for (const section of ['modes', 'task_types'] as const) {
+    const parent = out[section];
+    const design = isObj(parent) && isObj(parent.design) ? parent.design : null;
+    if (!design || !Array.isArray(design.variants)) continue;
+    let touched = false;
     const variants = design.variants.map((v) => {
       if (!isObj(v)) return v;
       const next = pruned(v.accounts, accounts);
       if (!next) return v;
-      changed = true;
+      touched = true;
       return { ...v, accounts: next as JsonObject[string] };
     });
-    out.modes = { ...(layer.modes as JsonObject), design: { ...design, variants } };
+    if (!touched) continue;
+    changed = true;
+    out[section] = { ...(parent as JsonObject), design: { ...design, variants } };
   }
   if (isObj(layer.integrations) && isObj(layer.integrations.roles)) {
     const next = pruned(layer.integrations.roles.ai, integrations);

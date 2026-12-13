@@ -1488,11 +1488,11 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
         // A deep link to one mode keeps that row; the group's default row stands for the modes equal to it.
-        await page.goto(`${base()}/settings?setting=run_as.research`);
+        await page.goto(`${base()}/settings?setting=run_as.merge`);
         await settle(page);
         const def = page.locator('[data-setting="run_as.default"]');
         await expect(def).toContainText('Container user (default)');
-        await expect(page.locator('[data-setting="run_as.research"]')).toHaveCount(1);
+        await expect(page.locator('[data-setting="run_as.merge"]')).toHaveCount(1);
         await expect(page.locator('[data-setting="run_as.dev"]')).toHaveCount(0);
         // "+ exception for…" stages the mode with the default's value and shows its row with "Use the default".
         await def.getByRole('combobox', { name: 'Add an exception for a mode' }).selectOption('dev');
@@ -2121,29 +2121,28 @@ test('settings: prompt builder', async ({ page }, info) => {
   test.setTimeout(150_000);
   await step(
     page,
-    'settings: research runs — provider, model and effort rows; research in the prompt builder (VM-262)',
+    'settings: research task rules under task_types; the research harness in the prompt builder (VM-262, VM-1840)',
     async () => {
       const w = watch(page);
-      await page.goto(`${base()}/settings?setting=modes.research.provider`);
+      await page.goto(`${base()}/settings?setting=task_types.research.write_paths`);
       await settle(page);
-      for (const key of ['modes.research.provider', 'modes.research.model', 'modes.research.effort']) {
+      for (const key of ['task_types.research.write_paths', 'task_types.research.max_tasks']) {
         await expect(page.locator(`[data-setting="${key}"]`)).toBeVisible();
       }
-      await expect(page.locator('[data-setting="modes.research.model"]')).toContainText('Model (research runs)');
-      await page.locator('[data-setting="modes.research.model"]').scrollIntoViewIfNeeded();
-      for (const key of ['provider', 'model', 'effort']) {
-        await page
-          .locator(`[data-setting="modes.research.${key}"]`)
-          .screenshot({ path: join(SHOTS, info.project.name, `settings-research-row-${key}.png`) });
-      }
-      await check(page, w, info, 'settings-research-model');
+      await expect(page.locator('[data-setting="modes.research.model"]')).toHaveCount(0);
+      await page
+        .locator('[data-setting="task_types.research.write_paths"]')
+        .screenshot({ path: join(SHOTS, info.project.name, 'settings-research-write-paths.png') });
+      await check(page, w, info, 'settings-research-task-type');
       // The prompt builder: research beside dev/test/merge, its options and the preview of the research harness.
       await page.goto(`${base()}/settings/prompts`);
       await settle(page);
       const modes = page.getByRole('radiogroup', { name: 'Mode' });
       await modes.getByRole('radio', { name: 'research' }).click();
       await expect(page.getByText('# Research run').first()).toBeVisible();
-      await expect(page.getByText('research runs only')).toBeVisible();
+      // No options of its own (VM-1840): research tasks run in dev runs with the dev options.
+      await expect(page.getByTestId('dev-options-note')).toContainText('the dev options');
+      await expect(page.getByText('research runs only')).toHaveCount(0);
       // The generated permissions section of the mode's role after the harness blocks (VM-922).
       const perms = page.getByLabel('Block permissions (generated)');
       await expect(perms).toContainText('## Your permissions (Research runs)');
@@ -2151,15 +2150,6 @@ test('settings: prompt builder', async ({ page }, info) => {
       await perms.scrollIntoViewIfNeeded();
       await perms.screenshot({ path: join(SHOTS, info.project.name, 'prompts-research-permissions.png') });
       await check(page, w, info, 'prompts-research');
-      // Per-mode lists (one shared list of session modes): research has its MCP and skills column in a project.
-      await page.goto(`${base()}/projects/shop/settings?section=mcp`);
-      await settle(page);
-      await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
-      await check(page, w, info, 'project-mcp-research');
-      await page.goto(`${base()}/projects/shop/settings?section=skills`);
-      await settle(page);
-      await expect(page.getByText('research', { exact: true }).first()).toBeVisible();
-      await check(page, w, info, 'project-skills-research');
     },
   );
 
@@ -2201,52 +2191,35 @@ test('settings: prompt builder', async ({ page }, info) => {
 
   await step(
     page,
-    'design side mode: settings rows that save, the design prompt per project with revert, runs list, task screenshots (VM-522)',
+    'design tasks: the approval row saves under task_types, the design harness, runs list, task screenshots (VM-522, VM-1840)',
     async () => {
       const w = watch(page);
-      type Doc = { version: number; data: { modes?: { design?: { effort?: string } } } };
+      type Doc = { version: number; data: { task_types?: { design?: { approval?: string } } } };
       const global = async () => (await (await page.request.get(`${base()}/api/v1/config`)).json()) as Doc;
-      const project = async () =>
-        (await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Doc & {
-          data: { prompt_builder?: { design?: { extra?: string | null } } };
-        };
-      // Settings: provider, model and effort of design runs, saved from the row.
-      await page.goto(`${base()}/settings?setting=modes.design.provider`);
+      // Settings: who approves a finished design, saved from the row.
+      await page.goto(`${base()}/settings?setting=task_types.design.approval`);
       await settle(page);
-      for (const key of ['modes.design.provider', 'modes.design.model', 'modes.design.effort']) {
-        await expect(page.locator(`[data-setting="${key}"]`)).toBeVisible();
-      }
-      const effort = page.locator('[data-setting="modes.design.effort"]');
-      await expect(effort).toContainText('design runs');
-      await effort.locator('select').selectOption('medium');
+      const approval = page.locator('[data-setting="task_types.design.approval"]');
+      await expect(approval).toContainText('Design approval');
+      await approval.locator('select').selectOption('controller');
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await expect.poll(async () => (await global()).data.modes?.design?.effort).toBe('medium');
-      await check(page, w, info, 'settings-design-effort');
+      await expect.poll(async () => (await global()).data.task_types?.design?.approval).toBe('controller');
+      await check(page, w, info, 'settings-design-approval');
       {
         const cur = await global();
         const r = await page.request.patch(`${base()}/api/v1/config`, {
-          data: { modes: { design: { effort: null } } },
+          data: { task_types: { design: { approval: null } } },
           headers: { 'if-match': `"${cur.version}"` },
         });
-        expect(r.ok(), 'reset modes.design.effort').toBe(true);
+        expect(r.ok(), 'reset task_types.design.approval').toBe(true);
       }
-      // The project's prompt builder: design runs only, saved as a project override, then reverted.
-      const before = await project();
+      // The project's prompt builder: the design harness, no options of its own (the dev ones apply).
       await page.goto(`${base()}/projects/shop/settings?section=prompts`);
       await settle(page);
       await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'design' }).click();
       await expect(page.getByText('# Design run').first()).toBeVisible();
-      await page.getByLabel('Additional instructions: design runs only').fill('Use the shop palette.');
-      await page.getByRole('button', { name: 'Save new version' }).click();
-      await expect.poll(async () => (await project()).data.prompt_builder?.design?.extra).toBe('Use the shop palette.');
-      await expect(page.getByText('Use the shop palette.').first()).toBeVisible();
+      await expect(page.getByTestId('dev-options-note')).toBeVisible();
       await check(page, w, info, 'prompts-design-project');
-      const versions = page.getByRole('list', { name: 'Prompt builder versions' });
-      await versions.getByRole('button', { name: 'Revert' }).first().click();
-      await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
-      await expect
-        .poll(async () => (await project()).data.prompt_builder?.design?.extra ?? null)
-        .toBe(before.data.prompt_builder?.design?.extra ?? null);
       // Runs list: design is a mode of the select; the seeded design run of Sync Music shows.
       await page.goto(`${base()}/projects/sync-music/runs`);
       await settle(page);

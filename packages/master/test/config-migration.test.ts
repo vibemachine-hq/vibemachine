@@ -146,7 +146,7 @@ describe('sweepConfigLayers (VM-1601)', () => {
 describe('Settings v2: only differences are stored (VM-1683)', () => {
   it('a group set the same for every mode becomes its default once, with a notice; the effective config is unchanged', () => {
     const db = memoryDb();
-    const all = (v: unknown) => Object.fromEntries(['dev', 'test', 'merge', 'research', 'design'].map((m) => [m, v]));
+    const all = (v: unknown) => Object.fromEntries(['dev', 'test', 'merge'].map((m) => [m, v]));
     db.repos.config.put({ run_as: all('root'), network: all({ policy: 'none' }), runtime: { dev: 'host' } } as never);
     const before = resolveConfig({ global: db.repos.config.get()!.data as never }).config;
     const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };

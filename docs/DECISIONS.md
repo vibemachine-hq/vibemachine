@@ -5245,3 +5245,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   missed pass end then hid the full cycle's 30 review tasks from every test run while the full cycle stopped dev runs
   (prod deadlock 2026-12-13). The cycle record now only names batches; a test session starting with no other active
   test session ends a leftover testing cycle first.
+- 2026-12-13 (task VM-1840, part 2 of VM-1727): **Research and design leave every per-mode config section; their
+  rules live in `task_types.<type>`.** `task_types.research` {`write_paths`, `max_tasks`, `guards`} and
+  `task_types.design` (+ `approval`, `concurrency`, `variants`) replace `modes.research|design` and
+  `guards.run.research|design`; `run_as`, `runtime`, `network`, `placement`, `limits.fallback`, `limits.accounts`,
+  `context_limits`, `mcp`, `skills`, `vibem_mcp.tools` and `prompt_builder` have no research/design entries, and a
+  model rule's `when.modes` names only real modes (research/design become `dev` + `types`). `migrateConfigLayer`
+  rewrites stored layers with a notice per change. Choices made here: a stored research/design
+  provider/model/effort becomes a `model_policy` rule for dev runs of that type (the only per-type exception the
+  config has); the other copies (network, MCP, skills, accounts, run user, …) are dropped, not kept as type
+  exceptions, because no other section has per-type rows — dev runs of such tasks use the dev values (research's
+  former default network `full` and MCP `context7` are in dev's defaults; design's former `playwright` MCP is not — dev
+  runs have taken design tasks with the dev lists since VM-1839, and a project adds it to `mcp.dev` if it wants it). The prompt builder keeps
+  the research and design harness prompts (edit, preview, project override) without options of their own: the dev
+  options apply. Permission roles `research`/`design` stay for now (runs recorded in those modes); dev runs of such
+  tasks use the dev role.

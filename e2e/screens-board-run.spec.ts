@@ -996,7 +996,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
           ['dashboard', '/'],
           ['runs', '/projects/shop/runs'],
           ['usage', '/usage?by=account'],
-          ['settings', '/settings?setting=limits.accounts.design'],
+          ['settings', '/settings?setting=limits.accounts.merge'],
         ] as const) {
           await page.goto(`${base()}${path}`);
           await settle(page);
@@ -1121,13 +1121,13 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
       const setLimits = (limits: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { limits } });
       try {
         // An account of another provider than the mode's is refused with the reason.
-        const wrong = await setLimits({ accounts: { design: [codex.name] } });
+        const wrong = await setLimits({ accounts: { merge: [codex.name] } });
         expect(wrong.status()).toBe(400);
-        expect(await wrong.text()).toContain(`${codex.name} is a codex account, but design runs use claude`);
+        expect(await wrong.text()).toContain(`${codex.name} is a codex account, but merge runs use claude`);
         expect(
           (
             await setLimits({
-              accounts: { design: [claude.name], controller: [claude.name] },
+              accounts: { merge: [claude.name], controller: [claude.name] },
               reserved_accounts: [claude.name],
             })
           ).ok(),
@@ -1137,7 +1137,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         const roles = page.getByLabel(`Roles of ${claude.name}`).filter({ visible: true });
         await expect(roles).toBeVisible();
         await expect(roles.getByText('reserved', { exact: true })).toBeVisible();
-        await expect(roles.getByText('design', { exact: true })).toBeVisible();
+        await expect(roles.getByText('merge', { exact: true })).toBeVisible();
         await expect(roles.getByText('controller', { exact: true })).toBeVisible();
         await expect(page.getByLabel(`Roles of ${codex.name}`)).toHaveCount(0);
         await check(page, w, info, 'accounts-roles');
@@ -1146,8 +1146,8 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await settle(page);
         const advanced = page.getByRole('radio', { name: 'Advanced' });
         if (await advanced.count()) await advanced.first().click();
-        await expect(page.getByText('Accounts (design runs)').filter({ visible: true }).first()).toBeVisible();
-        // Settings v2 (VM-1682): the list folds into its default; design and controller differ, so they stay as rows,
+        await expect(page.getByText('Accounts (merge runs)').filter({ visible: true }).first()).toBeVisible();
+        // Settings v2 (VM-1682): the list folds into its default; merge and controller differ, so they stay as rows,
         // the Controller's (global_controller) equals the default and is offered under "+ exception" instead.
         await expect(page.getByText('Accounts (controller runs)').filter({ visible: true }).first()).toBeVisible();
         await expect(page.locator('[data-setting="limits.accounts.default"]').filter({ visible: true })).toHaveCount(1);
@@ -1157,7 +1157,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await check(page, w, info, 'settings-limits-accounts-per-role');
         // A close-up of the per-mode lists for the review: the viewport with the lists in its middle (#main scrolls).
         await page
-          .getByText('Accounts (design runs)')
+          .getByText('Accounts (merge runs)')
           .filter({ visible: true })
           .first()
           .evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -1166,7 +1166,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         });
       } finally {
         await setLimits({
-          accounts: { design: [], controller: [] },
+          accounts: { merge: [], controller: [] },
           reserved_accounts: [],
         });
       }

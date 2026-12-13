@@ -10,6 +10,7 @@ import {
   migrateRemovedProviders,
   removedProvidersNeeded,
   REMOVED_PROVIDERS_MIGRATION_ID,
+  withoutRemovedNames,
 } from './removed-providers-migration.js';
 
 describe('removed providers data migration (VM-1726)', () => {
@@ -89,5 +90,17 @@ describe('removed providers data migration (VM-1726)', () => {
     // Idempotent.
     expect(removedProvidersNeeded(db)).toBe(false);
     expect(migrateRemovedProviders(db).notice_id).toBeNull();
+  });
+
+  it('prunes design variant accounts in task_types.design and in a legacy modes.design (VM-1840)', () => {
+    const gone = new Set(['gem']);
+    const variant = { name: 'a', provider: 'claude', accounts: ['main', 'gem'] };
+    for (const section of ['task_types', 'modes']) {
+      const out = withoutRemovedNames({ [section]: { design: { variants: [variant] } } }, gone, new Set());
+      expect(out).toEqual({ [section]: { design: { variants: [{ ...variant, accounts: ['main'] }] } } });
+    }
+    expect(
+      withoutRemovedNames({ task_types: { design: { variants: [{ accounts: ['main'] }] } } }, gone, new Set()),
+    ).toBeNull();
   });
 });

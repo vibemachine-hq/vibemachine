@@ -186,11 +186,9 @@ describe('McpHandler (task 144)', () => {
   });
 
   it('create_task and a type-changing update_task say which run mode takes the type (VM-1618)', async () => {
-    const modes = {
-      research: { enabled: true, task_types: ['research'], write_paths: ['docs/proposals/**', 'docs/research/**'] },
-    };
+    const task_types = { research: { write_paths: ['docs/proposals/**', 'docs/research/**'] } };
     const task = { id: 'T1', key: 'SHO-3', project_id: 'P1', type: 'research', title: 'Audit and remove leftovers' };
-    const execute = vi.fn(async (op: string) => (op === 'getProjectConfig' ? { effective: { modes } } : task));
+    const execute = vi.fn(async (op: string) => (op === 'getProjectConfig' ? { effective: { task_types } } : task));
     const h = new McpHandler({ execute, filter: { groups: ['tasks'] } });
     const call = async (name: string, args: object) =>
       ((await h.handle(rpc('tools/call', { name, arguments: args }))) as { result: any }).result;

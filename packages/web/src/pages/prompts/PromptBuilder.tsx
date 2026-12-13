@@ -30,6 +30,7 @@ import {
   draftValue,
   FORBIDDABLE,
   mergePatch,
+  hasOwnOptions,
   OPTION_GROUPS,
   reflow,
   RUNTIME_FORBIDS,
@@ -169,6 +170,13 @@ export function PromptBuilder({
       </div>
       <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] items-start gap-3 max-lg:grid-cols-1">
         <div className="flex min-w-0 flex-col gap-3">
+          {hasOwnOptions(mode) ? null : (
+            <Card>
+              <p className="px-4 py-3 text-[13px] text-tx2" data-testid="dev-options-note">
+                {`${mode} tasks run in dev runs: the dev options and the dev additional instructions apply. Write paths and tasks per run are task type settings (task_types.${mode}).`}
+              </p>
+            </Card>
+          )}
           {OPTION_GROUPS[mode].map((g) => (
             <Card key={g.title}>
               <CardHeader title={g.title} />
@@ -206,12 +214,14 @@ export function PromptBuilder({
                 value={(draftValue(draft, null, 'extra') as string | null | undefined) ?? ''}
                 onChange={(v) => set(null, 'extra', v.trim() ? v : undefined)}
               />
-              <ExtraField
-                label={`${mode} runs only`}
-                source={layer}
-                value={(draftValue(draft, mode, 'extra') as string | null | undefined) ?? ''}
-                onChange={(v) => set(mode, 'extra', v.trim() ? v : undefined)}
-              />
+              {hasOwnOptions(mode) ? (
+                <ExtraField
+                  label={`${mode} runs only`}
+                  source={layer}
+                  value={(draftValue(draft, mode, 'extra') as string | null | undefined) ?? ''}
+                  onChange={(v) => set(mode, 'extra', v.trim() ? v : undefined)}
+                />
+              ) : null}
             </div>
           </Card>
         </div>
