@@ -76,7 +76,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
-  Otherwise propose the call as \`owner_action\` (\`{title, method, path, body, what, why, risk, diff}\`).
+  Otherwise make the call with \`--why <text>\`: the refusal becomes an \`owner_action\` card; Apply sends the result.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -295,6 +295,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2a40040452747506cbf3c735eca35442b6039d7440ae65de7ceef32c1b21b3dc', // task VM-1003 (tables and charts)
     '838c9558090def9ea4c5bdefb013790f9b916d361e42e8b360848c0186869f41', // task VM-992 (deploys and commands on servers are pipelines)
     '637699a1db24c7e222710b08858bda3536edba1e54a3ec92c7f12455af70b2d2', // task VM-1413 (follow-up ls and rm)
+    'ee7d1ed68711101926bc28152ae1c0879087f94a2455339dcda722d201cc23bf', // task VM-1767 (owner-only refusals become cards)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

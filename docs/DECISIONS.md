@@ -5097,3 +5097,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   first byte in time. The view line reads the kernel queues from `/proc/net/tcp` instead of running `ss`: no extra
   tool in the image, no process per stall, and it is read while the client's connection is still open (a slow client
   is recorded after 60 s, before the node gives up), because after the client closed its queue says nothing.
+- 2026-12-13 (task VM-1767): **the master, not the CLI, files the `owner_action` card of an owner-only refusal.** The
+  CLI-only offer of VM-1419 missed every refusal of owner-only config keys or fields on routes a controller may call
+  (`parallel.dev_runs`, `test_machines.enabled`, `mirrors`, `security.secret_scan_allow`, git provider fields): those
+  403s carried no refused call, and vibem-mcp offered nothing at all. Such 403s now carry the call like route-level
+  ones, and the master files the card for a live controller or chat session (the session is the token's run, or the
+  run a controller token was minted for), with a diff and one card per pending call; the session's why travels in the
+  `X-Vibem-Call-Context` header (CLI `--why`, the MCP tools' `why`). Filing at the source keeps one rule for every
+  client. Credential fields and danger switches (`controllers.*`, also inside a config patch refused at route level)
+  stay `owner_action: false`. A controller token the owner made by hand has no session, so it keeps the plain 403;
+  so does a session without a chat (no inbox fallback: an inbox item cannot apply a call).

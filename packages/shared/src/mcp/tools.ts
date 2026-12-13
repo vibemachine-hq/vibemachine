@@ -27,6 +27,9 @@ export interface McpTool {
 export const CONFIRM_ARG_DESCRIPTION =
   "Controllers only: id of the owner's approval inbox item (returned by an earlier 409 confirmation_required) once the owner approved it";
 
+/** Description of the `why` argument of writes (task VM-1767). */
+export const WHY_ARG_DESCRIPTION = 'Why, if owner-only';
+
 /** The kind of token a session holds; `global_controller` = `controller:global`. */
 export type McpCaller = 'owner' | 'controller' | 'global_controller' | 'run';
 
@@ -100,9 +103,10 @@ function jsonSchema(schema: z.ZodType): Record<string, unknown> {
 
 function inputSchema(def: RouteDef): Record<string, unknown> {
   const out = baseInputSchema(def);
-  if (!def.destructive) return out;
   const properties = out.properties as Record<string, unknown>;
-  properties.confirm = { type: 'string', description: CONFIRM_ARG_DESCRIPTION };
+  // Task VM-1767: an owner-only write of a session becomes an owner_action card that shows this reason.
+  if (def.method !== 'GET') properties.why = { type: 'string', description: WHY_ARG_DESCRIPTION };
+  if (def.destructive) properties.confirm = { type: 'string', description: CONFIRM_ARG_DESCRIPTION };
   return out;
 }
 

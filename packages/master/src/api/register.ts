@@ -1,6 +1,8 @@
 import {
   API_PREFIX,
+  CALL_CONTEXT_HEADER,
   CONFIRM_HEADER,
+  decodeCallContext,
   deprecationHeaders,
   sentToInbox,
   type PermissionEntry,
@@ -10,7 +12,8 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
-import { ownerOnlyDetails } from '../auth/owner-only-call.js';
+import { ownerOnlyDetails, withOwnerOnlyCall } from '../auth/owner-only-call.js';
+import type { RefusedCall } from '../runs/owner-only-cards.js';
 import { withAskApproval } from '../auth/ask-context.js';
 import { routeCapability } from '../auth/permission-routes.js';
 import { AskRequired, permissionDenied } from '../auth/permissions.js';
@@ -135,194 +138,237 @@ export function registerRoute<R extends RouteDef>(
     method: route.method,
     url: route.path,
     ...(route.bodyLimit ? { bodyLimit: route.bodyLimit } : {}),
+    // An owner-only refusal (route-level or of owner-only fields) names the refused call and, for a controller or chat
+    // session, the owner_action card the master filed for it (VM-1419, VM-1767).
     handler: async (request, reply) => {
-      // Deprecated routes say so on every answer (task VM-862): `Deprecation` + `Sunset`; aliases of the integrations
-      // migration also `Link: <successor>; rel="successor-version"` with the addressed record filled in (VM-819).
-      if (route.deprecated) {
-        const d = route.deprecated;
-        const ref = Object.values((request.params ?? {}) as Record<string, string>)[0];
-        const successor = d.successor && ref ? d.successor.replace(':ref', encodeURIComponent(ref)) : d.successor;
-        reply.headers(deprecationHeaders({ ...d, ...(successor ? { successor } : {}) }));
-      }
-      const raw = { params: request.params, query: request.query, body: request.body };
-      let target: AccessTarget | undefined;
-      const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
-      const grant = request.principal?.grant ?? null;
-      const allowAll = request.server.allowAll;
-      const permissions = request.server.permissions;
-      const capability = routeCapability(route.operationId);
-      // The caller's role, resolved at most once per request.
-      let subject: ReturnType<NonNullable<typeof permissions>['subjectOf']> | undefined;
-      const subjectOf = () => (subject ??= permissions?.subjectOf(grant) ?? null);
-      const targetProject = () => {
-        const t = lazyTarget();
-        return t.kind === 'project' ? t.id : null;
-      };
-      // A capability set to `ask` on the way (VM-899): the call needs the owner's confirmation below.
-      let askEntry: PermissionEntry | undefined;
-      const viaAllowAll = authorize(grant, route, lazyTarget, {
-        invalidToken: request.invalidToken,
-        // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
-        ownerOnly: () => ({
-          ...ownerOnlyDetails(route.operationId, route.method, request.url, request.body, request.server.redactor),
-          actor: actorOf(request.principal),
-        }),
-        allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
-        // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
-        ...(permissions && capability
-          ? {
-              permission: () => {
-                const hit = permissions.override(subjectOf(), capability, targetProject());
-                if (hit?.entry.value === 'ask') askEntry = hit.entry;
-                return hit;
-              },
-            }
-          : {}),
-        ...(permissions
-          ? {
-              crossProject: () => {
-                const hit = permissions.override(
-                  subjectOf(),
-                  route.method === 'GET' ? 'projects.read_other' : 'projects.write_other',
-                );
-                if (hit?.entry.value === 'ask') askEntry ??= hit.entry;
-                return hit?.allowed === true || hit?.entry.value === 'ask';
-              },
-            }
-          : {}),
-      });
-      // Without an inbox no one can approve an `ask`: it stays a refusal.
-      if (askEntry && !request.server.confirmations) throw permissionDenied(askEntry);
-      annotateRequest(request.principal, lazyTarget());
-      // Idempotency lookup first, so a replay (or a key reused for another request) is not counted against the run's
-      // content guards (tasks_created, …); it still counts as an API call and against the rate (bug 188).
-      let idem: IdempotencyContext | undefined;
-      let idemError: unknown;
       try {
-        idem = idempotencyContext(route, request, raw, deps);
+        return await handle(request, reply);
       } catch (err) {
-        idemError = err;
+        throw ownerOnlyCard(err, route, request);
       }
-      let result: Awaited<ReturnType<RouteHandler<R>>>;
-      let fields: string[] | undefined;
-      try {
-        request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body, {
-          replay: idemError !== undefined || idem?.replay !== undefined,
-        });
-        if (idemError !== undefined) throw idemError;
-        if (idem?.replay) {
-          reply.status(idem.replay.status).header('idempotent-replayed', 'true');
-          if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
-          return idem.replay.response;
-        }
-        const t = lazyTarget();
-        // A project in the trash (task 452) is frozen: only reads, restore and purge.
-        // Inbox items stay closable (task VM-677): the owner must be able to answer, resolve and mute them.
-        if (
-          t.kind === 'project' &&
-          route.method !== 'GET' &&
-          !TRASH_OPS.has(route.operationId) &&
-          !route.path.startsWith('/inbox/')
-        ) {
-          if (deps.repos.projects.get(t.id)?.status === 'deleted') {
-            throw HttpError.conflict('the project is in the trash; restore it first', { reason: 'project_deleted' });
-          }
-        }
-        const ifMatch = parseIfMatch(request.headers['if-match']);
-        // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
-        const call = {
-          params: parse(route.params, request.params, 'params'),
-          query: parse(route.query, request.query, 'query'),
-          body: parse(route.body, request.body, 'body'),
-          principal: request.principal,
-          target: lazyTarget(),
-          request,
-          reply,
-          ifMatch,
-          expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
-        } as RouteCall<R>;
-        fields = (call.query as { fields?: string[] } | undefined)?.fields;
-        // A request the handler would refuse anyway must not ask the owner first (task VM-30).
-        options.validate?.(call);
-        // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
-        // Under allow_all they still do, unless allow_approvals is on too (task VM-290). A capability set to `ask`
-        // (VM-899) always does.
-        const confirmations = request.server.confirmations;
-        const confirmHeader = request.headers[CONFIRM_HEADER];
-        const confirmation =
-          confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
-            ask: askEntry,
-            skipDestructive: !!(allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')),
-            facts: callFacts(request),
-          }) ??
-          // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).
-          confirmations?.approved(grant, route, raw, confirmHeader);
-        // Danger mode (task VM-472): every write of the global controller and every owner-only call it makes is
-        // audited with `danger: true`, failed ones too.
-        const danger = grant && allowAll?.dangerMode(grant) && (route.method !== 'GET' || viaAllowAll) ? grant : null;
-        const dangerData = {
-          operation: route.operationId,
-          method: route.method,
-          path: request.url.split('?')[0],
-          owner_only: viaAllowAll,
-          ...(t.kind === 'project' ? { target_project: t.id } : {}),
-        };
-        // Executed by the master when the owner approved it (VM-1035): a repeat answers the stored result.
-        if (confirmation?.stored) {
-          const stored = await confirmation.stored();
-          reply.status(stored.status);
-          return stored.body as never;
-        }
-        try {
-          result = await withAskApproval(confirmation !== undefined, () => handler(call));
-        } catch (caught) {
-          // A service found a capability set to `ask` (VM-899): the owner is asked to approve exactly this call.
-          const err =
-            caught instanceof AskRequired
-              ? (confirmations?.askRequired(
-                  grant,
-                  route,
-                  raw,
-                  caught.entry,
-                  t.kind === 'project' ? t.id : null,
-                  callFacts(request),
-                ) ?? caught)
-              : caught;
-          if (danger) {
-            const status = err instanceof HttpError ? err.statusCode : 500;
-            allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path}) failed`, {
-              ...dangerData,
-              status,
-            });
-          }
-          throw err;
-        }
-        confirmation?.commit({ status: route.status ?? 200, body: result });
-        if (danger) {
-          allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path})`, {
-            ...dangerData,
-            status: route.status ?? 200,
-          });
-        } else if (viaAllowAll && grant) {
-          allowAll?.audit(grant, `${route.operationId} (${route.method} ${route.path})`, {
-            operation: route.operationId,
-            ...(t.kind === 'project' ? { target_project: t.id } : {}),
-          });
-        }
-        // Only successes are stored: a failed request may be retried with the same key and run again.
-        idem?.store(route.status ?? 200, result);
-      } finally {
-        idem?.release();
-      }
-      // `?fields=` projection (SPEC §17.21), uniform for every list route.
-      if (fields && isList(result))
-        result = { ...result, items: projectFields(result.items, fields, itemFields(route)) };
-      if (route.status) reply.status(route.status);
-      // Single-entity responses carry their version as ETag (SPEC §17.1); lists/results have no top-level version.
-      if (isVersioned(result)) reply.header('etag', etagOf(result.version));
-      return result;
     },
   });
+
+  async function handle(request: FastifyRequest, reply: FastifyReply) {
+    // Deprecated routes say so on every answer (task VM-862): `Deprecation` + `Sunset`; aliases of the integrations
+    // migration also `Link: <successor>; rel="successor-version"` with the addressed record filled in (VM-819).
+    if (route.deprecated) {
+      const d = route.deprecated;
+      const ref = Object.values((request.params ?? {}) as Record<string, string>)[0];
+      const successor = d.successor && ref ? d.successor.replace(':ref', encodeURIComponent(ref)) : d.successor;
+      reply.headers(deprecationHeaders({ ...d, ...(successor ? { successor } : {}) }));
+    }
+    const raw = { params: request.params, query: request.query, body: request.body };
+    let target: AccessTarget | undefined;
+    const lazyTarget = () => (target ??= resolveTarget(route, raw, deps.repos));
+    const grant = request.principal?.grant ?? null;
+    const allowAll = request.server.allowAll;
+    const permissions = request.server.permissions;
+    const capability = routeCapability(route.operationId);
+    // The caller's role, resolved at most once per request.
+    let subject: ReturnType<NonNullable<typeof permissions>['subjectOf']> | undefined;
+    const subjectOf = () => (subject ??= permissions?.subjectOf(grant) ?? null);
+    const targetProject = () => {
+      const t = lazyTarget();
+      return t.kind === 'project' ? t.id : null;
+    };
+    // A capability set to `ask` on the way (VM-899): the call needs the owner's confirmation below.
+    let askEntry: PermissionEntry | undefined;
+    const viaAllowAll = authorize(grant, route, lazyTarget, {
+      invalidToken: request.invalidToken,
+      // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
+      ownerOnly: () => ({
+        ...ownerOnlyDetails(route.operationId, route.method, request.url, request.body, request.server.redactor),
+        actor: actorOf(request.principal),
+      }),
+      allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
+      // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
+      ...(permissions && capability
+        ? {
+            permission: () => {
+              const hit = permissions.override(subjectOf(), capability, targetProject());
+              if (hit?.entry.value === 'ask') askEntry = hit.entry;
+              return hit;
+            },
+          }
+        : {}),
+      ...(permissions
+        ? {
+            crossProject: () => {
+              const hit = permissions.override(
+                subjectOf(),
+                route.method === 'GET' ? 'projects.read_other' : 'projects.write_other',
+              );
+              if (hit?.entry.value === 'ask') askEntry ??= hit.entry;
+              return hit?.allowed === true || hit?.entry.value === 'ask';
+            },
+          }
+        : {}),
+    });
+    // Without an inbox no one can approve an `ask`: it stays a refusal.
+    if (askEntry && !request.server.confirmations) throw permissionDenied(askEntry);
+    annotateRequest(request.principal, lazyTarget());
+    // Idempotency lookup first, so a replay (or a key reused for another request) is not counted against the run's
+    // content guards (tasks_created, …); it still counts as an API call and against the rate (bug 188).
+    let idem: IdempotencyContext | undefined;
+    let idemError: unknown;
+    try {
+      idem = idempotencyContext(route, request, raw, deps);
+    } catch (err) {
+      idemError = err;
+    }
+    let result: Awaited<ReturnType<RouteHandler<R>>>;
+    let fields: string[] | undefined;
+    try {
+      request.server.guards?.check(request.principal, route.operationId, route.method, route.path, request.body, {
+        replay: idemError !== undefined || idem?.replay !== undefined,
+      });
+      if (idemError !== undefined) throw idemError;
+      if (idem?.replay) {
+        reply.status(idem.replay.status).header('idempotent-replayed', 'true');
+        if (isVersioned(idem.replay.response)) reply.header('etag', etagOf(idem.replay.response.version));
+        return idem.replay.response;
+      }
+      const t = lazyTarget();
+      // A project in the trash (task 452) is frozen: only reads, restore and purge.
+      // Inbox items stay closable (task VM-677): the owner must be able to answer, resolve and mute them.
+      if (
+        t.kind === 'project' &&
+        route.method !== 'GET' &&
+        !TRASH_OPS.has(route.operationId) &&
+        !route.path.startsWith('/inbox/')
+      ) {
+        if (deps.repos.projects.get(t.id)?.status === 'deleted') {
+          throw HttpError.conflict('the project is in the trash; restore it first', { reason: 'project_deleted' });
+        }
+      }
+      const ifMatch = parseIfMatch(request.headers['if-match']);
+      // Parsing runs inside the try: a validation error must release the idempotency slot (bug 187).
+      const call = {
+        params: parse(route.params, request.params, 'params'),
+        query: parse(route.query, request.query, 'query'),
+        body: parse(route.body, request.body, 'body'),
+        principal: request.principal,
+        target: lazyTarget(),
+        request,
+        reply,
+        ifMatch,
+        expectVersion: <T extends { version: number }>(current: T) => checkVersion(current, ifMatch),
+      } as RouteCall<R>;
+      fields = (call.query as { fields?: string[] } | undefined)?.fields;
+      // A request the handler would refuse anyway must not ask the owner first (task VM-30).
+      options.validate?.(call);
+      // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
+      // Under allow_all they still do, unless allow_approvals is on too (task VM-290). A capability set to `ask`
+      // (VM-899) always does.
+      const confirmations = request.server.confirmations;
+      const confirmHeader = request.headers[CONFIRM_HEADER];
+      const confirmation =
+        confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
+          ask: askEntry,
+          skipDestructive: !!(allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')),
+          facts: callFacts(request),
+        }) ??
+        // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).
+        confirmations?.approved(grant, route, raw, confirmHeader);
+      // Danger mode (task VM-472): every write of the global controller and every owner-only call it makes is
+      // audited with `danger: true`, failed ones too.
+      const danger = grant && allowAll?.dangerMode(grant) && (route.method !== 'GET' || viaAllowAll) ? grant : null;
+      const dangerData = {
+        operation: route.operationId,
+        method: route.method,
+        path: request.url.split('?')[0],
+        owner_only: viaAllowAll,
+        ...(t.kind === 'project' ? { target_project: t.id } : {}),
+      };
+      // Executed by the master when the owner approved it (VM-1035): a repeat answers the stored result.
+      if (confirmation?.stored) {
+        const stored = await confirmation.stored();
+        reply.status(stored.status);
+        return stored.body as never;
+      }
+      try {
+        result = await withAskApproval(confirmation !== undefined, () => handler(call));
+      } catch (caught) {
+        // A service found a capability set to `ask` (VM-899): the owner is asked to approve exactly this call.
+        const err =
+          caught instanceof AskRequired
+            ? (confirmations?.askRequired(
+                grant,
+                route,
+                raw,
+                caught.entry,
+                t.kind === 'project' ? t.id : null,
+                callFacts(request),
+              ) ?? caught)
+            : caught;
+        if (danger) {
+          const status = err instanceof HttpError ? err.statusCode : 500;
+          allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path}) failed`, {
+            ...dangerData,
+            status,
+          });
+        }
+        throw err;
+      }
+      confirmation?.commit({ status: route.status ?? 200, body: result });
+      if (danger) {
+        allowAll?.auditDanger(danger, `${route.operationId} (${route.method} ${route.path})`, {
+          ...dangerData,
+          status: route.status ?? 200,
+        });
+      } else if (viaAllowAll && grant) {
+        allowAll?.audit(grant, `${route.operationId} (${route.method} ${route.path})`, {
+          operation: route.operationId,
+          ...(t.kind === 'project' ? { target_project: t.id } : {}),
+        });
+      }
+      // Only successes are stored: a failed request may be retried with the same key and run again.
+      idem?.store(route.status ?? 200, result);
+    } finally {
+      idem?.release();
+    }
+    // `?fields=` projection (SPEC §17.21), uniform for every list route.
+    if (fields && isList(result)) result = { ...result, items: projectFields(result.items, fields, itemFields(route)) };
+    if (route.status) reply.status(route.status);
+    // Single-entity responses carry their version as ETag (SPEC §17.1); lists/results have no top-level version.
+    if (isVersioned(result)) reply.header('etag', etagOf(result.version));
+    return result;
+  }
+}
+
+/**
+ * The refusal of an owner-only call (VM-1767): field-level refusals get the refused call like route-level ones; an
+ * offerable call of a controller or chat session gets its owner_action card filed and named (`owner_action_request`).
+ */
+function ownerOnlyCard(caught: unknown, route: RouteDef, request: FastifyRequest): unknown {
+  const err = withOwnerOnlyCall(
+    caught,
+    route.operationId,
+    route.method,
+    request.url,
+    request.body,
+    request.server.redactor,
+  );
+  if (!(err instanceof HttpError) || err.statusCode !== 403) return err;
+  const details = err.details as (RefusedCall & { reason?: unknown }) | undefined;
+  if (details?.reason !== 'owner_only') return err;
+  const withActor = { ...details, actor: details.actor ?? actorOf(request.principal) };
+  const card = request.server.ownerOnlyCards?.offer(
+    request.principal,
+    withActor,
+    decodeCallContext(request.headers[CALL_CONTEXT_HEADER]),
+  );
+  if (!card && details.actor) return err;
+  return new HttpError(
+    403,
+    err.code,
+    card
+      ? `${err.message}; the owner was asked in the chat (owner_action ${card.id}): on Apply the master makes the ` +
+          'call once and the result arrives as a message — do not repeat it'
+      : err.message,
+    { ...withActor, ...(card ? { owner_action_request: card.id } : {}) },
+  );
 }
 
 /** The request a confirmation stores to execute it on approval (task VM-1035). */

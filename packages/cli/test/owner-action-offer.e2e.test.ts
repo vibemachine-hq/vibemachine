@@ -145,4 +145,49 @@ describe('owner-only calls become owner_action cards in sessions (VM-1419)', () 
     expect(res.err.join('\n')).toMatch(/forbidden: this endpoint is not available to run tokens \(owner only\)/);
     expect(m.db.repos.chatRequests.listByRun(run.id)).toEqual([]);
   });
+
+  // VM-1767: refusals of owner-only config keys (a route the controller may call) become cards too — filed by the
+  // master, so vibem-mcp gets them as well; one card per call.
+  it('config set of an owner-only key from a controller session: the master files one card, the CLI waits on it', async () => {
+    const project = m.db.repos.projects.create({ slug: 'oa-config', name: 'Config' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    // The master's controller session token: the project's controller scope, named after its run.
+    const token = m.tokens.create({ scope: `controller:${project.id}`, name: `run ${run.id}` }).secret;
+    const env = { VIBEM_TOKEN: token, VIBEM_RUN_ID: run.id };
+    const argv = ['config', 'set', 'parallel.dev_runs', '4', '-p', 'oa-config', '--why', 'four lanes are planned'];
+    const res = await vibem([...argv, '--approval-wait', '30', '--json'], env, {
+      onSleep: answer(run, { decision: 'applied', status: 200, result: { parallel: { dev_runs: 4 } } }),
+    });
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(JSON.parse(res.out.join('\n'))).toEqual({ parallel: { dev_runs: 4 } });
+    const all = m.db.repos.chatRequests.listByRun(run.id);
+    expect(all).toHaveLength(1);
+    expect(all[0]).toMatchObject({
+      kind: 'owner_action',
+      spec: {
+        title: 'config set: PATCH /projects/oa-config/config',
+        method: 'PATCH',
+        path: '/projects/oa-config/config',
+        body: { parallel: { dev_runs: 4 } },
+        what: '`vibem config set parallel.dev_runs 4 --project oa-config` (patchProjectConfig, owner only)',
+        why: 'four lanes are planned',
+        diff: '- parallel.dev_runs: (not set)\n+ parallel.dev_runs: 4',
+      },
+    });
+    // Not waiting: the same call again names the same pending card instead of a second one.
+    const first = await vibem([...argv, '--approval-wait', '0'], env);
+    const second = await vibem([...argv, '--approval-wait', '0'], env);
+    expect(first.code).toBe(1);
+    expect(second.err.join('\n')).toMatch(/owner_action_pending/);
+    const pending = m.db.repos.chatRequests.listByRun(run.id, ['pending']);
+    expect(pending).toHaveLength(1);
+    expect(second.err.join('\n')).toContain(pending[0]!.id);
+  });
 });

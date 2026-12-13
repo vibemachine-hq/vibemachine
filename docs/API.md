@@ -135,6 +135,20 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   chats): applied → the call's result as its own, failed or rejected → exit 1 with the reason, still open → 409
   `owner_action_pending` (the answer arrives as a message). A run whose session takes no chat requests, and the owner's
   CLI, keep the plain 403. `permission_denied` (a layer's deny, below) is unchanged.
+  **Owner-only fields and keys** (task VM-1767): a 403 "only the owner can change <keys>" on a route the caller may
+  call (config keys such as `parallel.*`, `test_machines.*`, `mirrors`, `security.*`; owner-only node settings;
+  integration and git provider fields) carries the same `details` plus its `paths`/`fields`; refused credential fields
+  (secrets, tokens, `auth`, passwords) and danger switches (`controllers.*`, also in a config patch refused at route
+  level) are `owner_action: false`. **The master files the card itself**: for a live controller or chat session (a run
+  token, or the controller token the master gave the session) an offerable refusal becomes an `owner_action` chat
+  request in that session's chat — the exact call, the session's why and a diff (a config patch: each key's stored →
+  proposed value) — and the 403 names it: `details.owner_action_request = <chat request id>`, message `…; the owner was
+  asked in the chat (owner_action <id>) …`. The same call (method, path, body) while its card is pending names that
+  card again. What the card shows comes from the request header **`X-Vibem-Call-Context`** (URI-encoded JSON `{why?,
+  command?, title?}`, 2000 characters each): the CLI sends `--why`, its command line and its name in sessions;
+  vibem-mcp's write tools take a `why` argument and send it with the tool's name. The CLI then waits on that card
+  instead of posting its own; MCP sessions get the answer as a message. Callers without a session (an owner-made
+  controller token, a dev run) keep the plain 403.
 - Owner confirmation of destructive controller calls (SPEC §10, task 147): routes marked **‡** below (archive a
   project, remove a repo or a managed volume, a prune/disk GC with `dry_run: false`, create/change/remove an MCP catalog
   entry) answer a controller token with **409 `confirmation_required`** and `details {inbox_item_id, operation,

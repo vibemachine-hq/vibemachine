@@ -4,6 +4,8 @@
  * POST bodies. A tool call runs the operation through `execute` (the normal API client with the caller's token); API
  * errors become tool results with `isError` so the model sees the message (scope refusals included).
  */
+import { CALL_CONTEXT_HEADER, encodeCallContext } from '../api/call-context.js';
+import { CONFIRM_HEADER } from '../api/route.js';
 import { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting } from '../format/task-route.js';
 import { mcpTools, toCallInput, type McpCaller, type McpTool, type McpToolFilter } from './tools.js';
 
@@ -13,9 +15,21 @@ const SUPPORTED_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 export type McpExecute = (
   operationId: McpTool['operationId'],
   input: ReturnType<typeof toCallInput>,
-  /** `confirm` of a destructive tool (task 147): sent as the `X-Vibem-Confirm` header. */
-  extra?: { confirm?: string },
+  /**
+   * `confirm` of a destructive tool (task 147): sent as the `X-Vibem-Confirm` header. `why` and `tool` of a write
+   * (task VM-1767): sent as the call context an owner_action card shows — see {@link mcpCallHeaders}.
+   */
+  extra?: { confirm?: string; why?: string; tool?: string },
 ) => Promise<unknown>;
+
+/** The request headers of a tool call's `extra`: the approval (task 147) and the call context (VM-1767). */
+export function mcpCallHeaders(extra?: { confirm?: string; why?: string; tool?: string }): Record<string, string> {
+  const context = extra?.why || extra?.tool ? encodeCallContext({ why: extra.why, title: extra.tool }) : undefined;
+  return {
+    ...(extra?.confirm ? { [CONFIRM_HEADER]: extra.confirm } : {}),
+    ...(context ? { [CALL_CONTEXT_HEADER]: context } : {}),
+  };
+}
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -123,6 +137,8 @@ export const MCP_INSTRUCTIONS = [
   'Arguments: path params at the top level, plus `query` and `body` objects as in the API. A destructive call by a ' +
     'controller answers 409 confirmation_required with an inbox item; when the owner approves, the master runs exactly ' +
     'that call once as you — do not repeat it; get_confirmation (`wait`) returns its result.',
+  'An owner-only write of a controller or chat session (403) becomes a card in its chat with the exact call and ' +
+    'your `why`; when the owner applies it, the master makes it once and the result arrives as a message.',
 ].join('\n');
 
 /** A caller with what the danger switches open for it (VM-812: stdio learns them from `GET /auth/me`). */
@@ -221,9 +237,14 @@ export class McpHandler {
         const args = (msg.params?.arguments ?? {}) as Record<string, unknown>;
         try {
           const confirm = tool.destructive && typeof args.confirm === 'string' ? args.confirm : undefined;
+          // A write's why (VM-1767): shown on the owner_action card the master files when the call is owner-only.
+          const why = typeof args.why === 'string' && args.why.trim() ? args.why : undefined;
           const input = toCallInput(tool, args);
-          const result = await (confirm
-            ? this.opts.execute(tool.operationId, input, { confirm })
+          const result = await (confirm || why
+            ? this.opts.execute(tool.operationId, input, {
+                ...(confirm ? { confirm } : {}),
+                ...(why ? { why, tool: tool.name } : {}),
+              })
             : this.opts.execute(tool.operationId, input));
           const text = result === undefined ? 'ok' : JSON.stringify(result);
           const route = await taskRouteNote(tool, input, result, this.opts.execute);

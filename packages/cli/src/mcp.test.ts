@@ -1,6 +1,6 @@
 // vibem-mcp over stdio (task 551): message tools take local `{path}` attachments besides `{name, mime, data}`.
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC answers are inspected loosely in assertions */
-import type { VibemClient } from '@vibem/shared/light';
+import { CALL_CONTEXT_HEADER, decodeCallContext, type VibemClient } from '@vibem/shared/light';
 import { describe, expect, it } from 'vitest';
 import { mcpHandlerFor } from './mcp.js';
 
@@ -104,5 +104,40 @@ describe('vibem-mcp attachments (task 551)', () => {
         },
       ],
     ]);
+  });
+});
+
+describe('vibem-mcp call context (task VM-1767)', () => {
+  it("a write's why travels as the call context header for an owner_action card; reads take no why", async () => {
+    const seen: unknown[] = [];
+    const client = {
+      ops: {
+        getAuthMe: () => Promise.resolve({ scope: 'controller:P1' }),
+        patchProjectConfig: (_input: unknown, opts: unknown) => {
+          seen.push(opts);
+          return Promise.resolve({});
+        },
+      },
+    } as unknown as VibemClient;
+    const handler = mcpHandlerFor(client, {});
+    const tools = ((await handler.handle({ jsonrpc: '2.0', id: 1, method: 'tools/list' })) as any).result.tools as {
+      name: string;
+      inputSchema: any;
+    }[];
+    expect(tools.find((t) => t.name === 'patch_project_config')!.inputSchema.properties.why).toMatchObject({
+      type: 'string',
+    });
+    expect(tools.find((t) => t.name === 'get_project_config')?.inputSchema.properties.why).toBeUndefined();
+    await handler.handle({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: { name: 'patch_project_config', arguments: { id: 'p', body: { a: 1 }, why: 'needed now' } },
+    });
+    const headers = (seen[0] as { headers: Record<string, string> }).headers;
+    expect(decodeCallContext(headers[CALL_CONTEXT_HEADER])).toEqual({
+      why: 'needed now',
+      title: 'patch_project_config',
+    });
   });
 });
