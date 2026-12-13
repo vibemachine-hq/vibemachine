@@ -39,6 +39,7 @@ import { Pill } from './kit.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
+import { FieldChangeLine } from './ConfigChanges.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
@@ -1766,6 +1767,8 @@ export function SettingField({
       {(hint ?? derivedHint(row.path, value)) ? (
         <p className="max-w-[72ch] text-[12px] text-tx3">{hint ?? derivedHint(row.path, value)}</p>
       ) : null}
+      {/* Who changed it in this layer and when, with Revert (VM-1751; only inside a Settings page's provider). */}
+      <FieldChangeLine path={row.path} />
       {dangling.length ? (
         <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
       ) : null}

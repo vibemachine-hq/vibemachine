@@ -1,0 +1,223 @@
+/**
+ * Settings › Recent changes (VM-1751): who changed which key of this layer and when, with a Revert per change, as a
+ * panel and as a line under each changed field. A revert is an ordinary config PATCH of that one key (If-Match on the
+ * document's version), so it keeps the rights of an edit: owner-only keys stay owner-only.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ConfigDocument, HistoryEntry } from '@vibem/shared';
+import { createContext, useContext, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import { Button, Dialog } from '../pages/controls.js';
+import { displayValue, keyLabel } from './config.js';
+import {
+  changedBy,
+  changeOf,
+  configChanges,
+  historyRef,
+  isLatest,
+  isOwnerOnly,
+  revertChange,
+  type ConfigChange,
+  type ConfigChangeScope,
+} from './configChanges.js';
+import { ago, fullTime } from './format.js';
+import { Card, CardHeader, Pill } from './kit.js';
+
+export interface ConfigChanges {
+  changes: readonly ConfigChange[];
+  /** Sets a change's key back to its value before. */
+  revert: (change: ConfigChange) => Promise<unknown>;
+  /** The History & undo page of this layer. */
+  historyHref: string;
+  loading: boolean;
+  error: unknown;
+}
+
+const ChangesContext = createContext<ConfigChanges | null>(null);
+
+/** The changes of a layer and their revert (`patch` = the layer's config PATCH with If-Match). */
+export function useConfigChanges(
+  scope: ConfigChangeScope,
+  doc: ConfigDocument | undefined,
+  patch: (body: Record<string, unknown>, version: number) => Promise<unknown>,
+  historyHref: string,
+): ConfigChanges {
+  const qc = useQueryClient();
+  const { entity, id } = historyRef(scope);
+  const history = useQuery({
+    // The key of History & undo: both pages share the versions.
+    queryKey: ['history', entity, id],
+    queryFn: async () => (await api.ops.listHistory({ query: { entity, id, limit: 100 } })).items as HistoryEntry[],
+  });
+  const revert = useMutation({
+    mutationFn: (change: ConfigChange) => revertChange(change, doc?.version, patch),
+    onSettled: async () => {
+      await qc.invalidateQueries({ queryKey: ['config'] });
+      await qc.invalidateQueries({ queryKey: ['history', entity, id] });
+    },
+  });
+  return {
+    changes: history.data ? configChanges(history.data) : [],
+    revert: (change) => revert.mutateAsync(change),
+    historyHref,
+    loading: history.isLoading,
+    error: history.error,
+  };
+}
+
+export function ConfigChangesProvider({ value, children }: { value: ConfigChanges; children: ReactNode }) {
+  return <ChangesContext.Provider value={value}>{children}</ChangesContext.Provider>;
+}
+
+/** `inherited` for a value this layer does not set. */
+const valueText = (path: string, v: unknown) => (v === undefined ? 'inherited' : displayValue(path, v));
+
+/** Confirms and runs a revert; the master's refusal (an owner-only key, a stale version) shows in the dialog. */
+function RevertDialog({
+  change,
+  revert,
+  onClose,
+}: {
+  change: ConfigChange;
+  revert: ConfigChanges['revert'];
+  onClose: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await revert(change);
+      onClose();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog
+      title={`Revert ${keyLabel(change.path)}?`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={busy} onClick={() => void run()}>
+            {busy ? 'Reverting…' : 'Revert'}
+          </Button>
+        </>
+      }
+    >
+      <p className="font-mono text-[12px] break-all text-tx3">{change.path}</p>
+      <p className="mt-2">
+        {change.before === undefined
+          ? `Removes the value from this layer, so it inherits again (now ${valueText(change.path, change.after)}).`
+          : `Sets it back to ${valueText(change.path, change.before)} (now ${valueText(change.path, change.after)}).`}{' '}
+        The revert is saved as a new version; nothing is lost.
+      </p>
+      {error ? <p className="mt-2 text-[12px] text-red">{error}</p> : null}
+    </Dialog>
+  );
+}
+
+/** "Changed 2 h ago by owner · Revert" under a setting changed in this layer (nothing outside a provider). */
+export function FieldChangeLine({ path }: { path: string }) {
+  const ctx = useContext(ChangesContext);
+  const [confirm, setConfirm] = useState(false);
+  const change = ctx ? changeOf(ctx.changes, path) : undefined;
+  if (!ctx || !change) return null;
+  return (
+    <>
+      <p className="flex flex-wrap items-center gap-x-2 text-[12px] text-tx3" data-testid="field-change">
+        <span title={fullTime(change.at)}>{`Changed ${ago(change.at)} by ${changedBy(change.actor)}`}</span>
+        {isLatest(ctx.changes, change) ? (
+          <button
+            type="button"
+            className="text-blue hover:underline max-md:min-h-11"
+            aria-label={`Revert ${keyLabel(change.path)}`}
+            onClick={() => setConfirm(true)}
+          >
+            Revert
+          </button>
+        ) : null}
+      </p>
+      {confirm ? <RevertDialog change={change} revert={ctx.revert} onClose={() => setConfirm(false)} /> : null}
+    </>
+  );
+}
+
+const PAGE = 10;
+
+/** The layer's recent changes, newest first, with a Revert on each key's newest change. */
+export function RecentChangesPanel() {
+  const ctx = useContext(ChangesContext);
+  const [shown, setShown] = useState(PAGE);
+  const [confirm, setConfirm] = useState<ConfigChange | null>(null);
+  if (!ctx) return null;
+  const { changes } = ctx;
+  return (
+    <Card>
+      <CardHeader
+        title="Recent changes"
+        right={
+          <Link to={ctx.historyHref} className="text-[12px] text-blue hover:underline">
+            History &amp; undo
+          </Link>
+        }
+      />
+      {ctx.error ? (
+        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(ctx.error)}</p>
+      ) : ctx.loading ? (
+        <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
+      ) : changes.length === 0 ? (
+        <p className="px-4 py-3 text-[13px] text-tx3">No changes recorded yet.</p>
+      ) : (
+        <ul className="divide-y divide-bd" aria-label="Recent changes">
+          {changes.slice(0, shown).map((c) => (
+            <li
+              key={`${c.version}-${c.path}`}
+              className="flex min-w-0 items-start gap-3 px-4 py-2 max-md:flex-col max-md:gap-1"
+            >
+              <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="flex flex-wrap items-center gap-2 text-[13px] text-tx">
+                  {keyLabel(c.path)}
+                  {isOwnerOnly(c.path) ? <Pill tone="tx3">owner-only</Pill> : null}
+                </span>
+                <span className="font-mono text-[11px] break-all text-tx3">{c.path}</span>
+                <span className="min-w-0 font-mono text-[12px] break-all">
+                  <span className="text-tx3 line-through">{valueText(c.path, c.before)}</span>
+                  <span className="text-tx3">{' → '}</span>
+                  <span className="text-tx">{valueText(c.path, c.after)}</span>
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-3 text-[12px] text-tx3">
+                <span title={fullTime(c.at)}>{`${changedBy(c.actor)} · ${ago(c.at)}`}</span>
+                {isLatest(changes, c) ? (
+                  <Button label={`Revert ${keyLabel(c.path)}`} onClick={() => setConfirm(c)}>
+                    Revert
+                  </Button>
+                ) : (
+                  <span title="Changed again later: revert the newer change">superseded</span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {changes.length > shown ? (
+        <div className="border-t border-bd px-4 py-2">
+          <button
+            type="button"
+            className="text-[12px] text-blue hover:underline"
+            onClick={() => setShown((n) => n + PAGE)}
+          >
+            {`Show more (${changes.length - shown})`}
+          </button>
+        </div>
+      ) : null}
+      {confirm ? <RevertDialog change={confirm} revert={ctx.revert} onClose={() => setConfirm(null)} /> : null}
+    </Card>
+  );
+}
