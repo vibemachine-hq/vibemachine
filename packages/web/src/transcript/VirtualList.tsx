@@ -158,11 +158,25 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
     s.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
     const offIntent = attachIntent(s, stick.current);
+    // A bounded scroller that changes size (VM-1882: the run page's fitted box shrinks when a line joins the header)
+    // fires no scroll event and no window resize: a pinned list stays at the end by itself.
+    let lastHeight = s instanceof Window ? 0 : s.clientHeight;
+    const ro =
+      s instanceof Window || typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (s.clientHeight === lastHeight) return;
+            lastHeight = s.clientHeight;
+            if (stick.current.canFollow()) toEnd();
+            update();
+          });
+    if (ro && !(s instanceof Window)) ro.observe(s);
     update();
     if (stick.current.canFollow()) toEnd();
     return () => {
       s.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      ro?.disconnect();
       offIntent();
     };
   }, [update, toEnd, follow]);
