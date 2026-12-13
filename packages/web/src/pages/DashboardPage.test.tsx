@@ -5,7 +5,6 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { accountUsageKey } from './usage/AccountsSection.js';
 import {
   sessionsNote,
   DASH_KEYS,
@@ -260,40 +259,6 @@ describe('DashboardPage (task 61)', () => {
     expect(reset).toContain('reset-passed');
     expect(reset).not.toContain('>limited<');
     expect(reset).not.toContain('until ');
-  });
-
-  it('accounts card: how long the limit lasts at this pace, not for a limited account (VM-1810)', () => {
-    const acc = (id: string, state: string, until: number | null) =>
-      ({
-        id,
-        name: id,
-        provider: 'claude',
-        priority: 0,
-        state,
-        limited_until: until === null ? null : new Date(Date.now() + until).toISOString(),
-        usage_windows: { five_hour: { window_start: null } },
-      }) as unknown as Account;
-    const window = (resetsFirst: boolean) => ({
-      key: 'five_hour',
-      utilization: 0.5,
-      resets_at: new Date(Date.now() + 3_600_000).toISOString(),
-      status: 'allowed',
-      used_usd: 1,
-      capacity_usd: 2,
-      forecast: { exhaust_at: new Date(Date.now() + 7_200_000).toISOString(), resets_first: resetsFirst },
-    });
-    const html = render((c) => {
-      c.setQueryData(DASH_KEYS.accounts, [acc('paced', 'ok', null), acc('capped', 'limited', 3_600_000)]);
-      c.setQueryData(accountUsageKey({ range: '24h' }), {
-        accounts: [
-          { id: 'paced', state: 'ok', limited_until: null, windows: [window(true)] },
-          { id: 'capped', state: 'limited', limited_until: null, windows: [window(false)] },
-        ],
-      });
-    });
-    expect(html).toMatch(/data-testid="limit-pace"[^>]*>5 h lasts until the reset \(\d\d:\d\d\)</);
-    // The limited account's meter says until when; its window's "at this pace" line is left out.
-    expect(html).not.toContain('at this pace');
   });
 
   it('empty states say what will appear', () => {

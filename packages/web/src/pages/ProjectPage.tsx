@@ -45,7 +45,6 @@ import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } 
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
-import { ProjectLimitsLine } from '../ui/limitPace.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -731,7 +730,6 @@ function ProjectHeader({
       )}
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
-      {phone || compact ? null : <ProjectLimitsLine projectId={project.id} />}
     </>
   );
   if (phone) {
@@ -815,8 +813,6 @@ function ProjectHeader({
             />
           ) : null}
           {inStrip ? null : <SecretNeedsBanner project={project} />}
-          {/* VM-1810: how long the project's accounts last at this pace (also with the status strip). */}
-          {workshop || editing ? null : <ProjectLimitsLine projectId={project.id} />}
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
             <KindPill kind={project.kind} />
             <ProjectFullAccess projectId={project.id} />
