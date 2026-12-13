@@ -1952,7 +1952,7 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
         ],
       });
 
-      await page.goto(`/needs-me?project=${encodeURIComponent(project.slug)}`);
+      await page.goto(`${base()}/needs-me?project=${encodeURIComponent(project.slug)}`);
       await settle(page);
       const cards = page.getByTestId('needs-me-item');
       await expect(cards).toHaveCount(4);
