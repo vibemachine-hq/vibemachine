@@ -8,7 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Integration, Node, PipelineStep, PipelineTrigger, RunStats, Secret } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
-import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
@@ -49,6 +49,18 @@ import {
 
 const SELECT = `${INPUT} pr-7`;
 const MONO_AREA = `${AREA} font-mono text-[12px]`;
+/** A field a failed save named (VM-1820): red border; `aria-invalid` marks it. */
+const BAD = 'aria-[invalid=true]:border-red';
+
+/** The fields the last failed save named, by schema path (`name`, `steps.0.target.ssh.host`; VM-1820). */
+const InvalidPaths = createContext<ReadonlySet<string>>(new Set());
+/** The schema path of the step a form belongs to (`steps.0`, `rollback_steps.1`). */
+const StepPath = createContext('');
+/** `aria-invalid` for a field path: true when the last save named it, else absent. */
+function useInvalid(): (path: string) => true | undefined {
+  const paths = useContext(InvalidPaths);
+  return (path) => (paths.has(path) ? true : undefined);
+}
 /** A narrow input (numbers, times): the shared look without its full width. */
 const NARROW = INPUT.replace('w-full ', '');
 
@@ -103,12 +115,15 @@ export function PipelineEditor({
   onChange,
   projectId,
   onInvalid,
+  invalid,
 }: {
   draft: Draft;
   onChange: (d: Draft) => void;
   projectId: string | null;
   /** The YAML view holds text that does not parse (Save waits for it). */
   onInvalid?: (invalid: boolean) => void;
+  /** The fields the last failed save named (VM-1820): marked, and their steps opened. */
+  invalid?: ReadonlySet<string>;
 }) {
   const [view, setView] = useState<'form' | 'yaml'>('form');
   const [yamlText, setYamlText] = useState<string | null>(null);
@@ -144,133 +159,140 @@ export function PipelineEditor({
     }
   };
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => onChange({ ...draft, [k]: v });
+  const paths = invalid ?? NO_PATHS;
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <datalist id={listId}>
-        {secretList.map((n) => (
-          <option key={n} value={n} />
-        ))}
-      </datalist>
-      <Segmented
-        label="Editor view"
-        value={view}
-        options={['form', 'yaml'] as const}
-        labels={{ form: 'Form', yaml: 'YAML' }}
-        onChange={(v) => void switchTo(v)}
-      />
-      {view === 'yaml' ? (
-        <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
-          <p className="text-[12px] text-tx3">
-            The whole definition, as <code className="font-mono">vibem pipeline add -f</code> reads it. Edits apply when
-            you switch back to the form or save.
-          </p>
-          <textarea
-            aria-label="Pipeline YAML"
-            spellCheck={false}
-            value={yamlText ?? ''}
-            onChange={(e) => {
-              setYamlText(e.target.value);
-              void applyYaml(e.target.value);
-            }}
-            rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
-            className={MONO_AREA}
-          />
-          {yamlError ? <YamlError message={yamlError} /> : null}
-        </section>
-      ) : (
-        <>
-          <Section title="General">
-            <Row label="Name">
-              <input
-                aria-label="Name"
-                value={draft.name}
-                onChange={(e) => set('name', e.target.value)}
-                placeholder="deploy-web"
-                className={`${INPUT} font-mono`}
-              />
-            </Row>
-            <Row label="Description">
-              <textarea
-                aria-label="Description"
-                value={draft.description}
-                onChange={(e) => set('description', e.target.value)}
-                rows={2}
-                placeholder="What it does and when"
-                className={AREA}
-              />
-            </Row>
-            <Switch
-              label="Enabled"
-              on={draft.enabled}
-              onChange={(v) => set('enabled', v)}
-              help="Off: triggers start nothing (manual runs still work)."
+    <InvalidPaths.Provider value={paths}>
+      <div className="flex min-w-0 flex-col gap-4">
+        <datalist id={listId}>
+          {secretList.map((n) => (
+            <option key={n} value={n} />
+          ))}
+        </datalist>
+        <Segmented
+          label="Editor view"
+          value={view}
+          options={['form', 'yaml'] as const}
+          labels={{ form: 'Form', yaml: 'YAML' }}
+          onChange={(v) => void switchTo(v)}
+        />
+        {view === 'yaml' ? (
+          <section aria-label="YAML" className="flex min-w-0 flex-col gap-2">
+            <p className="text-[12px] text-tx3">
+              The whole definition, as <code className="font-mono">vibem pipeline add -f</code> reads it. Edits apply
+              when you switch back to the form or save.
+            </p>
+            <textarea
+              aria-label="Pipeline YAML"
+              spellCheck={false}
+              value={yamlText ?? ''}
+              onChange={(e) => {
+                setYamlText(e.target.value);
+                void applyYaml(e.target.value);
+              }}
+              rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
+              className={MONO_AREA}
             />
-            <Switch
-              label="Approval"
-              on={draft.approval}
-              onChange={(v) => set('approval', v)}
-              help="Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval. Only the owner can turn it off."
-            />
-            {global ? null : (
+            {yamlError ? <YamlError message={yamlError} /> : null}
+          </section>
+        ) : (
+          <>
+            <Section title="General">
+              <Row label="Name">
+                <input
+                  aria-label="Name"
+                  aria-invalid={paths.has('name') || undefined}
+                  value={draft.name}
+                  onChange={(e) => set('name', e.target.value)}
+                  placeholder="deploy-web"
+                  className={`${INPUT} ${BAD} font-mono`}
+                />
+              </Row>
+              <Row label="Description">
+                <textarea
+                  aria-label="Description"
+                  aria-invalid={paths.has('description') || undefined}
+                  value={draft.description}
+                  onChange={(e) => set('description', e.target.value)}
+                  rows={2}
+                  placeholder="What it does and when"
+                  className={`${AREA} ${BAD}`}
+                />
+              </Row>
               <Switch
-                label="Runs may run it"
-                on={draft.runs_may_run}
-                onChange={(v) => set('runs_may_run', v)}
-                help="Agent runs of the project may start it manually. Only the owner can turn it on."
+                label="Enabled"
+                on={draft.enabled}
+                onChange={(v) => set('enabled', v)}
+                help="Off: triggers start nothing (manual runs still work)."
               />
-            )}
-          </Section>
-          <TriggersSection triggers={draft.triggers} onChange={(t) => set('triggers', t)} secretsList={listId} />
-          <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
-          <Section title="Variables and secrets">
-            <Row label="Variables" help="KEY=value per line; steps get them as environment variables.">
-              <TextLines
-                label="Variables"
-                value={kvText(draft.vars)}
-                parse={(t) => set('vars', parseKv(t))}
-                placeholder={'APP_URL=https://app.example.com'}
+              <Switch
+                label="Approval"
+                on={draft.approval}
+                onChange={(v) => set('approval', v)}
+                help="Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval. Only the owner can turn it off."
               />
-            </Row>
-            <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
-              <SecretRefs
-                refs={draft.secrets}
-                onChange={(s) => set('secrets', s)}
-                listId={listId}
-                empty={secretList.length === 0}
-              />
-            </Row>
-          </Section>
-          <StepsSection
-            title="Steps"
-            zone="main"
-            steps={draft.steps}
-            onChange={(s) => set('steps', s)}
-            pickers={pickers}
-            listId={listId}
-            global={global}
-            projectId={projectId}
-            vars={draft.vars}
-            before={[]}
-            noRollback={draft.rollback_steps.length === 0}
-          />
-          <StepsSection
-            title="Rollback steps"
-            zone="rollback"
-            help="Run after a step that fails with “on failure: rollback”."
-            steps={draft.rollback_steps}
-            onChange={(s) => set('rollback_steps', s)}
-            pickers={pickers}
-            listId={listId}
-            global={global}
-            projectId={projectId}
-            vars={draft.vars}
-            before={draft.steps}
-          />
-        </>
-      )}
-    </div>
+              {global ? null : (
+                <Switch
+                  label="Runs may run it"
+                  on={draft.runs_may_run}
+                  onChange={(v) => set('runs_may_run', v)}
+                  help="Agent runs of the project may start it manually. Only the owner can turn it on."
+                />
+              )}
+            </Section>
+            <TriggersSection triggers={draft.triggers} onChange={(t) => set('triggers', t)} secretsList={listId} />
+            <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
+            <Section title="Variables and secrets">
+              <Row label="Variables" help="KEY=value per line; steps get them as environment variables.">
+                <TextLines
+                  label="Variables"
+                  value={kvText(draft.vars)}
+                  parse={(t) => set('vars', parseKv(t))}
+                  placeholder={'APP_URL=https://app.example.com'}
+                />
+              </Row>
+              <Row label="Secrets" help="A vault secret by name, as an environment variable. Values never show here.">
+                <SecretRefs
+                  refs={draft.secrets}
+                  onChange={(s) => set('secrets', s)}
+                  listId={listId}
+                  empty={secretList.length === 0}
+                />
+              </Row>
+            </Section>
+            <StepsSection
+              title="Steps"
+              zone="main"
+              steps={draft.steps}
+              onChange={(s) => set('steps', s)}
+              pickers={pickers}
+              listId={listId}
+              global={global}
+              projectId={projectId}
+              vars={draft.vars}
+              before={[]}
+              noRollback={draft.rollback_steps.length === 0}
+            />
+            <StepsSection
+              title="Rollback steps"
+              zone="rollback"
+              help="Run after a step that fails with “on failure: rollback”."
+              steps={draft.rollback_steps}
+              onChange={(s) => set('rollback_steps', s)}
+              pickers={pickers}
+              listId={listId}
+              global={global}
+              projectId={projectId}
+              vars={draft.vars}
+              before={draft.steps}
+            />
+          </>
+        )}
+      </div>
+    </InvalidPaths.Provider>
   );
 }
+
+const NO_PATHS: ReadonlySet<string> = new Set();
 
 function Section({ title, help, children }: { title: string; help?: string; children: ReactNode }) {
   return (
@@ -726,6 +748,17 @@ function StepsSection({
 }) {
   // Steps open for editing by index; a new step opens itself.
   const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
+  // A step a failed save named opens, so its marked field is in view (VM-1820).
+  const zonePath = zone === 'rollback' ? 'rollback_steps' : 'steps';
+  const paths = useContext(InvalidPaths);
+  useEffect(() => {
+    const named = new Set<number>();
+    for (const p of paths) {
+      const m = new RegExp(`^${zonePath}\\.(\\d+)(?:\\.|$)`).exec(p);
+      if (m) named.add(Number(m[1]));
+    }
+    if (named.size) setOpen((o) => new Set([...o, ...named]));
+  }, [paths, zonePath]);
   const dropZone = `pipeline-steps-${zone}`;
   const dnd = usePointerDrag<number>((from, hit) => {
     if (hit.zone !== dropZone) return;
@@ -831,16 +864,18 @@ function StepsSection({
                 </span>
               </div>
               {isOpen ? (
-                <StepForm
-                  step={s}
-                  onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
-                  pickers={pickers}
-                  listId={listId}
-                  global={global}
-                  projectId={projectId}
-                  inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
-                  failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
-                />
+                <StepPath.Provider value={`${zonePath}.${i}`}>
+                  <StepForm
+                    step={s}
+                    onChange={(x) => onChange(steps.map((y, j) => (j === i ? x : y)))}
+                    pickers={pickers}
+                    listId={listId}
+                    global={global}
+                    projectId={projectId}
+                    inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
+                    failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
+                  />
+                </StepPath.Provider>
               ) : null}
             </li>,
           ];
@@ -928,6 +963,8 @@ function StepForm({
   const setT = (patch: Record<string, unknown>) =>
     onChange({ ...step, target: { [kind]: { ...t, ...patch } } as PipelineStep['target'] });
   const typical = useTypicalUsage(projectId, kind === 'agent' ? String(t.mode ?? 'test') : null);
+  const at = useContext(StepPath);
+  const bad = useInvalid();
   const cost = agentCostText(step, typical);
   // Script steps first (VM-1192): the agent check is the exception, listed apart.
   // `git` (VM-1359) acts on the project's repos: project pipelines only.
@@ -937,9 +974,10 @@ function StepForm({
       <Row label="Name">
         <input
           aria-label="Step name"
+          aria-invalid={bad(`${at}.name`)}
           value={step.name}
           onChange={(e) => onChange({ ...step, name: e.target.value })}
-          className={`${INPUT} font-mono md:w-60`}
+          className={`${INPUT} ${BAD} font-mono md:w-60`}
         />
       </Row>
       <Row label="Target">
@@ -975,12 +1013,13 @@ function StepForm({
         <Row label="Command" help="Run with sh -c. Values arrive as environment variables ($APP_URL), never pasted in.">
           <textarea
             aria-label="Command"
+            aria-invalid={bad(`${at}.run`)}
             value={step.run ?? ''}
             spellCheck={false}
             onChange={(e) => onChange({ ...step, run: e.target.value })}
             rows={Math.max(3, (step.run ?? '').split('\n').length)}
             placeholder="scripts/deploy.sh"
-            className={MONO_AREA}
+            className={`${MONO_AREA} ${BAD}`}
           />
         </Row>
       ) : null}
@@ -1062,15 +1101,18 @@ function TargetFields({
   listId: string;
   inputChoices: string[];
 }) {
+  const at = useContext(StepPath);
+  const bad = useInvalid();
   const text = (key: string, label: string, placeholder = '', opts: { list?: string; mono?: boolean } = {}) => (
     <Row label={label}>
       <input
         aria-label={label}
+        aria-invalid={bad(`${at}.target.${kind}.${key}`)}
         value={t[key] === undefined || t[key] === null ? '' : String(t[key])}
         placeholder={placeholder}
         list={opts.list}
         onChange={(e) => setT({ [key]: e.target.value })}
-        className={`${INPUT} ${opts.mono === false ? '' : 'font-mono'}`}
+        className={`${INPUT} ${BAD} ${opts.mono === false ? '' : 'font-mono'}`}
       />
     </Row>
   );

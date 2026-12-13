@@ -589,6 +589,57 @@ export function problemsOf(err: unknown): string[] | null {
   return Array.isArray(p) && p.every((x) => typeof x === 'string') ? (p as string[]) : null;
 }
 
+/** A save problem in words, with the field it names (`steps.0.target.ssh.host`; null when none, VM-1820). */
+export interface Problem {
+  path: string | null;
+  text: string;
+}
+
+const STEP_PATH = /^(steps|rollback_steps)\.(\d+)(?:\.(.+))?$/;
+const words = (seg: string) => seg.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** `target.ssh.host` → `Host`, `inputs.2` → `Inputs 3`: the field a step's sub-path names. */
+function fieldLabel(rest: string): string {
+  const segs = rest.split('.');
+  const last = segs[segs.length - 1]!;
+  if (/^\d+$/.test(last) && segs.length > 1) return `${words(segs[segs.length - 2]!)} ${Number(last) + 1}`;
+  return words(last);
+}
+
+/**
+ * Where a problem's path points, in words (VM-1820): `steps.0.target.ssh.host` → `Step 1 "deploy": Host`,
+ * `rollback_steps.1` → `Rollback step 2`, `name` → `Name`, `triggers.0.cron` → `Triggers 1 › Cron`.
+ */
+export function pathLabel(path: string, draft?: Pick<Draft, 'steps' | 'rollback_steps'>): string {
+  const m = STEP_PATH.exec(path);
+  if (m) {
+    const i = Number(m[2]);
+    const name = (m[1] === 'steps' ? draft?.steps : draft?.rollback_steps)?.[i]?.name;
+    const step = `${m[1] === 'steps' ? 'Step' : 'Rollback step'} ${i + 1}${name ? ` "${name}"` : ''}`;
+    return m[3] ? `${step}: ${fieldLabel(m[3])}` : step;
+  }
+  return path
+    .split('.')
+    .map((seg) => (/^\d+$/.test(seg) ? String(Number(seg) + 1) : words(seg)))
+    .join(' › ')
+    .replace(/ › (\d+)/g, ' $1');
+}
+
+/**
+ * The problems of a 400 in words with the field each names (VM-1820): `Step 1 "deploy": Host is required` instead of
+ * `steps.0.target.ssh.host: required`; a problem without a path stays as the master wrote it. Null when it has none.
+ */
+export function problemList(err: unknown, draft?: Pick<Draft, 'steps' | 'rollback_steps'>): Problem[] | null {
+  const raw = problemsOf(err);
+  if (!raw) return null;
+  return raw.map((line) => {
+    const m = /^([A-Za-z_][\w]*(?:\.[\w]+)*): ([\s\S]+)$/.exec(line);
+    if (!m) return { path: null, text: line };
+    const label = pathLabel(m[1]!, draft);
+    return { path: m[1]!, text: m[2] === 'required' ? `${label} is required` : `${label}: ${m[2]}` };
+  });
+}
+
 /**
  * A YAML parse error in parts (VM-1252): where (`line 2, column 9`), the parser's sentence without the position, and
  * its code frame (the line with a caret under the column), which must keep its line breaks.

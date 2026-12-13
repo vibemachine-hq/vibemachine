@@ -9,12 +9,16 @@ import { PipelineEditor } from './PipelineEditor.js';
 
 const P = '01JPROJ0000000000000000001';
 
-function render(draft: Draft, typical: { tokens: number; runs: number } | null = null): string {
+function render(
+  draft: Draft,
+  typical: { tokens: number; runs: number } | null = null,
+  invalid?: ReadonlySet<string>,
+): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   client.setQueryData(['pipelines', 'typical-usage', P, 'test'], typical ? { mode: 'test', ...typical } : null);
   return renderToString(
     <QueryClientProvider client={client}>
-      <PipelineEditor draft={draft} onChange={() => undefined} projectId={P} />
+      <PipelineEditor draft={draft} onChange={() => undefined} projectId={P} invalid={invalid} />
     </QueryClientProvider>,
   );
 }
@@ -116,5 +120,18 @@ describe('pipeline editor wording (VM-1252)', () => {
     expect(html).toContain('every Monday at 09:00');
     expect(html).toContain('your own Run counts as approval');
     expect(html).not.toContain('Each run waits for your approval');
+  });
+});
+
+describe('fields a failed save named (VM-1820)', () => {
+  it('are marked invalid; the others are not', () => {
+    const d = blankDraft(false);
+    d.steps = [{ name: 'deploy', target: { ssh: { user: 'deploy' } } } as PipelineStep];
+    const html = render(d, null, new Set(['name', 'steps.0.target.ssh.host']));
+    expect(html).toMatch(/<input aria-label="Name" aria-invalid="true"/);
+    expect(html).toMatch(/<input aria-label="Host" aria-invalid="true"/);
+    expect(html).not.toMatch(/aria-label="User" aria-invalid/);
+    expect(html).not.toMatch(/aria-label="Step name" aria-invalid/);
+    expect(render(d)).not.toContain('aria-invalid');
   });
 });

@@ -21,6 +21,8 @@ import {
   parseConditions,
   parseHeaders,
   parseKv,
+  pathLabel,
+  problemList,
   problemsOf,
   rerunnableSteps,
   runTriggerText,
@@ -33,6 +35,7 @@ import {
   withTargetKind,
   yamlDoc,
   yamlErrorParts,
+  type Draft,
 } from './model.js';
 
 const pipeline: Pipeline = {
@@ -263,6 +266,33 @@ describe('pipelines page model (VM-990)', () => {
         ],
       }),
     ).toEqual(['steps.0.target.ssh.host: required', 'name: expected a lower-case name']);
+  });
+
+  it('says the problems in words with the field each names (VM-1820)', () => {
+    const draft = {
+      steps: [{ name: 'deploy', target: { ssh: {} } }],
+      rollback_steps: [{ name: '', target: { node: {} } }],
+    } as unknown as Draft;
+    const err = {
+      details: [
+        { path: 'body.steps.0.target.ssh.host', message: 'Invalid input: expected string, received undefined' },
+        { path: 'body.name', message: 'expected a lower-case name' },
+      ],
+    };
+    expect(problemList(err, draft)).toEqual([
+      { path: 'steps.0.target.ssh.host', text: 'Step 1 "deploy": Host is required' },
+      { path: 'name', text: 'Name: expected a lower-case name' },
+    ]);
+    expect(
+      problemList({ details: { problems: ['rollback_steps.0: needs a target', 'the master is busy'] } }, draft),
+    ).toEqual([
+      { path: 'rollback_steps.0', text: 'Rollback step 1: needs a target' },
+      { path: null, text: 'the master is busy' },
+    ]);
+    expect(problemList(new Error('x'))).toBeNull();
+    expect(pathLabel('steps.2.target.agent.inputs.1')).toBe('Step 3: Inputs 2');
+    expect(pathLabel('triggers.0.cron')).toBe('Triggers 1 › Cron');
+    expect(pathLabel('runs_may_run')).toBe('Runs may run');
   });
 });
 
