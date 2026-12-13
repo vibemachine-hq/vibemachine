@@ -631,6 +631,8 @@ export class PipelineRunService {
     const pipeline = this.deps.repos.pipelines.get(old.pipeline_id);
     if (!pipeline) throw HttpError.notFound('the pipeline of this run was removed');
     this.mayRun(pipeline, caller);
+    // A disabled pipeline starts no run (§17.45.7), also not by rerunning an old one (VM-1802).
+    if (!pipeline.enabled) throw HttpError.conflict(`pipeline ${pipeline.name} is disabled`);
     if (!PIPELINE_RUN_TERMINAL.includes(old.status)) {
       throw HttpError.conflict(`run ${old.id} is ${old.status}: rerun it when it has ended`);
     }

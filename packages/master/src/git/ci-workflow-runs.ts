@@ -101,15 +101,17 @@ export class CiWorkflowRuns {
     return null;
   }
 
-  /** Publishes a completed run once (a run already recorded for the project is skipped); returns whether it did. */
+  /**
+   * Publishes a completed run once (a run already recorded for the project is skipped); returns whether it did. A run
+   * recorded without its workflow file (by a master before VM-1710) is recorded again once the host reports the file
+   * (VM-1791): events are not edited, and `ci:<file>` follow-ups match only a stored file.
+   */
   record(repo: Pick<Repo, 'id' | 'name' | 'project_id'>, run: WorkflowRunInfo, source: 'webhook' | 'poll'): boolean {
-    const seen = this.deps.repos.events
+    const stored = this.deps.repos.events
       .list({ type: WORKFLOW_RUN_EVENT, project_id: repo.project_id, limit: 500 })
-      .some((e) => {
-        const d = e.data as Partial<WorkflowRunEventData> | null;
-        return d?.host_run_id === run.id && d.repo_id === repo.id;
-      });
-    if (seen) return false;
+      .map((e) => e.data as Partial<WorkflowRunEventData> | null)
+      .filter((d) => d?.host_run_id === run.id && d.repo_id === repo.id);
+    if (stored.length && (!run.file || stored.some((d) => d?.workflow_file))) return false;
     const data: WorkflowRunEventData = {
       repo_id: repo.id,
       repo: repo.name,

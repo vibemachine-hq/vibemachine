@@ -7,6 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { Account, AccountUsage, AccountUsageReport, AccountUsageWindow } from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { resetLabel } from '../pages/AccountsPage.js';
+import { STATUS_ORDER, type StatusItem } from './status.js';
 
 export interface PaceText {
   text: string;
@@ -105,27 +106,59 @@ export function PaceLine({ label, pace, className = '' }: { label: string; pace:
   );
 }
 
-/**
- * The project page's pace line (VM-1810): for each subscription account its runs may use, the window that stops it
- * first — "Claude Max 5 h lasts until ~16:40 at this pace · Codex weekly lasts until the reset (Wed 09:00)". Nothing
- * without subscription accounts.
- */
-export function ProjectPaceLine({ projectId, now = Date.now() }: { projectId: string; now?: number }) {
+export type BoundPace = NonNullable<ReturnType<typeof bindingPace>>;
+
+/** Each account with the window that stops it first; accounts without windows are left out. */
+export function paceRows(accounts: readonly AccountUsage[], now = Date.now()): { a: AccountUsage; pace: BoundPace }[] {
+  return accounts
+    .map((a) => ({ a, pace: bindingPace(a, now) }))
+    .filter((r): r is { a: AccountUsage; pace: BoundPace } => r.pace !== null);
+}
+
+/** The subscription accounts the project's runs may use (empty while loading). */
+export function useProjectSubscriptions(projectId: string): AccountUsage[] {
   const usage = useAccountPace();
   const accounts = useQuery({
     queryKey: ['accounts', 'list'],
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
     staleTime: 30_000,
   });
-  const subs = projectSubscriptions(usage.data?.accounts ?? [], accounts.data ?? [], projectId);
-  return <PaceSummary accounts={subs} now={now} />;
+  return projectSubscriptions(usage.data?.accounts ?? [], accounts.data ?? [], projectId);
+}
+
+/**
+ * The phone status strip's item (VM-1834, design VM-1598): only when an account of the project is limited or runs
+ * out before its reset (a toned pace); the Status sheet shows the whole pace line with a link to Usage. On the phone
+ * it replaces the line below the bar, which pushed the full-height Controller tab under the strip.
+ */
+export function limitsStatusItem(accounts: readonly AccountUsage[], now = Date.now()): StatusItem | null {
+  const warn = paceRows(accounts, now).filter((r) => r.pace.tone !== null);
+  const first = warn.find((r) => r.pace.tone === 'red') ?? warn[0];
+  if (!first) return null;
+  const over = first.pace.endsAt !== null && first.pace.endsAt <= now;
+  return {
+    key: 'limits',
+    tone: first.pace.tone === 'red' ? 'red' : 'yellow',
+    short: `${first.a.name} ${over ? 'limited' : 'limit near'}`,
+    text: `Limits: ${warn.map(({ a, pace }) => `${a.name} ${pace.label ? `${pace.label} ` : ''}${pace.text}`).join(' · ')}`,
+    order: STATUS_ORDER.limits,
+    action: { kind: 'link', label: 'Usage', to: '/usage' },
+    detail: 'limits',
+  };
+}
+
+/**
+ * The project page's pace line (VM-1810): for each subscription account its runs may use, the window that stops it
+ * first — "Claude Max 5 h lasts until ~16:40 at this pace · Codex weekly lasts until the reset (Wed 09:00)". Nothing
+ * without subscription accounts.
+ */
+export function ProjectPaceLine({ projectId, now = Date.now() }: { projectId: string; now?: number }) {
+  return <PaceSummary accounts={useProjectSubscriptions(projectId)} now={now} />;
 }
 
 /** The line itself (the component test's subject). */
 export function PaceSummary({ accounts, now = Date.now() }: { accounts: readonly AccountUsage[]; now?: number }) {
-  const rows = accounts
-    .map((a) => ({ a, pace: bindingPace(a, now) }))
-    .filter((r): r is { a: AccountUsage; pace: NonNullable<ReturnType<typeof bindingPace>> } => r.pace !== null);
+  const rows = paceRows(accounts, now);
   if (!rows.length) return null;
   return (
     <p data-testid="project-pace" className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-[12px]">

@@ -44,13 +44,13 @@ VM-1767 and VM-1759. No product code was changed.
 | VM-1801 | P2 | Nodes / auto-update | A node cordoned for an automatic update stays cordoned for ever when the master restarts during the update | `repro/node2-auto-update-cordon-lost-on-master-restart.test.ts` |
 | VM-1803 | P2 | Runs / soft stop × kept limited sessions | A soft stop (budget, guard, controller, pipeline) is lost when the run hits a usage limit inside its 2-minute window: the run is kept idle and resumed later | `repro/runs2-soft-stop-limit-kept.test.ts` |
 | VM-1806 | P2 | Runs / owner gates (setup hold, stall pause) | A setup-failure hold and a stall pause are raised for the same runs, and the owner's Resume on the hold does not resume | `repro/inbox2-setup-hold-plus-stall-item.test.ts` |
-| VM-1791 | P3 | Chat follow-ups / CI | A ci:<file> follow-up never fires for a run first recorded without its workflow file: the run is never re-recorded | `repro/inbox-ci-followup-stored-run-without-file.test.ts` |
+| VM-1791 | P3 | Chat follow-ups / CI | A ci:<file> follow-up never fires for a run first recorded without its workflow file: the run is never re-recorded | fixed; test in `packages/master/test/ci-follow-ups.test.ts` |
 | VM-1793 | P3 | Run follow-ups (vibem followup) | Run follow-ups wait for ever when their trigger task is cancelled or deleted | `repro/inbox-followup-never-cancelled.test.ts (test 2)` |
-| VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | `repro/git-proxy-retry-bytes-down.test.ts` |
-| VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | `repro/pipe2-rerun-of-disabled-pipeline.test.ts` |
+| VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | fixed; test in `packages/master/src/git/read-proxy-upload-pack.test.ts` |
+| VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | fixed; test in `packages/master/src/pipelines/rerun-disabled.test.ts` |
 | VM-1804 | P3 | Runs / time limits × kept sessions | Resuming a kept session sends the config time limit, dropping the owner's live change and the limit fixed at start | `repro/runs2-limit-resume-time-limit.test.ts` |
 | VM-1805 | P3 | Runs / stall monitor × kept sessions | A resumed kept run loses the progress it made before its usage limit and can count as a run without progress | `repro/runs2-limit-resume-progress.test.ts` |
-| VM-1807 | P3 | Inbox / stale sweep and gates | The stale sweep resolves an approval whose gate has a hook one hour after its run ended, so the owner can no longer approve it | `repro/inbox2-stale-resolves-hooked-approval.test.ts` |
+| VM-1807 | P3 | Inbox / stale sweep and gates | The stale sweep resolves an approval whose gate has a hook one hour after its run ended, so the owner can no longer approve it | fixed; test in `packages/master/test/inbox-stale.test.ts` |
 
 ## Leads from the owner and the controller
 
@@ -210,7 +210,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Chat follow-ups / CI, P3
 - **Symptom and evidence:** Live: follow-up 01M9QKD3S9SD10DZYYE1ZS3VYJ (ci:nightly.yml@develop#vibe-machine, set 11:42:56Z) did not fire for Nightly 49105275599 (success 11:52:02Z). Event git.workflow_run #59808 (01M9QM1RTNE5GMTHDZQBDW9PNP, 11:54:13Z) has workflow "Nightly" and no workflow_file: the master ran a build before VM-1710 then. After the upgrade the follow-up still never matches and waits until it expires (7 days). Same for any recorded run whose path was missing.
 - **Where:** packages/master/src/git/ci-workflow-runs.ts:103-112 CiWorkflowRuns.record (skips a host_run_id already recorded, so a later poll that has the file never adds it); matchesWorkflow needs workflow_file to match nightly.yml
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/inbox-ci-followup-stored-run-without-file.test.ts` — fails with: expected 'pending' to be 'answered'
+- **Repro:** fixed by VM-1791; the test moved to `packages/master/test/ci-follow-ups.test.ts` ("first recorded without its workflow file")
 - **Expected:** VM-1710 acceptance: ci: follow-ups match the workflow file name.
 - **Fix hint:** In record(), update the stored event when the new report adds workflow_file (or dedup on host_run_id but merge fields); or let matchesWorkflow fall back to the host when workflow_file is absent.
 
@@ -228,7 +228,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Git read proxy / traces, P3
 - **Symptom and evidence:** The run system-log trace "upload-pack ended: ok … N MiB down" (VM-1570) and limiter bytes_down overcount by every cut try (up to 3 tries: a 50 MiB clone shows ~140 MiB) — the numbers used to classify clone stalls (VM-1717 had to reason around it).
 - **Where:** packages/master/src/git/read-proxy.ts:943 forwardUploadPack (ures.on data → slot.bytes("down") for every upstream try, including discarded ones)
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/git-proxy-retry-bytes-down.test.ts` — fails with: expected 4194304 to be 3145728
+- **Repro:** fixed by VM-1797; the test moved to `packages/master/src/git/read-proxy-upload-pack.test.ts` ("counts the bytes down the client got once")
 - **Expected:** proxy-limiter.ts:45 GitProxySlot.bytes: "Bytes sent to the client (down)".
 - **Fix hint:** Count down where bytes are written to the client (spooled res.end and streamed chunks); keep upstream reads in the view only.
 
@@ -237,7 +237,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Pipelines, P3
 - **Symptom and evidence:** After the owner disables a deploy pipeline (or a controller adds a draft disabled), a controller or a run with runs_may_run can still start it by rerunning an old run.
 - **Where:** packages/master/src/pipelines/executor.ts:603 rerun (no pipeline.enabled check, unlike manual at :378)
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/pipe2-rerun-of-disabled-pipeline.test.ts` — fails with: "runs": 2, "status": undefined (expected 1 run and 409)
+- **Repro:** fixed by VM-1802; the test moved to `packages/master/src/pipelines/rerun-disabled.test.ts`
 - **Expected:** SPEC §17.45.7 enabled: false = no trigger fires, no manual run; API.md 409 for a disabled pipeline.
 - **Fix hint:** Throw 409 in rerun when !pipeline.enabled, like manual.
 
@@ -264,7 +264,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Inbox / stale sweep and gates, P3
 - **Symptom and evidence:** With inbox.stale auto and stale_resolve_minutes 60, a hooked gated action (publish, deploy) can be approved only within an hour of the run end; then the gate_action job can never be queued.
 - **Where:** packages/master/src/inbox/stale.ts:56 staleReason ("the run that asked ended without the answer", approval is a stale-able type :20); InboxService.sweepStale (inbox/service.ts ~234) auto-resolves; contradicts gates/service.ts:62 GateHooks note "Approving still calls the <gate> hook"
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/inbox2-stale-resolves-hooked-approval.test.ts` — fails with: expected 'resolved' to be 'open'; expected 409 to be 200 (answer approve)
+- **Repro:** fixed by VM-1807; the test moved to `packages/master/test/inbox-stale.test.ts` ("an approval whose gate has a hook stays approvable")
 - **Expected:** Task 314 / GateHooks: approving after the run ended still calls the hook (SPEC §17, task 53).
 - **Fix hint:** Do not apply the run-ended rule to approval items whose gate has a gate_hooks entry (or to gated approvals at all).
 
