@@ -2827,7 +2827,9 @@ event's `data.placement`.
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
   → `limited` until the reported reset (default +1 h when unknown) — it goes back to `ok` (event `account.state`
   `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
-  account ends with a successful `result` (task VM-452) —; a limit reports itself several times per run (rate-limit
+  account ends with a successful `result` (task VM-452) — only the run that hit the limit or one started after it
+  (VM-1796: a sibling run's turn may have ended just before the limit; after a master restart only the reset or the
+  provider's free windows clear it) —; a limit reports itself several times per run (rate-limit
   event, error message, result), so a `limit` event never shortens a stored future `limited_until`: the later reset
   wins, and an event without a reset takes the provider-reported full window's reset before the +1 h default
   (VM-738). A provider-reported 5 h or weekly window (task 528; Claude `five_hour`/`seven_day`, Codex
