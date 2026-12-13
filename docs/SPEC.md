@@ -7801,6 +7801,12 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `webhook` — `POST /api/v1/pipelines/:id/hooks` with an HMAC-SHA256 signature of the body (header
   `X-VibeMachine-Signature`, key from the vault, `webhook_secret`); the JSON body is `VIBEM_TRIGGER_JSON` (at most
   64 KiB); a bad signature answers 401 and starts nothing.
+- `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed
+  (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
+  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). `workflow`
+  is its name (`Nightly`) or file (`nightly.yml`); `branch` and `conclusion` (`success`, `failure`, `cancelled`,
+  `timed_out`, …) default to any. `VIBEM_TRIGGER_REF`/`_SHA` are the run's branch and commit; its conclusion and URL
+  are in the trigger data. Project pipelines only (a global one has no repos to watch).
 Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 
 *Implemented (VM-989):* `packages/master/src/pipelines/triggers.ts` and `rules.ts`. A pipeline fires once per event

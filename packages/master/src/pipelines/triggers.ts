@@ -1,10 +1,10 @@
 /**
  * Pipeline triggers (SPEC §17.45.3/§17.45.4, task VM-989): what starts a pipeline run and the rules on the way.
  *
- * - **Events** (`task`, `milestone_done`, `merge`, `tag`): an outbox consumer (`pipelines`) that starts at the newest
- *   event and never replays history. A pipeline fires once per event (dedupe key `event:<seq>` in `pipeline_fires`,
- *   so a redelivery or a second matching trigger starts nothing; events of a git webhook delivery dedupe on its delivery id,
- *   VM-1273). Events caused by a pipeline (actor `pipeline:*`)
+ * - **Events** (`task`, `milestone_done`, `merge`, `tag`, `ci`: a completed CI workflow run, VM-1845): an outbox
+ *   consumer (`pipelines`) that starts at the newest event and never replays history. A pipeline fires once per event
+ *   (dedupe key `event:<seq>` in `pipeline_fires`, so a redelivery or a second matching trigger starts nothing; events
+ *   of a git webhook delivery dedupe on its delivery id, VM-1273). Events caused by a pipeline (actor `pipeline:*`)
  *   never trigger pipelines. The conditions (`rules.if`, the automations syntax) apply to the event.
  * - **Schedules**: the pipeline's own cron, evaluated every tick in the owner's timezone; missed fires collapse into
  *   the newest slot (`schedule:<trigger>:<slot>`), slots before the pipeline's last change are never fired.
@@ -88,6 +88,10 @@ export function triggerOf(t: PipelineTrigger, event: ActivityEvent): PipelineRun
     sha = str((data.result as Record<string, unknown> | undefined)?.sha) ?? str(data.after);
   } else if (t.type === 'tag') {
     ref = str(data.tag) ? `refs/tags/${String(data.tag)}` : null;
+    sha = str(data.sha);
+  } else if (t.type === 'ci') {
+    // The completed run's branch and commit (VM-1845); its conclusion and URL stay in the data.
+    ref = str(data.branch) ? `refs/heads/${String(data.branch)}` : null;
     sha = str(data.sha);
   }
   return {

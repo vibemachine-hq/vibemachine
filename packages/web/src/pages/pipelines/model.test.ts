@@ -178,6 +178,11 @@ describe('pipelines page model (VM-990)', () => {
     // In words like Automations › Schedules; an uncommon expression stays raw (VM-1252).
     expect(triggerText({ type: 'schedule', cron: '0 3 * * *' })).toBe('every day at 03:00');
     expect(triggerText({ type: 'schedule', cron: '7 3 1-7 * 1' })).toBe('schedule 7 3 1-7 * 1');
+    // A completed CI workflow run (VM-1845).
+    expect(triggerText({ type: 'ci', workflow: 'nightly.yml', branch: 'develop', conclusion: 'success' })).toBe(
+      'CI nightly.yml on develop: success',
+    );
+    expect(triggerText({ type: 'ci', workflow: 'Nightly' })).toBe('CI Nightly finished');
     expect(stepSummary(pipeline.steps[0]!)).toBe('any node: scripts/build.sh');
     expect(stepSummary(pipeline.steps[1]!)).toBe('GET https://app.example.com/health');
     expect(

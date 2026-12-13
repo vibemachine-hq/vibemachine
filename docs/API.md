@@ -1012,7 +1012,8 @@ runs, step logs, cancel and rerun (the executor, VM-988); triggers and rules (VM
 (with `?project=`, else the caller's project, else the global ones).
 
 Triggers (VM-989): `task`, `milestone_done`, `merge` (`run.merged` with a real merge, or `repo.pushed` on the merge
-branch) and `tag` (`repo.tagged`) come from the event log through the outbox consumer `pipelines`, which starts at the
+branch), `tag` (`repo.tagged`) and `ci {workflow, branch?, conclusion?}` (`git.workflow_run`, a completed CI workflow
+run of the project's repos; project pipelines only, VM-1845) come from the event log through the outbox consumer `pipelines`, which starts at the
 newest event; a pipeline fires once per event (`pipeline_fires`, key `event:<seq>`), never on events of another
 project or caused by a pipeline (actor `pipeline:*`), and only when `rules.if` holds (the automations syntax on the
 event: `data.task.labels`, `data.branch`, …). `schedule` crons are checked every 30 s in the owner's timezone
