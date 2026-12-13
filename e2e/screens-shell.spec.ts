@@ -196,7 +196,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
   if (info.project.name === 'phone') {
     await step(
       page,
-      'phones: the Controller is the first bottom tab, one tap away; Nodes sits in More (VM-1720)',
+      'phones: Needs me and the Controller are the first bottom tabs, one tap away; Inbox and Nodes sit in More (VM-1720, VM-1752)',
       async () => {
         const tabs = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('link');
         try {
@@ -204,13 +204,16 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
             await page.setViewportSize(size);
             await page.goto(`${base()}/inbox`);
             await settle(page);
-            await expect(tabs).toHaveText(['Controller', 'Dashboard', /Inbox$/, 'Projects', 'More']);
-            await tabs.first().click();
+            await expect(tabs).toHaveText([/Needs me$/, 'Controller', 'Dashboard', 'Projects', 'More']);
+            await tabs.nth(1).click();
             await expect(page).toHaveURL(/\/controller$/);
-            await expect(tabs.first()).toHaveAttribute('aria-current', 'page');
+            await expect(tabs.nth(1)).toHaveAttribute('aria-current', 'page');
             await check(page, w, info, `vm1720-controller-tab-${size.width}`);
           }
+          await tabs.first().click();
+          await expect(page).toHaveURL(/\/needs-me$/);
           await tabs.last().click();
+          await expect(page.locator('#main').getByRole('link', { name: /^Inbox/ })).toBeVisible();
           await page.locator('#main').getByRole('link', { name: 'Nodes', exact: true }).click();
           await expect(page).toHaveURL(/\/nodes$/);
           await expect(tabs.last()).toHaveAttribute('aria-current', 'page');
