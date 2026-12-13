@@ -3,7 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Account, AuthSetupInfo } from '@vibem/shared';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   presetOf,
   setupDefaultsBody,
@@ -14,6 +15,11 @@ import {
   SetupWizard,
   sizeLabel,
   stepMark,
+  DRAFT_KEY,
+  draftStep,
+  loadDraft,
+  saveDraft,
+  type SetupDraft,
 } from './SetupWizard.js';
 import { firstProjectBody, repoNameFromUrl, type FirstProjectForm } from '../pages/FirstProjectFields.js';
 
@@ -44,6 +50,7 @@ describe('setup wizard (task 379)', () => {
     const c = new QueryClient();
     c.setQueryData(SETUP_INFO_KEY, {
       tools,
+      install_kind: 'compose',
       default_tools: ['claude'],
       git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
     });
@@ -53,10 +60,9 @@ describe('setup wizard (task 379)', () => {
       </QueryClientProvider>,
     );
     expect(html).toContain('Enter the setup code');
-    // Both installs: the compose service log and the native unit's journal (VM-622).
-    // One command per install kind (VM-1658), as in INSTALL.md and the README.
-    expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;setup code&#x27;');
-    expect(html).toContain('journalctl -u vibemachine-master | grep &#x27;setup code&#x27;');
+    expect(html).toContain('Docker Compose install');
+    expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;Setup code:&#x27;');
+    expect(html).not.toContain('journalctl -u vibemachine-master');
     expect(html).not.toContain('break-all');
     expect(html).toContain('1 / 6');
     for (const s of [
@@ -70,6 +76,24 @@ describe('setup wizard (task 379)', () => {
       expect(html).toContain(s);
     expect(html).toContain('aria-current="step"');
     expect(html).toContain('Continue — owner password');
+  });
+
+  it('shows only the native journal command for a native install', () => {
+    const c = new QueryClient();
+    c.setQueryData(SETUP_INFO_KEY, {
+      tools,
+      install_kind: 'native',
+      default_tools: ['claude'],
+      git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
+    });
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <SetupWizard />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Native install (systemd)');
+    expect(html).toContain('journalctl -u vibemachine-master | grep &#x27;Setup code:&#x27;');
+    expect(html).not.toContain('docker logs vibem-master-1');
   });
 
   it('turns the git pick into the setup body: builtin/none as is, Gitea with URL and pasted token, keep = absent', () => {
@@ -206,5 +230,82 @@ describe('AI account step counts confirmed logins only (VM-1855)', () => {
     expect(stepMark(4, 5, skipped)).toBe('skipped');
     expect(stepMark(4, 5, new Set())).toBe('done');
     expect(stepMark(5, 5, skipped)).toBeNull();
+  });
+});
+
+describe('a reload keeps the setup steps (VM-1858)', () => {
+  /** A Map-backed Storage. */
+  const memoryStorage = () => {
+    const m = new Map<string, string>();
+    return {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+      clear: () => m.clear(),
+      key: () => null,
+      get length() {
+        return m.size;
+      },
+    } as Storage;
+  };
+  const draft: SetupDraft = {
+    step: 2,
+    code: 'ABCD-EFGH-IJKL-MNOP',
+    tools: ['claude', 'ripgrep'],
+    pick: 'gitea',
+    gitea: { url: 'https://gitea.example.com', owner: 'me' },
+    defaults: { timezone: 'Europe/Kyiv', ui_url: 'https://vm.example.com', scheduler: 'off' },
+  };
+  const render = () => {
+    const c = new QueryClient();
+    c.setQueryData(SETUP_INFO_KEY, {
+      tools,
+      install_kind: 'compose',
+      default_tools: ['claude'],
+      git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
+    });
+    return renderToString(
+      <QueryClientProvider client={c}>
+        <SetupWizard />
+      </QueryClientProvider>,
+    );
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('saves code and choices, never a password or token; a broken entry is no draft', () => {
+    const store = memoryStorage();
+    saveDraft(draft, store);
+    expect(loadDraft(store)).toEqual(draft);
+    const raw = store.getItem(DRAFT_KEY)!;
+    expect(raw).not.toMatch(/password|token/i);
+    saveDraft(null, store);
+    expect(loadDraft(store)).toBeNull();
+    store.setItem(DRAFT_KEY, '{nope');
+    expect(loadDraft(store)).toBeNull();
+    // Past the password step it comes back on it: the password is not kept.
+    expect(draftStep(draft)).toBe(1);
+    expect(draftStep({ ...draft, step: 0 })).toBe(0);
+    expect(draftStep(null)).toBe(0);
+  });
+
+  it('reloaded on step 3: back on the password step with a note, the code still there one step back', () => {
+    const store = memoryStorage();
+    saveDraft(draft, store);
+    vi.stubGlobal('sessionStorage', store);
+    const html = render();
+    expect(html).toContain('2 / 6');
+    expect(html).toContain('Choose the owner password');
+    expect(html).toContain('enter the password again');
+    saveDraft({ ...draft, step: 0 }, store);
+    const first = render();
+    expect(first).toContain('Enter the setup code');
+    expect(first).toContain('value="ABCD-EFGH-IJKL-MNOP"');
+    expect(first).not.toContain('enter the password again');
+  });
+
+  it('names no environment variable in the wizard', () => {
+    const src = readFileSync(new URL('./SetupWizard.tsx', import.meta.url), 'utf8');
+    expect(src.match(/`VIBEM_[A-Z_]+=|>VIBEM_[A-Z_]+/g)).toBeNull();
+    expect(render()).not.toMatch(/VIBEM_[A-Z_]+/);
   });
 });

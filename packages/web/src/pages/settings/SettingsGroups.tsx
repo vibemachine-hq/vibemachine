@@ -16,6 +16,7 @@ import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader } from '../../ui/kit.js';
+import { GlossaryText } from '../../ui/Glossary.js';
 import { holdInView } from '../../ui/scroll.js';
 import { Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
@@ -305,7 +306,9 @@ export function SettingsGroups({
                   className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left hover:bg-s2"
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[14px] font-semibold text-tx">{info.title}</span>
+                    <span className="block text-[14px] font-semibold text-tx">
+                      <GlossaryText>{info.title}</GlossaryText>
+                    </span>
                     <span className="block text-[12px] text-tx3">
                       {`${list.length} setting${list.length === 1 ? '' : 's'} for internal tuning — the defaults suit most installations`}
                     </span>
@@ -334,7 +337,9 @@ export function SettingsGroups({
               className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-left text-[13px] text-tx2 hover:bg-s2"
             >
               <span>
-                <span className="font-semibold text-tx">{info.title}</span>
+                <span className="font-semibold text-tx">
+                  <GlossaryText>{info.title}</GlossaryText>
+                </span>
                 <span className="text-tx3">{` — ${hidden} advanced setting${hidden === 1 ? '' : 's'}`}</span>
               </span>
               <span className="text-[12px] text-blue">Show</span>
@@ -345,7 +350,7 @@ export function SettingsGroups({
           <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
             <Card>
               <CardHeader
-                title={info.title}
+                title={<GlossaryText>{info.title}</GlossaryText>}
                 right={
                   !advanced && hidden ? (
                     <button
@@ -450,7 +455,9 @@ function Subgroups({
         >
           {p.title ? (
             <div className="bg-s1 px-4 pt-2.5 pb-1.5">
-              <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">{p.title}</h3>
+              <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">
+                <GlossaryText>{p.title}</GlossaryText>
+              </h3>
               {p.id && notes[p.id] ? <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3">{notes[p.id]}</p> : null}
             </div>
           ) : null}

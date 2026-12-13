@@ -325,6 +325,7 @@ if [ "$master_role" = 1 ]; then
 # VibeMachine master settings (native install). Kept on upgrades; restart after a change:
 #   systemctl restart vibemachine-master
 VIBEM_ROLE=$role
+VIBEM_INSTALL_KIND=native
 VIBEM_PORT=$port
 VIBEM_HOST=0.0.0.0
 VIBEM_DATA_DIR=$data/master
@@ -339,6 +340,9 @@ EOF
     umask 022
     chown "root:$group" "$etc/vibemachine.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine.env"
+  fi
+  if ! grep -q '^VIBEM_INSTALL_KIND=' "$etc/vibemachine.env"; then
+    echo 'VIBEM_INSTALL_KIND=native' >>"$etc/vibemachine.env"
   fi
 fi
 if [ "$node_role" = 1 ]; then
@@ -548,7 +552,7 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   if [ "$start" = 1 ] && systemd_up; then
     # The master logs a fresh setup code on every start until the owner password is set.
     for _ in $(seq 10); do
-      code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*setup code \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+      code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*Setup code: \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
       [ -n "$code" ] && break
       sleep 1
     done
@@ -557,6 +561,6 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   if [ -n "$code" ]; then
     echo "and enter the setup code $code, then choose the owner password."
   else
-    echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'setup code'"
+    echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'Setup code:'"
   fi
 fi

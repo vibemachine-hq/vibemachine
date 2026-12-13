@@ -61,10 +61,13 @@ export class StallMonitor {
     const run = (this.opts.repos.runs.get(ended.id) as Run | undefined) ?? ended;
     if (!run.started_at) return false;
     const actor = `run:${run.id}`;
+    // Since the run was made, not its last start: a session kept on a usage limit and resumed (VM-1677) gets a new
+    // `started_at` per segment, yet it is the same run and what it did before the limit counts (VM-1805). Only the
+    // run's own events count, and it acts only once started.
     const acted =
       (run.commits ?? []).length > 0 ||
       this.opts.repos.events
-        .list({ project_id: run.project_id, types: ['task', 'memory'], since: run.started_at, limit: 5000 })
+        .list({ project_id: run.project_id, types: ['task', 'memory'], actor, since: run.created_at, limit: 5000 })
         .some((e) => e.actor === actor && e.type !== 'memory.exported' && !isOwnSummary(e.data));
     if (acted !== run.progress) this.opts.repos.runs.update(run.id, { progress: acted } as never);
     return acted;

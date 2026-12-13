@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { INTEGRATIONS_KEY, IntegrationDialog, IntegrationsPage } from './IntegrationsPage.js';
+import { INTEGRATIONS_KEY, IntegrationDialog, IntegrationsPage, ProviderTokenHelp } from './IntegrationsPage.js';
 import {
   cardHealthError,
   INTEGRATION_TABS,
@@ -45,11 +45,12 @@ import {
   managedElsewhere,
   nameProblem,
   providerChoices,
+  gitRemoteCredentials,
+  tokenGuideFor,
   runTokensProblem,
   sameSettings,
   secretSources,
   fieldsForMethod,
-  gitTokenGuidance,
   secretKindChanges,
   settingFieldsOf,
   settingErrorsOf,
@@ -299,15 +300,14 @@ describe('integrations model (VM-1037)', () => {
     expect(registry.map((c) => c.id)).not.toContain('codeberg');
     expect(registry.map((c) => c.id)).not.toContain('github.com');
     expect(registry[0]!.label).not.toMatch(/\(/);
-    expect(providerChoices('tracker')[0]!.id).toBe('codeberg');
+    expect(providerChoices('tracker')[0]!.id).toBe('github.com');
     expect(providerChoices('notify').map((c) => c.label)).toContain('ntfy.sh');
     expect(presetLabel('GitLab.com', 'gitlab')).toBe('GitLab.com');
     expect(presetLabel('Codeberg', 'forgejo')).toBe('Codeberg (Forgejo)');
   });
 
-  it('shows the GitHub.com token form first and provider-specific token creation links and scopes', () => {
+  it('starts on GitHub.com and shows provider-specific token links and scopes', () => {
     const c = new QueryClient();
-    c.setQueryData(ME_KEY, { scope: 'owner' });
     const html = renderToString(
       <QueryClientProvider client={c}>
         <StaticRouter location="/integrations/git">
@@ -324,37 +324,44 @@ describe('integrations model (VM-1037)', () => {
       </QueryClientProvider>,
     );
     expect(html).toMatch(/<option value="github\.com" selected="">GitHub\.com<\/option>/);
-    expect(html).toContain('Classic token: repo');
-    expect(html).toContain('https://github.com/settings/personal-access-tokens/new');
-    expect(html).toContain('Every 5 min (default)');
-    const renderChoice = (id: string) => {
-      const choice = providerChoices('git').find((item) => item.id === id)!;
-      const client = new QueryClient();
-      return renderToString(
-        <QueryClientProvider client={client}>
-          <StaticRouter location="/integrations/git">
-            <IntegrationDialog
-              tab={tabOf('git')!}
-              entry={null}
-              taken={[]}
-              choices={[choice]}
-              projects={[]}
-              sources={[]}
-              onClose={() => undefined}
-            />
-          </StaticRouter>
-        </QueryClientProvider>,
-      );
-    };
-    expect(renderChoice('codeberg')).toContain('https://codeberg.org/user/settings/applications');
-    expect(renderChoice('gitlab.com')).toContain('api (or read_api and read_repository');
-    expect(renderChoice('bitbucket')).toContain('https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/');
-    expect(renderChoice('github')).toContain('GitHub Enterprise Server');
-    expect(renderChoice('github')).toContain('Classic token: repo');
-    expect(gitTokenGuidance(providerChoices('git').find((choice) => choice.provider === 'gitlab')!)).toMatchObject({
-      url: expect.stringContaining('/-/user_settings/personal_access_tokens'),
-      scopes: expect.stringContaining('api'),
+    const choices = providerChoices('git');
+    const hosted = renderToString(<ProviderTokenHelp choice={choices[0]!} url={choices[0]!.url} />);
+    expect(hosted).toContain('repo (classic token)');
+    expect(hosted).toContain('href="https://github.com/settings/tokens/new"');
+    const enterprise = choices.find((c) => c.provider === 'github' && c.id === 'github')!;
+    const selfHosted = renderToString(<ProviderTokenHelp choice={enterprise} url="https://git.example.com" />);
+    expect(selfHosted).toContain('href="https://git.example.com/settings/tokens/new"');
+    expect(tokenGuideFor('gitlab', 'https://gitlab.example.com')?.scopes).toBe('api');
+    expect(tokenGuideFor('forgejo', 'https://codeberg.org')?.scopes).toContain('write:repository');
+    expect(tokenGuideFor('bitbucket', 'https://bitbucket.org')).toMatchObject({
+      href: 'https://bitbucket.org/account/settings/api-tokens',
+      scopes: expect.stringContaining('write:repository:bitbucket'),
     });
+    expect(tokenGuideFor('forgejo', '')).toBeNull();
+  });
+
+  it('the HTTP remote credential picker omits platform-owned vault secrets', () => {
+    const credentials = gitRemoteCredentials([
+      { name: 'GITHUB_TOKEN', version: 1, project_ids: [], created_for: null, created_at: now, updated_at: now },
+      { name: 'VIBEM_VAPID_KEYS', version: 1, project_ids: [], created_for: null, created_at: now, updated_at: now },
+      {
+        name: 'VIBEM_DEPLOY_KEY_SHOP',
+        version: 1,
+        project_ids: [],
+        created_for: null,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        name: 'VIBEM_ACCOUNT_CLAUDE',
+        version: 1,
+        project_ids: [],
+        created_for: null,
+        created_at: now,
+        updated_at: now,
+      },
+    ]);
+    expect(credentials.map((s) => s.name)).toEqual(['GITHUB_TOKEN']);
   });
 
   it('add titles and role labels read as the tabs do (VM-1250)', () => {

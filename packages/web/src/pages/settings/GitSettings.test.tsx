@@ -1,22 +1,26 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Secret } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { SECRETS_KEY } from './GlobalSettings.js';
-import { gitCredentialSecrets, TestRemote } from './GitSettings.js';
+import { TestRemote } from './GitSettings.js';
+import { SECRETS_KEY } from './VaultSettings.js';
 
-describe('git remote credentials (VM-1861)', () => {
-  it('only offers user-managed secrets in the remote credential picker', () => {
-    const secrets = [
-      { name: 'GITHUB_TOKEN' },
-      { name: 'VIBEM_VAPID_KEYS' },
-      { name: 'VIBEM_DEPLOY_KEY_SHOP' },
-      { name: 'VIBEM_ACCOUNT_CLAUDE' },
-    ] as Secret[];
-    expect(gitCredentialSecrets(secrets).map((secret) => secret.name)).toEqual(['GITHUB_TOKEN']);
-
+describe('Test a remote credential picker', () => {
+  it('offers user git credentials and hides platform-owned secrets', () => {
     const client = new QueryClient();
-    client.setQueryData(SECRETS_KEY, secrets);
+    const secret = (name: string) => ({
+      name,
+      version: 1,
+      project_ids: [],
+      created_for: null,
+      created_at: '2026-12-13T00:00:00Z',
+      updated_at: '2026-12-13T00:00:00Z',
+    });
+    client.setQueryData(SECRETS_KEY, [
+      secret('GITHUB_TOKEN'),
+      secret('VIBEM_VAPID_KEYS'),
+      secret('VIBEM_DEPLOY_KEY_SHOP'),
+      secret('VIBEM_ACCOUNT_CLAUDE'),
+    ]);
     const html = renderToString(
       <QueryClientProvider client={client}>
         <TestRemote />

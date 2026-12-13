@@ -19,6 +19,7 @@ import {
   type IntegrationProviderInfo,
   type ProjectIntegrations,
   type RunMode,
+  type Secret,
   type SecretInput,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
@@ -138,7 +139,7 @@ export const PROVIDER_LABEL: Readonly<Record<string, string>> = {
   vibemachine: 'VibeMachine (built-in)',
   gitea: 'Gitea',
   forgejo: 'Forgejo',
-  github: 'GitHub',
+  github: 'GitHub Enterprise Server',
   gitlab: 'GitLab',
   bitbucket: 'Bitbucket',
   oci: 'OCI registry',
@@ -385,8 +386,8 @@ const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth' | 'settings'> 
   auth?: readonly AuthChoice[];
   kinds: readonly IntegrationKind[];
 })[] = [
-  { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org', kinds: ['git', 'tracker'] },
   { id: 'github.com', label: 'GitHub.com', provider: 'github', url: 'https://github.com', kinds: ['git', 'tracker'] },
+  { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org', kinds: ['git', 'tracker'] },
   { id: 'gitlab.com', label: 'GitLab.com', provider: 'gitlab', url: 'https://gitlab.com', kinds: ['git', 'tracker'] },
   {
     id: 'ntfy.sh',
@@ -400,8 +401,41 @@ const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth' | 'settings'> 
 
 /** A preset's option text: its provider in parentheses unless the label already names it ('Codeberg (Forgejo)', 'GitHub.com'). */
 export function presetLabel(label: string, provider: string): string {
+  if (label === 'GitHub.com' && provider === 'github') return label;
   const name = providerLabel(provider);
   return label.toLowerCase().startsWith(name.toLowerCase()) ? label : `${label} (${name})`;
+}
+
+export interface TokenGuide {
+  href: string;
+  scopes: string;
+}
+
+/** Official token creation page and least useful scopes for a provider's git and review integration. */
+export function tokenGuideFor(provider: string, url: string): TokenGuide | null {
+  const origin = url.replace(/\/$/, '');
+  switch (provider) {
+    case 'github':
+      return { href: `${origin}/settings/tokens/new`, scopes: 'repo (classic token)' };
+    case 'gitlab':
+      return origin ? { href: `${origin}/-/user_settings/personal_access_tokens`, scopes: 'api' } : null;
+    case 'gitea':
+    case 'forgejo':
+      return origin
+        ? {
+            href: `${origin}/user/settings/applications`,
+            scopes: 'read:repository, write:repository, read:issue, write:issue',
+          }
+        : null;
+    case 'bitbucket':
+      return {
+        href: 'https://bitbucket.org/account/settings/api-tokens',
+        scopes:
+          'read:repository:bitbucket, write:repository:bitbucket, read:pullrequest:bitbucket, write:pullrequest:bitbucket',
+      };
+    default:
+      return null;
+  }
 }
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
@@ -498,44 +532,9 @@ export function providerChoices(
   return github ? [github, ...choices.filter((c) => c !== github)] : choices;
 }
 
-export interface GitTokenGuidance {
-  url: string;
-  scopes: string;
-}
-
-/** Creation links and least-privilege scope hints for the Git providers in the add dialog (VM-1861). */
-export function gitTokenGuidance(choice: Pick<ProviderChoice, 'id' | 'provider' | 'url'>): GitTokenGuidance | null {
-  switch (choice.provider) {
-    case 'github':
-      return {
-        url:
-          choice.id === 'github.com'
-            ? 'https://github.com/settings/personal-access-tokens/new'
-            : `${choice.url.replace(/\/$/, '')}/settings/tokens/new`,
-        scopes:
-          'Classic token: repo. Fine-grained token: Contents and Metadata; add Issues, Pull requests or Webhooks only if you use those features.',
-      };
-    case 'gitlab':
-      return {
-        url: `${(choice.url || 'https://gitlab.com').replace(/\/$/, '')}/-/user_settings/personal_access_tokens`,
-        scopes: 'api (or read_api and read_repository for read-only access).',
-      };
-    case 'bitbucket':
-      return {
-        url: 'https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/',
-        scopes: 'Repository: Read (and Write to push), Pull requests: Read, and Webhooks only if needed.',
-      };
-    case 'forgejo':
-    case 'gitea':
-      return {
-        url: choice.url
-          ? `${choice.url.replace(/\/$/, '')}/user/settings/applications`
-          : 'https://docs.gitea.com/usage/access-tokens',
-        scopes: 'read:repository (and write:repository to push); add issue scopes only if you use issue sync.',
-      };
-    default:
-      return null;
-  }
+/** Secrets suitable for testing an HTTP git remote: user-created tokens, not VibeMachine's platform credentials. */
+export function gitRemoteCredentials(secrets: readonly Secret[]): Secret[] {
+  return secrets.filter((secret) => !secret.name.startsWith('VIBEM_'));
 }
 
 /** A suggested name: the preset or provider id, made unique against the taken names (`gitea`, `gitea-2`). */

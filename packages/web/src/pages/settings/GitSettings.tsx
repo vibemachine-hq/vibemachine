@@ -25,7 +25,7 @@ import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
-import { allowedText } from '../integrations/model.js';
+import { allowedText, gitRemoteCredentials } from '../integrations/model.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
@@ -33,11 +33,6 @@ import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, use
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
 
 export const KNOWN_HOSTS_KEY = ['git', 'known-hosts'] as const;
-
-/** Only owner-created vault credentials are useful for a generic git remote; platform-managed names are not. */
-export function gitCredentialSecrets(secrets: readonly Secret[] | undefined): Secret[] {
-  return (secrets ?? []).filter((secret) => !/^VIBEM_/i.test(secret.name));
-}
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -757,7 +752,7 @@ export function TestRemote() {
             className={field}
           >
             <option value="">none (public)</option>
-            {gitCredentialSecrets(secrets.data).map((s) => (
+            {gitRemoteCredentials(secrets.data ?? []).map((s) => (
               <option key={s.name} value={s.name}>
                 {s.name}
               </option>
