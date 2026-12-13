@@ -20,7 +20,7 @@ import {
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
   DEV_VERIFICATION,
-  PARALLEL_TESTS,
+  WORKFLOW_MODES,
   TEST_VERIFICATION,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
@@ -526,29 +526,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
       subgroup: 'tests',
     },
-    'parallel.tests': {
-      label: 'Tests beside dev',
-      description:
-        'beside_dev = the next work cycle fills while the previous one is tested: dev runs keep starting while a ' +
-        'test pass runs (it verifies the tasks merged before it started). exclusive = a test pass runs alone and ' +
-        'dev runs wait until it ends — for small single nodes where both do not fit.',
-      control: sel(PARALLEL_TESTS),
-      risk: 'careful',
-      effect: 'immediate',
-      related: ['parallel.test_sessions', 'cycle.size'],
-      subgroup: 'tests',
-    },
-    'parallel.test_sessions': {
-      label: 'Parallel test sessions',
-      description:
-        'How many test sessions of one project may verify a work cycle at once. 1 = one session takes the whole ' +
-        'cycle; more split it (each review task goes to one session) and start only when at least 2 unclaimed ' +
-        'review tasks wait per session. Each session takes a run slot, node resources and an account.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      risk: 'careful',
-      effect: 'immediate',
-      subgroup: 'tests',
-    },
     'prompt_builder.test.may_write_tests': {
       label: 'Test runs may write tests',
       description:
@@ -595,11 +572,34 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'not mentioned',
       subgroup: 'dev',
     },
-    'parallel.dev_runs': {
-      label: 'Parallel dev runs',
+    'workflow.mode': {
+      label: 'Work cycle',
       description:
-        'How many dev runs of one project may work at once, lanes included (each on its own branch, merged back ' +
-        'per task). 1 = one stream of work; more go faster but cause more merge work and spend limits faster.',
+        'direct = dev, merge and test take turns: one dev run (or one per open lane) until no ready task is left, ' +
+        'then the merge runs, then the test runs, then dev again; phases never overlap. parallel = everything at ' +
+        'once: dev runs up to the maximum, with merge and test runs beside them as soon as work is ready for them. ' +
+        'Parallel goes faster but causes more merge work and spends limits faster.',
+      control: sel(WORKFLOW_MODES),
+      risk: 'careful',
+      effect: 'immediate',
+      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs'],
+      subgroup: 'parallelism',
+    },
+    'workflow.max_dev_runs': {
+      label: 'Max dev runs',
+      description:
+        'How many dev runs of one project may work at once in parallel mode, lanes included (each on its own ' +
+        'branch, merged back per task). In direct mode it only caps the open lanes.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'parallelism',
+    },
+    'workflow.max_merge_test_runs': {
+      label: 'Max merge and test runs',
+      description:
+        'How many merge runs and how many test runs of one project may work at once (each). More test runs split ' +
+        'the review tasks between them; each takes a run slot, node resources and an account.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
       risk: 'careful',
       effect: 'immediate',

@@ -164,20 +164,27 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
   });
 });
 
-describe('parallel.max_lanes → parallel.dev_runs (VM-1642)', () => {
-  it('a project layer with max_lanes keeps its value as dev_runs and its notice names the change', () => {
+describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
+  it("vibe-machine's layer (dev_runs 4, 2 test sessions) ends up in parallel with both kept, and its notice names each change", () => {
     const db = memoryDb();
     const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
-    db.repos.projects.update(vm.id, { config_overrides: { parallel: { max_lanes: 8, tests: 'beside_dev' } } } as never);
+    db.repos.projects.update(vm.id, {
+      config_overrides: { parallel: { dev_runs: 4, tests: 'beside_dev', test_sessions: 2 } },
+    } as never);
     const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
     expect(sweep().flatMap((l) => l.changes.map((c) => [c.key, c.use]))).toEqual([
-      ['parallel.max_lanes', 'parallel.dev_runs'],
+      ['parallel.dev_runs', 'workflow.mode'],
+      ['parallel.dev_runs', 'workflow.max_dev_runs'],
+      ['parallel.test_sessions', 'workflow.max_merge_test_runs'],
+      ['parallel.tests', 'workflow.mode'],
     ]);
-    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({ parallel: { dev_runs: 8, tests: 'beside_dev' } });
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      workflow: { mode: 'parallel', max_dev_runs: 4, max_merge_test_runs: 2 },
+    });
     const [notice] = db.repos.inbox.list({ type: 'notice' });
-    expect(notice!.context).toContain(
-      '- `parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
-    );
+    expect(notice!.context).toMatch(/`parallel.dev_runs` 4 → `workflow.mode` .*parallel/);
+    expect(notice!.context).toContain('`parallel.test_sessions` 2 → `workflow.max_merge_test_runs` 2');
+    expect(notice!.context).toMatch(/`parallel.tests` .*beside_dev.* dropped: `workflow.mode` decides it/);
     expect(sweep()).toEqual([]);
     db.close();
   });

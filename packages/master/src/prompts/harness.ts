@@ -74,7 +74,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   your workspace: \`vibem repo clone <name>\` (read-only). \`git fetch\` sees branches runs pushed after you started:
   read a run's work there (\`origin/vibem/run-<id>\`), not from artifacts.
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
-- **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
+- **Owner-only settings and calls** (\`workflow.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
   Otherwise propose the call as \`owner_action\` (\`{title, method, path, body, what, why, risk, diff}\`).
 - **Language.** Answer the owner in their language; everything written into the project is English.
@@ -295,6 +295,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2a40040452747506cbf3c735eca35442b6039d7440ae65de7ceef32c1b21b3dc', // task VM-1003 (tables and charts)
     '838c9558090def9ea4c5bdefb013790f9b916d361e42e8b360848c0186869f41', // task VM-992 (deploys and commands on servers are pipelines)
     '637699a1db24c7e222710b08858bda3536edba1e54a3ec92c7f12455af70b2d2', // task VM-1413 (follow-up ls and rm)
+    'c5c3c38d328aeec6d77ee2e5b4dbfc0e52c7b78e540904656840a3019a21b62a', // VM-1723 (owner-only workflow.*)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

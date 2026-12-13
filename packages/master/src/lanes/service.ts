@@ -1,6 +1,6 @@
 /**
  * Parallel lanes within a project (SPEC §17.35, task 474). Default one stream; once the owner raises
- * `parallel.dev_runs` (owner-only, decision 57) the project controller or the owner may open up to that many lanes.
+ * `workflow.max_dev_runs` (owner-only, decision 57) the project controller or the owner may open up to that many lanes.
  * A lane = name + task set (explicit tasks and/or a milestone/label filter) + owned path globs + optional model/node
  * preferences + a justification of its independence, kept on the lane and in its `lane.opened` / `lane.updated` events
  * (VM-1595: no `decision` memory entry; decisions about the lane go stale when it closes). Opening (and changing) a
@@ -23,6 +23,7 @@ import {
   type Project,
   type Task,
   type TaskLane,
+  workCycle,
 } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -44,7 +45,7 @@ export interface LaneServiceOptions {
     repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'> & Partial<Pick<Repositories, 'runs'>>;
   };
   events?: EventBus;
-  /** The project's effective config (`parallel.dev_runs`). */
+  /** The project's effective config (`workflow.max_dev_runs`, VM-1723). */
   config: (project: Project) => Config;
   /**
    * Why a run of the open lane would find no task now (VM-505: `tasks/next` for the lane with its reason), else null;
@@ -308,7 +309,7 @@ export class LaneService {
   }
 
   private maxLanes(project: Project): number {
-    return this.opts.config(project).parallel.dev_runs;
+    return workCycle(this.opts.config(project)).devRuns;
   }
 
   /**
@@ -460,7 +461,7 @@ export class LaneService {
     if (max <= 1) {
       throw conflict(
         'lanes_disabled',
-        'parallel lanes are off for this project (parallel.dev_runs = 1); only the owner can raise it',
+        'parallel lanes are off for this project (workflow.max_dev_runs = 1); only the owner can raise it',
         { dev_runs: max },
       );
     }

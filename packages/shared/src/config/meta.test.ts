@@ -177,26 +177,17 @@ describe('setting metadata (task 546)', () => {
     });
   });
 
-  it('shows parallel.tests (VM-183, VM-1608): a select, default beside_dev', () => {
-    const entry = settingsIndex().find((e) => e.path === 'parallel.tests');
-    expect(entry).toMatchObject({ default: 'beside_dev' });
-    expect(settingMeta('parallel.tests')).toMatchObject({
-      group: 'cadence',
-      subgroup: 'tests',
-      control: { kind: 'select' },
-    });
-    expect(DEFAULT_CONFIG.parallel.tests).toBe('beside_dev');
-    expect(settingsIndex().some((e) => e.path === 'parallel.concurrent_test')).toBe(false);
-  });
-
-  it('shows parallel.test_sessions (VM-333): a slider 1–8, default 1', () => {
-    const entry = settingsIndex().find((e) => e.path === 'parallel.test_sessions');
-    expect(entry).toMatchObject({ default: 1 });
-    expect(settingMeta('parallel.test_sessions')).toMatchObject({
-      group: 'cadence',
-      control: { kind: 'slider', min: 1, max: 8 },
-    });
-    expect(DEFAULT_CONFIG.parallel.test_sessions).toBe(1);
+  it('shows the work cycle (VM-1723): a direct/parallel select and two sliders 1–8, no parallel.* keys', () => {
+    expect(settingsIndex().find((e) => e.path === 'workflow.mode')).toMatchObject({ default: 'direct' });
+    expect(settingMeta('workflow.mode')).toMatchObject({ group: 'cadence', control: { kind: 'select' } });
+    for (const [key, def] of [
+      ['workflow.max_dev_runs', 8],
+      ['workflow.max_merge_test_runs', 2],
+    ] as const) {
+      expect(settingsIndex().find((e) => e.path === key)).toMatchObject({ default: def });
+      expect(settingMeta(key)).toMatchObject({ group: 'cadence', control: { kind: 'slider', min: 1, max: 8 } });
+    }
+    expect(settingsIndex().some((e) => e.path.startsWith('parallel.'))).toBe(false);
   });
 
   it('prefers exact patterns and fills placeholders', () => {

@@ -64,7 +64,7 @@ function client(lanes: LaneView[], max: number) {
   c.setQueryData(boardKey(P), tasks);
   c.setQueryData(milestonesKey(P), []);
   c.setQueryData(lanesKey(P), lanes);
-  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { dev_runs: max } });
+  c.setQueryData(['config', 'project', P, 'effective'], { workflow: { max_dev_runs: max } });
   c.setQueryData(['runs', 'project', P, 'lanes'], []);
   c.setQueryData(['nodes', 'names'], [{ id: 'n1', name: 'pi' }]);
   return c;
@@ -82,7 +82,7 @@ describe('Lanes tab (VM-1014)', () => {
     const bar = render(<LanesTab project={project} />, both);
     expect(bar).toContain('2 of 3');
     expect(bar).toContain('(owner-set)');
-    expect(bar).toContain('parallel.dev_runs');
+    expect(bar).toContain('workflow.max_dev_runs');
     expect(bar).toContain('href="/projects/shop/settings?section=models"');
     expect(bar).toContain('+ Lane</button>');
     expect(bar).not.toContain('aria-label="Lane A settings"');
@@ -106,7 +106,7 @@ describe('Lanes tab (VM-1014)', () => {
   });
 
   it('without lanes: a hint, and how to allow them when the limit is 1', () => {
-    expect(render(<LanesTab project={project} />, [], 1)).toContain('Raise parallel.dev_runs above 1');
+    expect(render(<LanesTab project={project} />, [], 1)).toContain('Raise workflow.max_dev_runs above 1');
     expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
   });
 

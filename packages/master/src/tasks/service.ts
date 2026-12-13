@@ -31,6 +31,7 @@ import {
   STATUS_REASON_MIN,
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
+  workCycle,
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
@@ -581,7 +582,7 @@ export class TaskService {
         if (page.length < CANDIDATE_PAGE) return;
       }
     }
-    // Automatic parallelism (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 a main-stream dev run (and
+    // Automatic parallelism (VM-1644, proposal VM-1592 §4.2): with `workflow.max_dev_runs` > 1 a main-stream dev run (and
     // the scheduler asking for the main stream) skips tasks linked to or overlapping a task in progress in another run.
     const parallel =
       mode === 'dev' &&
@@ -822,10 +823,10 @@ export class TaskService {
     return children;
   }
 
-  /** `parallel.dev_runs` of the project (VM-1642); 1 without a config repository. */
+  /** `workflow.max_dev_runs` of the project (VM-1642, VM-1723); 1 without a config repository. */
   private devRuns(projectId: string): number {
     const config = this.repos.config;
-    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.dev_runs : 1;
+    return config ? workCycle(projectConfigOf({ config, projects: this.repos.projects }, projectId)).devRuns : 1;
   }
 
   /**
@@ -897,10 +898,10 @@ export class TaskService {
     };
   }
 
-  /** `parallel.test_sessions` of the project (task VM-333); 1 without a config repository. */
+  /** `workflow.max_merge_test_runs` of the project (task VM-333, VM-1723); 1 without a config repository. */
   private maxTestSessions(projectId: string): number {
     const config = this.repos.config;
-    return config ? projectConfigOf({ config, projects: this.repos.projects }, projectId).parallel.test_sessions : 1;
+    return config ? workCycle(projectConfigOf({ config, projects: this.repos.projects }, projectId)).testSessions : 1;
   }
 
   /** The project's enabled side modes (VM-112). */

@@ -200,7 +200,7 @@ export const SchedulerStatus = named(
         /**
          * Projects with open lanes (VM-184): per lane (`stream` = its key) and the main stream (`main`), whether its dev
          * run is running, starts on the next pass, has no dev task (and why) or why it waits — the last pass's refusal
-         * (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)"), a pause, `parallel.dev_runs`, a test session
+         * (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)"), a pause, `workflow.max_dev_runs`, a test session
          * or merge going first. Also while the project has an active run.
          */
         streams: z
@@ -213,7 +213,7 @@ export const SchedulerStatus = named(
             }),
           )
           .optional(),
-        /** Active test sessions of the project (task VM-333: several with `parallel.test_sessions`); absent at 0. */
+        /** Active test sessions of the project (task VM-333: several with `workflow.max_merge_test_runs`); absent at 0. */
         test_sessions: z.number().int().nonnegative().optional(),
         /**
          * The side slots (VM-112, task VM-224): per enabled side mode (`research`) whether its runs are active, would

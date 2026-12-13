@@ -5110,3 +5110,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in-app Settings pages show the same descriptions). Lockfiles, vitest snapshots, the migration journal and
   `perf/baseline.json` stay committed (the tree needs them to install, test and build); AGENTS.md and the merge rules
   prompt say how each is regenerated in a merge instead.
+- 2026-12-13 (task VM-1784, part 1 of VM-1723, owner plan 2026-12-13): **`workflow.mode: direct | parallel` with
+  `workflow.max_dev_runs` (default 8) and `workflow.max_merge_test_runs` (default 2) replaces `parallel.dev_runs`,
+  `parallel.tests` and `parallel.test_sessions`; all owner-only.** Choices made here: the owner named one "max
+  merge/test instances" number, so it is one key that caps merge runs and test runs each. Direct mode allows lanes up
+  to `max_dev_runs` (the owner's direct mode runs one dev run per open lane), so lanes are no longer off by default;
+  a project that wants none sets `max_dev_runs` 1. The migration maps `dev_runs` above 1 to mode parallel with that
+  maximum (vibe-machine: 4 dev runs, 2 test sessions) and 1 to direct, renames `test_sessions` and drops `tests` with
+  a notice (no silent change); old keys in a patch keep working through the same migration. Every reader goes through
+  `workCycle(config)` (`@vibem/shared`). Until VM-1785/VM-1786 land, direct means today's one stream with tests
+  exclusive and no automatic parallel runs, parallel today's automatic parallelism with tests beside dev; the strict
+  dev → merge → test phases and merge runs beside dev come with them. `cycle.*` stays until VM-1785.

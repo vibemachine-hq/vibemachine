@@ -204,14 +204,14 @@ export const OWNER_ONLY_CONFIG_PATHS = SECURITY_CONFIG_PATHS;
 const DANGER_PATH = 'controllers';
 
 /**
- * Owner-only keys the danger switch does not open either: `parallel.dev_runs` (decision 57 — only the owner decides
+ * Owner-only keys the danger switch does not open either: `workflow.*` (decision 57, VM-1723: was `parallel.dev_runs` — only the owner decides
  * how many dev runs of a project may spend limits at once); `host_root_setup` (decision 66, task VM-35 — it runs as
  * root on the nodes, so no agent may change it); `full_access` (decision 67, task VM-36 — sudo/root for every run);
  * `test_machines` (task VM-534 — privileged machines for runs).
  */
 const STRICT_OWNER_PATHS = [
   DANGER_PATH,
-  'parallel',
+  'workflow',
   'host_root_setup',
   'full_access',
   'test_machines',
@@ -326,10 +326,10 @@ function effectiveOf(layers: Layers): Config | null {
 }
 
 /** Owner-only keys `allow_all` opens to controllers (task VM-264, owner 2026-12-01: decision 57 opened on request). */
-const ALLOW_ALL_PATHS = ['parallel'] as const;
+const ALLOW_ALL_PATHS = ['workflow'] as const;
 
 /**
- * Who may write which paths: controllers never touch `controllers.*` or `host_root_setup`; `parallel.*` needs the owner
+ * Who may write which paths: controllers never touch `controllers.*` or `host_root_setup`; `workflow.*` needs the owner
  * or `allow_all`; the security keys (and lifting runtime-mapped forbids) need the owner, or `allow_security_changes`
  * or `allow_all` on in the layers being changed (`before`). Returns the switch a controller's change needed (for the
  * audit), else null.

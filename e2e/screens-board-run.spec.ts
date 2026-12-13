@@ -1704,8 +1704,8 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.route(/\/api\/v1\/projects\/[^/]+\/config\?/, async (r) => {
         if (r.request().method() !== 'GET') return r.fallback();
         const res = await r.fetch();
-        const json = (await res.json()) as { effective?: { parallel?: Record<string, unknown> } };
-        if (json.effective?.parallel) json.effective.parallel.dev_runs = 5;
+        const json = (await res.json()) as { effective?: { workflow?: Record<string, unknown> } };
+        if (json.effective?.workflow) json.effective.workflow.max_dev_runs = 5;
         await r.fulfill({ response: res, json });
       });
       await page.goto(`${base()}/projects/sync-music/board`);
@@ -2034,7 +2034,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
   );
   await step(
     page,
-    'Lanes tab with lanes off (parallel.dev_runs 1): no + Lane the master would refuse, a link to the setting, no "0 of 1" (VM-1259)',
+    'Lanes tab with lanes off (workflow.max_dev_runs 1): no + Lane the master would refuse, a link to the setting, no "0 of 1" (VM-1259)',
     async () => {
       await page.goto(`${base()}/`);
       await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/lanes`);

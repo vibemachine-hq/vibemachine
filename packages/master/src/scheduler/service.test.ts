@@ -167,7 +167,9 @@ describe('Scheduler (task 48)', () => {
       mdb.repos.tasks.create({ project_id: p.id, title, status: 'review', depends_on: [hold.id] } as never);
     }
     for (const tests of ['exclusive', 'beside_dev']) {
-      mdb.repos.projects.update(p.id, { config_overrides: { parallel: { tests } } } as never);
+      mdb.repos.projects.update(p.id, {
+        config_overrides: { workflow: { mode: tests === 'exclusive' ? 'direct' : 'parallel', max_dev_runs: 1 } },
+      } as never);
       const s = scheduler();
       expect((await s.tick()).started).toEqual([]);
       expect(s.status().projects.find((x) => x.slug === 'held')?.reason).toContain(
@@ -576,7 +578,7 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
       ofTask: (t: never) => lanes.laneOfTask(t),
     };
     p = project('lanes', { work: false });
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     for (const name of ['web', 'node', 'docs']) {
       tasks[name] = mdb.repos.tasks.create({ project_id: p.id, title: `${name} work`, status: 'ready' } as never).id;
@@ -658,8 +660,8 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(active().map(laneKeyOf)).toEqual(['B']);
   });
 
-  it('parallel.dev_runs caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 2 } } } as never);
+  it('workflow.max_dev_runs caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 2 } } } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(2);
     expect(active().map(laneKeyOf).sort()).toEqual(['A', 'B']);
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
@@ -670,8 +672,8 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_every_runs: 99, test_review_threshold: 99 },
-      parallel: { tests: 'exclusive' },
     });
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 2 } } } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(1);
     expect(active().map(laneKeyOf)).toEqual(['main']);
   });
@@ -700,8 +702,10 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
       setGlobal({
         cluster: { max_parallel_runs: 8 },
         alternation: { test_review_threshold: 2 },
-        parallel: { tests: concurrent ? 'beside_dev' : 'exclusive' },
       });
+      mdb.repos.projects.update(p.id, {
+        config_overrides: { workflow: { mode: concurrent ? 'parallel' : 'direct', max_dev_runs: 3 } },
+      } as never);
       // An owner-started dev run on the main stream (the lanes' tasks are done).
       mdb.repos.tasks.update(tasks.web!, { status: 'done' } as never);
       mdb.repos.tasks.update(tasks.node!, { status: 'done' } as never);
@@ -777,7 +781,7 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
       ['auto', 'running'],
       ['auto', 'waiting'],
     ]);
-    expect(st.streams![3]!.reason).toBe('parallel.dev_runs reached (3 dev runs)');
+    expect(st.streams![3]!.reason).toBe('workflow.max_dev_runs reached (3 dev runs)');
     expect(JSON.stringify(st)).not.toContain('a test is due');
   });
 
@@ -855,8 +859,8 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_review_threshold: 2 },
-      parallel: { tests: 'exclusive' },
     });
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 } } } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(3);
     // The runs started (only started runs count for the alternation).
     for (const r of active())
@@ -1637,7 +1641,7 @@ describe('design variants (VM-504)', () => {
   });
 });
 
-describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
+describe('test sessions beside dev (workflow.mode parallel, VM-183, VM-1608, VM-1723)', () => {
   let p: Project;
   const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
   const modes = () =>
@@ -1648,7 +1652,7 @@ describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_review_threshold: 1 },
-      parallel: { tests: on ? 'beside_dev' : 'exclusive' },
+      workflow: { mode: on ? 'parallel' : 'direct', max_dev_runs: 1, max_merge_test_runs: 1 },
       ...extra,
     });
   const review = (title: string) =>
@@ -1689,7 +1693,7 @@ describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
     const first = await s.tick();
     // The test is due and dev work is ready: both start in one pass.
     expect(first.started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
-    expect(s.status().projects[0]!.reason).toContain('test running beside dev (parallel.tests: beside_dev)');
+    expect(s.status().projects[0]!.reason).toContain('test running beside dev (workflow.mode parallel)');
     // The dev run ends; the test session still runs: the next dev run starts beside it, never a second test.
     runs.end(
       active().find((r) => r.mode === 'dev')!,
@@ -1732,7 +1736,7 @@ describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
 
   it('on, with lanes: lane and main-stream dev runs start beside a running test session', async () => {
     concurrent(true);
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { max_dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const lanes = new LaneService({
@@ -1819,7 +1823,7 @@ describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
   });
 });
 
-describe('parallel test sessions (parallel.test_sessions, VM-333)', () => {
+describe('parallel test sessions (workflow.max_merge_test_runs, VM-333)', () => {
   let p: Project;
   const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
   const tests = () => active().filter((r) => r.mode === 'test');
@@ -1827,7 +1831,7 @@ describe('parallel test sessions (parallel.test_sessions, VM-333)', () => {
     setGlobal({
       cluster: { max_parallel_runs: 8 },
       alternation: { test_review_threshold: 1 },
-      parallel: { test_sessions: max, tests: 'exclusive' },
+      workflow: { mode: 'direct', max_dev_runs: 1, max_merge_test_runs: max },
       ...extra,
     });
   const review = (title: string) =>
@@ -1840,8 +1844,12 @@ describe('parallel test sessions (parallel.test_sessions, VM-333)', () => {
     p = project('shop', { work: false });
   });
 
-  it('default 1: one test session however long the review queue is (unchanged)', async () => {
-    setGlobal({ cluster: { max_parallel_runs: 8 }, alternation: { test_review_threshold: 1 } });
+  it('max 1: one test session however long the review queue is (the default is 2 since VM-1723)', async () => {
+    setGlobal({
+      cluster: { max_parallel_runs: 8 },
+      alternation: { test_review_threshold: 1 },
+      workflow: { max_merge_test_runs: 1 },
+    });
     for (let i = 0; i < 6; i += 1) review(`r${i}`);
     const s = sched();
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
@@ -1907,19 +1915,19 @@ describe('parallel test sessions (parallel.test_sessions, VM-333)', () => {
     expect((await s.tick()).started).toHaveLength(0);
     merging = false;
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test', 'test']);
-    // Ready dev work waits: test sessions stay exclusive against dev with parallel.tests exclusive.
+    // Ready dev work waits: test sessions stay exclusive against dev in workflow.mode direct.
     mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
     expect((await s.tick()).started).toHaveLength(0);
     expect(active().map((r) => r.mode)).toEqual(['test', 'test']);
     // A merge run of the project: no test session starts beside it.
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
     await runs.start(p, { mode: 'merge' }, 'owner');
-    configure(2, { parallel: { test_sessions: 2, tests: 'beside_dev' } });
+    configure(2, { workflow: { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 2 } });
     expect((await s.tick()).started).toHaveLength(0);
   });
 
   it('beside dev: parallel sessions start beside dev, and further ones beside a running session', async () => {
-    configure(2, { parallel: { test_sessions: 2, tests: 'beside_dev' } });
+    configure(2, { workflow: { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 2 } });
     for (let i = 0; i < 3; i += 1) review(`r${i}`);
     mdb.repos.tasks.create({ project_id: p.id, title: 'dev work', status: 'ready' } as never);
     const s = sched();
@@ -1927,7 +1935,7 @@ describe('parallel test sessions (parallel.test_sessions, VM-333)', () => {
     review('r3');
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['test']);
     expect(s.status().projects[0]!.reason).toBe(
-      '2 test sessions, dev run — test running beside dev (parallel.tests: beside_dev)',
+      '2 test sessions, dev run — test running beside dev (workflow.mode parallel)',
     );
   });
 });
@@ -1940,7 +1948,7 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
 
   beforeEach(() => {
     p = project('shop', { work: false });
-    setGlobal({ parallel: { test_sessions: 3 } });
+    setGlobal({ workflow: { max_merge_test_runs: 3 } });
     for (let i = 0; i < 9; i += 1)
       mdb.repos.tasks.create({ project_id: p.id, title: `r${i}`, status: 'review' } as never);
   });
@@ -2012,8 +2020,8 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
     expect(svc.next(p.id, 'test', { runId: b.id }).task).toBeNull();
   });
 
-  it('test_sessions 1: next does not claim and two test runs may see the same task (unchanged)', () => {
-    setGlobal({});
+  it('max_merge_test_runs 1: next does not claim and two test runs may see the same task (unchanged)', () => {
+    setGlobal({ workflow: { max_merge_test_runs: 1 } });
     const [a, b] = [testRun(), testRun()];
     const svc = new TaskService({ db: mdb });
     const first = svc.next(p.id, 'test', { runId: a.id }).task!;
@@ -2118,7 +2126,7 @@ describe('automatic parallelism: the auto stream (VM-1644, proposal VM-1592 §4.
     node('pi', 8);
     setGlobal({ cluster: { max_parallel_runs: 8 } });
     p = project('auto', { work: false });
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
   });
 
@@ -2148,14 +2156,14 @@ describe('automatic parallelism: the auto stream (VM-1644, proposal VM-1592 §4.
     mdb.repos.tasks.update(a.id, { status: 'review' } as never);
     const first = active().find((r) => r.task_ids.includes(a.id))!;
     runs.end(first, 'succeeded', 'done', 'test');
-    // A test session for A starts beside dev (parallel.tests beside_dev) and one more auto run.
+    // A test session for A starts beside dev (workflow.mode parallel) and one more auto run.
     expect((await s.tick()).started.map((x) => x.mode).sort()).toEqual(['dev', 'test']);
     dispatch();
     expect(held()).toEqual(['B cli', 'C board scroller in packages/web/src/pages/board/BoardPage.tsx']);
   });
 
   it('dev_runs 1 keeps one stream: no second dev run beside a busy one', async () => {
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 1 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 1 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     add('A', 0, { paths: ['packages/web/**'] });
     add('B', 1, { paths: ['packages/cli/**'] });

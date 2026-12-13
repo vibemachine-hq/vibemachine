@@ -170,8 +170,8 @@ describe('harness prompts (task 44)', () => {
     // parallel.* is opened by allow_all (config/service.ts ALLOW_ALL_PATHS), not the owner's alone.
     const owners = /\*\*The owner's\*\*:([^\n]|\n {2})*/.exec(GLOBAL_CONTROLLER_HARNESS)![0];
     expect(owners).not.toContain('parallel.*');
-    expect(GLOBAL_CONTROLLER_HARNESS).toMatch(/`parallel\.\*`[^.]*yours while the owner's\s+`allow_all` is on/);
-    expect(HARNESS_DEFAULTS.controller).toMatch(/`parallel\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
+    expect(GLOBAL_CONTROLLER_HARNESS).toMatch(/`workflow\.\*`[^.]*yours while the owner's\s+`allow_all` is on/);
+    expect(HARNESS_DEFAULTS.controller).toMatch(/`workflow\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
   });
 
   it('global controller: finding and filing VibeMachine bugs, and who creates join tokens (VM-890)', () => {

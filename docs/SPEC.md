@@ -3619,7 +3619,7 @@ routing stays in Settings.
   can reach is mapped to one capability (`packages/master/src/auth/permission-routes.ts`; the master's internals and
   the owner's own session — sign-in, devices, backups, database admin, terminals, provisioning — and a run's own
   protocol calls stay scope-only). The caller's role comes from its token (a run's mode; a test run in a project with
-  `parallel.test_sessions` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
+  `workflow.max_merge_test_runs` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
   caller's own project (the global controller: the target project). A layer's explicit `allow` opens the route even
   where its scope did not list the caller (the owner may grant anyone anything, up to `{"*": "allow"}`), an explicit
   `deny` refuses it with 403 `details.reason: permission_denied` (capability, role, value, source layer, key), and
@@ -5953,13 +5953,18 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
-when parts are independent, and then up to `parallel.dev_runs` dev runs of the project run at once.
-- `parallel.dev_runs` (config, global/project; **default 1** = no parallelism; VM-1642, proposal VM-1592 §4.2: it
-  replaces `parallel.dev_runs`, and stored layers migrate with the value as it is and a notice) = the total dev runs
-  of the project at once, lanes included. **Only the owner** raises it (Settings
-  or CLI/UI by hand; it is an owner-only key like the security keys, controllers cannot change it). Once the owner
-  allows more than 1, the controller (or owner) may open lanes up to that number; without lanes everything stays in
-  one stream.
+when parts are independent, and then up to `workflow.max_dev_runs` dev runs of the project run at once.
+- **Work cycle** (VM-1723, owner 2026-12-13; it replaces `parallel.dev_runs`, `parallel.tests` and
+  `parallel.test_sessions`): `workflow.mode` (config, global/project, `direct` | `parallel`, **default `direct`**),
+  `workflow.max_dev_runs` (1–8, default 8) and `workflow.max_merge_test_runs` (1–8, default 2: merge runs and test
+  runs of the project at once, each). All three are **owner-only** (Settings or CLI by hand; controllers only under
+  `allow_all`, decision 57). **direct** = dev, merge and test take turns: one dev run, or one per open lane (capped by
+  `max_dev_runs`; 1 = lanes off), no automatic parallel runs, and a test pass runs alone (dev waits). **parallel** =
+  everything at once: dev runs up to `max_dev_runs` (the auto stream below when above 1) with test runs beside them.
+  The strict phase order of direct (dev → merge → test, never overlapping) and merge runs beside dev in parallel mode
+  are VM-1785/VM-1786. Migration (stored layers, with a notice per change): `parallel.dev_runs` above 1 → mode
+  `parallel` and `max_dev_runs` that number, 1 → mode `direct`; `parallel.test_sessions` → `max_merge_test_runs`;
+  `parallel.tests` is dropped (the mode decides); a `workflow.*` key set in the same layer wins.
 - **Task footprint** (VM-1643, proposal VM-1592 §4.2; `footprint.ts` in `@vibem/shared`): the path globs a task is
   expected to change, from the first source that gives one — the owned paths of its open lane, its `paths` field
   (`vibem task add|set --paths <glob,…>`, `none` clears; the task form and drawer; MCP `create_task`/`update_task`),
@@ -5977,7 +5982,7 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   glob test (below); a task without a footprint overlaps nothing. The filter reads the project's merge records
   (`tasks.merged`, the 1000 most recently updated tasks with one) once per question. `vibem cycle stats` lists the
   hot files and the prediction quality (§6.5 cycle measures).
-- **Auto stream** (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 the main stream holds up to that
+- **Auto stream** (VM-1644, proposal VM-1592 §4.2): in `workflow.mode` parallel with `workflow.max_dev_runs` > 1 the main stream holds up to that
   many dev runs (lanes count toward it, lanes start first, one run each). A pass adds at most one auto run, and only
   while no merge run is active and every active main-stream dev run already holds its task — a queued run picks and
   starts its first task at dispatch (VM-1606), so a run that has not yet reserves the next one and N runs never
@@ -5987,7 +5992,7 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
   (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
   scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
-  merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `dev_runs` 1 apply no such filter. The dev harness
+  merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `max_dev_runs` 1 apply no such filter. The dev harness
   asks runs to give the tasks they file `--paths`. `GET /scheduler` shows the stream as `auto`.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
   node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
@@ -5995,18 +6000,13 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
 - Each lane run works in its own worktree/branch (§17.6); merges into `merge_to` are **serialized** by the master;
   a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
   pauses the lanes involved until resolved.
-- **`parallel.tests`** (config, global/project, `beside_dev` | `exclusive`, **default `beside_dev`**, owner-only like
-  `parallel.dev_runs`; task VM-1608, proposal VM-1592 §4.3; it replaces `parallel.concurrent_test` of VM-183):
-  `beside_dev` = the next work cycle (§6.2) fills while the previous one is tested — test sessions run beside dev, see
-  "Test sessions beside dev" below; per-task merges (VM-1603) put every review task on `merge_to` already, so a pass
-  never waits for a dev run to end. `exclusive` = a test pass runs alone: no dev run starts while it runs, so the next
-  cycle opens only after the previous one is done — for small single nodes where both do not fit. Resource fit, node
-  `max_runs` and `cluster.max_parallel_runs` still decide what starts. **`parallel.test_sessions`** (default 1,
-  owner-only; was `parallel.max_test_sessions`, VM-333) lets several test sessions of a project split one cycle: see
-  "Parallel test sessions" below. Migration (VM-1608): a stored `concurrent_test: true` becomes `tests: beside_dev`,
-  `false` becomes `exclusive` (the old behaviour kept where a layer chose it); `max_test_sessions` is renamed; layers
-  that never chose get the new default, and an installation that ran work before and whose global layer never chose
-  gets one notice "Default changed: tests now run beside dev" (migration `0132`).
+- **Tests beside dev** (`workflow.mode` parallel; was `parallel.tests` beside_dev, VM-1608, and
+  `parallel.concurrent_test` of VM-183): the next work cycle (§6.2) fills while the previous one is tested — test
+  sessions run beside dev, see "Test sessions beside dev" below; per-task merges (VM-1603) put every review task on
+  `merge_to` already, so a pass never waits for a dev run to end. In `direct` a test pass runs alone: no dev run starts
+  while it runs. Resource fit, node `max_runs` and `cluster.max_parallel_runs` still decide what starts.
+  `workflow.max_merge_test_runs` (default 2; was `parallel.test_sessions`, before that `parallel.max_test_sessions`,
+  VM-333) lets several test sessions of a project split one cycle: see "Parallel test sessions" below.
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
@@ -6048,12 +6048,12 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
-  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.dev_runs`). UI: the
+  keep the independence rules and run in parallel like any lane (one dev run each, up to `workflow.max_dev_runs`). UI: the
   lane details list the tasks in order with the next one marked, drag (or ↑/↓, Alt+↑/↓) to reorder, add and remove,
   and switch the order, its policy and wait-for-merge; the open-lane dialog takes the tasks in the order ticked.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
-  of no open lane), together at most `parallel.dev_runs` dev runs; a lane run's `vibem next` only offers its lane's
+  of no open lane), together at most `workflow.max_dev_runs` dev runs; a lane run's `vibem next` only offers its lane's
   tasks, a main-stream run skips the lanes' tasks. A merge run starts beside the project's dev runs — the lanes' and a
   main-stream one alike (VM-506: it works on its own branch) — and waits only for an active test session or merge run
   (lanes go on beside it; the main stream's next dev run waits for it). A due
@@ -6075,9 +6075,9 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
-- Test sessions beside dev (tasks VM-183, VM-1608, `parallel.tests: beside_dev`; `exclusive` = everything above unchanged): a test
+- Test sessions beside dev (tasks VM-183, VM-1608, `workflow.mode` parallel; `direct` = everything above unchanged): a test
   session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)
-  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.dev_runs` and resource fit;
+  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `workflow.max_dev_runs` and resource fit;
   a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
   starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
   does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge starts beside
@@ -6088,18 +6088,18 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
   serialized queue (conflict → merge task). A session takes only its work cycle's tasks (VM-1608): while a cycle is
   testing, review tasks of the cycle dev runs fill beside it wait for the next pass (`tasks/next` reason "<KEY> waits
-  for the next test pass …"). The scheduler status reads "… — test running beside dev (parallel.tests: beside_dev)"
+  for the next test pass …"). The scheduler status reads "… — test running beside dev (workflow.mode parallel)"
   while both run.
 - A pending merge never stalls the project (VM-506, 2026-12-02): the merge comes first in the mode choice, so a due
   test waits behind it, but the merge itself waits only for a test session or merge run, never for dev runs (before,
   an owner-started dev run on the main stream held a ready merge for an hour while review stood at its threshold and
-  nothing started). Without lanes and with `parallel.tests: exclusive` the project stays one stream (a merge waits for any
+  nothing started). Without lanes and in `workflow.mode` direct the project stays one stream (a merge waits for any
   active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
   merge, does not start — and appends them to `reason`: "merge waits: test run 3KQ9ZX running", "merge waits: merges
   of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
   running", "test waits: dev run … running (a test session runs alone)".
-- Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.test_sessions`, config global/project,
-  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.dev_runs`, controllers only
+- Parallel test sessions (task VM-333, owner 2026-12-01; `workflow.max_merge_test_runs`, config global/project,
+  integer 1–8, **default 2** since VM-1723, 1 = one session at a time as above; owner-only like `workflow.max_dev_runs`, controllers only
   under `controllers.allow_all`): when a test is due, the scheduler starts up to `test_sessions` test sessions of
   the project, each one counting toward `cluster.max_parallel_runs`, node `max_runs`, resource fit and account limits
   like any run (placement picks a node per session). A session beyond the first starts only while at least

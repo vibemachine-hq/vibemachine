@@ -1,4 +1,4 @@
-// Parallel lanes (SPEC §17.35, task 474): owner-only parallel.dev_runs gate, independence checks (task sets, task
+// Parallel lanes (SPEC §17.35, task 474): owner-only workflow.max_dev_runs gate, independence checks (task sets, task
 // dependencies, owned paths), the justification in the lane history (VM-1595: no decision memory), close by hand and
 // on its own, run tokens read only.
 import type { LaneView, Project, Task } from '@vibem/shared';
@@ -56,21 +56,22 @@ async function call<T = LaneView>(
 const L = '/projects/demo/lanes';
 const task = async (body: object) => (await call<Task>('POST', '/projects/demo/tasks', body, owner)).body;
 const allowLanes = async (n: number) =>
-  expect((await call('PATCH', '/projects/demo/config', { parallel: { dev_runs: n } }, owner)).status).toBe(200);
+  expect((await call('PATCH', '/projects/demo/config', { workflow: { max_dev_runs: n } }, owner)).status).toBe(200);
 const why = 'web UI and node runtime share no files and no task dependencies';
 
 describe('lanes gate (decision 57)', () => {
-  it('default config: no lanes; controllers cannot raise parallel.dev_runs (also with the danger switch); the owner can', async () => {
+  it('max_dev_runs 1: no lanes; controllers cannot raise workflow.max_dev_runs (also with the danger switch); the owner can', async () => {
+    await allowLanes(1);
     const t = await task({ title: 'UI' });
     const body = { name: 'Web', tasks: [t.key], owned_paths: ['packages/web/**'], justification: why };
     const off = await call('POST', L, body);
     expect(off.status).toBe(409);
     expect(off.body.error?.details).toMatchObject({ reason: 'lanes_disabled', dev_runs: 1 });
-    const raise = await call('PATCH', '/projects/demo/config', { parallel: { dev_runs: 2 } });
+    const raise = await call('PATCH', '/projects/demo/config', { workflow: { max_dev_runs: 2 } });
     expect(raise.status).toBe(403);
-    // allow_security_changes does not open parallel.* to controllers.
+    // allow_security_changes does not open workflow.* to controllers.
     mdb.repos.config.put({ controllers: { allow_security_changes: true } });
-    expect((await call('PATCH', '/projects/demo/config', { parallel: { dev_runs: 3 } })).status).toBe(403);
+    expect((await call('PATCH', '/projects/demo/config', { workflow: { max_dev_runs: 3 } })).status).toBe(403);
     await allowLanes(2);
     const opened = await call('POST', L, body);
     expect(opened.status, JSON.stringify(opened.body)).toBe(201);
