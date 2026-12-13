@@ -303,7 +303,7 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
   dep: { type: 'string', multiple: true, value: '<KEY,…>', description: 'depends on these tasks (repeatable)' },
   type: { type: 'string', value: `<${TYPES.join('|')}>`, description: 'task type' },
-  priority: { type: 'string', value: '<0-3>', description: 'priority (0 = urgent)' },
+  priority: { type: 'string', value: '<0-3|urgent|high|medium|low>', description: 'priority (0 = urgent, 3 = low)' },
   size: { type: 'string', value: '<S|M|L>', description: 'size: S runs on the cheaper model, L with more effort' },
   label: { type: 'string', multiple: true, value: '<label,…>', description: 'labels (repeatable)' },
   paths: {
@@ -342,7 +342,7 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   if (ctx.strs('dep').length) body.depends_on = listOpt(ctx, 'dep');
   const type = oneOf(ctx, 'type', TYPES);
   if (type) body.type = type;
-  const priority = intOpt(ctx, 'priority', 0, 3);
+  const priority = ctx.priority();
   if (priority !== undefined) body.priority = priority;
   const size = ctx.str('size');
   if (size !== undefined) {
@@ -661,6 +661,12 @@ export const taskCommands: Command[] = [
         description: 'only these statuses (repeatable or a,b)',
       },
       open: { type: 'boolean', description: 'every status except done and cancelled' },
+      type: {
+        type: 'string',
+        multiple: true,
+        value: `<${TYPES.join('|')},…>`,
+        description: 'only these task types (repeatable or a,b)',
+      },
       mode: { type: 'string', multiple: true, value: '<dev|test|any,…>', description: 'only these modes (a,b)' },
       milestone: { type: 'string', value: '<M1|ulid>', description: 'only this milestone' },
       label: { type: 'string', value: '<label>', description: 'only tasks with this label' },
@@ -684,6 +690,14 @@ export const taskCommands: Command[] = [
       if (ctx.flag('open')) {
         shorthands.filter = { ...(shorthands.filter as object), status: { ne: 'done,cancelled' } };
       }
+      // Types have no shorthand on the endpoint (VM-1766): `filter[type]=a,b` (any of them).
+      const types = ctx.listValues('type');
+      for (const t of types) {
+        if (!(TYPES as readonly string[]).includes(t)) {
+          throw new UsageError(`--type must be one of ${TYPES.join('|')} (got ${t})`, ctx.command);
+        }
+      }
+      if (types.length > 0) shorthands.filter = { ...(shorthands.filter as object), type: types.join(',') };
       for (const [flag, field] of [
         ['milestone', 'milestone'],
         ['label', 'label'],
@@ -1259,7 +1273,12 @@ export const taskCommands: Command[] = [
       project: { type: 'string', value: '<slug>', description: 'calling project (default $VIBEM_PROJECT)' },
       description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
       acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
-      priority: { type: 'string', short: 'p', value: '<0-3>', description: 'priority (0 = urgent)' },
+      priority: {
+        type: 'string',
+        short: 'p',
+        value: '<0-3|urgent|high|medium|low>',
+        description: 'priority (0 = urgent, 3 = low)',
+      },
       task: { type: 'string', value: '<KEY>', description: 'calling task: becomes waiting until the request is done' },
     },
     async run(ctx) {
@@ -1277,7 +1296,7 @@ export const taskCommands: Command[] = [
       if (!target) throw new UsageError('missing <project> (or --to)', ctx.command);
       if (!title) throw new UsageError('missing <title>', ctx.command);
       const description = await textArg(ctx, ctx.str('description'));
-      const priority = intOpt(ctx, 'priority', 0, 3);
+      const priority = ctx.priority();
       const res = await ctx.call('createRequest', {
         params: { id: ctx.project() },
         body: {

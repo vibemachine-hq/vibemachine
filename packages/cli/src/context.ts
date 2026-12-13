@@ -32,6 +32,9 @@ function confirmHeader(id: string | undefined): Record<string, string> {
  * How long a controller's call that needs the owner's approval waits for it by default (task VM-1035): the master
  * executes the call itself when the owner approves, the CLI prints the result as the call's own.
  */
+/** Priority words `--priority` takes beside 0-3 (VM-1766). */
+export const PRIORITY_WORDS: Readonly<Record<string, number>> = { urgent: 0, high: 1, medium: 2, low: 3 };
+
 export const APPROVAL_WAIT_S = 120;
 /** Longest server-side wait of one `GET /confirmations/:id?wait=` (CONFIRMATION_WAIT_MAX_S). */
 const APPROVAL_POLL_S = 60;
@@ -153,6 +156,19 @@ export class Context {
   arg(name: string): string | undefined {
     const v = this.args[name];
     return typeof v === 'string' ? v : undefined;
+  }
+
+  /**
+   * A task priority (VM-1766): 0-3 or its word, urgent|high|medium|low (agents write `--priority high`). Usage error
+   * otherwise.
+   */
+  priority(name = 'priority'): number | undefined {
+    const raw = this.str(name);
+    if (raw === undefined) return undefined;
+    const word = PRIORITY_WORDS[raw.trim().toLowerCase()];
+    if (word !== undefined) return word;
+    if (/^[0-3]$/.test(raw.trim())) return Number(raw.trim());
+    throw new UsageError(`--${name} must be 0-3 or urgent|high|medium|low (0 = urgent; got ${raw})`, this.command);
   }
 
   int(name: string, opts: { min?: number; max?: number } = {}): number | undefined {

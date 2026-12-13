@@ -128,7 +128,7 @@ export type PlanApprovedItem = z.infer<typeof PlanApprovedItem>;
 export const PLAN_RESULT_STATUSES = ['applied', 'failed', 'skipped'] as const;
 export type PlanResultStatus = (typeof PLAN_RESULT_STATUSES)[number];
 
-/** What became of an approved item, reported by the session (`vibem chat results`). */
+/** What became of an approved item, reported by the session (`vibem chat result`). */
 export const PlanItemResult = named(
   'PlanItemResult',
   z.strictObject({

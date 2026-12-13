@@ -22,7 +22,7 @@ it may be killed at any moment.
 ## Protocol
 - \`vibem\` talks to VibeMachine for this run (credentials are set; \`--json\` for machine-readable output):
   \`vibem next\` (your next task in this mode, with acceptance, handoff and answers), \`vibem task show <KEY>\`,
-  \`vibem task add "<title>" -d "<details>" --type bug --priority high\`, \`vibem handoff <KEY> "<text>"\`,
+  \`vibem task add "<title>" -d "<details>" --type bug --priority 1\`, \`vibem handoff <KEY> "<text>"\`,
   \`vibem assume <KEY> "<text>"\`, \`vibem memory search <words>\`, \`vibem memory add "<title>" --kind decision\`,
   \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`, \`vibem inbox mine\`,
   \`vibem artifact add <file> --task <KEY>\`.
@@ -312,8 +312,8 @@ ${step2}
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
 ${OWNER_CHECK}
-4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
-   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
+   holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
 ${step5}
 ${step6}`;
   return { id: 'test.steps', text, options };
