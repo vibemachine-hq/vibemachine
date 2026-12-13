@@ -1,6 +1,6 @@
 import type { NeedsMeItem } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { acceptPlan, blockHref, groupCounts, groupOf, itemHref, parseGroup } from './model.js';
+import { acceptPlan, blockHref, groupCounts, groupOf, inProject, itemHref, parseGroup, projectsOf } from './model.js';
 
 const shop = { id: '01M9QZVXZYKTH1W0RW0KRGNAZA', slug: 'shop', name: 'Shop', internal: false };
 const row = (over: Partial<NeedsMeItem>): NeedsMeItem =>
@@ -65,5 +65,16 @@ describe("'Needs me' screen model (VM-1752)", () => {
       row({ id: 'C', source: 'chat_request', kind: 'chat:plan' }),
     ]);
     expect(plan).toEqual({ ids: ['A'], left: 2 });
+  });
+
+  it('filters by project; global items under global', () => {
+    const items = [row({}), row({ project: null }), row({ project: { ...shop, slug: 'blog', name: 'Blog' } })];
+    expect(projectsOf(items)).toEqual([
+      { slug: 'blog', name: 'Blog' },
+      { slug: 'global', name: 'Global' },
+      { slug: 'shop', name: 'Shop' },
+    ]);
+    expect(items.filter((i) => inProject(i, 'global'))).toHaveLength(1);
+    expect(items.filter((i) => inProject(i, null))).toHaveLength(3);
   });
 });

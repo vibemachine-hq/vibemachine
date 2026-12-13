@@ -15,13 +15,15 @@ import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ago, plural } from '../ui/format.js';
 import { Chip, EmptyState, Pill, type Tone } from '../ui/kit.js';
-import { Button } from './controls.js';
+import { Button, INPUT } from './controls.js';
 import { CardAnswers } from './inbox/CardAnswers.js';
 import {
   acceptPlan,
   blockHref,
   groupCounts,
   inGroup,
+  inProject,
+  projectsOf,
   itemHref,
   NEEDS_ME_GROUP_LABELS,
   NEEDS_ME_GROUPS,
@@ -45,8 +47,17 @@ export function NeedsMePage() {
   const [confirm, setConfirm] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const all = q.data?.items ?? [];
-  const shown = all.filter((i) => inGroup(i, group));
-  const counts = groupCounts(all);
+  const project = params.get('project');
+  const projects = projectsOf(all);
+  const ofProject = all.filter((i) => inProject(i, project));
+  const shown = ofProject.filter((i) => inGroup(i, group));
+  const counts = groupCounts(ofProject);
+  const setParam = (key: string, value: string | null) => {
+    const next = new URLSearchParams(params);
+    if (value === null) next.delete(key);
+    else next.set(key, value);
+    setParams(next, { replace: true });
+  };
   const plan = acceptPlan(shown);
 
   const refresh = () => {
@@ -120,19 +131,29 @@ export function NeedsMePage() {
       ) : null}
 
       {all.length ? (
-        <div className="flex min-w-0 flex-wrap gap-1.5" role="group" aria-label="Show">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Show">
+          {projects.length > 1 || project ? (
+            <select
+              aria-label="Project"
+              className={`${INPUT} h-8 w-auto max-w-[220px] max-md:h-11 max-md:w-full max-md:max-w-none`}
+              value={project ?? ''}
+              onChange={(e) => setParam('project', e.target.value || null)}
+            >
+              <option value="">Every project</option>
+              {projects.map((p) => (
+                <option key={p.slug} value={p.slug}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          ) : null}
           {NEEDS_ME_GROUPS.map((g) =>
             g === 'all' || counts[g] ? (
               <Chip
                 key={g}
                 active={group === g}
                 count={counts[g]}
-                onClick={() => {
-                  const next = new URLSearchParams(params);
-                  if (g === 'all') next.delete('show');
-                  else next.set('show', g);
-                  setParams(next, { replace: true });
-                }}
+                onClick={() => setParam('show', g === 'all' ? null : g)}
               >
                 {NEEDS_ME_GROUP_LABELS[g]}
               </Chip>

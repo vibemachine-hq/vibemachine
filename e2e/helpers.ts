@@ -176,6 +176,7 @@ export type Item = { id: string; status?: string; project_id?: string };
 export const STATIC: [string, string][] = [
   ['dashboard', '/'],
   ['inbox', '/inbox'],
+  ['needs-me', '/needs-me'],
   ['activity', '/activity'],
   ['projects', '/projects'],
   ['project-controller', '/projects/shop/controller'],

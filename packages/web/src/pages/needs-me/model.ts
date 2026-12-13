@@ -43,6 +43,23 @@ export function parseGroup(raw: string | null): NeedsMeGroup {
 
 type Proj = NeedsMeItem['project'];
 
+/** The project filter's value of an item: its slug, `global` for global items. */
+export function projectKey(item: Pick<NeedsMeItem, 'project'>): string {
+  return item.project?.slug ?? 'global';
+}
+
+/** Whether an item is in the project filter (null = every project). */
+export function inProject(item: Pick<NeedsMeItem, 'project'>, slug: string | null): boolean {
+  return !slug || projectKey(item) === slug;
+}
+
+/** The projects of the queue for the filter, by name; global items as "Global". */
+export function projectsOf(items: readonly Pick<NeedsMeItem, 'project'>[]): { slug: string; name: string }[] {
+  const out = new Map<string, string>();
+  for (const i of items) out.set(projectKey(i), i.project?.name ?? 'Global');
+  return [...out.entries()].map(([slug, name]) => ({ slug, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function projectBase(project: Proj): string | null {
   if (!project || project.internal) return null;
   return `/projects/${encodeURIComponent(project.slug)}`;
