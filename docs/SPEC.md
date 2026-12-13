@@ -5059,7 +5059,9 @@ on the What's new card; a failure also opens an urgent one-shot `health` item `w
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
-(a run waited for `running` that ended, a failed provisioning step). The same waits are `POST /wait` (MCP `wait_for`)
+(a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
+and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
+`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 

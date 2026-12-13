@@ -10,7 +10,18 @@ export type WaitKind = (typeof WAIT_KINDS)[number];
 
 /** Run states a run can be waited for: `ended` (any end state), `running`, or one status. */
 export const RUN_ENDED_STATUSES = ['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited', 'idle'] as const;
-const RUN_ENDED = new Set<string>(RUN_ENDED_STATUSES);
+const RUN_ENDED = new Set<string>(RUN_ENDED_STATUSES.filter((s) => s !== 'idle'));
+const INTERACTIVE = new Set(['controller', 'chat']);
+
+/**
+ * Whether a run has ended. `idle` ends only an interactive session (controller, chat or a taken-over run): a work run
+ * is `idle` only while its session is kept on a usage limit, and it resumes after the reset with its tasks (VM-1677,
+ * VM-1794). A run read without its mode counts `idle` as ended.
+ */
+export function runEnded(run: { status: string; mode?: string; takeover?: boolean | null }): boolean {
+  if (run.status !== 'idle') return RUN_ENDED.has(run.status);
+  return run.mode === undefined || INTERACTIVE.has(run.mode) || run.takeover === true;
+}
 const JOB_ENDED = new Set(['succeeded', 'failed', 'cancelled']);
 const PROVISION_ENDED = new Set(['done', 'failed', 'cancelled']);
 const STEP_FINISHED = new Set(['done', 'skipped']);
@@ -98,7 +109,14 @@ export function waitSpecProblems(spec: WaitSpec): string[] {
 
 const statusOf = (e: unknown) => (e as { status?: number } | null)?.status;
 
-type Run = { id: string; status: string; mode?: string; task_id?: string | null; exit_code?: number | null };
+type Run = {
+  id: string;
+  status: string;
+  mode?: string;
+  takeover?: boolean | null;
+  task_id?: string | null;
+  exit_code?: number | null;
+};
 type Node = { id: string; name: string; status: string; cordon_reason?: string | null };
 type Step = { id: string; title: string; status: string; note?: string | null };
 type Provision = { id: string; status: string; error?: string | null; plan?: { steps: Step[] } | null };
@@ -112,8 +130,9 @@ export async function checkWait(spec: WaitSpec, fetch: WaitFetch): Promise<WaitC
     case 'run': {
       const run = (await fetch('getRun', { params: { id: spec.id } })) as Run;
       const until = spec.until ?? 'ended';
-      const state = `run ${run.id} ${run.status}`;
-      const ended = RUN_ENDED.has(run.status);
+      const ended = runEnded(run);
+      const kept = run.status === 'idle' && !ended ? ' (kept on a usage limit; resumes after the reset)' : '';
+      const state = `run ${run.id} ${run.status}${kept}`;
       if (until === 'ended') return { outcome: ended ? 'reached' : 'pending', state, item: run };
       if (until === 'running') {
         if (run.status === 'running') return { outcome: 'reached', state, item: run };
