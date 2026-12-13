@@ -47,7 +47,7 @@ VM-1767 and VM-1759. No product code was changed.
 | VM-1791 | P3 | Chat follow-ups / CI | A ci:<file> follow-up never fires for a run first recorded without its workflow file: the run is never re-recorded | fixed; test in `packages/master/test/ci-follow-ups.test.ts` |
 | VM-1793 | P3 | Run follow-ups (vibem followup) | Run follow-ups wait for ever when their trigger task is cancelled or deleted | `repro/inbox-followup-never-cancelled.test.ts (test 2)` |
 | VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | fixed; test in `packages/master/src/git/read-proxy-upload-pack.test.ts` |
-| VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | `repro/pipe2-rerun-of-disabled-pipeline.test.ts` |
+| VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | fixed; test in `packages/master/src/pipelines/rerun-disabled.test.ts` |
 | VM-1804 | P3 | Runs / time limits × kept sessions | Resuming a kept session sends the config time limit, dropping the owner's live change and the limit fixed at start | `repro/runs2-limit-resume-time-limit.test.ts` |
 | VM-1805 | P3 | Runs / stall monitor × kept sessions | A resumed kept run loses the progress it made before its usage limit and can count as a run without progress | `repro/runs2-limit-resume-progress.test.ts` |
 | VM-1807 | P3 | Inbox / stale sweep and gates | The stale sweep resolves an approval whose gate has a hook one hour after its run ended, so the owner can no longer approve it | `repro/inbox2-stale-resolves-hooked-approval.test.ts` |
@@ -237,7 +237,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Pipelines, P3
 - **Symptom and evidence:** After the owner disables a deploy pipeline (or a controller adds a draft disabled), a controller or a run with runs_may_run can still start it by rerunning an old run.
 - **Where:** packages/master/src/pipelines/executor.ts:603 rerun (no pipeline.enabled check, unlike manual at :378)
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/pipe2-rerun-of-disabled-pipeline.test.ts` — fails with: "runs": 2, "status": undefined (expected 1 run and 409)
+- **Repro:** fixed by VM-1802; the test moved to `packages/master/src/pipelines/rerun-disabled.test.ts`
 - **Expected:** SPEC §17.45.7 enabled: false = no trigger fires, no manual run; API.md 409 for a disabled pipeline.
 - **Fix hint:** Throw 409 in rerun when !pipeline.enabled, like manual.
 

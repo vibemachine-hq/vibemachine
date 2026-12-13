@@ -1,16 +1,16 @@
 /**
- * Bug hunt 2026-12-13 (wave 2, pipelines): a disabled pipeline starts no run (SPEC §17.45.7: "`enabled: false` (no
- * trigger fires, no manual run)"; `manual` answers 409). `PipelineRunService.rerun` never checks `enabled`, so the
- * owner disabling a deploy pipeline does not stop a controller (or a run with runs_may_run) from starting it again by
+ * VM-1802 (bug hunt 2026-12-13, wave 2, pipelines): a disabled pipeline starts no run (SPEC §17.45.7: "`enabled: false` (no
+ * trigger fires, no manual run)"; `manual` answers 409). `PipelineRunService.rerun` did not check `enabled`, so the
+ * owner disabling a deploy pipeline did not stop a controller (or a run with runs_may_run) from starting it again by
  * rerunning one of its old runs.
  */
 import type { Pipeline } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { JobService } from '../../../../packages/master/src/jobs/index.js';
-import { PipelineRunService } from '../../../../packages/master/src/pipelines/executor.js';
-import { PipelineService, type PipelineCaller } from '../../../../packages/master/src/pipelines/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { JobService } from '../jobs/index.js';
+import { PipelineRunService } from './executor.js';
+import { PipelineService, type PipelineCaller } from './service.js';
+import { memoryDb } from '../../test/db.js';
 
 const NOW = Date.parse('2026-11-23T10:00:00.000Z');
 const owner: PipelineCaller = { actor: 'owner', project: null, kind: 'owner' };
