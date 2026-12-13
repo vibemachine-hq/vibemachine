@@ -24,7 +24,7 @@ describe('withFullAccess', () => {
       },
     } as Config;
     const c = withFullAccess(narrow);
-    for (const mode of ['dev', 'test', 'merge', 'research'] as const) {
+    for (const mode of ['dev', 'test', 'merge'] as const) {
       expect(c.network[mode].policy).toBe('full');
       expect(c.prompt_builder[mode].forbid).toEqual([]);
     }

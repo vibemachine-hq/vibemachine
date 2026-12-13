@@ -230,8 +230,9 @@ describe('migrateConfigLayer (VM-1601)', () => {
       modes: {
         dev: { effort: 'high' },
         test: { provider: 'codex' },
-        design: { variants: [{ name: 'a', provider: 'claude' }] },
       },
+      // Research and design are task types of dev runs (VM-1840): the variants left move to their rules.
+      task_types: { design: { variants: [{ name: 'a', provider: 'claude' }] } },
       controller: { effort: 'low' },
       limits: { fallback: { test: 'claude' }, on_limit: 'fallback' },
       model_policy: {
@@ -257,6 +258,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
       'model_policy.rules',
       'model_policy.rules',
       'model_policy.rules',
+      'modes.design.variants',
     ]);
     const notes = changes.map((c) => c.note);
     expect(notes).toContain(
@@ -646,5 +648,101 @@ describe('pinKind (VM-1732)', () => {
     expect(pinKind('latest')).toBeNull();
     expect(pinsOfKind({ claude: '2.1.325', gdb: 'c'.repeat(40) }, 'commit')).toEqual({ gdb: 'c'.repeat(40) });
     expect(pinsOfKind(undefined, 'version')).toEqual({});
+  });
+});
+
+describe('research and design mode keys (VM-1840)', () => {
+  it('move to task_types, a model rule and type guards; the other per-mode copies go; a notice each', () => {
+    const layer = {
+      modes: {
+        dev: { effort: 'high' },
+        research: { enabled: false, model: 'claude-sonnet-5-5', write_paths: ['notes/**'], max_tasks: 5 },
+        design: { approval: 'controller', concurrency: 2, task_types: ['design'], max_run_minutes: 45 },
+      },
+      task_types: { design: { approval: 'none' } },
+      guards: { run: { dev: { api_calls: 100 }, research: { tasks_created: 20, self_raise_max: 80 } } },
+      network: { research: { policy: 'allowlist' }, dev: { policy: 'full' } },
+      mcp: { design: ['playwright', 'figma'] },
+      limits: { accounts: { research: ['acc-1'] }, fallback: { design: 'codex' } },
+      prompt_builder: { research: { extra: 'Cite sources.' } },
+      context_limits: { design: { warn: 1000 } },
+      model_policy: {
+        rules: [
+          { when: { modes: ['research'] }, set: { effort: 'max' }, reason: 'deep research' },
+          { when: { modes: ['dev', 'design'], labels: ['ui'] }, set: { effort: 'high' }, reason: 'ui' },
+        ],
+      },
+    };
+    const { doc, changes } = migrateConfigLayer(layer);
+    expect(doc).toEqual({
+      modes: { dev: { effort: 'high' } },
+      task_types: {
+        research: { write_paths: ['notes/**'], max_tasks: 5, guards: { tasks_created: 20, self_raise_max: 80 } },
+        // The same layer's `task_types.design.approval` wins.
+        design: { approval: 'none', concurrency: 2 },
+      },
+      guards: { run: { dev: { api_calls: 100 } } },
+      network: { dev: { policy: 'full' } },
+      // Objects the move emptied (mcp, limits, prompt_builder, context_limits) go.
+      model_policy: {
+        rules: [
+          {
+            when: { modes: ['dev'], types: ['research'] },
+            set: { model: 'claude-sonnet-5-5' },
+            reason: 'research task (was modes.research)',
+          },
+          { when: { modes: ['dev'], types: ['research'] }, set: { effort: 'max' }, reason: 'deep research' },
+          { when: { modes: ['dev'], labels: ['ui'] }, set: { effort: 'high' }, reason: 'ui' },
+        ],
+      },
+    });
+    const notes = changes.map((c) => c.note);
+    expect(notes).toEqual(
+      expect.arrayContaining([
+        '`modes.research.write_paths` [notes/**] → `task_types.research.write_paths` (research tasks are dev work)',
+        '`modes.design.approval` controller dropped: `task_types.design.approval` is set in the same layer',
+        '`modes.research.enabled` false dropped: research and design tasks are dev work (VM-1840); research and ' +
+          'design tasks always follow their type rules in dev runs',
+        '`modes.research` {"model":"claude-sonnet-5-5"} → a model rule for dev runs of research tasks in `model_policy.rules`',
+        '`guards.run.research.self_raise_max` 80 → `task_types.research.guards.self_raise_max` (research tasks are dev work)',
+        '`mcp.design` [playwright, figma] dropped: research and design tasks are dev work (VM-1840); `mcp.dev` applies to them',
+        '`limits.accounts.research` [acc-1] dropped: research and design tasks are dev work (VM-1840); `limits.accounts.dev` applies to them',
+      ]),
+    );
+    expect(changes.map((c) => c.key)).toEqual(
+      expect.arrayContaining([
+        'modes.design.task_types',
+        'modes.design.max_run_minutes',
+        'network.research',
+        'prompt_builder.research',
+        'context_limits.design',
+        'limits.fallback.design',
+        'model_policy.rules',
+      ]),
+    );
+    // A valid layer that a second pass leaves alone; the effective config takes the moved values.
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+    const { config } = resolveConfig({ global: layer as never });
+    expect(config.task_types.research).toMatchObject({ write_paths: ['notes/**'], max_tasks: 5 });
+    expect(config.task_types.research.guards).toMatchObject({ tasks_created: 20, self_raise_max: 80, api_calls: 2000 });
+    expect(config.task_types.design).toMatchObject({ approval: 'none', concurrency: 2 });
+    expect(config.model_policy.rules[0]).toMatchObject({ when: { types: ['research'] } });
+  });
+
+  it('a model of the side mode without rules in the layer goes first in the built-in rules', () => {
+    const { doc } = migrateConfigLayer({ modes: { design: { provider: 'codex' } } });
+    const rules = (doc as { model_policy: { rules: unknown[] } }).model_policy.rules;
+    expect(rules[0]).toEqual({
+      when: { modes: ['dev'], types: ['design'] },
+      set: { provider: 'codex' },
+      reason: 'design task (was modes.design)',
+    });
+    expect(rules.slice(1)).toEqual(DEFAULT_CONFIG.model_policy.rules);
+  });
+
+  it('a layer without research or design keys is left as it is', () => {
+    const layer = { modes: { dev: { effort: 'low' } }, network: { default: { policy: 'full' } } };
+    expect(migrateConfigLayer(layer)).toEqual({ doc: layer, changes: [] });
   });
 });

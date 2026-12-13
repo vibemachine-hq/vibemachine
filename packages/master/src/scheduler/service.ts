@@ -550,7 +550,6 @@ export class Scheduler {
     for (const project of repos.projects.list()) {
       if (project.status !== 'active' || project.kind === 'workshop' || takenOver.has(project.id)) continue;
       const config = this.projectConfig(project);
-      if (!config.modes.design.enabled) continue;
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
@@ -561,7 +560,7 @@ export class Scheduler {
       const variants = this.opts.designVariants(project);
       let running = variants.length ? (this.opts.variantRuns?.(project) ?? 0) : 0;
       for (const v of variants) {
-        if (running >= config.modes.design.concurrency) break;
+        if (running >= config.task_types.design.concurrency) break;
         // A refused variant (e.g. its account is limited) waits; the others still start.
         if (await this.startSide(result, project, 'design', { mode: 'dev', task: v.task }, v.variant)) running++;
       }
@@ -671,7 +670,7 @@ export class Scheduler {
 
   /** Design variants of the project that cannot start (VM-770), e.g. "design: no node allows dev runs". */
   private sideBlocked(project: Project, config: Config): string[] {
-    if (!config.modes.design.enabled || !this.opts.designVariants?.(project, true).length) return [];
+    if (!this.opts.designVariants?.(project, true).length) return [];
     const why = this.modeBlocked(project, 'design');
     return why ? [`ready design variants cannot start: ${why}`] : [];
   }
@@ -969,13 +968,14 @@ export class Scheduler {
     // Research and design work is the work slot's (VM-1839); recorded research/design runs still show here.
     for (const mode of SIDE_MODES) {
       const legacy = active.filter((r) => r.project_id === project.id && r.mode === mode).length;
-      const variants = mode === 'design' && config.modes.design.enabled;
+      const variants = mode === 'design';
       const runs = legacy + (variants ? (this.opts.variantRuns?.(project) ?? 0) : 0);
       const pending = variants && (this.opts.designVariants?.(project, true).length ?? 0) > 0;
       if (runs === 0 && !pending) continue;
-      const max = config.modes[mode].concurrency;
+      // Legacy research runs had a concurrency of their own; design variant runs have `task_types.design.concurrency`.
+      const max = mode === 'design' ? config.task_types.design.concurrency : 1;
       const nowhere = this.opts.modeNowhere?.('dev') ?? null;
-      const types = config.modes[mode].task_types as readonly string[];
+      const types: readonly string[] = [mode];
       const slot = (state: SchedulerProjectState, reason: string) =>
         out.push({
           mode,

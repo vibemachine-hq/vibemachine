@@ -46,6 +46,7 @@ import {
   type RunStatsParams,
   type Task,
   type RunRuntime,
+  configModeOf,
   type ScheduledMode,
   contextKind,
   contextThresholds,
@@ -714,6 +715,8 @@ export class RunService {
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: ScheduledMode = choice.mode ?? 'dev';
+    // The settings of the mode: research and design have none of their own (VM-1840), they read dev's.
+    const cfgMode = configModeOf(mode);
     // Parallel lanes (SPEC §17.35, task 475): dev runs only; an explicit lane must be open, a task's lane is implied.
     let lane: Lane | undefined;
     if (!interactive) {
@@ -793,19 +796,19 @@ export class RunService {
     const windowsTz = interactive ? null : ownerTimeZone(config.schedule.timezone);
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
     const placementLabels = {
-      require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
-      prefer: { ...config.placement[mode].prefer },
+      require: { ...config.placement[cfgMode].require, ...(task?.requirements?.labels ?? {}) },
+      prefer: { ...config.placement[cfgMode].prefer },
     };
     // Devices the task requires (VM-2): only a node that can give them takes the run (dispatch then locks them).
     const devices = interactive ? [] : requiredDevices(task);
     // GPUs (task VM-271): the task's requirement, else the config; controllers and chats take none.
     const gpu = interactive ? null : runGpuRequest([task], config.resources.limits.gpu);
     // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
-    const runtime = config.runtime[mode];
+    const runtime = config.runtime[cfgMode];
     if (runtime === 'host') {
-      const net = config.network[mode];
+      const net = config.network[cfgMode];
       const policy =
-        config.prompt_builder[mode].forbid.includes('network') && net.policy === 'full' ? 'allowlist' : net.policy;
+        config.prompt_builder[cfgMode].forbid.includes('network') && net.policy === 'full' ? 'allowlist' : net.policy;
       if (policy !== 'full') {
         throw HttpError.conflict(
           `${mode} runs of ${project.slug} use runtime host, which cannot enforce the network policy ${policy}; ` +
@@ -909,8 +912,8 @@ export class RunService {
     // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
     const asRoot =
       (fullAccess && runtime === 'docker') ||
-      (config.run_as[mode] === 'root' &&
-        !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages'));
+      (config.run_as[cfgMode] === 'root' &&
+        !config.prompt_builder[cfgMode].forbid.some((f) => f === 'sudo' || f === 'system_packages'));
     const runMode: Run['mode'] = interactive?.mode ?? mode;
     // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
     project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
@@ -1218,7 +1221,7 @@ export class RunService {
     const task = this.currentTaskOf(fresh);
     let minutes = FINISH_TIMEOUT_DEFAULT_MINUTES;
     try {
-      const mode = this.config(this.projectOf(fresh)).modes[fresh.mode as (typeof FINISH_MODES)[number]];
+      const mode = this.config(this.projectOf(fresh)).modes[configModeOf(fresh.mode as (typeof FINISH_MODES)[number])];
       minutes = mode.finish_timeout_minutes ?? FINISH_TIMEOUT_DEFAULT_MINUTES;
     } catch {
       // an invalid config keeps the default
@@ -3730,7 +3733,7 @@ export class RunService {
     const accountMode: AccountMode | undefined = runMode
       ? project.internal && runMode === 'controller'
         ? 'global_controller'
-        : runMode
+        : configModeOf(runMode)
       : undefined;
     const accountQuery = (node: Node) => ({
       provider,

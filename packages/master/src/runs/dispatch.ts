@@ -11,6 +11,7 @@ import {
   withFullAccess,
   FULL_ACCESS_NOTE,
   taskAttachmentDir,
+  configModeOf,
   type ConfigOverrides,
   type JsonObject,
   type Node,
@@ -800,7 +801,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (!msg.branches || Object.keys(msg.branches).length === 0) return null;
     const kind = sideRulesOf(this.opts.repos, run);
     if (!kind) return null;
-    const paths = projectConfigOf(this.opts.repos, run.project_id).modes[kind].write_paths;
+    const paths = projectConfigOf(this.opts.repos, run.project_id).task_types[kind].write_paths;
     const changed = msg.changed_paths ?? {};
     const unlisted = Object.keys(msg.branches).filter((repo) => !changed[repo]);
     const outside = outsideWritePaths(changed, paths);
@@ -1543,21 +1544,27 @@ export class NodeRunDispatcher implements RunDispatcher {
         this.needs(
           run,
           [...config.tools.require, ...listed.tools],
-          [...this.mcpServers(run, project.id, config.mcp[run.mode]), ...this.listedMcp(project.id, listed.mcp)],
+          [
+            ...this.mcpServers(run, project.id, config.mcp[configModeOf(run.mode)]),
+            ...this.listedMcp(project.id, listed.mcp),
+          ],
         ),
       ),
       // MCP servers a node installs (task 257): installed when missing, on the session PATH at their pinned version;
       // also the `mcp` entries of the project's tool list (VM-896), configured for the session or not.
       ...((installs) => (installs.length ? { mcp_installs: installs } : {}))([
         ...new Map(
-          [...this.mcpServers(run, project.id, config.mcp[run.mode]), ...this.listedMcp(project.id, listed.mcp)]
+          [
+            ...this.mcpServers(run, project.id, config.mcp[configModeOf(run.mode)]),
+            ...this.listedMcp(project.id, listed.mcp),
+          ]
             .filter(nodeInstallable)
             .map((e) => [e.name, { name: e.name, command: e.command, install: e.install }] as const),
         ).values(),
       ]),
       // What the provider CLI is told (task 292): the node resolves the references and renders the config.
       ...((servers) => (servers.length ? { mcp_servers: servers } : {}))(
-        this.mcpServers(run, project.id, config.mcp[run.mode]).map((e) => ({
+        this.mcpServers(run, project.id, config.mcp[configModeOf(run.mode)]).map((e) => ({
           name: e.name,
           transport: e.transport,
           command: e.command,

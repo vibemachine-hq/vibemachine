@@ -34,7 +34,7 @@ export class DesignReviewRouter {
   message(item: InboxItem): string | null {
     if (!isDesignReview(item) || item.status !== 'open' || !item.project_id) return null;
     const config = projectConfigOf(this.opts.repos, item.project_id);
-    if (config.modes.design.approval !== 'controller') return null;
+    if (config.task_types.design.approval !== 'controller') return null;
     const design = item.task_ids[0] ? this.opts.repos.tasks.get(item.task_ids[0]) : undefined;
     const name = design ? `${design.key} ${design.title}` : item.title;
     if (isVariantsReview(item)) {

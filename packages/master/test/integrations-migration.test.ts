@@ -444,10 +444,10 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     // Only ai integrations take them.
     const wrong = await api('PATCH', '/integrations/gitea-lab', { run_modes: ['dev'] });
     expect(wrong.statusCode).toBe(400);
-    // The owner narrows codex to chat + research (order normalised).
-    const set = await api('PATCH', '/integrations/cx', { run_modes: ['research', 'chat'] });
+    // The owner narrows codex to chat + merge (order normalised).
+    const set = await api('PATCH', '/integrations/cx', { run_modes: ['chat', 'merge'] });
     expect(set.statusCode, set.body).toBe(200);
-    expect(set.json()).toMatchObject({ run_modes: ['chat', 'research'], allowed_modes: ['chat', 'research'] });
+    expect(set.json()).toMatchObject({ run_modes: ['merge', 'chat'], allowed_modes: ['merge', 'chat'] });
     expect(db.repos.accounts.getByName('cx')).toMatchObject({ provider: 'codex' }); // still the same account
 
     // Config: pointing dev at codex is refused; claude stays fine; unrelated writes are not blocked.
@@ -461,20 +461,20 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(fallback.statusCode).toBe(400);
     expect(fallback.json()).toMatchObject({ error: { details: { paths: ['limits.fallback.test'] } } });
     const rule = await api('PATCH', '/config', {
-      model_policy: { rules: [{ when: { modes: ['research'] }, set: { provider: 'codex' }, reason: 'r' }] },
+      model_policy: { rules: [{ when: { modes: ['merge'] }, set: { provider: 'codex' }, reason: 'r' }] },
     });
-    expect(rule.statusCode, rule.body).toBe(200); // research is served
+    expect(rule.statusCode, rule.body).toBe(200); // merge is served
     const rule2 = await api('PATCH', '/config', {
       model_policy: { rules: [{ when: {}, set: { provider: 'codex' }, reason: 'every mode' }] },
     });
     expect(rule2.statusCode).toBe(400);
     expect((await api('PATCH', '/config', { modes: { dev: { provider: 'claude' } } })).statusCode).toBe(200);
 
-    // Selection: a dev run never gets the codex account, a research run does.
+    // Selection: a dev run never gets the codex account, a merge run does.
     const accounts = new AccountService({ db, repos: db.repos });
     const docs = ids.docs.id;
     expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })).toBeUndefined();
-    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'research' })?.name).toBe('cx');
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'merge' })?.name).toBe('cx');
     // Back to the default.
     const reset = await api('PATCH', '/integrations/cx', { run_modes: null });
     expect(reset.json()).toMatchObject({ run_modes: null });

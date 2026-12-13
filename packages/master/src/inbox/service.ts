@@ -879,7 +879,7 @@ export class InboxService {
           () =>
             who.kind === 'controller' &&
             (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
-              (isDesignReview(item) && this.config(item.project_id).modes.design.approval === 'controller')),
+              (isDesignReview(item) && this.config(item.project_id).task_types.design.approval === 'controller')),
         ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);

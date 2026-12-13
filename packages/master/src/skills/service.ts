@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import {
   parseSkillFrontmatter,
   resolveConfig,
-  RUN_MODES,
+  configModeOf,
+  SESSION_MODES,
   SKILL_MAX_TOTAL_BYTES,
   skillTokens,
   type ConfigOverrides,
@@ -351,7 +352,7 @@ export class SkillService {
         const t = skillTokens(skill);
         return {
           ...skill,
-          modes: RUN_MODES.filter((m) => config.skills[m].includes(skill.name)),
+          modes: SESSION_MODES.filter((m) => config.skills[m].includes(skill.name)),
           tokens_always: t.always,
           tokens_on_use: t.on_use,
           shadows,
@@ -372,7 +373,7 @@ export class SkillService {
     const resolved = this.resolved(project.id);
     const skills: RunSkill[] = [];
     const missing: string[] = [];
-    const names = [...this.config(project).skills[mode]];
+    const names = [...this.config(project).skills[configModeOf(mode)]];
     const ownList = (project.config_overrides as { skills?: { controller?: unknown } } | null)?.skills?.controller;
     if (project.internal && mode === 'controller' && ownList === undefined) names.push(...GLOBAL_CONTROLLER_SKILLS);
     for (const name of new Set(names)) {

@@ -9,7 +9,7 @@
 import {
   aiRunModes,
   RUN_MODES,
-  SCHEDULED_MODES,
+  WORK_MODES,
   type Config,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_RESERVED_SETTINGS,
@@ -584,11 +584,11 @@ export class IntegrationService {
     for (const [mode, provider] of Object.entries(config.limits.fallback)) {
       if (provider !== 'none') check(`limits.fallback.${mode}`, provider, mode as RunMode);
     }
-    for (const v of config.modes.design.variants) check('modes.design.variants', v.provider, 'design');
+    for (const v of config.task_types.design.variants) check('task_types.design.variants', v.provider, 'dev');
     for (const rule of config.model_policy.rules) {
       const provider = rule.set.provider;
       if (!provider) continue;
-      for (const mode of rule.when.modes ?? SCHEDULED_MODES) check('model_policy.rules', provider, mode);
+      for (const mode of rule.when.modes ?? WORK_MODES) check('model_policy.rules', provider, mode);
     }
     return out;
   }

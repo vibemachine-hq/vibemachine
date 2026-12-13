@@ -13,6 +13,7 @@ import {
   type Project,
   type PromptPreview,
   workCycle,
+  configModeOf,
 } from '@vibem/shared';
 import { layersOf } from '../auth/permissions.js';
 import type { Repositories } from '../db/index.js';
@@ -67,7 +68,10 @@ export function effectiveHarness(
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,
     ...(mode === 'research' || mode === 'design'
-      ? { writePaths: resolved.config.modes[mode].write_paths, maxTasks: resolved.config.modes[mode].max_tasks }
+      ? {
+          writePaths: resolved.config.task_types[mode].write_paths,
+          maxTasks: resolved.config.task_types[mode].max_tasks,
+        }
       : {}),
   });
   const ctx = resolved.config.context;
@@ -93,7 +97,7 @@ export function effectiveHarness(
       })()
     : undefined;
   // Derived from the run length (VM-1601): when a run stops taking tasks and when it is warned.
-  const maxRun = resolved.config.modes[mode].max_run_minutes;
+  const maxRun = resolved.config.modes[configModeOf(mode)].max_run_minutes;
   return {
     mode,
     project_id: project?.id ?? null,

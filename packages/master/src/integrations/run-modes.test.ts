@@ -77,10 +77,10 @@ describe('run modes of ai integrations (VM-903)', () => {
       const accounts = new AccountService({ db: mdb, repos: mdb.repos });
       const p = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
       const q = { provider: 'claude' as const, projectId: p.id, nodeId: 'n1' };
-      narrow('max-a', ['chat', 'research']);
+      narrow('max-a', ['chat', 'merge']);
       expect(accounts.select({ ...q, mode: 'dev' })).toBeUndefined();
       expect(accounts.select({ ...q, mode: 'global_controller' })).toBeUndefined();
-      expect(accounts.select({ ...q, mode: 'research' })?.name).toBe('max-a');
+      expect(accounts.select({ ...q, mode: 'merge' })?.name).toBe('max-a');
       // Without a mode (an owner check) nothing narrows.
       expect(accounts.select(q)?.name).toBe('max-a');
       narrow('max-a', ['controller']);

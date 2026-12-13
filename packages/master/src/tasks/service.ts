@@ -785,7 +785,7 @@ export class TaskService {
    */
   variantWork(projectId: string, preview = false): { task: Task; variant: DesignVariant | null }[] {
     const config = this.variantConfig(projectId);
-    if (!config || !config.modes.design.enabled) return [];
+    if (!config) return [];
     const repos = this.repos;
     const depOk = (t: Task) =>
       t.depends_on.every((id) => dependencySatisfied(repos.tasks.get(id), new Set(['done', 'review'])));
@@ -803,7 +803,7 @@ export class TaskService {
     );
     const focus = pauseFocus(repos, projectId, 'design');
     return repos.tasks
-      .nextCandidateIds(projectId, 'design', { types: config.modes.design.task_types })
+      .nextCandidateIds(projectId, 'design', { types: ['design'] })
       .map((id) => repos.tasks.get(id))
       .filter((t): t is Task => !!t && isVariant(t) && !held.has(t.id) && depOk(t) && (!focus || focus.has(t.id)))
       .map((task) => {
@@ -1219,11 +1219,11 @@ export class TaskService {
     });
   }
 
-  /** `modes.design.approval` of the project (VM-218); `owner` without a config repository. */
+  /** `task_types.design.approval` of the project (VM-218); `owner` without a config repository. */
   private designApproval(projectId: string): 'owner' | 'controller' | 'none' {
     const config = this.repos.config;
     return config
-      ? projectConfigOf({ config, projects: this.repos.projects }, projectId).modes.design.approval
+      ? projectConfigOf({ config, projects: this.repos.projects }, projectId).task_types.design.approval
       : 'owner';
   }
 

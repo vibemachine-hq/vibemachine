@@ -9,7 +9,15 @@
  * model stays the Claude default) is replaced by `model_policy.providers.<provider>` (task 317), so the CLI never
  * gets a model it rejects.
  */
-import { modelProvider, type Config, type Effort, type Provider, type Task, type ScheduledMode } from '@vibem/shared';
+import {
+  configModeOf,
+  modelProvider,
+  type Config,
+  type Effort,
+  type Provider,
+  type Task,
+  type ScheduledMode,
+} from '@vibem/shared';
 
 export interface ModelChoice {
   provider: Provider;
@@ -64,14 +72,16 @@ type Rule = Config['model_policy']['rules'][number];
 
 export function chooseModel(i: ModelPolicyInput): ModelChoice {
   const policy = i.config.model_policy;
-  const profile = i.config.modes[i.mode];
+  // Research and design runs recorded before VM-1839 read the dev settings (VM-1840).
+  const mode = configModeOf(i.mode);
+  const profile = i.config.modes[mode];
   let c: ModelChoice = {
     provider: profile.provider,
     model: profile.model,
     effort: profile.effort,
     reason: 'mode profile',
   };
-  const index = policy.rules.findIndex((r) => matches(r, i, c.provider));
+  const index = policy.rules.findIndex((r) => matches(r, { ...i, mode }, c.provider));
   const rule = index >= 0 ? policy.rules[index] : undefined;
   if (rule) {
     if (rule.set.provider && rule.set.provider !== c.provider) {
@@ -93,7 +103,7 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   c = fitModel(c, policy);
   const byPolicy = i.config.limits.on_limit === 'fallback';
   if (i.usable && !i.usable(c.provider) && (byPolicy || i.fallbackAllowed?.(c.provider))) {
-    const fallback = i.config.limits.fallback[i.mode];
+    const fallback = i.config.limits.fallback[mode];
     const p = fallback !== 'none' ? policy.providers[fallback] : undefined;
     if (fallback !== 'none' && fallback !== c.provider && p && i.usable(fallback)) {
       c = {
@@ -142,7 +152,7 @@ export function variantModel(
   mode: ScheduledMode,
   want: { name: string; provider: Provider; model?: string | undefined; effort?: Effort | undefined },
 ): ModelChoice {
-  const own = config.modes[mode];
+  const own = config.modes[configModeOf(mode)];
   const base = want.provider === own.provider ? own : config.model_policy.providers[want.provider];
   if (!base && !want.model) {
     throw new Error(
@@ -175,7 +185,7 @@ function fitModel(c: ModelChoice, policy: Config['model_policy']): ModelChoice {
 function matches(rule: Rule, i: ModelPolicyInput, provider: Provider): boolean {
   const w = rule.when;
   const t = i.task;
-  if (w.modes && !w.modes.includes(i.mode)) return false;
+  if (w.modes && !(w.modes as readonly string[]).includes(i.mode)) return false;
   if (w.providers && !w.providers.includes(provider)) return false;
   if (w.types && !(t && w.types.includes(t.type))) return false;
   if (w.labels && !(t && t.labels.some((l) => w.labels!.includes(l)))) return false;

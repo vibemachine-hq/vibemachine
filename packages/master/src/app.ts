@@ -3164,8 +3164,8 @@ export async function buildApp({
       sideStuck: {
         raise: (project, mode, reason, since) => {
           const tasks = new TaskService({ db, laneScope });
-          const config = projectConfigOf(db.repos, project.id);
-          const types = config.modes[mode].task_types as readonly string[];
+          // Research and design tasks have their own type rules (VM-1840): the mode names the type.
+          const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
             .list(project.id)
             .filter((t) => t.status === 'ready' && types.includes(t.type))
@@ -3194,9 +3194,7 @@ export async function buildApp({
       placementWait: {
         raise: (project, stream, reason, since, forceNode) => {
           const nodes = db.repos.nodes.list();
-          const types = isSideMode(stream.mode)
-            ? (projectConfigOf(db.repos, project.id).modes[stream.mode].task_types as readonly string[])
-            : null;
+          const types: readonly string[] | null = isSideMode(stream.mode) ? [stream.mode] : null;
           const waiting = types
             ? db.repos.tasks
                 .list(project.id)

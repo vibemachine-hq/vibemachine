@@ -10,11 +10,11 @@ import { effectiveHarness } from './preview.js';
 
 type Builder = Config['prompt_builder'];
 const D = DEFAULT_CONFIG.prompt_builder;
-type SeededMode = Exclude<BuilderMode, 'research'>;
+type SeededMode = Exclude<BuilderMode, 'research' | 'design'>;
 const MODES: SeededMode[] = ['dev', 'test', 'merge'];
 
 /** Options with one mode's settings changed. */
-const opts = <M extends BuilderMode>(mode: M, patch: Partial<Builder[M]>): Builder => ({
+const opts = <M extends SeededMode>(mode: M, patch: Partial<Builder[M]>): Builder => ({
   ...D,
   [mode]: { ...D[mode], ...patch },
 });
