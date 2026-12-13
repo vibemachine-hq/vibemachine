@@ -41,58 +41,58 @@ misleading; **minor** = confusing wording or an extra decision.
 
 ### Blockers
 
-1. **Native install without a run image.** The native installer writes no `VIBEM_RUN_IMAGE`, so the master+node falls
+1. **Native install without a run image.** (VM-1848) The native installer writes no `VIBEM_RUN_IMAGE`, so the master+node falls
    back to a local `vibemachine-run:latest` that never exists. Claude "Log in here" answers 502 with
    `POST /containers/create: No such image: vibemachine-run:latest`, the package sync fails, the tool preinstall defers
    every tool, and runs cannot start. Compose installs set it (`docker-compose.release.yml`). Screenshot: none (the
    dialog shows the raw error line quoted).
-2. **Native install without git.** Debian/Ubuntu minimal installs have no `git`; the installer neither installs nor
+2. **Native install without git.** (VM-1849) Debian/Ubuntu minimal installs have no `git`; the installer neither installs nor
    checks it. The first dashboard shows an urgent "Self-test: Git provider builtin failed" (`spawn git ENOENT`) and
    creating a project fails with "Git provider: git init failed: spawn git ENOENT."
    ![](04-dashboard-checklist-git-failed-1440.png) ![](06-new-project-git-enoent-1440.png)
-3. **A Codex-only owner gets no runs.** Dev runs want a Claude account by default; with only a Codex account the board
+3. **A Codex-only owner gets no runs.** (VM-1850) Dev runs want a Claude account by default; with only a Codex account the board
    says "Runs cannot start: no node can take the run: tm-…: no usable claude account (no claude account for dev runs)"
    while the dashboard checklist offers "Start the first run". The wizard says "a Claude or Codex subscription".
    ![](08-runs-cannot-start-claude-1440.png) ![](09-dashboard-390.png)
 
 ### Major
 
-4. **Tool preinstall gives up silently.** Without a run image the `tool_preinstall` job ends `succeeded` with every
+4. **Tool preinstall gives up silently.** (VM-1851) Without a run image the `tool_preinstall` job ends `succeeded` with every
    tool `deferred: no run image yet` and is not retried when the image arrives; "Log in here" then fails with
    `Claude setup-token ended without a sign-in URL: sh: 1: exec: claude: not found | vibem: pids: peak=6 limit=256
    refused=0.` Runs install a missing provider CLI on first use; the login does not.
-5. **Native installer prints the Docker bridge address.** `images/native/install.sh` takes the first `hostname -I`
+5. **Native installer prints the Docker bridge address.** (VM-1852) `images/native/install.sh` takes the first `hostname -I`
    entry, which was docker0 (`172.18.0.1`) on a machine with Docker; the compose `install.sh` already uses the default
    route's source address (VM-1396).
-6. **Raw errors in the account dialog.** Docker API paths, shell errors and a pids counter line are shown as the
+6. **Raw errors in the account dialog.** (VM-1853) Docker API paths, shell errors and a pids counter line are shown as the
    message (items 1 and 4); no fix is named.
-7. **Day-one noise.** Within minutes of setup the inbox gets "Backups: warning — no backup in … yet" (both install
+7. **Day-one noise.** (VM-1854) Within minutes of setup the inbox gets "Backups: warning — no backup in … yet" (both install
    kinds), "Morning digest: quiet night" (4 min after setup) and an OS updates item. A new user's first "Needs you"
    is about things they cannot have done yet. ![](14-inbox-day-one-1440.png)
-8. **"Add an AI account" ticks too early.** Codex "Add and log in" creates the account before the device login is
+8. **"Add an AI account" ticks too early.** (VM-1855) Codex "Add and log in" creates the account before the device login is
    confirmed; the checklist marks the step done, the activity says "integration codex-main is ok" and the Accounts card
    says "unknown". The wizard's step 5 also shows "(done)" after Skip.
 
 ### Minor
 
-9. **Compose installer on an old Docker:** "Docker 20.10.24+dfsg1 is too old: 23 or newer is needed" with no next
+9. **Compose installer on an old Docker:** (VM-1856) "Docker 20.10.24+dfsg1 is too old: 23 or newer is needed" with no next
    step (Debian 12's own `docker.io` is 20.10; INSTALL.md says the installer prints how).
-10. **Setup code page:** shows both the Compose and the native command (the master knows which it is), the Compose one
+10. **Setup code page:** (VM-1857) shows both the Compose and the native command (the master knows which it is), the Compose one
     without `cd /opt/vibemachine`, and the native one greps a JSON log line
     (`{"level":40,…,"msg":"first-run setup pending: setup code …"}`). ![](01-setup-code-1440.png)
-11. **Setup wizard:** a reload before step 4 starts again at the setup code (steps 1–3 are client-side only); the git
+11. **Setup wizard:** (VM-1858) a reload before step 4 starts again at the setup code (steps 1–3 are client-side only); the git
     step has no GitHub (Integrations does) and shows the raw `VIBEM_GIT_PROVIDER=builtin`; the tools step asks a new
     user to choose among 30+ tools (≈ 1.6 GB per node). ![](02-tools-1440.png) ![](03-git-defaults-1440.png)
-12. **Dashboard "Create a project — New, or an existing repository"** opens a dialog with name and template only; the
+12. **Dashboard "Create a project — New, or an existing repository"** (VM-1859) opens a dialog with name and template only; the
     existing-repository form is only in the wizard's step 6. ![](11-wizard-first-project-existing-1440.png)
-13. **New task dialog for a first task:** 14 fields (type, mode, paths, depends on, parent, owner review…); the Paths
+13. **New task dialog for a first task:** (VM-1860 (fields: VM-1779)) 14 fields (type, mode, paths, depends on, parent, owner review…); the Paths
     placeholder is VibeMachine's own `packages/web/src/pages/**`. ![](07-new-task-1440.png) ![](10-new-task-390.png)
-14. **Add a git integration:** preselects Codeberg; lists both "GitHub.com" and "GitHub" without saying which is which;
+14. **Add a git integration:** (VM-1861) preselects Codeberg; lists both "GitHub.com" and "GitHub" without saying which is which;
     the poll field shows the raw key `integrations.poll_seconds`; no link to create a token with the needed scopes;
     the "Test a remote" credential list offers `VIBEM_VAPID_KEYS` (the web push key). ![](13-add-git-integration-1440.png)
-15. **Notifications:** "Add a Email integration"; web push is impossible over plain HTTP on a LAN address and the page
+15. **Notifications:** (VM-1862) "Add a Email integration"; web push is impossible over plain HTTP on a LAN address and the page
     does not say how to get HTTPS.
-16. **Add node** recommends "Autonomous", which needs a working agent account; the manual line works (9 s) but sits
+16. **Add node** (VM-1863) recommends "Autonomous", which needs a working agent account; the manual line works (9 s) but sits
     behind a second tab. ![](12-add-node-1440.png)
 
 What worked well: the setup code card, the browser time zone and UI address prefilled at setup, the account choice
@@ -133,5 +133,5 @@ Target for a new user on one Linux machine with nothing but `curl`:
 4. **Dashboard checklist** mirrors the five steps and disappears after the first run reaches review.
 
 The implementation is VM-1750 (waits for this proposal's approval); the gaps above are filed as separate tasks in
-M33 so the fixes that do not depend on the new wizard (installers, run image, git, provider fallback, raw errors) land
+M33 (VM-1848..VM-1863) so the fixes that do not depend on the new wizard (installers, run image, git, provider fallback, raw errors) land
 first.
