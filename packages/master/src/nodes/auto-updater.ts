@@ -110,6 +110,7 @@ export class NodeAutoUpdater {
 
   /** Updates in flight: back on the target → finished; too long → failed. Also called on a node's hello. */
   settle(): void {
+    this.adopt();
     for (const [nodeId, p] of this.pending) {
       const node = this.deps.repos.nodes.get(nodeId);
       if (!node) {
@@ -137,6 +138,33 @@ export class NodeAutoUpdater {
             'on the machine says which',
         );
       }
+    }
+  }
+
+  /**
+   * Nodes this updater cordoned before a master restart (VM-1801): the update in flight lived only in memory. Each
+   * node still cordoned `auto_update` without an entry is followed again: back on the target → finished; else it gets
+   * a fresh window, then fails and is uncordoned like any other.
+   */
+  private adopt(): void {
+    for (const node of this.deps.repos.nodes.list()) {
+      if (node.status !== 'cordoned' || node.cordon_reason !== 'auto_update' || this.pending.has(node.id)) continue;
+      const live = this.deps.nodes.liveBuild(node.id);
+      const master = this.deps.build();
+      const state = autoUpdateState({ node, live, master });
+      const target = state.target;
+      if (!target) {
+        // Nothing to update to any more (channel off, a local master build): nothing will finish it.
+        this.uncordon(node);
+        continue;
+      }
+      this.pending.set(node.id, {
+        from: node.vibem_version,
+        version: target.version,
+        commit: target.commit,
+        image: target.image,
+        at: this.now(),
+      });
     }
   }
 
