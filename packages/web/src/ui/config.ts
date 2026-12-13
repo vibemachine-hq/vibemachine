@@ -338,6 +338,23 @@ export function configFieldErrors(details: unknown): Map<string, string> {
   return out;
 }
 
+/** Guard numbers the level stands for (VM-1729): run guards per mode and the controller's. */
+const GUARD_NUMBER = /^guards\.(run\.[^.]+|controller)\.[^.]+$/;
+
+/**
+ * Guards show as a level plus exceptions (VM-1729): a run or controller guard number no layer sets follows the level
+ * and is left out (the CLI sets one); a number some layer sets, a pending edit or a deep-linked row stays.
+ */
+export function guardExceptionRows(
+  rows: readonly ConfigRow[],
+  pending: ReadonlyMap<string, PendingEdit> = new Map(),
+  reveal: string | null = null,
+): ConfigRow[] {
+  return rows.filter(
+    (r) => !GUARD_NUMBER.test(r.path) || r.source !== 'default' || pending.has(r.path) || r.path === reveal,
+  );
+}
+
 /** A per-mode key folded into its default (VM-1682): the modes that equal it, offered as "+ exception". */
 export interface FoldedDefault {
   /** `<group>.<mode>[.<key>]` rows that equal the default and are not shown. */

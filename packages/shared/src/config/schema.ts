@@ -97,8 +97,8 @@ export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
-/** Guard levels (VM-1684): the built-in run guards, or the strict table. */
-export const GUARD_LEVELS = ['normal', 'strict'] as const;
+/** Guard levels (VM-1684, VM-1729): the built-in run guards, the strict table, or the loose one (trusted projects). */
+export const GUARD_LEVELS = ['normal', 'strict', 'loose'] as const;
 /** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
@@ -1259,7 +1259,8 @@ function build() {
     guards: obj({
       /**
        * Guard level (VM-1684, Settings v2): `strict` takes {@link STRICT_RUN_GUARDS} for every run guard no layer sets
-       * (about half the creations and calls, no own raise); `normal` the built-in numbers. A value a layer sets wins.
+       * (about half the creations and calls, no own raise), `loose` {@link LOOSE_RUN_GUARDS} (twice the built-in
+       * numbers, VM-1729: trusted projects); `normal` the built-in numbers. A value a layer sets wins.
        */
       level: z.enum(GUARD_LEVELS),
       /** Work runs by mode. */
@@ -1865,3 +1866,27 @@ export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
     },
   ]),
 ) as Config['guards']['run'];
+
+/**
+ * The run guards of `guards.level: loose` (VM-1729, trusted projects): twice the built-in limits of each mode; the own
+ * task-limit raise stays as built in (at least the doubled task limit where a mode has one).
+ */
+export const LOOSE_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
+    mode,
+    {
+      api_calls: g.api_calls * 2,
+      tasks_created: g.tasks_created * 2,
+      inbox_items: g.inbox_items * 2,
+      prompt_edits: g.prompt_edits * 2,
+      memory_entries: g.memory_entries * 2,
+      self_raise_max:
+        g.self_raise_max === null ? null : Math.min(1000, Math.max(g.self_raise_max, g.tasks_created * 2)),
+    },
+  ]),
+) as Config['guards']['run'];
+
+/** The run guards a guard level puts in place of the built-in ones; `normal`: none. */
+export function guardLevelTable(level: (typeof GUARD_LEVELS)[number]): Config['guards']['run'] | null {
+  return level === 'strict' ? STRICT_RUN_GUARDS : level === 'loose' ? LOOSE_RUN_GUARDS : null;
+}
