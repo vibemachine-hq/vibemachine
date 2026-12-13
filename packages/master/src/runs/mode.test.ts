@@ -321,7 +321,7 @@ describe('pending pre-merge gates make a test due (VM-1706)', () => {
 });
 
 describe('workflow.mode direct: dev -> merge -> test phases never overlap (VM-1785)', () => {
-  const work = { forced: null, merge: false, dev: false, test: false, now: NOW };
+  const work = { forced: null as WorkMode | null, merge: false, dev: false, test: false, now: NOW };
   const idle: DirectRuns = { active: { dev: 0, merge: 0, test: 0 }, last: null, devSince: null };
   const pick = (w: Partial<typeof work> & { testHeld?: string; preGates?: number }, r: Partial<DirectRuns> = {}) =>
     directChoice({ ...work, ...w }, { ...idle, ...r }, 4);
