@@ -412,6 +412,7 @@ describe('BitbucketProvider (VM-1160)', () => {
 
     it('with sha merges the tested commit through a temporary branch; recentCommits lists the branch (VM-1438)', async () => {
       const TESTED = '3'.repeat(40);
+      const FOREIGN = '4'.repeat(40);
       const TEMP = `vibem-merge-${TESTED.slice(0, 12)}`;
       let temp = false;
       const s = merging(BASE, {
@@ -429,6 +430,10 @@ describe('BitbucketProvider (VM-1160)', () => {
         },
         [`DELETE ${R}/refs/branches/vibem/run-1`]: () => [204],
         [`GET ${R}/merge-base/${BASE}..${TESTED}`]: () => [200, { hash: BASE }],
+        // VM-1788: the tested commit is on the branch (it is its merge base with the tip); FOREIGN is not.
+        [`GET ${R}/merge-base/${TESTED}..tip9`]: () => [200, { hash: TESTED }],
+        [`GET ${R}/commit/${FOREIGN}`]: () => [200, { hash: FOREIGN }],
+        [`GET ${R}/merge-base/${FOREIGN}..tip9`]: () => [200, { hash: BASE }],
         [`POST ${R}/pullrequests/12/merge`]: () => [200, { id: 12, title: 'T', state: 'MERGED' }],
         [`GET ${R}/commits/vibem/run-1`]: () => [200, { values: [{ hash: 'tip9' }, { hash: TESTED }] }],
       });
@@ -457,6 +462,12 @@ describe('BitbucketProvider (VM-1160)', () => {
       expect(await bb.mergeBranch({ ...input, sha: 'f'.repeat(40) })).toEqual({
         status: 'missing',
         message: `commit ${'f'.repeat(40)} not found in app`,
+      });
+      expect(s.calls.slice(before).some((c) => c.method !== 'GET')).toBe(false);
+      // VM-1788: a commit that is not on the branch (another branch's) is refused, nothing is created.
+      expect(await bb.mergeBranch({ ...input, sha: FOREIGN })).toEqual({
+        status: 'missing',
+        message: `commit ${FOREIGN} is not on branch vibem/run-1 of app: only a commit of the branch is merged`,
       });
       expect(s.calls.slice(before).some((c) => c.method !== 'GET')).toBe(false);
 
