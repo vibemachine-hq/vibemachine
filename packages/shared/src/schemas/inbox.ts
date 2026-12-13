@@ -218,6 +218,14 @@ export const InboxItem = named(
     /** The controller's proposed answer (task VM-932); absent/null = none. Cleared by Ignore and by any answer. */
     suggestion: InboxSuggestion.nullable().optional(),
     /**
+     * Owner checks the controller does (task VM-1761, `inbox.owner_checks: controller_first`): the controller working on
+     * this `owner_task` (`controller` = the project's, `controller:global`) and since when. While set the item pushes
+     * nothing and is not in "Needs you"; it is cleared when the controller hands it back to the owner. Absent/null = the
+     * owner's.
+     */
+    handled_by: z.string().nullable().optional(),
+    handled_at: Timestamp.nullable().optional(),
+    /**
      * Grouping context (task VM-929), filled by `GET /inbox` and `GET /inbox/:id`: the item's project (null = a global
      * item or a project that is gone) and its linked tasks in `task_ids` order (tasks that are gone are left out). The
      * inbox groups by project, then by the first task.

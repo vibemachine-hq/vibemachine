@@ -3,7 +3,7 @@
  * page sizes per caller. Lists are small enough per project to be filtered and paged in memory over a stable sort;
  * the activity log pages in the database (`cursor` = event seq).
  */
-import { filterOpsOf, LIST_LIMITS, type FilterInput, type FilterKind } from '@vibem/shared';
+import { filterOpsOf, LIST_LIMITS, suggestNames, type FilterInput, type FilterKind } from '@vibem/shared';
 import type { Principal } from '../auth/routes.js';
 import { HttpError } from '../errors.js';
 
@@ -172,12 +172,20 @@ export function pageList<T>(
   };
 }
 
-/** Keeps only `fields` of each item (`?fields=`); a field the item schema does not have → 400. */
+/**
+ * Keeps only `fields` of each item (`?fields=`); a field the item schema does not have → 400 naming the closest
+ * fields and every valid one (VM-1768: agents guessed `task_key`, `duration`, `lane`).
+ */
 export function projectFields(items: unknown[], fields: string[], known: ReadonlySet<string> | undefined): unknown[] {
   const unknown = known ? fields.filter((f) => !known.has(f)) : [];
-  if (unknown.length > 0) {
-    throw new HttpError(400, 'validation_failed', 'unknown field in fields', [
-      { path: 'query.fields', message: `unknown field(s): ${unknown.join(', ')}` },
+  if (unknown.length > 0 && known) {
+    const valid = [...known].sort();
+    const named = unknown.map((f) => {
+      const near = suggestNames(f, valid);
+      return near.length > 0 ? `${f} (did you mean ${near.join(', ')}?)` : f;
+    });
+    throw new HttpError(400, 'validation_failed', `unknown field in fields: ${named.join(', ')}`, [
+      { path: 'query.fields', message: `unknown field(s): ${named.join(', ')}; valid fields: ${valid.join(', ')}` },
     ]);
   }
   return items.map((item) =>

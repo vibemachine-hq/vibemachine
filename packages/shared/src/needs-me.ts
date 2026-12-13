@@ -55,15 +55,20 @@ export function needsMeKindLabel(kind: string): string {
   return NEEDS_ME_KIND_LABELS[kind] ?? kind.replace(/^chat:/, '').replace(/_/g, ' ');
 }
 
-/** Whether an inbox item is an open owner action: open, a type that waits, not stale, not a muted health check. */
+/**
+ * Whether an inbox item is an open owner action: open, a type that waits, not stale, not a muted health check, not an
+ * owner check the controller is doing.
+ */
 export function inboxNeedsMe(
-  item: Pick<InboxItem, 'status' | 'type'> & Partial<Pick<InboxItem, 'stale_reason' | 'muted_until'>>,
+  item: Pick<InboxItem, 'status' | 'type'> & Partial<Pick<InboxItem, 'stale_reason' | 'muted_until' | 'handled_by'>>,
   now = Date.now(),
 ): boolean {
   if (item.status !== 'open') return false;
   if (!(NEEDS_ME_INBOX_TYPES as readonly string[]).includes(item.type)) return false;
   if (item.stale_reason) return false;
   if (item.muted_until && Date.parse(item.muted_until) > now) return false;
+  // An owner check the controller is doing (task VM-1761) comes back only when the controller hands it back.
+  if (item.handled_by) return false;
   return true;
 }
 

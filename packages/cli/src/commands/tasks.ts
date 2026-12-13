@@ -1220,6 +1220,10 @@ export const taskCommands: Command[] = [
     path: ['milestone', 'set'],
     summary: 'change title, acceptance (replaces) or order',
     args: [{ name: 'milestone', required: true }],
+    misuse: ([task, milestone]) =>
+      task && milestone && /^[A-Z][A-Z0-9]*-\d+$/.test(task)
+        ? `a task joins a milestone with: vibem task set ${task} --milestone ${milestone}`
+        : undefined,
     write: true,
     options: {
       project: projectOpt,

@@ -1743,6 +1743,14 @@ function Pills({ item, project }: { item: InboxItem; project?: string }) {
           stale
         </Pill>
       ) : null}
+      {item.status === 'open' && item.handled_by ? (
+        <Pill
+          tone="tx2"
+          title="The Controller is doing this check (inbox.owner_checks: controller first); it comes back to you only if it needs you"
+        >
+          with the Controller
+        </Pill>
+      ) : null}
       {outcome?.kind === 'recovered' ? (
         <Pill tone="green" title="The check passed again and the item resolved itself">
           {`recovered after ${outcome.after}`}

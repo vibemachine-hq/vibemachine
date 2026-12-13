@@ -15,6 +15,7 @@ export * from './footprint.js';
 export * from './permissions.js';
 export * from './mcp/index.js';
 export * from './deprecation.js';
+export * from './suggest.js';
 export * from './wait.js';
 export * from './inbox-questions.js';
 export * from './inbox-reasons.js';

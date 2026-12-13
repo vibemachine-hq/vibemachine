@@ -1599,6 +1599,21 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       related: ['inbox.auto_resolve_minutes.assumption'],
     },
+    'inbox.owner_checks': {
+      label: 'Owner checks',
+      description:
+        'Who does an acceptance check a run cannot do itself. Controller first = each check is read: one that needs ' +
+        'your device, a browser login, your credentials or real hardware comes to you; the others go to the ' +
+        'Controller, which runs them and answers Done or Failed with evidence, and you get a notice. Always me = ' +
+        'every check is yours and the Controller takes none. Off = every check is yours (you can still hand one over ' +
+        'with Take this check in danger mode).',
+      control: sel(['controller_first', 'owner', 'off'], {
+        controller_first: 'Controller first',
+        owner: 'Always me',
+        off: 'Off',
+      }),
+      effect: 'immediate',
+    },
     'inbox.pause_in_quiet_hours': {
       label: 'Pause auto-resolve during quiet hours',
       description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',

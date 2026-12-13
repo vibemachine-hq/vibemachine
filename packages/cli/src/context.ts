@@ -13,6 +13,7 @@ import {
   encodeCallContext,
   deprecationNotice,
   ROUTE_MANIFEST,
+  suggestNames,
   type RequestOptions,
   type VibemClient,
 } from '@vibem/shared/light';
@@ -475,6 +476,30 @@ export class Context {
     }
   }
 
+  /**
+   * One list page; a 429 (the per-token rate limit, 300/min by default) waits and tries again up to
+   * {@link RATE_LIMIT_RETRIES} times (VM-1768: `--all --json` exports of big lists hit it), with a note on stderr.
+   */
+  private async backoff429<T>(fetchPage: () => Promise<T>, done: number): Promise<T> {
+    const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetchPage();
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.status !== 429 || attempt >= RATE_LIMIT_RETRIES) throw err;
+        const after = Number((err.details as { retry_after_s?: unknown } | undefined)?.retry_after_s);
+        const waitS = Math.min(
+          RATE_LIMIT_MAX_WAIT_S,
+          Math.max(Number.isFinite(after) && after > 0 ? Math.ceil(after) : 0, 2 ** attempt),
+        );
+        this.io.err(
+          `vibem: rate limited after ${done} item${done === 1 ? '' : 's'}; waiting ${waitS}s (try ${attempt + 1} of ${RATE_LIMIT_RETRIES})`,
+        );
+        await sleep(waitS * 1000);
+      }
+    }
+  }
+
   /** List query from the list flags (`filter[field][op]=value`, `fields=a,b`, limit, cursor). */
   listQuery(): Record<string, unknown> {
     const filter: Record<string, Record<string, string>> = {};
@@ -506,7 +531,7 @@ export class Context {
     const items: T[] = [];
     let next: string | null = null;
     for (let page = 0; page < 1000; page++) {
-      const res = await fetchPage(next ? { ...query, cursor: next } : query);
+      const res = await this.backoff429(() => fetchPage(next ? { ...query, cursor: next } : query), items.length);
       items.push(...res.items);
       next = res.next_cursor;
       if (!this.flag('all') || !next) break;
@@ -531,6 +556,10 @@ export class Context {
     return items;
   }
 }
+
+/** Waits before the next try of a list page refused with 429 (VM-1768): Retry-After, at least 2^n s, at most 60 s. */
+const RATE_LIMIT_RETRIES = 6;
+const RATE_LIMIT_MAX_WAIT_S = 60;
 
 /**
  * Shorthand query + the list flags' query; `filter` objects are merged (a multi-value shorthand is a filter, task
@@ -594,8 +623,9 @@ export function pickField(
     const keys = cur !== null && typeof cur === 'object' ? Object.keys(cur) : [];
     const valid = i === 0 ? [...Object.keys(virtual), ...keys] : keys.map((k) => `${at}.${k}`);
     const where = i === 0 ? '' : ` (${at} is ${keys.length ? 'an object without it' : 'not an object'})`;
+    const near = suggestNames(i === 0 ? name : `${at}.${part}`, valid);
     throw new UsageError(
-      `unknown field ${name}${where}${valid.length ? `; valid fields: ${valid.join(', ')}` : ''}`,
+      `unknown field ${name}${where}${near.length ? ` (did you mean ${near.join(', ')}?)` : ''}${valid.length ? `; valid fields: ${valid.join(', ')}` : ''}`,
       command,
     );
   }

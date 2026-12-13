@@ -166,6 +166,10 @@ export const laneCommands: Command[] = [
     summary:
       'change an open lane (--task/--path replace the lists; --add-task/--remove-task/--move edit the task order; --clear-filter drops the filter)',
     args: [{ name: 'lane', required: true }],
+    misuse: ([task, lane]) =>
+      task && lane && /^[A-Z][A-Z0-9]*-\d+$/.test(task)
+        ? `a task joins a lane with: vibem lane set ${lane} --add-task ${task}`
+        : undefined,
     write: true,
     options: {
       project: projectOpt,

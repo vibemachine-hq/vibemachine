@@ -53,6 +53,8 @@ export async function main(argv: readonly string[], io: CliIO, given?: readonly 
     }
     // Deprecated commands and options warn on stderr (task VM-862): stdout and --json stay clean for scripts.
     for (const w of deprecationWarnings(parsed)) io.err(w);
+    // Options accepted and ignored say so (VM-1768: `-p` on a command without projects).
+    for (const n of parsed.notes ?? []) io.err(n);
     const api = typeof parsed.values.api === 'string' ? parsed.values.api : undefined;
     const settings = await loadSettings(io, api);
     const ctx = new Context(io, settings, command, parsed.values, parsed.args);
