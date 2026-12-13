@@ -326,7 +326,9 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   written, expanded per layer before the merge (the effective config stays flat), validated through the modes it fills. The result is validated on its own and as part of the effective config → 400
   `validation_failed` with `details[].path` like `body.modes.dev.efort` ("unknown key"). `If-Match`: the global
   config row version (0 before the first write) or the project version; ETag likewise. A change writes entity
-  history (`config`/`global` or the project) and a `config.changed` event `{layer, paths}`; a no-op patch changes
+  history (`config`/`global` or the project) and a `config.changed` event `{layer, paths}`; optional `why` in the
+  `X-Vibem-Call-Context` header is saved as `reason` on that history version and shown in Settings › Recent changes;
+  a no-op patch changes
   nothing. Retired keys (VM-1601, SPEC §5 "Retired settings": `alternation.test_every_runs`, `alternation.review_gate`,
   `schedule.mode_windows.*`, `modes.<m>.min_minutes_for_new_task|warn_before_minutes`, `duplicates.window_minutes`,
   `runs.*`, `failures.diagnoses_per_hour`; VM-1606: `alternation.*` → `cycle.*`, `prompt_builder.dev|test.max_tasks`; VM-1608: `parallel.concurrent_test` → `parallel.tests`, `parallel.max_test_sessions` → `parallel.test_sessions`; VM-1723: `parallel.dev_runs` → `workflow.mode` + `workflow.max_dev_runs`, `parallel.test_sessions` → `workflow.max_merge_test_runs`, `parallel.tests` dropped; the older renames) in a patch are applied as their mapping for one release

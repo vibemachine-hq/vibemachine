@@ -49,7 +49,7 @@ export function configRepository({ db, now, history }: RepoContext) {
         .get();
     },
 
-    put(data: JsonObject): StoredConfig {
+    put(data: JsonObject, reason?: string): StoredConfig {
       const updated_at = now();
       const stored = db
         .insert(config)
@@ -63,6 +63,7 @@ export function configRepository({ db, now, history }: RepoContext) {
         version: stored.version,
         op: stored.version === 1 ? 'create' : 'update',
         data: stored,
+        ...(reason ? { reason } : {}),
       });
       return stored;
     },
