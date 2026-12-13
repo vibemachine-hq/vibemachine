@@ -10,6 +10,7 @@
 import { ModelPicker } from './ModelPicker.js';
 import { useQuery } from '@tanstack/react-query';
 import {
+  contextShare,
   DEFAULT_CONFIG,
   EFFORTS,
   PROVIDER_EFFORTS,
@@ -18,6 +19,7 @@ import {
   runTimings,
   settingMeta,
   settingNullable,
+  shareText,
   validateSetting,
   valueAtPath,
   type Account,
@@ -234,6 +236,49 @@ function NumberBox({
       onBlur={() => setDraft(null)}
       className={`${FIELD} ${width} font-mono`}
     />
+  );
+}
+
+/**
+ * A context threshold (VM-1730): the number and its unit side by side — tokens, or % of the model's context window
+ * (stored `"40%"`). Switching the unit starts from a usual value of that unit.
+ */
+function ContextBox({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const share = typeof value === 'number' || typeof value === 'string' ? contextShare(value) : null;
+  const tokens = share === null && typeof value === 'number' ? value : null;
+  return (
+    <span className="flex items-center gap-2">
+      <NumberBox
+        value={share !== null ? Math.round(share * 1000) / 10 : (tokens ?? 0)}
+        onChange={(n) => onChange(share !== null ? shareText(n / 100) : Math.round(n))}
+        label={label}
+        min={share !== null ? 1 : 1000}
+        max={share !== null ? 100 : undefined}
+        step={share !== null ? 1 : 1000}
+        width={share !== null ? 'w-20' : 'w-28'}
+        disabled={disabled}
+      />
+      <select
+        aria-label={`${label} unit`}
+        value={share !== null ? 'share' : 'tokens'}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value === 'share' ? '40%' : 300_000)}
+        className={`${FIELD} w-[150px]`}
+      >
+        <option value="tokens">tokens</option>
+        <option value="share">% of the window</option>
+      </select>
+    </span>
   );
 }
 
@@ -1475,6 +1520,9 @@ export function SettingInput({
       break;
     case 'policy_rules':
       widget = <PolicyRules value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
+    case 'context':
+      widget = <ContextBox value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
     case 'text':
       widget = (

@@ -3,7 +3,7 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ConfigTable } from './ConfigEditor.js';
-import { buildPatch, foldModeRows, type ConfigRow, type PendingEdit } from './config.js';
+import { buildPatch, foldModeRows, guardExceptionRows, type ConfigRow, type PendingEdit } from './config.js';
 
 const MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
 const row = (path: string, value: unknown, source: ConfigRow['source'] = 'default'): ConfigRow => ({
@@ -96,6 +96,34 @@ describe('ConfigTable with folded groups (VM-1682)', () => {
     expect(html).toMatch(/<option value="dev">dev<\/option>.*<option value="design">design<\/option>/);
     expect(html).not.toContain('<option value="research">');
     expect(html).toContain('Use the default (user)');
+  });
+
+  it('guards show the level and only the numbers a layer sets (VM-1729)', () => {
+    const guards = [
+      row('guards.level', 'loose', 'project'),
+      ...MODES.map((m) =>
+        row(`guards.run.${m}.api_calls`, m === 'test' ? 900 : 6000, m === 'test' ? 'global' : 'default'),
+      ),
+      row('guards.controller.api_calls', 20000),
+      row('guards.rate.run.per_minute', 300),
+    ];
+    expect(guardExceptionRows(guards).map((r) => r.path)).toEqual([
+      'guards.level',
+      'guards.run.test.api_calls',
+      'guards.rate.run.per_minute',
+    ]);
+    // A pending edit and a deep-linked number stay visible.
+    const pending = new Map<string, PendingEdit>([['guards.run.dev.api_calls', { kind: 'set', value: 7000 }]]);
+    expect(
+      guardExceptionRows(guards, pending, 'guards.controller.api_calls')
+        .map((r) => r.path)
+        .filter((p) => p !== 'guards.level' && p !== 'guards.rate.run.per_minute'),
+    ).toEqual(['guards.run.dev.api_calls', 'guards.run.test.api_calls', 'guards.controller.api_calls']);
+    const html = render(guards);
+    expect(html).toContain('Guard level');
+    expect(html).toContain('API calls per test run');
+    expect(html).not.toContain('API calls per dev run');
+    expect(html).not.toContain('per controller session');
   });
 });
 

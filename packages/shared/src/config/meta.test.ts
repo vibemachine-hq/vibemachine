@@ -31,6 +31,8 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
   if (s instanceof z.ZodEnum) return ['select', 'provider', 'effort'];
   if (s instanceof z.ZodNumber) return ['slider', 'number', 'duration'];
   if (s instanceof z.ZodRecord || s instanceof z.ZodObject) return ['json'];
+  // Tokens or a share of the context window (VM-1730).
+  if (s instanceof z.ZodUnion) return ['context'];
   if (s instanceof z.ZodArray) {
     const el = unwrap(s.element as z.ZodType);
     if (el instanceof z.ZodObject) return ['json', 'policy_rules'];

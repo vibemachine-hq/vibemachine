@@ -13,7 +13,8 @@ import {
   ConfigOverridesSchema,
   ConfigSchema,
   DEFAULT_CONFIG,
-  STRICT_RUN_GUARDS,
+  guardLevelTable,
+  shareText,
   type Config,
   type ConfigOverrides,
 } from './schema.js';
@@ -589,7 +590,8 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
     for (const kind of ['controller', 'global_controller']) {
       const t: Record<string, unknown> = isPlainObject(context[kind]) ? { ...context[kind] } : {};
       if ('warn' in t) continue;
-      context[kind] = { ...t, warn: value };
+      // A share is written as one (VM-1730: `0.4` → `"40%"`).
+      context[kind] = { ...t, warn: value <= 1 ? shareText(value) : value };
       set.push(`context_limits.${kind}.warn`);
     }
   }
@@ -611,6 +613,36 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
     });
   }
   return { ...out, controller, ...(set.length > 0 ? { context_limits: context } : {}) };
+}
+
+/**
+ * Context thresholds in one explicit unit (VM-1730): a bare fraction (≤ 1, the share of the context window that
+ * `controller.refresh_after` and early VM-1679 layers stored) is written as a percentage (`0.4` → `"40%"`), tokens
+ * stay numbers.
+ */
+function migrateContextUnits(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (!isPlainObject(out.context_limits)) return out;
+  let changed = false;
+  const context: Record<string, unknown> = { ...out.context_limits };
+  for (const [kind, t] of Object.entries(context)) {
+    if (!isPlainObject(t)) continue;
+    const next: Record<string, unknown> = { ...t };
+    for (const key of ['warn', 'critical'] as const) {
+      const v = t[key];
+      if (typeof v !== 'number' || !(v > 0 && v <= 1)) continue;
+      next[key] = shareText(v);
+      const path = `context_limits.${kind}.${key}`;
+      changes.push({
+        key: path,
+        value: v,
+        use: path,
+        note: `\`${path}\` ${shown(v)} → "${shareText(v)}" (a share of the context window, written as one; VM-1730)`,
+      });
+      changed = true;
+    }
+    context[kind] = next;
+  }
+  return changed ? { ...out, context_limits: context } : out;
 }
 
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
@@ -667,6 +699,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateWorkflow(out, changes);
   out = migrateModelRules(out, changes);
   out = migrateRefresh(out, changes);
+  out = migrateContextUnits(out, changes);
   out = migrateRemovedProviders(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
@@ -791,15 +824,16 @@ export class ConfigValidationError extends Error {
 }
 
 /**
- * The guard level (VM-1684): under `strict` every `guards.run.<mode>.<key>` no layer set takes
- * {@link STRICT_RUN_GUARDS}; a value any layer set wins. `normal` changes nothing.
+ * The guard level (VM-1684, VM-1729): under `strict` / `loose` every `guards.run.<mode>.<key>` no layer set takes
+ * `STRICT_RUN_GUARDS` / `LOOSE_RUN_GUARDS`; a value any layer set wins. `normal` changes nothing.
  */
 function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLayer; value: unknown }[]>): unknown {
   const c = merged as Config;
-  if (c.guards?.level !== 'strict') return merged;
+  const table = c.guards?.level ? guardLevelTable(c.guards.level) : null;
+  if (!table) return merged;
   const run: Record<string, Record<string, unknown>> = structuredClone(c.guards.run) as never;
-  for (const [mode, strict] of Object.entries(STRICT_RUN_GUARDS)) {
-    for (const [key, value] of Object.entries(strict)) {
+  for (const [mode, level] of Object.entries(table)) {
+    for (const [key, value] of Object.entries(level)) {
       const set = (sources.get(`guards.run.${mode}.${key}`) ?? []).some((e) => e.source !== 'default');
       if (!set && run[mode]) run[mode][key] = value;
     }

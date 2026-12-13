@@ -81,9 +81,9 @@ export function templateNameFrom(slug: string): string {
 }
 
 /**
- * `TemplatePicker` (DESIGN §4): a grid of template buttons (title + one-line description), the selected one with an
- * orange border; custom templates carry a "custom" tag. While the list loads or fails the project still gets the
- * default template.
+ * `TemplatePicker` (DESIGN §4): a grid of template buttons (title + a description clamped to two lines), the selected
+ * one with an orange border and its full description under the grid; custom templates carry a "custom" tag. While
+ * the list loads or fails the project still gets the default template.
  */
 export function TemplatePicker({ value, onChange }: { value: string; onChange: (name: string) => void }) {
   const templates = useTemplates();
@@ -119,8 +119,11 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
                   onClick={() => onChange(t.name)}
                   className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-left hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
                 >
-                  <span className="flex w-full min-w-0 items-center gap-1">
-                    <span className="min-w-0 truncate text-[13px] font-semibold text-tx">{t.title}</span>
+                  {/* The whole title, wrapped (VM-1819: 'Node.js + TypeScr…' was cut and the tooltip needs a hover). */}
+                  <span className="flex w-full min-w-0 items-start gap-1">
+                    <span className="min-w-0 text-[13px] leading-tight font-semibold text-tx [overflow-wrap:anywhere]">
+                      {t.title}
+                    </span>
                     {t.builtin ? null : <span className="ml-auto shrink-0 text-[10px] text-tx3 uppercase">custom</span>}
                   </span>
                   <span className="line-clamp-2 text-[11px] text-tx3 [overflow-wrap:anywhere]">
@@ -130,8 +133,10 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
               );
             })}
           </div>
+          {/* The picked template's full description (the cards clamp it to 2 lines, VM-1819), then what it brings. */}
           {selected ? (
-            <p className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
+            <p className="text-[12px] text-tx3 [overflow-wrap:anywhere]" data-testid="template-picked">
+              {selected.description ? <span className="block text-tx2">{selected.description}</span> : null}
               <span className="font-mono text-tx2">{selected.name}</span> · {bundleSummary(selected)}
             </p>
           ) : null}

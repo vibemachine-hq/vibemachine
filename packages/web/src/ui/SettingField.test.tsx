@@ -317,3 +317,19 @@ describe('nullable switches (VM-406)', () => {
     expect(triStateValue('off')).toBe(false);
   });
 });
+
+describe('context thresholds (VM-1730)', () => {
+  const meta = resolveSetting('context_limits.dev.warn', 300_000);
+  it('shows the number with its unit: tokens, or % of the window', () => {
+    const tokens = wrap(
+      <SettingInput path="context_limits.dev.warn" meta={meta} value={300_000} onChange={() => undefined} />,
+    );
+    expect(tokens).toContain('value="300000"');
+    expect(tokens).toMatch(/<option value="tokens" selected="">tokens<\/option>/);
+    const share = wrap(
+      <SettingInput path="context_limits.dev.warn" meta={meta} value="40%" onChange={() => undefined} />,
+    );
+    expect(share).toContain('value="40"');
+    expect(share).toMatch(/<option value="share" selected="">% of the window<\/option>/);
+  });
+});

@@ -24,7 +24,8 @@ The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested
   the 2026-12-10 01:00 run started at 14:59, the 2026-12-11 one never ran), so the crons sit off the top of the hour
   and a **fallback** — the second cron, and the master's pipeline **`nightly-dispatch`**
   (`docs/pipelines/nightly-dispatch.yaml`, 05:20 owner time, starts nightly.yml with `fallback: true`) — tests only
-  when no Nightly started that night (UTC) yet.
+  when no Nightly started that night (UTC) on the same develop head yet (a head that moved after the night's run is
+  tested, VM-1837).
 - `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
   `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges into `main` the newest
   of the last 50 `develop` commits whose `Nightly gate` check is green: a fast-forward where `main` has nothing of its

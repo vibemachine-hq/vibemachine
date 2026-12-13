@@ -97,8 +97,8 @@ export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
-/** Guard levels (VM-1684): the built-in run guards, or the strict table. */
-export const GUARD_LEVELS = ['normal', 'strict'] as const;
+/** Guard levels (VM-1684, VM-1729): the built-in run guards, the strict table, or the loose one (trusted projects). */
+export const GUARD_LEVELS = ['normal', 'strict', 'loose'] as const;
 /** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
@@ -194,7 +194,19 @@ export const RUNTIME_MAPPED_FORBID = [
 /** The session kinds with context thresholds (task VM-1679): every session mode plus the global controller. */
 export const CONTEXT_KINDS = [...SESSION_MODES, 'global_controller'] as const;
 /** One kind's context thresholds (task VM-1679): tokens, or a share of the context window when ≤ 1. */
-const contextThreshold = z.strictObject({ warn: z.number().positive(), critical: z.number().positive().nullable() });
+/**
+ * A context threshold (VM-1730: the unit is explicit): a number = tokens of the session's context, a string `"40%"` =
+ * that share of the model's context window.
+ */
+export const CONTEXT_SHARE = /^(?:100|[1-9]?\d)(?:\.\d+)?%$/;
+const contextValue = z.union([
+  z.number().int().min(1000).max(100_000_000),
+  z
+    .string()
+    .regex(CONTEXT_SHARE, 'tokens (a number) or a share of the context window like "40%"')
+    .refine((v) => parseFloat(v) > 0, 'a share above 0%'),
+]);
+const contextThreshold = z.strictObject({ warn: contextValue, critical: contextValue.nullable() });
 /** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
 const byMode = <T extends z.ZodType>(value: T) =>
   z.strictObject({ dev: value, test: value, merge: value, research: value, design: value } satisfies Record<
@@ -346,7 +358,7 @@ function build() {
     }),
     /**
      * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
-     * context, or a share of its context window when ≤ 1. A work run past `warn` is told to finish its step, hand
+     * context (a number), or a share of its context window written `"40%"` (VM-1730; a bare fraction ≤ 1 migrates). A work run past `warn` is told to finish its step, hand
      * over and end (no new task; it ends succeeded "context limit"); past `critical` it gets a soft stop. A
      * controller is refreshed past `warn` once idle and right after the turn past `critical`. An absolute threshold
      * never exceeds 80 % (`warn`) / 95 % (`critical`) of a known window; `critical` null = none. See
@@ -1259,7 +1271,8 @@ function build() {
     guards: obj({
       /**
        * Guard level (VM-1684, Settings v2): `strict` takes {@link STRICT_RUN_GUARDS} for every run guard no layer sets
-       * (about half the creations and calls, no own raise); `normal` the built-in numbers. A value a layer sets wins.
+       * (about half the creations and calls, no own raise), `loose` {@link LOOSE_RUN_GUARDS} (twice the built-in
+       * numbers, VM-1729: trusted projects); `normal` the built-in numbers. A value a layer sets wins.
        */
       level: z.enum(GUARD_LEVELS),
       /** Work runs by mode. */
@@ -1831,18 +1844,36 @@ export function contextKind(mode: string, internal = false): ContextKind {
   return (CONTEXT_KINDS as readonly string[]).includes(mode) ? (mode as ContextKind) : 'chat';
 }
 
+/** A context threshold: tokens (a number) or a share of the window (`"40%"`, VM-1730). */
+export type ContextLimit = number | string;
+
+/** The share of the window a threshold names (`"40%"` → 0.4; a bare fraction ≤ 1 as stored before VM-1730), else null. */
+export function contextShare(v: ContextLimit): number | null {
+  if (typeof v === 'string') return CONTEXT_SHARE.test(v.trim()) ? parseFloat(v) / 100 : null;
+  return v > 0 && v <= 1 ? v : null;
+}
+
+/** A share as written in the config: 0.4 → `"40%"`. */
+export function shareText(share: number): string {
+  return `${Math.round(share * 1000) / 10}%`;
+}
+
 /**
- * A session's context thresholds in tokens (task VM-1679): a value ≤ 1 is a share of `window` (of
+ * A session's context thresholds in tokens (task VM-1679): a share (`"40%"`) is of `window` (of
  * {@link CONTEXT_FALLBACK_WINDOW} when unknown), above 1 absolute tokens capped at {@link CONTEXT_CAP} of a known
  * window, so a 400k threshold still applies to a 200k session. `critical` is never below `warn`; null = none.
  */
 export function contextThresholds(
-  t: { warn: number; critical: number | null },
+  t: { warn: ContextLimit; critical: ContextLimit | null },
   window: number | null | undefined,
 ): { warn: number; critical: number | null } {
   const known = window && window > 0 ? window : null;
-  const at = (v: number, cap: number): number =>
-    v <= 1 ? Math.round((known ?? CONTEXT_FALLBACK_WINDOW) * v) : Math.round(known ? Math.min(v, known * cap) : v);
+  const at = (v: ContextLimit, cap: number): number => {
+    const share = contextShare(v);
+    if (share !== null) return Math.round((known ?? CONTEXT_FALLBACK_WINDOW) * share);
+    const n = Number(v);
+    return Math.round(known ? Math.min(n, known * cap) : n);
+  };
   const warn = at(t.warn, CONTEXT_CAP.warn);
   const critical = t.critical === null ? null : Math.max(warn, at(t.critical, CONTEXT_CAP.critical));
   return { warn, critical };
@@ -1865,3 +1896,27 @@ export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
     },
   ]),
 ) as Config['guards']['run'];
+
+/**
+ * The run guards of `guards.level: loose` (VM-1729, trusted projects): twice the built-in limits of each mode; the own
+ * task-limit raise stays as built in (at least the doubled task limit where a mode has one).
+ */
+export const LOOSE_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
+    mode,
+    {
+      api_calls: g.api_calls * 2,
+      tasks_created: g.tasks_created * 2,
+      inbox_items: g.inbox_items * 2,
+      prompt_edits: g.prompt_edits * 2,
+      memory_entries: g.memory_entries * 2,
+      self_raise_max:
+        g.self_raise_max === null ? null : Math.min(1000, Math.max(g.self_raise_max, g.tasks_created * 2)),
+    },
+  ]),
+) as Config['guards']['run'];
+
+/** The run guards a guard level puts in place of the built-in ones; `normal`: none. */
+export function guardLevelTable(level: (typeof GUARD_LEVELS)[number]): Config['guards']['run'] | null {
+  return level === 'strict' ? STRICT_RUN_GUARDS : level === 'loose' ? LOOSE_RUN_GUARDS : null;
+}
