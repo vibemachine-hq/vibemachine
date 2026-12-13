@@ -48,7 +48,9 @@ export function domainsOf(type: string): string[] {
     // Archiving or trashing a project drops it from the pinned list (task 539).
     project: ['preferences'],
   };
-  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), 'activity'])];
+  // The 'Needs me' queue (VM-1752) follows the inbox and the chat requests (not every run event).
+  const needs = domain === 'inbox' || domain === 'budget' || type === 'run.chat_request' ? ['needs-me'] : [];
+  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), ...needs, 'activity'])];
 }
 
 /**

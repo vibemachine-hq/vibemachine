@@ -138,6 +138,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   updateLane: { operationId: 'updateLane', method: 'PATCH', path: '/projects/:id/lanes/:lane', body: true },
   closeLane: { operationId: 'closeLane', method: 'POST', path: '/projects/:id/lanes/:lane/close', body: true },
   listInbox: { operationId: 'listInbox', method: 'GET', path: '/inbox', body: false },
+  getNeedsMe: { operationId: 'getNeedsMe', method: 'GET', path: '/needs-me', body: false },
   createInboxItem: { operationId: 'createInboxItem', method: 'POST', path: '/inbox', body: true },
   addFollowup: { operationId: 'addFollowup', method: 'POST', path: '/projects/:id/followups', body: true },
   addNotice: { operationId: 'addNotice', method: 'POST', path: '/projects/:id/notices', body: true },

@@ -83,7 +83,7 @@ export function SettingsPage() {
 }
 
 export function MorePage() {
-  // Everything that is not a phone tab, in NAV order: Nodes first since the Controller became a tab (VM-1720).
+  // Everything that is not a phone tab, in NAV order: the Inbox first since 'Needs me' took its tab (VM-1752).
   const rest = NAV.filter((n) => !(PHONE_TABS as readonly string[]).includes(n.to));
   const NavLowIcon = NAV_LOW.icon;
   return (
