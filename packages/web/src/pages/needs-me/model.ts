@@ -1,0 +1,98 @@
+/**
+ * The 'Needs me' screen's pure parts (task VM-1752): the filter groups, where an item and what it blocks open, and the
+ * accept-all summary. The queue, its order and accept-all's rules come from the master (`GET /needs-me`, shared
+ * `needs-me.ts`).
+ */
+import { acceptAllIds, type NeedsMeBlock, type NeedsMeItem } from '@vibem/shared';
+
+export const needsMeKey = ['needs-me'] as const;
+
+export const NEEDS_ME_GROUPS = ['all', 'answer', 'checks', 'chat', 'health'] as const;
+export type NeedsMeGroup = (typeof NEEDS_ME_GROUPS)[number];
+
+export const NEEDS_ME_GROUP_LABELS: Record<NeedsMeGroup, string> = {
+  all: 'All',
+  answer: 'Questions',
+  checks: 'Approvals & checks',
+  chat: 'Chat requests',
+  health: 'Health',
+};
+
+/** The filter group of an item. */
+export function groupOf(item: Pick<NeedsMeItem, 'source' | 'kind'>): Exclude<NeedsMeGroup, 'all'> {
+  if (item.source === 'chat_request') return 'chat';
+  if (item.kind === 'approval' || item.kind === 'owner_task') return 'checks';
+  if (item.kind === 'health' || item.kind === 'node' || item.kind === 'limit') return 'health';
+  return 'answer';
+}
+
+export function inGroup(item: Pick<NeedsMeItem, 'source' | 'kind'>, group: NeedsMeGroup): boolean {
+  return group === 'all' || groupOf(item) === group;
+}
+
+/** Items per group (the chips' counts). */
+export function groupCounts(items: readonly Pick<NeedsMeItem, 'source' | 'kind'>[]): Record<NeedsMeGroup, number> {
+  const out: Record<NeedsMeGroup, number> = { all: items.length, answer: 0, checks: 0, chat: 0, health: 0 };
+  for (const i of items) out[groupOf(i)]++;
+  return out;
+}
+
+export function parseGroup(raw: string | null): NeedsMeGroup {
+  return (NEEDS_ME_GROUPS as readonly string[]).includes(raw ?? '') ? (raw as NeedsMeGroup) : 'all';
+}
+
+type Proj = NeedsMeItem['project'];
+
+/** The project filter's value of an item: its slug, `global` for global items. */
+export function projectKey(item: Pick<NeedsMeItem, 'project'>): string {
+  return item.project?.slug ?? 'global';
+}
+
+/** Whether an item is in the project filter (null = every project). */
+export function inProject(item: Pick<NeedsMeItem, 'project'>, slug: string | null): boolean {
+  return !slug || projectKey(item) === slug;
+}
+
+/** The projects of the queue for the filter, by name; global items as "Global". */
+export function projectsOf(items: readonly Pick<NeedsMeItem, 'project'>[]): { slug: string; name: string }[] {
+  const out = new Map<string, string>();
+  for (const i of items) out.set(projectKey(i), i.project?.name ?? 'Global');
+  return [...out.entries()].map(([slug, name]) => ({ slug, name })).sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function projectBase(project: Proj): string | null {
+  if (!project || project.internal) return null;
+  return `/projects/${encodeURIComponent(project.slug)}`;
+}
+
+/** Where an item opens in full: its inbox card, or the chat it was asked in. */
+export function itemHref(item: Pick<NeedsMeItem, 'source' | 'id' | 'project' | 'blocks'>): string {
+  if (item.source === 'inbox') return `/inbox?item=${encodeURIComponent(item.id)}`;
+  const session = item.blocks.find((b) => b.type === 'session');
+  return session ? (blockHref(session, item.project) ?? '/controller') : '/controller';
+}
+
+/** Where a blocked thing opens; null = nowhere to go. */
+export function blockHref(block: NeedsMeBlock, project: Proj): string | null {
+  const base = projectBase(project);
+  if (block.type === 'node') return `/nodes/${encodeURIComponent(block.id)}`;
+  if (project?.internal && (block.type === 'session' || block.type === 'run')) return '/controller';
+  if (!base) return null;
+  switch (block.type) {
+    case 'task':
+      return `${base}/board?task=${encodeURIComponent(block.id)}`;
+    case 'session':
+      return block.mode === 'chat' ? `${base}/chats/${encodeURIComponent(block.id)}` : `${base}/controller`;
+    case 'run':
+      return `${base}/runs/${encodeURIComponent(block.id)}`;
+    case 'project':
+      return `${base}/board`;
+  }
+  return null;
+}
+
+/** The ids accept-all sends among the shown items, and how many shown items it leaves for one-by-one answers. */
+export function acceptPlan(items: readonly NeedsMeItem[]): { ids: string[]; left: number } {
+  const ids = acceptAllIds(items);
+  return { ids, left: items.length - ids.length };
+}

@@ -6,7 +6,8 @@ import type { ReactNode } from 'react';
 import { Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { NAV, NAV_LOW, PHONE_TABS } from '../shell/nav.js';
-import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
+import { InstallButton, MORE_ROW, SignOutButton, ThemeButton, useOpenInboxCount } from '../shell/Shell.js';
+import { Badge } from '../shell/SidebarProjects.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
 import { api } from '../lib/api.js';
@@ -83,9 +84,11 @@ export function SettingsPage() {
 }
 
 export function MorePage() {
-  // Everything that is not a phone tab, in NAV order: Nodes first since the Controller became a tab (VM-1720).
+  // Everything that is not a phone tab, in NAV order: the Inbox first since 'Needs me' took its tab (VM-1752).
   const rest = NAV.filter((n) => !(PHONE_TABS as readonly string[]).includes(n.to));
   const NavLowIcon = NAV_LOW.icon;
+  // The Inbox's open count on its row (VM-1752: the Inbox left the tab bar for 'Needs me').
+  const inbox = useOpenInboxCount();
   return (
     <div className="mx-auto max-w-[520px]">
       <ul className="overflow-hidden rounded-xl border border-bd bg-s1">
@@ -96,6 +99,11 @@ export function MorePage() {
               <Link to={n.to} className="flex h-12 items-center gap-3 px-4 text-tx">
                 <Icon size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
                 {n.label}
+                {n.badge === 'inbox' ? (
+                  <span className="ml-auto">
+                    <Badge n={inbox} />
+                  </span>
+                ) : null}
               </Link>
             </li>
           );

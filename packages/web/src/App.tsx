@@ -11,6 +11,7 @@ import { ControllerPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pa
 import { ActivityHub, ActivityRedirect } from './pages/ActivityHub.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { NeedsMePage } from './pages/NeedsMePage.js';
 import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
 import { GlobalPipelinesTitle, PipelinesPage } from './pages/pipelines/PipelinesPage.js';
 import { NodesPage } from './pages/NodesPage.js';
@@ -38,6 +39,7 @@ export function AppRoutes() {
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/needs-me" element={<NeedsMePage />} />
         <Route path="/activity" element={<ActivityHub tab="activity" />} />
         <Route path="/activity/jobs" element={<ActivityHub tab="jobs" />} />
         <Route path="/activity/history" element={<ActivityHub tab="history" />} />

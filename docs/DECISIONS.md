@@ -5120,6 +5120,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in-app Settings pages show the same descriptions). Lockfiles, vitest snapshots, the migration journal and
   `perf/baseline.json` stay committed (the tree needs them to install, test and build); AGENTS.md and the merge rules
   prompt say how each is regenerated in a merge instead.
+- 2026-12-13 (owner request, task VM-1752): **'Needs me' is one queue of every open owner action and the first entry
+  of the navigation.** Owner actions were spread over the inbox (questions, decisions, approvals, assumptions), owner
+  checks, chat request windows and health items. One screen (`/needs-me`, `GET /needs-me`) lists them across projects,
+  most blocking first, each with what it blocks, the recommended answer and its answer in place; *Accept all
+  recommended* reuses the inbox's bulk `accept_recommended` rules, so it never takes approvals, owner checks or chat
+  requests. It is the first sidebar entry and the first phone tab with a count badge; to keep five phone tabs the Inbox
+  moved to More (it stays as it was, with its own badge in the sidebar). Chat requests are not accepted in bulk: none
+  of their kinds has a single recommended answer that is safe to send unseen.
 - 2026-12-13 (task VM-1746): **a task's extra verification checks count as reported by text, not by a checklist.**
   The owner asked for a `verification` field whose checks dev and test runs must report in the handoff, and for test
   runs not to verify a task whose checks are unreported. A structured per-check result (a list of done/not-possible

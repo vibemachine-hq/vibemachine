@@ -41,9 +41,11 @@
         "packages/web/src/pages/InboxPage.tsx",
         "packages/web/src/pages/inbox/",
         "packages/web/src/pages/OwnerCheck.tsx",
-        "packages/web/src/pages/DesignScreens.tsx"
+        "packages/web/src/pages/DesignScreens.tsx",
+        "packages/web/src/pages/NeedsMePage.tsx",
+        "packages/web/src/pages/needs-me/"
       ],
-      "grep": "inbox|owner check"
+      "grep": "inbox|owner check|needs me"
     },
     {
       "paths": ["packages/web/src/pages/FirstRunChecklist.tsx"],
