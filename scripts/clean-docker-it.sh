@@ -33,7 +33,8 @@ oses=("$@")
 platform=${VIBEM_IT_CLEAN_PLATFORM:-}
 suffix=""
 in_run=""
-if [ -n "${VIBEM_RUN_ID:-}" ] && [ "${DOCKER_HOST:-}" = "unix:///var/run/docker.sock" ]; then
+# In a run with Docker-in-run (DOCKER_HOST: its proxy socket, VM-1661/VM-1843).
+if [ -n "${VIBEM_RUN_ID:-}" ] && [[ "${DOCKER_HOST:-}" == unix://* ]]; then
   in_run=1
   suffix="-$(printf '%s' "$VIBEM_RUN_ID" | tail -c 8 | tr '[:upper:]' '[:lower:]')"
 fi
@@ -68,7 +69,7 @@ if [ -n "$in_run" ]; then
   }
   node -e "
     const net = require('node:net');
-    net.createServer({ allowHalfOpen: true }, (c) => { const s = net.connect({ path: '/var/run/docker.sock', allowHalfOpen: true }); c.pipe(s).pipe(c);
+    net.createServer({ allowHalfOpen: true }, (c) => { const s = net.connect({ path: '${DOCKER_HOST#unix://}', allowHalfOpen: true }); c.pipe(s).pipe(c);
       c.on('error', () => s.destroy()); s.on('error', () => c.destroy()); })
       .listen(3108, '$addr', () => console.log('forwarding'));" >"$work/fwd.log" 2>&1 &
   fwd=$!

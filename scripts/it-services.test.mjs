@@ -7,6 +7,7 @@ import {
   SERVICES,
   harborComponentArgs,
   harborConfig,
+  inRun,
   parseEnvFile,
   budgetRefusal,
   containerName,
@@ -241,5 +242,15 @@ describe('GitLab CE container registry (VM-1220)', () => {
     const ports = Object.values(SERVICES).flatMap((d) => (d.testPort ? [d.testPort] : []));
     expect(ports).not.toContain(3103);
     expect(SERVICES.gitlab.exports).toMatch(/REGISTRY_URL.*REGISTRY_TOKEN.*REGISTRY_PROJECT/);
+  });
+});
+
+describe('in a run with Docker-in-run (VM-1843)', () => {
+  it("the run's proxy socket at its VM-1661 path and at the old one; not on the host", () => {
+    expect(inRun({ VIBEM_RUN_ID: '01ABC', DOCKER_HOST: 'unix:///run/vibem-docker/docker.sock' })).toBe(true);
+    expect(inRun({ VIBEM_RUN_ID: '01ABC', DOCKER_HOST: 'unix:///var/run/docker.sock' })).toBe(true);
+    expect(inRun({ DOCKER_HOST: 'unix:///run/vibem-docker/docker.sock' })).toBe(false);
+    expect(inRun({ VIBEM_RUN_ID: '01ABC' })).toBe(false);
+    expect(inRun({ VIBEM_RUN_ID: '01ABC', DOCKER_HOST: 'tcp://192.0.2.5:2376' })).toBe(false);
   });
 });
