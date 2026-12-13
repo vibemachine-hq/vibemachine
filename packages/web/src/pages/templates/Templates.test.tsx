@@ -109,8 +109,10 @@ describe('TemplatePicker (VM-776)', () => {
     expect(html).toMatch(/aria-checked="true"[^>]*title="node-ts: /);
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
     expect(html.match(/>custom</g)).toHaveLength(2);
-    // The selection's bundle below the grid.
+    // The selection's full description and bundle below the grid (VM-1819); the card title is not truncated.
+    expect(html).toMatch(/data-testid="template-picked"><span[^>]*>node-ts description<\/span>/);
     expect(html).toContain('1 milestone');
+    expect(html).not.toMatch(/truncate[^"]*">Node\.js \+ TypeScript/);
     expect(html.indexOf('Generic')).toBeLessThan(html.indexOf('Alpha'));
   });
 

@@ -8,9 +8,10 @@
 # every network the run creates), listens on the test port there and is addressed by container name. Names get the
 # run's id as a suffix, so parallel runs and the owner's host runs never collide.
 
-# Whether we run inside a run with Docker-in-run.
+# Whether we run inside a run with Docker-in-run: DOCKER_HOST is the run's proxy socket, a unix socket — since VM-1661
+# unix:///run/vibem-docker/docker.sock, before it unix:///var/run/docker.sock (VM-1843: the exact old path missed it).
 it_in_run() {
-  [ -n "${VIBEM_RUN_ID:-}" ] && [ "${DOCKER_HOST:-}" = "unix:///var/run/docker.sock" ]
+  [ -n "${VIBEM_RUN_ID:-}" ] && [[ "${DOCKER_HOST:-}" == unix://* ]]
 }
 
 # it_setup <name> <port> <default inner port>: sets
