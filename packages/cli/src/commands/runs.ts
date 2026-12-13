@@ -337,7 +337,7 @@ export const runCommands: Command[] = [
           ...(i
             ? [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
-                  `  cycle: ${i.cycle.in_progress} in progress + ${i.cycle.review} in review of ${i.cycle.size} (room ${Math.max(0, i.cycle.room)})` +
+                  `  cycle: ${i.cycle.in_progress} in progress + ${i.cycle.review} in review` +
                   `  last test: ${lastTest(i.last_test_at, i.ever_tested)}` +
                   `  oldest in review: ${i.cycle.oldest_review_at ?? 'none'} (max ${i.cycle.max_hours} h)`,
               ]

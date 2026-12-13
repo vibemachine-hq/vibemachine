@@ -348,7 +348,15 @@ describe('login cards: routes (VM-1005)', () => {
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body).toMatchObject({ kind: 'login', state: 'pending', spec: { flow: 'device', account: 'cx' } });
     const id = created.body.id;
-    expect((await call('POST', `/chat-requests/${id}/login`, {}, token)).status).toBe(403);
+    // The session's refused start is the owner's flow, not an owner_action card (VM-1835).
+    const refused = await call<{ error: { details: { owner_action?: boolean } } }>(
+      'POST',
+      `/chat-requests/${id}/login`,
+      {},
+      token,
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.body.error.details.owner_action).toBe(false);
     const start = await call<{ error: { details: { reason: string } } }>(
       'POST',
       `/chat-requests/${id}/login`,

@@ -34,8 +34,9 @@ export const ERROR_CODES = [
   'confirmation_rejected',
   'confirmation_invalid',
   /**
-   * A dev run asked for a task that is not its own while the work cycle has no room (409, task VM-1606):
-   * `details {size, room, in_progress, review, alias, threshold}`; finish the current task, hand it over and end the run.
+   * A dev run asked for a task that is not its own after the dev phase of `workflow.mode` direct reached
+   * `cycle.max_hours` (409, tasks VM-1606, VM-1786): `details {hours, max_hours}`; finish the current task, hand it
+   * over and end the run.
    */
   'cycle_full',
   /**
