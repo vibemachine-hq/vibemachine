@@ -14,6 +14,10 @@ describe('searchSettings', () => {
     if (firstDescOnly >= 0) expect(firstDescOnly).toBeGreaterThan(lastLabel);
   });
 
+  it("the label 'Longest dev phase' finds cycle.max_hours first (e2e settings search, VM-1877)", () => {
+    expect(searchSettings('longest dev phase')[0]).toMatchObject({ id: 'cycle.max_hours', where: 'Work cycle' });
+  });
+
   it('matches keys, descriptions, values and sections; marks Advanced keys', () => {
     expect(searchSettings('stall.cooldown').map((h) => h.id)).toContain('stall.cooldown_minutes');
     expect(searchSettings('stall.cooldown')[0]).toMatchObject({ advanced: true, where: 'Work cycle' });

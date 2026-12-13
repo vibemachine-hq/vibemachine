@@ -5240,3 +5240,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   had a `task.updated` event by itself and never counted as a run without progress: projects stopped stalling. That
   start is now published with `at_dispatch: true` and the stall monitor skips it; the agent's own `vibem task start`
   still counts.
+- 2026-12-13 (task VM-1874): **A test run takes every review task that reached review before it started, whatever its
+  work cycle.** VM-1608 held back review tasks of a cycle later than the testing one; a testing cycle left over from a
+  missed pass end then hid the full cycle's 30 review tasks from every test run while the full cycle stopped dev runs
+  (prod deadlock 2026-12-13). The cycle record now only names batches; a test session starting with no other active
+  test session ends a leftover testing cycle first.

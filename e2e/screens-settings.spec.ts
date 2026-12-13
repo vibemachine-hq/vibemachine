@@ -1694,14 +1694,14 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.getByLabel('Search settings').fill('cycle');
       await expect(results).toContainText('Longest dev phase');
       await check(page, w, info, 'settings-search');
-      await page.getByLabel('Search settings').fill('close a cycle');
+      await page.getByLabel('Search settings').fill('longest dev phase');
       await results.getByRole('link', { name: 'Open' }).first().click();
       await expect(page).toHaveURL(/setting=cycle\.max_hours/);
       await expect(row).toBeInViewport();
       await expect(row).toHaveClass(/vm-flash/);
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
-      await page.getByLabel('Search settings').fill('close a cycle');
+      await page.getByLabel('Search settings').fill('longest dev phase');
       await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
       await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
