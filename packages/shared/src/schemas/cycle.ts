@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { Timestamp } from './common.js';
+import { LimitedRuns } from './limited-runs.js';
 import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
 import { named } from './registry.js';
 
@@ -171,6 +172,11 @@ export const CycleStats = named(
         })
         .nullable(),
     }),
+    /**
+     * Work runs of the project that ended `limited` in the window and the time its kept sessions waited on a usage
+     * limit, per day, per week and per account (VM-1811). Optional: masters before it do not send it.
+     */
+    limited_runs: LimitedRuns.optional(),
   }),
   'Work cycle measures of a project over a window (task VM-1600)',
 );

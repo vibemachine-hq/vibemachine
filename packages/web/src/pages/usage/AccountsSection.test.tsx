@@ -7,10 +7,14 @@ import { describe, expect, it } from 'vitest';
 import {
   accountUsageKey,
   AccountsSection,
+  axisX,
+  chartAxis,
   forecastText,
+  latestPoint,
   limitBands,
   linePaths,
   minutesLabel,
+  nearestSample,
 } from './AccountsSection.js';
 
 const NOW = Date.now();
@@ -121,38 +125,109 @@ describe('Usage page accounts (VM-1008)', () => {
       forecastText(win({ forecast: { exhaust_at: iso(NOW + 5 * 3_600_000), resets_first: false } }), NOW)!.tone,
     ).toBe('yellow');
     // A gap splits the line.
-    expect(linePaths(account({}).history, 'five_hour', 3)).toHaveLength(2);
-    expect(linePaths(account({}).history, 'weekly', 3)).toHaveLength(1);
+    const axis = { from: NOW - 2 * 3_600_000, to: NOW, step: 3_600_000 };
+    expect(linePaths(account({}).history, 'five_hour', axis)).toHaveLength(2);
+    expect(linePaths(account({}).history, 'weekly', axis)).toHaveLength(1);
     expect(minutesLabel(45)).toBe('45 min');
     expect(minutesLabel(130)).toBe('2 h 10 min');
     expect(minutesLabel(60 * 72)).toBe('3 days');
   });
 });
 
+describe('the chart spans the selected range (VM-1821)', () => {
+  const H0 = Date.parse('2026-12-13T00:00:00Z');
+  const HOUR = 3_600_000;
+  // Today so far: 00:00 … 16:00, 15-minute buckets.
+  const axis = chartAxis({ since: iso(H0), until: iso(H0 + 16 * HOUR), step_s: 900 });
+  const at = (h: number) => iso(H0 + h * HOUR);
+
+  it('the axis is the range, not the samples; labels differ with one sample', () => {
+    expect(axis).toEqual({ from: H0, to: H0 + 16 * HOUR, step: 900_000 });
+    expect(axisX(axis, H0)).toBe(0);
+    expect(axisX(axis, H0 + 8 * HOUR)).toBe(300);
+    expect(axisX(axis, H0 + 20 * HOUR)).toBe(600);
+    expect(axisX(axis, H0 - HOUR)).toBe(0);
+    const html = renderToString(
+      <QueryClientProvider
+        client={(() => {
+          const qc = new QueryClient();
+          qc.setQueryData(accountUsageKey({ range: '24h' }), {
+            range: 'custom',
+            since: iso(H0),
+            until: iso(H0 + 16 * HOUR),
+            step_s: 900,
+            accounts: [account({ history: [{ at: at(15.75), five_hour: 0.16, weekly: 0.74, limited_min: 0 }] })],
+          } satisfies AccountUsageReport);
+          return qc;
+        })()}
+      >
+        <AccountsSection query={{ range: '24h' }} />
+      </QueryClientProvider>,
+    );
+    const labels = [...html.matchAll(/<span>([^<]*\d\d:\d\d)<\/span>/g)].map((m) => m[1]);
+    expect(labels).toHaveLength(2);
+    expect(labels[0]).not.toBe(labels[1]);
+  });
+
+  it('one sample draws a step from its time to now, not an invisible point', () => {
+    const one = [{ at: at(15.75), five_hour: 0.16, weekly: 0.74, limited_min: 0 }];
+    expect(linePaths(one, 'five_hour', axis)).toEqual(['M590.6,100.8 L600.0,100.8']);
+    expect(linePaths(one, 'weekly', axis)).toEqual(['M590.6,31.2 L600.0,31.2']);
+    expect(latestPoint(one, 'weekly', axis)).toEqual({ x: 590.625, y: expect.closeTo(31.2, 5) });
+    expect(latestPoint([{ ...one[0]!, weekly: null }], 'weekly', axis)).toBeNull();
+  });
+
+  it('a limited sample covers its bucket, not the whole plot', () => {
+    expect(limitBands([{ at: at(15.75), limited_min: 15 }], 600, axis)).toEqual([[590.625, 600]]);
+    expect(
+      limitBands(
+        [
+          { at: at(4), limited_min: 15 },
+          { at: at(4.25), limited_min: 5 },
+          { at: at(8), limited_min: 15 },
+        ],
+        600,
+        axis,
+      ),
+    ).toEqual([
+      [150, 168.75],
+      [300, 309.375],
+    ]);
+  });
+
+  it('hover picks the sample nearest in time', () => {
+    const h = [{ at: at(1) }, { at: at(2) }, { at: at(10) }];
+    expect(nearestSample(h, H0)).toBe(0);
+    expect(nearestSample(h, H0 + 5 * HOUR)).toBe(1);
+    expect(nearestSample(h, H0 + 7 * HOUR)).toBe(2);
+  });
+});
+
 describe('at-limit bands stay inside the plot (VM-1262)', () => {
-  const l = (...m: number[]) => m.map((limited_min) => ({ limited_min }));
-  it('clips the first and last slots to half bands', () => {
-    // Two slots, the last limited: it covers the right half only, not W/2…1.5W.
-    expect(limitBands(l(0, 25), 600)).toEqual([[300, 600]]);
-    expect(limitBands(l(10, 0), 600)).toEqual([[0, 300]]);
-    expect(limitBands(l(0, 5, 0, 0, 5), 600)).toEqual([
-      [75, 225],
-      [525, 600],
+  // Slots one step apart filling the axis: slot i covers [i, i + 1] steps.
+  const l = (...m: number[]) => m.map((limited_min, i) => ({ at: iso(i * 1000), limited_min }));
+  const ax = (n: number) => ({ from: 0, to: n * 1000, step: 1000 });
+  it('the last slot ends at the plot edge', () => {
+    expect(limitBands(l(0, 25), 600, ax(2))).toEqual([[300, 600]]);
+    expect(limitBands(l(10, 0), 600, ax(2))).toEqual([[0, 300]]);
+    expect(limitBands(l(0, 5, 0, 0, 5), 600, ax(5))).toEqual([
+      [120, 240],
+      [480, 600],
     ]);
   });
   it('merges contiguous limited slots into one band (no darker overlap) and fills the plot when all are limited', () => {
-    expect(limitBands(l(5, 5), 600)).toEqual([[0, 600]]);
-    expect(limitBands(l(5, 5, 0, 5, 5, 5), 600)).toEqual([
-      [0, 180],
+    expect(limitBands(l(5, 5), 600, ax(2))).toEqual([[0, 600]]);
+    expect(limitBands(l(5, 5, 0, 5, 5, 5), 600, ax(6))).toEqual([
+      [0, 200],
       [300, 600],
     ]);
-    expect(limitBands(l(7), 600)).toEqual([[0, 600]]);
-    expect(limitBands([], 600)).toEqual([]);
+    expect(limitBands(l(7), 600, ax(1))).toEqual([[0, 600]]);
+    expect(limitBands([], 600, ax(1))).toEqual([]);
   });
-  it('every band is inside [0, W] for any history', () => {
+  it('every band is inside [0, W] for any history, also past the axis', () => {
     for (let n = 1; n < 30; n++) {
       const h = l(...Array.from({ length: n }, (_, i) => (i * 7) % 3));
-      for (const [a, b] of limitBands(h, 600)) {
+      for (const [a, b] of limitBands(h, 600, ax(Math.max(1, n - 2)))) {
         expect(a).toBeGreaterThanOrEqual(0);
         expect(b).toBeLessThanOrEqual(600);
         expect(b).toBeGreaterThan(a);

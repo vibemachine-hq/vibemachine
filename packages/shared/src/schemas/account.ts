@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { NonEmptyString, Provider, Timestamp, Ulid, Version } from './common.js';
 import { SECRET_VALUE_MAX, SecretName } from './misc.js';
 import { ACCOUNT_PLAN_PATTERN } from '../account-plan.js';
+import { LimitedRuns } from './limited-runs.js';
 import { named } from './registry.js';
 
 /** SPEC §4.9 */
@@ -455,6 +456,8 @@ export const AccountUsage = named(
     history: z.array(AccountUsageSample),
     /** Minutes at the limit in the range. */
     limited_min: z.int().min(0),
+    /** Work runs on the account (every project) that ended in the range, those that ended `limited` and limit waits (VM-1811). */
+    limited_runs: LimitedRuns.optional(),
   }),
 );
 export type AccountUsage = z.infer<typeof AccountUsage>;
