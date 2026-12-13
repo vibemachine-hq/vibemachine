@@ -49,11 +49,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
+      - name: Node and pnpm
+        uses: ./.github/actions/setup
+
+      # The configuration reference is generated, never committed (VM-1742): the release carries the tag's copy.
+      - name: Configuration reference (docs/CONFIG.md)
+        run: |
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm docs:config
 
       - name: Release files (tag = package.json version, notes, SHA256SUMS)
         run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"

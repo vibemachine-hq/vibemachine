@@ -54,3 +54,7 @@ __pycache__/
 *.py[cod]
 # Credentials dirs of the pipeline docker target's prelude (VM-1327): a killed step leaves one in $PWD.
 .vibem-docker.*/
+
+# Generated docs (VM-1742): `pnpm docs:config` writes docs/CONFIG.md; releases attach it. Never committed: every
+# settings branch committing its own copy made it the top merge-conflict file.
+/docs/CONFIG.md
