@@ -7,7 +7,7 @@ import { buildBlocks, groupSummary, groupTools, withDays, type Block } from './m
 import { claudeFixture, codexFixture, syntheticTranscript } from './testing.js';
 import { DayDivider } from '../ui/DayDivider.js';
 import { FIT_MIN_PX, fitHeight, imageSrc, TranscriptView, usageParts } from './Transcript.js';
-import { INITIAL_ROWS, shiftedTop } from './VirtualList.js';
+import { atScrollEnd, INITIAL_ROWS, shiftedTop } from './VirtualList.js';
 
 const render = (blocks: Block[], opts: { live?: boolean; expanded?: string[] } = {}) =>
   renderToString(<TranscriptView blocks={blocks} live={opts.live ?? false} defaultExpanded={opts.expanded ?? []} />);
@@ -341,5 +341,11 @@ describe('live transcript of a run whose node stopped reporting (VM-1233)', () =
     expect(offline).toContain('data-testid="transcript-offline"');
     expect(offline).toContain('node offline');
     expect(offline).not.toContain('animate-pulse');
+  });
+  it('a scroller that shrank under a pinned view is no longer at its end (VM-1882: follow again)', () => {
+    // The run page's fitted box lost 40 px to late header content: scrollTop stayed, the newest row sits under the edge.
+    expect(atScrollEnd({ top: 2000, height: 800, scrollHeight: 2800 })).toBe(true);
+    expect(atScrollEnd({ top: 2000, height: 760, scrollHeight: 2800 })).toBe(false);
+    expect(atScrollEnd({ top: 2039.6, height: 760, scrollHeight: 2800 })).toBe(true);
   });
 });

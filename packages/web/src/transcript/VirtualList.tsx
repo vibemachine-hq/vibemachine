@@ -35,6 +35,11 @@ function metrics(s: Scroller): { top: number; height: number; scrollHeight: numb
   return { top: s.scrollTop, height: s.clientHeight, scrollHeight: s.scrollHeight };
 }
 
+/** The scroller shows its very end (half a pixel of rounding allowed). */
+export function atScrollEnd(m: { top: number; height: number; scrollHeight: number }): boolean {
+  return m.top + m.height >= m.scrollHeight - 0.5;
+}
+
 function scrollToY(s: Scroller, y: number): void {
   if (s instanceof Window) window.scrollTo({ top: y });
   else s.scrollTop = y;
@@ -158,11 +163,23 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
     s.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onScroll);
     const offIntent = attachIntent(s, stick.current);
+    // The scroller itself got shorter (VM-1882): the run page's fitted box shrinks when content above or below it
+    // arrives late (header facts, the node line, the composer's hint). Its scrollTop stays, so no scroll event fires
+    // and the newest rows end up under its bottom edge: follow the end again while pinned.
+    const resized =
+      s instanceof Window || typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (stick.current.canFollow() && !atScrollEnd(metrics(s))) toEnd();
+            update();
+          });
+    resized?.observe(s as HTMLElement);
     update();
     if (stick.current.canFollow()) toEnd();
     return () => {
       s.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onScroll);
+      resized?.disconnect();
       offIntent();
     };
   }, [update, toEnd, follow]);

@@ -157,6 +157,21 @@ export function Shell({ children }: { children: ReactNode }) {
 
   // The phone frame (VM-1625): one 48 px bar; project pages fill it with their own (name, section, Needs you, ⋮).
   const frame = usePhoneFrame();
+  // The search text and the command palette live here, above the phone/desktop switch (VM-1882): a layout flip (a
+  // window dragged across 768 px, a device rotated, Chromium's 1×1 viewport during a full-page screenshot) remounted
+  // the top bar and closed an open palette with it.
+  const [q, setQ] = useState('');
+  const [palette, setPalette] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPalette(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const projectBar = frame && projectSlugOf(pathname) !== null;
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
@@ -182,6 +197,8 @@ export function Shell({ children }: { children: ReactNode }) {
       title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
       live={live}
       frame={frame}
+      q={q}
+      onQ={setQ}
       back={
         inboxOf
           ? {
@@ -243,6 +260,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </main>
       </div>
       <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={q} />
     </div>
   );
 }
@@ -462,31 +480,24 @@ function TopBar({
   title,
   live,
   frame,
+  q,
+  onQ,
   back = null,
 }: {
   title: string;
   live: LiveState;
   frame: boolean;
+  /** The desktop search field's text (kept by the shell, so a layout switch does not lose it). */
+  q: string;
+  onQ: (q: string) => void;
   /** Phones: a project page's sub-view on a global page (its inbox, VM-1631) — back to the project, its name above. */
   back?: { to: string; label: string; name: string } | null;
 }) {
   const navigate = useNavigate();
-  const [q, setQ] = useState('');
-  const [palette, setPalette] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     navigate(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : '/search');
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPalette(true);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
   if (frame) {
     // Global pages on phones (design VM-1598): title · search · health (a dot) · ⋮; no live pill (the reconnecting
     // banner says when it is not live).
@@ -538,7 +549,7 @@ function TopBar({
               id="global-search"
               type="search"
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => onQ(e.target.value)}
               placeholder="Search…"
               aria-label="Search"
               className="h-8 w-[280px] rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
@@ -558,7 +569,6 @@ function TopBar({
           <LivePill state={live} />
         </div>
       </div>
-      <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={q} />
     </header>
   );
 }
