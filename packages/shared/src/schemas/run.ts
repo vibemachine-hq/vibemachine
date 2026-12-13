@@ -111,7 +111,11 @@ export type RunMcpStamp = z.infer<typeof RunMcpStamp>;
 /** How long a soft stop waits for the run to commit and hand off before the hard stop (VM-1656). */
 export const SOFT_STOP_MS = 2 * 60_000;
 /** Who asked for a soft stop (VM-1656). */
-export type SoftStopKind = 'guard' | 'budget' | 'controller' | 'system' | 'context';
+export type SoftStopKind = 'guard' | 'budget' | 'controller' | 'system' | 'context' | 'finish';
+/** How long "Finish and stop" waits for the run to finish its task by default (VM-1713, `modes.<mode>.finish_timeout_minutes`). */
+export const FINISH_TIMEOUT_DEFAULT_MINUTES = 30;
+/** The end reason of a run that finished its task and ended after "Finish and stop" (VM-1713). */
+export const FINISHED_ON_REQUEST_REASON = 'finished on request';
 
 export const RunStamps = named(
   'RunStamps',
@@ -189,11 +193,28 @@ export const RunStamps = named(
      */
     soft_stop: z
       .object({
-        kind: z.enum(['guard', 'budget', 'controller', 'system', 'context']),
+        kind: z.enum(['guard', 'budget', 'controller', 'system', 'context', 'finish']),
         reason: z.string(),
         actor: z.string(),
         at: z.string(),
         until: z.string(),
+      })
+      .optional(),
+    /**
+     * "Finish and stop" (VM-1713, SPEC §17.19): the owner (or a controller, or a node drain) asked the run at `at` to
+     * finish its current task (`task_key`, null = none in progress), take no new one (409 `finish_requested`) and end;
+     * a succeeded end says "finished on request". Past `until` (`modes.<mode>.finish_timeout_minutes`) it gets a soft
+     * stop (kind `finish`). `delivered: false` = the session takes no live input (only the 409 tells it). Cancel
+     * removes it. Absent when the run had none.
+     */
+    finish_request: z
+      .object({
+        actor: z.string(),
+        reason: z.string(),
+        task_key: z.string().nullable(),
+        at: z.string(),
+        until: z.string(),
+        delivered: z.literal(false).optional(),
       })
       .optional(),
     /**
@@ -687,7 +708,20 @@ export type ChatStart = z.infer<typeof ChatStart>;
 export const INTERACTIVE_IDLE_MINUTES = 30;
 
 /** `POST /runs/:id/stop` body (task 184): `kill` = at once instead of interrupt + grace period. */
-export const RunStopRequest = named('RunStopRequest', z.object({ kill: z.boolean().optional() }));
+export const RunStopRequest = named(
+  'RunStopRequest',
+  z.object({
+    /** Stop at once (no grace period). */
+    kill: z.boolean().optional(),
+    /**
+     * "Finish and stop" (VM-1713): the run finishes its current task, takes no new one, then ends (a soft stop after
+     * `modes.<mode>.finish_timeout_minutes`). Only for running work runs.
+     */
+    finish: z.boolean().optional(),
+    /** Lift a pending "Finish and stop" (VM-1713): the run is told to carry on. */
+    cancel_finish: z.boolean().optional(),
+  }),
+);
 export type RunStopRequest = z.infer<typeof RunStopRequest>;
 
 export const Run = named(

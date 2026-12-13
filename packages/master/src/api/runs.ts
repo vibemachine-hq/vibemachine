@@ -246,6 +246,12 @@ export function registerRunRoutes(
     registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) => {
       const run = runs.load(params.id);
       const actor = actorOf(principal);
+      // "Finish and stop" (VM-1713): finish the current task, take no new one, end; and its cancel.
+      if (body.cancel_finish === true) return runs.cancelFinish(run, actor);
+      if (body.finish === true) {
+        if (body.kill === true) throw HttpError.badRequest('finish and kill exclude each other');
+        return runs.requestFinish(run, actor);
+      }
       // A controller's or another run's stop is a soft stop (VM-1656): the run gets 2 minutes to commit and hand off.
       // The owner's (and a person's) stop and kill, and a run stopping itself, act at once.
       const soft = actor.startsWith('controller:') || (actor.startsWith('run:') && actor !== `run:${run.id}`);

@@ -260,6 +260,11 @@ function build() {
      * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
      */
     max_run_minutes: z.number().int().positive(),
+    /**
+     * "Finish and stop" (VM-1713): how long a run asked to finish its current task may take before it gets a soft stop
+     * (2 minutes to commit and hand off). Absent = 30.
+     */
+    finish_timeout_minutes: z.number().int().min(1).max(480).optional(),
   });
   const labels = z.record(z.string(), z.string());
   const count = z.number().int().positive();
@@ -1354,18 +1359,21 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
+      finish_timeout_minutes: 30,
     },
     test: {
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
+      finish_timeout_minutes: 30,
     },
     merge: {
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
+      finish_timeout_minutes: 30,
     },
     research: {
       enabled: true,
@@ -1373,6 +1381,7 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
+      finish_timeout_minutes: 30,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -1385,6 +1394,7 @@ export const DEFAULT_CONFIG: Config = {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
+      finish_timeout_minutes: 30,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['design'],

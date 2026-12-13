@@ -570,6 +570,26 @@ describe('NodeRunDispatcher', () => {
     expect(mdb.repos.runs.get(plain.id)?.reason).toBe('agent finished');
   });
 
+  it('a run that ends itself after "Finish and stop" ends succeeded "finished on request" (VM-1713)', () => {
+    const exit = { type: 'run.exit' as const, exit_code: 0, oom: false, killed: false, at: '2026-11-25T18:05:00.000Z' };
+    const asked = mkRun({ status: 'running' } as never);
+    const finish_request = {
+      actor: 'owner',
+      reason: 'requested by owner',
+      task_key: 'VM-1',
+      at: '2026-11-25T18:00:00.000Z',
+      until: '2026-11-25T18:30:00.000Z',
+    };
+    mdb.repos.runs.update(asked.id, { stamps: { ...asked.stamps, finish_request } });
+    dispatcher.onExit(nodeId, { ...exit, run_id: asked.id, outcome: 'succeeded', reason: 'agent finished' });
+    expect(mdb.repos.runs.get(asked.id)).toMatchObject({ status: 'succeeded', reason: 'finished on request' });
+    // A failure keeps its own reason.
+    const failed = mkRun({ status: 'running' } as never);
+    mdb.repos.runs.update(failed.id, { stamps: { ...failed.stamps, finish_request } });
+    dispatcher.onExit(nodeId, { ...exit, run_id: failed.id, outcome: 'failed', reason: 'exit 1' });
+    expect(mdb.repos.runs.get(failed.id)).toMatchObject({ status: 'failed', reason: 'exit 1' });
+  });
+
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus('other-node', {

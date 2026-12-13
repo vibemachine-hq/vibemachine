@@ -52,6 +52,7 @@ export function runDeadline(
 }
 
 /**
+ * 409 `finish_requested` when a run asked to "Finish and stop" (VM-1713) asks for a task it has not claimed, else
  * 409 `context_limit` when a run past its context warning (VM-1679) asks for a task it has not claimed, else
  * 409 `too_late_in_run` when a work run near its deadline asks for a task it has not claimed (`taskId`; null = `task
  * next` found none of its own).
@@ -61,7 +62,9 @@ export function checkRunDeadline(
   project: Project,
   run:
     | (Pick<Run, 'mode' | 'started_at' | 'control' | 'task_ids'> & {
-        stamps?: (Pick<Run['stamps'], 'max_run_minutes'> & Partial<Pick<Run['stamps'], 'context_warn'>>) | null;
+        stamps?:
+          | (Pick<Run['stamps'], 'max_run_minutes'> & Partial<Pick<Run['stamps'], 'context_warn' | 'finish_request'>>)
+          | null;
       })
     | undefined,
   taskId: string | null,
@@ -69,6 +72,7 @@ export function checkRunDeadline(
 ): void {
   if (!run) return;
   if (taskId !== null && run.task_ids.includes(taskId)) return;
+  checkFinishRequest(run, taskId);
   // Past its context warning (VM-1679) a run finishes what it has and ends; a fresh run takes the next task.
   const warned = run.stamps && 'context_warn' in run.stamps ? run.stamps.context_warn : undefined;
   if (warned) {
@@ -91,4 +95,27 @@ export function checkRunDeadline(
       'over the tasks you have, write the run summary and end the run',
     { minutes_left: left, threshold: d.min_minutes_for_new_task },
   );
+}
+
+/**
+ * 409 `finish_requested` when a run asked to "Finish and stop" (VM-1713) asks for a task it has not claimed (`taskId`;
+ * null = `task next` found none of its own): it finishes the task it has and ends.
+ */
+export function checkFinishRequest(
+  run: { task_ids: readonly string[]; stamps?: Partial<Pick<Run['stamps'], 'finish_request'>> | null } | undefined,
+  taskId: string | null,
+): void {
+  if (!run) return;
+  if (taskId !== null && run.task_ids.includes(taskId)) return;
+  const finish = run.stamps && 'finish_request' in run.stamps ? run.stamps.finish_request : undefined;
+  if (finish) {
+    throw new HttpError(
+      409,
+      'finish_requested',
+      `this run was asked to finish and stop (${finish.reason}): take no new task; ` +
+        `${finish.task_key ? `finish ${finish.task_key}` : 'finish the task you have'} (tests, commit, push, ` +
+        '`vibem task review` or a handoff), write the run summary and end the run',
+      { requested_by: finish.actor, task_key: finish.task_key },
+    );
+  }
 }

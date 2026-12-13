@@ -17,7 +17,7 @@ import { gateHoldRun, pendingPreGates, type IntegrateItem, type MergeService } f
 import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
-import { checkRunDeadline } from '../tasks/deadline.js';
+import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
@@ -178,6 +178,8 @@ export function registerTaskRoutes(
       ...(lane ? { lane } : {}),
       explain: true,
     });
+    // Asked to "Finish and stop" (VM-1713): no new task, whatever else holds.
+    if (runId) checkFinishRequest(deps.repos.runs.get(runId) ?? undefined, next.task?.id ?? null);
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
       const run = deps.repos.runs.get(runId) ?? undefined;
@@ -240,6 +242,7 @@ export function registerTaskRoutes(
     // ones it finishes.
     if (name === 'start' && grant?.kind === 'run') {
       const run = deps.repos.runs.get(grant.run);
+      checkFinishRequest(run ?? undefined, task.id);
       const project = deps.repos.projects.get(task.project_id);
       if (project) {
         checkReviewGate(deps.repos, project, run ?? undefined, task.id);

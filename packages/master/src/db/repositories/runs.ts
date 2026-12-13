@@ -55,6 +55,8 @@ export interface RunInput {
 export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_at' | 'stamps'>> & {
   /** Merged into the stored stamps (only the given keys change). */
   stamps?: Partial<RunStamps>;
+  /** Stamps removed (VM-1713: a cancelled "Finish and stop"). */
+  unstamp?: (keyof RunStamps)[];
 };
 
 export interface RunListFilter {
@@ -180,12 +182,14 @@ export function runRepository({ db, newId, now }: RepoContext) {
     },
 
     update(id: string, patch: RunUpdate): RunRecord | undefined {
-      const { stamps, ...rest } = patch;
+      const { stamps, unstamp, ...rest } = patch;
       const values: Partial<RunRow> = defined(rest);
-      if (stamps) {
+      if (stamps || unstamp?.length) {
         const current = this.get(id);
         if (!current) return undefined;
-        values.stamps = { ...current.stamps, ...defined(stamps) };
+        const merged: Partial<RunStamps> = { ...current.stamps, ...defined(stamps ?? {}) };
+        for (const key of unstamp ?? []) delete merged[key];
+        values.stamps = merged;
       }
       if (!hasKeys(values)) return this.get(id);
       return withStamps(

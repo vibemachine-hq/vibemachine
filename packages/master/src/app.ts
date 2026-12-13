@@ -5317,6 +5317,11 @@ export async function buildApp({
           nodeLogService,
           () => inboxService,
           runService ? (node, active) => runService.nodeMemoryAccount(node, active) : undefined,
+          // Drain with "Finish and stop" (VM-1713).
+          runService
+            ? (run, actor) =>
+                runService.requestFinish(run, actor, `requested by ${actor === 'owner' ? 'owner' : actor} (node drain)`)
+            : undefined,
         );
         // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
         // orphan reaping when a node connects and every few minutes.

@@ -629,6 +629,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       subgroup: 'time',
     },
+    'modes.*.finish_timeout_minutes': {
+      label: 'Finish and stop limit ({1} runs)',
+      description:
+        'How long a {1} run asked to "Finish and stop" may take to finish its current task. After it the run gets ' +
+        'two minutes to commit and hand off, then it is stopped.',
+      control: minutes,
+      unit: 'min',
+      subgroup: 'time',
+    },
     'review.complete_parent_on': {
       label: 'Complete a parent task when its subtasks are',
       description:

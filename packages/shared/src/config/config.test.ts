@@ -33,18 +33,21 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'medium',
       max_run_minutes: 120,
+      finish_timeout_minutes: 30,
     });
     expect(c.modes.test).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 60,
+      finish_timeout_minutes: 30,
     });
     expect(c.modes.merge).toEqual({
       provider: 'claude',
       model: 'claude-sonnet-5-5',
       effort: 'low',
       max_run_minutes: 30,
+      finish_timeout_minutes: 30,
     });
     expect(c.modes.research).toEqual({
       enabled: true,
@@ -52,6 +55,7 @@ describe('defaults', () => {
       model: 'claude-opus-5-5',
       effort: 'high',
       max_run_minutes: 90,
+      finish_timeout_minutes: 30,
       concurrency: 1,
       max_tasks: 3,
       task_types: ['research'],
@@ -226,6 +230,7 @@ describe('resolveConfig layering and provenance', () => {
       model: 'claude-sonnet-5-5',
       effort: 'max',
       max_run_minutes: 120,
+      finish_timeout_minutes: 30,
     });
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 4096, disk_gb: 20, gpu: null },

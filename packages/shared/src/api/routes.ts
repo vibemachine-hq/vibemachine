@@ -2727,7 +2727,9 @@ const coreRoutes = defineRoutes({
   stopRun: {
     method: 'POST',
     path: '/runs/:id/stop',
-    summary: 'Stop a run: interrupt + grace period, or at once with `kill` (task 184)',
+    summary:
+      'Stop a run: interrupt + grace period, or at once with `kill` (task 184); `finish` = "Finish and stop" (VM-1713): ' +
+      'the run finishes its current task, takes no new one and ends; `cancel_finish` lifts it',
     tags: ['runs'],
     scopes: [O, C],
     params: IdParams,
@@ -4853,10 +4855,12 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/drain',
     summary:
       'Drain a node: no new runs and its active runs finish — `draining` until they ended, then `cordoned` ' +
-      '(`cordon_reason: drain`) until uncordoned (task VM-5)',
+      '(`cordon_reason: drain`) until uncordoned (task VM-5). `finish=1` (VM-1713) also asks each running task run ' +
+      'on it to "Finish and stop": finish its current task, take no new one, end',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
+    query: z.object({ finish: QueryFlag.optional() }),
     response: Node,
   },
   getTestMachines: {
