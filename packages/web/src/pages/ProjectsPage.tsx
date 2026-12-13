@@ -1,7 +1,7 @@
 /**
  * Projects list (task 62, DESIGN §5 `Projects` / `ProjectsPhone`): counters, status chips, sort, a table on desktop
  * (name + priority, status, current task, milestone progress, last run, tokens today) and cards on phones; the
- * New project dialog asks for a name (the slug preview uses the master's own rules) and offers the templates (VM-776).
+ * New project dialog shares the guided setup's new or existing repository form, provider choice and templates.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared';
@@ -18,11 +18,12 @@ import { usePins } from '../ui/pins.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
 import { TrashList, useTrash } from './settings/DeleteProject.js';
-import { DEFAULT_TEMPLATE_NAME, TemplatePicker } from './templates/Templates.js';
+import { DEFAULT_TEMPLATE_NAME } from './templates/Templates.js';
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from './FirstProjectFields.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -462,29 +463,33 @@ function MilestoneBar({ m }: { m: MilestoneView }) {
 }
 
 export function NewProjectDialog({ onClose }: { onClose: () => void }) {
-  const [name, setName] = useState('');
+  const [form, setForm] = useState<FirstProjectForm>({
+    source: 'new',
+    name: '',
+    url: '',
+    credential: null,
+    template: DEFAULT_TEMPLATE_NAME,
+    sample: false,
+  });
   // Git provider (decision 59, task 413): offered when there is a choice; the default is preselected.
   const providers = useGitProviders();
   const choices = (providers.data ?? []).filter((g) => g.kind !== 'none' || g.is_default);
   const [provider, setProvider] = useState('');
-  const [template, setTemplate] = useState(DEFAULT_TEMPLATE_NAME);
   const navigate = useNavigate();
   const client = useQueryClient();
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => input.current?.focus(), []);
+  const projectBody = firstProjectBody(form);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   const create = useMutation({
-    mutationFn: (n: string) =>
+    mutationFn: () =>
       api.ops.createProject({
         body: {
-          name: n,
+          ...('body' in projectBody ? projectBody.body : {}),
           ...(provider ? { git_provider: provider } : {}),
-          ...(template !== DEFAULT_TEMPLATE_NAME ? { template } : {}),
-        },
+        } as never,
       }),
     onSuccess: (p) => {
       void client.invalidateQueries({ queryKey: PROJECTS_KEY });
@@ -494,7 +499,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   });
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (name.trim()) create.mutate(name.trim());
+    if (!('problem' in projectBody)) create.mutate();
   };
   return (
     <div
@@ -522,28 +527,30 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             <X size={16} />
           </button>
         </div>
-        <label htmlFor="new-project-name" className="mb-1 block text-[12px] text-tx2">
-          Name
-        </label>
-        <input
-          id="new-project-name"
-          ref={input}
-          value={name}
-          maxLength={200}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Sync Music"
-          className="h-10 w-full rounded-md border border-bd bg-bg px-3 text-tx placeholder:text-tx3"
-        />
-        <p className="mt-1.5 text-[12px] text-tx3">
-          {name.trim() ? (
-            <>
-              Folder and repos: <span className="font-mono text-tx2">{slugify(name)}</span> · created automatically ·
-              rename any time
-            </>
-          ) : (
-            'Folder and repos are created automatically; rename any time.'
-          )}
-        </p>
+        <div className="flex flex-col gap-3">
+          <FirstProjectFields
+            form={form}
+            setForm={setForm}
+            problem={'problem' in projectBody ? projectBody.problem : null}
+            intro={false}
+            showSample={false}
+            autoFocusName
+            nameHint={
+              <p className="mt-1.5 text-[12px] text-tx3">
+                {form.source === 'existing' ? (
+                  'The repository will be attached to this project.'
+                ) : form.name.trim() ? (
+                  <>
+                    Folder and repos: <span className="font-mono text-tx2">{slugify(form.name)}</span> · created
+                    automatically · rename any time
+                  </>
+                ) : (
+                  'Folder and repos are created automatically; rename any time.'
+                )}
+              </p>
+            }
+          />
+        </div>
         {choices.length > 1 ? (
           <label className="mt-3 flex flex-col gap-1 text-[12px] text-tx2">
             Git provider
@@ -560,7 +567,6 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
             </select>
           </label>
         ) : null}
-        <TemplatePicker value={template} onChange={setTemplate} />
         <p className="mt-3 text-[12px] text-tx3">
           Or describe what you want to the{' '}
           <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
@@ -579,7 +585,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
           </button>
           <button
             type="submit"
-            disabled={!name.trim() || create.isPending}
+            disabled={'problem' in projectBody || create.isPending}
             className="h-9 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 disabled:opacity-50"
           >
             {create.isPending ? 'Creating…' : 'Create project'}
