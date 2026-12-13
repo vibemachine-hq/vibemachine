@@ -11,7 +11,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePageStatus } from '../../ui/StatusStrip.js';
 import { STATUS_ORDER } from '../../ui/status.js';
 import {
+  contextShare,
   contextThresholds,
+  type ContextLimit,
   type ActivityEvent,
   type ControllerPendingList,
   type MessageAttachment,
@@ -377,7 +379,7 @@ export function ControllerChat({
     if (!refreshConfig) return { window, threshold: null, source: null };
     // The controllers' context warning (VM-1679): tokens, or a share of the window when ≤ 1.
     const t = contextThresholds(refreshConfig, window);
-    const source = refreshConfig.warn > 1 ? 'tokens' : window ? 'share' : 'fallback';
+    const source = contextShare(refreshConfig.warn) === null ? 'tokens' : window ? 'share' : 'fallback';
     return { window, threshold: t.warn, source } as const;
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
@@ -1027,8 +1029,12 @@ export function refreshAfter(
 ): RefreshConfig | undefined {
   const c = (doc?.effective as { context_limits?: Record<string, { warn?: unknown; critical?: unknown }> } | undefined)
     ?.context_limits?.[kind];
-  if (!c || typeof c.warn !== 'number' || c.warn <= 0) return undefined;
-  return { warn: c.warn, critical: typeof c.critical === 'number' && c.critical > 0 ? c.critical : null };
+  // Tokens or a share like "40%" (VM-1730).
+  const limit = (v: unknown): ContextLimit | null =>
+    (typeof v === 'number' && v > 0) || (typeof v === 'string' && contextShare(v) !== null) ? v : null;
+  const warn = limit(c?.warn);
+  if (warn === null) return undefined;
+  return { warn, critical: limit(c?.critical) };
 }
 
 /** The controller model of the next session (VM-708). */
@@ -1050,10 +1056,10 @@ export function controllerModel(doc: { effective?: unknown } | undefined): NextM
   };
 }
 
-/** The context thresholds of a controller session (VM-1679): tokens, or a share of the window when ≤ 1. */
+/** The context thresholds of a controller session (VM-1679): tokens, or a share of the window (`"40%"`, VM-1730). */
 export interface RefreshConfig {
-  warn: number;
-  critical: number | null;
+  warn: ContextLimit;
+  critical: ContextLimit | null;
 }
 
 /**

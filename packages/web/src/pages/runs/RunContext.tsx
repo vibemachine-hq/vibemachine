@@ -4,10 +4,10 @@
  * over and ends ("context limit"); past critical it gets a soft stop.
  */
 import { useQuery } from '@tanstack/react-query';
-import { contextKind, contextThresholds, type Project, type Run } from '@vibem/shared';
+import { contextKind, contextThresholds, type ContextLimit, type Project, type Run } from '@vibem/shared';
 import { api } from '../../lib/api.js';
 
-type Limits = { warn: number; critical: number | null };
+type Limits = { warn: ContextLimit; critical: ContextLimit | null };
 
 const k = (n: number) => `${Math.round(n / 1000)}k`;
 

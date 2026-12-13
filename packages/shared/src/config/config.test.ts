@@ -463,6 +463,11 @@ describe('contextThresholds (task VM-1679)', () => {
     expect(contextThresholds(t, 200_000)).toEqual({ warn: 160_000, critical: 190_000 });
     expect(contextThresholds(t, null)).toEqual({ warn: 400_000, critical: 700_000 });
     expect(contextThresholds({ warn: 0.5, critical: 0.9 }, 1_000_000)).toEqual({ warn: 500_000, critical: 900_000 });
+    // VM-1730: a share is written "50%".
+    expect(contextThresholds({ warn: '50%', critical: '92.5%' }, 1_000_000)).toEqual({
+      warn: 500_000,
+      critical: 925_000,
+    });
     expect(contextThresholds({ warn: 0.5, critical: null }, null)).toEqual({
       warn: CONTEXT_FALLBACK_WINDOW / 2,
       critical: null,

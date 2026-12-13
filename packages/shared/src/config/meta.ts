@@ -184,7 +184,9 @@ export type SettingControl =
   | { kind: 'timezone' }
   /** Records and complex values. */
   | { kind: 'json' }
-  | { kind: 'text'; multiline?: boolean };
+  | { kind: 'text'; multiline?: boolean }
+  /** A context threshold (VM-1730): a number with its unit picked beside it, tokens or `%` of the context window. */
+  | { kind: 'context' };
 
 export type SettingControlKind = SettingControl['kind'];
 
@@ -411,23 +413,23 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'context_limits.*.warn': {
       label: 'Context warning ({1})',
       description:
-        "When a {1} session's context is getting long: tokens, or a share of the model's context window when 1 or " +
-        'less. A work run past it finishes its step, commits, pushes, hands over and ends (succeeded, "context ' +
-        'limit"; a fresh run continues from the handoff) and takes no new task; a controller is refreshed with a ' +
-        'summary once idle. Tokens are capped at 80 % of a known window.',
-      control: num(0.05),
-      unit: 'tokens',
+        'When a {1} session\'s context is getting long: in tokens, or in % of the model\'s context window ("40%"). ' +
+        'A work run past it finishes its step, commits, pushes, hands over and ends (succeeded, "context limit"; a ' +
+        'fresh run continues from the handoff) and takes no new task; a controller is refreshed with a summary once ' +
+        'idle. Tokens are capped at 80 % of a known window.',
+      control: { kind: 'context' },
+      example: '300000 or "40%"',
       related: ['context_limits.*.critical'],
     },
     'context_limits.*.critical': {
       label: 'Context critical ({1})',
       description:
         'Past this a {1} session is wrapped up now: a work run gets a soft stop (a few minutes to hand over, not a ' +
-        'failure), a controller is refreshed right after its current turn. Tokens or a share as above, capped at ' +
-        '95 % of a known window; empty = no critical threshold.',
-      control: num(0.05),
+        'failure), a controller is refreshed right after its current turn. Tokens or % of the window as above, ' +
+        'tokens capped at 95 % of a known window; empty = no critical threshold.',
+      control: { kind: 'context' },
+      example: '600000 or "80%"',
       nullLabel: 'none',
-      unit: 'tokens',
       related: ['context_limits.*.warn'],
     },
     'model_policy.rules': {
