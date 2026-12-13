@@ -728,7 +728,8 @@ id, key, project_id, title, description, acceptance (list of strings), type (fea
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
-parallelism — VM-1643, §17.35), mode (dev|test|any), requirements (placement constraints, devices),
+parallelism — VM-1643, §17.35), verification (text, optional: extra checks on top of the standard verification,
+VM-1746), mode (dev|test|any), requirements (placement constraints, devices),
 size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
@@ -796,7 +797,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
-  and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
+  and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
+  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
@@ -836,6 +841,16 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
   `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
   rejected.
+- **Extra verification checks** (task VM-1746, owner 2026-12-13): a task's `verification` field (set by the owner,
+  controllers and runs: `vibem task add|set --verify <text>`, MCP, the task form) lists checks on top of the standard
+  verification (project rules, verification level, path map), one per line. Empty: the run verifies the standard
+  way and its prompt is unchanged. Filled: dev and test runs see it in their task block ("Verification (on top of the
+  standard checks; report each one in the handoff…)"), the test queue and `vibem next`, and report each check in the
+  handoff — done, or not possible and why. A test run's `verify` of such a task needs every check reported in the
+  task's handoff or the verify note: the check repeated (whitespace, case and backticks aside) or all its anchors
+  named (backticked parts, words that look like a path, file, command or measure — `scripts/cluster-it.sh`, `390`);
+  else 409 `verification_unreported` `{task, missing}`. The owner, controllers and other run modes are not gated.
+  The task drawer shows the field below the acceptance criteria.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.
@@ -847,7 +862,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
   (30-minute grace for tasks moved by hand). **Unmerged review work (VM-632):** a branch is merged only after a
   succeeded, stopped or limited run, so when a `dev` or `merge` run ends `lost` or `failed`, its tasks in `review`
-  (held by no other active run) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
+  (held by no other active run, and not merged on review by that run — those are in the merge branch already and stay
+  test work, VM-1789) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
   why it ended and the branch it pushed, if any (`task.updated`, `data.action: released`, `from: review`). A merge task
   is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
@@ -2416,10 +2432,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   - `act`: a new cause goes to the project controller as a message (queued for its usage limit like any controller
     message). Platform-level failures go to the global controller: a lost run, a failed controller session, a
     failure in an internal project, or a failed `placement`, `dispatch`, `secrets`, `tools`, `image` or `container`
-    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; a
-    platform or code bug → file it; the task's own problem → reopen it with a note; configuration → propose the fix
-    to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
-    "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
+    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; the
+    task's own problem → reopen it with a note; configuration → propose the fix to the owner; a platform-level cause
+    (VibeMachine itself, the node, the runtime) → report it, which ends as the owner's notice with the cause and the
+    facts; else none (VM-1733: the message no longer tells controllers to file VibeMachine bugs). It then reports with
+    `vibem diagnosis done <id> --outcome retry|reopen|fix|report|none -m "<one line>" [--ref <KEY>]`; `bug` (with
+    `--ref`) stays accepted for a controller that files bugs with a custom skill of its own (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
     owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
     failed run's tasks and the ref. At most 6 (`DIAGNOSES_PER_HOUR`) new causes per project go to a controller
     in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
@@ -2485,7 +2503,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
   reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
   `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
-  `error` naming `vibem run push`. A merged repo is recorded on the task
+  `error` naming `vibem run push`. The named commit must be a commit of that branch — its tip or an ancestor (VM-1788:
+  the secret scan and the untrusted hold look at the run's own branch, so a commit of another branch would land
+  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
@@ -2857,7 +2877,11 @@ event's `data.placement`.
   runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
   `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
   without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
-  is VM-1809, its display VM-1810.
+  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
+  one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
+  (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the
+  hour, yellow within three hours.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
@@ -3195,8 +3219,9 @@ event's `data.placement`.
   tz?}`, fires once at the next match (the master stores it as `at`); `pushed:<run>` / `ended:<run>` → `run_pushed`
   (a `run.pushed`, or a `run.agent_push` with result ok, after it was registered) / `run_ended`; `review:` /
   `verified:` / `done:<KEY>` → `task_review|task_verified|task_done` (the task is at that status or past it; review <
-  verified < done); `merged:<KEY>` → `task_merged` (a `run.merged` after it was registered of a run working on the
-  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
+  verified < done); `merged:<KEY>` → `task_merged` (after it was registered: the task's own `task.merged` — the
+  per-task merge on review, VM-1603/VM-1790 — or a `run.merged` of a run working on the task; or the task is verified
+  or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
   `project_id`), else the session's, and for the global controller without one its **global** pipelines);
@@ -3421,6 +3446,17 @@ routing stays in Settings.
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
   and opens that chat; the controller explains and answers the item only when the owner tells it to.
+- **Needs me** (task VM-1752): one screen for every open owner action of every project, first in the navigation and
+  the first phone tab, with a count badge — the inbox items that wait for the owner (questions, decisions, approvals,
+  assumptions, owner checks, proposals, blocked, health, limits, nodes; not notices, digests, updates, stale or muted
+  items) and the pending chat requests the owner answers (text, secret, questions, form, owner action, plan, diff,
+  login). Most blocking first (the asker's `blocking`, or a live dev/test/merge run waiting on it), then urgent, then
+  newest. Each card names what it blocks (its open tasks, the live run or the chat session, the node, else the
+  project's work for blocking and health items), the recommended answer (the asker's, else the default) and its answer
+  controls in place (an inbox card's options and ReasonDialog; a chat request's own window); filters by project and
+  kind. **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
+  assumptions with a recommended or default answer that is not a no) after one confirmation — never approvals, owner
+  checks or chat requests. The Inbox and the chats stay; every card opens its item there. API `GET /needs-me`.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
   changes (audit).
 - **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).
@@ -3940,12 +3976,15 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
 - **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (skill
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
-  `file-bug` (task VM-890: reproduce, evidence with ids, duplicate search, file, two lines to the owner; code only
-  when the evidence does not show the cause, VM-1427; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
   `pipeline-planning` (task VM-992, §17.45: read what exists, ask only the missing target, trigger and secrets in one
   window, draft the §17.45.1 YAML with command steps, add it disabled and dry-run it, show the plan as a `diff` window,
   enable it after the owner's OK, offer a first manual run);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
+  No built-in skill files VibeMachine bugs (owner 2026-12-13, task VM-1733; it was `file-bug`, VM-890): an instance
+  that wants one keeps a custom skill of its own, which resolves by name like any custom skill. At master start a
+  stored `skills.controller` equal to the old default (with `file-bug`) loses that name with a notice, unless a
+  custom `file-bug` skill answers for the layer; other lists stay, and a name no skill answers to shows in
+  `GET /config/check`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
   `owner-checks` (global controller, task VM-460) is how the danger session runs "Owner check needed" items and
@@ -3966,8 +4005,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`, `file-bug`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
-  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug`, `pipeline-planning` and `chat-files` (the last three kept when the owner's global `skills.controller` list drops them)
+  `troubleshoot-runs`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
+  `project-setup`, `node-and-accounts`, `owner-checks`, `pipeline-planning` and `chat-files` (the last two kept when the owner's global `skills.controller` list drops them)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -4025,7 +4064,7 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
    Duplicate search (task VM-891): `GET /search` also takes `open=true` / `status=<list>` (tasks and inbox items) and
    `match=any` (a hit shares at least about half the distinct words, stop words out, more shared words first);
    `vibem task similar "<draft title>" [-d @draft.md]` lists a project's open tasks most like a draft before a bug is
-   filed (skill `file-bug`).
+   filed.
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)
@@ -5024,7 +5063,9 @@ on the What's new card; a failure also opens an urgent one-shot `health` item `w
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
-(a run waited for `running` that ended, a failed provisioning step). The same waits are `POST /wait` (MCP `wait_for`)
+(a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
+and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
+`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 

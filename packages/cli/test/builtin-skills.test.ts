@@ -33,7 +33,6 @@ describe('built-in skills', () => {
     expect(BUILTIN_SKILLS.map((s) => s.name).sort()).toEqual(
       [
         'chat-files',
-        'file-bug',
         'inbox-triage',
         'merge-resolution',
         'node-and-accounts',

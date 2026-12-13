@@ -4004,7 +4004,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in a `diff` window, then `vibem pipeline set <name> --enable` on approval, or `vibem pipeline rm` on a rejection.
   The draft is visible on the Pipelines page as disabled meanwhile. A dry-run endpoint for unsaved YAML was not added:
   the saved draft also gives the owner the editor's view and history. The skill is a `skills.controller` default and a
-  global controller skill (kept when the owner's own list drops it, like `file-bug`).
+  global controller skill (kept when the owner's own list drops it).
 - **2026-12-07 — VibeMachine updates itself through a pipeline that survives its own restart (task VM-1025).** The
   master that runs the pipeline is the one being replaced, and a run interrupted by a restart failed (a deploy step
   must never run twice unasked). Steps now take `resume_after_restart`: only a step that is safe to repeat (a wait,
@@ -5120,6 +5120,24 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in-app Settings pages show the same descriptions). Lockfiles, vitest snapshots, the migration journal and
   `perf/baseline.json` stay committed (the tree needs them to install, test and build); AGENTS.md and the merge rules
   prompt say how each is regenerated in a merge instead.
+- 2026-12-13 (owner request, task VM-1752): **'Needs me' is one queue of every open owner action and the first entry
+  of the navigation.** Owner actions were spread over the inbox (questions, decisions, approvals, assumptions), owner
+  checks, chat request windows and health items. One screen (`/needs-me`, `GET /needs-me`) lists them across projects,
+  most blocking first, each with what it blocks, the recommended answer and its answer in place; *Accept all
+  recommended* reuses the inbox's bulk `accept_recommended` rules, so it never takes approvals, owner checks or chat
+  requests. It is the first sidebar entry and the first phone tab with a count badge; to keep five phone tabs the Inbox
+  moved to More (it stays as it was, with its own badge in the sidebar). Chat requests are not accepted in bulk: none
+  of their kinds has a single recommended answer that is safe to send unseen.
+- 2026-12-13 (task VM-1746): **a task's extra verification checks count as reported by text, not by a checklist.**
+  The owner asked for a `verification` field whose checks dev and test runs must report in the handoff, and for test
+  runs not to verify a task whose checks are unreported. A structured per-check result (a list of done/not-possible
+  records) would need a new API, CLI and UI for each check and would break every time someone rewords a check. The
+  handoff is already where runs report, so the master matches it: a check counts as reported when the handoff or the
+  verify note repeats it (whitespace, case and backticks aside) or names all its anchors — the backticked parts and
+  the words that look like a path, file, command or measure. That keeps runs free to write "cluster-it.sh: green" or
+  "390 px: not possible, no browser" while a forgotten check still stops `verify` with 409 `verification_unreported`
+  naming it. A check without anchors must be repeated. Only test runs are gated; the owner and controllers verify as
+  they see fit.
 - 2026-12-13 (task VM-1784, part 1 of VM-1723, owner plan 2026-12-13): **`workflow.mode: direct | parallel` with
   `workflow.max_dev_runs` (default 8) and `workflow.max_merge_test_runs` (default 2) replaces `parallel.dev_runs`,
   `parallel.tests` and `parallel.test_sessions`; all owner-only.** Choices made here: the owner named one "max
@@ -5131,3 +5149,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `workCycle(config)` (`@vibem/shared`). Until VM-1785/VM-1786 land, direct means today's one stream with tests
   exclusive and no automatic parallel runs, parallel today's automatic parallelism with tests beside dev; the strict
   dev → merge → test phases and merge runs beside dev come with them. `cycle.*` stays until VM-1785.
+- 2026-12-13 (task VM-1733, owner decision 2026-12-13): **No platform-bug filing in the product.** The built-in
+  `file-bug` skill, its `skills.controller` default and global controller entry, and the global controller harness
+  section "Finding and filing VibeMachine bugs" are gone (its read-only source and duplicate-search lines stay as
+  "Tasks for projects and other projects' code"). Failure diagnosis no longer says "a platform or code bug → file
+  it": a platform-level cause ends with outcome `report` (the owner's notice with the cause and the facts); `bug`
+  with `--ref` stays accepted for a controller that has a custom bug-filing skill. Choice made here: the migration
+  of a stored `skills.controller` equal to the old default runs only in the master's startup sweep, and leaves the
+  list alone when a custom `file-bug` skill answers for that layer: the owner's instance pins exactly the old default
+  next to its custom `file-bug`, and stripping it there would undo the owner's setup. Patches are taken as written
+  (the shared `migrateConfigLayer` also runs on reads and patches, where it cannot see the skills table).

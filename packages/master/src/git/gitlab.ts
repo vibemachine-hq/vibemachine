@@ -17,6 +17,7 @@ import {
   serverMessage,
   sleep,
   type JsonResponse,
+  notOnHead,
 } from './provider-http.js';
 import {
   GitProviderError,
@@ -331,11 +332,14 @@ export class GitLabProvider implements GitProvider {
     if (input.sha) {
       // A given commit of `head` (VM-1438: what a gate tested, the branch may have moved on): a merge request merges
       // branches only, so a temporary branch at the commit is merged and removed again.
-      if ((await this.branchHead(input.repo, input.head)) === null) {
-        return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
-      }
+      const tip = await this.branchHead(input.repo, input.head);
+      if (tip === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
       const sha = await this.commitSha(input.repo, input.sha);
       if (sha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+      // VM-1788: only a commit of `head` (its tip or an ancestor: it has no commit the tip lacks), never one of another
+      // branch.
+      if (sha !== tip && (await this.compare(project, tip, sha))?.commits !== 0)
+        return { status: 'missing', message: notOnHead(input.sha, input.head, input.repo) };
       const temp = mergeBranchAt(sha);
       await this.deleteBranch(project, temp);
       await this.request('POST', `${project}/repository/branches?branch=${enc(temp)}&ref=${enc(sha)}`);

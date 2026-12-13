@@ -15,12 +15,13 @@ import {
   type JsonObject,
   type Project,
 } from '@vibem/shared';
+import { isDeepStrictEqual } from 'node:util';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { NOTICE_OK } from '../inbox/notice.js';
 
 export interface ConfigSweepDeps {
-  repos: Pick<Repositories, 'config' | 'projects' | 'inbox'>;
+  repos: Pick<Repositories, 'config' | 'projects' | 'inbox' | 'skills'>;
   events?: Pick<EventBus, 'publish'> | undefined;
   transaction: <T>(fn: () => T) => T;
   now: () => number;
@@ -68,6 +69,51 @@ function compactionChange(path: string, before: unknown): ConfigLayerChange {
   };
 }
 
+/** The default `skills.controller` before VM-1733 removed the built-in `file-bug` skill. */
+export const OLD_CONTROLLER_SKILLS: readonly string[] = [
+  'roadmap-planning',
+  'project-config',
+  'inbox-triage',
+  'troubleshoot-runs',
+  'file-bug',
+  'pipeline-planning',
+  'chat-files',
+];
+
+/**
+ * VM-1733: a layer whose `skills.controller` is exactly the old default loses `file-bug` (the built-in is gone),
+ * unless a custom skill of that name answers for the layer (global, or the project's own): then the list is the
+ * owner's pin for it and stays. Other lists stay as they are (an unknown name shows in `GET /config/check`). Only the
+ * startup sweep does this — it needs the skills table, and a patch the owner sends is taken as written.
+ */
+function migrateControllerSkills(
+  deps: ConfigSweepDeps,
+  project: Project | null,
+  doc: unknown,
+): { doc: unknown; changes: ConfigLayerChange[] } {
+  const skills = (doc as { skills?: { controller?: unknown } } | null | undefined)?.skills;
+  if (!skills || !isDeepStrictEqual(skills.controller, OLD_CONTROLLER_SKILLS)) return { doc, changes: [] };
+  const custom = [
+    ...deps.repos.skills.list({ project_id: null }),
+    ...(project ? deps.repos.skills.list({ project_id: project.id }) : []),
+  ].some((s) => s.name === 'file-bug');
+  if (custom) return { doc, changes: [] };
+  const controller = OLD_CONTROLLER_SKILLS.filter((n) => n !== 'file-bug');
+  return {
+    doc: { ...(doc as JsonObject), skills: { ...skills, controller } },
+    changes: [
+      {
+        key: 'skills.controller',
+        value: skills.controller,
+        use: 'skills.controller',
+        note:
+          '`skills.controller`: the built-in skill `file-bug` was removed from VibeMachine (VM-1733); the list ' +
+          'is the new default without it (a custom skill named `file-bug` would be kept)',
+      },
+    ],
+  };
+}
+
 function sweepLayer(
   deps: ConfigSweepDeps,
   layer: 'global' | 'project',
@@ -75,9 +121,14 @@ function sweepLayer(
   stored: unknown,
 ): SweptLayer | null {
   const migrated = migrateConfigLayer(stored);
+  const skills = migrateControllerSkills(deps, project, migrated.doc);
   // Settings v2 (VM-1683): a group the layer sets the same for every mode keeps one default — only differences.
-  const { doc, compacted } = compactModeCopies(migrated.doc);
-  const changes = [...migrated.changes, ...compacted.map((path) => compactionChange(path, migrated.doc))];
+  const { doc, compacted } = compactModeCopies(skills.doc);
+  const changes = [
+    ...migrated.changes,
+    ...skills.changes,
+    ...compacted.map((path) => compactionChange(path, skills.doc)),
+  ];
   if (changes.length === 0) return null;
   return deps.transaction(() => {
     if (project) deps.repos.projects.update(project.id, { config_overrides: doc as JsonObject });

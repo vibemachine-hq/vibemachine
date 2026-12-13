@@ -176,6 +176,7 @@ import {
   DbSqlRequest,
   DbSqlResult,
 } from '../schemas/dbmaint.js';
+import { NeedsMeList } from '../schemas/needs-me.js';
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
 import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
 import { DIAGNOSIS_KINDS, DIAGNOSIS_STATUSES, Diagnosis, DiagnosisOutcomeRequest } from '../schemas/diagnosis.js';
@@ -1828,6 +1829,20 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     query: InboxListQuery,
     response: listOf(InboxItem),
+  },
+  getNeedsMe: {
+    method: 'GET',
+    path: '/needs-me',
+    summary:
+      "The 'Needs me' queue (task VM-1752): every open owner action across projects — inbox items that wait for the " +
+      'owner (questions, decisions, approvals, assumptions, owner checks, proposals, blocked, health, limits, nodes; ' +
+      'not stale, not muted) and pending chat requests the owner answers (plans, diffs, owner actions, sign-ins, ' +
+      'secrets, forms) — most blocking first, then most urgent, then newest, each with what it blocks, the ' +
+      'recommended answer and whether accept-all takes it (never approvals, owner checks or chat requests: they are ' +
+      'answered one by one; accept-all = POST /inbox/bulk accept_recommended with the accepted ids)',
+    tags: ['inbox'],
+    scopes: [O],
+    response: NeedsMeList,
   },
   createInboxItem: {
     method: 'POST',

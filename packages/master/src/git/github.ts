@@ -19,6 +19,7 @@ import {
   providerBaseUrl,
   serverMessage,
   type JsonResponse,
+  notOnHead,
 } from './provider-http.js';
 import {
   GitProviderError,
@@ -523,6 +524,12 @@ export class GitHubProvider implements GitProvider {
     // VM-1405: a given commit of `head` (what a gate tested) instead of its tip; the ref moves and merges use the sha.
     const headSha = input.sha ? await this.commitSha(input.repo, input.sha) : tip;
     if (headSha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+    // VM-1788: only a commit of `head` (its tip or an ancestor: the tip is ahead of it), never one of another branch.
+    if (headSha !== tip) {
+      const onHead = await this.compare(repo, headSha, tip);
+      if (onHead?.status !== 'ahead' && onHead?.status !== 'identical')
+        return { status: 'missing', message: notOnHead(input.sha!, input.head, input.repo) };
+    }
     const headRef = input.sha ? headSha : input.head;
     const baseSha = await this.branchHead(input.repo, input.base);
     const drop = async () => {

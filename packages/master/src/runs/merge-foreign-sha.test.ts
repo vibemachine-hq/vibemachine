@@ -1,20 +1,19 @@
-// Bug hunt 2026-12-13 (git): the per-task merge on review (VM-1603) merges whatever commit the run names in
-// `integrate: [{repo, sha}]`, with no check that the commit is on the run's own branch. SPEC §6.5: "merges that commit
-// [of the run branch] into merge_to"; the secret scan and the untrusted hold look at the run's own branch only, so a
-// commit of another run's branch (e.g. an untrusted run held for the owner) lands on merge_to without that hold/scan.
-// Real git (BuiltinGitProvider, bare repo in a temp dir).
+// VM-1788 (bug hunt 2026-12-13, git-integrate-foreign-sha): the per-task merge on review (VM-1603) merged whatever
+// commit the run named in `integrate: [{repo, sha}]`. SPEC §6.5: it merges a commit of the run branch; the secret scan and
+// the untrusted hold look at the run's own branch only, so a commit of another run's branch (e.g. an untrusted run held
+// for the owner) must not land on merge_to. Real git (BuiltinGitProvider, bare repo in a temp dir).
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Project, Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { BuiltinGitProvider } from '../../../../packages/master/src/git/builtin.js';
-import { MergeService } from '../../../../packages/master/src/runs/merge.js';
-import { TaskService } from '../../../../packages/master/src/tasks/service.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { BuiltinGitProvider } from '../git/builtin.js';
+import { MergeService } from './merge.js';
+import { TaskService } from '../tasks/service.js';
+import { memoryDb } from '../../test/db.js';
 
 const gitEnv = {
   ...process.env,

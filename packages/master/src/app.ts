@@ -185,6 +185,8 @@ import {
 import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
+import { registerNeedsMeRoutes } from './api/needs-me.js';
+import { needsMe } from './inbox/needs-me.js';
 import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
 import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
@@ -1718,6 +1720,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  /** Chat requests (VM-994), built with the run routes below; the 'Needs me' queue (VM-1752) lists their pending ones. */
+  let chatRequestsRef: ChatRequests | undefined;
   /** Auto mirror pushes after merges and pipeline-written refs (VM-1389: the pipeline git target reports to it). */
   let mirrorTriggersRef: MirrorTriggers | undefined;
   // The Telegram channel (task VM-842): the inbox asks it whether a chat turn from Telegram runs.
@@ -4378,6 +4382,15 @@ export async function buildApp({
         }
         // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
         runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
+        // The 'Needs me' queue (VM-1752): open owner actions of every project, chat requests included.
+        registerNeedsMeRoutes(api, { repos: db.repos }, () =>
+          needsMe({
+            repos: db.repos,
+            openInbox: () => inbox.list({ status: 'open' }, null, 'owner'),
+            pendingRequests: () => chatRequestsRef?.pendingForOwner() ?? [],
+            now,
+          }),
+        );
         registerInboxRoutes(
           api,
           { repos: db.repos },
@@ -5755,6 +5768,7 @@ export async function buildApp({
           },
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        chatRequestsRef = chatRequests;
         app.decorate('ownerOnlyCards', new OwnerOnlyCards({ repos: db.repos, requests: chatRequests }));
         // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
         if (artifactService) {
