@@ -147,7 +147,7 @@ const BOLD = /\*\*(?=[^\s*])([^*]*?[^\s*])\*\*/g;
  * The half of a bold pair the snippet cut off (VM-1823): a closing `**` glued to the end of a word (`…done** (1)`) or
  * an opening one glued to the start of one. Globs (`src/**`) and spaced asterisks (`2 ** 3`) are not markers.
  */
-const CUT_BOLD = /(?<=[^\s*/])\*\*(?=[\s.,;:!?)\]\uE000\uE001]|$)|(?<=^|[\s(\[…\uE000\uE001])\*\*(?=[^\s*/])/g;
+const CUT_BOLD = /(?<=[^\s*/])\*\*(?=[\s.,;:!?)\]\uE000\uE001]|$)|(?<=^|[\s([…\uE000\uE001])\*\*(?=[^\s*/])/g;
 
 export interface SnippetPart {
   text: string;
