@@ -835,10 +835,7 @@ export function smokeLines(r: LiveSmokeReport): string[] {
           : (x.error ?? '');
     return `${mark[x.status]} ${x.provider.padEnd(11)} ${what}${x.status === 'ok' || x.status === 'failed' ? ` (${x.ms} ms)` : ''}`;
   });
-  lines.push(
-    '',
-    `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused`,
-  );
+  lines.push('', `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused`);
   if (r.skipped)
     lines.push('store test-account tokens with: vibem secret set <NAME> (see the owner check in the inbox)');
   return lines;

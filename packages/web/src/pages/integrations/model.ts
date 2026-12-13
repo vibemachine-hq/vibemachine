@@ -405,16 +405,7 @@ export function presetLabel(label: string, provider: string): string {
 }
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
-const NO_URL = new Set([
-  'webpush',
-  'claude',
-  'codex',
-  'telegram',
-  'discord',
-  'slack',
-  'dockerhub',
-  'ghcr',
-]);
+const NO_URL = new Set(['webpush', 'claude', 'codex', 'telegram', 'discord', 'slack', 'dockerhub', 'ghcr']);
 /** Providers whose usual address is fixed. */
 const DEFAULT_URL: Readonly<Record<string, string>> = {
   github: 'https://github.com',
@@ -602,13 +593,7 @@ export function dialogSaysRouteIt(kind: string, entry: Pick<Integration, 'kinds'
  * external secret ref there (`external_ref_not_allowed`, VM-852) until their migration. Mirrors the master's
  * `LEGACY_CREATE_PROVIDERS`.
  */
-const LEGACY_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set([
-  'claude',
-  'codex',
-  'gitea',
-  'github',
-  'gitlab',
-]);
+const LEGACY_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['claude', 'codex', 'gitea', 'github', 'gitlab']);
 
 /**
  * Whether an integration's credential may be an external secret ref (VM-1194, SPEC §17.44.4): not a secrets

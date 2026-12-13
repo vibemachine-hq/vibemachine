@@ -138,7 +138,10 @@ describe('master settings export / import (VM-1543)', () => {
     expect(item(done.body, 'gem')).toMatchObject({ action: 'created' });
     expect(item(done.body, 'steamdeck')).toMatchObject({ action: 'updated' });
     const integrations = (await dst.call<{ items: Integration[] }>('GET', '/integrations')).body.items;
-    expect(integrations.find((i) => i.name === 'gem')).toMatchObject({ enabled: true, auth: { secret: 'ANTHROPIC_KEY' } });
+    expect(integrations.find((i) => i.name === 'gem')).toMatchObject({
+      enabled: true,
+      auth: { secret: 'ANTHROPIC_KEY' },
+    });
     // Restricted to a project this master does not have yet: disabled, unrestricted until the owner sets it.
     expect(integrations.find((i) => i.name === 'shop-alerts')).toMatchObject({ enabled: false, allowed_projects: [] });
     expect(dst.db.repos.accounts.getByName('gem')).toMatchObject({ priority: 5, color: 3, secret: 'ANTHROPIC_KEY' });

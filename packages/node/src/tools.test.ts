@@ -9,7 +9,6 @@ import { NodeDataDir } from './data-dir.js';
 import {
   compareVersions,
   npmRegistry,
-  TOOL_CATALOG,
   ToolManager,
   toolSessionEnv,
   type ToolInstaller,
@@ -299,7 +298,6 @@ describe('optional tools out of the image (task 288)', () => {
     });
     expect(toolSessionEnv('codex', '/x')).toEqual({});
   });
-
 
   it('the container installer runs npm and the post-install step in one container with TOOL_DIR', async () => {
     const { FakeRuntime } = await import('@vibem/shared/testing');

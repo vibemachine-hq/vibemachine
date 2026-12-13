@@ -5299,4 +5299,3 @@ describe('commandRuns (VM-966)', () => {
     expect(commandRuns('anything', '   ')).toBe(false);
   });
 });
-

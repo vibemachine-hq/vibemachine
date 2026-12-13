@@ -533,7 +533,8 @@ function migrateRemovedProviders(out: Record<string, unknown>, changes: ConfigLa
   if (isPlainObject(limits) && isPlainObject(limits.fallback)) {
     const fallback: Record<string, unknown> = {};
     for (const [mode, p] of Object.entries(limits.fallback)) {
-      if (isRemovedProvider(p)) drop(`limits.fallback.${mode}`, p, `${REMOVED_WHY}; the fallback of the layer below applies`);
+      if (isRemovedProvider(p))
+        drop(`limits.fallback.${mode}`, p, `${REMOVED_WHY}; the fallback of the layer below applies`);
       else fallback[mode] = p;
     }
     next = { ...next, limits: { ...limits, fallback } };

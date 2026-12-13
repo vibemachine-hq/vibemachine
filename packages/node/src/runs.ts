@@ -17,12 +17,7 @@ import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
-import {
-  harnessOf,
-  renderMcpConfig,
-  type McpFormat,
-  type RenderedMcpConfig,
-} from '@vibem/agent-adapters';
+import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
   RunLogState,
   RunLogStep,
@@ -2377,11 +2372,7 @@ export class RunExecutor {
     if (!this.channel) return Promise.reject(new Error('the node channel is not ready'));
     if (this.active.has(run.id)) return Promise.reject(new Error(`run ${run.id} is already active on this node`));
     if (!runAdapter(this.opts.adapters, run)) {
-      return Promise.reject(
-        new Error(
-          `no ${run.provider} adapter on this node`,
-        ),
-      );
+      return Promise.reject(new Error(`no ${run.provider} adapter on this node`));
     }
     if (run.runtime === 'host' && !this.opts.hostRuntime) {
       return Promise.reject(new Error('this node has no host runtime (systemd as root, VIBEM_HOST_RUNTIME)'));
