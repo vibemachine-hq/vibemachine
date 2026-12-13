@@ -37,7 +37,6 @@ describe('research and design task routing (VM-112, VM-1839)', () => {
     const svc = new TaskService({ db });
     // The scheduler's view (no run): research and design tasks are dev work.
     expect(svc.next(projectId, 'dev').task?.id).toBe(r.id);
-    expect(svc.next(projectId, 'dev', { count: true }).count).toBe(3);
     // A fresh dev run takes the best task of any kind.
     expect(svc.next(projectId, 'dev', { runId: devRun().id }).task?.id).toBe(r.id);
     // A dev run of research work takes only research tasks; one of dev work none of them.

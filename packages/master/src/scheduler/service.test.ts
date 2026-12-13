@@ -1,7 +1,7 @@
 // Scheduler (task 48): simulation with fake nodes (node records + a connected set), a real RunService without a
 // dispatcher (started runs stay queued = active) and the real mode choice over tasks.
 import { randomBytes } from 'node:crypto';
-import { nodeSetting, resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
+import { resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
