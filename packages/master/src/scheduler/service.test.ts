@@ -1967,13 +1967,13 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
     expect(svc.next(p.id, 'test', { runId: b.id }).task).toBeNull();
   });
 
-  it('max_merge_test_runs 1: next still claims, so a second test run never gets the same task (VM-1772)', () => {
+  it('max_merge_test_runs 1: next still claims, a second test run never gets the same task (VM-1772)', () => {
     setGlobal({ workflow: { max_merge_test_runs: 1 } });
     const [a, b] = [testRun(), testRun()];
     const svc = new TaskService({ db: mdb });
     const first = svc.next(p.id, 'test', { runId: a.id }).task!;
     expect(mdb.repos.runs.get(a.id)!.task_ids).toEqual([first.id]);
-    expect(svc.next(p.id, 'test', { runId: b.id }).task?.id).not.toBe(first.id);
+    expect(svc.next(p.id, 'test', { runId: b.id }).task!.id).not.toBe(first.id);
   });
 });
 

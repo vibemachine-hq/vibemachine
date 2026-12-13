@@ -296,7 +296,7 @@ describe('task status machine (task 19)', () => {
     expect((await act(b.key, 'done')).body.status).toBe('done');
   });
 
-  it('start is a no-op for the run that holds the task, taken_by_run for every other run (VM-1766, VM-1772)', async () => {
+  it('start is a no-op for the run that holds the task, a conflict for every other run (VM-1766)', async () => {
     const t = await add({ title: 'Held' });
     const dev = runToken('dev');
     const first = await act(t.key, 'start', dev);
@@ -305,6 +305,7 @@ describe('task status machine (task 19)', () => {
     const again = await act(t.key, 'start', dev);
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({ status: 'in_progress', version: first.body.version });
+    // Another run hears which run took it (VM-1772).
     const other = await act(t.key, 'start', runToken('dev'));
     expect(other.status).toBe(409);
     expect(other.body.error?.code).toBe('taken_by_run');

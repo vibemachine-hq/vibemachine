@@ -6290,23 +6290,14 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   beside running ones, on the same rule, as review tasks arrive. They never start beside a merge run or while a
   merge of an ended run is in flight (the first one neither, beside dev or exclusive; VM-1141). With `exclusive` they
   run only on an otherwise idle project — beside each other but never beside dev runs; with `beside_dev` they run beside dev
-  like a single session. The cycle's review tasks are split by **claims**: a test run's `vibem next` chooses and
-  claims its task in one database transaction (the task joins the run's `task_ids`; since VM-1772 whatever
-  `test_sessions` says, since a controller may start a second test run), and a review task an active test session
-  holds is not offered to another one, not listed in another session's run context, and a test run's action on it is
-  refused (409 `taken_by_run`, was `claimed_by_test_session`). Claims last while the holding run is active (queued,
-  starting, running, idle); a task it leaves in `review` is free for the next session.
-- **One run per task (VM-1772).** The same claim holds for every work run: a run may not start, review, verify,
-  reject, complete, block or hand over a task another active run holds in its `task_ids` — test runs contend with
-  test runs (a test session verifies a review task its dev run still holds), dev, merge, research and design runs
-  with each other; a dev run may still act on a task it filed itself, controller and chat runs are not limited. The
-  refusal is 409 `taken_by_run {run_id, mode, status, action, active}` "VM-12 is taken by dev run X …: take another
-  task with `vibem next`" (CLI exit 4); a move the task already made through another run, active or ended (verified,
-  reviewed), names that run too (`active: false`) instead of a bare `invalid_transition`. A review with `integrate`
-  is refused before anything merges. A dev run's `vibem next` is not offered a task another active work run holds (a
-  queued run started for it). Repeats by the holder are idempotent: `review` of its task in `review`, `verify`/`done`
-  of its task already `verified`/`done` answer 200 with the task as it is; a repeated review with `integrate` merges
-  first (a review before the first push recorded no merge; the retry after `vibem run push` merges it). The
+  like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
+  `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
+  a review task an active test session holds is not offered to another one, not listed in another session's run
+  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
+  VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
+  review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
+  verify answers the task as it is. Claims last while the holding
+  run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
   as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
   block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch
   goes through the serialized merge queue as usual. The scheduler status groups them — "2 test sessions" (state `running`; the reason names what runs without repeating the state, VM-423),

@@ -236,6 +236,7 @@ describe('parent tasks with open subtasks (task VM-108)', () => {
     expect(status(mid.key)).toBe('review');
     expect(status(top.key)).toBe('ready');
     // The test run verifies the middle task's own acceptance; then the top completes.
+    // One test run takes it and verifies it (VM-1772: next claims it for that run).
     const tester = runToken('test');
     expect(await next(tester, 'test')).toBe(mid.key);
     expect((await act(mid.key, 'verify', tester)).status).toBe(200);

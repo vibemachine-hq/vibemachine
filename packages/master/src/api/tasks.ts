@@ -250,6 +250,9 @@ export function registerTaskRoutes(
   ): Task => {
     const task = loaded ?? expectVersion(service.load(params.id));
     const grant = principal?.grant;
+    // A repeated review or verify by the run holding the task (VM-1772) answers the task as it is.
+    const repeated = service.repeatedAction(task, name, who(principal));
+    if (repeated) return repeated;
     // A dev run at a full review queue (task VM-88) or near its deadline (task VM-84) starts no new task; its own
     // ones it finishes.
     if (name === 'start' && grant?.kind === 'run') {
@@ -309,14 +312,13 @@ export function registerTaskRoutes(
       });
     }
     const task = call.expectVersion(service.load(call.params.id));
-    // A task another run holds merges nothing of this run's branch for it (VM-1772): 409 `taken_by_run`.
-    service.checkClaim(task, 'review', who(call.principal));
-    // Only work that may go to review merges now; the review below answers the transition error otherwise. The
-    // holder's repeated review of a task in review merges too (VM-1772: the first one came before `vibem run push`, so
-    // nothing merged), then answers the task as it is.
+    // Only work that may go to review merges now; the review below answers the transition error otherwise.
     const own = task.status === 'ready' && task.created_by === `run:${run.id}`;
-    const again = task.status === 'review' && run.task_ids.includes(task.id);
-    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own && !again)) return review(call);
+    // A review repeated by the run that holds the task (VM-1772) merges what is not merged yet: a first review that
+    // moved the task on without its merge (no push seen yet, an error) is retried as the run was told to.
+    const retry =
+      task.status === 'review' && run.task_ids.includes(task.id) && items.some((i) => !task.merged?.[i.repo]);
+    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own && !retry)) return review(call);
     let integration: TaskIntegration[];
     // Research and design work (VM-1839) merges when the run ends, after its path guard (`write_paths`).
     const kind = runSideRules(deps.repos, run);

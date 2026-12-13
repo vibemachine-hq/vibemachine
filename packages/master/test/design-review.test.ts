@@ -33,7 +33,7 @@ function runOf(mode: Run['mode']): TaskActor {
     model: 'm',
     effort: 'high',
   } as never) as Run;
-  // A run that acts is at work: a queued one would still hold the ready task it was started for (VM-1772).
+  // A run that acts on tasks has begun (VM-1772: a queued run holds the ready tasks it was started for).
   mdb.repos.runs.update(run.id, { status: 'running' } as never);
   return { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode };
 }
