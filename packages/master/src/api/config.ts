@@ -1,4 +1,4 @@
-import { routes } from '@vibem/shared';
+import { CALL_CONTEXT_HEADER, decodeCallContext, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { ConfigService } from '../config/index.js';
 import type { Grant } from '../auth/tokens.js';
@@ -36,10 +36,11 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
   });
   // The ETag of a config document is its version (global row or project), as for entities.
   registerRoute(api, routes.getConfig, deps, ({ query }) => config.global(query));
-  registerRoute(api, routes.patchConfig, deps, ({ body, query, principal, ifMatch }) =>
+  registerRoute(api, routes.patchConfig, deps, ({ body, query, principal, ifMatch, request }) =>
     config.patchGlobal(body, actorOf(principal), ifMatch, {}, globalWriter(principal), undefined, {
       force: query.force === true,
       confirmDanger: query.confirm_danger === true,
+      reason: decodeCallContext(request.headers[CALL_CONTEXT_HEADER]).why,
     }),
   );
   registerRoute(api, routes.checkConfig, deps, () => ({ dangling: config.dangling() }));
@@ -48,7 +49,7 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
     config.setDanger(body, actorOf(principal), request.ip),
   );
   registerRoute(api, routes.getProjectConfig, deps, ({ params, query }) => config.project(project(params.id), query));
-  registerRoute(api, routes.patchProjectConfig, deps, ({ params, body, query, principal, ifMatch }) =>
+  registerRoute(api, routes.patchProjectConfig, deps, ({ params, body, query, principal, ifMatch, request }) =>
     config.patchProject(
       project(params.id),
       body,
@@ -60,6 +61,7 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
       {
         force: query.force === true,
         confirmDanger: query.confirm_danger === true,
+        reason: decodeCallContext(request.headers[CALL_CONTEXT_HEADER]).why,
       },
     ),
   );

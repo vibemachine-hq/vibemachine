@@ -389,9 +389,17 @@ docker_hint() {
   id=""
   [ -r /etc/os-release ] && id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
   say "Install Docker Engine with the Compose plugin first, e.g.:" >&2
-  say "  curl -fsSL https://get.docker.com | sh        # Docker's convenience script" >&2
   [ -n "$id" ] && say "  or follow https://docs.docker.com/engine/install/$id/" >&2
+  say "  or use the standalone install: curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sudo sh -s -- --native" >&2
   say "then add your user to the docker group (sudo usermod -aG docker \$USER, log in again) and re-run." >&2
+}
+docker_upgrade_hint() {
+  id=""
+  [ -r /etc/os-release ] && id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
+  say "Upgrade Docker Engine and its Compose plugin from Docker's official packages:" >&2
+  [ -n "$id" ] && say "  https://docs.docker.com/engine/install/$id/" >&2
+  say "  remove conflicting distro packages such as docker.io first, then re-run this installer." >&2
+  say "Or use the standalone install: curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | sudo sh -s -- --native" >&2
 }
 DOCKER=docker
 command -v docker >/dev/null 2>&1 || { docker_hint; die "Docker is not installed"; }
@@ -533,10 +541,16 @@ case "$(uname -m)" in
 esac
 dv="$($DOCKER version --format '{{.Server.Version}}' 2>/dev/null || true)"
 [ -n "$dv" ] || die "cannot read the Docker version"
-version_ge "${dv%%[-+]*}" "$MIN_DOCKER" || die "Docker $dv is too old: $MIN_DOCKER or newer is needed"
+if ! version_ge "${dv%%[-+]*}" "$MIN_DOCKER"; then
+  docker_upgrade_hint
+  die "Docker $dv is too old: $MIN_DOCKER or newer is needed"
+fi
 cv="$($DOCKER compose version --short 2>/dev/null || true)"
 [ -n "$cv" ] || { docker_hint; die "the Docker Compose plugin (docker compose) is missing"; }
-version_ge "${cv#v}" "$MIN_COMPOSE" || die "Docker Compose $cv is too old: $MIN_COMPOSE or newer is needed"
+if ! version_ge "${cv#v}" "$MIN_COMPOSE"; then
+  docker_upgrade_hint
+  die "Docker Compose $cv is too old: $MIN_COMPOSE or newer is needed"
+fi
 say "linux/$arch, Docker $dv, Compose ${cv#v}"
 
 port_busy() {

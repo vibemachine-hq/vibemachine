@@ -5,19 +5,17 @@ import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
-  firstProjectBody,
   presetOf,
   setupDefaultsBody,
   setupDefaultsProblem,
   presetTools,
-  repoNameFromUrl,
   SETUP_INFO_KEY,
   setupGitChoice,
   SetupWizard,
   sizeLabel,
   stepMark,
-  type FirstProjectForm,
 } from './SetupWizard.js';
+import { firstProjectBody, repoNameFromUrl, type FirstProjectForm } from '../pages/FirstProjectFields.js';
 
 const tool = (name: string, category: string, recommended: boolean, size_mb: number) =>
   ({ name, category, recommended, size_mb, description: name, source: 'tool' }) as AuthSetupInfo['tools'][number];

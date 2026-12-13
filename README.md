@@ -122,6 +122,7 @@ More in [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (restoring on a new machine, 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — milestones and their acceptance checks
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — design decisions and their reasons
 - [`docs/DESIGN.md`](docs/DESIGN.md) — UI design system and screens ([`docs/design/`](docs/design/) mockups)
+- [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — plain-language explanations for product terms, shared with the web UI
 - [`docs/SECURITY.md`](docs/SECURITY.md) — threat model, controls and security testing
 - [`docs/EXTENDING.md`](docs/EXTENDING.md) — adapters, skills, MCP servers and tools
 - [`docs/INSTALL.md`](docs/INSTALL.md) — installing the master; [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — upgrades,

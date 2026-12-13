@@ -38,6 +38,7 @@ import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLayer, type ConfigRow } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
+import { GlossaryText } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
@@ -1676,7 +1677,9 @@ export function SettingField({
   // button: a button is always inline-block, so a long label would push the help icon to its own line.
   const labelText = (text: string, main: boolean) =>
     !onSelect ? (
-      <span className="text-[13px] break-words text-tx">{text}</span>
+      <span className="text-[13px] break-words text-tx">
+        <GlossaryText>{text}</GlossaryText>
+      </span>
     ) : main ? (
       <span
         role="button"
@@ -1693,7 +1696,7 @@ export function SettingField({
         className="cursor-pointer text-[13px] break-words text-tx hover:underline"
         title={`${row.path} — where the value comes from`}
       >
-        {text}
+        <GlossaryText>{text}</GlossaryText>
       </span>
     ) : (
       <span
@@ -1702,7 +1705,7 @@ export function SettingField({
         className="cursor-pointer text-[13px] text-tx hover:underline"
         title={`${row.path} — where the value comes from`}
       >
-        {text}
+        <GlossaryText>{text}</GlossaryText>
       </span>
     );
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';

@@ -124,6 +124,13 @@ describe('shell (task 60)', () => {
     expect(render('/login')).not.toContain('Page not found');
   });
 
+  it('the glossary route lists the shared plain-language definitions', () => {
+    const html = render('/glossary');
+    expect(html).toContain('VibeMachine glossary');
+    expect(html).toContain('A lane groups tasks that can be worked on in parallel.');
+    expect(html).toContain('id="work-cycle-mode"');
+  });
+
   it('sidebar projects: live first, then priority; truncation keeps the open project (tasks 378, 391)', () => {
     const projects = [
       { id: 'A', slug: 'a', name: 'Alpha', status: 'active', priority: 2 },
