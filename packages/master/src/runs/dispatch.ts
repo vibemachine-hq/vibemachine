@@ -471,6 +471,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     payload.prompt = text;
     if (attachments?.length) payload.attachments = attachments;
     payload.resume_session = run.session_ref;
+    // The run's time limit, not today's config (VM-1804, the runDeadline rule): the owner's live change, else the limit
+    // fixed at start (VM-171).
+    const limit = run.control?.max_run_minutes ?? run.stamps?.max_run_minutes;
+    if (payload.max_run_minutes !== null && typeof limit === 'number') {
+      payload.max_run_minutes = limit;
+      const warn = warnBefore({ max_run_minutes: limit });
+      if (warn) payload.warn_before_minutes = warn;
+      else delete payload.warn_before_minutes;
+    }
     if (fromAccount && fromAccount.id !== run.account_id) payload.resume_from_account = fromAccount;
     delete payload.context;
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
