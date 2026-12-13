@@ -24,8 +24,8 @@ export interface NavItem {
 }
 
 /**
- * The Controller (role `global_controller`, VM-1599) comes first: on a phone the More page lists the entries that are not
- * tabs in this order, so it is the menu's first row; the sidebar shows it on top too.
+ * The Controller (role `global_controller`, VM-1599) comes first: the sidebar shows it on top and the phone tab bar as
+ * its first tab (VM-1720). The More page lists the entries that are not tabs in this order.
  */
 export const NAV: NavItem[] = [
   { to: '/controller', label: 'Controller', icon: Bot },
@@ -54,8 +54,11 @@ export const NAV_TARGETS: NavItem[] = [
   { to: '/activity/history', label: 'History', icon: History },
 ];
 
-/** Phone bottom tab bar: four destinations + More. */
-export const PHONE_TABS = ['/', '/inbox', '/projects', '/nodes'] as const;
+/**
+ * Phone bottom tab bar: four destinations + More. The Controller is the first tab (VM-1720: one tap from every page);
+ * Nodes, the least used of the old four on a phone (the dashboard has its card), moved to More to keep five entries.
+ */
+export const PHONE_TABS = ['/controller', '/', '/inbox', '/projects'] as const;
 
 /** Whether a nav item is the current section (`/` only matches itself). */
 export function isActive(to: string, pathname: string): boolean {

@@ -193,6 +193,33 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
       }
     },
   );
+  if (info.project.name === 'phone') {
+    await step(
+      page,
+      'phones: the Controller is the first bottom tab, one tap away; Nodes sits in More (VM-1720)',
+      async () => {
+        const tabs = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('link');
+        try {
+          for (const size of [PHONE, { width: 448, height: 998 }]) {
+            await page.setViewportSize(size);
+            await page.goto(`${base()}/inbox`);
+            await settle(page);
+            await expect(tabs).toHaveText(['Controller', 'Dashboard', /^Inbox/, 'Projects', 'More']);
+            await tabs.first().click();
+            await expect(page).toHaveURL(/\/controller$/);
+            await expect(tabs.first()).toHaveAttribute('aria-current', 'page');
+            await check(page, w, info, `vm1720-controller-tab-${size.width}`);
+          }
+          await tabs.last().click();
+          await page.locator('#main').getByRole('link', { name: 'Nodes', exact: true }).click();
+          await expect(page).toHaveURL(/\/nodes$/);
+          await expect(tabs.last()).toHaveAttribute('aria-current', 'page');
+        } finally {
+          await page.setViewportSize(PHONE);
+        }
+      },
+    );
+  }
   expect(w.problems).toEqual([]);
 });
 

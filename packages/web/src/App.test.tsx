@@ -58,18 +58,32 @@ describe('shell (task 60)', () => {
     expect(html).toContain('Ctrl K');
   });
 
-  it('the Controller is the first menu entry on desktop and on the phone More page, not nested (VM-1599)', () => {
+  it('the Controller is the first menu entry on desktop, not nested (VM-1599)', () => {
     const labels = (html: string) => [...html.matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
     // Desktop sidebar: right after the logo (a link to /) come the entries, the Controller first.
     const inbox = render('/inbox');
     const sidebar = labels(inbox.slice(0, inbox.indexOf('<main')));
     expect(sidebar.slice(0, 5)).toEqual(['/', '/controller', '/', '/inbox', '/projects']);
     expect(inbox).not.toMatch(/Global controller/i);
-    // Phone: More lists the entries that are not tabs, the Controller first, as a plain top-level row.
+  });
+
+  it('the phone tab bar: Controller first with its icon, one tap to /controller and active there; Nodes in More (VM-1720)', () => {
+    const tabBar = (html: string) => html.slice(html.lastIndexOf('<nav aria-label="Main"'));
+    const tabs = (html: string) => [...tabBar(html).matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
+    expect(tabs(render('/inbox'))).toEqual(['/controller', '/', '/inbox', '/projects', '/more']);
+    const chat = tabBar(render('/controller'));
+    expect(chat).toMatch(
+      /<a aria-current="page"[^>]*href="\/controller"[^>]*>[\s\S]*?lucide-bot[\s\S]*?Controller<\/a>/,
+    );
+    expect(chat.match(/aria-current="page"/g)).toHaveLength(1);
+    // Nodes left the bar for More (its first row now); More is active on it, like on the other screens it lists.
     const more = render('/more');
-    const rows = labels(more.slice(more.indexOf('<main')));
-    expect(rows[0]).toBe('/controller');
-    expect(more).toMatch(/<a [^>]*href="\/controller"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Controller<\/a>/);
+    const rows = [
+      ...more.slice(more.indexOf('<main'), more.indexOf('</main>')).matchAll(/<a [^>]*href="(\/[^"?]*)"/g),
+    ].map((m) => m[1]);
+    expect(rows[0]).toBe('/nodes');
+    expect(rows).not.toContain('/controller');
+    expect(tabBar(render('/nodes'))).toMatch(/<a [^>]*aria-current="page"[^>]*href="\/more"/);
   });
 
   it('shows the red danger banner while a switch is on, nothing otherwise (task 319)', () => {

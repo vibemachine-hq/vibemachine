@@ -62,8 +62,8 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
   pinned projects as initials (12 px semibold, status dot bottom-right, name in the tooltip) below a short divider.
   The sidebar collapses to a 56 px **icon rail** by the user's toggle — one remembered state (localStorage) for every
   page, default rail below 1100 px window width; pages never switch it themselves (that made the layout jump, owner
-  2026-11-27, task 369). Fixed widths, no width animation, badges absolutely positioned, nav icons 18 px in both states. Below 768 px: no sidebar, **bottom tab bar** (Dashboard, Inbox ·N,
-  Projects, Nodes, More) with 52 px targets.
+  2026-11-27, task 369). Fixed widths, no width animation, badges absolutely positioned, nav icons 18 px in both states. Below 768 px: no sidebar, **bottom tab bar** (Controller, Dashboard, Inbox ·N,
+  Projects, More; Nodes sits in More, VM-1720) with 52 px targets.
 - **Nav items**: Dashboard, Inbox (badge = open items, orange), Activity, Projects, Nodes, Accounts,
   Settings. Global search in the top bar (Ctrl K opens a command palette).
 - **Project page**: header (name, status pill, meta in mono, Pause, "Run now ▾" split button with mode choice) +

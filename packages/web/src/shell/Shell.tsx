@@ -832,7 +832,7 @@ function BottomTabs({ inbox, pathname, hidden }: { inbox: number | undefined; pa
                 </span>
               )}
             </span>
-            {/* The page's own name (DESIGN §3: Dashboard, Inbox, Projects, Nodes, More; VM-1245). */}
+            {/* The page's own name (DESIGN §3: Controller, Dashboard, Inbox, Projects, More; VM-1245, VM-1720). */}
             {t.label}
           </NavLink>
         );
