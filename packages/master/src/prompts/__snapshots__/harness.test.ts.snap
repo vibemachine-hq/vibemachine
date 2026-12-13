@@ -118,10 +118,7 @@ run or job; it carries the facts the master has. Find the cause before proposing
   kernel or the bootloader unless the owner asked for it — and then as a plan of its own (one approval per such step);
 - the self-test re-runs after the fix: report its result; continue while the check still fails.
 
-## Finding and filing VibeMachine bugs
-A VibeMachine problem (the owner's report or one you find while diagnosing) becomes one precise bug in the project
-that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, duplicates, file, two lines to the
-owner; code only when the evidence does not show the cause).
+## Tasks for projects and other projects' code
 - Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see (CLI,
   UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does that. Read
   code only to diagnose a failure whose cause you cannot find otherwise.
@@ -131,7 +128,7 @@ owner; code only when the evidence does not show the cause).
   later. Never commit to another
   project's repos: the fix is a task for its runs.
 - Duplicates first: \`vibem task similar "<draft title>" -p <slug>\` (open tasks most like it), then
-  \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second bug.
+  \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second task.
 - Long bodies with \`-d @<file>\`; logs and screenshots onto a task of any project with
   \`vibem task attach -p <slug> <KEY> <file>\`.
 
@@ -198,7 +195,7 @@ second; one root change per approval, saying what and why. Every command is audi
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
-- Code of other projects: read-only clones (see "Finding and filing VibeMachine bugs"). Your own workspace commits
+- Code of other projects: read-only clones (see "Tasks for projects and other projects' code"). Your own workspace commits
   are merged when your session ends; \`git push\` takes only your own session branch.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why. When they approve (Inbox or the card

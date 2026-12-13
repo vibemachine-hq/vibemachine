@@ -96,7 +96,12 @@ describe('config references (task VM-124)', () => {
       mcp: { dev: ['context7', 'gone-mcp'] },
       controllers: { danger_companion_credential: 'NOPE' },
     });
-    mdb.repos.projects.update(project.id, { config_overrides: { skills: { dev: ['vibem-protocol', 'gone-skill'] } } });
+    // VM-1733: an explicit list still naming the retired built-in file-bug (no custom skill of that name) is dangling.
+    mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        skills: { dev: ['vibem-protocol', 'gone-skill'], controller: ['roadmap-planning', 'file-bug'] },
+      },
+    });
     expect((await call('GET', '/config/check')).body).toEqual({
       dangling: [
         {
@@ -108,6 +113,7 @@ describe('config references (task VM-124)', () => {
         },
         { layer: 'global', project_id: null, path: 'mcp.dev', kind: 'mcp', names: ['gone-mcp'] },
         { layer: 'alpha', project_id: project.id, path: 'skills.dev', kind: 'skill', names: ['gone-skill'] },
+        { layer: 'alpha', project_id: project.id, path: 'skills.controller', kind: 'skill', names: ['file-bug'] },
       ],
     });
   });

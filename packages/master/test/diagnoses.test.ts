@@ -139,7 +139,10 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
     expect(sent[0]!.text).toContain(`Failure diagnosis ${d!.id}`);
     expect(sent[0]!.text).toContain(`- run: ${run.id} (dev)`);
     expect(sent[0]!.text).toContain(`- tasks: ${t.key}`);
-    expect(sent[0]!.text).toContain(`vibem diagnosis done ${d!.id} --outcome retry|bug|reopen|fix|none`);
+    expect(sent[0]!.text).toContain(`vibem diagnosis done ${d!.id} --outcome retry|reopen|fix|report|none`);
+    // VM-1733: no instruction to file VibeMachine bugs; a platform-level cause is reported to the owner.
+    expect(sent[0]!.text).not.toMatch(/file it|--type bug|platform or code bug/);
+    expect(sent[0]!.text).toContain('a platform-level cause (VibeMachine itself, the node, the runtime) → report it');
     // Nothing for the owner yet: the controller reports first.
     expect(notices()).toHaveLength(0);
   });
@@ -212,7 +215,22 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
 });
 
 describe('outcome and grouping', () => {
-  it('the outcome is recorded and reaches the owner as one notice line', async () => {
+  it('a platform-level cause reported ends as an owner notice with the facts (VM-1733)', async () => {
+    const run = endRun('node steamdeck lost', { status: 'lost' });
+    const [d] = await list();
+    const res = await call<Diagnosis>('POST', `/diagnoses/${d!.id}/outcome`, {
+      outcome: 'report',
+      note: 'the node lost its network for 4 min; nothing to retry',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'done', outcome: 'report', ref: null });
+    const [n] = notices();
+    expect(n!.title).toBe(`Failure diagnosed, reported to the owner: ${d!.title}`);
+    expect(n!.context).toContain('the node lost its network for 4 min');
+    expect(n!.context).toContain(`- run: ${run.id}`);
+  });
+
+  it('the outcome is recorded and reaches the owner as one notice line (bug --ref kept, VM-1733)', async () => {
     const t = await task('flaky checkout test');
     endRun('vitest: 1 failed', { tasks: [t] });
     const [d] = await list();

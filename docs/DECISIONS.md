@@ -4004,7 +4004,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in a `diff` window, then `vibem pipeline set <name> --enable` on approval, or `vibem pipeline rm` on a rejection.
   The draft is visible on the Pipelines page as disabled meanwhile. A dry-run endpoint for unsaved YAML was not added:
   the saved draft also gives the owner the editor's view and history. The skill is a `skills.controller` default and a
-  global controller skill (kept when the owner's own list drops it, like `file-bug`).
+  global controller skill (kept when the owner's own list drops it).
 - **2026-12-07 — VibeMachine updates itself through a pipeline that survives its own restart (task VM-1025).** The
   master that runs the pipeline is the one being replaced, and a run interrupted by a restart failed (a deploy step
   must never run twice unasked). Steps now take `resume_after_restart`: only a step that is safe to repeat (a wait,
@@ -5141,3 +5141,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `workCycle(config)` (`@vibem/shared`). Until VM-1785/VM-1786 land, direct means today's one stream with tests
   exclusive and no automatic parallel runs, parallel today's automatic parallelism with tests beside dev; the strict
   dev → merge → test phases and merge runs beside dev come with them. `cycle.*` stays until VM-1785.
+- 2026-12-13 (task VM-1733, owner decision 2026-12-13): **No platform-bug filing in the product.** The built-in
+  `file-bug` skill, its `skills.controller` default and global controller entry, and the global controller harness
+  section "Finding and filing VibeMachine bugs" are gone (its read-only source and duplicate-search lines stay as
+  "Tasks for projects and other projects' code"). Failure diagnosis no longer says "a platform or code bug → file
+  it": a platform-level cause ends with outcome `report` (the owner's notice with the cause and the facts); `bug`
+  with `--ref` stays accepted for a controller that has a custom bug-filing skill. Choice made here: the migration
+  of a stored `skills.controller` equal to the old default runs only in the master's startup sweep, and leaves the
+  list alone when a custom `file-bug` skill answers for that layer: the owner's instance pins exactly the old default
+  next to its custom `file-bug`, and stripping it there would undo the owner's setup. Patches are taken as written
+  (the shared `migrateConfigLayer` also runs on reads and patches, where it cannot see the skills table).
