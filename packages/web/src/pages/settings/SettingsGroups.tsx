@@ -6,6 +6,9 @@
  * (scheduler state, account order, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
  * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
  * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
+ * The Advanced group (VM-1731: internal tuning — database health, the self-test watch, memory placement, git proxy
+ * limits, context budgets, vibem MCP tools, permission expiry) is a collapsed section at the end in both views, with
+ * every key of it; a `?setting=` link to one of its keys opens it.
  */
 import { SETTING_GROUPS, SETTING_SUBGROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -22,7 +25,6 @@ import { runLengthHint } from './WorkCycle.js';
 /** Keys edited in their own settings section, with where. */
 export const DEDICATED: readonly { prefix: string; section: string; label: string }[] = [
   { prefix: 'mcp', section: 'mcp', label: 'MCP' },
-  { prefix: 'vibem_mcp', section: 'mcp', label: 'MCP' },
   { prefix: 'skills', section: 'skills', label: 'Skills' },
   { prefix: 'prompt_builder', section: 'prompts', label: 'Prompt builder' },
 ];
@@ -77,7 +79,24 @@ export function activePreset(presets: readonly Preset[], valueOf: (path: string)
   );
 }
 
-/** Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. */
+/** The group whose keys show only in the collapsed Advanced section (VM-1731). */
+export const COLLAPSED_GROUP: SettingGroup = 'advanced';
+
+/** The intent group of a key (record leaves take their nearest indexed parent); undefined for an unknown key. */
+export function groupOfKey(path: string): SettingGroup | undefined {
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const parts = path.split('.');
+  for (let i = parts.length; i > 0; i--) {
+    const m = meta.get(parts.slice(0, i).join('.'));
+    if (m) return m.group;
+  }
+  return undefined;
+}
+
+/**
+ * Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. The collapsed
+ * Advanced group always lists all its rows: its section is closed instead (VM-1731).
+ */
 export function groupRows(
   rows: readonly ConfigRow[],
   advanced: boolean,
@@ -100,7 +119,7 @@ export function groupRows(
     if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
-    if (advanced || m?.basic) slot.shown.push(r);
+    if (advanced || m?.basic || g === COLLAPSED_GROUP) slot.shown.push(r);
     else slot.hidden++;
     by.set(g, slot);
   }
@@ -152,8 +171,15 @@ export function SettingsGroups({
     rows.length > 0 &&
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
-  const targetHidden = !!target && !unknownTarget && !settingsIndex().some((e) => e.path === target && e.meta.basic);
+  // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
+  const targetCollapsed = !!target && !unknownTarget && groupOfKey(target) === COLLAPSED_GROUP;
+  const targetHidden =
+    !!target && !unknownTarget && !targetCollapsed && !settingsIndex().some((e) => e.path === target && e.meta.basic);
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
+  const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
+  useEffect(() => {
+    if (targetCollapsed) setCollapsedOpen(true);
+  }, [targetCollapsed, target]);
   useEffect(() => {
     if (!target || rows.length === 0) return;
     const el = document.querySelector(`[data-setting="${CSS.escape(target)}"]`);
@@ -164,7 +190,7 @@ export function SettingsGroups({
     void (el as HTMLElement).offsetWidth; // restart the animation on a repeated jump
     el.classList.add('vm-flash');
     return release;
-  }, [target, rows.length]);
+  }, [target, rows.length, collapsedOpen]);
   const setAdvanced = (on: boolean) => {
     setParams(
       (prev) => {
@@ -179,8 +205,10 @@ export function SettingsGroups({
     );
   };
   const groups = groupRows(replaced.length ? rows.filter((r) => !replaced.includes(r.path)) : rows, advanced);
-  const shown = groups.reduce((n, g) => n + g.shown.length, 0);
-  const total = groups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
+  // The counts are of the Basic/Advanced view; the collapsed section says its own.
+  const viewGroups = groups.filter((g) => g.group !== COLLAPSED_GROUP);
+  const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
+  const total = viewGroups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
   // Each run length says what it means for the end of a run (VM-1646), next to the hints the page passes.
   const allHints: Record<string, ReactNode> = { ...hints };
@@ -265,6 +293,38 @@ export function SettingsGroups({
             settingsIndex().some((e) => e.meta.group === group && under(e.path, d.prefix)),
         );
         if (list.length === 0 && hidden === 0 && !extra) return null;
+        if (group === COLLAPSED_GROUP) {
+          return (
+            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              <Card>
+                <button
+                  type="button"
+                  aria-expanded={collapsedOpen}
+                  aria-controls="settings-advanced-body"
+                  onClick={() => setCollapsedOpen((o) => !o)}
+                  className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left hover:bg-s2"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-semibold text-tx">{info.title}</span>
+                    <span className="block text-[12px] text-tx3">
+                      {`${list.length} setting${list.length === 1 ? '' : 's'} for internal tuning — the defaults suit most installations`}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[12px] text-blue">{collapsedOpen ? 'Hide' : 'Show'}</span>
+                </button>
+                {collapsedOpen ? (
+                  <div id="settings-advanced-body" className="border-t border-bd">
+                    <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
+                      <span className="block max-w-[72ch]">{info.description}</span>
+                    </p>
+                    {list.length ? table(list) : null}
+                  </div>
+                ) : null}
+              </Card>
+              {extra}
+            </section>
+          );
+        }
         if (list.length === 0 && !extra) {
           return (
             <button

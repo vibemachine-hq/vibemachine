@@ -638,6 +638,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       'run.path_guard',
       loose({
         mode: z.string(),
+        /** The rules applied (VM-1839): research or design (a dev run's kind of work). */
+        kind: z.string().optional(),
         write_paths: z.array(z.string()),
         outside: z.array(z.string()),
         unlisted: z.array(z.string()),

@@ -470,6 +470,54 @@ describe('POST /tasks/:id/review with integrate (VM-1603)', () => {
     expect(ok.status).toBe(200);
     expect(ok.body.integration).toBeUndefined();
   });
+  it('research work merges at the run end after its path guard; next brings the rules to a fresh dev run (VM-1839)', async () => {
+    const question = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Compare queues',
+      type: 'research',
+    } as never);
+    // A fresh dev run is offered the research task with the research rules.
+    const fresh = liveDevRun();
+    const freshToken = tokens.create({ scope: `run:${fresh.id}` }).secret;
+    const offered = await app.inject({
+      method: 'GET',
+      url: `/api/v1/projects/p/tasks/next`,
+      headers: { authorization: `Bearer ${freshToken}` },
+    });
+    const body = offered.json() as { task: Task | null; rules?: string };
+    expect(body.task?.id).toBe(question.id);
+    expect(body.rules).toContain('# Research work');
+    expect(body.rules).toContain('Write only under `docs/proposals/**`, `docs/research/**`.');
+    // The run took it: its review merges nothing now, the run end does once the path guard passed.
+    mdb.repos.tasks.update(question.id, { status: 'in_progress' });
+    const run = devRun([question.id]);
+    const token = tokens.create({ scope: `run:${run.id}` }).secret;
+    const res = await post<Answer>(
+      `/tasks/${question.id}/review`,
+      { integrate: [{ repo: 'workspace', sha: SHA }] },
+      token,
+    );
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('review');
+    expect(res.body.integration).toEqual([
+      {
+        repo: 'workspace',
+        status: 'skipped',
+        message: expect.stringContaining('research work merges when the run ends'),
+      },
+    ]);
+    expect(git.merges).toEqual([]);
+    // A feature task's run gets no rules.
+    const feature = mdb.repos.tasks.create({ project_id: project.id, title: 'Build it' } as never);
+    mdb.repos.tasks.update(question.id, { status: 'done' });
+    const plain = await app.inject({
+      method: 'GET',
+      url: `/api/v1/projects/p/tasks/next`,
+      headers: { authorization: `Bearer ${tokens.create({ scope: `run:${liveDevRun().id}` }).secret}` },
+    });
+    expect((plain.json() as { task: Task | null }).task?.id).toBe(feature.id);
+    expect(plain.json()).not.toHaveProperty('rules');
+  });
 });
 
 describe('the pre-merge gate on review (VM-1702)', () => {

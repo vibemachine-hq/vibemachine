@@ -1727,7 +1727,8 @@ registry key and fails if a key whose control is not `text` shows a free-text fi
 **Settings pages (tasks 548–550).** Platform and project Settings › General list the keys in the intent groups,
 Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
-Advanced when needed). A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
+Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed section at the end in both views;
+`?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
@@ -2069,6 +2070,30 @@ still runs and Cancel; resuming a draining project (`vibem project resume`, Canc
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
+**Since VM-1839 (owner 2026-12-13, part 1 of VM-1727) research and design are kinds of dev work, not run modes.** Dev
+runs take `ready` research and design tasks like any other (no side slot, no routing to side runs; `taskRoute` says
+`research → dev run (research rules): writes only …`). The task's type picks the rules, read from the enabled
+`modes.research` / `modes.design` entry whose `task_types` list it until VM-1840 moves them to task-type config:
+- **One kind per dev run.** A dev run's kind is its first task's (dev, research or design): `tasks/next` hands it only
+  tasks of that kind (any while it holds none; the reason names the others), and `task start` of another kind
+  answers 403 (`a dev run of research work starts only research tasks …` / `a dev run that works on dev tasks starts
+  no research task …`, with the research/design `hint` below).
+- **Rules.** The kind's harness steps (below, with its `write_paths` and `max_tasks`) follow the dev harness in the
+  prompt of a dev run whose task is of that kind (`# Research work` / `# Design work`), and come as `rules` with
+  `tasks/next` when a dev run without tasks gets such a task. A dev run started for such a task (`vibem run start
+  --task`) gets the kind's provider/model/effort. Its run guards are `guards.run.<kind>` (`vibem guard raise`), and
+  its filing rules are the kind's (other types to `backlog` unless a task allows tasks).
+- **Path guard and merge.** Its review merges nothing per task (`integrate` answers `skipped`): the work merges when
+  the run ends, after the path guard below (reason `dev run of research work refused: …`, `run.path_guard` data
+  `kind`).
+- **Design review and variants** are unchanged: a dev run's finished design goes to its reviewer (with the design
+  rules off a design task is plain dev work), and the scheduler still starts one dev run per ready design variant
+  with the variant's profile while fewer than `modes.design.concurrency` variant runs are active (`GET /scheduler`
+  `side` lists `design` only while variants run or wait).
+- Runs recorded with mode `research` / `design` keep their mode in history and its rules while they run.
+The rest of this section describes side runs as they were; where it says "side run", read "a dev run of research or
+design work" for the rules above.
+
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
 same list (`SIDE_MODES`) with their own config, task type, paths and harness.

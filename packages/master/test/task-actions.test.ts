@@ -120,7 +120,7 @@ describe('release (tasks.release)', () => {
 });
 
 describe('start limited to the run mode (tasks.start)', () => {
-  it('merge runs start only merge tasks, research/design runs only their types; dev and chat unchanged', async () => {
+  it('merge runs start only merge tasks, research/design runs only their types, dev runs one kind; chat unchanged', async () => {
     const start = (t: Task, token: string) => call<Task>('POST', `/tasks/${t.key}/start`, {}, token);
     const merge = newRun('merge');
     const research = newRun('research');
@@ -145,11 +145,14 @@ describe('start limited to the run mode (tasks.start)', () => {
     expect((await start(newTask({ status: 'ready', type: 'feature' }), design.token)).status).toBe(403);
     expect((await start(newTask({ status: 'ready', type: 'design' }), design.token)).status).toBe(200);
 
-    // Dev and chat: any type, as before.
+    // Dev: any type, one kind of work per run (VM-1839: dev, research or design); chat: any type, as before.
     const dev = newRun('dev');
     const chat = newRun('chat');
     expect((await start(newTask({ status: 'ready', type: 'feature' }), dev.token)).status).toBe(200);
-    expect((await start(newTask({ status: 'ready', type: 'research' }), dev.token)).status).toBe(200);
+    const mixed = await start(newTask({ status: 'ready', type: 'research' }), dev.token);
+    expect(mixed.status).toBe(403);
+    expect(mixed.body.error?.message).toMatch(/a dev run that works on dev tasks starts no research task/);
+    expect((await start(newTask({ status: 'ready', type: 'research' }), newRun('dev').token)).status).toBe(200);
     expect((await start(newTask({ status: 'ready', type: 'feature' }), chat.token)).status).toBe(200);
     expect((await start(newTask({ status: 'ready', type: 'merge' }), chat.token)).status).toBe(200);
   });

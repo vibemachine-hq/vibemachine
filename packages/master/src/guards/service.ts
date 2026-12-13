@@ -24,6 +24,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { NOTICE_OK } from '../inbox/notice.js';
+import { runSideRules } from '../runs/side-modes.js';
 
 export const GUARD_KINDS = ['api_calls', 'tasks_created', 'inbox_items', 'prompt_edits', 'memory_entries'] as const;
 export type GuardKind = (typeof GUARD_KINDS)[number];
@@ -77,7 +78,7 @@ interface Bucket {
 }
 
 export interface GuardServiceOptions {
-  repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'inbox'>;
+  repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'inbox'> & Partial<Pick<Repositories, 'tasks'>>;
   events?: EventBus;
   transaction?: <T>(fn: () => T) => T;
   now?: () => number;
@@ -108,6 +109,27 @@ export class GuardService {
    * version (task 340: resolving per request cost ~1 ms of every API call).
    */
   private readonly resolved = new Map<string, { key: string; guards: Config['guards'] }>();
+
+  /** The kind of a dev run that holds tasks (VM-1839), fixed once known: its guards are that kind's. Bounded. */
+  private readonly kinds = new Map<string, 'dev' | 'research' | 'design'>();
+
+  /**
+   * The `guards.run` entry a run counts against: its mode's; a dev run of research or design work (VM-1839) that
+   * kind's (`guards.run.research` / `.design`).
+   */
+  private ruleMode(run: Run): keyof Config['guards']['run'] {
+    const mode = run.mode;
+    // Sessions count against `guards.controller`; their callers never ask.
+    if (mode === 'controller' || mode === 'chat') return 'dev';
+    if (mode !== 'dev' || run.task_ids.length === 0 || !this.opts.repos.tasks) return mode;
+    let kind = this.kinds.get(run.id);
+    if (!kind) {
+      kind = runSideRules({ ...this.opts.repos, tasks: this.opts.repos.tasks }, run) ?? 'dev';
+      this.kinds.set(run.id, kind);
+      if (this.kinds.size > 500) this.kinds.delete(this.kinds.keys().next().value!);
+    }
+    return kind;
+  }
 
   /** Effective guard config for a project (defaults → global → project layer). */
   private config(projectId?: string): Config['guards'] {
@@ -285,7 +307,7 @@ export class GuardService {
   private hint(run: Run, guard: CreatingGuard, guards: Config['guards']): string {
     const rest = 'put the rest in your report or handoff and go on with your work';
     if (guard !== 'tasks_created' || run.mode === 'controller' || run.mode === 'chat') return `Stop filing: ${rest}.`;
-    const max = guards.run[run.mode].self_raise_max;
+    const max = guards.run[this.ruleMode(run)].self_raise_max;
     if (max === null || run.stamps?.guard_raise) return `Stop filing: ${rest}.`;
     return (
       `Raise the limit once with raise_run_guard (\`vibem guard raise tasks_created <n> -m "<why>"\`, at most ${max}) ` +
@@ -301,7 +323,8 @@ export class GuardService {
     const mode = `${run.mode[0]!.toUpperCase()}${run.mode.slice(1)}`;
     const calls = `${refused} further call${refused === 1 ? '' : 's'} refused`;
     const title = `${mode} run ${run.id} reached its ${guard} limit ${limit}; ${calls}`.slice(0, 200);
-    const path = run.mode === 'controller' || run.mode === 'chat' ? 'guards.controller' : `guards.run.${run.mode}`;
+    const path =
+      run.mode === 'controller' || run.mode === 'chat' ? 'guards.controller' : `guards.run.${this.ruleMode(run)}`;
     const at = new Date(this.now()).toISOString();
     const context =
       `Run ${run.id} (${run.mode}) reached its ${guard} guard (limit ${limit}, \`${path}.${guard}\`). ` +
@@ -358,7 +381,7 @@ export class GuardService {
 
   /** A run's limits: its mode's, with its own raise applied (VM-445: afterwards exactly `to`). */
   private limitsOf(run: Run, guards: Config['guards']): Record<GuardKind, number> {
-    const base = run.mode === 'controller' || run.mode === 'chat' ? guards.controller : guards.run[run.mode];
+    const base = run.mode === 'controller' || run.mode === 'chat' ? guards.controller : guards.run[this.ruleMode(run)];
     const raise = run.stamps?.guard_raise;
     return raise ? { ...base, [raise.key]: raise.to } : base;
   }
@@ -383,11 +406,12 @@ export class GuardService {
     }
     if (run.mode === 'controller' || run.mode === 'chat') throw conflict(`${run.mode} sessions cannot raise a guard`);
     const guards = this.config(run.project_id);
-    const max = guards.run[run.mode].self_raise_max;
+    const rules = this.ruleMode(run);
+    const max = guards.run[rules].self_raise_max;
     if (max === null) throw conflict(`${run.mode} runs cannot raise their ${key} limit`);
     const from = this.limitsOf(run, guards)[key];
     if (to <= from) throw conflict(`raise above the current limit ${from}`, { limit: from });
-    if (to > max) throw conflict(`at most ${max} (guards.run.${run.mode}.self_raise_max)`, { max });
+    if (to > max) throw conflict(`at most ${max} (guards.run.${rules}.self_raise_max)`, { max });
     const at = new Date(this.now()).toISOString();
     const work = () => {
       this.opts.repos.runs.update(run.id, {
