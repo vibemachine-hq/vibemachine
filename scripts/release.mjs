@@ -275,7 +275,7 @@ export function releaseNotes(version, body, repo = DEFAULT_REPO, tag = undefined
     '```',
     '',
     `Images: \`${IMAGE_NAMESPACE}/vibemachine:${t}\` and \`${IMAGE_NAMESPACE}/vibemachine-run:${t}\` (amd64, arm64).`,
-    'An existing install.sh install updates from Settings > Updates (Update now) or with `vibem system update apply`.',
+    `An existing install.sh install updates with \`install.sh --update --version ${t}\` (docs/OPERATIONS.md).`,
     'Check the downloaded files against `SHA256SUMS`.',
     '',
   ].join('\n');

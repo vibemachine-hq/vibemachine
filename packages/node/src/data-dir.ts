@@ -397,7 +397,7 @@ export class NodeDataDir {
   }
 
   /**
-   * Copies an existing login once into the account (`vibem account import --from`, task 41 wires the CLI): the
+   * Copies an existing login once into the account (an account import, task 41 wires the CLI): the
    * source stays untouched and is never mounted. Files become 0600, directories 0700; symlinks are not followed.
    */
   async importAccount(accountId: string, provider: ProviderName, fromDir: string): Promise<void> {

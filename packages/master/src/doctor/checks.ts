@@ -351,7 +351,7 @@ const tls: DoctorCheckDef = {
       const fix =
         c.name === 'server'
           ? 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.'
-          : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node join-token`).';
+          : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node token create`).';
       if (left <= 0) return bad('fail', id, title, `expired on ${day(c.not_after)}`, fix);
       if (left < CERT_WARN_DAYS * DAY)
         return bad('warn', id, title, `expires in ${ago(left)} (${day(c.not_after)})`, fix);

@@ -3,32 +3,13 @@
 import { HARNESS_PROMPTS } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { COMMANDS } from '../../../cli/src/commands/index.js';
-import { optionsOf } from '../../../cli/src/command.js';
+import { lintText, vibemSpans } from '../../../cli/src/command-lint.js';
+import { resolveCommand } from '../../../cli/src/resolve.js';
 import { memoryDb } from '../../test/db.js';
 import { GLOBAL_CONTROLLER_HARNESS } from '../runs/global-controller.js';
 import { BUILTIN_SKILLS } from '../skills/builtin.js';
 import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, estimateTokens, harnessHash } from './harness.js';
 import { PromptService } from './service.js';
-
-/** `vibem …` spans in backticks, alternatives (`get|set`) expanded. */
-function vibemCalls(text: string): string[][] {
-  const calls: string[][] = [];
-  for (const m of text.matchAll(/`vibem ([^`]+)`/g)) {
-    const words = m[1]!.split(/\s+/);
-    const alt = words.findIndex((w) => w.includes('|') && !w.startsWith('<'));
-    if (alt >= 0) for (const w of words[alt]!.split('|')) calls.push(words.with(alt, w));
-    else calls.push(words);
-  }
-  return calls;
-}
-
-function resolve(words: string[]) {
-  let best: (typeof COMMANDS)[number] | undefined;
-  for (const c of COMMANDS) {
-    if (c.path.every((p, i) => words[i] === p) && c.path.length > (best?.path.length ?? 0)) best = c;
-  }
-  return best;
-}
 
 describe('harness prompts (task 44)', () => {
   it('interactive sessions ask for credentials through a chat request, never in plain text (VM-1078)', () => {
@@ -52,20 +33,15 @@ describe('harness prompts (task 44)', () => {
       ...HARNESS_PROMPTS.map((n) => [n, HARNESS_DEFAULTS[n]] as [string, string]),
       ['global controller', GLOBAL_CONTROLLER_HARNESS],
     ];
-    for (const [name, body] of prompts) {
-      for (const words of vibemCalls(body)) {
-        const cmd = resolve(words);
-        expect(cmd, `${name}: vibem ${words.join(' ')}`).toBeDefined();
-        seen.add(cmd!.path.join(' '));
-        const opts = optionsOf(cmd!);
-        const shorts = new Set(Object.values(opts).flatMap((o) => (o.short ? [o.short] : [])));
-        for (const w of words.slice(cmd!.path.length)) {
-          if (w === '--') break; // the rest is the command's operand (e.g. `vibem diag inspect … -- journalctl`)
-          if (!w.startsWith('-')) continue;
-          const flag = w.replace(/=.*$/, '');
-          const known = flag.startsWith('--') ? flag.slice(2) in opts : shorts.has(flag.slice(1));
-          expect(known, `${name}: ${flag} of vibem ${cmd!.path.join(' ')}`).toBe(true);
-        }
+    // The rendered prompts and skills (`${…}` resolved) against the CLI's parser rules (VM-1766: the CLI lint of
+    // packages/cli/src/command-lint.ts checks aliases, argument counts and closed option values; the older check
+    // knew option names only and let `--priority high` through while the CLI took 0-3 only).
+    for (const [name, body] of [...prompts, ...BUILTIN_SKILLS.map((sk) => [`skill ${sk.name}`, sk.content] as const)]) {
+      expect(lintText(COMMANDS, body).map((p) => `${name}: ${p.message} — ${p.command}`)).toEqual([]);
+      if (name.startsWith('skill ')) continue;
+      for (const { command } of vibemSpans(body)) {
+        const cmd = resolveCommand(COMMANDS, command.split(' ').slice(1)).command;
+        if (cmd) seen.add(cmd.path.join(' '));
       }
     }
     // The run protocol's core commands are all taught.
