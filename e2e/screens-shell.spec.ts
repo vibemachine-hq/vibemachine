@@ -62,7 +62,7 @@ const SWITCHERS: Record<string, number> = {
   'settings-general': 1,
   'settings-limits': 1,
   'settings-prompts': 1,
-  'settings-notifications': 1,
+  'settings-notifications': 0, // one event × channel table since VM-1734 (646b79cf): switches and checkboxes, no switcher
   'settings-preview-dns': 1,
   'settings-registry': 0,
   'settings-mcp': 0,
