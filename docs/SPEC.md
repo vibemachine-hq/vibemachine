@@ -2333,7 +2333,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   cooldown + inbox `blocked` (diagnosis from last transcripts).
 - Task 49 (`packages/master/src/runs/stall.ts`): `run.progress` is set at the run's end — commits, or `task.*` /
   `memory.*` events whose actor is the run (`run:<id>`); the run's own summary (`vibem summary`, the report every
-  run writes; task 56) and the master's generated summaries/handoffs do not count.
+  run writes; task 56), the task start the master makes in the run's name when it dispatches a merge run or a dev
+  run's first task (`task.updated` with `at_dispatch: true`, VM-195/VM-1606; VM-1883) and the master's generated
+  summaries/handoffs do not count.
   Stall = the last `stall.limit` started runs that ended `succeeded`/`failed` (stopped and limited runs are not
   counted), since the previous stall or setup hold (VM-1806), all without progress → event `project.stalled {until, item_id, runs}` + one
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model

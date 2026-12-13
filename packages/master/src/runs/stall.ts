@@ -2,8 +2,8 @@
  * Progress and stall detection (SPEC §6.4, task 49).
  *
  * Progress of a run = it recorded commits, or it changed tasks (status, handoff, new tasks) or wrote memory — events
- * whose actor is the run itself (`run:<id>`); its own run summary and what the master writes after the run
- * (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
+ * whose actor is the run itself (`run:<id>`); its own run summary, the task start the master makes for it at dispatch
+ * (VM-1883) and what the master writes after the run (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
  *
  * A project stalls when its last `stall.limit` runs that ended on their own (succeeded/failed; stopped and limited runs
  * say nothing about the agent) all made no progress — counting only runs since the previous stall or setup hold. Runs that failed in
@@ -49,6 +49,15 @@ function isOwnSummary(data: unknown): boolean {
   return d?.kind === 'run_summary' || d?.memory?.kind === 'run_summary';
 }
 
+/**
+ * The master starts a merge run's task and a dev run's first task when it dispatches the run (VM-195, VM-1606), in the
+ * run's name so the run holds it. That is the master's step, not the agent's: a run that only got its task started
+ * made no progress (VM-1883).
+ */
+function isDispatchStart(data: unknown): boolean {
+  return (data as { at_dispatch?: unknown } | null)?.at_dispatch === true;
+}
+
 export class StallMonitor {
   constructor(private readonly opts: StallMonitorOptions) {}
 
@@ -68,7 +77,9 @@ export class StallMonitor {
       (run.commits ?? []).length > 0 ||
       this.opts.repos.events
         .list({ project_id: run.project_id, types: ['task', 'memory'], actor, since: run.created_at, limit: 5000 })
-        .some((e) => e.actor === actor && e.type !== 'memory.exported' && !isOwnSummary(e.data));
+        .some(
+          (e) => e.actor === actor && e.type !== 'memory.exported' && !isOwnSummary(e.data) && !isDispatchStart(e.data),
+        );
     if (acted !== run.progress) this.opts.repos.runs.update(run.id, { progress: acted } as never);
     return acted;
   }

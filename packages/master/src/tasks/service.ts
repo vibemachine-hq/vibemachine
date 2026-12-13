@@ -1910,8 +1910,11 @@ export class TaskService {
     action: TaskAction,
     who: TaskActor,
     note?: string,
-    /** `duplicateOf`: a run cancelling a duplicate (task VM-243). */
-    opts: { blockedBy?: InboxItem; duplicateOf?: string } = {},
+    /**
+     * `duplicateOf`: a run cancelling a duplicate (task VM-243). `atDispatch`: the master starting a run's task when it
+     * dispatches the run (VM-195, VM-1606) — recorded as `at_dispatch` so it is not the run's progress (VM-1883).
+     */
+    opts: { blockedBy?: InboxItem; duplicateOf?: string; atDispatch?: boolean } = {},
   ): Task {
     // A run starting a task the master already started for it at dispatch (a merge run's, VM-195; a dev run's first,
     // VM-1606) gets it as it is: `start` is idempotent for the run that holds it.
@@ -2200,7 +2203,7 @@ export class TaskService {
     who: TaskActor,
     note?: string,
     /** `force`: the system completing a parent (task VM-108) — no role or source-status check. */
-    opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string } = {},
+    opts: { blockedBy?: InboxItem; force?: boolean; duplicateOf?: string; atDispatch?: boolean } = {},
   ): Task {
     // A run cancels only a backlog/ready duplicate no other run holds (tasks VM-243, VM-885); the note records what it
     // duplicates and the owner gets a notice with Reopen.
@@ -2262,6 +2265,7 @@ export class TaskService {
       ...(note ? { note } : {}),
       // Audit of a run's duplicate cancel (task VM-885): what it duplicates and the owner's notice.
       ...(duplicate ? { duplicate_of: duplicate.key, notice_id: notice?.id ?? null } : {}),
+      ...(opts.atDispatch ? { at_dispatch: true } : {}),
     });
     if (action === 'release' && from !== updated.status) {
       this.opts.events?.publish({

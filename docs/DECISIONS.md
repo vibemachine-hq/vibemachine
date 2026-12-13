@@ -5235,3 +5235,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `/auth/setup` returns `install_kind` (`compose` or `native`), set by each installer. The master writes generated codes
   as one plain `Setup code: …` line to stderr, while keeping the structured startup warning; the wizard and installer
   instructions filter that line. Configured setup codes are never printed.
+- 2026-12-13 (task VM-1883): **The task start the master makes at dispatch is not the run's progress.** Since VM-1606
+  the master starts a dev run's first task (and, since VM-195, a merge run's task) in the run's name, so every such run
+  had a `task.updated` event by itself and never counted as a run without progress: projects stopped stalling. That
+  start is now published with `at_dispatch: true` and the stall monitor skips it; the agent's own `vibem task start`
+  still counts.

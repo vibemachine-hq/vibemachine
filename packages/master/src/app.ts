@@ -2909,6 +2909,7 @@ export async function buildApp({
               'start',
               { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode },
               `started by the master when the ${run.mode} run was dispatched`,
+              { atDispatch: true },
             ),
           nodes: nodeService,
           runs: runService,
