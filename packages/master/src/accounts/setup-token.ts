@@ -56,7 +56,16 @@ export class SetupTokens {
     this.sweep();
     const node = this.pickNode(body.node);
     const loginId = (this.opts.ids ?? newId)();
-    const prompt = await this.opts.nodes.setupTokenStart(node.id, loginId);
+    const prompt = await this.opts.nodes.setupTokenStart(node.id, loginId).catch((err: unknown) => {
+      // The node's failure names the node (VM-1853): the dialog links to its page for the fix.
+      if (!(err instanceof HttpError)) throw err;
+      const details = err.details && typeof err.details === 'object' ? err.details : {};
+      throw new HttpError(err.statusCode, err.code, err.message, {
+        ...details,
+        node_id: node.id,
+        node_name: node.name,
+      });
+    });
     const expiresAt = Date.parse(prompt.expires_at);
     this.pending.set(loginId, {
       nodeId: node.id,

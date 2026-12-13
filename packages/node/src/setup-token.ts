@@ -10,6 +10,9 @@
 import type { Runtime, RuntimeHandle } from '@vibem/shared';
 import { managedLabels, VIBEM_LABELS } from '@vibem/shared/node';
 import type { NodeDataDir } from './data-dir.js';
+import { OOM_MARKER, PIDS_MARKER } from './docker/runtime.js';
+
+const MARKERS = [PIDS_MARKER, OOM_MARKER];
 
 /** Claude's authorize code is short-lived; the container is stopped after this. */
 export const SETUP_TOKEN_TTL_MS = 15 * 60_000;
@@ -148,7 +151,8 @@ export class SetupTokenLogins {
           if (token && login.submitted) login.token = token;
           // Never keep the token in the output used for messages.
           const safe = line.replace(new RegExp(SETUP_TOKEN_RE.source, 'g'), '[token]');
-          if (safe.trim()) login.lines.push(safe);
+          // The run image's entrypoint markers (pids, OOM; VM-758) are bookkeeping, never part of a message (VM-1853).
+          if (safe.trim() && !MARKERS.some((m) => safe.includes(m))) login.lines.push(safe);
           if (login.lines.length > 200) login.lines.shift();
           if (!url) {
             url = parseSetupTokenUrl([line]);
