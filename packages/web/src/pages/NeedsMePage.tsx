@@ -83,7 +83,7 @@ export function NeedsMePage() {
   });
 
   return (
-    <div className="mx-auto flex w-full max-w-[920px] min-w-0 flex-col gap-3">
+    <div className="mx-auto flex w-full max-w-[1240px] min-w-0 flex-col gap-3">
       <header className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="text-[12px] text-tx3 max-md:w-full" data-testid="needs-me-summary">
           {q.data
