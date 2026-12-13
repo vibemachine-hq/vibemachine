@@ -55,6 +55,9 @@ describe('push routes of health items (VM-166, VM-145)', () => {
     expect(kind({ type: 'health', urgency: 'urgent', dedup_key: 'doctor:node.connection@n1' })).toBeNull();
     expect(kind({ type: 'question', urgency: 'normal' })).toBe('inbox_question');
     expect(kind({ type: 'question', urgency: 'urgent' })).toBe('inbox_blocking');
+    // An owner check the controller does (VM-1761) pushes only once it is handed back.
+    expect(kind({ type: 'owner_task', urgency: 'normal', handled_by: 'controller:p1' })).toBeNull();
+    expect(kind({ type: 'owner_task', urgency: 'normal', handled_by: null })).toBe('inbox_question');
     // Urgent health pushes are high priority, normal ones normal.
     const urgent = push.payloadFor(eventOf(created({ type: 'health', urgency: 'urgent', dedup_key: 'doctor:db' })));
     expect(urgent?.urgent).toBe(true);

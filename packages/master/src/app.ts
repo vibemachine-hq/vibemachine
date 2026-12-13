@@ -4292,6 +4292,18 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
+        // Owner checks the controller does (task VM-1761): a new check marked `handled_by` goes to its controller.
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            if (event.type !== 'inbox.created') return;
+            const item = event.data as unknown as InboxItem;
+            if (item?.type !== 'owner_task' || !item.handled_by) return;
+            void inbox
+              .sendToController(item)
+              .catch((err: unknown) => app.log.warn({ err }, 'owner check routing failed'));
+          });
+          app.addHook('onClose', async () => void off());
+        }
         // Controller design review (VM-218): with `task_types.design.approval: controller` a new design review item goes to
         // the project controller.
         if (bus && runService) {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SESSION_MODES, TASK_TYPES, WORK_MODES } from '../schemas/common.js';
+import { SESSION_MODES, WORK_MODES } from '../schemas/common.js';
 import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
@@ -121,6 +121,15 @@ export const GUARD_LEVELS = ['normal', 'strict', 'loose'] as const;
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
 export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
+/**
+ * Who does a new owner check (task VM-1761): `inbox.owner_checks`. `controller_first` (default) = each check is
+ * classified from its text; one that needs nothing only the owner has goes to the controller, which answers it with
+ * evidence (the owner gets a notice). `owner` = every check is the owner's, and the controller takes none. `off` = no
+ * routing (every check is the owner's; "Take this check" in danger mode still hands one over).
+ */
+export const OWNER_CHECK_ROUTES = ['controller_first', 'owner', 'off'] as const;
+export type OwnerCheckRoute = (typeof OWNER_CHECK_ROUTES)[number];
+
 /** Who approves a finished design (VM-218): `task_types.design.approval`. */
 export const DESIGN_APPROVALS = ['owner', 'controller', 'none'] as const;
 export type DesignApproval = (typeof DESIGN_APPROVALS)[number];
@@ -863,6 +872,12 @@ function build() {
        * (Archive, reviewable), on the task and in the daily digest.
        */
       assumption_cards: z.enum(['off', 'risky_only', 'all']),
+      /**
+       * Who does a new owner check (task VM-1761, {@link OWNER_CHECK_ROUTES}): `controller_first` (default) sends the
+       * checks that need no owner device, login, credential or hardware to the controller, `owner` keeps every one
+       * with the owner (the controller takes none), `off` routes nothing.
+       */
+      owner_checks: z.enum(OWNER_CHECK_ROUTES),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
       /**
@@ -1642,6 +1657,7 @@ export const DEFAULT_CONFIG: Config = {
       assumption: 2880,
     },
     assumption_cards: 'risky_only',
+    owner_checks: 'controller_first',
     pause_in_quiet_hours: false,
     stale: 'auto',
     stale_resolve_minutes: 60,

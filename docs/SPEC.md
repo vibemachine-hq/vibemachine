@@ -1009,6 +1009,24 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   "Verified in a test machine; left: real Pi" (`none`: "Not verified in a run", flagged) with the reference or reason.
   Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
   the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
+  *Controller first* (task VM-1761, `inbox.owner_checks`, per project): `controller_first` (default) classifies each
+  owner check a run raises from its title, steps and "left for the owner" line (not from what the run already
+  verified): words for the owner's device (phone, tablet, PWA, push to their phone), a browser login (OAuth, 2FA,
+  signing in to their account), their credentials (their/production tokens, passwords, keys), real hardware (Pi, USB,
+  GPU, physical), their own eyes or their mail/chat keep it with the owner (thread note "Kept for the owner: needs
+  …"). Any other check is the controller's: created with `handled_by` = `controller:<project id>` and `handled_at`
+  (thread note "Sent to the Controller…"), so it pushes nothing and is not in "Needs you", and sent to the project
+  controller (the global controller for a project in the trash) with the check, its task, run and branches and how
+  to answer — through the skill `owner-checks`, with fixtures, Docker, test machines, CI logs and the API. Its answer
+  needs evidence like any controller answer (§17.24 rules, ≥ 40 characters); Done finishes the task, Failed rejects
+  it, and the owner gets a `notice` "Controller did the owner check: <key> <title> — Done|Failed" with the evidence
+  (linked to the task, no push). It goes back to the owner — `handled_by` cleared, the reason in the thread
+  ("Handed back to you by the Controller: …"), announced again as `inbox.created` so it pushes — when the controller
+  says `vibem inbox say <id> "needs the owner: <why>"`, when no controller session can take it, and when nobody
+  answered within 24 h (the inbox sweep). Checks the owner or a controller raise themselves are not classified.
+  `owner` = always the owner: nothing is classified and **Take this check** is refused (409) for the project's checks;
+  `off` = nothing is classified (every check is the owner's; Take this check in danger mode still works).
+  Tests: `packages/master/test/owner-check-route.test.ts`, `packages/master/src/inbox/owner-check-router.test.ts`.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.

@@ -5260,3 +5260,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the research and design harness prompts (edit, preview, project override) without options of their own: the dev
   options apply. Permission roles `research`/`design` stay for now (runs recorded in those modes); dev runs of such
   tasks use the dev role.
+- 2026-12-13 (task VM-1761, owner request): **Owner checks the controller can do go to the controller first.** New
+  per-project setting `inbox.owner_checks` = `controller_first` (default) | `owner` | `off`. The classification is
+  rule-based on the check's words (no LLM call when a check is created): a deterministic, testable split, and a wrong
+  "controller" guess costs little because the controller hands back what needs the owner (`needs the owner: …`) and
+  a check nobody answered returns after 24 h. The routed item keeps type `owner_task` and its options; a new
+  `handled_by`/`handled_at` pair (migration 0142) hides it from pushes and "Needs you" instead of a new type or
+  status, so every existing owner-check path (task waiting, evidence rule, answer flow) stays one. Choices made here
+  (the plan was not readable from the run): `owner` = "always owner" also refuses Take this check for the project;
+  `off` only switches the routing off; only checks raised by runs are classified.
+

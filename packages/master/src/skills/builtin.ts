@@ -16,14 +16,21 @@ export interface BuiltinSkill {
 /** Task VM-460: the global controller runs owner checks in danger mode and answers with evidence. */
 const OWNER_CHECKS = `---
 name: owner-checks
-description: Run "Owner check needed" items yourself in danger mode - worktree of the run branch, build, host-only IT scripts, throwaway test machines, dev deploys - then answer Done or Failed with evidence, file bugs and clean up. Use when the owner hands you an owner check (Take this check) or asks you to work through the open owner checks.
+description: Do "Owner check needed" items yourself - ones sent to you (they need nothing only the owner has) or handed over in danger mode - with worktrees, builds, IT scripts, test machines, CI logs, dev deploys; answer Done/Failed with evidence, hand back what needs the owner, file bugs, clean up. Use when you get "Owner check for you", Take this check, or work through open owner checks.
 ---
 
-# Owner checks in danger mode
+# Owner checks
 
 An owner check (\`owner_task\` item) is an acceptance step a run could not do: the host, host-only scripts, a fresh
-machine, a deploy. In danger mode you have the owner's hands on the host, so you run it and answer it - with
-evidence. Without danger mode (\`vibem danger\` shows it) you only discuss checks; never answer one.
+machine, a deploy, CI. Two ways reach you:
+- **Owner check for you** (task VM-1761, \`inbox.owner_checks: controller_first\`): the master read the check and found
+  nothing only the owner has in it (their device, a browser login, their credentials, real hardware), so it is yours
+  and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
+  the API - and answer it with evidence; the owner gets a notice. What you cannot do (it needs the owner after all,
+  or the host and danger mode is off): \`vibem inbox say <id> "needs the owner: <why; what you checked>"\` hands it back
+  to the owner at once. Unanswered after 24 h it goes back by itself.
+- **Take this check** in danger mode: you have the owner's hands on the host, so you run it and answer it - with
+  evidence. Without danger mode (\`vibem danger\` shows it) a check not sent to you is only discussed; never answer it.
 
 ## 0. Pick up
 - One item: it arrives as "Take this check" (\`vibem inbox take <id>\`). A batch: \`vibem inbox ls -s open --type owner_task\`,

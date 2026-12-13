@@ -411,6 +411,8 @@ export class PushService {
         if (item.type === 'digest') return null;
         // A notice (task VM-882) is information nobody answers: it shows in the inbox, it does not push.
         if (item.type === 'notice') return null;
+        // An owner check the controller does (task VM-1761) pushes only when the controller hands it back.
+        if (item.type === 'owner_task' && item.handled_by) return null;
         // Health items push on their own (owner decision 2026-11-29, VM-166) through their own route
         // `notifications.routes.health` (task VM-145); low-urgency ones route like non-blocking questions.
         // Agent decisions (task VM-97) have their own route `inbox_assumption` (no channel by default).

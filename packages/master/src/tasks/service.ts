@@ -87,6 +87,7 @@ import type { EventBus } from '../events/bus.js';
 import { PermissionService } from '../auth/permissions.js';
 import { inboxRefLookup } from '../inbox/context.js';
 import { refuseAnsweredAsk } from '../inbox/refs.js';
+import { projectController, routedNote, routeOwnerCheck } from '../inbox/owner-check-router.js';
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
@@ -2790,11 +2791,17 @@ export class TaskService {
       .filter(Boolean)
       .join('\n\n')
       .slice(0, TEXT_MAX);
+    const title = `Owner check needed: ${task.key} ${task.title}`.slice(0, 200);
+    // Task VM-1761: a run's check that needs nothing only the owner has goes to the project controller
+    // (`inbox.owner_checks: controller_first`); marked before the event, so it pushes nothing to the owner.
+    const config = this.variantConfig(task.project_id);
+    const routed = who.kind === 'run' && config ? routeOwnerCheck(config.inbox.owner_checks, { title, context }) : null;
+    const toController = routed?.who === 'controller';
     const { item, updated } = this.atomic(() => {
-      const item = this.repos.inbox.create({
+      const created = this.repos.inbox.create({
         project_id: task.project_id,
         type: 'owner_task',
-        title: `Owner check needed: ${task.key} ${task.title}`.slice(0, 200),
+        title,
         context,
         options: [
           { key: 'done', label: 'Done — it works' },
@@ -2804,6 +2811,19 @@ export class TaskService {
         ...(who.kind === 'run' ? { run_id: who.runId } : {}),
         created_by: who.actor,
       });
+      const at = new Date(this.now()).toISOString();
+      const item = routed
+        ? (this.repos.inbox.update(created.id, {
+            ...(toController ? { handled_by: projectController(task.project_id), handled_at: at } : {}),
+            thread: [
+              {
+                by: 'system',
+                text: toController ? routedNote(routed.reason) : `Kept for the owner: ${routed.reason}.`,
+                at,
+              },
+            ],
+          }) ?? created)
+        : created;
       const updated = this.repos.tasks.update(task.id, { status: 'waiting', waiting_on: item.id }) ?? task;
       if (who.kind === 'run') this.claimForRun(who.runId, task.id);
       return { item, updated };
