@@ -6375,7 +6375,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
   of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
   checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
-  turns it off. An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
+  turns it off. A new install's first 24 h after the owner setup open no new digest item (an open one still follows);
+  the master looks again when that day ends (VM-1869). An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
   failed less than 24 h ago has no line (task VM-1620, VM-1594): the failed-update item covers it, so an item the owner
   closed does not come back for an update known to fail. A newer master build, a new (manual) update job or the end
   of the 24 h brings it back; the node's other parts (OS updates, a reboot) stay. A finished `node.update` job
