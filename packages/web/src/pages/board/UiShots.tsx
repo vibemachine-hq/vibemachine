@@ -41,6 +41,16 @@ export function pairColumns(p: UiShotPair<Artifact>): { phase: keyof typeof PHAS
   return cols;
 }
 
+/**
+ * Grid columns of a pair: side by side, each column capped so phone shots (tall) stay thumbnails on a wide card and
+ * desktop shots do not fill a whole page (full width only on a phone).
+ */
+export function gridCols(count: number, width: number): string {
+  const phone = width < 768;
+  if (count === 3) return phone ? 'grid-cols-[repeat(3,minmax(0,160px))]' : 'grid-cols-[repeat(3,minmax(0,360px))]';
+  return phone ? 'grid-cols-[repeat(2,minmax(0,180px))]' : 'grid-cols-[repeat(2,minmax(0,420px))]';
+}
+
 export function UiShots({
   taskId,
   section,
@@ -113,7 +123,7 @@ export function UiShots({
               </span>
               <span className="shrink-0 text-tx3">{p.width} px</span>
             </figcaption>
-            <ul className={`grid min-w-0 gap-1.5 ${cols.length === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+            <ul className={`grid min-w-0 gap-1.5 ${gridCols(cols.length, p.width)}`}>
               {cols.map((c) => (
                 <li key={c.phase} className="flex min-w-0 flex-col gap-1">
                   <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">

@@ -76,7 +76,9 @@ describe('UI shots (VM-1777)', () => {
     expect(html.match(/data-testid="ui-shot-pair"/g)).toHaveLength(2);
     expect(html).toContain('src="/api/v1/artifacts/b1/content"');
     expect(html).toContain('aria-label="View after of task-drawer at 1280 px"');
-    expect(html).toContain('grid-cols-2');
+    expect(html).toContain('grid-cols-[repeat(2,minmax(0,420px))]');
+    // Phone shots stay thumbnails beside each other.
+    expect(html).toContain('grid-cols-[repeat(2,minmax(0,180px))]');
     expect(html).toContain('No before shot');
     expect(html).toContain('aspect-[9/16]');
     expect(render('T2', [art('o', 'layout.png')])).toBe('');
