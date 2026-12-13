@@ -146,3 +146,11 @@ export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * (VM-1438, `MergeBranchInput.sha` on GitLab and Bitbucket); removed again after the merge.
  */
 export const mergeBranchAt = (sha: string) => `vibem-merge-${sha.slice(0, 12)}`;
+
+/**
+ * The refusal of `mergeBranch` when `sha` is not a commit of `head` (VM-1788): the commit must be `head`'s tip or an
+ * ancestor of it, so a per-task merge on review lands only work of the run's own branch, the branch its secret scan
+ * and untrusted hold looked at.
+ */
+export const notOnHead = (sha: string, head: string, repo: string) =>
+  `commit ${sha} is not on branch ${head} of ${repo}: only a commit of the branch is merged`;

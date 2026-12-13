@@ -1060,12 +1060,17 @@ describe('GitHubProvider (VM-16)', () => {
 
     it('mergeBranch with sha merges the tested commit, not the moved tip; recentCommits lists the branch (VM-1405)', async () => {
       const TESTED = '3333333333333333333333333333333333333333';
+      const FOREIGN = '4'.repeat(40);
       const s = scripted({
         ...me,
         'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: MAIN } }],
         'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
         [`GET /repos/octo/app/commits/${TESTED.slice(0, 12)}`]: () => [200, { sha: TESTED }],
         [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'ahead', ahead_by: 2, files: [] }],
+        // VM-1788: the tip is ahead of a commit of the branch; another branch's commit has diverged from it.
+        [`GET /repos/octo/app/compare/${TESTED}...tip9`]: () => [200, { status: 'ahead', ahead_by: 1, files: [] }],
+        [`GET /repos/octo/app/commits/${FOREIGN}`]: () => [200, { sha: FOREIGN }],
+        [`GET /repos/octo/app/compare/${FOREIGN}...tip9`]: () => [200, { status: 'diverged', ahead_by: 1, files: [] }],
         'PATCH /repos/octo/app/git/refs/heads/main': () => [200, { object: { sha: TESTED } }],
         'GET /repos/octo/app/commits': () => [200, [{ sha: 'tip9' }, { sha: TESTED }]],
       });
@@ -1087,6 +1092,7 @@ describe('GitHubProvider (VM-16)', () => {
         'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
         [`GET /repos/octo/app/commits/${TESTED}`]: () => [200, { sha: TESTED }],
         [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'diverged', ahead_by: 2, files: [] }],
+        [`GET /repos/octo/app/compare/${TESTED}...tip9`]: () => [200, { status: 'ahead', ahead_by: 1, files: [] }],
         'POST /repos/octo/app/merges': () => [201, { sha: 'merge9' }],
       });
       expect(
@@ -1109,6 +1115,13 @@ describe('GitHubProvider (VM-16)', () => {
       expect(
         await gh.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: 'f'.repeat(40) }),
       ).toEqual({ status: 'missing', message: `commit ${'f'.repeat(40)} not found in app` });
+      // VM-1788: a commit that is not on the branch (another branch's) is refused; the ref does not move.
+      const patches = s.calls.filter((c) => c.method === 'PATCH').length;
+      expect(await gh.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: FOREIGN })).toEqual({
+        status: 'missing',
+        message: `commit ${FOREIGN} is not on branch develop of app: only a commit of the branch is merged`,
+      });
+      expect(s.calls.filter((c) => c.method !== 'GET').length).toBe(patches);
     });
 
     it('createTag: an annotated tag object, then the ref; lightweight without a message; never moved', async () => {

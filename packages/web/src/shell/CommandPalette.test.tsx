@@ -58,7 +58,9 @@ describe('palette helpers (task 72)', () => {
     expect(targets).toHaveLength(NAV_TARGETS.length + 2);
     // Activity and Jobs stay jump targets though they share one menu entry (VM-1006).
     expect(targets.map((t) => t.href)).toEqual(expect.arrayContaining(['/activity', '/activity/jobs']));
-    expect(targets[0]).toMatchObject({ id: 'nav:/controller', label: 'Controller', href: '/controller', kind: 'nav' });
+    // 'Needs me' first (VM-1752), then the Controller (VM-1720).
+    expect(targets[0]).toMatchObject({ id: 'nav:/needs-me', label: 'Needs me', href: '/needs-me', kind: 'nav' });
+    expect(targets[1]).toMatchObject({ id: 'nav:/controller', label: 'Controller', href: '/controller', kind: 'nav' });
     expect(targets.at(-1)).toMatchObject({ label: 'SyncMusic', href: '/projects/sync-music', kind: 'project' });
   });
 
@@ -68,11 +70,11 @@ describe('palette helpers (task 72)', () => {
       'Settings',
       'Shop',
       'SyncMusic',
+      'Needs me',
       'Dashboard',
       'Projects',
       'Nodes',
       'Integrations',
-      'Pipelines',
     ]);
     expect(rankJumps(targets, 'contr').map((t) => t.label)).toEqual(['Controller']);
     expect(rankJumps(targets, 'sync-mu').map((t) => t.label)).toEqual(['SyncMusic']);

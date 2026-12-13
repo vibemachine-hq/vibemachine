@@ -194,6 +194,21 @@ describe('BuiltinGitProvider: merging a tested commit after the branch moved on 
       status: 'missing',
       message: `commit ${'f'.repeat(40)} does not exist`,
     });
+    // VM-1788: a commit of another branch (here main's own) is refused, main does not move.
+    const before = git(dir, 'rev-parse', 'main');
+    expect(await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: mainTip })).toEqual({
+      status: 'missing',
+      message: `commit ${mainTip} is not on branch develop of app: only a commit of the branch is merged`,
+    });
+    git(dir, 'branch', 'other', seed);
+    await p.commitFiles({ repo: 'app', files: [{ path: 'o.txt', content: 'o\n' }], message: 'o', branch: 'other' });
+    const foreign = git(dir, 'rev-parse', 'other');
+    expect(await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: foreign })).toMatchObject(
+      {
+        status: 'missing',
+      },
+    );
+    expect(git(dir, 'rev-parse', 'main')).toBe(before);
   });
 });
 

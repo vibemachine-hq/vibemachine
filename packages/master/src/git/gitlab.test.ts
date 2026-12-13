@@ -254,6 +254,7 @@ describe('GitLabProvider (VM-16)', () => {
 
     it('with sha merges the tested commit through a temporary branch; recentCommits lists the branch (VM-1438)', async () => {
       const TESTED = '3333333333333333333333333333333333333333';
+      const FOREIGN = '4'.repeat(40);
       const TEMP = `vibem-merge-${TESTED.slice(0, 12)}`;
       let temp = false;
       let merged = false;
@@ -273,7 +274,12 @@ describe('GitLabProvider (VM-16)', () => {
           return had ? [204] : [404, {}];
         },
         [`DELETE ${P}/repository/branches/vibem%2Frun-1`]: () => [204],
-        [`GET ${P}/repository/compare`]: () => [200, { commits: [{}], diffs: [] }],
+        [`GET ${P}/repository/commits/${FOREIGN}`]: () => [200, { id: FOREIGN }],
+        // VM-1788: from=tip to=<commit> lists what the commit has that the branch lacks: none for a commit of it.
+        [`GET ${P}/repository/compare`]: (c) =>
+          c.path.includes('from=tip9')
+            ? [200, { commits: c.path.includes(FOREIGN) ? [{}] : [], diffs: [] }]
+            : [200, { commits: [{}], diffs: [] }],
         [`POST ${P}/merge_requests`]: () => [201, { iid: 9, web_url: 'u', title: 't', state: 'opened' }],
         [`GET ${P}/merge_requests/9`]: () => [
           200,
@@ -309,6 +315,12 @@ describe('GitLabProvider (VM-16)', () => {
       expect(await gl.mergeBranch({ ...input, sha: 'f'.repeat(40) })).toEqual({
         status: 'missing',
         message: `commit ${'f'.repeat(40)} not found in app`,
+      });
+      expect(s.calls.slice(before).some((c) => c.method !== 'GET')).toBe(false);
+      // VM-1788: a commit that is not on the branch (another branch's) is refused, nothing is created.
+      expect(await gl.mergeBranch({ ...input, sha: FOREIGN })).toEqual({
+        status: 'missing',
+        message: `commit ${FOREIGN} is not on branch vibem/run-1 of app: only a commit of the branch is merged`,
       });
       expect(s.calls.slice(before).some((c) => c.method !== 'GET')).toBe(false);
 

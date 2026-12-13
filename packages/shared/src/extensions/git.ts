@@ -53,7 +53,8 @@ export interface MergeBranchInput {
   noFastForward?: boolean;
   /**
    * Merge this commit instead of `head`'s tip (VM-1405: the commit a nightly gate tested, while `head` moved on);
-   * `head` names the branch for messages. Only with `capabilities.mergeCommit`.
+   * `head` names the branch for messages. Only with `capabilities.mergeCommit`. It must be a commit of `head` (its tip
+   * or an ancestor, VM-1788): any other commit answers `missing` and merges nothing.
    */
   sha?: string;
 }

@@ -1,13 +1,13 @@
-// VM-1721 bug hunt (runs): a dev run that ends failed/lost puts ALL its review tasks back to ready (VM-632), also
+// VM-1789 (bug hunt VM-1721, runs): a dev run that ends failed/lost puts ALL its review tasks back to ready (VM-632), also
 // those whose work merged into merge_to on review already (per-task merge, VM-1603/1605). SPEC §6.5 "After per-task
 // merges": "A failed run still does not merge, but loses at most its current task" and a lost run's "tasks merged on
 // review neither wait for that task nor for the salvage: they are test work at once". Here they are redone instead.
 import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { reopenUnmergedReview } from '../../../../packages/master/src/tasks/release.js';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { reopenUnmergedReview } from './release.js';
 
 let db: MasterDatabase;
 let events: EventBus;
@@ -35,7 +35,13 @@ describe('failed/lost dev run and tasks merged on review (VM-1603/1605 vs VM-632
         status: 'review',
         handoff: 'done, merged on review',
         merged: {
-          workspace: { sha: 'a'.repeat(40), at: new Date().toISOString(), run_id: run.id, base: 'main', paths: ['x.ts'] },
+          workspace: {
+            sha: 'a'.repeat(40),
+            at: new Date().toISOString(),
+            run_id: run.id,
+            base: 'main',
+            paths: ['x.ts'],
+          },
         },
       } as never);
       const current = db.repos.tasks.create({ project_id: projectId, title: 'current' } as never) as Task;

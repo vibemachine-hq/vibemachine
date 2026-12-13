@@ -858,7 +858,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
   (30-minute grace for tasks moved by hand). **Unmerged review work (VM-632):** a branch is merged only after a
   succeeded, stopped or limited run, so when a `dev` or `merge` run ends `lost` or `failed`, its tasks in `review`
-  (held by no other active run) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
+  (held by no other active run, and not merged on review by that run — those are in the merge branch already and stay
+  test work, VM-1789) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
   why it ended and the branch it pushed, if any (`task.updated`, `data.action: released`, `from: review`). A merge task
   is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
@@ -2498,7 +2499,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
   reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
   `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
-  `error` naming `vibem run push`. A merged repo is recorded on the task
+  `error` naming `vibem run push`. The named commit must be a commit of that branch — its tip or an ancestor (VM-1788:
+  the secret scan and the untrusted hold look at the run's own branch, so a commit of another branch would land
+  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
@@ -3434,6 +3437,17 @@ routing stays in Settings.
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
   and opens that chat; the controller explains and answers the item only when the owner tells it to.
+- **Needs me** (task VM-1752): one screen for every open owner action of every project, first in the navigation and
+  the first phone tab, with a count badge — the inbox items that wait for the owner (questions, decisions, approvals,
+  assumptions, owner checks, proposals, blocked, health, limits, nodes; not notices, digests, updates, stale or muted
+  items) and the pending chat requests the owner answers (text, secret, questions, form, owner action, plan, diff,
+  login). Most blocking first (the asker's `blocking`, or a live dev/test/merge run waiting on it), then urgent, then
+  newest. Each card names what it blocks (its open tasks, the live run or the chat session, the node, else the
+  project's work for blocking and health items), the recommended answer (the asker's, else the default) and its answer
+  controls in place (an inbox card's options and ReasonDialog; a chat request's own window); filters by project and
+  kind. **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
+  assumptions with a recommended or default answer that is not a no) after one confirmation — never approvals, owner
+  checks or chat requests. The Inbox and the chats stay; every card opens its item there. API `GET /needs-me`.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
   changes (audit).
 - **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).
