@@ -360,3 +360,63 @@ describe('built-in model rules removed (VM-1674, migration 0138)', () => {
     }
   });
 });
+
+describe('skills.controller without the built-in file-bug (VM-1733)', () => {
+  const OLD = [
+    'roadmap-planning',
+    'project-config',
+    'inbox-triage',
+    'troubleshoot-runs',
+    'file-bug',
+    'pipeline-planning',
+    'chat-files',
+  ];
+  const NEW = OLD.filter((n) => n !== 'file-bug');
+  const fileBug = (db: MasterDatabase, projectId: string | null) =>
+    db.repos.skills.create({
+      project_id: projectId,
+      name: 'file-bug',
+      description: 'File a VibeMachine bug',
+      content: '---\nname: file-bug\ndescription: File a VibeMachine bug\n---\n',
+      files: {},
+    });
+
+  it('a list equal to the old default loses file-bug with a notice; explicit lists stay; it runs once', () => {
+    const db = memoryDb();
+    db.repos.config.put({ skills: { controller: OLD, dev: ['vibem-protocol'] } } as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const own = ['roadmap-planning', 'file-bug'];
+    db.repos.projects.update(shop.id, { config_overrides: { skills: { controller: own } } } as never);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(sweep().map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([['global', ['skills.controller']]]);
+    expect(db.repos.config.get()!.data).toEqual({ skills: { controller: NEW, dev: ['vibem-protocol'] } });
+    expect(resolveConfig({}).config.skills.controller).toEqual(NEW);
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ skills: { controller: own } });
+    const [notice] = db.repos.inbox.list({ type: 'notice' });
+    expect(notice!.context).toContain('the built-in skill `file-bug` was removed from VibeMachine (VM-1733)');
+    expect(sweep()).toEqual([]);
+    db.close();
+  });
+
+  it('a custom file-bug skill keeps the pinned list (global skill for every layer, a project skill for its project)', () => {
+    const db = memoryDb();
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    for (const p of [shop, other]) {
+      db.repos.projects.update(p.id, { config_overrides: { skills: { controller: OLD } } } as never);
+    }
+    fileBug(db, shop.id);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(sweep().map((l) => l.project_id)).toEqual([other.id]);
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ skills: { controller: OLD } });
+
+    // The owner's instance: a custom global skill and the pinned global list.
+    const db2 = memoryDb();
+    db2.repos.config.put({ skills: { controller: OLD } } as never);
+    fileBug(db2, null);
+    expect(sweepConfigLayers({ repos: db2.repos, transaction: db2.transaction, now: () => Date.now() })).toEqual([]);
+    expect(db2.repos.config.get()!.data).toEqual({ skills: { controller: OLD } });
+    db.close();
+    db2.close();
+  });
+});

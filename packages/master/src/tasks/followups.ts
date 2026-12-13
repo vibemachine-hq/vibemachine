@@ -16,6 +16,11 @@
  *
  * Checked when a follow-up is created (a trigger that already holds fires at once), on every event of its project
  * (after the commit) and by a periodic sweep (a master restart with a new build, missed events).
+ *
+ * Cancelled (VM-1792/1793, event `followup.cancelled`) when it can no longer be acted on: its own task was cancelled,
+ * done or deleted (the owner dropped the work, or someone did it), or its trigger can never hold — the trigger task
+ * was cancelled or deleted, the inbox item is gone or closed without an answer. In the second case its task stays in
+ * the backlog with a note saying so.
  */
 import {
   FOLLOWUP_WHEN_PATTERN,
@@ -69,7 +74,7 @@ export class FollowupService {
       // Stored events arrive as `activity` envelopes carrying the row; WebSocket types as themselves.
       const row = (e.type === 'activity' ? e.data : e) as { type?: string; project_id?: string | null };
       const projectId = row.project_id;
-      if (!projectId || row.type === 'followup.fired') return;
+      if (!projectId || row.type === 'followup.fired' || row.type === 'followup.cancelled') return;
       if (!this.repos.followups.list({ project_id: projectId, status: 'waiting' }).length) return;
       this.guard(() => this.check(projectId));
     });
@@ -175,10 +180,18 @@ export class FollowupService {
     return { followup, task };
   }
 
-  /** Fires every waiting follow-up (of one project, or all) whose trigger holds. Returns the fired ones. */
+  /**
+   * Fires every waiting follow-up (of one project, or all) whose trigger holds and cancels those that can no longer be
+   * acted on. Returns the fired ones.
+   */
   check(projectId?: string): Followup[] {
     const fired: Followup[] = [];
     for (const f of this.repos.followups.list({ status: 'waiting', ...(projectId ? { project_id: projectId } : {}) })) {
+      const dropped = this.dropped(f);
+      if (dropped) {
+        this.cancel(f, dropped);
+        continue;
+      }
       const why = this.holds(f);
       if (!why) continue;
       const done = this.fire(f, why);
@@ -195,12 +208,61 @@ export class FollowupService {
     return env === MASTER_ENV && !this.pipelineOf(projectId, env);
   }
 
+  /**
+   * Why a waiting follow-up can no longer be acted on (VM-1792/1793), or null: its own task is gone, cancelled or done;
+   * or its trigger can never hold (`trigger`: the task keeps a note).
+   */
+  private dropped(f: Followup): { note: string; trigger: boolean } | null {
+    const own = this.repos.tasks.get(f.task_id);
+    if (!own) return { note: 'its task is gone', trigger: false };
+    if (own.status === 'cancelled' || own.status === 'done') {
+      return { note: `its task ${own.key} is ${own.status}`, trigger: false };
+    }
+    if (f.kind === 'answered') {
+      const item = this.repos.inbox.get(f.ref_id);
+      if (!item) return { note: `inbox item ${f.ref_id} is gone`, trigger: true };
+      if (!item.answer && item.status !== 'open') {
+        return { note: `inbox item ${item.id} was ${item.status} without an answer`, trigger: true };
+      }
+      return null;
+    }
+    const trigger = this.repos.tasks.get(f.ref_id);
+    if (!trigger) return { note: `its trigger task ${f.ref_id} is gone`, trigger: true };
+    if (trigger.status === 'cancelled') return { note: `${trigger.key} was cancelled`, trigger: true };
+    return null;
+  }
+
+  private cancel(f: Followup, why: { note: string; trigger: boolean }): void {
+    const task = this.repos.tasks.get(f.task_id);
+    const run = () => {
+      const settled = this.repos.followups.settle(f.id, 'cancelled');
+      if (!settled) return;
+      if (task && why.trigger) {
+        this.opts.tasks.addNote(
+          task,
+          `Follow-up cancelled: ${why.note}, so its trigger (${f.when}) can no longer hold. ` +
+            'Decide whether this work is still needed.',
+          SYSTEM,
+        );
+      }
+      this.opts.events?.publish({
+        type: 'followup.cancelled',
+        project_id: f.project_id,
+        actor: 'system',
+        summary: `follow-up ${task?.key ?? f.task_id} cancelled: ${why.note}`,
+        ...(task ? { task_id: task.id } : {}),
+        data: { followup: settled, task: task ? { id: task.id, key: task.key } : null, note: why.note } as never,
+      });
+    };
+    if (this.opts.events) this.opts.events.atomic(() => this.opts.db.transaction(run));
+    else this.opts.db.transaction(run);
+  }
+
   /** Why the trigger holds (a line for the note), or null. */
   private holds(f: Followup): { note: string; answer?: InboxItem } | null {
     if (f.kind === 'answered') {
       const item = this.repos.inbox.get(f.ref_id);
-      if (!item) return { note: `inbox item ${f.ref_id} is gone` };
-      if (!item.answer) return null;
+      if (!item?.answer) return null;
       return { note: `inbox item ${item.id} was answered`, answer: item };
     }
     const task = this.repos.tasks.get(f.ref_id);
@@ -222,7 +284,8 @@ export class FollowupService {
     const fired = this.opts.events
       ? this.opts.events.atomic(() => this.opts.db.transaction(() => this.doFire(f, task, why)))
       : this.opts.db.transaction(() => this.doFire(f, task, why));
-    if (fired && task && f.for === 'controller' && this.opts.sendController) {
+    // Only for work still waiting in the backlog: a task someone picked up meanwhile needs no "do it now".
+    if (fired && task?.status === 'backlog' && f.for === 'controller' && this.opts.sendController) {
       const project = this.repos.projects.get(f.project_id);
       if (project) {
         const text =

@@ -35,14 +35,13 @@ export const isOpenAssumption = (text: string): boolean => !text.startsWith(ANSW
 /**
  * Built-in skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills,
  * task 146); the UI names them instead of "not enabled" (task 451). `owner-checks` (task VM-460) is used in danger mode.
- * `file-bug` (task VM-890) is also a project controller default; listed here so the global controller keeps it when the
- * global `skills.controller` list is the owner's own.
+ * `pipeline-planning` and `chat-files` are also project controller defaults; listed here so the global controller keeps
+ * them when the global `skills.controller` list is the owner's own. VM-1733: no built-in `file-bug` any more.
  */
 export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = [
   'project-setup',
   'node-and-accounts',
   'owner-checks',
-  'file-bug',
   'pipeline-planning',
   'chat-files',
 ];
@@ -91,7 +90,7 @@ export const SEARCH_MARK_END = '\uE001';
  * Outcomes of a failure diagnosis (task VM-1022), here without zod so the CLI's light entry has them (`vibem diagnosis
  * done --outcome`).
  */
-export const DIAGNOSIS_OUTCOMES = ['retry', 'bug', 'reopen', 'fix', 'none'] as const;
+export const DIAGNOSIS_OUTCOMES = ['retry', 'reopen', 'fix', 'report', 'none', 'bug'] as const;
 
 /**
  * Former settings that are fixed values now (workflow v2, VM-1601, proposal VM-1592 §4.4; their old defaults):

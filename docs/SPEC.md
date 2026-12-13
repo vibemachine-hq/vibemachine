@@ -797,7 +797,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
-  and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
+  and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
+  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
@@ -2428,10 +2432,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   - `act`: a new cause goes to the project controller as a message (queued for its usage limit like any controller
     message). Platform-level failures go to the global controller: a lost run, a failed controller session, a
     failure in an internal project, or a failed `placement`, `dispatch`, `secrets`, `tools`, `image` or `container`
-    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; a
-    platform or code bug → file it; the task's own problem → reopen it with a note; configuration → propose the fix
-    to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
-    "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
+    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; the
+    task's own problem → reopen it with a note; configuration → propose the fix to the owner; a platform-level cause
+    (VibeMachine itself, the node, the runtime) → report it, which ends as the owner's notice with the cause and the
+    facts; else none (VM-1733: the message no longer tells controllers to file VibeMachine bugs). It then reports with
+    `vibem diagnosis done <id> --outcome retry|reopen|fix|report|none -m "<one line>" [--ref <KEY>]`; `bug` (with
+    `--ref`) stays accepted for a controller that files bugs with a custom skill of its own (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
     owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
     failed run's tasks and the ref. At most 6 (`DIAGNOSES_PER_HOUR`) new causes per project go to a controller
     in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
@@ -3970,12 +3976,15 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
 - **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (skill
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
-  `file-bug` (task VM-890: reproduce, evidence with ids, duplicate search, file, two lines to the owner; code only
-  when the evidence does not show the cause, VM-1427; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
   `pipeline-planning` (task VM-992, §17.45: read what exists, ask only the missing target, trigger and secrets in one
   window, draft the §17.45.1 YAML with command steps, add it disabled and dry-run it, show the plan as a `diff` window,
   enable it after the owner's OK, offer a first manual run);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
+  No built-in skill files VibeMachine bugs (owner 2026-12-13, task VM-1733; it was `file-bug`, VM-890): an instance
+  that wants one keeps a custom skill of its own, which resolves by name like any custom skill. At master start a
+  stored `skills.controller` equal to the old default (with `file-bug`) loses that name with a notice, unless a
+  custom `file-bug` skill answers for the layer; other lists stay, and a name no skill answers to shows in
+  `GET /config/check`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
   `owner-checks` (global controller, task VM-460) is how the danger session runs "Owner check needed" items and
@@ -3996,8 +4005,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`, `file-bug`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
-  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug`, `pipeline-planning` and `chat-files` (the last three kept when the owner's global `skills.controller` list drops them)
+  `troubleshoot-runs`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
+  `project-setup`, `node-and-accounts`, `owner-checks`, `pipeline-planning` and `chat-files` (the last two kept when the owner's global `skills.controller` list drops them)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -4055,7 +4064,7 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
    Duplicate search (task VM-891): `GET /search` also takes `open=true` / `status=<list>` (tasks and inbox items) and
    `match=any` (a hit shares at least about half the distinct words, stop words out, more shared words first);
    `vibem task similar "<draft title>" [-d @draft.md]` lists a project's open tasks most like a draft before a bug is
-   filed (skill `file-bug`).
+   filed.
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)
@@ -5054,7 +5063,9 @@ on the What's new card; a failure also opens an urgent one-shot `health` item `w
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
-(a run waited for `running` that ended, a failed provisioning step). The same waits are `POST /wait` (MCP `wait_for`)
+(a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
+and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
+`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 
