@@ -312,6 +312,8 @@ export function registerTaskRoutes(
       });
     }
     const task = call.expectVersion(service.load(call.params.id));
+    // A task another run holds merges nothing of this run's branch for it (VM-1893): 409 `taken_by_run` first.
+    service.checkClaim(task, who(call.principal), 'review');
     // Only work that may go to review merges now; the review below answers the transition error otherwise.
     const own = task.status === 'ready' && task.created_by === `run:${run.id}`;
     // A review repeated by the run that holds the task (VM-1772) merges what is not merged yet: a first review that
