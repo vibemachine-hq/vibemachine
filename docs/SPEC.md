@@ -695,7 +695,11 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   first read from the upstream at full speed into memory, at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
-  streams every pack. Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
+  streams every pack. The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
+  nothing for `VIBEM_GIT_PROXY_IDLE_S` (30 s; before or during the answer) while the client takes every byte is
+  stalled: tried again while spooling, else the client's answer ends with `upstream stalled: no bytes for … after …`,
+  well before the node's clone watchdog (120 s without progress). A client that takes no bytes is not an upstream
+  stall. Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
   at most `git.proxy_max_active` (default 4) at once, the next `git.proxy_max_queued` (50) wait in arrival order for at
   most `git.proxy_queue_wait_s` (600), a slot ends after `git.proxy_op_timeout_min` (30); master-wide, read from the
   global layer, owner-only, applied to the next operation. Beyond the queue, or after the wait, the proxy refuses with
@@ -1917,6 +1921,11 @@ levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` a
    gone`, `error (<upstream error>)`, `timed out`; ms, bytes down and up). Lines name the repo and the service (`node`
    for the node's own token, VM-963), never a token or URL; at most 12 per run and repo in 10 min, then one line says
    the rest is left out. So a clone that hangs shows whether it reached the master and where it stopped.
+   A transfer that stalls, is cut, or that the client gives up on (the node's watchdog) or stops reading for 60 s adds
+   one `proxy view (<why>)` line (task VM-1716): bytes read from the upstream vs written to the client, the time of the
+   last read and write, the upstream answer's state and kernel recv-q, the proxy's own write buffer and the client
+   socket's kernel send-q (from `/proc/net/tcp`, what `ss` shows), and a verdict — the upstream stopped sending, the
+   proxy holds unwritten bytes, or the client side takes none (client or network).
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's

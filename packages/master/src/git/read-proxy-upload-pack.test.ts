@@ -5,6 +5,7 @@ import { createServer, request as httpRequest, type Server } from 'node:http';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { freeTestPort } from '../../test/ports.js';
+import type { GitProxySlot } from './proxy-limiter.js';
 import { forwardUploadPack } from './read-proxy.js';
 
 const PACK = Buffer.alloc(3 << 20, 7);
@@ -13,13 +14,18 @@ let proxy: FastifyInstance | undefined;
 
 afterEach(async () => {
   await proxy?.close();
+  upstream?.closeAllConnections();
   await new Promise<void>((r) => (upstream ? upstream.close(() => r()) : r()));
   upstream = proxy = undefined;
 });
 
-/** An upstream whose n-th answer (1-based) is cut after 1 MiB when `cut(n)` says so; full otherwise. */
+/**
+ * An upstream whose n-th answer (1-based) is cut after 1 MiB when `cut(n)` says so (`'stall'`: after 1 MiB it sends
+ * nothing more and keeps the connection open, like the GitHub answers of VM-1716); full otherwise.
+ */
 async function startUpstream(
-  cut: (n: number) => boolean,
+  cut: (n: number) => boolean | 'stall',
+  pack = PACK,
 ): Promise<{ url: URL; hits: { body: string; auth?: string }[] }> {
   const hits: { body: string; auth?: string }[] = [];
   const port = await freeTestPort();
@@ -29,16 +35,22 @@ async function startUpstream(
     req.on('end', () => {
       hits.push({ body: Buffer.concat(parts).toString(), auth: req.headers.authorization });
       res.writeHead(200, { 'content-type': 'application/x-git-upload-pack-result' });
-      if (!cut(hits.length)) return void res.end(PACK);
-      res.write(PACK.subarray(0, 1 << 20));
-      setTimeout(() => res.socket?.destroy(), 50);
+      const how = cut(hits.length);
+      if (!how) return void res.end(pack);
+      res.write(pack.subarray(0, 1 << 20));
+      if (how !== 'stall') setTimeout(() => res.socket?.destroy(), 50);
     });
   });
   await new Promise<void>((r) => upstream!.listen(port, '127.0.0.1', () => r()));
   return { url: new URL(`http://127.0.0.1:${port}/repo.git/git-upload-pack`), hits };
 }
 
-async function startProxy(target: URL, limits: { maxBytes: number; maxMs: number }, log: string[]): Promise<number> {
+async function startProxy(
+  target: URL,
+  limits: { maxBytes: number; maxMs: number; idleMs?: number },
+  log: string[],
+  slot?: GitProxySlot,
+): Promise<number> {
   const port = await freeTestPort();
   proxy = Fastify();
   proxy.addContentTypeParser('*', (_req, payload, done) => done(null, payload));
@@ -49,16 +61,22 @@ async function startProxy(target: URL, limits: { maxBytes: number; maxMs: number
       target,
       'Basic dXBzdHJlYW0=',
       (status, error) => log.push(error ? `error: ${error}` : `status ${status}`),
-      undefined,
-      { ...limits, attempts: 3, retryDelayMs: 1 },
+      slot,
+      { idleMs: 60_000, ...limits, attempts: 3, retryDelayMs: 1 },
     ),
   );
   await proxy.listen({ port, host: '127.0.0.1' });
   return port;
 }
 
-/** POSTs a fetch request; resolves with the bytes received and how the answer ended (never hangs: 5 s guard). */
-function fetchPack(port: number): Promise<{ status?: number; bytes: number; ended: 'end' | 'error' | 'hang' }> {
+/**
+ * POSTs a fetch request; resolves with the bytes received and how the answer ended (never hangs: 5 s guard).
+ * `pauseMs`: the client stops reading after the first chunk for that long (a slow client, not a stalled upstream).
+ */
+function fetchPack(
+  port: number,
+  pauseMs = 0,
+): Promise<{ status?: number; bytes: number; ended: 'end' | 'error' | 'hang' }> {
   return new Promise((resolve) => {
     let bytes = 0;
     let status: number | undefined;
@@ -75,7 +93,13 @@ function fetchPack(port: number): Promise<{ status?: number; bytes: number; ende
       },
       (res) => {
         status = res.statusCode;
-        res.on('data', (c: Buffer) => (bytes += c.length));
+        res.on('data', (c: Buffer) => {
+          if (pauseMs > 0 && bytes === 0) {
+            res.pause();
+            setTimeout(() => res.resume(), pauseMs);
+          }
+          bytes += c.length;
+        });
         res.on('end', () => (clearTimeout(guard), resolve({ status, bytes, ended: 'end' })));
         res.on('error', () => (clearTimeout(guard), resolve({ status, bytes, ended: 'error' })));
       },
@@ -134,6 +158,84 @@ describe('git read proxy: a fetch pack cut short by the upstream (VM-1716)', () 
   });
 });
 
+/** A slot that keeps the proxy's views (the run trace's `proxy view` lines). */
+function viewSlot(views: string[]): GitProxySlot {
+  return { opTimeoutMs: Infinity, bytes: () => undefined, release: () => undefined, view: (d) => views.push(d) };
+}
+
+describe('git read proxy: an upstream that stalls mid-pack (VM-1716)', () => {
+  it('while spooling: ends the try with "upstream stalled" and fetches again; the client gets the whole pack', async () => {
+    const up = await startUpstream((n) => (n === 1 ? 'stall' : false));
+    const log: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 4000, idleMs: 200 }, log);
+    const t0 = Date.now();
+    expect(await fetchPack(port)).toEqual({ status: 200, bytes: PACK.length, ended: 'end' });
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(up.hits).toHaveLength(2);
+    expect(log[0]).toMatch(
+      /^error: upstream stalled: no bytes for 0\.\d s after 1\.0 MiB; trying again \(attempt 2 of 3\)$/,
+    );
+    expect(log.at(-1)).toBe('status 200');
+  });
+
+  it('while streaming: ends the client answer with a named reason and records the proxy view', async () => {
+    const up = await startUpstream(() => 'stall');
+    const log: string[] = [];
+    const views: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 10, maxMs: 4000, idleMs: 200 }, log, viewSlot(views));
+    const t0 = Date.now();
+    const got = await fetchPack(port);
+    expect(got.ended).toBe('error');
+    expect(got.bytes).toBe(1 << 20);
+    expect(Date.now() - t0).toBeLessThan(3000);
+    expect(up.hits).toHaveLength(1);
+    expect(log.at(-1)).toMatch(/^error: upstream stalled: no bytes for 0\.\d s after 1\.0 MiB$/);
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatch(
+      /^proxy view \(upstream stalled: no bytes for 0\.\d s after 1\.0 MiB\): upstream 1\.0 MiB read, last read 0\.\d s ago, answer open, recv-q .+; client 1\.0 MiB written, last write 0\.\d s ago, 0 B in the proxy's buffer, send-q .+ — nothing is queued towards the client: the upstream stopped sending$/,
+    );
+  });
+
+  it('a client that stops reading is not an upstream stall: the pack arrives whole, the view names the client', async () => {
+    // Bigger than the loopback socket buffers, so the proxy's answer really waits for the client.
+    const big = Buffer.alloc(48 << 20, 5);
+    const up = await startUpstream(() => false, big);
+    const log: string[] = [];
+    const views: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 10, maxMs: 4000, idleMs: 150 }, log, viewSlot(views));
+    expect(await fetchPack(port, 1500)).toEqual({ status: 200, bytes: big.length, ended: 'end' });
+    expect(log).toEqual(['status 200']);
+    expect(views).toHaveLength(1);
+    expect(views[0]).toMatch(/^proxy view \(the client has taken no bytes for [\d.]+ s\): .* — the client side is not/);
+  });
+
+  it('records the proxy view when the client gives up on a stalled answer', async () => {
+    const up = await startUpstream(() => 'stall');
+    const log: string[] = [];
+    const views: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 10, maxMs: 4000, idleMs: 60_000 }, log, viewSlot(views));
+    const req = httpRequest({
+      agent: false,
+      host: '127.0.0.1',
+      port,
+      path: '/repo.git/git-upload-pack',
+      method: 'POST',
+    });
+    req.on('error', () => undefined);
+    let bytes = 0;
+    req.on('response', (res) =>
+      res.on('data', (c: Buffer) => {
+        bytes += c.length;
+        if (bytes === 1 << 20) req.destroy();
+      }),
+    );
+    req.end('0000');
+    const end = Date.now() + 5000;
+    while (views.length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+    expect(views[0]).toMatch(/^proxy view \(client gone\): upstream 1\.0 MiB read, .* client 1\.0 MiB written, /);
+  });
+});
+
 describe('VIBEM_GIT_PROXY_SPOOL_MB (VM-1716)', () => {
   it('defaults to 96 MiB, 0 or junk turns spooling off, values are capped at 1 GiB', async () => {
     const { uploadPackSpoolMb } = await import('./read-proxy.js');
@@ -142,5 +244,15 @@ describe('VIBEM_GIT_PROXY_SPOOL_MB (VM-1716)', () => {
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: 'x' })).toBe(0);
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: '200' })).toBe(200);
     expect(uploadPackSpoolMb({ VIBEM_GIT_PROXY_SPOOL_MB: '5000' })).toBe(1024);
+  });
+});
+
+describe('VIBEM_GIT_PROXY_IDLE_S (VM-1716)', () => {
+  it('defaults to 30 s; junk or 0 keeps the default', async () => {
+    const { upstreamIdleMs } = await import('./read-proxy.js');
+    expect(upstreamIdleMs({})).toBe(30_000);
+    expect(upstreamIdleMs({ VIBEM_GIT_PROXY_IDLE_S: '0' })).toBe(30_000);
+    expect(upstreamIdleMs({ VIBEM_GIT_PROXY_IDLE_S: 'x' })).toBe(30_000);
+    expect(upstreamIdleMs({ VIBEM_GIT_PROXY_IDLE_S: '45' })).toBe(45_000);
   });
 });

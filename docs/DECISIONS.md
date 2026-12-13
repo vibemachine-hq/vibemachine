@@ -5088,3 +5088,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `VIBEM_GIT_PROXY_SPOOL_MB`, 0 = off) and only then sent, so the upstream is never throttled to the client's pace and a
   cut short answer is requested again (3 tries) before the client has seen a byte. This amends VM-857's "never a whole
   pack in memory" for fetches: with `git.proxy_max_active` 4, at most ~384 MiB; past the limit it streams as before.
+- 2026-12-13 (task VM-1716): **a fetch's upstream is stalled after 30 s of silence, and a stall writes the proxy's
+  view into the run log.** The proxy's 120 s upstream socket timeout equalled the node's clone watchdog, so a mid-pack
+  stall always ended at the node as "no progress for 120 s" with nothing said about the master side. Fetch packs now
+  count 30 s (`VIBEM_GIT_PROXY_IDLE_S`) without upstream bytes as a stall, since git's upload-pack sends keep-alives
+  every 5 s while it prepares a pack; the check is skipped while the answer waits for the client to drain, so a slow
+  client is never taken for a stalled upstream. Tries and spooling share one 60 s deadline so the client sees its
+  first byte in time. The view line reads the kernel queues from `/proc/net/tcp` instead of running `ss`: no extra
+  tool in the image, no process per stall, and it is read while the client's connection is still open (a slow client
+  is recorded after 60 s, before the node gives up), because after the client closed its queue says nothing.
