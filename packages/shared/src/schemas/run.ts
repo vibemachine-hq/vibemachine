@@ -233,6 +233,20 @@ export const RunStamps = named(
       })
       .optional(),
     /**
+     * Automatic retries of setup failures (VM-1744, SPEC §6.4): each time the run failed before its agent started
+     * with a transient cause (clone stall or cut, 5xx, timeout), when, why, on which node and when it is dispatched
+     * again (`retry_at`). `next_at` is set while the run waits `queued` for its next dispatch, null otherwise. Absent
+     * when it had none.
+     */
+    setup_retry: z
+      .object({
+        attempts: z.array(
+          z.object({ at: z.string(), reason: z.string(), node_id: z.string().nullable(), retry_at: z.string() }),
+        ),
+        next_at: z.string().nullable(),
+      })
+      .optional(),
+    /**
      * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none
      * (controller/chat). A later config change applies to the next runs only; the owner's live `control.max_run_minutes`
      * wins. Absent on runs from before.

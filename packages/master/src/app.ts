@@ -2757,6 +2757,8 @@ export async function buildApp({
   // with the reason) before anything — the scheduler, a node's hello — looks at active runs.
   if (db && runService) {
     for (const run of db.repos.runs.list({ status: 'queued' })) {
+      // A run waiting for its setup retry (VM-1744) is queued on purpose: the wake-up tick dispatches it when due.
+      if (run.stamps?.setup_retry?.next_at) continue;
       try {
         runService.end(run, 'lost', 'the master restarted before the run was sent to its node', 'system');
         app.log.info({ run: run.id }, 'ended a run left queued by a master restart');
@@ -3782,6 +3784,10 @@ export async function buildApp({
         void runService
           ?.finishSoftStops()
           .catch((err: unknown) => app.log.warn({ err }, 'finishing soft stops failed'));
+        // Runs waiting for their automatic setup retry (VM-1744) whose backoff is over go to their node again.
+        void runService
+          ?.dispatchSetupRetries()
+          .catch((err: unknown) => app.log.warn({ err }, 'dispatching setup retries failed'));
       }, WAKEUP_TICK_MS);
       wakeTimer.unref();
     });

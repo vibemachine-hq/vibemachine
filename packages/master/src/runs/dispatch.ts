@@ -94,6 +94,7 @@ import {
   unmergedDependency,
   unmergedReview,
 } from '../tasks/test-scope.js';
+import { afterRetriesReason } from './setup-retry.js';
 
 /** `record` with every value mapped by `fn`. */
 const mapValues = (record: Readonly<Record<string, string>>, fn: (v: string) => string): Record<string, string> =>
@@ -125,7 +126,7 @@ export interface NodeRunDispatcherOptions {
     Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
-  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested'>>;
+  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup'>>;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -671,6 +672,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   onExit(nodeId: string, msg: NodeRunExitMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
+    // A run waiting for its setup retry (VM-1744) already handled this attempt's exit: a repeated one changes nothing.
+    if (run.status === 'queued' && run.stamps?.setup_retry?.next_at) return;
     // A stop this master asked for keeps its reason (`stopped by owner`; the node may say just "interrupted"). Only a
     // pending request counts (VM-1424): a stored reason from before (an idle note, an earlier request) is no stop. The
     // request is stored on the run, so a master restart before the exit keeps it (VM-1456).
@@ -754,8 +757,16 @@ export class NodeRunDispatcher implements RunDispatcher {
       if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
       return;
     }
+    // A transient setup failure (VM-1744): the same run is dispatched again after a backoff, its tasks keep it.
+    if (msg.outcome === 'failed' && !requested && this.opts.runs.retrySetup?.(run, why || 'failed', `node:${nodeId}`)) {
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
     const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
-    const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
+    // After its automatic setup retries, the reason says how many it had.
+    const retries = !run.started_at ? (run.stamps?.setup_retry?.attempts.length ?? 0) : 0;
+    const final = status === 'failed' ? afterRetriesReason(why || msg.outcome, retries) : why || msg.outcome;
+    const ended = this.opts.runs.end(run, status, final, `node:${nodeId}`);
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
     if (msg.branches && Object.keys(msg.branches).length > 0) this.mergeEnded(ended);
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);

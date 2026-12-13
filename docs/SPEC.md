@@ -2292,6 +2292,20 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
   fix); only failures after the last hold count again. `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
+- Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
+  run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
+  registry 5xx/429, a network timeout or reset, a clone container stopped from outside (exit 143/137), a node not
+  connected at dispatch — does not end: the same run goes back to `queued` (reason `setup failed, retry <n> of 3 at
+  HH:MM UTC: <error>`, `stamps.setup_retry {attempts [{at, reason, node_id, retry_at}], next_at}`, event
+  `run.setup_retry {attempt, max, cause, key, retry_at, node_id}`, a `queued` line in its system log) and the master's
+  30-second tick dispatches it again to its node after 1, 5 and 15 minutes (a master restart keeps the wait: such a run
+  is not ended `lost` as a leftover queued run). Its tasks stay with it, so no attempt is counted, and nothing counts
+  towards the setup hold or a stall while it waits. At most 3 retries per run, and per project and cause (the
+  error key of the setup hold) at most 3 within an hour; then the run fails as before with `(after <n> automatic
+  retries)` in its reason — one failed run, one diagnosis, the setup hold. A cause that cannot be transient (repository
+  not found, authentication, a missing secret, an invalid config or Dockerfile, an OOM kill) fails at once. A stop
+  while it waits ends it like any queued run. The retry runs on the same node and account (moving to another node is
+  a later step).
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).

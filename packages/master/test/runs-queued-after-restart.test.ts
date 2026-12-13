@@ -70,3 +70,39 @@ it('a run left queued by a master restart does not hold its project and a slot f
   // Its task is free for the next run.
   expect(mdb.repos.tasks.get(task.id)?.status).not.toBe('in_progress');
 });
+
+it('a run waiting for its setup retry (VM-1744) stays queued across a restart, its task with it', async () => {
+  mdb = memoryDb();
+  const project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' }) as Project;
+  const node = mdb.repos.nodes.create({ name: 'pi', url: 'http://pi', arch: 'arm64' } as never);
+  const task = mdb.repos.tasks.create({ project_id: project.id, title: 'Work' } as never);
+  mdb.repos.tasks.update(task.id, { status: 'in_progress' });
+  const retryAt = new Date(Date.now() + 5 * 60_000).toISOString();
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'queued',
+    node_id: node.id,
+    task_ids: [task.id],
+    stamps: {
+      setup_retry: {
+        attempts: [{ at: new Date().toISOString(), reason: 'clone stalled', node_id: node.id, retry_at: retryAt }],
+        next_at: retryAt,
+      },
+    },
+  } as never) as Run;
+  const tokens = new TokenService({ repos: mdb.repos });
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    git: new FakeGitProvider(),
+  });
+  await app.ready();
+  expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'queued' });
+  expect(mdb.repos.tasks.get(task.id)?.status).toBe('in_progress');
+});
