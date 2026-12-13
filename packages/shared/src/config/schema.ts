@@ -17,8 +17,12 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
-/** `parallel.tests` (VM-1608): test passes beside dev runs, or alone (dev waits while one runs). */
-export const PARALLEL_TESTS = ['beside_dev', 'exclusive'] as const;
+/**
+ * `workflow.mode` (VM-1723): `direct` = dev, merge and test take turns (phases never overlap); `parallel` = everything
+ * at once up to the limits.
+ */
+export const WORKFLOW_MODES = ['direct', 'parallel'] as const;
+export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
@@ -927,7 +931,7 @@ function build() {
       allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
       /**
        * Allow everything (task VM-264, owner 2026-12-01): controllers may change every owner-only config key —
-       * `parallel.*` and the security keys — but never `controllers.*` or `host_root_setup`.
+       * `workflow.*` and the security keys — but never `controllers.*` or `host_root_setup`.
        */
       allow_all: z.boolean(),
       allow_all_until: z.iso.datetime({ offset: true }).nullable(),
@@ -1233,24 +1237,15 @@ function build() {
         typeof PermissionUntilDoc
       >,
     ),
-    parallel: obj({
-      /**
-       * Dev runs of the project at once, lanes included (VM-1642, was `dev_runs`, decision 57; proposal VM-1592 §4.2):
-       * 1 (default) = one stream of work; more = open lanes and automatic parallel runs up to this many. Owner-only.
-       */
-      dev_runs: z.number().int().min(1).max(8),
-      /**
-       * Test passes beside dev (VM-1608, was `concurrent_test`, VM-183): `beside_dev` (default) = the next work cycle
-       * fills while the previous one is tested; `exclusive` = a test pass runs alone, dev waits until it ends.
-       * Owner-only.
-       */
-      tests: z.enum(PARALLEL_TESTS),
-      /**
-       * Test sessions of the project at once (VM-1608, was `max_test_sessions`, VM-333): 1 (default) = one; more split
-       * the cycle's review tasks between concurrent test runs, each started only when enough unclaimed tasks wait.
-       * Owner-only.
-       */
-      test_sessions: z.number().int().min(1).max(8),
+    /**
+     * The work cycle (VM-1723, replaces `parallel.dev_runs|tests|test_sessions`): `mode` direct (default) = one dev
+     * run, or one per open lane, then merge, then test, then dev again; parallel = dev runs up to `max_dev_runs` with
+     * merge and test runs beside them. `max_merge_test_runs` = merge runs and test runs at once (each). Owner-only.
+     */
+    workflow: obj({
+      mode: z.enum(WORKFLOW_MODES),
+      max_dev_runs: z.number().int().min(1).max(8),
+      max_merge_test_runs: z.number().int().min(1).max(8),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1776,7 +1771,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  parallel: { dev_runs: 1, tests: 'beside_dev', test_sessions: 1 },
+  workflow: { mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {

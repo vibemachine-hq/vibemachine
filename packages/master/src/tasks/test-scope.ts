@@ -1,20 +1,20 @@
 /**
- * What a test session beside dev verifies (task VM-183, SPEC §17.35): with `parallel.tests` beside_dev (VM-1608), dev runs keep
+ * What a test session beside dev verifies (task VM-183, SPEC §17.35): with `workflow.mode` parallel (VM-1608), dev runs keep
  * working and merging while a test session runs, so the session verifies `merge_to` as of its start. It takes only the
  * tasks in `review` that reached review before it was created and whose runs had ended by then (the scheduler starts
  * it only when no merge of an ended run is in flight, so their work is on `merge_to`). Tasks that reach review later
  * stay in `review` for the next test session — they are not skipped, only not offered to this one.
  *
- * The same rule holds for parallel test sessions (`parallel.test_sessions` > 1, task VM-333): there a review task
+ * The same rule holds for parallel test sessions (`workflow.max_merge_test_runs` > 1, task VM-333): there a review task
  * also goes to one session only — {@link claimedByOtherTests} names the tasks other active test sessions hold.
  *
  * A session takes only its work cycle's tasks (VM-1608): while a cycle is testing, review tasks of a later cycle (the
  * one dev runs fill beside the pass) wait for the next pass.
  *
- * With `parallel.tests` exclusive and one session nothing else of the project runs beside a test session and every
+ * With `workflow.mode` direct and one session nothing else of the project runs beside a test session and every
  * review task is in scope.
  */
-import type { Run, Task } from '@vibem/shared';
+import { workCycle, type Run, type Task } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 
@@ -43,7 +43,7 @@ export function reviewSince(repos: Pick<ScopeRepos, 'history'>, task: Pick<Task,
 export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: Task) => boolean) | null {
   if (!run || run.mode !== 'test' || !repos.config) return null;
   const config = projectConfigOf({ config: repos.config, projects: repos.projects }, run.project_id);
-  if (config.parallel.tests !== 'beside_dev' && config.parallel.test_sessions <= 1) return null;
+  if (!workCycle(config).testsBeside && workCycle(config).testSessions <= 1) return null;
   const start = run.created_at;
   const startMs = Date.parse(start);
   // Tasks of work runs that had not ended when the test session started: their work was not on `merge_to` yet.

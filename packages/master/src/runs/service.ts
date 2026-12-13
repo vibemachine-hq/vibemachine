@@ -58,6 +58,7 @@ import {
   SOFT_STOP_MS,
   FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
+  workCycle,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -940,7 +941,7 @@ export class RunService {
       }
       // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
       const testRole =
-        runMode === 'test' && !opts.pipelineStep && config.parallel.test_sessions > 1
+        runMode === 'test' && !opts.pipelineStep && workCycle(config).testSessions > 1
           ? testRoleFor(this.opts.repos.runs.list({ project_id: project.id, mode: 'test' }) as Run[])
           : null;
       const created = this.opts.repos.runs.create({

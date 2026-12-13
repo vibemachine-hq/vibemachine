@@ -161,12 +161,12 @@ describe('owner-only calls become owner_action cards in sessions (VM-1419)', () 
     // The master's controller session token: the project's controller scope, named after its run.
     const token = m.tokens.create({ scope: `controller:${project.id}`, name: `run ${run.id}` }).secret;
     const env = { VIBEM_TOKEN: token, VIBEM_RUN_ID: run.id };
-    const argv = ['config', 'set', 'parallel.dev_runs', '4', '-p', 'oa-config', '--why', 'four lanes are planned'];
+    const argv = ['config', 'set', 'workflow.max_dev_runs', '4', '-p', 'oa-config', '--why', 'four lanes are planned'];
     const res = await vibem([...argv, '--approval-wait', '30', '--json'], env, {
-      onSleep: answer(run, { decision: 'applied', status: 200, result: { parallel: { dev_runs: 4 } } }),
+      onSleep: answer(run, { decision: 'applied', status: 200, result: { workflow: { max_dev_runs: 4 } } }),
     });
     expect(res.code, res.err.join('\n')).toBe(0);
-    expect(JSON.parse(res.out.join('\n'))).toEqual({ parallel: { dev_runs: 4 } });
+    expect(JSON.parse(res.out.join('\n'))).toEqual({ workflow: { max_dev_runs: 4 } });
     const all = m.db.repos.chatRequests.listByRun(run.id);
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({
@@ -175,10 +175,10 @@ describe('owner-only calls become owner_action cards in sessions (VM-1419)', () 
         title: 'config set: PATCH /projects/oa-config/config',
         method: 'PATCH',
         path: '/projects/oa-config/config',
-        body: { parallel: { dev_runs: 4 } },
-        what: '`vibem config set parallel.dev_runs 4 --project oa-config` (patchProjectConfig, owner only)',
+        body: { workflow: { max_dev_runs: 4 } },
+        what: '`vibem config set workflow.max_dev_runs 4 --project oa-config` (patchProjectConfig, owner only)',
         why: 'four lanes are planned',
-        diff: '- parallel.dev_runs: (not set)\n+ parallel.dev_runs: 4',
+        diff: '- workflow.max_dev_runs: (not set)\n+ workflow.max_dev_runs: 4',
       },
     });
     // Not waiting: the same call again names the same pending card instead of a second one.

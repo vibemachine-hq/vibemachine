@@ -700,10 +700,10 @@ export const CONFIG_SHAPE: ConfigShape = {
       "*": true
     }
   },
-  "parallel": {
-    "dev_runs": true,
-    "tests": true,
-    "test_sessions": true
+  "workflow": {
+    "mode": true,
+    "max_dev_runs": true,
+    "max_merge_test_runs": true
   },
   "cluster": {
     "max_parallel_runs": true,

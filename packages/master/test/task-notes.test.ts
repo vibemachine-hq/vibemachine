@@ -23,6 +23,8 @@ beforeEach(async () => {
   tokens = new TokenService({ repos: db.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  // One test session (the default is 2 since VM-1723): test runs keep the role test and claim nothing.
+  db.repos.projects.update(project.id, { config_overrides: { workflow: { max_merge_test_runs: 1 } } } as never);
   other = db.repos.projects.create({ slug: 'blog', name: 'Blog' });
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
 });

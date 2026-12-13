@@ -12,6 +12,7 @@ import {
   type ConfigOverrides,
   type Project,
   type PromptPreview,
+  workCycle,
 } from '@vibem/shared';
 import { layersOf } from '../auth/permissions.js';
 import type { Repositories } from '../db/index.js';
@@ -59,8 +60,8 @@ export function effectiveHarness(
   const { text, blocks } = renderHarness(mode, {
     options: withFullAccess(resolved.config).prompt_builder,
     fullAccess: resolved.config.full_access,
-    concurrentTest: resolved.config.parallel.tests === 'beside_dev',
-    parallelTests: resolved.config.parallel.test_sessions > 1,
+    concurrentTest: workCycle(resolved.config).testsBeside,
+    parallelTests: workCycle(resolved.config).testSessions > 1,
     preGate: resolved.config.merge.pre_gate.commands.length > 0,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
     extra: { global: layerValue('global'), project: layerValue('project') },
@@ -82,7 +83,7 @@ export function effectiveHarness(
   const role = permissionRoleOf({
     kind: 'run',
     mode,
-    parallelTest: mode === 'test' && resolved.config.parallel.test_sessions > 1,
+    parallelTest: mode === 'test' && workCycle(resolved.config).testSessions > 1,
   });
   const permissions = role
     ? (() => {

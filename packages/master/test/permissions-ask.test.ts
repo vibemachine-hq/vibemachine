@@ -24,6 +24,8 @@ beforeEach(async () => {
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   project = mdb.repos.projects.create({ slug: 'demo', name: 'Demo' });
+  // One test session (the default is 2 since VM-1723): test runs keep the role test and claim nothing.
+  mdb.repos.projects.update(project.id, { config_overrides: { workflow: { max_merge_test_runs: 1 } } } as never);
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),

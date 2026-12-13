@@ -91,8 +91,11 @@ export class OrphanTracker {
    */
   reason(c: Pick<InventoryContainer, 'managed' | 'run_id' | 'project_id' | 'labels'>, nodeId: string): Reason | null {
     if (!c.managed || c.labels[VIBEM_LABELS.node] !== nodeId) return null;
-    // A workspace terminal's container (task 481) carries the terminal id as its run label; the node reaps it.
-    if (c.run_id && c.labels[VIBEM_LABELS.kind] !== 'terminal') {
+    // A workspace terminal's container (task 481) carries the terminal id as its run label; the node reaps it. So does a
+    // node script's container (a pipeline step, VM-1798): `vibem.job` = `vibem.run` = the script id, never a run row;
+    // the script's own timeout ends it.
+    const script = c.labels[VIBEM_LABELS.kind] === 'job' && c.labels[VIBEM_LABELS.job] === c.run_id;
+    if (c.run_id && c.labels[VIBEM_LABELS.kind] !== 'terminal' && !script) {
       const run = this.opts.repos.runs.get(c.run_id);
       if (!run) return 'run_unknown';
       if (TERMINAL_RUN_STATUSES.has(run.status)) return 'run_ended';

@@ -75,16 +75,19 @@ const why = (text: string, command?: string) => ({
 const cards = (run: Run) => db.repos.chatRequests.listByRun(run.id).filter((r) => r.kind === 'owner_action');
 
 describe('owner-only refusals become owner_action cards (VM-1767)', () => {
-  it('a controller setting parallel.dev_runs (CLI): one card with the exact call, the why and a diff', async () => {
+  it('a controller setting workflow.max_dev_runs (CLI): one card with the exact call, the why and a diff', async () => {
     const { run, token } = session('cards-cli');
-    const body = { parallel: { dev_runs: 4 } };
-    const headers = why('the owner asked for 4 parallel dev runs', 'vibem config set parallel.dev_runs 4 -p cards-cli');
+    const body = { workflow: { max_dev_runs: 4 } };
+    const headers = why(
+      'the owner asked for 4 parallel dev runs',
+      'vibem config set workflow.max_dev_runs 4 -p cards-cli',
+    );
     const res = await call('PATCH', '/projects/cards-cli/config', token, body, headers);
     expect(res.status).toBe(403);
-    expect(res.body.error.message).toMatch(/^only the owner can change parallel\.dev_runs; the owner was asked/);
+    expect(res.body.error.message).toMatch(/^only the owner can change workflow\.max_dev_runs; the owner was asked/);
     const [card] = cards(run);
     expect(res.body.error.details).toMatchObject({
-      paths: ['parallel.dev_runs'],
+      paths: ['workflow.max_dev_runs'],
       reason: 'owner_only',
       operation: 'patchProjectConfig',
       method: 'PATCH',
@@ -100,9 +103,9 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
         method: 'PATCH',
         path: '/projects/cards-cli/config',
         body,
-        what: '`vibem config set parallel.dev_runs 4 -p cards-cli` (patchProjectConfig, owner only)',
+        what: '`vibem config set workflow.max_dev_runs 4 -p cards-cli` (patchProjectConfig, owner only)',
         why: 'the owner asked for 4 parallel dev runs',
-        diff: '- parallel.dev_runs: (not set)\n+ parallel.dev_runs: 4',
+        diff: '- workflow.max_dev_runs: (not set)\n+ workflow.max_dev_runs: 4',
       },
     });
     // The same call again (a retry): the same card, not a second one.
@@ -113,11 +116,11 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
 
   it('Apply makes the call once as the owner and answers the session with its result', async () => {
     const { project, run, token } = session('cards-apply');
-    db.repos.projects.update(project.id, { config_overrides: { parallel: { dev_runs: 2 } } } as never);
-    const res = await call('PATCH', '/projects/cards-apply/config', token, { parallel: { dev_runs: 3 } });
+    db.repos.projects.update(project.id, { config_overrides: { workflow: { max_dev_runs: 2 } } } as never);
+    const res = await call('PATCH', '/projects/cards-apply/config', token, { workflow: { max_dev_runs: 3 } });
     const id = res.body.error.details!.owner_action_request as string;
     expect(cards(run)[0]!.spec).toMatchObject({
-      diff: '- parallel.dev_runs: 2\n+ parallel.dev_runs: 3',
+      diff: '- workflow.max_dev_runs: 2\n+ workflow.max_dev_runs: 3',
       why: expect.stringContaining('no reason was given'),
     });
     const applied = await call<ChatRequest>('POST', `/chat-requests/${id}/answer`, owner, {
@@ -129,7 +132,7 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
       summary: 'applied: PATCH /projects/cards-apply/config → 200',
       answer: { decision: 'applied', status: 200 },
     });
-    expect(db.repos.projects.get(project.id)!.config_overrides).toMatchObject({ parallel: { dev_runs: 3 } });
+    expect(db.repos.projects.get(project.id)!.config_overrides).toMatchObject({ workflow: { max_dev_runs: 3 } });
     // Once: a second Apply is refused, and the session reads the result on its card.
     const twice = await call('POST', `/chat-requests/${id}/answer`, owner, { answer: { decision: 'apply' } });
     expect(twice.status).toBe(409);
@@ -156,18 +159,18 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
       grant: { kind: 'controller', project: run.project_id },
       token: { name: `run ${run.id}` },
     } as unknown as Principal;
-    const refused = (dev_runs: number) => ({
+    const refused = (devRuns: number) => ({
       operation: 'patchProjectConfig',
       method: 'PATCH',
       path: '/projects/cards-deliver/config',
-      body: { parallel: { dev_runs } },
+      body: { workflow: { max_dev_runs: devRuns } },
       owner_action: true,
-      paths: ['parallel.dev_runs'],
+      paths: ['workflow.max_dev_runs'],
     });
     const calls: unknown[] = [];
     const ownerCall: OwnerCall = async (c) => {
       calls.push(c);
-      return { status: 200, body: { parallel: { dev_runs: 4 } } };
+      return { status: 200, body: { workflow: { max_dev_runs: 4 } } };
     };
     const apply = filer.offer(principal, refused(4), { why: 'more parallel work' })!;
     expect(filer.offer(principal, refused(4))!.id).toBe(apply.id); // one card per call
@@ -175,7 +178,7 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
     expect(applied.answer).toMatchObject({ decision: 'applied', status: 200 });
     await expect(requests.answer(apply.id, { decision: 'apply' }, 'owner', { ownerCall })).rejects.toThrow();
     expect(calls).toEqual([
-      { method: 'PATCH', url: '/projects/cards-deliver/config', body: { parallel: { dev_runs: 4 } } },
+      { method: 'PATCH', url: '/projects/cards-deliver/config', body: { workflow: { max_dev_runs: 4 } } },
     ]);
     expect(delivered).toHaveLength(1);
     expect(delivered[0]).toContain(apply.id);
@@ -253,7 +256,7 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
     expect(fromDev.body.error.details).toMatchObject({ reason: 'owner_only', owner_action: true });
     expect(fromDev.body.error.details).not.toHaveProperty('owner_action_request');
     const plain = tokens.create({ scope: `controller:${dev.project.id}` }).secret;
-    const fromPlain = await call('PATCH', '/projects/cards-dev/config', plain, { parallel: { dev_runs: 5 } });
+    const fromPlain = await call('PATCH', '/projects/cards-dev/config', plain, { workflow: { max_dev_runs: 5 } });
     expect(fromPlain.body.error.details).toMatchObject({ reason: 'owner_only', owner_action: true });
     expect(fromPlain.body.error.details).not.toHaveProperty('owner_action_request');
     expect(db.repos.chatRequests.listByRun(dev.run.id)).toEqual([]);
