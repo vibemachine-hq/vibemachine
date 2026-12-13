@@ -1727,7 +1727,8 @@ registry key and fails if a key whose control is not `text` shows a free-text fi
 **Settings pages (tasks 548–550).** Platform and project Settings › General list the keys in the intent groups,
 Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
-Advanced when needed). A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
+Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed section at the end in both views;
+`?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).

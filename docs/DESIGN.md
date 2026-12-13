@@ -613,6 +613,11 @@ Prompt builder keys are not repeated — the group description links their secti
 sub-nav: `?section=advanced|models|limits|other` open General with Advanced on. Dangerous keys carry a red left edge
 and a `dangerous` pill (red switch), careful ones a `careful` pill. In a container ≥ 42rem a row is label | control |
 badges, narrower it stacks (label + badges, the control below).
+*VM-1731:* the **Advanced** group is internal tuning (database health alerts, the self-test watch, memory-based
+placement, git proxy limits, context budgets, vibem MCP tools per mode, permission expiry, plus previews, git polling,
+integrations and scans until VM-1757 moves those out): a closed card at the end of General in both views ("Advanced ·
+N settings for internal tuning · Show"), every key of it once opened; its keys appear nowhere else, and a
+`?setting=<key>` link to one opens the card instead of the Advanced view.
 
 *Task VM-1646 (proposal VM-1592 §7):* the cadence group is the **Work cycle** section (global and project; it
 replaces "Testing and merging cadence"). Inside its card the rows are split into **subgroups**, each a small uppercase

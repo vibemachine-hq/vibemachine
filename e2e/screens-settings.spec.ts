@@ -1433,6 +1433,53 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     },
   );
 
+  await step(page, 'settings: internal tuning only in the closed Advanced section (VM-1731)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      // Closed in the Basic and the Advanced view alike: no internal key anywhere else on the page.
+      for (const url of ['/settings', '/settings?advanced=1']) {
+        await page.goto(`${base()}${url}`);
+        await settle(page);
+        const section = page.getByRole('region', { name: 'Advanced' });
+        await expect(section.getByRole('button', { name: /internal tuning/ })).toHaveAttribute(
+          'aria-expanded',
+          'false',
+        );
+        for (const key of [
+          'db_health.wal_mb',
+          'placement.memory_mode',
+          'git.proxy_max_active',
+          'context.repo_map_tokens',
+        ]) {
+          await expect(page.locator(`[data-setting="${key}"]`)).toHaveCount(0);
+        }
+      }
+      // Show opens it with every internal key.
+      const section = page.getByRole('region', { name: 'Advanced' });
+      await section.getByRole('button', { name: /internal tuning/ }).click();
+      for (const key of [
+        'db_health.wal_mb',
+        'doctor.watch.fail_after',
+        'placement.memory_mode',
+        'git.proxy_max_active',
+        'integrations.secret_cache_seconds',
+        'context.repo_map_tokens',
+      ]) {
+        await expect(section.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+      }
+      await check(page, w, info, `vm1731-advanced-open-${width}`);
+      // A deep link to one of its keys opens the section, not the Advanced view.
+      await page.goto(`${base()}/settings?setting=db_health.wal_mb`);
+      await settle(page);
+      await expect(page.locator('[data-setting="db_health.wal_mb"]')).toBeInViewport();
+      await expect(
+        page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Basic' }),
+      ).toBeChecked();
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
   await step(
     page,
     'settings: a per-mode group shows its default and only the modes that differ (VM-1682)',

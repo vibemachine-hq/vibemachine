@@ -2,7 +2,14 @@
 import { DEFAULT_CONFIG, settingsIndex, validateSetting, valueAtPath } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow } from '../../ui/config.js';
-import { activePreset, CADENCE_PRESETS, groupRows, splitBySubgroup } from './SettingsGroups.js';
+import {
+  activePreset,
+  CADENCE_PRESETS,
+  COLLAPSED_GROUP,
+  groupOfKey,
+  groupRows,
+  splitBySubgroup,
+} from './SettingsGroups.js';
 import { cycleLiveLine, runLengthHint } from './WorkCycle.js';
 import { SETTING_SUBGROUPS } from '@vibem/shared';
 
@@ -15,8 +22,10 @@ const rows: ConfigRow[] = settingsIndex().map((e) => ({
 
 describe('groupRows', () => {
   it('Basic shows the few basic keys, Advanced every key; dedicated sections are left out', () => {
-    const basic = groupRows(rows, false);
-    const adv = groupRows(rows, true);
+    // The collapsed Advanced section lists all its rows in both views (VM-1731); the view counts leave it out.
+    const view = (g: ReturnType<typeof groupRows>) => g.filter((x) => x.group !== COLLAPSED_GROUP);
+    const basic = view(groupRows(rows, false));
+    const adv = view(groupRows(rows, true));
     const count = (g: typeof basic) => g.reduce((n, x) => n + x.shown.length, 0);
     expect(count(basic)).toBeGreaterThan(5);
     expect(count(basic)).toBeLessThanOrEqual(30);
@@ -24,7 +33,7 @@ describe('groupRows', () => {
     const all = adv.flatMap((g) => g.shown.map((r) => r.path));
     expect(all).toContain('stall.cooldown_minutes');
     // Dedicated keys are left out, except those a Work cycle subgroup lists (VM-1646).
-    expect(all.some((p) => /^(mcp|skills|vibem_mcp)\./.test(p))).toBe(false);
+    expect(all.some((p) => /^(mcp|skills)\./.test(p))).toBe(false);
     expect(all.filter((p) => p.startsWith('prompt_builder.')).sort()).toEqual([
       'prompt_builder.dev.subagents',
       'prompt_builder.dev.ui_checks',
@@ -36,6 +45,32 @@ describe('groupRows', () => {
       'prompt_builder.test.verification',
     ]);
     expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.size']);
+  });
+});
+
+describe('Advanced section (VM-1731)', () => {
+  const INTERNAL =
+    /^(db_health\.|doctor\.watch\.|placement\.memory_|git\.proxy_|integrations\.secret_cache_seconds$|context\.\w+_tokens$|vibem_mcp\.tools\.|permissions_until\.)/;
+  const internal = rows.map((r) => r.path).filter((p) => INTERNAL.test(p));
+
+  it('holds every internal tuning key, and no other group does', () => {
+    expect(internal.length).toBeGreaterThan(30);
+    for (const advanced of [false, true]) {
+      const groups = groupRows(rows, advanced);
+      const section = groups.find((g) => g.group === COLLAPSED_GROUP)!;
+      // All of them, in both views: the section is closed instead of filtered.
+      expect(section.hidden).toBe(0);
+      expect(section.shown.map((r) => r.path)).toEqual(expect.arrayContaining(internal));
+      const elsewhere = groups.filter((g) => g.group !== COLLAPSED_GROUP).flatMap((g) => g.shown.map((r) => r.path));
+      expect(elsewhere.filter((p) => INTERNAL.test(p))).toEqual([]);
+    }
+    for (const p of internal) expect(groupOfKey(p)).toBe(COLLAPSED_GROUP);
+  });
+
+  it('places record leaves and unknown keys', () => {
+    expect(groupOfKey('permissions_until.dev')).toBe(COLLAPSED_GROUP);
+    expect(groupOfKey('cycle.size')).toBe('cadence');
+    expect(groupOfKey('no.such.key')).toBeUndefined();
   });
 });
 

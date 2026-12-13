@@ -61,7 +61,6 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
 /** Keys edited in a dedicated section rather than General (`mcp.*` → MCP, …). */
 const DEDICATED_SECTION: readonly [prefix: string, section: string][] = [
   ['mcp', 'mcp'],
-  ['vibem_mcp', 'mcp'],
   ['skills', 'skills'],
   ['prompt_builder', 'prompts'],
 ];
