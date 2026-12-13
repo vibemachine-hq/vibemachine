@@ -4,7 +4,7 @@ import type { InboxItem } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { api } from '../lib/api.js';
+import { api, ApiError } from '../lib/api.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import { PROVISION_KEYS } from './provisions/ProvisionPages.js';
 import {
@@ -19,6 +19,7 @@ import {
   edgeTone,
   healthOutcome,
   inboxItemKey,
+  isMissingInboxItem,
   inboxListKey,
   isPrimaryOption,
   isUpdateDigest,
@@ -112,6 +113,12 @@ function render(path: string, items: InboxItem[] | null, extra?: (c: QueryClient
 }
 
 describe('inbox screen (task 67)', () => {
+  it('recognizes stale and malformed deep links as missing inbox items', () => {
+    expect(isMissingInboxItem(new ApiError(404, 'not_found', 'inbox item not found'))).toBe(true);
+    expect(isMissingInboxItem(new ApiError(400, 'invalid_id', 'invalid id'))).toBe(true);
+    expect(isMissingInboxItem(new ApiError(500, 'internal', 'internal error'))).toBe(false);
+  });
+
   it('lists items with type, urgency and blocking pills, project names and the default-option badge', () => {
     const html = render('/inbox', [question, approval, proposal]);
     expect(html).toContain('Which database should the shop use?');
