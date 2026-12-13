@@ -109,6 +109,24 @@ describe('StallMonitor (task 49)', () => {
     expect(endRun('succeeded', memory('decision')).progress).toBe(true);
   });
 
+  it("the task start the master makes at dispatch is not the run's progress (VM-1883)", () => {
+    const tasks = new TaskService({ db: mdb, events });
+    const task = (title: string) =>
+      mdb.repos.tasks.update(mdb.repos.tasks.create({ project_id: project.id, title } as never).id, {
+        status: 'ready',
+      } as never)!;
+    const runActor = (r: Run) => ({ kind: 'run' as const, actor: `run:${r.id}`, runId: r.id, mode: 'dev' as const });
+    // Dispatched with its task started, then the agent did nothing.
+    const dispatched = endRun('succeeded', (r) =>
+      tasks.act(task('A'), 'start', runActor(r), 'started by the master when the dev run was dispatched', {
+        atDispatch: true,
+      }),
+    );
+    expect(dispatched.progress).toBe(false);
+    // The agent starting a task itself still is.
+    expect(endRun('succeeded', (r) => tasks.act(task('B'), 'start', runActor(r))).progress).toBe(true);
+  });
+
   it('a progressing run in between, stopped and limited runs do not stall; counting restarts after a stall', () => {
     endRun();
     endRun('succeeded', (r) =>
