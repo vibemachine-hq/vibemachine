@@ -51,7 +51,8 @@ export const RUN_REQUEST_TITLE = 'Run request: ';
 /** Lines listed per kind before "… and N more". */
 const LIST_MAX = 8;
 
-type Repos = Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'events' | 'usage' | 'config'>;
+type Repos = Pick<Repositories, 'inbox' | 'tasks' | 'projects' | 'events' | 'usage' | 'config'> &
+  Partial<Pick<Repositories, 'owner'>>;
 
 export interface MorningDigestDeps {
   repos: Repos;
@@ -535,6 +536,12 @@ export class MorningDigest {
     if (at === null || localMinuteOfDay(now, tz) < at) return null;
     const day = localDay(now, tz);
     if (this.handled.has(day)) return null;
+    // No digest on the day of setup (VM-1854): a new owner's first inbox is not about a night that had nothing yet.
+    const setupAt = this.repos.owner?.firstRun()?.setup_at;
+    if (setupAt && localDay(Date.parse(setupAt), tz) === day) {
+      this.handled.add(day);
+      return null;
+    }
     const previous = this.digests();
     if (previous.some((d) => d.dedup_key === digestKey(day))) {
       this.handled.add(day);
