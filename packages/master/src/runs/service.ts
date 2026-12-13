@@ -72,7 +72,7 @@ import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../task
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
-import { sideRoutes } from './side-modes.js';
+import { kindOfType, sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
@@ -710,7 +710,7 @@ export class RunService {
     const choice: ModeChoice<ScheduledMode> = body.mode
       ? { mode: body.mode, reason: `forced ${body.mode}` }
       : task
-        ? taskMode(task, config)
+        ? taskMode(task)
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: ScheduledMode = choice.mode ?? 'dev';
@@ -823,11 +823,15 @@ export class RunService {
       }
     }
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
+    // A dev run started for a research or design task (VM-1839) gets that kind's model until the model table has
+    // task-type rows (VM-1840): `modes.research` / `modes.design`.
+    const kind = mode === 'dev' && task ? kindOfType(sideRoutes(config), task.type) : null;
+    const profileMode: ScheduledMode = kind ?? mode;
     const wanted = interactive?.profile ?? opts.variant;
     let chosen: ModelChoice | null = null;
     if (wanted) {
       try {
-        chosen = opts.variant ? variantModel(config, mode, opts.variant) : chatModel(config, wanted);
+        chosen = opts.variant ? variantModel(config, profileMode, opts.variant) : chatModel(config, wanted);
       } catch (err) {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }
@@ -835,7 +839,7 @@ export class RunService {
     const profile =
       chosen ??
       chooseModel({
-        mode,
+        mode: profileMode,
         config,
         task: task ?? null,
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
@@ -3753,19 +3757,14 @@ export class RunService {
 }
 
 /**
- * The mode a run for one given task gets: merge tasks merge, tasks in review are verified, side-mode types run in their
- * side mode, other ready work is dev — whatever the task's mode (VM-495: a test run cannot start a ready task, VM-467).
+ * The mode a run for one given task gets: merge tasks merge, tasks in review are verified, other ready work is dev —
+ * research and design tasks too (VM-1839) — whatever the task's mode (VM-495: a test run cannot start a ready task,
+ * VM-467).
  */
-export function taskMode(
-  task: Pick<Task, 'type' | 'status' | 'mode'>,
-  config?: Pick<Config, 'modes'>,
-): ModeChoice<ScheduledMode> {
+export function taskMode(task: Pick<Task, 'type' | 'status' | 'mode'>): ModeChoice<ScheduledMode> {
   if (task.type === 'merge') return { mode: 'merge', reason: 'merge task' };
   if (task.status === 'review') return { mode: 'test', reason: 'task in review' };
-  // A task of an enabled side mode's type runs in that mode (VM-112).
-  const side = config ? sideRoutes(config).find((r) => r.types.includes(task.type)) : undefined;
-  if (side) return { mode: side.mode, reason: `${task.type} task` };
-  return { mode: 'dev', reason: 'task' };
+  return { mode: 'dev', reason: task.type === 'research' || task.type === 'design' ? `${task.type} task` : 'task' };
 }
 
 /** One line for the audit event of a control action. */

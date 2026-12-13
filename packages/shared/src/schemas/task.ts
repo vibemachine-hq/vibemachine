@@ -744,6 +744,11 @@ export const TaskNext = named(
     notes_total: z.int().min(0).optional(),
     /** Test work (VM-1706): pending pre-merge gates, settled before the review tasks; absent when none. */
     pre_gates: z.array(PreGateOffer).optional(),
+    /**
+     * A dev run's first research or design task (VM-1839): the rules of that kind of work (paths, steps, output) the
+     * run follows from now on; absent otherwise.
+     */
+    rules: z.string().optional(),
   }),
 );
 /** Notes `GET /projects/:id/tasks/next` carries (VM-879). */

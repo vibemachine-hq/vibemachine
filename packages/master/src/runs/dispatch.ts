@@ -3,7 +3,6 @@ import {
   nodeSecretRefs,
   effectivePermissions,
   INTERACTIVE_IDLE_MINUTES,
-  isSideMode,
   mcpServesProvider,
   pathInGlobs,
   MCP_COMMAND_TOOLS,
@@ -68,7 +67,14 @@ import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
-import { outsideWritePaths, projectConfigOf } from './side-modes.js';
+import {
+  kindOfType,
+  outsideWritePaths,
+  projectConfigOf,
+  runSideRules as sideRulesOf,
+  sideKindRules,
+  sideRoutes,
+} from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
@@ -771,23 +777,26 @@ export class NodeRunDispatcher implements RunDispatcher {
   }
 
   /**
-   * The path guard of a side run (VM-112, SPEC §6.2.1): the reason to refuse it when it pushed changes outside its
-   * mode's `write_paths` — or pushed a repo whose changed paths the node could not list (unverifiable = refused) —
-   * else null. A refused run's branch stays on the provider for the owner to look at; nothing is merged.
+   * The path guard of research and design work (VM-112, SPEC §6.2.1; VM-1839: a dev run of that kind, or a run
+   * recorded in mode research/design): the reason to refuse it when it pushed changes outside the kind's
+   * `write_paths` — or pushed a repo whose changed paths the node could not list (unverifiable = refused) — else null.
+   * A refused run's branch stays on the provider for the owner to look at; nothing is merged.
    */
   private pathGuard(
     run: Run,
     msg: { branches?: Record<string, string>; changed_paths?: Record<string, string[]> },
   ): string | null {
-    if (!isSideMode(run.mode) || !msg.branches || Object.keys(msg.branches).length === 0) return null;
-    const paths = projectConfigOf(this.opts.repos, run.project_id).modes[run.mode].write_paths;
+    if (!msg.branches || Object.keys(msg.branches).length === 0) return null;
+    const kind = sideRulesOf(this.opts.repos, run);
+    if (!kind) return null;
+    const paths = projectConfigOf(this.opts.repos, run.project_id).modes[kind].write_paths;
     const changed = msg.changed_paths ?? {};
     const unlisted = Object.keys(msg.branches).filter((repo) => !changed[repo]);
     const outside = outsideWritePaths(changed, paths);
     if (unlisted.length === 0 && outside.length === 0) return null;
     const shown = outside.slice(0, 10).join(', ') + (outside.length > 10 ? `, … ${outside.length - 10} more` : '');
     const reason =
-      `${run.mode} run refused: it may only change ${paths.join(', ')}` +
+      `${run.mode === kind ? run.mode : `dev run of ${kind} work`} refused: it may only change ${paths.join(', ')}` +
       (outside.length ? `; it changed ${shown}` : '') +
       (unlisted.length ? `; changed paths of ${unlisted.join(', ')} unknown` : '') +
       ' — not merged (the branch stays for review)';
@@ -797,7 +806,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       project_id: run.project_id,
       run_id: run.id,
       summary: reason,
-      data: { mode: run.mode, write_paths: paths, outside: outside.slice(0, 200), unlisted },
+      data: { mode: run.mode, kind, write_paths: paths, outside: outside.slice(0, 200), unlisted },
     });
     return reason;
   }
@@ -1712,8 +1721,7 @@ export class NodeRunDispatcher implements RunDispatcher {
             ? HARNESS_DEFAULTS.chat
             : null));
     const stepHarness = step ? pipelineStepHarness(step, run.mode) : null;
-    const harnessText =
-      stepHarness ?? (hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness);
+    let harnessText = stepHarness ?? (hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness);
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =
       run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;
@@ -1737,6 +1745,12 @@ export class NodeRunDispatcher implements RunDispatcher {
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
+    // A dev run's research or design task (VM-1839): that kind's rules follow the dev harness.
+    if (run.mode === 'dev' && task && !step && harnessText) {
+      const config = projectConfigOf(repos, project.id);
+      const kind = kindOfType(sideRoutes(config), task.type);
+      if (kind) harnessText = `${harnessText.trimEnd()}\n\n${sideKindRules(kind, config)}`;
     }
     // Entries whose subject is over (or whose expiry passed) go stale first and stay out of the prompt (VM-1595).
     if (repos.memory && repos.lanes) {

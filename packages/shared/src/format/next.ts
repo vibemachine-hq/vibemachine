@@ -147,5 +147,7 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
     (next.notes_total ?? 0) > (next.notes?.length ?? 0) ||
     (next.notes ?? []).some((n) => n.text.trim().length > LIMITS.note);
   if (truncated) lines.push('', `(cut; full task: vibem task show ${t.key} --json)`);
+  // A dev run's first research or design task (VM-1839): the rules of that kind of work, in full.
+  if (next.rules?.trim()) lines.push('', next.rules.trim());
   return lines.join('\n');
 }

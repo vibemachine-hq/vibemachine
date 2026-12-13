@@ -13,15 +13,17 @@
  *   - each candidate is started through {@link RunService.start} (placement, accounts, per-node `max_runs`); one that
  *     cannot be placed is skipped this pass and reported once per reason, not on every tick.
  *
- * Side modes (VM-112, SPEC §6.2.1) have a slot of their own beside the work slot: per active project (same pause,
- * takeover, cooldown, setup-hold and work-window checks) and enabled side mode, one run starts per pass while fewer
- * than `modes.<mode>.concurrency` of its runs are active and a task of its types is ready (never an idle run). Side
- * runs do not count against `cluster.max_parallel_runs` and do not make the project busy for its work run.
+ * Research and design tasks are dev work (VM-1839): the work slot's dev runs take them. Only design variants (VM-504)
+ * keep a slot of their own beside the work slot: per active project (same pause, takeover, cooldown, setup-hold and
+ * work-window checks) a dev run starts for each ready variant subtask, with the variant's profile, while fewer than
+ * `modes.design.concurrency` variant runs are active. They do not count against `cluster.max_parallel_runs` and do not
+ * make the project busy for its work run.
  */
 import { cycleLine, projectCycles } from '../tasks/cycles.js';
 import {
   inWorkWindows,
   isSideMode,
+  SIDE_MODES,
   ownerTimeZone,
   resolveConfig,
   type Config,
@@ -38,7 +40,6 @@ import {
   type SideMode,
   workCycle,
 } from '@vibem/shared';
-import { sideRoutes } from '../runs/side-modes.js';
 import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
 import type { ModeChoice } from '../runs/mode.js';
@@ -71,13 +72,13 @@ export interface SchedulerOptions {
   runs: Pick<RunService, 'start'>;
   /** Mode choice of SPEC §6.2 for a project (null mode = no work in any mode). */
   selectMode: (project: Project, config: Config) => ModeChoice;
-  /** Whether a side mode (VM-112) has a ready task in the project; without it no side run starts. */
-  sideWork?: (project: Project, mode: SideMode) => boolean;
   /**
    * Design variants (VM-504): the ready variant subtasks of a project no run was started for, best first, with their
-   * profile (null = the design mode's own); each gets a design run of its own before the design slot takes other work.
+   * profile (null = the design mode's own); each gets a dev run of its own (VM-1839).
    */
   designVariants?: (project: Project, preview?: boolean) => { task: string; variant: DesignVariant | null }[];
+  /** Active runs of the project working on a design variant (VM-1839: dev runs; design runs recorded before). */
+  variantRuns?: (project: Project) => number;
   /**
    * Device tasks (VM-2) and GPU tasks (VM-435): the key of the dev task a stream (a lane's ULID, null = the main
    * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
@@ -522,14 +523,11 @@ export class Scheduler {
     return key ? { ...st, body: { ...st.body, task: key } } : st;
   }
 
-  /** The side slots (VM-112): side runs of every project beside its work run; see the class comment. */
+  /** The design variant slot (VM-504, VM-1839): a dev run per ready variant of every project; see the class comment. */
   private async sidePass(result: SchedulerPass): Promise<void> {
-    if (!this.opts.sideWork) return;
+    if (!this.opts.designVariants) return;
     const { repos } = this.opts;
     const now = this.now;
-    const activeSide = ACTIVE_STATUSES.flatMap((status) => repos.runs.list({ status })).filter(
-      (r) => !WORK_MODES.has(r.mode) && r.mode !== 'controller' && r.mode !== 'chat',
-    );
     const takenOver = new Set(
       repos.runs
         .list({ status: 'idle' })
@@ -539,30 +537,22 @@ export class Scheduler {
     for (const project of repos.projects.list()) {
       if (project.status !== 'active' || project.kind === 'workshop' || takenOver.has(project.id)) continue;
       const config = this.projectConfig(project);
-      const routes = sideRoutes(config);
-      if (routes.length === 0) continue;
+      if (!config.modes.design.enabled) continue;
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
       if (this.opts.secretsHold?.(project)) continue;
       if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) continue;
-      for (const { mode } of routes) {
-        let running = activeSide.filter((r) => r.project_id === project.id && r.mode === mode).length;
-        // Design variants first (VM-504): a run per variant subtask, with the variant's profile, while slots allow —
-        // in parallel with enough `concurrency`, else one after another.
-        const variants = mode === 'design' ? (this.opts.designVariants?.(project) ?? []) : [];
-        for (const v of variants) {
-          if (running >= config.modes[mode].concurrency) break;
-          // A refused variant (e.g. its account is limited) waits; the others still start.
-          if (await this.startSide(result, project, mode, { mode, task: v.task }, v.variant)) running++;
-        }
-        if (running >= config.modes[mode].concurrency) continue;
-        if (!this.opts.sideWork(project, mode)) {
-          if (!variants.length) this.sideUnstuck(project, mode, 'no ready task of it is left', false);
-          continue;
-        }
-        await this.startSide(result, project, mode, { mode }, null);
+      // A run per variant subtask, with the variant's profile, while slots allow — in parallel with enough
+      // `concurrency`, else one after another.
+      const variants = this.opts.designVariants(project);
+      let running = variants.length ? (this.opts.variantRuns?.(project) ?? 0) : 0;
+      for (const v of variants) {
+        if (running >= config.modes.design.concurrency) break;
+        // A refused variant (e.g. its account is limited) waits; the others still start.
+        if (await this.startSide(result, project, 'design', { mode: 'dev', task: v.task }, v.variant)) running++;
       }
+      if (!variants.length) this.sideUnstuck(project, 'design', 'no design variant is left to start', false);
     }
     this.settleWaits(true);
   }
@@ -572,7 +562,7 @@ export class Scheduler {
     result: SchedulerPass,
     project: Project,
     mode: SideMode,
-    body: { mode: SideMode; task?: string },
+    body: { mode: 'dev'; task: string },
     variant: DesignVariant | null,
   ): Promise<boolean> {
     try {
@@ -583,12 +573,12 @@ export class Scheduler {
       if (run.status === 'failed') throw new Error(run.reason ?? 'run failed to start');
       result.started.push({ project: project.slug, run: run.id, mode: run.mode });
       this.reported.delete(`${project.id}:${mode}`);
-      this.sideUnstuck(project, mode, `a ${mode} run started`, true);
-      this.waitEnded(project, { mode }, `a ${mode} run started`);
+      this.sideUnstuck(project, mode, `a ${mode} variant run started`, true);
+      this.waitEnded(project, { mode }, `a ${mode} variant run started`);
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      const reason = `${mode} run${body.task ? ` for ${body.task}` : ''}: ${message}`;
+      const reason = `${mode} variant run for ${body.task}: ${message}`;
       result.refused.push({ project: project.slug, reason });
       this.noteWait(project, { mode }, err);
       const key = `${project.id}:${mode}`;
@@ -636,11 +626,14 @@ export class Scheduler {
    * of its side slot or (dev) of the work slot; null when nothing says so.
    */
   private modeBlocked(project: Project, mode: string): string | null {
-    const nowhere = this.opts.modeNowhere?.(mode) ?? null;
+    // Design variants run as dev runs (VM-1839).
+    const nowhere = this.opts.modeNowhere?.(isSideMode(mode) ? 'dev' : mode) ?? null;
     if (nowhere) return nowhere;
     if (isSideMode(mode)) {
       const refused = this.reported.get(`${project.id}:${mode}`);
-      if (refused && ownerFixable(refused)) return refused.replace(new RegExp(`^${mode} run(?: for \\S+)?: `), '');
+      if (refused && ownerFixable(refused)) {
+        return refused.replace(new RegExp(`^${mode} (?:variant )?run(?: for \\S+)?: `), '');
+      }
       return null;
     }
     const stuck = this.stuckSince.get(project.id);
@@ -663,15 +656,11 @@ export class Scheduler {
     return parts.slice(0, 3).join('; ') + (parts.length > 3 ? `; ${parts.length - 3} more` : '');
   }
 
-  /** Side modes of the project with ready work that cannot run (VM-770), e.g. "design: no node allows design runs". */
+  /** Design variants of the project that cannot start (VM-770), e.g. "design: no node allows dev runs". */
   private sideBlocked(project: Project, config: Config): string[] {
-    const out: string[] = [];
-    for (const { mode } of sideRoutes(config)) {
-      if (!this.opts.sideWork?.(project, mode)) continue;
-      const why = this.modeBlocked(project, mode);
-      if (why) out.push(`ready ${mode} work cannot start: ${why}`);
-    }
-    return out;
+    if (!config.modes.design.enabled || !this.opts.designVariants?.(project, true).length) return [];
+    const why = this.modeBlocked(project, 'design');
+    return why ? [`ready design variants cannot start: ${why}`] : [];
   }
 
   /**
@@ -953,10 +942,15 @@ export class Scheduler {
   ): NonNullable<SchedulerStatus['projects'][number]['side']> {
     const config = this.projectConfig(project);
     const out: NonNullable<SchedulerStatus['projects'][number]['side']> = [];
-    for (const { mode } of sideRoutes(config)) {
-      const runs = active.filter((r) => r.project_id === project.id && r.mode === mode).length;
+    // Research and design work is the work slot's (VM-1839); recorded research/design runs still show here.
+    for (const mode of SIDE_MODES) {
+      const legacy = active.filter((r) => r.project_id === project.id && r.mode === mode).length;
+      const variants = mode === 'design' && config.modes.design.enabled;
+      const runs = legacy + (variants ? (this.opts.variantRuns?.(project) ?? 0) : 0);
+      const pending = variants && (this.opts.designVariants?.(project, true).length ?? 0) > 0;
+      if (runs === 0 && !pending) continue;
       const max = config.modes[mode].concurrency;
-      const nowhere = this.opts.modeNowhere?.(mode) ?? null;
+      const nowhere = this.opts.modeNowhere?.('dev') ?? null;
       const types = config.modes[mode].task_types as readonly string[];
       const slot = (state: SchedulerProjectState, reason: string) =>
         out.push({
@@ -966,20 +960,14 @@ export class Scheduler {
           runs,
           ...(nowhere ? { nowhere: { reason: nowhere, types: [...types] } } : {}),
         });
-      // Nothing to do is idle before any reason to wait (VM-521): a side mode without work never "waits".
       const why = this.sideWaits(project, config, ctx);
-      if (runs > 0) {
-        slot('running', `${runs} ${mode} run${runs === 1 ? '' : 's'} (at most ${max})`);
-      } else if (
-        !this.opts.sideWork?.(project, mode) &&
-        !(mode === 'design' && this.opts.designVariants?.(project, true).length)
-      ) {
-        slot('idle', `no ready ${mode} task`);
-      } else if (why) slot('waiting', why);
+      const what = mode === 'design' && legacy === 0 ? 'design variant run' : `${mode} run`;
+      if (runs > 0) slot('running', `${runs} ${what}${runs === 1 ? '' : 's'} (at most ${max})`);
+      else if (why) slot('waiting', why);
       else {
         const refused = this.reported.get(`${project.id}:${mode}`);
         if (refused) slot('waiting', refused);
-        else slot('ready', `${mode} run starts on the next pass`);
+        else slot('ready', 'design variant run starts on the next pass');
       }
     }
     return out;
@@ -995,7 +983,7 @@ export class Scheduler {
     if (ctx.takenOver.has(project.id)) return 'the owner took over a run (release it to continue)';
     if (ctx.off) return ctx.off;
     if (!ctx.hasNodes) return 'no node is connected';
-    if (!this.opts.sideWork) return 'side runs are not scheduled on this master';
+    if (!this.opts.designVariants) return 'design variants are not scheduled on this master';
     const cooldown = this.opts.cooldownUntil?.(project) ?? null;
     if (cooldown !== null && cooldown > this.now) {
       return `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`;

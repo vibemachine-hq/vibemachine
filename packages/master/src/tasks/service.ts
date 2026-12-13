@@ -5,6 +5,7 @@ import {
   hotFiles,
   learnedGlobs,
   isSideMode,
+  type SideMode,
   normTaskPaths,
   taskFootprint,
   type Footprint,
@@ -49,7 +50,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
 import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
-import { projectConfigOf, sideRoutes, type SideRoute } from '../runs/side-modes.js';
+import { kindOfType, projectConfigOf, runKind, sideRoutes, sideRulesOf, type SideRoute } from '../runs/side-modes.js';
 import {
   claimedByOtherTests,
   runsNamedByMerge,
@@ -511,14 +512,17 @@ export class TaskService {
     // A test run's own task is one still in `review` (VM-655): one it rejected is `ready` dev work again, never its own
     // (VM-467: test runs take no ready work), or every `next` after a reject would hand it back.
     const ownStatuses: readonly string[] = mode === 'test' ? ['review'] : ['ready', 'in_progress'];
-    // Side modes (VM-112): a side run takes only its types; dev/test skip them while their side mode is on.
+    // Research and design tasks are dev work of their own kind (VM-1839): a dev run takes only its kind's tasks (its
+    // first task's; any while it holds none), a research/design run recorded before VM-1839 only its mode's types.
     const routes = this.sideModesOf(projectId);
     const side = routes.find((r) => r.mode === mode);
-    const exclude = routes.flatMap((r) => r.types as readonly string[]);
+    const kind = mode === 'dev' && run?.mode === 'dev' ? runKind(routes, run, (id) => repos.tasks.get(id)?.type) : null;
+    const kindTypes = kind && kind !== 'dev' ? (routes.find((r) => r.mode === kind)?.types ?? [kind]) : null;
     const routed = (t: Task) =>
       side
         ? (side.types as readonly string[]).includes(t.type)
-        : ((mode === 'merge') === (t.type === 'merge') && !exclude.includes(t.type)) ||
+        : ((mode === 'merge') === (t.type === 'merge') &&
+            (kind === null || (kindOfType(routes, t.type) ?? 'dev') === kind)) ||
           (mode === 'test' && t.status === 'review');
     // Review tasks whose work is not on the merge branch yet (VM-529) are no test run's — not even its own ones.
     const unmerged = mode === 'test' ? unmergedNow() : null;
@@ -557,10 +561,15 @@ export class TaskService {
     const testScope = mode === 'test' ? testRunScope(repos, run) : null;
     // Design variants (VM-504): a variant subtask goes only to the run started for it (its own task, above); a design
     // that still has to be split into variants waits for the scheduler to split it.
-    const variantsOf = mode === 'design' ? this.variantConfig(projectId) : null;
-    const variantHeld = (t: Task) =>
-      isVariant(t) ||
-      (variantsOf !== null && this.repos.tasks.children(t.id).length === 0 && designVariants(variantsOf, t).length > 0);
+    // Dev runs take design tasks too (VM-1839); the config is resolved only once a design task is looked at.
+    let variantsCfg: ReturnType<TaskService['variantConfig']> | undefined;
+    const variantsOf = () => (variantsCfg === undefined ? (variantsCfg = this.variantConfig(projectId)) : variantsCfg);
+    const variantHeld = (t: Task) => {
+      if (isVariant(t)) return true;
+      if (mode !== 'design' && !(mode === 'dev' && kindOfType(routes, t.type) === 'design')) return false;
+      const cfg = variantsOf();
+      return cfg !== null && this.repos.tasks.children(t.id).length === 0 && designVariants(cfg, t).length > 0;
+    };
     // A merge run reads only the branches that existed at its setup (VM-237): a merge task filed after it was queued is
     // the next merge run's, which the scheduler starts once this one ends (VM-787).
     const mergeCutoff = mode === 'merge' && run?.mode === 'merge' ? run.created_at : null;
@@ -570,7 +579,13 @@ export class TaskService {
     const claimed = parallelTests ? claimedByOtherTests(repos, projectId, run.id) : null;
     // Candidates come ranked from the database (task 295); only those looked at are loaded, a page at a time
     // (VM-319: ranking thousands of ready tasks for the first one cost most of a `tasks/next`). A count reads them all.
-    const routing = side ? { types: side.types } : { exclude };
+    const routing = side
+      ? { types: side.types }
+      : kindTypes
+        ? { types: kindTypes }
+        : kind === 'dev'
+          ? { exclude: routes.flatMap((r) => r.types as readonly string[]) }
+          : {};
     function* candidates(): Generator<string> {
       if (context.count) {
         yield* repos.tasks.nextCandidateIds(projectId, mode, routing);
@@ -697,7 +712,7 @@ export class TaskService {
     if (!task && context.explain) {
       // Why nothing is actionable (VM-505): each skipped candidate's first blocker, else what is open in scope.
       if (orderedReason) return { task: null, answers: [], reason: orderedReason };
-      const ids = repos.tasks.nextCandidateIds(projectId, mode, side ? { types: side.types } : { exclude });
+      const ids = repos.tasks.nextCandidateIds(projectId, mode, routing);
       const blockers = ids
         .filter(inScope)
         .map((id) => repos.tasks.get(id))
@@ -723,16 +738,17 @@ export class TaskService {
         const all = repos.tasks
           .list(projectId)
           .filter((t) => inScope(t.id) && !['done', 'cancelled'].includes(t.status));
-        const own = all.filter((t) => routed(t) || (mode === 'dev' && t.type !== 'merge' && !exclude.includes(t.type)));
+        const own = all.filter((t) => routed(t));
         const counts = new Map<string, number>();
         for (const t of own) counts.set(t.status, (counts.get(t.status) ?? 0) + 1);
         const open = [...counts].map(([st, n]) => `${n} ${st}`).join(', ');
         const want = mode === 'test' ? 'no task in review' : `no ready ${mode} task`;
         reason = `${want}${where}${focused}${open ? ` (open: ${open})` : ' (nothing open)'}`;
-        if (mode === 'dev') {
-          const sideReady = all.filter((t) => t.status === 'ready' && exclude.includes(t.type));
-          if (sideReady.length) {
-            reason += `; ${sideReady.length} ready task(s) of type ${[...new Set(sideReady.map((t) => t.type))].join(', ')} go to side-mode runs`;
+        // A dev run keeps one kind of work (VM-1839): ready tasks of the other kinds are other dev runs'.
+        if (kind !== null) {
+          const other = all.filter((t) => t.status === 'ready' && t.type !== 'merge' && !routed(t));
+          if (other.length) {
+            reason += `; this run works on ${kind} tasks: ${other.length} ready ${[...new Set(other.map((t) => t.type))].join('/')} task(s) are for another dev run`;
           }
         }
       }
@@ -1700,24 +1716,27 @@ export class TaskService {
     return updated.type !== task.type ? this.handBackOnTypeChange(updated, task.type, who) : updated;
   }
 
-  /** The mode that takes tasks of a type in a project (VM-1596): an enabled side mode's, merge, else dev. */
-  private routeModeOf(projectId: string, type: TaskType): RunMode {
-    return (
-      this.sideModesOf(projectId).find((r) => r.types.includes(type))?.mode ?? (type === 'merge' ? 'merge' : 'dev')
-    );
+  /**
+   * The kind of work a task type is in a project (VM-1596, VM-1839): an enabled research/design entry's, merge, else
+   * dev. Dev runs take dev, research and design work, one kind per run.
+   */
+  private kindOf(projectId: string, type: TaskType): SideMode | 'merge' | 'dev' {
+    return kindOfType(this.sideModesOf(projectId), type) ?? (type === 'merge' ? 'merge' : 'dev');
   }
 
   /**
-   * A type change while a run holds the task (VM-1596/VM-1617): a work run whose mode no longer takes the new type
-   * hands it back — a side run for a type its mode does not list, a dev run for a type a side mode takes now (test,
-   * merge and chat runs keep it). A running holder is steered to write its handoff and release the task; one not
-   * running yet (queued, starting, idle) drops it, and a task in progress that no other run holds goes back to ready,
-   * so the mode that takes it now picks it up.
+   * A type change while a run holds the task (VM-1596/VM-1617, VM-1839): a work run that no longer takes the new type
+   * hands it back — a research/design run (recorded before VM-1839) for a type its mode does not list, a dev run when
+   * the kind of work changes (dev, research, design; test, merge and chat runs keep it). A running holder is steered to
+   * write its handoff and release the task; one not running yet (queued, starting, idle) drops it, and a task in
+   * progress that no other run holds goes back to ready, so a run of its new kind picks it up.
    */
   private handBackOnTypeChange(task: Task, fromType: TaskType, who: TaskActor): Task {
-    const to = this.routeModeOf(task.project_id, task.type);
+    const toKind = this.kindOf(task.project_id, task.type);
+    const fromKind = this.kindOf(task.project_id, fromType);
+    const to = toKind === 'dev' || toKind === 'merge' ? toKind : `dev (${toKind} task)`;
     const self = who.kind === 'run' ? who.runId : null;
-    const out = (mode: RunMode) => (isSideMode(mode) ? mode !== to : mode === 'dev' && isSideMode(to));
+    const out = (mode: RunMode) => (isSideMode(mode) ? mode !== toKind : mode === 'dev' && fromKind !== toKind);
     const holders = this.activeHolders(task).filter((r) => r.id !== self && out(r.mode));
     if (holders.length === 0) return task;
     const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.kind;
@@ -1997,28 +2016,39 @@ export class TaskService {
 
   /**
    * A merge, research or design run starts only what the scheduler would give its mode (task VM-885, SPEC §12.1
-   * `tasks.start`): merge runs merge tasks, side runs their mode's task types; a task already in the run's `task_ids`
-   * (a run started for it) always. Dev and chat runs are not limited; an explicit `tasks.start: allow` lifts it.
+   * `tasks.start`): merge runs merge tasks, research/design runs (recorded before VM-1839) their mode's task types, a
+   * dev run that holds tasks only tasks of its kind (VM-1839: dev, research or design work); a task already in the
+   * run's `task_ids` (a run started for it) always. Chat runs are not limited; an explicit `tasks.start: allow` lifts it.
    */
   private checkModeStart(task: Task, who: Extract<TaskActor, { kind: 'run' }>): void {
     const mode = who.mode;
-    if (mode !== 'merge' && !isSideMode(mode)) return;
-    if (this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return;
+    if (mode !== 'merge' && mode !== 'dev' && !isSideMode(mode)) return;
+    const run = this.repos.runs.get(who.runId);
+    if (run?.task_ids.includes(task.id)) return;
+    const routes = this.sideModesOf(task.project_id);
+    const taskKind = kindOfType(routes, task.type) ?? 'dev';
+    // A dev run's kind (VM-1839): any while it holds no task.
+    const kind = mode === 'dev' ? (run ? runKind(routes, run, (id) => this.repos.tasks.get(id)?.type) : null) : mode;
+    if (kind === null || (mode === 'dev' && taskKind === kind)) return;
     const types: readonly string[] =
-      mode === 'merge' ? ['merge'] : (this.sideModesOf(task.project_id).find((r) => r.mode === mode)?.types ?? [mode]);
+      kind === 'merge' ? ['merge'] : kind === 'dev' ? [] : (routes.find((r) => r.mode === kind)?.types ?? [kind]);
     if (types.includes(task.type)) return;
     if (this.granted(who, 'tasks.start', task.project_id)) return;
-    // The rule of the side harnesses (VM-1596): code a side task asks for is filed as dev tasks, not done here.
-    const rule = isSideMode(mode)
-      ? `; if your ${mode} task needs this work, finish your analysis, file the implementation as dev tasks ` +
-        '(`vibem task add … --type feature|bug|chore --milestone … --acc …`) and hand over with "implementation ' +
-        'filed as <KEYS>"'
-      : '';
+    // The rule of the research/design harnesses (VM-1596): code such a task asks for is filed as dev tasks, not done here.
+    const rule =
+      kind === 'research' || kind === 'design'
+        ? `; if your ${kind} task needs this work, finish your analysis, file the implementation as dev tasks ` +
+          '(`vibem task add … --type feature|bug|chore --milestone … --acc …`) and hand over with "implementation ' +
+          'filed as <KEYS>"'
+        : '';
+    const what =
+      kind === 'dev'
+        ? `a dev run that works on dev tasks starts no ${taskKind} task (its own rules: a run without other work takes it)`
+        : `a ${mode === 'dev' ? `dev run of ${kind} work` : `${mode} run`} starts only ${types.join('/')} tasks`;
     throw new HttpError(
       403,
       'forbidden',
-      `a ${mode} run starts only ${types.join('/')} tasks; ${task.key} is a ${task.type} task — take your work with ` +
-        `\`vibem next\`${rule}`,
+      `${what}; ${task.key} is a ${task.type} task — take your work with \`vibem next\`${rule}`,
       { action: 'start', mode, types: [...types], ...(rule ? { hint: rule.slice(2) } : {}) },
     );
   }
@@ -2088,14 +2118,11 @@ export class TaskService {
   ): { parent: Task; subtasks: { task: Task; mode: string }[] }[] {
     const scope = lane !== undefined ? this.opts.laneScope?.(projectId, lane) : undefined;
     const inScope = (id: string) => !scope || (scope.only ? scope.only.has(id) : !scope.except?.has(id));
-    const routes = this.sideModesOf(projectId);
-    const sideTypes = routes.flatMap((r) => r.types as readonly string[]);
-    const modeOf = (t: Task) =>
-      routes.find((r) => (r.types as readonly string[]).includes(t.type))?.mode ??
-      (t.type === 'merge' ? 'merge' : 'dev');
+    // Research and design tasks are dev work since VM-1839.
+    const modeOf = (t: Task) => (t.type === 'merge' ? 'merge' : 'dev');
     const out: { parent: Task; subtasks: { task: Task; mode: string }[] }[] = [];
     for (const t of this.repos.tasks.list(projectId)) {
-      if (t.status !== 'ready' || t.type === 'merge' || sideTypes.includes(t.type) || !inScope(t.id)) continue;
+      if (t.status !== 'ready' || t.type === 'merge' || !inScope(t.id)) continue;
       const open = this.openSubtasks(t);
       if (!open.length) continue;
       const ready = open.filter((c) => c.status === 'ready');
@@ -2953,14 +2980,21 @@ export class TaskService {
   }
 
   /**
-   * What a side run (VM-112/225, amended by VM-880) may file: tasks of its own mode's types as asked; any other type
+   * What a research or design run (VM-112/225, amended by VM-880; since VM-1839 a dev run of that kind) may file: tasks of its own mode's types as asked; any other type
    * too, but as `backlog` for the owner or a controller to review — unless one of its tasks has `allow_tasks`, which
    * lets it file `ready` follow-ups (status as asked, VM-803 Q5). A side run never grants `allow_tasks` itself.
    * Returns the status to file with (or undefined: as asked).
    */
   private sideRunGate(projectId: string, input: ParsedCreate, who: TaskActor): TaskStatus | undefined {
-    if (who.kind !== 'run' || !isSideMode(who.mode)) return undefined;
-    const mode = who.mode;
+    if (who.kind !== 'run' || (who.mode !== 'dev' && !isSideMode(who.mode))) return undefined;
+    // A dev run of research or design work (VM-1839) files by that kind's rules.
+    const run = this.repos.runs.get(who.runId);
+    const mode = run
+      ? sideRulesOf(this.sideModesOf(projectId), run, (id) => this.repos.tasks.get(id)?.type)
+      : isSideMode(who.mode)
+        ? who.mode
+        : null;
+    if (!mode) return undefined;
     if (input.allow_tasks) {
       throw new HttpError(403, 'forbidden', `a ${mode} run cannot file a task with allow_tasks`, {
         field: 'allow_tasks',
@@ -2968,7 +3002,6 @@ export class TaskService {
     }
     const types = this.sideModesOf(projectId).find((r) => r.mode === mode)?.types ?? [mode];
     if (types.includes(input.type ?? 'feature')) return undefined;
-    const run = this.repos.runs.get(who.runId);
     const allowing = this.repos.tasks.getMany(run?.task_ids ?? []).some((t) => t.allow_tasks);
     return allowing ? undefined : 'backlog';
   }
