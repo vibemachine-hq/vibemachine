@@ -7,8 +7,10 @@ The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix
 unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
 the units also set `VIBEM_RUN_IMAGE` to the release's run image (`ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z`, a
 nightly's own tag; VM-1848), which install.sh pulls before it starts them when Docker is there; `VIBEM_RUN_IMAGE` at
-install time or in the settings file names another one;
-nothing else is installed.
+install time or in the settings file names another one.
+It needs `git` (the built-in git provider and the runs' clones): install.sh installs it with the system's package
+manager when it is missing (`apt-get`, `dnf`, `yum`, `zypper`, `apk`, `pacman`) or stops and names the command to run
+(VM-1849); nothing else is installed.
 
 ## One line (recommended)
 
