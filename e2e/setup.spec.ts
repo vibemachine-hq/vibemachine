@@ -72,12 +72,25 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
     expect(overflow, `${name}: horizontal scrolling`).toBe(false);
     await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true });
   };
-  await page.goto(base);
-  await expect(page.getByRole('heading', { name: 'Enter the setup code' })).toBeVisible();
-  // Both installs (VM-622): the compose log and the native unit's journal; no word of a command is split across lines.
-  for (const label of ['Docker Compose log command', 'native install log command']) {
+  // One command for the master's install kind (VM-622, VM-1857): this master is a compose install; the native journal
+  // command is checked with `install_kind` answered as native. No word of a command is split across lines.
+  const kinds = [
+    { kind: 'compose', label: 'Docker Compose log command', other: 'Native install log command' },
+    { kind: 'native', label: 'Native install log command', other: 'Docker Compose log command' },
+  ] as const;
+  for (const { kind, label, other } of kinds) {
+    if (kind === 'native') {
+      await page.route('**/api/v1/auth/setup', async (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const res = await route.fetch();
+        await route.fulfill({ response: res, json: { ...(await res.json()), install_kind: 'native' } });
+      });
+    }
+    await page.goto(base);
+    await expect(page.getByRole('heading', { name: 'Enter the setup code' })).toBeVisible();
     const block = page.getByLabel(label, { exact: true });
     await expect(block).toContainText("grep 'Setup code:'");
+    await expect(page.getByLabel(other, { exact: true })).toHaveCount(0);
     const split = await block.evaluate((pre) => {
       const node = pre.firstChild!;
       const text = node.textContent ?? '';
@@ -93,6 +106,9 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
     });
     expect(split, `${label}: words split across lines`).toEqual([]);
   }
+  await page.unroute('**/api/v1/auth/setup');
+  await page.goto(base);
+  await expect(page.getByRole('heading', { name: 'Enter the setup code' })).toBeVisible();
   await shot('setup-1-code');
   const cont = page.getByRole('button', { name: /^Continue|^Finish/ });
 
