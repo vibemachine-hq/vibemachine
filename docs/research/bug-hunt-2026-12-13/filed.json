@@ -1,0 +1,22 @@
+{
+ "git-integrate-foreign-sha": "VM-1788",
+ "runs-failed-run-reopens-merged-review-tasks": "VM-1789",
+ "inbox-followup-merged-on-review": "VM-1790",
+ "inbox-ci-followup-stored-run-without-file": "VM-1791",
+ "inbox-followup-never-cancelled": "VM-1792",
+ "inbox-followup-trigger-cancelled": "VM-1793",
+ "cli-run-wait-limit-kept-idle": "VM-1794",
+ "sched-claude-5-hour-wording": "VM-1795",
+ "sched-sibling-result-clears-limit": "VM-1796",
+ "git-proxy-retry-bytes-down": "VM-1797",
+ "pipe2-script-container-orphan-stopped": "VM-1798",
+ "pipe2-merge-trigger-ignores-merge-to": "VM-1799",
+ "pipe2-global-run-cancel-not-owner-only": "VM-1800",
+ "node2-auto-update-cordon-lost-on-master-restart": "VM-1801",
+ "pipe2-rerun-of-disabled-pipeline": "VM-1802",
+ "runs2-soft-stop-limit-kept": "VM-1803",
+ "runs2-limit-resume-time-limit": "VM-1804",
+ "runs2-limit-resume-progress": "VM-1805",
+ "inbox2-setup-hold-plus-stall-item": "VM-1806",
+ "inbox2-stale-resolves-hooked-approval": "VM-1807"
+}
