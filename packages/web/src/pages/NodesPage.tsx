@@ -798,7 +798,8 @@ function NodeTabs({ node: n, tab }: { node: Node; tab: NodeTab }) {
             ref={on ? active : undefined}
             to={`/nodes/${encodeURIComponent(n.id)}${t.path === 'overview' ? '' : `/${t.path}`}`}
             aria-current={on ? 'page' : undefined}
-            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap ${
+            // Phones: a full 44 px tab (VM-1822): the scrolling row clips the VM-367 hit area of a 39 px one.
+            className={`relative flex shrink-0 items-center px-3 py-2.5 text-[13px] whitespace-nowrap max-md:min-h-11 ${
               on ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
             }`}
           >
