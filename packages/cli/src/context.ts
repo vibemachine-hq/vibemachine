@@ -639,6 +639,9 @@ export function rawValue(v: unknown): string {
   return clean(v);
 }
 
+/** Exit code of a call refused because another run holds the task (409 `taken_by_run`, VM-1772). */
+export const TAKEN_EXIT = 4;
+
 /** Human error lines for an API error (validation paths, current version on conflicts, auth hints). */
 export function describeError(err: ApiError): string[] {
   const lines = [`error: ${err.code}: ${err.message}`];
@@ -696,6 +699,10 @@ export function describeError(err: ApiError): string[] {
         `  hint: only the allocatable resources are taken; add --force to start it anyway on ${String(d.force_node)} (overcommit, may be OOM-killed)`,
       );
     }
+  }
+  // Another run holds the task (VM-1772): leave it, whatever the agent planned to do with it.
+  if (err.code === 'taken_by_run') {
+    lines.push('  hint: do not work on this task, hand it over or review it; take another with `vibem next`');
   }
   if (err.status === 401) lines.push('  hint: set VIBEM_TOKEN or run `vibem login`');
   if (err.status === 0) lines.push('  hint: is the master running? check VIBEM_API or --api');

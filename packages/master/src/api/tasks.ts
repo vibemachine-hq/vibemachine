@@ -309,9 +309,14 @@ export function registerTaskRoutes(
       });
     }
     const task = call.expectVersion(service.load(call.params.id));
-    // Only work that may go to review merges now; the review below answers the transition error otherwise.
+    // A task another run holds merges nothing of this run's branch for it (VM-1772): 409 `taken_by_run`.
+    service.checkClaim(task, 'review', who(call.principal));
+    // Only work that may go to review merges now; the review below answers the transition error otherwise. The
+    // holder's repeated review of a task in review merges too (VM-1772: the first one came before `vibem run push`, so
+    // nothing merged), then answers the task as it is.
     const own = task.status === 'ready' && task.created_by === `run:${run.id}`;
-    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own)) return review(call);
+    const again = task.status === 'review' && run.task_ids.includes(task.id);
+    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own && !again)) return review(call);
     let integration: TaskIntegration[];
     // Research and design work (VM-1839) merges when the run ends, after its path guard (`write_paths`).
     const kind = runSideRules(deps.repos, run);

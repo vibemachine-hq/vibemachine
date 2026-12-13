@@ -796,3 +796,20 @@ describe('vibem task set --append-description / --append-acc (VM-1769)', () => {
     expect(both.statusCode).toBe(400);
   });
 });
+
+describe('vibem task start: a task another run holds (VM-1772)', () => {
+  it('exits 4 naming the run that holds it and says to take another task', async () => {
+    const p = await project('Taken Proj');
+    const env = { VIBEM_PROJECT: 'taken-proj' };
+    const key = keyOf((await vibem(['task', 'add', 'One fix'], { env })).out);
+    const task = m.db.repos.tasks.list(p.id).find((t) => t.key === key)!;
+    m.db.repos.tasks.update(task.id, { status: 'ready' } as never);
+    const first = await vibem(['task', 'start', key], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(first.code, first.err.join('\n')).toBe(0);
+    const holder = m.db.repos.runs.list({ project_id: p.id }).find((r) => r.task_ids.length > 0)!;
+    const lost = await vibem(['task', 'start', key], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(lost.code).toBe(4);
+    expect(lost.err[0]).toContain(`error: taken_by_run: ${key} is taken by dev run ${holder.id}`);
+    expect(lost.err.join('\n')).toContain('take another with `vibem next`');
+  });
+});

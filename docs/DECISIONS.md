@@ -5281,3 +5281,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`append_description`/`append_acceptance` on `PATCH /tasks/:id`), so two writers cannot lose each other's text and
   MCP's `update_task` gets them too. The controller prompts and the `vibem-protocol` and `troubleshoot-runs` skills
   name the commands and say no curl to a provider's API; API.md has the before/after example.
+- **2026-12-14 — One run per task (task VM-1772, owner plan 01M9QWVAB74TDS1DMEKH4WKP96).** Test runs verified tasks
+  another run had already verified, dev runs handed over, reviewed and merged a task another run held, and a review
+  before the first push could not be retried. The claim test sessions had (VM-333, only with `test_sessions` > 1)
+  now holds always and for every work run: an action or handoff on a task another active run holds is 409
+  `taken_by_run` naming it (`claimed_by_test_session` is gone), the CLI exits 4. Choices: test runs contend only with
+  test runs (a test session verifies a review task its dev run still holds) and the other work runs with each other,
+  so a test run's reject never blocks the dev run that redoes the task; a run may still act on a task it filed itself
+  (the acceptance's exception, VM-881); the holder's repeats are idempotent (200 with the task as it is) and a
+  repeated review with `integrate` merges, so the advised "push, then review again" works. `vibem next` does not
+  claim a dev task in the same call (the optional step of the plan): with start refused and every later write
+  refused, a run that lost the race cannot land work, and a `next` that started tasks would change what a look at
+  the next task means.

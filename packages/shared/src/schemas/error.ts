@@ -11,6 +11,12 @@ export const ERROR_CODES = [
   'conflict',
   /** Stale `If-Match`/`expected_version`; `details.current` is the current entity (SPEC §17.1). */
   'version_conflict',
+  /**
+   * Another active run holds the task (409, task VM-1772): `details {reason: 'taken_by_run', run_id, mode, status,
+   * action, active}`; leave the task and take another with `vibem next`. `active: false`: that run already took it
+   * where the call wanted it (verified, reviewed) and ended.
+   */
+  'taken_by_run',
   'invalid_transition',
   /** `Idempotency-Key` reused with a different request (422, SPEC §17.2). */
   'idempotency_mismatch',
