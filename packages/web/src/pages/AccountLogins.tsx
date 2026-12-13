@@ -17,6 +17,18 @@ import { Card, CardHeader, Note, Pill, type Tone } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 import { AccountLabel } from '../ui/accountColors.js';
 
+/**
+ * Whether an account has a confirmed login (VM-1855): a vault credential that is there and not refused, or a node login
+ * a node reported as done (the node joins `nodes[]` only when the device login finished) and not refused there. A Codex
+ * account whose device login was closed before the code was confirmed has neither.
+ */
+export function loginConfirmed(
+  a: Pick<Account, 'secret' | 'secret_missing' | 'state' | 'nodes' | 'node_states'>,
+): boolean {
+  if (a.secret) return !a.secret_missing && a.state !== 'invalid';
+  return a.nodes.some((id) => a.node_states[id]?.state !== 'invalid');
+}
+
 export type LoginCell =
   | { kind: 'vault'; tone: Tone; label: string; meta: string }
   | { kind: 'ok' | 'invalid' | 'none'; tone: Tone; label: string; meta: string };
