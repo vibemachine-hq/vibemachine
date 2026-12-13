@@ -1,4 +1,4 @@
-// Stored work cycles (task VM-1607): join on a dev start, full at size, leave on release / reject, a test pass starts
+// Stored work cycles (task VM-1607): join on a dev start, full at a stored size (none since VM-1786), leave on release / reject, a test pass starts
 // and ends the cycle (tasks left in review move on), GET /projects/:id/cycle, pause after this cycle closes the
 // filling cycle and the context guard of dev runs. Over a real app on the memoryDb template.
 import type { PausePoint, Project, ProjectCycles, Run, Task, TaskNext } from '@vibem/shared';
@@ -40,7 +40,7 @@ beforeEach(async () => {
   n += 1;
   const made = (await call<Project>('POST', '/projects', { name: `Cyc ${n}`, slug: `cyc-${n}` })).body;
   project = mdb.repos.projects.update(made.id, {
-    config_overrides: { cycle: { size: 3, max_hours: 10_000 } },
+    config_overrides: { cycle: { max_hours: 10_000 } },
   } as never)!;
 });
 
@@ -74,27 +74,45 @@ function startRun(mode: Run['mode'], extra: Partial<Run> = {}): { id: string; to
 }
 
 describe('work cycles (VM-1607)', () => {
-  it('dev starts join the filling cycle, which is full at its size; the next start opens the next cycle', async () => {
+  it('dev starts join the filling cycle, which has no size (VM-1786) and closes when a test pass starts', async () => {
     const [a, b, c, d] = [await create('A'), await create('B'), await create('C'), await create('D')];
     expect(await cycles()).toEqual({ filling: null, testing: null });
     const dev = startRun('dev');
     expect((await act(a, 'start', dev.token)).status).toBe(200);
     expect(seq(a)).toBe(1);
     let view = await cycles();
-    expect(view.filling).toMatchObject({ seq: 1, state: 'filling', size: 3, tasks: { in_progress: 1, total: 1 } });
+    expect(view.filling).toMatchObject({ seq: 1, state: 'filling', size: 0, tasks: { in_progress: 1, total: 1 } });
     const dev2 = startRun('dev');
     await act(b, 'start', dev2.token);
     await act(b, 'review', dev2.token);
     const dev3 = startRun('dev');
     await act(c, 'start', dev3.token);
+    // No fill by count: three tasks keep it filling.
     view = await cycles();
-    expect(view.filling).toBeNull();
-    expect(view.testing).toMatchObject({ seq: 1, state: 'full', tasks: { in_progress: 2, review: 1, total: 3 } });
-    expect(view.testing!.full_at).not.toBeNull();
-    expect(cycleLine(view)).toBe('cycle 1 full 3/3');
+    expect(view.filling).toMatchObject({ seq: 1, state: 'filling', tasks: { in_progress: 2, review: 1, total: 3 } });
+    expect(cycleLine(view)).toBe('cycle 1 filling 3 tasks');
     // An owner start is no dev run: it joins nothing.
     expect((await act(d, 'start')).status).toBe(200);
     expect(seq(d)).toBeNull();
+    // A test pass starting closes it.
+    expect(testPassStarted(mdb.repos, project.id, 'no_dev_work')).toMatchObject({ seq: 1, state: 'testing' });
+    expect((await cycles()).filling).toBeNull();
+  });
+
+  it('a cycle stored with a size before VM-1786 still fills at it; the next start opens one without a size', async () => {
+    const [a, b, c] = [await create('A'), await create('B'), await create('C')];
+    mdb.repos.cycles.open(project.id, 2);
+    const dev = startRun('dev');
+    await act(a, 'start', dev.token);
+    await act(b, 'start', dev.token);
+    const view = await cycles();
+    expect(view.filling).toBeNull();
+    expect(view.testing).toMatchObject({ seq: 1, state: 'full', size: 2, tasks: { in_progress: 2, total: 2 } });
+    expect(view.testing!.full_at).not.toBeNull();
+    expect(cycleLine(view)).toBe('cycle 1 full 2/2');
+    await act(c, 'start', dev.token);
+    expect(seq(c)).toBe(2);
+    expect(mdb.repos.cycles.get(project.id, 2)).toMatchObject({ state: 'filling', size: 0 });
   });
 
   it('a released task leaves a filling cycle; a rejected one leaves its cycle in any state', async () => {

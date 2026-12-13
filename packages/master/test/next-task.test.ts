@@ -269,6 +269,8 @@ describe('modes', () => {
   });
 
   it("run tokens get their run's mode; asking for another mode → 403", async () => {
+    // Real time: the direct-mode dev phase gate (VM-1786) compares the runs' start with the real clock.
+    await restartAtRealTime();
     await create({ title: 'dev work', mode: 'dev' });
     const t = await create({ title: 'test work', mode: 'test' });
     mdb.repos.tasks.update(t.id, { status: 'review' });
