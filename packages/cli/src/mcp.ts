@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import {
-  CONFIRM_HEADER,
+  mcpCallHeaders,
   MCP_PARSE_ERROR,
   mcpCallerFromScope,
   McpHandler,
@@ -91,7 +91,7 @@ export function mcpHandlerFor(
     // One idempotency key per tool call: the client's own retries never duplicate a POST.
     return call(input, {
       idempotencyKey: randomUUID(),
-      ...(extra?.confirm ? { headers: { [CONFIRM_HEADER]: extra.confirm } } : {}),
+      ...(extra?.confirm || extra?.why ? { headers: mcpCallHeaders(extra) } : {}),
     });
   };
   return new McpHandler({

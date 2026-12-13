@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { AgentEvent } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from './claude.js';
-import { resetFromText } from './limits.js';
+import { limitFromText, resetFromText } from './limits.js';
 
 /** Output tokens of the n-th assistant line of the tool-call fixture. */
 const ctxOut = (n: number) =>
@@ -272,6 +272,14 @@ describe('ClaudeCodeAdapter.parse (limits)', () => {
     ]);
   });
 
+  it("Claude's 5-hour wording without a rate_limit_event: a usage limit with the reset from the text (VM-1795)", () => {
+    const events = parseAll(fixture('five-hour-limit'));
+    const limits = ofKind(events, 'limit');
+    expect(limits.length).toBeGreaterThanOrEqual(1);
+    // 7pm UTC after the adapter's clock (10:00Z), not the +1 h fallback.
+    for (const l of limits) expect(l).toMatchObject({ reason: 'usage', resetAt: '2026-11-25T19:00:00.000Z' });
+  });
+
   it('credit exhaustion is a credits limit without reset', () => {
     const limits = ofKind(parseAll(fixture('credits')), 'limit');
     expect(limits.length).toBeGreaterThanOrEqual(1);
@@ -320,6 +328,23 @@ describe('ClaudeCodeAdapter.parse (limits)', () => {
     for (const junk of ['', 'not json', '{broken', '[1,2]', '{"type":"stream_event"}', '{"type":"user"}']) {
       expect(adapter.parse(junk)).toEqual([]);
     }
+  });
+});
+
+describe('limitFromText', () => {
+  const now = new Date('2026-12-10T16:00:00.000Z');
+  // Claude Code's limit wordings, the current `5-hour` one included (VM-1795: it fell back to +1 h).
+  it.each([
+    ["You've hit your 5-hour limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
+    ["You've hit your session limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
+    ["You've hit your weekly limit · resets Dec 13, 9am (UTC)", '2026-12-13T09:00:00.000Z'],
+    ["You've hit your Opus limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
+    ["You've hit your limit · resets 7pm (UTC)", '2026-12-10T19:00:00.000Z'],
+  ])('%s → usage until %s', (text, resetAt) => {
+    expect(limitFromText(text, now)).toEqual({ reason: 'usage', resetAt });
+  });
+  it('is no limit for other errors', () => {
+    expect(limitFromText('You have hit the wall: build failed', now)).toBeNull();
   });
 });
 

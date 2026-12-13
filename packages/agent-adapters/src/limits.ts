@@ -12,7 +12,8 @@ export function limitFromText(text: string, now: Date): TextLimit | null {
   if (/credit balance|spend limit|out of credits|insufficient_quota|exceeded your current quota/i.test(text)) {
     return { reason: 'credits' };
   }
-  if (/hit your (?:session |weekly |opus |sonnet |usage )?limit|usage limit|limit reached/i.test(text)) {
+  // Any one-word window: session, weekly, opus, sonnet, usage, and Claude's current `5-hour` (VM-1795).
+  if (/hit your (?:[\w-]+ )?limit|usage limit|limit reached/i.test(text)) {
     const resetAt = resetFromText(text, now);
     return { reason: 'usage', ...(resetAt ? { resetAt } : {}) };
   }

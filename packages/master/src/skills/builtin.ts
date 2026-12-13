@@ -58,7 +58,7 @@ evidence. Without danger mode (\`vibem danger\` shows it) you only discuss check
 
 ## 3. Answer - only what you ran
 - Passed: \`vibem inbox answer <id> done -m "<evidence>"\` - the task is done.
-- Failed: file the bug first - \`vibem task add "<what is broken>" --type bug --priority high -d "<steps, output, root cause>"\`
+- Failed: file the bug first - \`vibem task add "<what is broken>" --type bug --priority 1 -d "<steps, output, root cause>"\`
   (find the root cause when you can: logs, code, \`vibem node logs <node>\`) - then
   \`vibem inbox answer <id> failed -m "<evidence + the bug key>"\`; the task goes back to ready with your note.
 - Evidence (the master refuses an answer without it) in this shape:

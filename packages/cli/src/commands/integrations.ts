@@ -249,7 +249,12 @@ export const integrationCommands: Command[] = [
     path: ['integration', 'ls'],
     summary: 'integrations: name, provider, kinds, URL, health, allowed projects (SPEC §17.44)',
     list: true,
+    options: {
+      kind: { type: 'string', value: '<kind>', description: 'only integrations of this kind (git, registry, …)' },
+    },
     async run(ctx) {
+      // `--kind git` (VM-1766: the `git provider ls` deprecation names it): any of the integration's kinds.
+      const kind = ctx.str('kind');
       await ctx.list(
         (query) => ctx.call('listIntegrations', { query: query as never }),
         (i) =>
@@ -262,6 +267,7 @@ export const integrationCommands: Command[] = [
             i.allowed_projects.length ? `${i.allowed_projects.length} projects` : 'all projects',
             i.source === 'owner' ? '' : i.source,
           ),
+        kind !== undefined ? { filter: { kinds: kind } } : {},
       );
     },
   },

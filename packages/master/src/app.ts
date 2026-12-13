@@ -144,6 +144,7 @@ import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
 import { PausePointService, pauseState } from './projects/pause-points.js';
 import { ControllerRequests } from './inbox/controller-requests.js';
+import { OwnerOnlyCards } from './runs/owner-only-cards.js';
 import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
@@ -601,6 +602,8 @@ declare module 'fastify' {
     provisions: ProvisionSessionService | undefined;
     /** Owner confirmations of destructive controller calls (task 147); undefined until the inbox exists. */
     confirmations?: ConfirmationService | undefined;
+    /** Owner-only refusals of sessions filed as owner_action cards (task VM-1767); absent without chat requests. */
+    ownerOnlyCards?: OwnerOnlyCards | undefined;
     /** `controllers.allow_all` for owner-only routes and actions (task VM-290); undefined without a database. */
     allowAll: AllowAll | undefined;
     /** `permissions.<role>` enforcement (task VM-898); undefined without a database. */
@@ -1629,6 +1632,9 @@ export async function buildApp({
     ? new AccountHistory({
         repos: db.repos,
         now,
+        // Runs in flight and the ready queue per account (VM-1808).
+        // accountService is created further down; asked only when a report is made.
+        outlook: (a) => accountService?.outlookInputs(a),
         onError: (err) => app.log.warn({ err }, 'account history sample failed'),
       })
     : undefined;
@@ -5743,6 +5749,7 @@ export async function buildApp({
           },
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        app.decorate('ownerOnlyCards', new OwnerOnlyCards({ repos: db.repos, requests: chatRequests }));
         // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
         if (artifactService) {
           registerChatFileRoutes(

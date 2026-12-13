@@ -45,7 +45,7 @@ const RULE_OPTIONS: Record<string, OptionSpec> = {
   do: { type: 'string', value: '<action>', description: `${ACTIONS.join('|')}` },
   title: { type: 'string', value: '<text>', description: 'create_task/inbox: title ({{data.…}} placeholders)' },
   text: { type: 'string', value: '<text>', description: 'create_task: description; inbox: context' },
-  priority: { type: 'string', value: '<0-3>', description: 'create_task: priority' },
+  priority: { type: 'string', value: '<0-3|urgent|high|medium|low>', description: 'create_task: priority' },
   urgency: { type: 'string', value: '<u>', description: 'inbox: low|normal|urgent' },
   mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
   url: { type: 'string', value: '<url>', description: 'webhook: http(s) URL' },
@@ -92,7 +92,7 @@ function action(ctx: Context, required: boolean): AutomationAction | undefined {
           kind,
           title,
           ...(text !== undefined ? { description: text } : {}),
-          ...(ctx.str('priority') !== undefined ? { priority: ctx.int('priority', { min: 0, max: 3 }) } : {}),
+          ...(ctx.str('priority') !== undefined ? { priority: ctx.priority() } : {}),
         };
       }
       const urgency = ctx.str('urgency');

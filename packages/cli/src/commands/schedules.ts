@@ -39,7 +39,7 @@ const ACTION_OPTIONS: Record<string, OptionSpec> = {
   do: { type: 'string', value: '<action>', description: KINDS.join('|') },
   title: { type: 'string', value: '<text>', description: 'create_task/inbox: title' },
   text: { type: 'string', value: '<text>', description: 'create_task: description; inbox: context' },
-  priority: { type: 'string', value: '<0-3>', description: 'create_task: priority' },
+  priority: { type: 'string', value: '<0-3|urgent|high|medium|low>', description: 'create_task: priority' },
   mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
   runbook: {
     type: 'string',
@@ -73,7 +73,7 @@ function action(ctx: Context, required: boolean): ScheduleAction | undefined {
         kind,
         title,
         ...(text !== undefined ? { description: text } : {}),
-        ...(ctx.str('priority') !== undefined ? { priority: ctx.int('priority', { min: 0, max: 3 }) } : {}),
+        ...(ctx.str('priority') !== undefined ? { priority: ctx.priority() } : {}),
       };
     case 'inbox':
       if (!title) throw new UsageError('--do inbox needs --title', ctx.command);
