@@ -100,13 +100,23 @@ export function NeedsMePage() {
               role="group"
               aria-label="Confirm accept all"
             >
-              <span className="text-[12px] text-tx2">
-                Answer {plural(plan.ids.length, 'item')} with its recommended answer?
+              <span className="text-[12px] text-tx2 max-md:w-full">
+                {plan.ids.length === 1
+                  ? 'Answer 1 item with its recommended answer?'
+                  : `Answer ${plan.ids.length} items with their recommended answers?`}{' '}
+                Approvals, owner checks and chat requests stay.
               </span>
-              <Button kind="primary" disabled={acceptAll.isPending} onClick={() => acceptAll.mutate(plan.ids)}>
+              <Button
+                kind="primary"
+                className="max-md:flex-1"
+                disabled={acceptAll.isPending}
+                onClick={() => acceptAll.mutate(plan.ids)}
+              >
                 Accept {plan.ids.length}
               </Button>
-              <Button onClick={() => setConfirm(false)}>Cancel</Button>
+              <Button className="max-md:flex-1" onClick={() => setConfirm(false)}>
+                Cancel
+              </Button>
             </span>
           ) : (
             <Button
@@ -210,7 +220,10 @@ function NeedsMeCard({ item, onDone }: { item: NeedsMeItem; onDone: () => void }
             Open <ArrowUpRight size={13} aria-hidden />
           </Link>
         </div>
-        <h3 className="text-[14px] font-semibold break-words [overflow-wrap:anywhere]">{item.title}</h3>
+        {/* A chat request's window below carries its title. */}
+        {item.request ? null : (
+          <h3 className="text-[14px] font-semibold break-words [overflow-wrap:anywhere]">{item.title}</h3>
+        )}
         {item.blocks.length ? (
           <p className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[12px] text-tx2">
             <span className="text-tx3">Blocks</span>

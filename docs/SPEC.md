@@ -3419,6 +3419,17 @@ routing stays in Settings.
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
   and opens that chat; the controller explains and answers the item only when the owner tells it to.
+- **Needs me** (task VM-1752): one screen for every open owner action of every project, first in the navigation and
+  the first phone tab, with a count badge — the inbox items that wait for the owner (questions, decisions, approvals,
+  assumptions, owner checks, proposals, blocked, health, limits, nodes; not notices, digests, updates, stale or muted
+  items) and the pending chat requests the owner answers (text, secret, questions, form, owner action, plan, diff,
+  login). Most blocking first (the asker's `blocking`, or a live dev/test/merge run waiting on it), then urgent, then
+  newest. Each card names what it blocks (its open tasks, the live run or the chat session, the node, else the
+  project's work for blocking and health items), the recommended answer (the asker's, else the default) and its answer
+  controls in place (an inbox card's options and ReasonDialog; a chat request's own window); filters by project and
+  kind. **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
+  assumptions with a recommended or default answer that is not a no) after one confirmation — never approvals, owner
+  checks or chat requests. The Inbox and the chats stay; every card opens its item there. API `GET /needs-me`.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
   changes (audit).
 - **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).
