@@ -264,10 +264,15 @@ export function cordonReasonText(reason: Node['cordon_reason']): string | null {
   }
 }
 
-export async function nodeAction(id: string, action: 'cordon' | 'uncordon' | 'drain'): Promise<unknown> {
+export async function nodeAction(
+  id: string,
+  action: 'cordon' | 'uncordon' | 'drain',
+  /** Drain with "Finish and stop" (VM-1713): the running task runs finish their current task, then end. */
+  opts: { finish?: boolean } = {},
+): Promise<unknown> {
   let res: Response;
   try {
-    res = await fetch(`/api/v1/nodes/${encodeURIComponent(id)}/${action}`, {
+    res = await fetch(`/api/v1/nodes/${encodeURIComponent(id)}/${action}${opts.finish ? '?finish=1' : ''}`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: { accept: 'application/json', 'content-type': 'application/json' },
@@ -1181,7 +1186,8 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState(false);
   const action = useMutation({
-    mutationFn: (a: 'cordon' | 'uncordon' | 'drain') => nodeAction(n.id, a),
+    mutationFn: (a: 'cordon' | 'uncordon' | 'drain' | 'finish') =>
+      a === 'finish' ? nodeAction(n.id, 'drain', { finish: true }) : nodeAction(n.id, a),
     onSuccess: () => {
       setConfirm(false);
       void qc.invalidateQueries({ queryKey: ['nodes'] });
@@ -1250,14 +1256,25 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
           actions={
             <>
               <Button onClick={() => setConfirm(false)}>Cancel</Button>
-              <Button kind="primary" disabled={action.isPending} onClick={() => action.mutate('drain')}>
+              <Button disabled={action.isPending} onClick={() => action.mutate('drain')}>
                 Drain node
               </Button>
+              {activeRuns(n) > 0 ? (
+                <Button kind="primary" disabled={action.isPending} onClick={() => action.mutate('finish')}>
+                  Finish tasks and drain
+                </Button>
+              ) : null}
             </>
           }
         >
           The node takes no new runs; its {plural(activeRuns(n), 'active run')}{' '}
           {activeRuns(n) === 1 ? 'finishes' : 'finish'} first. Then it stays cordoned until you uncordon it.
+          {activeRuns(n) > 0 ? (
+            <p className="mt-2">
+              Finish tasks and drain also asks each running task run to finish the task it is working on, take no new
+              one and end, instead of working until its time limit.
+            </p>
+          ) : null}
           {action.error ? <p className="mt-2 text-red">{errorMessage(action.error)}</p> : null}
         </Dialog>
       )}

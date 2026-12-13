@@ -110,6 +110,22 @@ describe('run stop and show helpers (task 275)', () => {
     expect(stopLine({ ...base, status: 'stopped', reason: 'stopped by owner' } as Run)).toBe(
       'R1 stopped: stopped by owner',
     );
+    // Finish and stop (VM-1713).
+    const finishing = {
+      ...base,
+      stamps: {
+        finish_request: {
+          actor: 'owner',
+          reason: 'requested by owner',
+          task_key: 'VM-7',
+          at: '2026-12-12T10:00:00.000Z',
+          until: '2026-12-12T10:30:00.000Z',
+        },
+      },
+    } as never as Run;
+    expect(stopLine(finishing)).toBe(
+      'R1 finishing VM-7: stops after this task (requested by owner; soft stop at 2026-12-12T10:30:00.000Z)',
+    );
     expect(shortDigest(`vibemachine-run@sha256:${'ab12'.repeat(16)}`)).toBe('sha256:ab12ab12ab12');
     expect(shortDigest(`sha256:${'cd34'.repeat(16)}`)).toBe('sha256:cd34cd34cd34');
   });
@@ -152,6 +168,8 @@ describe('run control commands (task 184)', () => {
     await vibem('run', 'time', 'R1', '90');
     await vibem('run', 'stop-container', 'R1', 'vibem-test-db');
     await vibem('run', 'stop', 'R1', '--kill');
+    await vibem('run', 'stop', 'R1', '--finish');
+    await vibem('run', 'stop', 'R1', '--cancel-finish');
     expect(await vibem('run', 'steer', 'R1', 'skip the e2e suite')).toMatchObject({
       code: 0,
       out: ['R1 message delivered (the agent sees it at its next turn)'],
@@ -165,13 +183,16 @@ describe('run control commands (task 184)', () => {
       ['POST', '/runs/R1/control', { action: 'time_limit', max_run_minutes: 90 }],
       ['POST', '/runs/R1/control', { action: 'stop_container', container: 'vibem-test-db' }],
       ['POST', '/runs/R1/stop', { kill: true }],
+      ['POST', '/runs/R1/stop', { finish: true }],
+      ['POST', '/runs/R1/stop', { cancel_finish: true }],
       ['POST', '/runs/R1/steer', { text: 'skip the e2e suite' }],
     ]);
     expect((await vibem('run', 'limit', 'R1')).code).toBe(2);
     expect((await vibem('run', 'kill', 'R1', '1')).code).toBe(2);
     expect((await vibem('run', 'kill', 'R1', '7', '--signal', 'HUP')).code).toBe(2);
     expect((await vibem('run', 'time', 'R1', '0')).code).toBe(2);
-    expect(calls).toHaveLength(9);
+    expect((await vibem('run', 'stop', 'R1', '--kill', '--finish')).code).toBe(2);
+    expect(calls).toHaveLength(11);
   });
 });
 

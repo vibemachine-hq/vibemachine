@@ -36,6 +36,7 @@ import {
   type Job,
   type JsonObject,
   type Node,
+  type Run,
   type NodeSmokeRunResult,
   type NodeUpdateCheck,
   type NodeUpdateOffer,
@@ -239,6 +240,8 @@ export interface NodeUpdatesDeps {
   digest?: Pick<UpdateDigest, 'applied'>;
   /** Poll interval (tests). */
   pollMs?: number;
+  /** "Finish and stop" of one run (VM-1713): an update with `finish` asks it of each running task run while draining. */
+  finishRun?: (run: Run, actor: string, why: string) => Promise<Run>;
 }
 
 const ACTIVE = ['queued', 'starting', 'running'] as const;
@@ -318,6 +321,7 @@ export class NodeUpdates {
         params: {
           node_id: node.id,
           force: body.force === true,
+          ...(body.finish === true ? { finish: true } : {}),
           target_commit: this.deps.build().commit,
         } as JsonObject,
         max_attempts: 1,
@@ -358,16 +362,28 @@ export class NodeUpdates {
 
   runner(): JobRunner {
     return async (ctx) => {
-      const p = ctx.params as { node_id: string; force?: boolean; auto?: boolean };
+      const p = ctx.params as { node_id: string; force?: boolean; auto?: boolean; finish?: boolean };
       try {
-        return (await this.run(ctx, p.node_id, p.force === true, p.auto === true)) as unknown as JsonObject;
+        return (await this.run(
+          ctx,
+          p.node_id,
+          p.force === true,
+          p.auto === true,
+          p.finish === true,
+        )) as unknown as JsonObject;
       } finally {
         this.deps.nodes.withdrawOffer(p.node_id, 'the update job ended');
       }
     };
   }
 
-  private async run(ctx: JobContext, nodeId: string, force: boolean, auto = false): Promise<NodeUpdateResult> {
+  private async run(
+    ctx: JobContext,
+    nodeId: string,
+    force: boolean,
+    auto = false,
+    finish = false,
+  ): Promise<NodeUpdateResult> {
     const { nodes, repos } = this.deps;
     const node = nodes.load(nodeId);
     const master = this.deps.build();
@@ -409,7 +425,7 @@ export class NodeUpdates {
       ctx.log(`published images: the node pulls them from ${refs.registry}`);
 
       const connected = nodes.liveBuild(node.id) !== null;
-      if (connected) await this.drain(ctx, node, force);
+      if (connected) await this.drain(ctx, node, force, finish);
       ctx.progress(40, 'replacing the node container');
       since = this.now();
       swapped = true;
@@ -584,7 +600,7 @@ export class NodeUpdates {
     return lines?.length ? { title: "The node's log since the update began (last lines)", lines } : null;
   }
 
-  private async drain(ctx: JobContext, node: Node, force: boolean): Promise<void> {
+  private async drain(ctx: JobContext, node: Node, force: boolean, finish = false): Promise<void> {
     const { repos } = this.deps;
     const current = repos.nodes.get(node.id);
     if (current?.status === 'ready')
@@ -603,6 +619,18 @@ export class NodeUpdates {
       const n = active().length;
       if (n) ctx.log(`force: not waiting for ${n} active run(s); they end with the node container`);
       return;
+    }
+    // Drain with "Finish and stop" (VM-1713): the running task runs finish their current task and end.
+    if (finish && this.deps.finishRun) {
+      let asked = 0;
+      for (const run of active().filter((r) => r.status === 'running' && !r.stamps?.finish_request)) {
+        const done = await this.deps
+          .finishRun(run, 'system', `requested for the update of node ${node.name}`)
+          .then(() => true)
+          .catch(() => false); // a controller or chat session is waited for as before
+        if (done) asked++;
+      }
+      if (asked) ctx.log(`asked ${asked} running run(s) to finish their current task and end`);
     }
     if (active().length) {
       ctx.log(`cordoned; waiting for ${active().length} active run(s) to end (force skips this)`);

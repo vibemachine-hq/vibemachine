@@ -666,14 +666,34 @@ export const runCommands: Command[] = [
   },
   {
     path: ['run', 'stop'],
-    summary: 'stop a run (queued: at once; running: interrupt + grace period, --kill: at once)',
+    summary:
+      'stop a run (queued: at once; running: interrupt + grace period, --kill: at once; --finish: after its current task)',
     args: [{ name: 'id', required: true }],
-    options: { kill: { type: 'boolean', description: 'kill the session at once (no time to commit or hand off)' } },
+    options: {
+      kill: { type: 'boolean', description: 'kill the session at once (no time to commit or hand off)' },
+      finish: {
+        type: 'boolean',
+        description:
+          'Finish and stop (VM-1713): the run finishes its current task (tests, commit, review or handoff), takes no ' +
+          'new one and ends; a soft stop after modes.<mode>.finish_timeout_minutes (30)',
+      },
+      'cancel-finish': { type: 'boolean', description: 'lift a pending --finish: the run carries on' },
+    },
     write: true,
     async run(ctx) {
+      const picked = ['kill', 'finish', 'cancel-finish'].filter((f) => ctx.flag(f));
+      if (picked.length > 1) {
+        throw new UsageError(`give one of --kill, --finish, --cancel-finish (got ${picked.join(', ')})`, ctx.command);
+      }
       const r = await ctx.call('stopRun', {
         params: { id: ctx.arg('id') as string },
-        body: ctx.flag('kill') ? { kill: true } : {},
+        body: ctx.flag('kill')
+          ? { kill: true }
+          : ctx.flag('finish')
+            ? { finish: true }
+            : ctx.flag('cancel-finish')
+              ? { cancel_finish: true }
+              : {},
       });
       ctx.print(r, () => [stopLine(r)]);
     },
@@ -1259,6 +1279,13 @@ export function shortDigest(digest: string): string {
 
 /** `vibem run stop` output: a running run ends once its node stopped the session, so it says `stopping` (task 275). */
 export function stopLine(r: Run): string {
+  const f = r.stamps?.finish_request;
+  if (f && (r.status === 'running' || r.status === 'starting')) {
+    return (
+      `${r.id} finishing${f.task_key ? ` ${f.task_key}` : ''}: stops after this task (${f.reason}; soft stop at ${f.until})` +
+      (f.delivered === false ? ' — the session takes no live input: its next `vibem next` tells it' : '')
+    );
+  }
   return `${r.id} ${r.status === 'running' || r.status === 'starting' ? 'stopping (the node stops the session)' : runState(r)}`;
 }
 

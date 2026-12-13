@@ -70,6 +70,11 @@ export const NodeUpdateRequest = named(
   z.strictObject({
     /** Update even when nothing differs, and without waiting for running runs to end (they are lost). */
     force: z.boolean().optional(),
+    /**
+     * Drain with "Finish and stop" (VM-1713): the running task runs are asked to finish their current task, take no
+     * new one and end; the update waits for them (ignored with `force`).
+     */
+    finish: z.boolean().optional(),
   }),
 );
 export type NodeUpdateRequest = z.infer<typeof NodeUpdateRequest>;

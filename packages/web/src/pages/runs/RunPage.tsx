@@ -53,7 +53,7 @@ import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
 import { RunLive, useRunLimit } from './RunLive.js';
 import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
-import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
+import { FinishingNote, runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
@@ -234,6 +234,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
           </p>
         ) : null}
+        <FinishingNote run={run} readOnly={!canStop(run)} />
         {run.reason || run.stamps?.soft_stop ? (
           <p data-testid="run-reason" className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">
             {run.reason ? runReasonText(run) : softStopText(run)}

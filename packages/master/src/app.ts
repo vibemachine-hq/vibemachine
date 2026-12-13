@@ -5274,6 +5274,10 @@ export async function buildApp({
           ...(updateDigest ? { digest: updateDigest } : {}),
           allowInsecure,
           now,
+          // Update with --finish (VM-1713): the running task runs finish their current task first.
+          ...(runService
+            ? { finishRun: (run: Run, actor: string, why: string) => runService.requestFinish(run, actor, why) }
+            : {}),
         });
         // Runs in the node update queue (VM-1130); `jobs` hands the registration and the enqueues to it.
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());

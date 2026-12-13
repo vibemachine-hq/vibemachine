@@ -475,6 +475,29 @@ describe('NodeUpdates job', () => {
     expect(mdb.repos.runs.get(docker.id)?.status).toBe('running');
   });
 
+  it('with finish (VM-1713) the running runs are asked to finish their current task, then waited for', async () => {
+    const asked: { run: string; actor: string; why: string }[] = [];
+    const updates = new NodeUpdates({
+      ...deps(),
+      finishRun: (run, actor, why) => {
+        asked.push({ run: run.id, actor, why });
+        return Promise.resolve(run);
+      },
+    });
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const run = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    mdb.repos.runs.update(run.id, { node_id: node.id, status: 'running' } as never);
+    const c = ctx({ node_id: node.id, force: false, finish: true });
+    const done = updates.runner()(c);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(asked).toEqual([{ run: run.id, actor: 'system', why: `requested for the update of node ${node.name}` }]);
+    expect(c.lines.join('\n')).toContain('asked 1 running run(s) to finish their current task and end');
+    expect(selfUpdates).toEqual([]);
+    mdb.repos.runs.update(run.id, { status: 'succeeded' } as never);
+    await done;
+    expect(selfUpdates).toHaveLength(1);
+  });
+
   it('automatic update (VM-1593): a failed smoke restores the old container and raises one item per node and build', async () => {
     onSelfUpdate = () => {
       clock += 5;

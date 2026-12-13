@@ -615,9 +615,14 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'drain'],
     summary:
-      'drain a node: no new runs, its active runs finish; draining until they ended, then cordoned until `vibem node uncordon` (task VM-5)',
+      'drain a node: no new runs, its active runs finish; draining until they ended, then cordoned until `vibem node uncordon` (task VM-5); --finish asks each running task run to finish its current task and end',
     args: [{ name: 'node', required: true }],
     options: {
+      finish: {
+        type: 'boolean',
+        description:
+          'Finish and stop each running task run on it (VM-1713): it finishes its current task, takes no new one, ends',
+      },
       wait: {
         type: 'string',
         value: '<s>',
@@ -631,7 +636,10 @@ export const nodeCommands: Command[] = [
         n.status === 'draining'
           ? `${n.name}: draining — ${n.runs_resources?.active_runs ?? '?'} active run(s) left`
           : `${n.name}: ${n.status}${n.cordon_reason ? ` (${n.cordon_reason})` : ''}`;
-      let n = await ctx.call('drainNode', { params: { id } });
+      let n = await ctx.call('drainNode', {
+        params: { id },
+        ...(ctx.flag('finish') ? { query: { finish: true } } : {}),
+      });
       const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
       // Counted in slept time (the master finishes a drain within its 10 s sweep).
       for (let waited = 0; n.status === 'draining' && waited < wait * 1000;) {
@@ -725,6 +733,11 @@ export const nodeCommands: Command[] = [
         type: 'boolean',
         description: 'image update: even when nothing differs, and without waiting for active runs (they are lost)',
       },
+      drain: {
+        type: 'boolean',
+        description:
+          'image update: ask the running task runs to finish their current task and end first (Finish and stop, VM-1713)',
+      },
       wait: { type: 'boolean', short: 'w', description: 'image update: follow the job until it ends' },
       timeout: { type: 'string', value: '<s>', description: 'with --wait: give up after this long (default 3600)' },
       reason: { type: 'string', value: '<text>', description: 'what is updated and why (required)' },
@@ -754,7 +767,10 @@ export const nodeCommands: Command[] = [
         if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
         const accepted = await ctx.call('updateNodeImage', {
           params: { id: ctx.arg('node') as string },
-          body: ctx.flag('force') ? { force: true } : {},
+          body: {
+            ...(ctx.flag('force') ? { force: true } : {}),
+            ...(ctx.flag('drain') ? { finish: true } : {}),
+          },
         });
         const id = accepted.job_id;
         if (!ctx.flag('wait')) {
