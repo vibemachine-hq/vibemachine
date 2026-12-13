@@ -347,6 +347,20 @@ export function TaskFormDialog({
             />
           </Row>
           <Row
+            label="Verification"
+            htmlFor={f('verification')}
+            hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
+          >
+            <textarea
+              id={f('verification')}
+              value={form.verification}
+              onChange={(e) => set('verification', e.target.value)}
+              rows={2}
+              placeholder="run scripts/cluster-it.sh"
+              className={`${input} resize-y`}
+            />
+          </Row>
+          <Row
             label="Paths"
             htmlFor={f('paths')}
             hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."

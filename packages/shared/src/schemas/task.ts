@@ -214,6 +214,11 @@ export const Task = named(
     merged: z.record(z.string(), TaskMerge).nullable().optional(),
     /** The pre-merge gate holding the task's work, or its result (VM-1700); null = never held for it. */
     pre_gate: TaskPreGate.nullable().optional(),
+    /**
+     * Extra checks on top of the standard verification (VM-1746): e.g. `run scripts/cluster-it.sh`, `check on a 390 px
+     * phone`. Dev and test runs see it in their task block and report each check in the handoff; null = none.
+     */
+    verification: z.string().nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
     /**
@@ -263,6 +268,9 @@ export type TaskPreview = z.infer<typeof TaskPreview>;
 export const TaskLookupResult = named('TaskLookupResult', z.object({ items: z.array(TaskPreview) }));
 export type TaskLookupResult = z.infer<typeof TaskLookupResult>;
 
+/** A task's extra verification (VM-1746): markdown, one check per line is usual. */
+export const TaskVerification = z.string().trim().max(4000);
+
 /** A task's paths (VM-1643): repo-relative globs like a lane's owned paths, at most 50. */
 export const TaskPaths = z.array(LaneGlob).max(50);
 
@@ -306,6 +314,8 @@ export const TaskCreate = named(
     max_attempts: z.int().min(1).optional(),
     /** Repo-relative globs the task will change (VM-1643): `packages/web/src/pages/**`, `docs/SPEC.md`. */
     paths: TaskPaths.optional(),
+    /** Extra checks on top of the standard verification (VM-1746); empty = none. */
+    verification: TaskVerification.optional(),
     /**
      * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
@@ -356,6 +366,8 @@ export const TaskPatch = named(
       max_attempts: z.int().min(1),
       /** Replaces the task's paths (VM-1643); [] clears them. */
       paths: TaskPaths,
+      /** Extra checks on top of the standard verification (VM-1746); null or empty clears them. */
+      verification: TaskVerification.nullable(),
     })
     .partial(),
 );

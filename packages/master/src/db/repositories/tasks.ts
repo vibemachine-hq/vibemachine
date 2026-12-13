@@ -46,6 +46,8 @@ export interface TaskInput {
   max_attempts?: number;
   /** Repo-relative globs the task will change (VM-1643). */
   paths?: string[];
+  /** Extra checks on top of the standard verification (VM-1746). */
+  verification?: string | null;
   /** Default: the source. */
   created_by?: string;
 }
@@ -156,6 +158,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             started_at: null,
             done_at: null,
             paths: input.paths ?? [],
+            verification: input.verification ?? null,
           })
           .returning()
           .get();

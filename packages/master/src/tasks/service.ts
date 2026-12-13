@@ -1111,6 +1111,7 @@ export class TaskService {
         ...(input.owner_review !== undefined ? { owner_review: input.owner_review } : {}),
         ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
         ...(input.paths?.length ? { paths: normTaskPaths(input.paths) } : {}),
+        ...(input.verification?.trim() ? { verification: input.verification.trim() } : {}),
         created_by: who.actor,
       });
     });
@@ -1648,6 +1649,7 @@ export class TaskService {
       if (patch.attempts !== undefined) values.attempts = patch.attempts;
       if (patch.labels !== undefined) values.labels = normLabels(patch.labels);
       if (patch.paths !== undefined) values.paths = normTaskPaths(patch.paths);
+      if (patch.verification !== undefined) values.verification = patch.verification?.trim() || null;
       if (patch.depends_on !== undefined) {
         values.depends_on = this.resolveDeps(task.project_id, patch.depends_on, task.id, aliases);
       }
