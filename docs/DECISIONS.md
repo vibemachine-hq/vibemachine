@@ -5079,3 +5079,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controllers). The ceiling is `modes.<mode>.finish_timeout_minutes` (default 30, optional in the schema so stored
   configs stay valid), after which the VM-1656 soft stop takes over with kind `finish`. Node drains (`?finish=1`,
   `vibem node drain --finish`) and node image updates (`finish`, `vibem node update --drain`) reuse it.
+- 2026-12-13 (task VM-1716, owner hotfix): **fetch packs through the git read proxy are spooled and retried.** Clones
+  through the master's proxy stopped at ~44 of 51 MiB and the client waited until the node killed it at 120 s; during
+  the stall the master had no connection to GitHub left: the upstream had cut the answer, and `pipe()` never ends the
+  destination when its source is cut, so the client was never told. The same request without the proxy (anonymous,
+  fast or throttled, with pauses up to 70 s) always got the whole pack. Fix: a cut of a streamed answer destroys the
+  client's answer (git fails at once); and a fetch's pack answer is read into memory at full speed (≤ 96 MiB and 60 s,
+  `VIBEM_GIT_PROXY_SPOOL_MB`, 0 = off) and only then sent, so the upstream is never throttled to the client's pace and a
+  cut short answer is requested again (3 tries) before the client has seen a byte. This amends VM-857's "never a whole
+  pack in memory" for fetches: with `git.proxy_max_active` 4, at most ~384 MiB; past the limit it streams as before.

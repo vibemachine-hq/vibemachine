@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { listenOnTestPort } from '../../test/ports.js';
 import { BuiltinGitProvider } from './builtin.js';
 import { registerGitHttp } from './http.js';
@@ -165,6 +165,18 @@ beforeEach(async () => {
 afterEach(async () => {
   for (const s of servers) await s.close();
   await rm(tmp, { recursive: true, force: true });
+});
+
+// These suites test the streamed path (VM-857, VM-1570): fetch packs are spooled and retried by default since VM-1716
+// (read-proxy-upload-pack.test.ts), VIBEM_GIT_PROXY_SPOOL_MB=0 streams them as before.
+let spoolBefore: string | undefined;
+beforeAll(() => {
+  spoolBefore = process.env.VIBEM_GIT_PROXY_SPOOL_MB;
+  process.env.VIBEM_GIT_PROXY_SPOOL_MB = '0';
+});
+afterAll(() => {
+  if (spoolBefore === undefined) delete process.env.VIBEM_GIT_PROXY_SPOOL_MB;
+  else process.env.VIBEM_GIT_PROXY_SPOOL_MB = spoolBefore;
 });
 
 describe('git proxy streaming (VM-857)', () => {

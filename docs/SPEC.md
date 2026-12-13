@@ -691,7 +691,11 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
   **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
-  memory; pushes alone are held, as above). Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
+  memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
+  first read from the upstream at full speed into memory, at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
+  A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
+  streams every pack. Pack transfers (`POST …/git-upload-pack|git-receive-pack`) take a slot:
   at most `git.proxy_max_active` (default 4) at once, the next `git.proxy_max_queued` (50) wait in arrival order for at
   most `git.proxy_queue_wait_s` (600), a slot ends after `git.proxy_op_timeout_min` (30); master-wide, read from the
   global layer, owner-only, applied to the next operation. Beyond the queue, or after the wait, the proxy refuses with
