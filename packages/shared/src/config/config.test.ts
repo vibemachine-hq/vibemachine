@@ -49,24 +49,18 @@ describe('defaults', () => {
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     });
-    expect(c.modes.research).toEqual({
-      enabled: true,
-      provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'high',
-      max_run_minutes: 90,
-      finish_timeout_minutes: 30,
-      concurrency: 1,
-      max_tasks: 3,
-      task_types: ['research'],
+    // Research and design are task types of dev runs (VM-1840): no mode profile, their rules by type.
+    expect(Object.keys(c.modes)).toEqual(['dev', 'test', 'merge']);
+    expect(c.task_types.research).toMatchObject({
       write_paths: ['docs/proposals/**', 'docs/research/**'],
+      max_tasks: 3,
+      guards: { tasks_created: 10, self_raise_max: 50 },
     });
-    expect(c.modes.design).toMatchObject({
-      enabled: true,
-      model: 'claude-opus-5-5',
-      effort: 'high',
-      task_types: ['design'],
+    expect(c.task_types.design).toMatchObject({
       write_paths: ['docs/design/**'],
+      approval: 'owner',
+      concurrency: 1,
+      variants: [],
     });
     expect(c.controller).toEqual({
       provider: 'claude',
@@ -113,8 +107,6 @@ describe('defaults', () => {
       merge: [],
       controller: ['vibem'],
       chat: ['vibem'],
-      research: ['context7'],
-      design: ['playwright'],
     });
     // Controllers use the CLI; their MCP is the small structured-write set (task VM-854).
     for (const mode of ['controller', 'global_controller'] as const) {

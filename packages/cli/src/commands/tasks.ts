@@ -25,7 +25,7 @@ import {
   taskRoute,
   taskRouteText,
   untrustedTitle,
-  type SideModeRouting,
+  type TaskTypeRouting,
 } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import { fileAttempts, hostGit, readPlan, reviewInRun, writableRepos } from '../review-sync.js';
@@ -109,8 +109,8 @@ async function routeLines(
       params: { id: t.project_id },
       query: { effective: '1' },
     } as never);
-    const modes = (doc.effective as { modes?: Record<string, Partial<SideModeRouting>> } | undefined)?.modes;
-    const route = taskRoute(t.type, modes);
+    const types = (doc.effective as { task_types?: Record<string, Partial<TaskTypeRouting>> } | undefined)?.task_types;
+    const route = taskRoute(t.type, types);
     const hint = codeChangeHint(t.type, [t.title, t.description ?? '', ...(t.acceptance ?? [])].join('\n'), route);
     return [`mode: ${taskRouteText(t.type, route)}`, ...(hint ? [hint] : [])];
   } catch {

@@ -3100,7 +3100,7 @@ export async function buildApp({
       // (VM-1540: not those behind a held merge or a pending dependency).
       testBacklog: (projectId: string) =>
         Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
-      // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `modes.design.concurrency`.
+      // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `task_types.design.concurrency`.
       variantRuns: (project) =>
         (['queued', 'starting', 'running', 'idle'] as const)
           .flatMap((status) => db.repos.runs.list({ project_id: project.id, status, mode: 'dev' }))
@@ -3164,8 +3164,8 @@ export async function buildApp({
       sideStuck: {
         raise: (project, mode, reason, since) => {
           const tasks = new TaskService({ db, laneScope });
-          const config = projectConfigOf(db.repos, project.id);
-          const types = config.modes[mode].task_types as readonly string[];
+          // Research and design tasks have their own type rules (VM-1840): the mode names the type.
+          const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
             .list(project.id)
             .filter((t) => t.status === 'ready' && types.includes(t.type))
@@ -3194,9 +3194,7 @@ export async function buildApp({
       placementWait: {
         raise: (project, stream, reason, since, forceNode) => {
           const nodes = db.repos.nodes.list();
-          const types = isSideMode(stream.mode)
-            ? (projectConfigOf(db.repos, project.id).modes[stream.mode].task_types as readonly string[])
-            : null;
+          const types: readonly string[] | null = isSideMode(stream.mode) ? [stream.mode] : null;
           const waiting = types
             ? db.repos.tasks
                 .list(project.id)
@@ -4294,7 +4292,7 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
-        // Controller design review (VM-218): with `modes.design.approval: controller` a new design review item goes to
+        // Controller design review (VM-218): with `task_types.design.approval: controller` a new design review item goes to
         // the project controller.
         if (bus && runService) {
           const designReviews = new DesignReviewRouter({

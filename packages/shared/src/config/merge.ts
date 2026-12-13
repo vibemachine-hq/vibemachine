@@ -16,6 +16,7 @@ import {
   DEFAULT_CONFIG,
   NOTIFY_EVENTS,
   guardLevelTable,
+  guardLevelTypes,
   shareText,
   type Config,
   type ConfigOverrides,
@@ -99,8 +100,11 @@ function shown(value: unknown): string {
 
 const REMOVED_WHY = 'Gemini and OpenRouter were removed from VibeMachine (VM-1726)';
 
-/** The work and side modes whose run timings are derived from `max_run_minutes` (VM-1601). */
-const TIMED_MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
+/**
+ * The work modes whose run timings are derived from `max_run_minutes` (VM-1601). The research and design profiles go
+ * whole ({@link migrateSideModes}).
+ */
+const TIMED_MODES = ['dev', 'test', 'merge'] as const;
 
 /**
  * Settings retired by workflow v2 (VM-1601, proposal VM-1592 §4.4): dropped from a layer with a note saying why and
@@ -856,6 +860,195 @@ function without(doc: Record<string, unknown>, path: readonly string[]): [Record
   return [{ ...doc, [head]: next }, value];
 }
 
+/** Research and design became task types of dev runs (VM-1727, VM-1840). */
+const SIDE_KINDS = ['research', 'design'] as const;
+type SideKind = (typeof SIDE_KINDS)[number];
+const SIDE_GONE = 'research and design tasks are dev work (VM-1840)';
+/** Fields of `modes.<kind>` that keep their meaning as `task_types.<kind>.<field>`. */
+const TYPE_FIELDS: Record<SideKind, readonly string[]> = {
+  research: ['write_paths', 'max_tasks'],
+  design: ['write_paths', 'max_tasks', 'approval', 'concurrency', 'variants'],
+};
+/** Why a `modes.<kind>` field goes without a new home. */
+const SIDE_FIELD_WHY: Record<string, string> = {
+  enabled: 'research and design tasks always follow their type rules in dev runs',
+  task_types: 'the rules are by task type: `task_types.research` and `task_types.design`',
+  max_run_minutes: '`modes.dev.max_run_minutes` applies',
+  finish_timeout_minutes: '`modes.dev.finish_timeout_minutes` applies',
+  min_minutes_for_new_task: 'derived from `modes.dev.max_run_minutes`',
+  warn_before_minutes: 'derived from `modes.dev.max_run_minutes`',
+};
+/** Per-mode sections whose research/design copies go: dev runs use the dev value for every task type. */
+const SIDE_COPIES: readonly (readonly string[])[] = [
+  ['context_limits'],
+  ['limits', 'fallback'],
+  ['limits', 'accounts'],
+  ['placement'],
+  ['run_as'],
+  ['runtime'],
+  ['network'],
+  ['mcp'],
+  ['skills'],
+  ['vibem_mcp', 'tools'],
+  ['prompt_builder'],
+];
+
+/**
+ * Research and design are task types of dev runs (VM-1840): a layer's `modes.research|design` move to
+ * `task_types.<kind>` (paths, task count, design approval, variants and their concurrency; a `task_types` key set in the
+ * same layer wins), their provider/model/effort to a model rule for dev runs of that type (first in the layer's rules,
+ * or the built-in ones), `guards.run.<kind>` to `task_types.<kind>.guards`; a model rule's `when.modes` research/design
+ * becomes dev with that task type; the other per-mode copies (network, MCP, skills, accounts, …) go: dev runs use the
+ * dev value. Each change gets a notice.
+ */
+function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const own = isPlainObject(out.task_types) ? out.task_types : {};
+  const moved: Record<SideKind, Record<string, unknown>> = { research: {}, design: {} };
+  const drop = (key: string, value: unknown, why: string) =>
+    changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: ${why}` });
+  const put = (kind: SideKind, field: string, value: unknown, key: string) => {
+    const use = `task_types.${kind}.${field}`;
+    const ownRules = isPlainObject(own[kind]) ? own[kind] : {};
+    if (field in ownRules || field in moved[kind]) {
+      changes.push({
+        key,
+        value,
+        use,
+        note: `\`${key}\` ${shown(value)} dropped: \`${use}\` is set in the same layer`,
+      });
+      return;
+    }
+    moved[kind][field] = value;
+    changes.push({ key, value, use, note: `\`${key}\` ${shown(value)} → \`${use}\` (${kind} tasks are dev work)` });
+  };
+  let next = out;
+  const newRules: Record<string, unknown>[] = [];
+  if (isPlainObject(next.modes) && SIDE_KINDS.some((k) => k in (next.modes as object))) {
+    const modes: Record<string, unknown> = { ...next.modes };
+    for (const kind of SIDE_KINDS) {
+      if (!(kind in modes)) continue;
+      const profile = modes[kind];
+      delete modes[kind];
+      if (!isPlainObject(profile)) {
+        drop(`modes.${kind}`, profile, SIDE_GONE);
+        continue;
+      }
+      const set: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(profile)) {
+        const key = `modes.${kind}.${k}`;
+        if (TYPE_FIELDS[kind].includes(k)) put(kind, k, v, key);
+        else if (k === 'provider' || k === 'model' || k === 'effort') set[k] = v;
+        else drop(key, v, `${SIDE_GONE}; ${SIDE_FIELD_WHY[k] ?? 'the setting is gone'}`);
+      }
+      if (Object.keys(set).length === 0) continue;
+      const rule = { when: { modes: ['dev'], types: [kind] }, set, reason: `${kind} task (was modes.${kind})` };
+      newRules.push(rule);
+      changes.push({
+        key: `modes.${kind}`,
+        value: set,
+        use: 'model_policy.rules',
+        note: `\`modes.${kind}\` ${shown(set)} → a model rule for dev runs of ${kind} tasks in \`model_policy.rules\``,
+      });
+    }
+    next = { ...next, modes };
+  }
+  const guards = next.guards;
+  if (isPlainObject(guards) && isPlainObject(guards.run) && SIDE_KINDS.some((k) => k in (guards.run as object))) {
+    const run: Record<string, unknown> = { ...guards.run };
+    for (const kind of SIDE_KINDS) {
+      if (!(kind in run)) continue;
+      const limits = run[kind];
+      delete run[kind];
+      if (!isPlainObject(limits)) {
+        drop(`guards.run.${kind}`, limits, SIDE_GONE);
+        continue;
+      }
+      for (const [k, v] of Object.entries(limits)) {
+        const key = `guards.run.${kind}.${k}`;
+        const use = `task_types.${kind}.guards.${k}`;
+        const ownGuards = isPlainObject(own[kind]) && isPlainObject(own[kind].guards) ? own[kind].guards : {};
+        const mine = (moved[kind].guards ??= {}) as Record<string, unknown>;
+        if (k in ownGuards) {
+          changes.push({
+            key,
+            value: v,
+            use,
+            note: `\`${key}\` ${shown(v)} dropped: \`${use}\` is set in the same layer`,
+          });
+          continue;
+        }
+        mine[k] = v;
+        changes.push({ key, value: v, use, note: `\`${key}\` ${shown(v)} → \`${use}\` (${kind} tasks are dev work)` });
+      }
+    }
+    next = { ...next, guards: { ...guards, run } };
+  }
+  for (const path of SIDE_COPIES) {
+    for (const kind of SIDE_KINDS) {
+      const [rest, value] = without(next, [...path, kind]);
+      if (value === undefined) continue;
+      const parent = path.join('.');
+      drop(`${parent}.${kind}`, value, `${SIDE_GONE}; \`${parent}.dev\` applies to them`);
+      next = rest;
+    }
+  }
+  const policy = next.model_policy;
+  let rules: unknown[] | null = isPlainObject(policy) && Array.isArray(policy.rules) ? policy.rules : null;
+  if (
+    rules?.some(
+      (r) =>
+        isPlainObject(r) &&
+        isPlainObject(r.when) &&
+        Array.isArray(r.when.modes) &&
+        r.when.modes.some((m) => (SIDE_KINDS as readonly unknown[]).includes(m)),
+    )
+  ) {
+    rules = rules.map((rule) => {
+      if (!isPlainObject(rule) || !isPlainObject(rule.when) || !Array.isArray(rule.when.modes)) return rule;
+      const modes = rule.when.modes as unknown[];
+      const kinds = modes.filter((m): m is SideKind => (SIDE_KINDS as readonly unknown[]).includes(m));
+      if (kinds.length === 0) return rule;
+      const work = modes.filter((m) => !kinds.includes(m as SideKind));
+      const when: Record<string, unknown> = { ...rule.when };
+      if (work.length > 0) when.modes = work;
+      else {
+        // Only research/design: the rule now matches dev runs of those task types.
+        when.modes = ['dev'];
+        const types = Array.isArray(when.types)
+          ? (when.types as unknown[]).filter((t) => kinds.includes(t as SideKind))
+          : kinds;
+        when.types = types.length > 0 ? types : kinds;
+      }
+      changes.push({
+        key: 'model_policy.rules',
+        value: rule,
+        use: 'model_policy.rules',
+        note:
+          `the model rule "${String(rule.reason)}" ${shown(rule.when)} now matches ${shown(when)}: ` + `${SIDE_GONE}`,
+      });
+      return { ...rule, when };
+    });
+  }
+  if (newRules.length > 0) rules = [...newRules, ...(rules ?? structuredClone(DEFAULT_CONFIG.model_policy.rules))];
+  const before = isPlainObject(policy) ? policy.rules : undefined;
+  if (rules && rules !== before) {
+    next = { ...next, model_policy: { ...(isPlainObject(policy) ? policy : {}), rules } };
+  }
+  const kinds = SIDE_KINDS.filter((k) => Object.keys(moved[k]).length > 0);
+  if (kinds.length > 0) {
+    const types: Record<string, unknown> = { ...own };
+    for (const kind of kinds) {
+      const mine = isPlainObject(own[kind]) ? own[kind] : {};
+      const guards = moved[kind].guards
+        ? { guards: { ...(moved[kind].guards as object), ...(isPlainObject(mine.guards) ? mine.guards : {}) } }
+        : {};
+      types[kind] = { ...moved[kind], ...mine, ...guards };
+    }
+    next = { ...next, task_types: types };
+  }
+  return next;
+}
+
 /**
  * Reads a layer's retired settings as their current form and names every change (VM-1601): the pre-task-212 keys
  * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in
@@ -899,6 +1092,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateContextUnits(out, changes);
   out = migrateToolKnobs(out, changes);
   out = migrateRemovedProviders(out, changes);
+  out = migrateSideModes(out, changes);
   out = migrateNotificationTable(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
@@ -1037,7 +1231,15 @@ function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLa
       if (!set && run[mode]) run[mode][key] = value;
     }
   }
-  return { ...c, guards: { ...c.guards, run } };
+  // The task types' guards (VM-1840) follow the level the same way.
+  const types = structuredClone(c.task_types) as unknown as Record<string, { guards: Record<string, unknown> }>;
+  for (const [type, level] of Object.entries(guardLevelTypes(c.guards.level) ?? {})) {
+    for (const [key, value] of Object.entries(level)) {
+      const set = (sources.get(`task_types.${type}.guards.${key}`) ?? []).some((e) => e.source !== 'default');
+      if (!set && types[type]) types[type].guards[key] = value;
+    }
+  }
+  return { ...c, guards: { ...c.guards, run }, task_types: types };
 }
 
 /**

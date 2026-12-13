@@ -78,12 +78,15 @@ describe('research and design task routing (VM-112, VM-1839)', () => {
     expect(new TaskService({ db }).next(projectId, 'research').task?.id).toBe(r.id);
   });
 
-  it('research off: dev runs take research tasks as before, research runs get nothing', () => {
+  it('a stored research switch from before VM-1840 is gone: research tasks keep their rules in dev runs', () => {
     db.repos.config.put({ modes: { research: { enabled: false } } } as never);
     const r = task('Compare queues', 'research');
     const svc = new TaskService({ db });
     expect(svc.next(projectId, 'dev').task?.id).toBe(r.id);
-    expect(svc.sideModesOf(projectId)).toEqual([{ mode: 'design', types: ['design'] }]);
+    expect(svc.sideModesOf(projectId)).toEqual([
+      { mode: 'research', types: ['research'] },
+      { mode: 'design', types: ['design'] },
+    ]);
   });
 
   it("a run's own started research task stays its own, in a research run (recorded) and a dev run", () => {
@@ -106,24 +109,15 @@ describe('research and design task routing (VM-112, VM-1839)', () => {
 });
 
 describe('sideRoutes / path guard / harness', () => {
-  it('lists enabled side modes with their types', () => {
-    expect(sideRoutes(DEFAULT_CONFIG)).toEqual([
+  it('research and design are fixed task types with rules of their own (VM-1840)', () => {
+    expect(sideRoutes()).toEqual([
       { mode: 'research', types: ['research'] },
       { mode: 'design', types: ['design'] },
     ]);
-    const off = {
-      ...DEFAULT_CONFIG,
-      modes: {
-        ...DEFAULT_CONFIG.modes,
-        research: { ...DEFAULT_CONFIG.modes.research, enabled: false },
-        design: { ...DEFAULT_CONFIG.modes.design, enabled: false },
-      },
-    };
-    expect(sideRoutes(off)).toEqual([]);
   });
 
   it('flags paths outside write_paths per repo', () => {
-    const paths = DEFAULT_CONFIG.modes.research.write_paths;
+    const paths = DEFAULT_CONFIG.task_types.research.write_paths;
     expect(outsideWritePaths({ ws: ['docs/proposals/VM-1-queues.md', 'docs/research/notes/a.md'] }, paths)).toEqual([]);
     expect(
       outsideWritePaths({ ws: ['docs/proposals/x.md', 'packages/master/src/app.ts'], other: ['README.md'] }, paths),
@@ -132,13 +126,13 @@ describe('sideRoutes / path guard / harness', () => {
 
   it('research harness (snapshot)', () => {
     expect(
-      SIDE_MODE_HARNESS.research({ writePaths: DEFAULT_CONFIG.modes.research.write_paths, maxTasks: 3 }),
+      SIDE_MODE_HARNESS.research({ writePaths: DEFAULT_CONFIG.task_types.research.write_paths, maxTasks: 3 }),
     ).toMatchSnapshot();
   });
 
   it('both harnesses carry the rule for code a task asks for: analyse, file dev tasks, hand over (VM-1596)', () => {
     for (const mode of ['research', 'design'] as const) {
-      const text = SIDE_MODE_HARNESS[mode]({ writePaths: DEFAULT_CONFIG.modes[mode].write_paths, maxTasks: 3 });
+      const text = SIDE_MODE_HARNESS[mode]({ writePaths: DEFAULT_CONFIG.task_types[mode].write_paths, maxTasks: 3 });
       expect(text, mode).toContain('(VM-1596)');
       expect(text, mode).toMatch(/file the implementation as dev tasks/);
       expect(text, mode).toContain('implementation filed as');
@@ -147,7 +141,7 @@ describe('sideRoutes / path guard / harness', () => {
   });
 
   it('design harness (snapshot, VM-521): docs/design/ only, every state at 1280/390, review not done', () => {
-    const text = SIDE_MODE_HARNESS.design({ writePaths: DEFAULT_CONFIG.modes.design.write_paths, maxTasks: 3 });
+    const text = SIDE_MODE_HARNESS.design({ writePaths: DEFAULT_CONFIG.task_types.design.write_paths, maxTasks: 3 });
     expect(text).toContain('`docs/design/**`');
     expect(text).toContain('docs/design/proposals/<KEY>/');
     expect(text).toMatch(/1280 px[\s\S]*390 px/);
@@ -159,7 +153,7 @@ describe('sideRoutes / path guard / harness', () => {
   });
 
   it('flags a design run that changed product code (VM-521)', () => {
-    const paths = DEFAULT_CONFIG.modes.design.write_paths;
+    const paths = DEFAULT_CONFIG.task_types.design.write_paths;
     expect(outsideWritePaths({ ws: ['docs/design/proposals/VM-9/index.html'] }, paths)).toEqual([]);
     expect(outsideWritePaths({ ws: ['docs/design/x.md', 'packages/web/src/App.tsx'] }, paths)).toEqual([
       'ws:packages/web/src/App.tsx',

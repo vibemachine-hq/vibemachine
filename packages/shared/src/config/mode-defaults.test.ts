@@ -5,26 +5,26 @@ import { compactModeCopies, expandModeDefaults, MODE_DEFAULT_GROUPS } from './mo
 import { DEFAULT_CONFIG, type ConfigOverrides } from './schema.js';
 import { configShapeAt } from './shape.js';
 
-const MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
+const MODES = ['dev', 'test', 'merge'] as const;
 
 describe('expandModeDefaults (VM-1664)', () => {
   it('a leaf default fills the modes the layer does not name; named modes are the exceptions', () => {
-    expect(expandModeDefaults({ run_as: { default: 'root', research: 'user' }, cycle: { size: 3 } })).toEqual({
-      run_as: { dev: 'root', test: 'root', merge: 'root', research: 'user', design: 'root' },
+    expect(expandModeDefaults({ run_as: { default: 'root', test: 'user' }, cycle: { size: 3 } })).toEqual({
+      run_as: { dev: 'root', test: 'user', merge: 'root' },
       cycle: { size: 3 },
     });
   });
 
   it('an object default merges under each mode key by key; nested groups and the accounts list too', () => {
     const out = expandModeDefaults({
-      network: { default: { policy: 'allowlist', allow: ['example.com'] }, research: { policy: 'full' } },
+      network: { default: { policy: 'allowlist', allow: ['example.com'] }, test: { policy: 'full' } },
       guards: { run: { default: { api_calls: 500 } } },
       limits: { accounts: { default: ['a'], controller: [] } },
     }) as Record<string, Record<string, unknown>>;
     expect(out.network!.dev).toEqual({ policy: 'allowlist', allow: ['example.com'] });
-    expect(out.network!.research).toEqual({ policy: 'full', allow: ['example.com'] });
+    expect(out.network!.test).toEqual({ policy: 'full', allow: ['example.com'] });
     expect(Object.keys(out.network!)).not.toContain('default');
-    expect((out.guards!.run as Record<string, unknown>).design).toEqual({ api_calls: 500 });
+    expect((out.guards!.run as Record<string, unknown>).merge).toEqual({ api_calls: 500 });
     const accounts = (out.limits!.accounts ?? {}) as Record<string, unknown>;
     expect(accounts.global_controller).toEqual(['a']);
     expect(accounts.controller).toEqual([]);
@@ -39,10 +39,10 @@ describe('expandModeDefaults (VM-1664)', () => {
 describe('layers with defaults (VM-1664)', () => {
   it('each layer expands on its own: a project default overrides the global exceptions; effective stays flat', () => {
     const { config, explain } = resolveConfig({
-      global: { run_as: { default: 'root', research: 'user' } } as unknown as ConfigOverrides,
+      global: { run_as: { default: 'root', merge: 'user' } } as unknown as ConfigOverrides,
       project: { run_as: { default: 'user', dev: 'root' } } as unknown as ConfigOverrides,
     });
-    expect(config.run_as).toEqual({ dev: 'root', test: 'user', merge: 'user', research: 'user', design: 'user' });
+    expect(config.run_as).toEqual({ dev: 'root', test: 'user', merge: 'user' });
     expect(explain.find((e) => e.path === 'run_as.test')).toMatchObject({
       source: 'project',
       overridden: [

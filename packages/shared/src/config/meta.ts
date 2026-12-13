@@ -300,6 +300,14 @@ function guardEntries(): Record<string, Entry> {
           : ' The run itself goes on (you get a low-urgency notice).'),
       control: num(1),
     };
+    out[`task_types.*.guards.${key}`] = {
+      label: `${label} per run ({1} tasks)`,
+      description:
+        `Runaway guard of a dev run working on {1} tasks: the most ${what} it may make, in place of the dev runs' ` +
+        `limit (guards.run.dev.${key}).`,
+      control: num(1),
+      related: [`guards.run.dev.${key}`],
+    };
     out[`guards.controller.${key}`] = {
       label: `${label} per controller session`,
       description:
@@ -341,44 +349,31 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       related: ['modes.{1}.model'],
     },
-    'modes.*.enabled': {
-      label: 'Run {1} beside the work',
+    'task_types.*.max_tasks': {
+      label: '{1} tasks per run',
       description:
-        'Whether {1} runs start on their own beside the dev/test/merge run when {1} tasks are ready. They take no work ' +
-        'slot and never start without such tasks. Off = dev runs take those tasks as before.',
-      control: sw,
-      related: ['modes.{1}.concurrency', 'modes.{1}.task_types'],
-    },
-    'modes.*.max_tasks': {
-      label: 'Tasks per {1} run',
-      description: 'How many tasks one {1} run may take before it finishes; the next run takes the rest.',
+        'How many {1} tasks one dev run may take before it finishes; the next run takes the rest. A dev run that ' +
+        'starts with a {1} task takes only {1} tasks.',
       control: num(1, 50),
     },
-    'modes.*.task_types': {
-      label: 'Task types for {1} runs',
+    'task_types.*.write_paths': {
+      label: 'Paths a run may change for {1} tasks',
       description:
-        'Tasks of these types go only to {1} runs while it is on; dev and test runs never take them (a test run may ' +
-        'still verify one in review).',
-      control: chips(),
-    },
-    'modes.*.write_paths': {
-      label: 'Paths {1} runs may change',
-      description:
-        'Path globs (repo-relative, ** for any depth) a {1} run may write. A run that changed anything else is ' +
-        'refused when it ends: its branch is not merged and the run fails with the paths it touched.',
+        'Path globs (repo-relative, ** for any depth) a dev run working on {1} tasks may write. A run that changed ' +
+        'anything else is refused when it ends: its branch is not merged and the run fails with the paths it touched.',
       control: chips(),
       example: 'docs/proposals/**',
     },
-    'modes.design.approval': {
+    'task_types.design.approval': {
       label: 'Design approval',
       description:
         'Who approves a finished design before its implementation starts. owner = you, from the inbox item with the ' +
         'screenshots (Approve / Request changes); controller = the project controller reviews it against DESIGN.md ' +
         'and may leave it to you; none = the design is done at once (the inbox item is only a record).',
       control: sel(['owner', 'controller', 'none']),
-      related: ['modes.design.enabled'],
+      related: ['task_types.design.variants'],
     },
-    'modes.design.variants': {
+    'task_types.design.variants': {
       label: 'Design variants',
       description:
         'Draw each design several times — e.g. once by Claude and once by Codex — and pick the best one from a single ' +
@@ -387,7 +382,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       effect: 'next_run',
       example: '[{"provider":"claude"},{"provider":"codex"}]',
-      related: ['modes.design.enabled', 'modes.design.approval', 'limits.accounts.*'],
+      related: ['task_types.design.approval', 'task_types.design.concurrency', 'limits.accounts.*'],
     },
     'controller.provider': {
       label: 'Controller provider',
@@ -600,15 +595,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       subgroup: 'parallelism',
     },
-    'modes.research.concurrency': {
-      label: 'Parallel research runs',
-      description: 'How many research runs of one project may work at the same time, beside the dev runs.',
-      control: num(1, 8),
-      subgroup: 'parallelism',
-    },
-    'modes.design.concurrency': {
-      label: 'Parallel design runs',
-      description: 'How many design runs of one project may work at the same time, beside the dev runs.',
+    'task_types.design.concurrency': {
+      label: 'Parallel design variant runs',
+      description: 'How many design variant runs of one project may work at the same time, beside the other runs.',
       control: num(1, 8),
       subgroup: 'parallelism',
     },
@@ -714,7 +703,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'After this many tasks reached done since the previous retrospective, a research task looks at the ' +
         "period's rejected tasks, retries and failed runs, finds recurring causes and files proposals (tasks " +
         'labelled retro-proposal, rule and prompt changes as controller requests). Each retrospective is one ' +
-        'research run. Empty (the default) = off.',
+        'research task for a dev run. Empty (the default) = off.',
       control: { kind: 'number', min: 5, max: 1000, initial: 25 },
       nullLabel: 'off',
       unit: 'tasks',
@@ -833,7 +822,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Accounts ({1} runs)',
       description:
         'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
-        'those — e.g. a separate account for design, or a Codex account for one role (set the mode’s provider too). ' +
+        'those — e.g. a separate account for merge runs, or a Codex account for one role (set the mode’s provider too). ' +
         'Empty = the common account order, without reserved accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
@@ -1166,6 +1155,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
       related: ['guards.run.{1}.tasks_created'],
     },
+    'task_types.*.guards.self_raise_max': {
+      label: 'Own task-limit raise ({1} tasks)',
+      description:
+        'A dev run working on {1} tasks that knows it has more findings than its task limit may raise its own limit ' +
+        'once, up to this number, and then file exactly that many tasks (it says why; you get an info item). Empty = ' +
+        'it cannot.',
+      control: num(1),
+      nullLabel: 'off',
+      related: ['task_types.{1}.guards.tasks_created'],
+    },
     'guards.stop_after_refusals': {
       label: 'Stop a run after refused calls',
       description:
@@ -1174,7 +1173,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'is only refused and the run goes on.',
       control: num(1, 1000),
       nullLabel: 'never',
-      related: ['guards.run.dev.tasks_created', 'guards.run.research.tasks_created'],
+      related: ['guards.run.dev.tasks_created', 'task_types.research.guards.tasks_created'],
     },
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',

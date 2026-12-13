@@ -1,9 +1,9 @@
 /**
  * Research and design work (VM-112, VM-521, SPEC §6.2.1). Since VM-1839 dev runs take research and design tasks: the
- * task's type picks the rules — `modes.<mode>.task_types` of an enabled `research`/`design` entry name the types, its
- * `write_paths` the path guard, its `guards.run.<mode>` the run's guards and {@link SIDE_MODE_HARNESS} the steps in the
- * prompt. A dev run keeps one kind ({@link runKind}): its first task's. Runs recorded with mode `research`/`design`
- * before VM-1839 keep their mode's rules.
+ * task's type picks the rules — `task_types.<type>` (VM-1840) holds the `write_paths` of the path guard, the run's
+ * `guards` and `max_tasks`, {@link SIDE_MODE_HARNESS} the steps in the prompt. A dev run keeps one kind
+ * ({@link runKind}): its first task's. Runs recorded with mode `research`/`design` before VM-1839 keep their kind's
+ * rules.
  */
 import {
   isSideMode,
@@ -25,12 +25,12 @@ export interface SideRoute {
   types: readonly TaskType[];
 }
 
-/** The enabled side modes of an effective config with their task types. */
-export function sideRoutes(config: Pick<Config, 'modes'>): SideRoute[] {
-  return SIDE_MODES.filter((m) => config.modes[m].enabled).map((mode) => ({
-    mode,
-    types: config.modes[mode].task_types,
-  }));
+/**
+ * The task types with rules of their own (VM-1840: `task_types.research` and `task_types.design`, always on). Takes the
+ * config for callers that read it anyway; the routes no longer depend on it.
+ */
+export function sideRoutes(_config?: unknown): SideRoute[] {
+  return SIDE_MODES.map((mode) => ({ mode, types: [mode] }));
 }
 
 /** The side mode whose rules a task type follows (VM-1839); null = dev work. */
@@ -67,14 +67,14 @@ export function sideRulesOf(
   return kind === 'dev' ? null : kind;
 }
 
-/** {@link sideRulesOf} from the stores: the project's research/design entries and the run's task types. */
+/** {@link sideRulesOf} from the stores: the run's task types. */
 export function runSideRules(
-  repos: Pick<Repositories, 'config' | 'projects' | 'tasks'>,
+  repos: Pick<Repositories, 'tasks'>,
   run: KindRun & { project_id: string },
 ): SideMode | null {
   if (isSideMode(run.mode)) return run.mode;
   if (run.mode !== 'dev' || run.task_ids.length === 0) return null;
-  return sideRulesOf(sideRoutes(projectConfigOf(repos, run.project_id)), run, (id) => repos.tasks.get(id)?.type);
+  return sideRulesOf(sideRoutes(), run, (id) => repos.tasks.get(id)?.type);
 }
 
 /** The effective config of a project (global layer + project overrides). */
@@ -129,7 +129,7 @@ export const SIDE_MODE_HARNESS: Record<
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).
 - A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
-- Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; past it
+- Your run may file a limited number of tasks (\`task_types.research.guards.tasks_created\`, 10 by default; past it
   \`vibem task add\` answers \`guard_exceeded\` and files nothing, the run goes on). Count your findings before you
   file any: if there are more, raise the limit once to exactly that number (at most \`self_raise_max\`, 50 by
   default) with \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a
@@ -202,13 +202,13 @@ Then take the next one with \`vibem next\`: at most ${maxTasks === 1 ? '1 task' 
 /**
  * The rules of research or design work in a dev run (VM-1839): appended to the prompt of a dev run whose task is of
  * that kind, and sent with `vibem next` when a dev run gets its first such task. The steps are the kind's harness
- * ({@link SIDE_MODE_HARNESS}) with `modes.<kind>.write_paths` and `max_tasks`.
+ * ({@link SIDE_MODE_HARNESS}) with `task_types.<kind>.write_paths` and `max_tasks`.
  */
-export function sideKindRules(kind: SideMode, config: Pick<Config, 'modes'>): string {
+export function sideKindRules(kind: SideMode, config: Pick<Config, 'task_types'>): string {
   const what = kind === 'research' ? 'Research' : 'Design';
   const steps = SIDE_MODE_HARNESS[kind]({
-    writePaths: config.modes[kind].write_paths,
-    maxTasks: config.modes[kind].max_tasks,
+    writePaths: config.task_types[kind].write_paths,
+    maxTasks: config.task_types[kind].max_tasks,
     inDev: true,
   }).trimEnd();
   return (

@@ -128,12 +128,20 @@ export type SideMode = z.infer<typeof SideMode>;
 export const SCHEDULED_MODES = [...WORK_MODES, ...SIDE_MODES] as const;
 export type ScheduledMode = (typeof SCHEDULED_MODES)[number];
 /**
- * Session modes with per-mode config lists (`mcp.<mode>`, `skills.<mode>`): the scheduled modes plus controller and
- * chat sessions, in display order (VM-262: one list for every per-mode setting in the UI).
+ * Session modes with per-mode config lists (`mcp.<mode>`, `skills.<mode>`): the work modes plus controller and chat
+ * sessions, in display order (VM-262: one list for every per-mode setting in the UI). Research and design are task
+ * types of dev runs (VM-1727/VM-1840): they have no per-mode config of their own.
  */
-export const SESSION_MODES = [...SCHEDULED_MODES, 'controller', 'chat'] as const;
+export const SESSION_MODES = [...WORK_MODES, 'controller', 'chat'] as const;
 export type SessionMode = (typeof SESSION_MODES)[number];
 export const isSideMode = (mode: string): mode is SideMode => (SIDE_MODES as readonly string[]).includes(mode);
+/**
+ * The config mode of a run mode (VM-1840): research and design runs recorded before VM-1839 read the dev settings
+ * (research and design have no per-mode config any more); every other mode is its own.
+ */
+export function configModeOf<M extends string>(mode: M): Exclude<M, SideMode> | 'dev' {
+  return (isSideMode(mode) ? 'dev' : mode) as Exclude<M, SideMode> | 'dev';
+}
 
 /** Run providers. Gemini and OpenRouter were removed (VM-1726): see {@link REMOVED_PROVIDERS}. */
 export const PROVIDERS = ['claude', 'codex'] as const;

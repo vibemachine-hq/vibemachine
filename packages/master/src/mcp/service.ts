@@ -35,6 +35,7 @@ import {
   type Project,
   type Provider,
   type RunMode,
+  configModeOf,
   mcpServesProvider,
   mcpTools,
   parseToolFilter,
@@ -468,7 +469,7 @@ export class McpService {
       global: (this.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
     }).config;
-    const host = repoHostMcp(mode, config.mcp[mode], this.deps.repoHost?.(project.id));
+    const host = repoHostMcp(mode, config.mcp[configModeOf(mode)], this.deps.repoHost?.(project.id));
     const names = [...new Set(host.names)];
     const servers: McpServer[] = [];
     const missing: string[] = [];
@@ -495,7 +496,7 @@ export class McpService {
     for (const s of servers) {
       // The built-in vibem server's cost is known on the master: the tools of the mode's allowlist (task 350).
       if (isVibemMcp(s)) {
-        tokens += vibemMcpCost(config.vibem_mcp.tools[mode], callerOf(mode));
+        tokens += vibemMcpCost(config.vibem_mcp.tools[configModeOf(mode)], callerOf(mode));
         continue;
       }
       const best = this.repos.mcpChecks
