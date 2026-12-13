@@ -34,6 +34,11 @@ export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, use
 
 export const KNOWN_HOSTS_KEY = ['git', 'known-hosts'] as const;
 
+/** Only owner-created vault credentials are useful for a generic git remote; platform-managed names are not. */
+export function gitCredentialSecrets(secrets: readonly Secret[] | undefined): Secret[] {
+  return (secrets ?? []).filter((secret) => !/^VIBEM_/i.test(secret.name));
+}
+
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
@@ -701,7 +706,7 @@ function ProviderCard() {
   );
 }
 
-function TestRemote() {
+export function TestRemote() {
   const [remote, setRemote] = useState('');
   const [credential, setCredential] = useState('');
   const secrets = useQuery({
@@ -752,13 +757,11 @@ function TestRemote() {
             className={field}
           >
             <option value="">none (public)</option>
-            {(secrets.data ?? [])
-              .filter((s) => !s.name.toUpperCase().startsWith('VIBEM_DEPLOY_KEY_'))
-              .map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
+            {gitCredentialSecrets(secrets.data).map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name}
+              </option>
+            ))}
           </select>
         </label>
         {/* Secondary: '+ Provider' is the page's one primary action (VM-732). */}

@@ -460,7 +460,7 @@ export function providerChoices(
   const plain: ProviderChoice[] = serving
     .map((i) => ({
       id: i.provider,
-      label: providerLabel(i.provider),
+      label: i.provider === 'github' ? 'GitHub Enterprise Server' : providerLabel(i.provider),
       provider: i.provider,
       url: DEFAULT_URL[i.provider] ?? '',
       needsUrl: needsUrlOf(i),
@@ -492,7 +492,50 @@ export function providerChoices(
         })),
     ),
   ].map((x) => ({ ...x, label: presetLabel(x.label, x.provider), needsUrl: true }));
-  return [...presets, ...plain];
+  const choices = [...presets, ...plain];
+  if (kind !== 'git') return choices;
+  const github = choices.find((c) => c.id === 'github.com');
+  return github ? [github, ...choices.filter((c) => c !== github)] : choices;
+}
+
+export interface GitTokenGuidance {
+  url: string;
+  scopes: string;
+}
+
+/** Creation links and least-privilege scope hints for the Git providers in the add dialog (VM-1861). */
+export function gitTokenGuidance(choice: Pick<ProviderChoice, 'id' | 'provider' | 'url'>): GitTokenGuidance | null {
+  switch (choice.provider) {
+    case 'github':
+      return {
+        url:
+          choice.id === 'github.com'
+            ? 'https://github.com/settings/personal-access-tokens/new'
+            : `${choice.url.replace(/\/$/, '')}/settings/tokens/new`,
+        scopes:
+          'Classic token: repo. Fine-grained token: Contents and Metadata; add Issues, Pull requests or Webhooks only if you use those features.',
+      };
+    case 'gitlab':
+      return {
+        url: `${(choice.url || 'https://gitlab.com').replace(/\/$/, '')}/-/user_settings/personal_access_tokens`,
+        scopes: 'api (or read_api and read_repository for read-only access).',
+      };
+    case 'bitbucket':
+      return {
+        url: 'https://support.atlassian.com/bitbucket-cloud/docs/access-tokens/',
+        scopes: 'Repository: Read (and Write to push), Pull requests: Read, and Webhooks only if needed.',
+      };
+    case 'forgejo':
+    case 'gitea':
+      return {
+        url: choice.url
+          ? `${choice.url.replace(/\/$/, '')}/user/settings/applications`
+          : 'https://docs.gitea.com/usage/access-tokens',
+        scopes: 'read:repository (and write:repository to push); add issue scopes only if you use issue sync.',
+      };
+    default:
+      return null;
+  }
 }
 
 /** A suggested name: the preset or provider id, made unique against the taken names (`gitea`, `gitea-2`). */
