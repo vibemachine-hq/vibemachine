@@ -858,7 +858,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
   (30-minute grace for tasks moved by hand). **Unmerged review work (VM-632):** a branch is merged only after a
   succeeded, stopped or limited run, so when a `dev` or `merge` run ends `lost` or `failed`, its tasks in `review`
-  (held by no other active run) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
+  (held by no other active run, and not merged on review by that run — those are in the merge branch already and stay
+  test work, VM-1789) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
   why it ended and the branch it pushed, if any (`task.updated`, `data.action: released`, `from: review`). A merge task
   is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
