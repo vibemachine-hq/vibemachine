@@ -389,6 +389,15 @@ describe('task form (task 63)', () => {
     expect(patchBody(before, { ...before, paths: 'docs/SPEC.md\n' })).toEqual({});
     expect(patchBody(before, { ...before, paths: '' })).toEqual({ paths: [] });
   });
+
+  it('verification (VM-1746): created when given, patched when changed, cleared with null', () => {
+    expect(createBody({ ...EMPTY_FORM, title: 'x', verification: ' run x.sh ' }).verification).toBe('run x.sh');
+    expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('verification');
+    const before = formOf(task({ verification: 'run x.sh' }));
+    expect(before.verification).toBe('run x.sh');
+    expect(patchBody(before, { ...before, verification: 'run x.sh ' })).toEqual({});
+    expect(patchBody(before, { ...before, verification: '' })).toEqual({ verification: null });
+  });
 });
 
 describe('create / edit / move flows against a fake master (task 63)', () => {

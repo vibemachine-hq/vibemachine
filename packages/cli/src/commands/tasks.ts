@@ -176,6 +176,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['labels', t.labels],
     // Space-separated: a brace glob holds commas (`packages/{web,cli}/**`).
     ['paths', t.paths?.length ? t.paths.join(' ') : undefined],
+    ['verification', t.verification ?? undefined],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -312,6 +313,12 @@ const taskFieldOptions: Record<string, OptionSpec> = {
     value: '<glob,…>',
     description: 'repo paths it will change, e.g. packages/web/src/pages/** (repeatable; none clears)',
   },
+  verify: {
+    type: 'string',
+    value: '<text>',
+    description:
+      "extra checks on top of the standard verification, e.g. 'run scripts/cluster-it.sh' (runs report each; none clears)",
+  },
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
   parent: { type: 'string', value: '<KEY>', description: 'parent task' },
@@ -334,6 +341,13 @@ const taskFieldOptions: Record<string, OptionSpec> = {
 };
 
 /** Body fields from the shared task options (only the given ones). */
+/** `body` without `key` when it is null. */
+function withoutNull(body: Record<string, unknown>, key: string): Record<string, unknown> {
+  if (body[key] !== null) return body;
+  const { [key]: _null, ...rest } = body;
+  return rest;
+}
+
 async function taskFields(ctx: Context, project: () => Promise<string>): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = {};
   const description = await textArg(ctx, ctx.str('description'));
@@ -360,6 +374,8 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
       .filter(Boolean);
     body.paths = paths.length === 1 && paths[0] === 'none' ? [] : paths;
   }
+  const verify = ctx.str('verify');
+  if (verify !== undefined) body.verification = verify.trim() === 'none' ? null : verify;
   const mode = oneOf(ctx, 'mode', MODES);
   if (mode) body.mode = mode;
   const milestone = ctx.str('milestone');
@@ -761,7 +777,8 @@ export const taskCommands: Command[] = [
       const project = ctx.project();
       const body = {
         title: ctx.arg('title') as string,
-        ...(await taskFields(ctx, () => Promise.resolve(project))),
+        // `--verify none` clears on set; a new task simply has none.
+        ...withoutNull(await taskFields(ctx, () => Promise.resolve(project)), 'verification'),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
       };

@@ -78,6 +78,11 @@ export const ERROR_CODES = [
    */
   'browser_check_missing',
   /**
+   * A test run verified a task with extra verification checks (409, task VM-1746) whose handoff does not report each
+   * one: `details {task, missing[]}`. Report every check in the handoff (done, or not possible and why) first.
+   */
+  'verification_unreported',
+  /**
    * A dev run's review with `integrate` (409, task VM-1603): a named commit does not merge cleanly into its merge
    * branch. `details {repo, files, conflicts[{repo, files}], integration[]}`; the task stays in progress: merge the
    * merge branch into the run branch, resolve, test, commit, push and review again (merged repos are kept).

@@ -836,6 +836,14 @@ export function DrawerBody({
             <p className="text-[13px] text-tx3">No acceptance criteria.</p>
           )}
         </Section>
+        {task.verification?.trim() ? (
+          // Extra checks on top of the standard verification (VM-1746): runs report each one in the handoff.
+          <Section title="Verification">
+            <p className="text-[13px] leading-6 break-words whitespace-pre-wrap" data-testid="task-verification">
+              <TaskKeyText text={task.verification.trim()} />
+            </p>
+          </Section>
+        ) : null}
       </>
     ),
     attachments: (
