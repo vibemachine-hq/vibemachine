@@ -73,7 +73,6 @@ import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../task
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
-import { kindOfType, sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
@@ -826,15 +825,15 @@ export class RunService {
       }
     }
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
-    // A dev run started for a research or design task (VM-1839) gets that kind's model until the model table has
-    // task-type rows (VM-1840): `modes.research` / `modes.design`.
-    const kind = mode === 'dev' && task ? kindOfType(sideRoutes(config), task.type) : null;
-    const profileMode: ScheduledMode = kind ?? mode;
+    // A dev run started for a research or design task (VM-1839) gets the model rules of its task type (VM-1840).
+    const profileMode: ScheduledMode = mode;
     const wanted = interactive?.profile ?? opts.variant;
     let chosen: ModelChoice | null = null;
     if (wanted) {
       try {
-        chosen = opts.variant ? variantModel(config, profileMode, opts.variant) : chatModel(config, wanted);
+        chosen = opts.variant
+          ? variantModel(config, chooseModel({ mode, config, task: task ?? null }), opts.variant)
+          : chatModel(config, wanted);
       } catch (err) {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }

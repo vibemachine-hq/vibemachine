@@ -277,28 +277,28 @@ describe('accounts per role over the API (VM-503)', () => {
   it('limits.accounts.<mode> and reserved_accounts: unknown names and accounts of another provider are refused', async () => {
     await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' });
-    const ghost = await call('PATCH', '/config', { limits: { accounts: { design: ['ghost'] } } });
+    const ghost = await call('PATCH', '/config', { limits: { accounts: { merge: ['ghost'] } } });
     expect(ghost.status).toBe(400);
-    expect(JSON.stringify(ghost.body)).toContain('limits.accounts.design: unknown account ghost');
+    expect(JSON.stringify(ghost.body)).toContain('limits.accounts.merge: unknown account ghost');
     expect((await call('PATCH', '/config', { limits: { reserved_accounts: ['ghost'] } })).status).toBe(400);
-    const wrong = await call('PATCH', '/config', { limits: { accounts: { design: ['codex-pi'] } } });
+    const wrong = await call('PATCH', '/config', { limits: { accounts: { merge: ['codex-pi'] } } });
     expect(wrong.status).toBe(400);
-    expect(JSON.stringify(wrong.body)).toContain('codex-pi is a codex account, but design runs use claude');
+    expect(JSON.stringify(wrong.body)).toContain('codex-pi is a codex account, but merge runs use claude');
     expect(JSON.stringify(wrong.body)).toContain('account_provider_mismatch');
-    const ok = await call<{ effective: { limits: { accounts: { design: string[]; dev: string[] } } } }>(
+    const ok = await call<{ effective: { limits: { accounts: { merge: string[]; dev: string[] } } } }>(
       'PATCH',
       '/config',
-      { limits: { accounts: { design: ['claude-pi'] }, reserved_accounts: ['claude-pi'] } },
+      { limits: { accounts: { merge: ['claude-pi'] }, reserved_accounts: ['claude-pi'] } },
     );
     expect(ok.status).toBe(200);
     // The mode's provider cannot change under its list either; with the list switched along it saves.
-    const flip = await call('PATCH', '/config', { modes: { design: { provider: 'codex' } } });
+    const flip = await call('PATCH', '/config', { modes: { merge: { provider: 'codex' } } });
     expect(flip.status).toBe(400);
     expect(
       (
         await call('PATCH', '/config', {
-          modes: { design: { provider: 'codex', model: 'gpt-5.5-codex' } },
-          limits: { accounts: { design: ['codex-pi'] } },
+          modes: { merge: { provider: 'codex', model: 'gpt-5.5-codex' } },
+          limits: { accounts: { merge: ['codex-pi'] } },
         })
       ).status,
     ).toBe(200);
@@ -310,6 +310,6 @@ describe('accounts per role over the API (VM-503)', () => {
       'GET',
       '/config?effective=1',
     );
-    expect(effective.body.effective.limits.accounts).toMatchObject({ design: ['codex-pi'], dev: [] });
+    expect(effective.body.effective.limits.accounts).toMatchObject({ merge: ['codex-pi'], dev: [] });
   });
 });

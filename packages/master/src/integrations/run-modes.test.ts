@@ -48,29 +48,25 @@ describe('run modes of ai integrations (VM-903)', () => {
     it('every path that points a mode at a provider is checked', () => {
       expect(paths({})).toEqual([]);
       narrow('cx', ['chat']);
-      narrow('max-a', ['dev', 'test', 'merge', 'research', 'chat']); // no controller, no design
+      narrow('max-a', ['test', 'merge', 'chat']); // no controller, no dev
       expect(
         paths({
-          modes: {
-            design: { provider: 'claude', variants: [{ provider: 'codex' }, { provider: 'claude' }] },
-          },
+          // Design variants are dev runs (VM-1840).
+          task_types: { design: { variants: [{ provider: 'codex' }, { provider: 'claude' }] } },
           limits: { fallback: { dev: 'codex', test: 'none' } },
-          model_policy: { rules: [{ when: { modes: ['research'] }, set: { provider: 'codex' }, reason: 'r' }] },
+          model_policy: { rules: [{ when: { modes: ['test'] }, set: { provider: 'codex' }, reason: 'r' }] },
         }),
       ).toEqual([
-        'modes.design.provider',
+        'modes.dev.provider',
         'controller.provider',
         'limits.fallback.dev',
-        'modes.design.variants', // codex
-        'modes.design.variants', // claude
+        'task_types.design.variants', // codex
+        'task_types.design.variants', // claude
         'model_policy.rules',
       ]);
       // A disabled integration restricts nothing (no enabled one of the provider is left).
       service.patch('cx', { enabled: false }, undefined, 'owner');
-      expect(paths({ limits: { fallback: { dev: 'codex' } } })).toEqual([
-        'modes.design.provider',
-        'controller.provider',
-      ]);
+      expect(paths({ limits: { fallback: { dev: 'codex' } } })).toEqual(['modes.dev.provider', 'controller.provider']);
     });
 
     it('selection skips an account whose integration does not serve the mode; global_controller = controller', () => {

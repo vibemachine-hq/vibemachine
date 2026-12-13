@@ -561,7 +561,7 @@ export class IntegrationService {
 
   /**
    * Config paths that point a mode at a provider whose ai integrations do not serve it (VM-903, SPEC §17.44):
-   * `modes.<m>.provider`, `controller.provider`, `limits.fallback.<m>`, `modes.design.variants` and
+   * `modes.<m>.provider`, `controller.provider`, `limits.fallback.<m>`, `task_types.design.variants` and
    * `model_policy.rules` (`set.provider` for `when.modes`, every scheduled mode when absent).
    */
   modeProviderProblems(config: Config): { path: string; message: string }[] {

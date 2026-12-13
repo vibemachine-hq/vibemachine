@@ -78,12 +78,15 @@ describe('research and design task routing (VM-112, VM-1839)', () => {
     expect(new TaskService({ db }).next(projectId, 'research').task?.id).toBe(r.id);
   });
 
-  it('research off: dev runs take research tasks as before, research runs get nothing', () => {
+  it('a stored research switch from before VM-1840 is gone: research tasks keep their rules in dev runs', () => {
     db.repos.config.put({ modes: { research: { enabled: false } } } as never);
     const r = task('Compare queues', 'research');
     const svc = new TaskService({ db });
     expect(svc.next(projectId, 'dev').task?.id).toBe(r.id);
-    expect(svc.sideModesOf(projectId)).toEqual([{ mode: 'design', types: ['design'] }]);
+    expect(svc.sideModesOf(projectId)).toEqual([
+      { mode: 'research', types: ['research'] },
+      { mode: 'design', types: ['design'] },
+    ]);
   });
 
   it("a run's own started research task stays its own, in a research run (recorded) and a dev run", () => {

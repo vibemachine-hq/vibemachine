@@ -144,15 +144,15 @@ export function chatModel(
 }
 
 /**
- * A design variant's provider/model/effort (VM-504): what the variant names; the rest from the mode's profile when the
- * provider is the mode's, else from `model_policy.providers.<provider>`.
+ * A design variant's provider/model/effort (VM-504): what the variant names; the rest from `own` — the model the
+ * policy picks for the design task in a dev run (VM-1840: the dev profile with the design task's rule) — when the
+ * provider is its provider, else from `model_policy.providers.<provider>`.
  */
 export function variantModel(
-  config: Pick<Config, 'modes' | 'model_policy'>,
-  mode: ScheduledMode,
+  config: Pick<Config, 'model_policy'>,
+  own: Pick<ModelChoice, 'provider' | 'model' | 'effort'>,
   want: { name: string; provider: Provider; model?: string | undefined; effort?: Effort | undefined },
 ): ModelChoice {
-  const own = config.modes[configModeOf(mode)];
   const base = want.provider === own.provider ? own : config.model_policy.providers[want.provider];
   if (!base && !want.model) {
     throw new Error(

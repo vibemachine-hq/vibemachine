@@ -16,7 +16,7 @@
  * Research and design tasks are dev work (VM-1839): the work slot's dev runs take them. Only design variants (VM-504)
  * keep a slot of their own beside the work slot: per active project (same pause, takeover, cooldown, setup-hold and
  * work-window checks) a dev run starts for each ready variant subtask, with the variant's profile, while fewer than
- * `modes.design.concurrency` variant runs are active. They do not count against `cluster.max_parallel_runs` and do not
+ * `task_types.design.concurrency` variant runs are active. They do not count against `cluster.max_parallel_runs` and do not
  * make the project busy for its work run.
  */
 import { cycleLine, projectCycles } from '../tasks/cycles.js';

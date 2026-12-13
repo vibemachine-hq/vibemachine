@@ -21,7 +21,7 @@ export {
 } from './schemas/owner-check.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
 export { formatTaskNext, formatTaskNote } from './format/next.js';
-export { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting, type TaskRoute } from './format/task-route.js';
+export { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting, type TaskRoute } from './format/task-route.js';
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers } from './format/markers.js';

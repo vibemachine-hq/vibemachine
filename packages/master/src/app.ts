@@ -3100,7 +3100,7 @@ export async function buildApp({
       // (VM-1540: not those behind a held merge or a pending dependency).
       testBacklog: (projectId: string) =>
         Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
-      // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `modes.design.concurrency`.
+      // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `task_types.design.concurrency`.
       variantRuns: (project) =>
         (['queued', 'starting', 'running', 'idle'] as const)
           .flatMap((status) => db.repos.runs.list({ project_id: project.id, status, mode: 'dev' }))
@@ -4292,7 +4292,7 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
-        // Controller design review (VM-218): with `modes.design.approval: controller` a new design review item goes to
+        // Controller design review (VM-218): with `task_types.design.approval: controller` a new design review item goes to
         // the project controller.
         if (bus && runService) {
           const designReviews = new DesignReviewRouter({

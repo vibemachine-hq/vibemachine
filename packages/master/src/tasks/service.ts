@@ -1249,12 +1249,12 @@ export class TaskService {
           (runId ? ` for its design run ${runId}.` : '.'),
       `Proposal: \`${designFolder(task)}\` on the run's branch (merged into the merge branch after the run).`,
       approval === 'none'
-        ? 'Design approval is off for this project (`modes.design.approval: none`): the design is done and the tasks ' +
+        ? 'Design approval is off for this project (`task_types.design.approval: none`): the design is done and the tasks ' +
           'waiting for it go on.'
         : '**Approve** to let the implementation start (its dev runs get this design to match); **Request changes** ' +
           'with what to change: the design task goes back to a design run with your text, starting from this proposal.' +
           (approval === 'controller'
-            ? ' The project controller reviews it against DESIGN.md (`modes.design.approval: controller`) and may leave ' +
+            ? ' The project controller reviews it against DESIGN.md (`task_types.design.approval: controller`) and may leave ' +
               'it to you.'
             : ''),
       shots.length
@@ -1291,7 +1291,7 @@ export class TaskService {
    * The review item of a design drawn in variants (VM-504), once every live variant is in review: one section per
    * variant (provider/model/effort and cost of its runs, screenshots, handoff) and the options Pick <name> per variant,
    * Request changes (all) and Request changes to <name>. Linked: the design, its variants in option order, the asking
-   * task. Null while a variant is still drawn or an item is open already. Whatever `modes.design.approval` says, a
+   * task. Null while a variant is still drawn or an item is open already. Whatever `task_types.design.approval` says, a
    * pick needs the reviewer: with `none` it is the owner's.
    */
   /** The run a design review item names (VM-939): the reviewing run, else the newest run that drew the task. */
@@ -1347,7 +1347,7 @@ export class TaskService {
         'kept as not chosen (their subtasks cancelled, files and screenshots stay). **Request changes** with what to ' +
         'change: to all variants, or to one — it goes back to its design run with your text.' +
         (approval === 'controller'
-          ? ' The project controller reviews them against DESIGN.md (`modes.design.approval: controller`) and may leave ' +
+          ? ' The project controller reviews them against DESIGN.md (`task_types.design.approval: controller`) and may leave ' +
             'the pick to you.'
           : approval === 'none'
             ? ' Design approval is off for this project, but a pick between variants is still yours.'
@@ -2361,7 +2361,7 @@ export class TaskService {
           waiting_on: null,
         });
       case 'review':
-        // A finished design goes to its reviewer (VM-523, VM-218: `modes.design.approval`), not to tests — sent by the
+        // A finished design goes to its reviewer (VM-523, VM-218: `task_types.design.approval`), not to tests — sent by the
         // dev run that drew it (VM-1839; a design run before), or by the owner or a controller for it (VM-939: e.g.
         // while the run could not). With the design rules off a design task is plain dev work.
         if (

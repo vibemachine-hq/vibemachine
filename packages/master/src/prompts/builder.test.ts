@@ -23,7 +23,8 @@ const render = (mode: BuilderMode, options: Builder) => renderHarness(mode, { op
 describe('renderHarness (task 142)', () => {
   it('research runs (VM-112): title, protocol, the research steps with the write paths (snapshot)', () => {
     const { text, blocks } = renderHarness('research', { options: D });
-    expect(blocks.map((b) => b.id)).toEqual(['title', 'protocol', 'steps', 'forbid']);
+    // No builder options of its own since VM-1840: the dev ones (nothing forbidden by default) apply.
+    expect(blocks.map((b) => b.id)).toEqual(['title', 'protocol', 'steps']);
     expect(text).toContain('`docs/proposals/**`, `docs/research/**`');
     expect(renderHarness('research', { options: D, writePaths: ['notes/**'] }).text).toContain(
       'Write only under `notes/**`',

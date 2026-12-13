@@ -866,7 +866,7 @@ export class InboxService {
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
     // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
     // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
-    // A design review (VM-218) is the controller's too with `modes.design.approval: controller`.
+    // A design review (VM-218) is the controller's too with `task_types.design.approval: controller`.
     // `inbox.approve` (VM-898): a config layer's explicit value decides for the other gates; confirmations never open.
     if (
       item.type === 'approval' &&

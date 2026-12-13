@@ -1,5 +1,5 @@
 /**
- * Controller design review (VM-218, `modes.design.approval: controller`): a new design review item is sent to the
+ * Controller design review (VM-218, `task_types.design.approval: controller`): a new design review item is sent to the
  * project controller's session, which reviews the design against DESIGN.md and answers the item (Approve / Request
  * changes) — or leaves it open for the owner and says why in its thread. When no controller session can take it, the
  * item stays with the owner and its thread says so.
@@ -42,7 +42,7 @@ export class DesignReviewRouter {
       const picks = item.options.filter((o) => o.key.startsWith(VARIANT_PICK)).map((o) => o.key);
       return (
         `Design variants review (inbox item ${item.id}): ${name} was drawn ${picks.length} times. This project's ` +
-        'designs are approved by you (modes.design.approval: controller).\n\n' +
+        'designs are approved by you (task_types.design.approval: controller).\n\n' +
         `Compare the variants against docs/DESIGN.md and the task's acceptance: \`vibem inbox show ${item.id}\` ` +
         "(each variant's folder, screenshots and summary). Then answer it:\n" +
         picks.map((k) => `- \`vibem inbox answer ${item.id} ${k}\` — that variant becomes the design.\n`).join('') +
@@ -54,7 +54,7 @@ export class DesignReviewRouter {
     }
     return (
       `Design review (inbox item ${item.id}): ${name}. This project's designs are approved by you ` +
-      '(modes.design.approval: controller).\n\n' +
+      '(task_types.design.approval: controller).\n\n' +
       `Review it against docs/DESIGN.md and the task's acceptance: \`vibem inbox show ${item.id}\` (screenshots, the ` +
       "proposal folder on the merge branch, the run's summary). Then answer it:\n" +
       `- \`vibem inbox answer ${item.id} ${DESIGN_APPROVE}\` — the design is done; its implementation may start.\n` +
