@@ -93,3 +93,46 @@ describe('review before the first push (VM-1603/1715)', () => {
     });
   });
 });
+
+describe('review with integrate of a task another run holds (VM-1893)', () => {
+  it('answers 409 taken_by_run naming the holder and merges nothing of the other run branch', async () => {
+    const t = mdb.repos.tasks.create({ project_id: project.id, title: 'Held' } as never);
+    const task = mdb.repos.tasks.update(t.id, { status: 'in_progress' })!;
+    const devRun = (taskIds: string[]) => {
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        task_ids: taskIds,
+      } as never);
+      return mdb.repos.runs.update(r.id, { status: 'running' } as never) as Run;
+    };
+    const holder = devRun([task.id]);
+    const other = devRun([]);
+    // The other run pushed its branch: without the claim check its review would merge it.
+    const audit: ProxyPushAudit = {
+      run_id: other.id,
+      project: project.slug,
+      repo: 'workspace',
+      updates: [{ ref: `refs/heads/vibem/run-${other.id}`, old: '0'.repeat(40), new: SHA }],
+      bytes: 100,
+      result: 'ok',
+    };
+    recordProxyPush(mdb.repos.runs as unknown as PushedRuns, audit, new Date(mdb.clock!()).toISOString());
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${task.id}/review`,
+      headers: { authorization: `Bearer ${tokens.create({ scope: `run:${other.id}` }).secret}` },
+      payload: { integrate: [{ repo: 'workspace', sha: SHA }] },
+    });
+    expect(res.statusCode).toBe(409);
+    const error = (res.json() as { error: { code: string; message: string; details: { run_id: string } } }).error;
+    expect(error.code).toBe('taken_by_run');
+    expect(error.details.run_id).toBe(holder.id);
+    const after = mdb.repos.tasks.get(task.id)!;
+    expect(after.status).toBe('in_progress');
+    expect(after.merged ?? null).toBeNull();
+  });
+});
