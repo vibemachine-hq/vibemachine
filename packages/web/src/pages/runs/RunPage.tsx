@@ -47,6 +47,7 @@ import {
   taskMergeLines,
 } from './model.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
+import { GlossaryTerm, GlossaryText } from '../../ui/Glossary.js';
 import { OomRetryPills } from './OomRetry.js';
 import { ContextBar } from './RunContext.js';
 import { RunArtifacts, useRunArtifacts } from './RunArtifacts.js';
@@ -174,7 +175,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <h2 className="font-mono text-[15px] font-semibold" title={run.id}>
             {shortRun(run.id)}
           </h2>
-          <ModePill mode={run.mode} />
+          <GlossaryTerm term="run mode">
+            <ModePill mode={run.mode} />
+          </GlossaryTerm>
           {lane ? <LaneBadge lane={lane} /> : null}
           <RunStatusPill status={run.status} />
           <NodeDownPill node={down} />
@@ -231,7 +234,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         {inStrip ? <RunStatus run={run} down={down} readOnly={live && !run.takeover} /> : null}
         {down && !inStrip ? (
           <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
-            {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
+            <GlossaryText>{`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}</GlossaryText>
           </p>
         ) : null}
         <FinishingNote run={run} readOnly={!canStop(run)} />

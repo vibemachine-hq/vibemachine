@@ -3599,7 +3599,7 @@ routing stays in Settings.
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
   is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
-  setup code** (16 base32 characters, printed as a warning in the master log on every start while no password exists, or
+  setup code** (16 base32 characters, printed as a plain `Setup code: …` line to stderr and as a warning in the master log on every start while no password exists, or
   fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
   (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
   new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
@@ -3609,7 +3609,7 @@ routing stays in Settings.
   the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
   on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
   when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
-  'setup code'` (Compose) and `journalctl -u vibemachine-master | grep 'setup code'` (native, whose installer prints the
+  'Setup code:'` (Compose) and `journalctl -u vibemachine-master | grep 'Setup code:'` (native, whose installer prints the
   machine's address and the code itself). **Guided first run** (VM-1657, owner
   decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
   5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
@@ -5003,19 +5003,20 @@ preview --blocks` / `PromptPreview.context` list the providers with their budget
 
 ### 17.18 Entity history and undo (owner 2026-11-25)
 Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations
-and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
+and project settings is kept (`entity_history {entity, id, version, data, actor, reason?, event_seq, at}`,
 written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
 version** (a new version, never destructive; a task's status is not written back directly but moved through the
 state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
 `If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
 changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
+A config PATCH may carry `why` in `X-Vibem-Call-Context`; the master stores it as the optional `reason` on that config history version.
 A revert of a config layer or of a project's `config_overrides` follows the rules of `PATCH /config` (VM-603): owner-only
 keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
 and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
 `POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
-consecutive versions (key, before → after, who, when; newest first) with a Revert on each key's newest change, and
+consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
 config PATCH (If-Match), not a layer revert, so it has the rights of an edit.
 

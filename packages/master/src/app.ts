@@ -792,6 +792,7 @@ export async function buildApp({
   if (authService?.setupRequired()) {
     // A fresh master can only be claimed with this code (task 239); it is printed once per start, never a configured one.
     if (authService.setupCodeGenerated) {
+      process.stderr.write(`Setup code: ${authService.setupCodeDisplay}\n`);
       app.log.warn(
         `first-run setup pending: setup code ${authService.setupCodeDisplay} ` +
           '(POST /api/v1/auth/setup {password, setup_code}; a new code is generated on every start until setup)',
@@ -3961,6 +3962,7 @@ export async function buildApp({
                 ),
               info: () => ({
                 tools: toolCatalog(db.repos).tools,
+                install_kind: env.installKind,
                 default_tools: preinstallList(env.setupTools ?? 'recommended'),
                 scheduler: resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
                   .cluster.scheduler,

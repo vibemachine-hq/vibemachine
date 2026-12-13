@@ -66,6 +66,7 @@ import {
   projectRolesKey,
   providerChoices,
   providerLabel,
+  tokenGuideFor,
   sameSettings,
   secretSources,
   fieldsForMethod,
@@ -88,6 +89,19 @@ import {
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
+
+export function ProviderTokenHelp({ choice, url }: { choice: ProviderChoice; url: string }) {
+  const guide = tokenGuideFor(choice.provider, url);
+  if (!guide) return null;
+  return (
+    <p className="-mt-1 text-[12px] text-tx3">
+      Recommended access: {guide.scopes}.{' '}
+      <a href={guide.href} target="_blank" rel="noreferrer" className="text-blue underline hover:text-tx">
+        Create a token
+      </a>
+    </p>
+  );
+}
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -862,6 +876,7 @@ function IntegrationDialog({
               {...(extAllowed ? { external: sources, onProblem: setSecretProblem } : {})}
             />
           ) : null}
+          {method === 'token' && choice ? <ProviderTokenHelp choice={choice} url={url} /> : null}
           {fields.map((f) => {
             const local = fieldErrs[f.key];
             const err =
@@ -987,7 +1002,7 @@ function IntegrationDialog({
                   <input
                     className={field}
                     inputMode="numeric"
-                    placeholder="default (Settings: integrations.poll_seconds)"
+                    placeholder="every 5 min (default)"
                     value={pollSeconds}
                     onChange={(e) => setPollSeconds(e.target.value)}
                     aria-invalid={pollErr ? true : undefined}

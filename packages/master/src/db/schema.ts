@@ -1597,6 +1597,7 @@ export const entityHistory = sqliteTable(
     op: text('op').$type<'create' | 'update' | 'delete'>().notNull(),
     data: json<JsonObject>('data').notNull(),
     actor: text('actor').notNull(),
+    reason: text('reason'),
     event_seq: integer('event_seq'),
     at: text('at').notNull(),
   },

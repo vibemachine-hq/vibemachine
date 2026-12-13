@@ -858,8 +858,9 @@ function ProjectHeader({
           {actions}
         </div>
         {scheduler}
-        {/* How long the subscription accounts last at this pace (VM-1810). */}
-        {workshop ? null : <ProjectPaceLine projectId={project.id} />}
+        {/* How long the subscription accounts last at this pace (VM-1810); not in the run page's compact header, like the
+            scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
+        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} />}
       </header>
       {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
       {forceRun ? (

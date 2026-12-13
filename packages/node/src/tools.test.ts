@@ -6,13 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeDataDir } from './data-dir.js';
-import {
-  compareVersions,
-  npmRegistry,
-  ToolManager,
-  toolSessionEnv,
-  type ToolInstaller,
-} from './tools.js';
+import { compareVersions, npmRegistry, ToolManager, toolSessionEnv, type ToolInstaller } from './tools.js';
 
 let tmp: string;
 let data: NodeDataDir;

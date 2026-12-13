@@ -5215,3 +5215,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run end merges after the guard. A dev run started for such a task gets the kind's model (until the model table has
   type rows); one that picks it up later keeps its own. Design variants keep their slot (`modes.design.concurrency`)
   and start dev runs with the variant's profile. Runs recorded in mode research/design keep their mode and rules.
+- 2026-12-13 (task VM-1857): **The first-run wizard identifies the installation kind and prints one usable setup-code command.**
+  `/auth/setup` returns `install_kind` (`compose` or `native`), set by each installer. The master writes generated codes
+  as one plain `Setup code: …` line to stderr, while keeping the structured startup warning; the wizard and installer
+  instructions filter that line. Configured setup codes are never printed.

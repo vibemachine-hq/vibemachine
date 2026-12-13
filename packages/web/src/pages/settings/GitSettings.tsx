@@ -25,7 +25,7 @@ import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
-import { allowedText } from '../integrations/model.js';
+import { allowedText, gitRemoteCredentials } from '../integrations/model.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
@@ -701,7 +701,7 @@ function ProviderCard() {
   );
 }
 
-function TestRemote() {
+export function TestRemote() {
   const [remote, setRemote] = useState('');
   const [credential, setCredential] = useState('');
   const secrets = useQuery({
@@ -752,13 +752,11 @@ function TestRemote() {
             className={field}
           >
             <option value="">none (public)</option>
-            {(secrets.data ?? [])
-              .filter((s) => !s.name.toUpperCase().startsWith('VIBEM_DEPLOY_KEY_'))
-              .map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
+            {gitRemoteCredentials(secrets.data ?? []).map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name}
+              </option>
+            ))}
           </select>
         </label>
         {/* Secondary: '+ Provider' is the page's one primary action (VM-732). */}

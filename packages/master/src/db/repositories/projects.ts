@@ -71,8 +71,16 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
       .prepare();
   let byIdStmt: ReturnType<typeof prepareById> | undefined;
   let byRefStmt: ReturnType<typeof prepareByRef> | undefined;
-  const record = (p: ProjectRecord, op: 'create' | 'update' | 'delete', version = p.version) =>
-    history?.({ entity: 'project', entity_id: p.id, project_id: p.id, version, op, data: p });
+  const record = (p: ProjectRecord, op: 'create' | 'update' | 'delete', version = p.version, reason?: string) =>
+    history?.({
+      entity: 'project',
+      entity_id: p.id,
+      project_id: p.id,
+      version,
+      op,
+      data: p,
+      ...(reason ? { reason } : {}),
+    });
   return {
     create(input: ProjectInput): ProjectRecord {
       return db.transaction((tx) => {
@@ -143,7 +151,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
         .map(toRecord);
     },
 
-    update(id: string, patch: ProjectUpdate): ProjectRecord | undefined {
+    update(id: string, patch: ProjectUpdate, reason?: string): ProjectRecord | undefined {
       const values = defined(patch);
       if (!hasKeys(values)) return this.get(id);
       const row = db
@@ -154,7 +162,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
         .get();
       if (!row) return undefined;
       const project = toRecord(row);
-      record(project, 'update');
+      record(project, 'update', project.version, reason);
       return project;
     },
 
