@@ -76,7 +76,7 @@ describe('defaults', () => {
     expect(c.context_limits.dev).toEqual({ warn: 300_000, critical: 600_000 });
     expect(c.context_limits.controller).toEqual({ warn: 400_000, critical: 700_000 });
     expect(c.context_limits.global_controller.warn).toBe(400_000);
-    expect(c.cycle).toEqual({ size: 10, max_hours: 4 });
+    expect(c.cycle).toEqual({ max_hours: 4 });
     expect(c).not.toHaveProperty('alternation');
     expect(c.require_test_verification).toBe(true);
     expect(c.stall).toEqual({ limit: 3, cooldown_minutes: 60 });

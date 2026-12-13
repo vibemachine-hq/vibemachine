@@ -375,13 +375,11 @@ function build() {
       global_controller: contextThreshold,
     } satisfies Record<ContextKind, typeof contextThreshold>),
     /**
-     * Work cycles (task VM-1606, proposal VM-1592 §4.5): a cycle is a batch of at most `size` tasks dev runs take and
-     * one test pass verifies. Room = `size` − the tasks in the filling cycle (dev tasks in progress or in review, not
-     * verified yet); without room `tasks/next` and `start` answer 409 `cycle_full` and the next work run is a test
-     * run. A cycle closes early `max_hours` after its oldest task reached review.
+     * Work cycles (task VM-1606; `size` retired by VM-1786): `max_hours` is the longest dev phase of `workflow.mode`
+     * direct — after it dev runs get 409 `cycle_full` for new tasks and the merge and test phases follow. A cycle (the
+     * batch one test pass verifies) closes when a test pass starts.
      */
     cycle: obj({
-      size: z.number().int().min(1).max(100),
       max_hours: z.number().positive(),
     }),
     require_test_verification: z.boolean(),
@@ -1417,7 +1415,7 @@ export const DEFAULT_CONFIG: Config = {
     chat: { warn: 400_000, critical: 700_000 },
     global_controller: { warn: 400_000, critical: 700_000 },
   },
-  cycle: { size: 10, max_hours: 4 },
+  cycle: { max_hours: 4 },
   require_test_verification: true,
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },

@@ -195,6 +195,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '25aa436ed3b970d0faa16e83255e4621058ddb81e5dd7fd49da113a3592c1afb', // task VM-1606 (a test pass verifies its work cycle)
     '8ddd651280281db515e14da1d5eedf6347dfaf2ba3b8003a95767e6fecd071e2', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
     '07fc5d78fbe1e3dbeb4a5d7697e0d69c0a062912ef6f455e881cf31585685875', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    '2358cd9922c4c44be583e3aaad97d3d6da582494733a694660e5b9d2e4e83d68', // task VM-1786 (a test pass verifies at most 20 tasks)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

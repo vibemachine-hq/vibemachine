@@ -9,6 +9,7 @@ import {
   chooseMode,
   directChoice,
   directRuns,
+  parallelChoice,
   runCounters,
   selectMode,
   type DirectRuns,
@@ -17,14 +18,16 @@ import {
 import { taskMode } from './service.js';
 
 const NOW = Date.parse('2026-11-26T12:00:00.000Z');
+const PARALLEL = { mode: 'parallel', max_dev_runs: 1, max_merge_test_runs: 1 } as const;
 const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
-/** A cycle of size 5 with `in_progress` + `review` filled. */
-const cyc = (c: Partial<CycleState> = {}): CycleState => {
-  const size = c.size ?? 5;
-  const in_progress = c.in_progress ?? 0;
-  const review = c.review ?? 0;
-  return { size, max_hours: 4, in_progress, review, room: size - in_progress - review, oldest_review_at: null, ...c };
-};
+/** The filling cycle with `in_progress` + `review` filled. */
+const cyc = (c: Partial<CycleState> = {}): CycleState => ({
+  max_hours: 4,
+  in_progress: 0,
+  review: 0,
+  oldest_review_at: null,
+  ...c,
+});
 const base: ModeInput = {
   forced: null,
   merge: false,
@@ -38,51 +41,16 @@ const base: ModeInput = {
   cycle: cyc(),
 };
 
-describe('chooseMode (SPEC §6.2, mode choice v2 VM-1606)', () => {
+describe('chooseMode: forced starts (SPEC §6.2; the cycle rules went with VM-1786)', () => {
   const cases: [string, Partial<ModeInput>, WorkMode | null, RegExp][] = [
-    ['dev task, room', {}, 'dev', /dev task ready \(cycle room 5 of 5\)/],
+    ['dev task', {}, 'dev', /dev task ready/],
     ['merge task first', { merge: true, test: true, review: 9 }, 'merge', /merge task/],
     ['merge task before a forced test', { merge: true, forced: 'test' }, 'merge', /merge task/],
     ['forced merge', { merge: true, forced: 'merge' }, 'merge', /forced merge/],
     ['forced test without anything to test', { forced: 'test' }, 'test', /forced test/],
-    [
-      'forced dev although a cycle is full',
-      { forced: 'dev', test: true, cycle: cyc({ review: 5 }) },
-      'dev',
-      /forced dev/,
-    ],
-    [
-      'cycle full, nothing in progress',
-      { test: true, review: 5, cycle: cyc({ review: 5 }) },
-      'test',
-      /cycle full \(5\/5 tasks\), nothing in progress/,
-    ],
-    [
-      'cycle full, tasks still in progress: wait',
-      { test: true, review: 3, cycle: cyc({ review: 3, in_progress: 2 }) },
-      null,
-      /cycle full \(5\/5 tasks\): waiting for 2 tasks in progress/,
-    ],
-    ['room left', { test: true, review: 4, cycle: cyc({ review: 4 }) }, 'dev', /cycle room 1 of 5/],
-    [
-      'closed early: the oldest review task waited max_hours',
-      { test: true, review: 1, cycle: cyc({ review: 1, in_progress: 2, oldest_review_at: hoursAgo(5) }) },
-      'test',
-      /cycle closed: the oldest review task waits 5 h \(max 4 h\)/,
-    ],
-    [
-      'a young review task',
-      { test: true, review: 1, cycle: cyc({ review: 1, oldest_review_at: hoursAgo(1) }) },
-      'dev',
-      /dev task ready/,
-    ],
-    [
-      'no count trigger: dev runs since a test alone',
-      { devRunsSinceTest: 9, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(9) },
-      'dev',
-      /dev task ready/,
-    ],
-    ['only test work', { dev: false, test: true, review: 1, cycle: cyc({ review: 1 }) }, 'test', /no dev task/],
+    ['forced dev with tasks to verify', { forced: 'dev', test: true, review: 5 }, 'dev', /forced dev/],
+    ['no count trigger: dev runs since a test alone', { devRunsSinceTest: 9, lastTestAt: hoursAgo(9) }, 'dev', /dev/],
+    ['only test work', { dev: false, test: true, review: 1 }, 'test', /tasks to verify/],
     ['no work at all', { dev: false }, null, /no work/],
   ];
   it.each(cases)('%s', (_name, input, mode, reason) => {
@@ -117,15 +85,10 @@ describe('the cycle over a project (VM-1606)', () => {
     task('Held', 'review', { depends_on: [hold.id] });
     task('Done', 'verified');
     const tasks = new TaskService({ db });
-    const pick = (now: number) =>
-      selectMode({ repos: db.repos, tasks }, project.id, { cycle: { size: 3, max_hours: 2 } }, null, now);
-    const now = Date.parse(reviewed.updated_at) + 60_000;
-    const choice = pick(now);
-    expect(choice.inputs?.cycle).toMatchObject({ size: 3, in_progress: 1, review: 1, room: 1 });
-    expect(choice).toMatchObject({ mode: 'dev', reason: 'dev task ready (cycle room 1 of 3)' });
-    // The oldest review task (its last change without a move event) waited past max_hours: the cycle closes early.
+    const choice = selectMode({ repos: db.repos, tasks }, project.id, { cycle: { max_hours: 2 } }, null, NOW);
+    expect(choice.inputs?.cycle).toMatchObject({ max_hours: 2, in_progress: 1, review: 1 });
+    // Its last change without a move event: when the oldest review task reached review.
     expect(Date.parse(choice.inputs!.cycle.oldest_review_at!)).toBe(Date.parse(reviewed.updated_at));
-    expect(pick(now + 2.1 * 3_600_000)).toMatchObject({ mode: 'test', reason: /cycle closed/ });
     db.close();
   });
 });
@@ -169,8 +132,8 @@ describe('selectMode over tasks and runs', () => {
     });
 
     const tasks = new TaskService({ db });
-    const cycle = { size: 2, max_hours: 4 };
-    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { cycle }, null, NOW);
+    const cycle = { max_hours: 4 };
+    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { cycle, workflow: PARALLEL }, null, NOW);
     expect(pick()).toMatchObject({ mode: null, reason: /no work/ });
     // A lone ready mode=test task is dev work, not "no work" (VM-495).
     const check = db.repos.tasks.create({
@@ -189,7 +152,7 @@ describe('selectMode over tasks and runs', () => {
       inputs: { dev_work: true, test_work: false, review: 0, dev_runs_since_test: 1, last_test_at: hoursAgo(3) },
     });
     for (const title of ['A', 'B']) db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
-    expect(pick()).toMatchObject({ mode: 'test', reason: 'cycle full (2/2 tasks), nothing in progress' });
+    expect(pick()).toMatchObject({ mode: 'test', reason: 'tasks to verify' });
     db.repos.tasks.create({ project_id: project.id, title: 'Merge', type: 'merge', status: 'ready' } as never);
     expect(pick()).toMatchObject({ mode: 'merge', inputs: { merge_work: true } });
     db.close();
@@ -201,9 +164,9 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     const held = "review tasks wait for the owner's merge review P-9";
     const pick = (over: Partial<ModeInput>) => chooseMode({ ...base, testHeld: held, ...over });
     // A full cycle and the max hours would each make a test due.
-    expect(pick({ review: 7, cycle: cyc({ size: 9, review: 7, oldest_review_at: hoursAgo(5) }) })).toEqual({
+    expect(pick({ review: 7, cycle: cyc({ review: 7, oldest_review_at: hoursAgo(5) }) })).toEqual({
       mode: 'dev',
-      reason: `dev task ready (cycle room 2 of 9); test waits: ${held}`,
+      reason: `dev task ready; test waits: ${held}`,
     });
     expect(pick({ dev: false, review: 2, devRunsSinceTest: 3 })).toEqual({
       mode: null,
@@ -237,12 +200,12 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     }
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     const tasks = new TaskService({ db });
-    const cycle = { size: 2, max_hours: 4 };
-    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { cycle }, null, NOW);
+    const cycle = { max_hours: 4 };
+    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { cycle, workflow: PARALLEL }, null, NOW);
     const why = `review tasks wait for the owner's merge review ${hold.key}`;
     expect(pick()).toMatchObject({
       mode: 'dev',
-      reason: `dev task ready (cycle room 2 of 2); test waits: ${why}`,
+      reason: `dev task ready; test waits: ${why}`,
       inputs: { review: 2, test_work: false, test_held: why },
     });
     // Parallel test sessions count only what a test run can take (the scheduler's testBacklog).
@@ -250,7 +213,7 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     // The owner merges: the hold task is done, the review tasks are test work again.
     db.repos.tasks.update(hold.id, { status: 'done' });
     const after = pick();
-    expect(after).toMatchObject({ mode: 'test', reason: 'cycle full (2/2 tasks), nothing in progress' });
+    expect(after).toMatchObject({ mode: 'test', reason: 'tasks to verify' });
     expect(after.inputs?.test_held).toBeUndefined();
     expect(tasks.testableCount(project.id)).toBe(2);
     db.close();
@@ -267,8 +230,8 @@ describe('tasks in review no test run can take (VM-1540)', () => {
       depends_on: [dep.id],
     } as never);
     const tasks = new TaskService({ db });
-    const cycle = { size: 2, max_hours: 4 };
-    expect(selectMode({ repos: db.repos, tasks }, project.id, { cycle }, null, NOW)).toMatchObject({
+    const cycle = { max_hours: 4 };
+    expect(selectMode({ repos: db.repos, tasks }, project.id, { cycle, workflow: PARALLEL }, null, NOW)).toMatchObject({
       mode: 'dev',
       inputs: { test_held: `no task in review can be verified now: ${t.key} waits for ${dep.key} (ready)` },
     });
@@ -308,7 +271,7 @@ describe('pending pre-merge gates make a test due (VM-1706)', () => {
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
     const tasks = new TaskService({ db });
     const pick = () =>
-      selectMode({ repos: db.repos, tasks }, project.id, { cycle: { size: 10, max_hours: 4 } }, null, NOW);
+      selectMode({ repos: db.repos, tasks }, project.id, { cycle: { max_hours: 4 }, workflow: PARALLEL }, null, NOW);
     const choice = pick();
     expect(choice).toMatchObject({ mode: 'test', reason: '1 pre-merge gate waiting (held merges)' });
     expect(choice.inputs).toMatchObject({ pre_gates: 1 });
@@ -445,7 +408,7 @@ describe('workflow.mode direct: dev -> merge -> test phases never overlap (VM-17
     // selectMode switches to the phase rule in direct mode and reports the phase.
     const tasks = new TaskService({ db });
     db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
-    const cycle = { size: 2, max_hours: 4 };
+    const cycle = { max_hours: 4 };
     const workflow = { mode: 'direct' as const, max_dev_runs: 8, max_merge_test_runs: 2 };
     expect(selectMode({ repos: db.repos, tasks }, project.id, { cycle, workflow }, null, NOW)).toMatchObject({
       mode: null,
@@ -461,5 +424,46 @@ describe('workflow.mode direct: dev -> merge -> test phases never overlap (VM-17
       ),
     ).not.toHaveProperty('phase');
     db.close();
+  });
+});
+
+describe('workflow.mode parallel: no phases, no cycle (VM-1786)', () => {
+  const at = (i: Partial<ModeInput>) => parallelChoice({ ...base, ...i });
+  it('merge, then pre-merge gates, then tasks to verify, then dev; a full cycle never holds dev back', () => {
+    expect(at({ merge: true, test: true }).mode).toBe('merge');
+    expect(at({ preGates: 1, test: true })).toEqual({ mode: 'test', reason: '1 pre-merge gate waiting (held merges)' });
+    expect(at({ test: true })).toEqual({ mode: 'test', reason: 'tasks to verify' });
+    expect(at({ cycle: cyc({ in_progress: 3, review: 9 }) })).toEqual({ mode: 'dev', reason: 'dev task ready' });
+    expect(at({ dev: false })).toEqual({ mode: null, reason: 'no work in any mode' });
+  });
+
+  it('tasks in review no test run can take: dev, with the reason why test waits; a forced mode wins', () => {
+    expect(at({ test: false, review: 2, testHeld: 'review tasks wait for the owner' })).toEqual({
+      mode: 'dev',
+      reason: 'dev task ready; test waits: review tasks wait for the owner',
+    });
+    expect(at({ forced: 'test' }).mode).toBe('test');
+    expect(at({ forced: 'dev', merge: true }).mode).toBe('merge');
+  });
+
+  it('selectMode switches on workflow.mode parallel', () => {
+    const mdb = memoryDb();
+    const p = mdb.repos.projects.create({ slug: 'par', name: 'par' } as never);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'dev', status: 'ready' } as never);
+    mdb.repos.tasks.create({ project_id: p.id, title: 'verify', status: 'review' } as never);
+    const deps = { repos: mdb.repos, tasks: new TaskService({ db: mdb }) };
+    const choose = (mode: 'direct' | 'parallel') =>
+      selectMode(
+        deps,
+        p.id,
+        { cycle: { max_hours: 4 }, workflow: { mode, max_dev_runs: 4, max_merge_test_runs: 2 } } as never,
+        null,
+        NOW,
+      );
+    // Parallel: the review task is verified at once; direct: the dev phase comes first.
+    expect(choose('parallel')).toMatchObject({ mode: 'test', reason: 'tasks to verify' });
+    expect(choose('parallel').phase).toBeUndefined();
+    expect(choose('direct')).toMatchObject({ mode: 'dev', phase: { current: 'dev' } });
+    mdb.close();
   });
 });

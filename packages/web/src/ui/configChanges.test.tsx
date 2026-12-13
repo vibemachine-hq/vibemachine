@@ -195,7 +195,7 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
 
   it('a superseded change has no Revert; more than ten show a Show more', () => {
     const many: ConfigChange[] = Array.from({ length: 12 }, (_, i) => ({
-      path: 'cycle.size',
+      path: 'cycle.max_hours',
       before: i,
       after: i + 1,
       actor: 'owner',
@@ -207,7 +207,7 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html).toContain('superseded');
     expect(html).toContain('Show more (2)');
     // Rows carry the setting's label, not the words of its path.
-    expect(html).toContain('aria-label="Revert Cycle size"');
+    expect(html).toContain('aria-label="Revert Longest dev phase"');
   });
 
   it('the field line names who and when with Revert; nothing for an unchanged key or outside a provider', () => {

@@ -184,7 +184,7 @@ export function registerTaskRoutes(
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
       const run = deps.repos.runs.get(runId) ?? undefined;
-      checkReviewGate(deps.repos, p, run, next.task?.id ?? null);
+      checkReviewGate(deps.repos, p, run, next.task?.id ?? null, now());
       // A session deep into its context window takes no new task (VM-1607).
       checkContextGuard(deps.repos, run, next.task?.id ?? null);
     }
@@ -246,7 +246,7 @@ export function registerTaskRoutes(
       checkFinishRequest(run ?? undefined, task.id);
       const project = deps.repos.projects.get(task.project_id);
       if (project) {
-        checkReviewGate(deps.repos, project, run ?? undefined, task.id);
+        checkReviewGate(deps.repos, project, run ?? undefined, task.id, now());
         checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
       }
     }
@@ -273,7 +273,7 @@ export function registerTaskRoutes(
       const run = deps.repos.runs.get(grant.run);
       const project = deps.repos.projects.get(task.project_id);
       if (run?.mode === 'dev' && task.created_by === `run:${run.id}` && project) {
-        checkReviewGate(deps.repos, project, run, task.id);
+        checkReviewGate(deps.repos, project, run, task.id, now());
         const started = service.act(task, 'start', who(principal));
         return service.act(started, 'review', who(principal), note);
       }

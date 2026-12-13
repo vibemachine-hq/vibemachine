@@ -265,7 +265,15 @@ describe('parallel lanes on the platform (tasks 474–476)', () => {
       const { w, laneId, a2 } = await conflictInLane();
       // Resumed with the merge task still in review: the lane's next dev run starts.
       w.director = (_spec, mode) => (mode === 'dev' ? devScenario({ 'src/second.txt': 'second' }) : undefined);
-      const after = await w.tick();
+      // workflow.mode parallel (VM-1786): the tasks in review (the merge task, the lane's first task) get test sessions
+      // at once; the node takes one run, so the lane's dev run (not paused any more) is refused only for the node's run
+      // limit until they are verified.
+      w.byMode = { test: 'loop-test' };
+      let after = await w.tick();
+      for (let i = 0; i < 3 && after.every((r) => r.mode === 'test'); i++) {
+        expect(JSON.stringify(w.lastPass)).toContain('capacity.max_runs 1');
+        after = await w.tick();
+      }
       expect(
         after.map((r) => [r.mode, r.lane_id]),
         JSON.stringify(w.lastPass),

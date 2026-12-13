@@ -5183,3 +5183,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   deletes their accounts and integration rows, prunes their names from stored account lists and `integrations.roles.ai`,
   and keeps the vault secrets (the notice names them for the owner to delete). Run history keeps its provider values.
   VM-1522..VM-1526 (Google subscription / Antigravity) are cancelled.
+- 2026-12-13 (task VM-1786): **Parallel mode starts every mode as soon as its work is ready; `cycle.size` is gone.**
+  `workflow.mode` parallel plans merge, test and dev starts independently per pass (SPEC §17.35 "Parallel mode"): merge
+  runs up to `workflow.max_merge_test_runs` (a further one only while the active ones hold their tasks, since a merge
+  run claims every ready merge task at dispatch), test sessions as soon as a task can be verified (more up to the same
+  limit while the queue feeds them), dev runs up to `workflow.max_dev_runs`. Merge and test now run beside each other
+  and dev starts beside a merge run: the owner asked for "everything at once", a test session verifies `merge_to` as of
+  its start either way (dev review merges already land beside it), and only in-flight merges of ended runs still hold
+  merge and test back (VM-195, VM-1141). With tests no longer waiting for a cycle to fill, the cycle size had no job
+  left: `cycle.size` (and `alternation.test_review_threshold`, which had become it) is dropped with a notice; the
+  `cycle_full` gate remains only as the end of the direct-mode dev phase (`cycle.max_hours`, while review or merge
+  work waits for the next phases — without that the phase just goes on, since nothing could follow it). A test run's
+  queue cap, which `cycle.size` set, is a fixed 20 (`TEST_RUN_MAX_TASKS`). Stored cycles keep their table; new ones get
+  size 0 and close when a test pass starts. vibe-machine's project layer (`parallel {dev_runs 4, test_sessions 2}`,
+  `cycle {size 30, max_hours 2}`) migrates to `workflow {parallel, 4, 2}` + `cycle {max_hours 2}` with a notice.
