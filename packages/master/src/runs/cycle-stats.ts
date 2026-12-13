@@ -30,6 +30,7 @@ import type {
   CycleTaskMoveRow,
   CycleStatsRepository,
 } from '../db/repositories/cycle-stats.js';
+import { LIMIT_WAIT_LOOKBACK_MS, limitedRuns } from './limited-runs.js';
 import { percentile } from './memory-stats.js';
 
 const DAY_MS = 86_400_000;
@@ -386,7 +387,8 @@ export function projectCycleStats(
 ): CycleStats {
   const window = cycleWindow(opts.days, opts.until, opts.now);
   const lookback = new Date(Date.parse(window.since) - REVIEW_LOOKBACK_DAYS * DAY_MS).toISOString();
-  return cycleStats(window, {
+  const waitsFrom = new Date(Date.parse(window.since) - LIMIT_WAIT_LOOKBACK_MS).toISOString();
+  const stats = cycleStats(window, {
     runs: repo.endedRuns(projectId, window.since, window.until),
     merges: repo.runMerges(projectId, window.since, window.until),
     moves: repo.taskMoves(projectId, lookback, window.until),
@@ -396,4 +398,15 @@ export function projectCycleStats(
     ownerChecks: repo.ownerChecks(projectId, window.since, window.until),
     preGates: repo.preGates(projectId, window.since, window.until),
   });
+  return {
+    ...stats,
+    limited_runs: limitedRuns(
+      window,
+      {
+        runs: repo.limitedRunRows(projectId, window.since, window.until),
+        waits: repo.limitWaitRows(projectId, waitsFrom, window.until),
+      },
+      opts.now,
+    ),
+  };
 }

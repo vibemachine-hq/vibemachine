@@ -1,6 +1,7 @@
 // First-run setup wizard (task 379): presets, size, first step markup; the git provider choice (task VM-44).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { AuthSetupInfo } from '@vibem/shared';
+import type { Account, AuthSetupInfo } from '@vibem/shared';
+import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
@@ -14,6 +15,7 @@ import {
   setupGitChoice,
   SetupWizard,
   sizeLabel,
+  stepMark,
   type FirstProjectForm,
 } from './SetupWizard.js';
 
@@ -163,5 +165,48 @@ describe('first-run defaults (VM-1658)', () => {
     expect(setupDefaultsProblem({ ...d, timezone: 'Mars/Olympus' })).toMatch(/Unknown time zone Mars\/Olympus/);
     expect(setupDefaultsProblem({ ...d, ui_url: 'ftp://x' })).toBe('The address must be an http(s) URL.');
     expect(setupDefaultsProblem({ ...d, timezone: '', ui_url: '' })).toBeNull();
+  });
+});
+
+describe('AI account step counts confirmed logins only (VM-1855)', () => {
+  const acc = (over: Partial<Account>) =>
+    ({
+      id: '01JACC00000000000000000001',
+      provider: 'codex',
+      name: 'codex-main',
+      kind: 'subscription',
+      secret: null,
+      state: 'ok',
+      nodes: [],
+      node_states: {},
+      ...over,
+    }) as unknown as Account;
+  it('a closed device login shows "Login not finished" with Log in; a finished one gets the check', () => {
+    const client = new QueryClient();
+    client.setQueryData(ACCOUNTS_KEYS.list, [
+      acc({}),
+      acc({ id: '01JACC00000000000000000002', name: 'claude-main', provider: 'claude', secret: 'VIBEM_ACCOUNT_X' }),
+    ]);
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <SetupWizard resume />
+      </QueryClientProvider>,
+    );
+    const rows = html.split('<li').filter((r) => r.includes('codex-main') || r.includes('claude-main'));
+    const codex = rows.find((r) => r.includes('codex-main'))!;
+    const claude = rows.find((r) => r.includes('claude-main'))!;
+    expect(codex).toContain('Login not finished');
+    expect(codex).toContain('>Log in<');
+    expect(codex).not.toContain('lucide-check');
+    expect(claude).not.toContain('Login not finished');
+    expect(claude).toContain('lucide-check');
+  });
+  it('a skipped step is marked skipped, never done; the code only entered', () => {
+    const skipped = new Set([4]);
+    expect(stepMark(0, 5, skipped)).toBe('entered');
+    expect(stepMark(3, 5, skipped)).toBe('done');
+    expect(stepMark(4, 5, skipped)).toBe('skipped');
+    expect(stepMark(4, 5, new Set())).toBe('done');
+    expect(stepMark(5, 5, skipped)).toBeNull();
   });
 });

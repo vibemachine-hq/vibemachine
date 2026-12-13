@@ -13,8 +13,10 @@ import { useMe } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
-import { AddAccountDialog } from './AccountAdd.js';
-import { Button } from './controls.js';
+import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
+import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
+import { Button, Dialog } from './controls.js';
+import { useNodeList } from './NodesPage.js';
 import { NewProjectDialog } from './ProjectsPage.js';
 
 export type ChecklistKey = 'account' | 'project' | 'task' | 'run';
@@ -28,7 +30,10 @@ export interface ChecklistStep {
 }
 
 export interface ChecklistInput {
+  /** Accounts with a confirmed login (VM-1855: {@link loginConfirmed}). */
   accounts: number;
+  /** An account whose login is not finished yet (the step offers Log in for it), if any. */
+  pending?: string | null;
   /** The newest product project (the one the checklist works on), if any. */
   project: Pick<Project, 'name'> | null;
   tasks: number;
@@ -45,7 +50,10 @@ export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
       key: 'account',
       label: 'Add an AI account',
       done: i.accounts > 0,
-      note: 'A Claude or Codex subscription, or an API key.',
+      note:
+        i.accounts === 0 && i.pending
+          ? `Login not finished: ${i.pending}`
+          : 'A Claude or Codex subscription, or an API key.',
     },
     {
       key: 'project',
@@ -89,11 +97,15 @@ export function FirstRunChecklist() {
 function Checklist() {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [dialog, setDialog] = useState<'account' | 'project' | null>(null);
+  const [dialog, setDialog] = useState<'account' | 'login' | 'project' | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'first-run'],
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 1 } })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    // A device login finishes on the node: the step ticks once the node reported it.
+    refetchInterval: (q) => ((q.state.data ?? []).some((a) => !loginConfirmed(a)) ? 10_000 : false),
   });
+  const confirmed = (accounts.data ?? []).filter(loginConfirmed);
+  const pending = confirmed.length ? undefined : (accounts.data ?? []).find((a) => !loginConfirmed(a));
   const projects = useProjects();
   const project =
     (projects.data ?? [])
@@ -114,7 +126,8 @@ function Checklist() {
   });
   const active = (runs.data ?? []).find((r) => ['queued', 'starting', 'running'].includes(r.status));
   const steps = checklistSteps({
-    accounts: accounts.data?.length ?? 0,
+    accounts: confirmed.length,
+    pending: pending?.name ?? null,
     project,
     tasks: tasks.data?.length ?? 0,
     running: active !== undefined,
@@ -157,7 +170,9 @@ function Checklist() {
               </span>
               <span className="truncate text-[12px] text-tx3">{s.note}</span>
             </span>
-            {s === next && s.key === 'account' ? (
+            {s === next && s.key === 'account' && pending ? (
+              <Button onClick={() => setDialog('login')}>Log in</Button>
+            ) : s === next && s.key === 'account' ? (
               <Button onClick={() => setDialog('account')}>Add account</Button>
             ) : s === next && s.key === 'project' ? (
               <Button onClick={() => setDialog('project')}>New project</Button>
@@ -192,9 +207,29 @@ function Checklist() {
           onClose={() => setDialog(null)}
           onCreated={() => void client.invalidateQueries({ queryKey: ['accounts'] })}
         />
+      ) : dialog === 'login' && pending ? (
+        <FinishLoginDialog account={pending} onClose={() => setDialog(null)} />
       ) : dialog === 'project' ? (
         <NewProjectDialog onClose={() => setDialog(null)} />
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * Log in for an account whose login is not finished (VM-1855): a vault account gets the credential dialog, a node
+ * login the device login on a ready node (the first one; Accounts › Logins per node picks another).
+ */
+export function FinishLoginDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const nodes = useNodeList();
+  if (account.secret) return <CredentialDialog account={account} onClose={onClose} />;
+  const node = (nodes.data ?? []).find((n) => n.status === 'ready');
+  if (node) return <DeviceLoginDialog account={account} node={node} onClose={onClose} />;
+  return (
+    <Dialog title={`Log in ${account.name}`} onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
+      <p className="text-[13px] text-tx2">
+        {nodes.isPending ? 'Loading nodes…' : 'No node is ready: a node runs the login. Add or start a node first.'}
+      </p>
+    </Dialog>
   );
 }

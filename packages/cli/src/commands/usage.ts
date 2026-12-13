@@ -1,10 +1,11 @@
 // `vibem usage` (SPEC §17.8, API.md "GET /usage"; task 157): normalised token usage and cost over time; grouped
 // breakdowns, `top` and `efficiency` (SPEC §17.8.1, task VM-1007).
-import type { UsageBreakdown, UsageEfficiency, UsageReport } from '@vibem/shared';
+import type { AccountUsageReport, UsageBreakdown, UsageEfficiency, UsageReport } from '@vibem/shared';
 import { USAGE_GROUPS } from '@vibem/shared/light';
 import type { Context } from '../context.js';
 import { UsageError, type Command } from '../command.js';
 import { line } from '../output.js';
+import { limitedRunLines } from './cycle.js';
 
 const k = (n: number) => (n >= 10_000 ? `${Math.round(n / 1000)}k` : String(n));
 const usd = (n: number) => `$${n.toFixed(n < 1 ? 4 : 2)}`;
@@ -104,6 +105,34 @@ export const usageCommands: Command[] = [
     },
     async run(ctx) {
       return breakdown(ctx, ctx.str('group-by') ?? 'task', ctx.str('limit') ?? '10');
+    },
+  },
+  {
+    path: ['usage', 'limits'],
+    summary:
+      'per account: work runs that ended limited (per day and week), the time kept sessions waited on a limit and the minutes at the limit, every project (VM-1811)',
+    options: {
+      range: { type: 'string', value: '<range>', description: '24h|7d|30d (default 7d)' },
+      since: { type: 'string', value: '<iso-time>', description: 'a custom period instead of the range' },
+      until: { type: 'string', value: '<iso-time>', description: 'end of the custom period (default now)' },
+    },
+    async run(ctx) {
+      const query: Record<string, string> = {};
+      for (const key of ['range', 'since', 'until']) {
+        const v = ctx.str(key);
+        if (v !== undefined) query[key] = v;
+      }
+      const r: AccountUsageReport = await ctx.call('getAccountUsage', {
+        ...(Object.keys(query).length ? { query: query as never } : {}),
+      });
+      ctx.print(r, () => [
+        `period: ${r.since} → ${r.until} (${r.range})`,
+        ...(r.accounts.length ? [] : ['no accounts']),
+        ...r.accounts.flatMap((a) => [
+          `${a.name} (${a.provider}): at the limit ${a.limited_min} min`,
+          ...(a.limited_runs ? limitedRunLines(a.limited_runs).map((l) => `  ${l}`) : []),
+        ]),
+      ]);
     },
   },
   {

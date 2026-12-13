@@ -27,7 +27,9 @@ import { Check } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from '../pages/AccountAdd.js';
+import { loginConfirmed } from '../pages/AccountLogins.js';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
+import { FinishLoginDialog } from '../pages/FirstRunChecklist.js';
 import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
 import { TemplatePicker, useTemplates } from '../pages/templates/Templates.js';
 import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
@@ -49,6 +51,17 @@ const STEPS = [
 ] as const;
 /** The step that sends the setup request; the steps after it run signed in (VM-1657). */
 const SETUP_STEP = 3;
+const ACCOUNT_STEP = SETUP_STEP + 1;
+
+/**
+ * How the stepper marks step `i` while on `step` (VM-1855): the code is only `entered` (the server checks it at the
+ * finish), a skipped step — or the AI account step left without a confirmed login — is `skipped`, never `done`.
+ */
+export function stepMark(i: number, step: number, skipped: ReadonlySet<number>): 'entered' | 'done' | 'skipped' | null {
+  if (i >= step) return null;
+  if (i === 0) return 'entered';
+  return skipped.has(i) ? 'skipped' : 'done';
+}
 
 /** Session flag (VM-1657): setup is done, the guided steps 5–6 are still open. */
 export const GUIDED_KEY = 'vm-guided-setup';
@@ -253,6 +266,14 @@ export function SetupWizard({
     enabled: !resume,
   });
   const [step, setStep] = useState(resume ? SETUP_STEP + 1 : 0);
+  const [skipped, setSkipped] = useState<ReadonlySet<number>>(() => new Set());
+  const markSkipped = (i: number, on: boolean) =>
+    setSkipped((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(i);
+      else next.delete(i);
+      return next;
+    });
   const [project, setProject] = useState<FirstProjectForm>({
     source: 'new',
     name: '',
@@ -320,6 +341,12 @@ export function SetupWizard({
       if (isCodeError(err)) setStep(0);
     },
   });
+  const wizardAccounts = useQuery({
+    queryKey: ACCOUNTS_KEYS.list,
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    enabled: step >= ACCOUNT_STEP,
+  });
+  const accountsConfirmed = (wizardAccounts.data ?? []).some(loginConfirmed);
   const short = password !== '' && password.length < PASSWORD_MIN;
   const mismatch = repeat !== '' && repeat !== password;
   const canContinue = [
@@ -337,6 +364,8 @@ export function SetupWizard({
     else if (step === STEPS.length - 1) createProject.mutate();
     else {
       setup.reset();
+      // Continue on the AI account step without a confirmed login counts as skipped, not done (VM-1855).
+      if (step === ACCOUNT_STEP) markSkipped(step, !accountsConfirmed);
       setStep(step + 1);
     }
   };
@@ -367,7 +396,7 @@ export function SetupWizard({
             </span>
           </div>
           <h1 className="text-[22px] font-[650]">Set up VibeMachine</h1>
-          <Stepper step={step} />
+          <Stepper step={step} skipped={skipped} />
         </header>
         <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
           {step === 0 ? (
@@ -448,7 +477,11 @@ export function SetupWizard({
               type="button"
               className={secondary}
               disabled={createProject.isPending}
-              onClick={() => (step === STEPS.length - 1 ? finish() : setStep(step + 1))}
+              onClick={() => {
+                if (step === STEPS.length - 1) return finish();
+                markSkipped(step, true);
+                setStep(step + 1);
+              }}
             >
               {step === STEPS.length - 1 ? 'Skip and finish' : 'Skip'}
             </button>
@@ -482,36 +515,43 @@ function setupError(err: unknown): string {
   return msg;
 }
 
-function Stepper({ step }: { step: number }) {
+function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number> }) {
   return (
     <>
       <ol className="flex flex-wrap items-center gap-x-5 gap-y-2 max-md:hidden" aria-label="Setup steps">
-        {STEPS.map((s, i) => (
-          // The code is only checked by the server at Finish, so step 1 gets no ✓ before that (task 398).
-          <li
-            key={s}
-            title={i === 0 && i < step ? 'The code is checked when you finish' : undefined}
-            aria-current={i === step ? 'step' : undefined}
-            className={`flex items-center gap-2 text-[13px] ${i === step ? 'font-semibold text-tx' : i < step ? 'text-tx2' : 'text-tx3'}`}
-          >
-            <span
-              className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-[12px] ${
-                i === 0 && i < step
-                  ? 'border border-bd text-tx2'
-                  : i < step
+        {STEPS.map((s, i) => {
+          const mark = stepMark(i, step, skipped);
+          return (
+            // The code is only checked by the server at Finish, so step 1 gets no ✓ before that (task 398).
+            <li
+              key={s}
+              title={
+                mark === 'entered' ? 'The code is checked when you finish' : mark === 'skipped' ? 'Skipped' : undefined
+              }
+              aria-current={i === step ? 'step' : undefined}
+              className={`flex items-center gap-2 text-[13px] ${i === step ? 'font-semibold text-tx' : mark === 'done' ? 'text-tx2' : 'text-tx3'}`}
+            >
+              <span
+                className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-[12px] ${
+                  mark === 'done'
                     ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
                     : i === step
                       ? 'bg-ac text-ac-tx'
-                      : 'border border-bd'
-              }`}
-              aria-hidden="true"
-            >
-              {i > 0 && i < step ? <Check size={13} /> : i + 1}
-            </span>
-            {s}
-            {i < step ? <span className="sr-only">{i === 0 ? '(entered)' : '(done)'}</span> : null}
-          </li>
-        ))}
+                      : mark === 'entered'
+                        ? 'border border-bd text-tx2'
+                        : mark === 'skipped'
+                          ? 'border border-dashed border-bd text-tx3'
+                          : 'border border-bd'
+                }`}
+                aria-hidden="true"
+              >
+                {mark === 'done' ? <Check size={13} /> : mark === 'skipped' ? '–' : i + 1}
+              </span>
+              {s}
+              {mark ? <span className="sr-only">{`(${mark})`}</span> : null}
+            </li>
+          );
+        })}
       </ol>
       <div
         className="flex gap-1.5 md:hidden"
@@ -930,11 +970,7 @@ function AccountStep() {
       {list.length ? (
         <ul className="flex flex-col gap-1.5" aria-label="AI accounts">
           {list.map((a) => (
-            <li key={a.id} className="flex items-center gap-2 rounded-md border border-bd px-3 py-2">
-              <Check size={14} className="text-green" aria-hidden="true" />
-              <span className="font-semibold">{a.name}</span>
-              <span className="font-mono text-[12px] text-tx3">{`${a.provider} · ${a.kind}`}</span>
-            </li>
+            <AccountRow key={a.id} account={a} />
           ))}
         </ul>
       ) : (
@@ -952,6 +988,28 @@ function AccountStep() {
         />
       ) : null}
     </>
+  );
+}
+
+/** An account of step 5: ✓ with a confirmed login, else "Login not finished" and Log in (VM-1855). */
+function AccountRow({ account: a }: { account: Account }) {
+  const [login, setLogin] = useState(false);
+  const ok = loginConfirmed(a);
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-bd px-3 py-2">
+      {ok ? <Check size={14} className="text-green" aria-hidden="true" /> : null}
+      <span className="font-semibold">{a.name}</span>
+      <span className="font-mono text-[12px] text-tx3">{`${a.provider} · ${a.kind}`}</span>
+      {ok ? null : (
+        <>
+          <span className="text-[12px] text-yellow">Login not finished</span>
+          <button type="button" className={`${secondary} ml-auto`} onClick={() => setLogin(true)}>
+            Log in
+          </button>
+        </>
+      )}
+      {login ? <FinishLoginDialog account={a} onClose={() => setLogin(false)} /> : null}
+    </li>
   );
 }
 
