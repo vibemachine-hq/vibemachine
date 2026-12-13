@@ -5183,3 +5183,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   deletes their accounts and integration rows, prunes their names from stored account lists and `integrations.roles.ai`,
   and keeps the vault secrets (the notice names them for the owner to delete). Run history keeps its provider values.
   VM-1522..VM-1526 (Google subscription / Antigravity) are cancelled.
+- 2026-12-13 (task VM-1839, part 1 of VM-1727, owner plan 01M9QSTD23Q55DE41YN5VA2ARD): **Research and design tasks
+  run in dev runs; a dev run keeps one kind of work.** The scheduler no longer starts research/design runs: dev runs
+  take those tasks, and the task's type picks the rules (harness steps, `write_paths`, guards, filing, design review)
+  from the existing `modes.research` / `modes.design` entries until VM-1840 moves them. Choices made here: a dev run's
+  kind is its first task's, and it takes and starts only tasks of that kind, so the path guard can judge the whole
+  run branch at its end like a side run's; for the same reason its review does not merge per task (`skipped`), the
+  run end merges after the guard. A dev run started for such a task gets the kind's model (until the model table has
+  type rows); one that picks it up later keeps its own. Design variants keep their slot (`modes.design.concurrency`)
+  and start dev runs with the variant's profile. Runs recorded in mode research/design keep their mode and rules.

@@ -196,7 +196,7 @@ describe('McpHandler (task 144)', () => {
       ((await h.handle(rpc('tools/call', { name, arguments: args }))) as { result: any }).result;
     const created = await call('create_task', { id: 'shop', body: { title: task.title, type: 'research' } });
     expect(created.content[1].text).toMatch(
-      /^mode: research → research run: writes only docs\/proposals\/\*\*, docs\/research\/\*\*\nhint: a research task goes to a research run/,
+      /^mode: research → dev run \(research rules\): writes only docs\/proposals\/\*\*, docs\/research\/\*\*\nhint: a research task goes to a dev run of research work/,
     );
     expect(created.structuredContent).toEqual(task);
     expect(execute).toHaveBeenCalledWith('getProjectConfig', { params: { id: 'P1' }, query: { effective: '1' } });
