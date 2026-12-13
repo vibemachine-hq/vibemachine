@@ -17,6 +17,7 @@ import {
   type AccountUsageRange,
   type AccountUsageReport,
   type AccountUsageSample,
+  type AccountWindowOutlook,
   type UsageWindowKey,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -36,8 +37,18 @@ const KEYS: readonly UsageWindowKey[] = ['five_hour', 'weekly'];
 
 const floorTo = (ms: number, step: number) => Math.floor(ms / step) * step;
 
+/** The work an account may get (VM-1808; AccountService `outlookInputs`). */
+export interface OutlookInputs {
+  in_flight_usd: number;
+  queue_usd: number | null;
+  queue_tasks: number;
+  run_usd: number | null;
+}
+
 export interface AccountHistoryOptions {
   repos: Pick<Repositories, 'accounts' | 'accountSamples'>;
+  /** Runs in flight and the ready queue per account (VM-1808); without it windows carry no outlook. */
+  outlook?: (account: Account) => OutlookInputs | undefined;
   now?: () => number;
   everyMs?: number;
   onError?: (err: unknown) => void;
@@ -86,6 +97,17 @@ export class AccountHistory {
     }
   }
 
+  /** The outlook inputs of a subscription account; never fails the report. */
+  private outlookOf(a: Account): OutlookInputs | undefined {
+    if (a.kind !== 'subscription' || !this.opts.outlook) return undefined;
+    try {
+      return this.opts.outlook(a);
+    } catch (err) {
+      this.opts.onError?.(err);
+      return undefined;
+    }
+  }
+
   /** `GET /usage/accounts`. */
   report(query: AccountUsageQuery = {}): AccountUsageReport {
     const now = this.now();
@@ -103,7 +125,7 @@ export class AccountHistory {
     const accounts = (this.opts.repos.accounts.list() as Account[])
       .slice()
       .sort((a, b) => a.provider.localeCompare(b.provider) || a.priority - b.priority || a.name.localeCompare(b.name))
-      .map((a) => accountUsage(a, rows.get(a.id) ?? [], step, now));
+      .map((a) => accountUsage(a, rows.get(a.id) ?? [], step, now, this.outlookOf(a)));
     return { range, since, until, step_s: step / 1000, accounts };
   }
 }
@@ -132,7 +154,13 @@ export function rollUp(rows: readonly AccountSampleRow[], step: number): Account
 }
 
 /** One account now and its history (VM-1008). */
-export function accountUsage(a: Account, rows: readonly AccountSampleRow[], step: number, now: number): AccountUsage {
+export function accountUsage(
+  a: Account,
+  rows: readonly AccountSampleRow[],
+  step: number,
+  now: number,
+  inputs?: OutlookInputs,
+): AccountUsage {
   const history = rollUp(rows, step);
   return {
     id: a.id,
@@ -149,18 +177,43 @@ export function accountUsage(a: Account, rows: readonly AccountSampleRow[], step
     windows: KEYS.map((key) => {
       const w = providerWindowOf(a.provider_limits, key);
       const resets = w?.resets_at && Date.parse(w.resets_at) > now ? w.resets_at : null;
+      const utilization = windowUtilization(a.provider_limits, key, now);
+      const capacity = windowCapacity(a, key, now);
       return {
         key,
-        utilization: windowUtilization(a.provider_limits, key, now),
+        utilization,
         resets_at: resets,
         status: resets ? (w?.status ?? null) : null,
         // The current window's cost: an elapsed one reads 0 like on the Accounts page (VM-1282).
         used_usd: currentUsageWindow(a, key, now).cost_usd,
-        capacity_usd: windowCapacity(a, key, now),
+        capacity_usd: capacity,
         forecast: limitForecast(a.provider_limits, key, now),
+        ...(inputs ? { outlook: windowOutlook(capacity, utilization, inputs) } : {}),
       };
     }),
     history,
     limited_min: history.reduce((n, s) => n + s.limited_min, 0),
+  };
+}
+
+/**
+ * A window's room against the work in flight and waiting (VM-1808): null without a capacity estimate or a reported
+ * utilization. The queue fits when the room left after the runs in flight holds its expected cost.
+ */
+export function windowOutlook(
+  capacity: number | null,
+  utilization: number | null,
+  i: OutlookInputs,
+): AccountWindowOutlook | null {
+  if (capacity === null || utilization === null) return null;
+  const room = Math.max(0, capacity * (1 - Math.min(1, utilization)) - i.in_flight_usd);
+  const cents = (x: number) => Math.round(x * 100) / 100;
+  return {
+    room_usd: cents(room),
+    in_flight_usd: cents(i.in_flight_usd),
+    queue_usd: i.queue_usd === null ? null : cents(i.queue_usd),
+    queue_tasks: i.queue_tasks,
+    runs_left: i.run_usd ? Math.floor(room / i.run_usd) : null,
+    queue_fits: i.queue_usd === null ? null : room >= i.queue_usd,
   };
 }

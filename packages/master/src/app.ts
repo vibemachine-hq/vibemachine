@@ -1632,6 +1632,9 @@ export async function buildApp({
     ? new AccountHistory({
         repos: db.repos,
         now,
+        // Runs in flight and the ready queue per account (VM-1808).
+        // accountService is created further down; asked only when a report is made.
+        outlook: (a) => accountService?.outlookInputs(a),
         onError: (err) => app.log.warn({ err }, 'account history sample failed'),
       })
     : undefined;

@@ -10,6 +10,8 @@ import {
   USAGE_WINDOWS,
   WINDOW_ALIGN_TOLERANCE_MS,
   type UsageWindowKey,
+  TASK_SIZES,
+  type TaskSize,
   resolveConfig,
   type Account,
   type Config,
@@ -130,7 +132,7 @@ function sameCounts(a: UsageWindow, b: UsageWindow): boolean {
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations' | 'tasks'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
@@ -164,6 +166,19 @@ function narrowed<A extends Pick<Account, 'name'>>(accounts: A[], names: readonl
 
 /** Keys of `limits.accounts` (VM-503): the session modes plus the global controller's sessions. */
 export type AccountMode = keyof Config['limits']['accounts'];
+
+/** Past dev runs of a task size that price it by themselves (VM-1808); fewer use the run median × {@link SIZE_FACTOR}. */
+const SIZE_SAMPLES_MIN = 3;
+const SIZE_FACTOR: Record<TaskSize, number> = { S: 0.5, M: 1, L: 2 };
+
+function median(xs: readonly number[]): number {
+  const list = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(list.length / 2);
+  return list.length % 2 ? list[mid]! : (list[mid - 1]! + list[mid]!) / 2;
+}
+
+/** Run states whose expected spend is still to come on their account (VM-1808); a sleeping session (idle) spends none. */
+const IN_FLIGHT_STATUSES = ['queued', 'starting', 'running'] as const;
 
 /** Config paths that name accounts (VM-120, VM-503): unknown names refused, renames and deletions followed. */
 export const ACCOUNT_REF_PATHS = ['limits.account_order', 'limits.accounts.*', 'limits.reserved_accounts'] as const;
@@ -930,17 +945,104 @@ export class AccountService {
     if (!cost) return usable;
     const { scores } = rankAccounts(usable, 'order', this.now(), cost);
     const usd = (x: number) => `$${x.toFixed(2)}`;
+    const expected = new Map<string, number | null>();
     return usable.filter((a, i) => {
       const five = scores[i]!.five_hour;
       if (a.kind !== 'subscription' || five.utilization === null || five.capacity_usd === null) return true;
-      const left = five.capacity_usd * (1 - five.utilization);
+      // Runs in flight on the account (VM-1808) have spent little of what they will: their expected rest is reserved,
+      // or every parallel start lands on the same window and all of them hit the limit together.
+      const reserved = this.inFlightUsd(a.id, expected);
+      const left = five.capacity_usd * (1 - five.utilization) - reserved;
       if (left >= cost) return true;
+      const busy = reserved > 0 ? `, ${usd(reserved)} reserved for runs in flight` : '';
       this.roomShort.set(
         a.id,
-        `5h window too full for the run (about ${usd(left)} of ${usd(five.capacity_usd)} left, run about ${usd(cost)})`,
+        `5h window too full for the run (about ${usd(Math.max(0, left))} of ${usd(five.capacity_usd)} left${busy}, run about ${usd(cost)})`,
       );
       return false;
     });
+  }
+
+  /**
+   * What the account's runs in flight are still expected to spend (VM-1808): per active run (queued with the account,
+   * starting, running) its project's and mode's expected run cost minus what it has spent so far, at least 0. A
+   * sleeping session (idle) spends nothing until it wakes and is not counted. 0 without cost history.
+   */
+  inFlightUsd(accountId: string, expected = new Map<string, number | null>()): number {
+    let total = 0;
+    for (const status of IN_FLIGHT_STATUSES) {
+      for (const r of this.opts.repos.runs.list({ account_id: accountId, status })) {
+        const key = `${r.project_id}/${r.mode}`;
+        if (!expected.has(key)) expected.set(key, this.expectedRunCost(r.project_id, r.mode as AccountMode));
+        const cost = expected.get(key);
+        if (cost) total += Math.max(0, cost - r.usage.cost_usd);
+      }
+    }
+    return total;
+  }
+
+  /**
+   * The work an account may get (VM-1808): its runs in flight (see {@link inFlightUsd}) and the ready tasks of the
+   * active projects whose dev runs may use it, each at {@link expectedTaskCost}. `queue_usd` is null when no cost
+   * history exists to price the queue; `run_usd` is the usual dev run's cost (the first such project's).
+   */
+  outlookInputs(account: Pick<Account, 'id' | 'provider'>): {
+    in_flight_usd: number;
+    queue_usd: number | null;
+    queue_tasks: number;
+    run_usd: number | null;
+  } {
+    const expected = new Map<string, number | null>();
+    const in_flight_usd = this.inFlightUsd(account.id, expected);
+    let queue_usd: number | null = 0;
+    let queue_tasks = 0;
+    let run_usd: number | null = null;
+    const tasks = this.opts.repos.tasks;
+    for (const project of this.opts.repos.projects.list()) {
+      if (project.status !== 'active') continue;
+      if (!this.forMode(project.id, account.provider, 'dev').some((a) => a.id === account.id)) continue;
+      run_usd ??= this.expectedRunCost(project.id, 'dev');
+      const ready = tasks ? tasks.list(project.id, { status: 'ready' }) : [];
+      if (!ready.length) continue;
+      const bySize = this.taskCosts(project.id);
+      for (const t of ready) {
+        queue_tasks++;
+        const c = bySize[t.size ?? 'M'];
+        queue_usd = c === null || queue_usd === null ? null : queue_usd + c;
+      }
+    }
+    return { in_flight_usd, queue_usd, queue_tasks, run_usd };
+  }
+
+  /**
+   * A task's expected dev cost by size (VM-1808): the median cost of the project's last ended dev runs whose task had
+   * that size, with at least {@link SIZE_SAMPLES_MIN} of them; else the usual dev run's cost times the size's default
+   * factor (S ½, M 1, L 2). Null without any cost history.
+   */
+  expectedTaskCost(projectId: string, size: TaskSize = 'M'): number | null {
+    return this.taskCosts(projectId)[size];
+  }
+
+  private taskCosts(projectId: string): Record<TaskSize, number | null> {
+    const base = this.expectedRunCost(projectId, 'dev');
+    const samples: Record<TaskSize, number[]> = { S: [], M: [], L: [] };
+    const tasks = this.opts.repos.tasks;
+    if (tasks) {
+      const runs = this.opts.repos.runs
+        .list({ project_id: projectId, mode: 'dev', limit: 120 })
+        .filter((r) => r.ended_at && r.usage.cost_usd > 0 && r.task_ids.length > 0);
+      const sizes = new Map(tasks.getMany([...new Set(runs.map((r) => r.task_ids[0]!))]).map((t) => [t.id, t.size]));
+      for (const r of runs) {
+        const size = sizes.get(r.task_ids[0]!);
+        if (size) samples[size].push(r.usage.cost_usd);
+      }
+    }
+    const out = {} as Record<TaskSize, number | null>;
+    for (const size of TASK_SIZES) {
+      const own = samples[size].slice(0, 20);
+      out[size] = own.length >= SIZE_SAMPLES_MIN ? median(own) : base === null ? null : base * SIZE_FACTOR[size];
+    }
+    return out;
   }
 
   /**
