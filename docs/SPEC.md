@@ -2832,6 +2832,16 @@ event's `data.placement`.
   utilization), VM-969; an implausible estimate gives way to its peers' or plan's, VM-1163; expected cost = median of
   the last runs of the project and mode, VM-968) is skipped (`<name> 5h window too full for the run (about $x of $y
   left, run about $z)`); without a reported utilization, a measured capacity or a cost history nothing is skipped.
+  Runs in flight on the account (queued with it, starting, running; VM-1808) reserve their expected cost minus what
+  they spent so far: the room left is the capacity left minus those reservations (`…, $r reserved for runs in
+  flight, …`), so parallel starts stop at the window's room instead of all hitting the limit together; a sleeping
+  session reserves nothing. Each subscription window of `GET /usage/accounts` also carries an **outlook** (VM-1808):
+  `room_usd` (capacity left minus the reservations), `in_flight_usd`, `queue_usd` (the ready tasks of the active
+  projects whose dev runs may use the account, each at its expected cost by size: the median of the project's last dev
+  runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
+  `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
+  without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
+  is VM-1809, its display VM-1810.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
