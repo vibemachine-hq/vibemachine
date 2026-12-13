@@ -212,6 +212,14 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Servers in tests bind ports 3101–3119 only (`freeTestPort()` in `packages/master/test/ports.ts`).
 - Small-host limits (the reference dev host is an 8 GB arm64 board): builds with `-j2` / `--workspace-concurrency=2`, test workers at most 3 there (the `VIBEM_TEST_WORKERS` default below 10 GiB; runs with more CPUs use them, see Commands), memory limit on every
   container, tear test stacks down, `df -h /` before big image builds.
+- Generated files and merges (VM-1742). `docs/CONFIG.md` is generated from `packages/shared/src/config/meta.ts` and
+  `schema.ts` and **never committed** (ignored; the gate's tree files check fails on a committed copy): run
+  `pnpm docs:config` to read it locally; the release and nightly workflows generate it and attach it to every release,
+  which README links. A merge that stops on it (a branch from before VM-1742 still tracks it) resolves with
+  `git rm --cached docs/CONFIG.md`. Other generated files stay committed and are regenerated, never hand-merged:
+  `pnpm-lock.yaml` (take the target's version, `pnpm install`), vitest snapshots (`__snapshots__/`: take either side,
+  `pnpm vitest run <test> -u`), the migration journal (renumber, `node scripts/migrations-check.mjs --fix`),
+  `perf/baseline.json` (take the target's version). The merge rules prompt (`merge-rules`) says the same.
 - New dependencies must be permissive (see `scripts/license-policy.json`, `CONTRIBUTING.md`).
 - `AGENTS.md` is a symlink to this file (for Codex).
 

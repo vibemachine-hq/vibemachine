@@ -18,7 +18,7 @@
 //       The body of the version's CHANGELOG.md section. Exit 1 when it is missing or empty.
 //   node scripts/release.mjs assets --tag <tag> --out <dir> [--repo owner/name] [--tasks <tasks.json>]
 //       The files of a GitHub Release: <dir>/notes.md and <dir>/assets/{install.sh, docker-compose.yml,
-//       docker-compose.release.yml, SHA256SUMS}. A tag vX.Y.Z[-rc.N] must be `v` + package.json's version (exit 1
+//       docker-compose.release.yml, CONFIG.md (generated: run `pnpm docs:config` first, VM-1742), SHA256SUMS}. A tag vX.Y.Z[-rc.N] must be `v` + package.json's version (exit 1
 //       otherwise, so a mistyped tag never publishes); its notes are the version's CHANGELOG.md section when there is
 //       one (hand-written), else generated since the previous release, written also to <dir>/changelog-section.md
 //       for CHANGELOG.md. A nightly tag X.Y.Z-nightly.YYYYMMDD gets the changes since the previous pre-release.
@@ -27,11 +27,16 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const RELEASE_FILES = ['install.sh', 'docker-compose.yml', 'docker-compose.release.yml'];
+/**
+ * Generated docs a release carries under their base name (VM-1742): never committed, so the workflow writes them
+ * first (`pnpm docs:config`). README links to the latest release's copy.
+ */
+export const RELEASE_DOCS = ['docs/CONFIG.md'];
 export const DEFAULT_REPO = 'vibemachine-hq/vibemachine';
 /** Where images.yml pushes (its NAMESPACE); forks build but never push. */
 export const IMAGE_NAMESPACE = 'ghcr.io/vibemachine-hq';
@@ -405,6 +410,12 @@ export function releaseAssets({ tag, out, root = ROOT, repo = DEFAULT_REPO, task
     copyFileSync(src, join(assets, f));
     sums.push(`${sha256(src)}  ${f}`);
   }
+  for (const f of RELEASE_DOCS) {
+    const src = join(root, f);
+    if (!existsSync(src)) throw new Error(`release doc ${f} is missing: generate it first (pnpm docs:config)`);
+    copyFileSync(src, join(assets, basename(f)));
+    sums.push(`${sha256(src)}  ${basename(f)}`);
+  }
   writeFileSync(join(assets, 'SHA256SUMS'), `${sums.join('\n')}\n`);
   writeFileSync(join(out, 'notes.md'), releaseNotes(version, body, repo, nightly ? tag : `v${version}`));
   if (section) writeFileSync(join(out, 'changelog-section.md'), section);
@@ -413,7 +424,7 @@ export function releaseAssets({ tag, out, root = ROOT, repo = DEFAULT_REPO, task
     prerelease: version.includes('-'),
     notes: join(out, 'notes.md'),
     changelog: section ? join(out, 'changelog-section.md') : null,
-    assets: [...RELEASE_FILES, 'SHA256SUMS'].map((f) => join(assets, f)),
+    assets: [...RELEASE_FILES, ...RELEASE_DOCS.map((f) => basename(f)), 'SHA256SUMS'].map((f) => join(assets, f)),
   };
 }
 

@@ -1,11 +1,13 @@
 // Tree files check (task VM-678): core dumps (by name or ELF type) and oversized files fail; ordinary files pass.
+// Generated-only files (VM-1742) fail when committed, and two settings branches that both regenerate docs/CONFIG.md
+// merge without a conflict.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { checkFiles, isElfCore } from './tree-files-check.mjs';
+import { checkFiles, GENERATED, isElfCore } from './tree-files-check.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'vibem-tree-files-test-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,6 +62,56 @@ describe('tree files check (VM-678)', () => {
     expect(problems.find((p) => p.file === 'old.pyc')?.reason).toMatch(/Python bytecode/);
     expect(problems.find((p) => p.file === 'core.38601')?.reason).toMatch(/core dump/);
     expect(problems.find((p) => p.file === 'big.txt')?.reason).toMatch(/above the/);
+  });
+
+  it('flags a committed generated file (VM-1742)', () => {
+    mkdirSync(join(dir, 'docs'), { recursive: true });
+    writeFileSync(join(dir, 'docs', 'CONFIG.md'), '# Configuration\n');
+    writeFileSync(join(dir, 'docs', 'SPEC.md'), '# Spec\n');
+    const problems = checkFiles(dir, [join(dir, 'docs', 'CONFIG.md'), join(dir, 'docs', 'SPEC.md')]);
+    expect(problems).toEqual([
+      { file: 'docs/CONFIG.md', reason: expect.stringMatching(/pnpm docs:config.*never committed/) },
+    ]);
+  });
+
+  it('two branches that both regenerate docs/CONFIG.md merge without a conflict on it (VM-1742)', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'vibem-generated-merge-'));
+    try {
+      const git = (...args) =>
+        execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], {
+          cwd: repo,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+      git('init', '-q', '-b', 'develop');
+      copyFileSync(fileURLToPath(new URL('../.gitignore', import.meta.url)), join(repo, '.gitignore'));
+      mkdirSync(join(repo, 'docs'));
+      mkdirSync(join(repo, 'src'));
+      const settings = (...keys) => keys.map((k) => `export const ${k} = 1;\n`).join('');
+      const config = (...keys) => `# Configuration\n\n${keys.map((k) => `| \`${k}\` |\n`).join('')}`;
+      writeFileSync(join(repo, 'src', 'a.ts'), settings('base'));
+      writeFileSync(join(repo, 'src', 'b.ts'), settings('base'));
+      git('add', '-A');
+      git('commit', '-q', '-m', 'base');
+      // Each branch adds a setting and regenerates the reference next to the same line, then commits everything.
+      for (const [branch, file, key] of [
+        ['a', 'a.ts', 'alpha'],
+        ['b', 'b.ts', 'beta'],
+      ]) {
+        git('checkout', '-q', '-b', branch, 'develop');
+        writeFileSync(join(repo, 'src', file), settings('base', key));
+        writeFileSync(join(repo, 'docs', 'CONFIG.md'), config('base', key));
+        git('add', '-A');
+        git('commit', '-q', '-m', `feat: ${key}`);
+      }
+      git('checkout', '-q', 'develop');
+      git('merge', '-q', '--no-edit', 'a');
+      git('merge', '-q', '--no-edit', 'b');
+      expect(git('ls-files', '--', ...GENERATED.keys())).toBe('');
+      expect(git('log', '--format=%s', '-3')).toMatch(/Merge branch 'b'/);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it('passes on this repository', () => {

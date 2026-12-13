@@ -1,7 +1,7 @@
 /**
  * The configuration reference (task VM-11): `docs/CONFIG.md`, generated from the setting metadata and defaults
- * ({@link settingsIndex}) so it never drifts from the schema. `reference.test.ts` fails when the file is stale;
- * `pnpm docs:config` writes it.
+ * ({@link settingsIndex}) so it never drifts from the schema. Not committed (VM-1742): `pnpm docs:config` writes it
+ * and the release workflows attach it to every release (`scripts/release.mjs` assets).
  */
 import { SETTING_GROUPS, settingsIndex, type SettingIndexEntry } from './meta.js';
 
@@ -38,8 +38,8 @@ export function configReference(): string {
   const out: string[] = [
     '# Configuration reference',
     '',
-    '<!-- Generated from packages/shared/src/config/meta.ts and schema.ts (task VM-11): do not edit by hand, run',
-    '     `pnpm docs:config` after changing a setting. -->',
+    '<!-- Generated from packages/shared/src/config/meta.ts and schema.ts (task VM-11) by `pnpm docs:config`: do not',
+    '     edit by hand and never commit it (VM-1742); every release carries it as an asset. -->',
     '',
     'Every setting of VibeMachine, grouped as on the Settings pages. Settings are layered: built-in defaults, then the',
     'global configuration, then a project’s own (SPEC §5). Change them in the web UI (Settings, or a project’s',
