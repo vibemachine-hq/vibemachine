@@ -147,7 +147,11 @@ export const LiveRuns = createContext<ReadonlyMap<string, LiveRun>>(new Map());
 /** Task id → open lane, for the badges on task cards and list rows (empty without lanes). */
 export const LaneContext = createContext<ReadonlyMap<string, LaneView>>(new Map());
 
-export function LaneBadge({ lane }: { lane: Pick<LaneView, 'key'> | null }) {
+/**
+ * A lane's badge. `hint` adds the glossary hint (VM-1753), a button of its own: only where the badge stands alone,
+ * never inside a button, link or clickable row (VM-1884: a nested button there broke the lane chip).
+ */
+export function LaneBadge({ lane, hint = false }: { lane: Pick<LaneView, 'key'> | null; hint?: boolean }) {
   const tone = lane ? laneTone(lane) : { color: MAIN_STREAM_COLOR, outline: false };
   const color = tone.color;
   return (
@@ -160,7 +164,7 @@ export function LaneBadge({ lane }: { lane: Pick<LaneView, 'key'> | null }) {
         ...(tone.outline ? { boxShadow: `inset 0 0 0 1px ${color}` } : {}),
       }}
     >
-      {lane ? <GlossaryTerm term="lane">{`lane ${lane.key}`}</GlossaryTerm> : 'main stream'}
+      {lane ? hint ? <GlossaryTerm term="lane">{`lane ${lane.key}`}</GlossaryTerm> : `lane ${lane.key}` : 'main stream'}
     </span>
   );
 }
@@ -578,7 +582,7 @@ export function LaneDetails({
       style={{ borderTop: `3px solid ${laneColor(lane)}` }}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <LaneBadge lane={lane} />
+        <LaneBadge lane={lane} hint />
         <b className="min-w-0 grow truncate font-semibold" title={lane.name}>
           {lane.name}
         </b>

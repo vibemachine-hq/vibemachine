@@ -178,7 +178,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <GlossaryTerm term="run mode">
             <ModePill mode={run.mode} />
           </GlossaryTerm>
-          {lane ? <LaneBadge lane={lane} /> : null}
+          {lane ? <LaneBadge lane={lane} hint /> : null}
           <RunStatusPill status={run.status} />
           <NodeDownPill node={down} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
