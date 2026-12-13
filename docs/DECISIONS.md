@@ -5269,4 +5269,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   status, so every existing owner-check path (task waiting, evidence rule, answer flow) stays one. Choices made here
   (the plan was not readable from the run): `owner` = "always owner" also refuses Take this check for the project;
   `off` only switches the routing off; only checks raised by runs are classified.
-
+- **2026-12-14 — Commands instead of agent workarounds (task VM-1769, owner request 2026-12-13).** Transcripts
+  showed curl to the GitHub API, `--json | node -e` rewrites of task text, `until … grep; sleep` loops and clones to
+  read one file. New: `vibem ci jobs <run>` and `vibem ci checks <ref>` (git ops `ci.jobs`, `ci.checks`; checks are
+  trusted only for a protected branch or release tag, like CI runs, VM-1538), `vibem repo rulesets` (op
+  `repo.rulesets`, GitHub rulesets with the organisation's), `vibem repo heads` / `vibem repo cat <repo>
+  <ref>:<path>`, `vibem task set --append-description|--append-acc` and `vibem run wait <id> --step <step>`. Choices:
+  `repo cat`/`heads` run in the CLI through the git read proxy (`git ls-remote`; a cached bare copy per repo) instead
+  of a new master endpoint — the proxy already enforces each session's read scope and audits every fetch, and it works
+  for built-in, hosted and SSH repos alike; appends are applied by the master to the stored text in the same write
+  (`append_description`/`append_acceptance` on `PATCH /tasks/:id`), so two writers cannot lose each other's text and
+  MCP's `update_task` gets them too. The controller prompts and the `vibem-protocol` and `troubleshoot-runs` skills
+  name the commands and say no curl to a provider's API; API.md has the before/after example.

@@ -1,7 +1,7 @@
 // Wait commands (task VM-809): `vibem run|node|provision|job|artifact wait` replace controllers' sleep loops. They poll
 // the API with the IO's clock (1 s, growing ×1.5 to 10 s), print each new state to stderr and the final state line to
 // stdout. Exit 0 when reached, 1 on timeout or when it can no longer be reached (a run waited for `running` ended).
-import { waitFor, waitSpecProblems, type WaitResult, type WaitSpec } from '@vibem/shared/light';
+import { RUN_WAIT_STEPS, waitFor, waitSpecProblems, type WaitResult, type WaitSpec } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { follow } from './ops.js';
@@ -39,7 +39,9 @@ export async function wait(ctx: Context, spec: WaitSpec): Promise<number> {
 export const waitCommands: Command[] = [
   {
     path: ['run', 'wait'],
-    summary: 'wait until a run ended (or is running, or has a status); exit 1 on timeout with its status',
+    summary:
+      'wait until a run ended (or is running, has a status, or a system log step finished); exit 1 on timeout with ' +
+      'its status, or when the step failed',
     args: [{ name: 'id', required: true }],
     options: {
       until: {
@@ -47,9 +49,20 @@ export const waitCommands: Command[] = [
         value: '<state>',
         description: 'ended (default: any end state) | running | a run status',
       },
+      step: {
+        type: 'string',
+        value: '<step>',
+        description: `a system log step (vibem run log <id> --system) finished: ${RUN_WAIT_STEPS.join(' | ')}`,
+      },
       timeout,
     },
-    run: (ctx) => wait(ctx, { kind: 'run', id: ctx.arg('id')!, ...opt('until', ctx.str('until')) }),
+    run: (ctx) =>
+      wait(ctx, {
+        kind: 'run',
+        id: ctx.arg('id')!,
+        ...opt('until', ctx.str('until')),
+        ...opt('step', ctx.str('step')),
+      }),
   },
   {
     path: ['node', 'wait'],

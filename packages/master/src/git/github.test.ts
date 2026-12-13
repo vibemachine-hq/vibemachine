@@ -925,6 +925,47 @@ describe('GitHubProvider (VM-16)', () => {
       expect(s.calls.at(-1)!.path).toBe('/repos/octo/shop/actions/runs/11/jobs?filter=latest&per_page=100');
     });
 
+    it('rulesets reads each ruleset with its rules; --branch keeps those GitHub applies to it; 403 → the permission (VM-1769)', async () => {
+      const detail = (id: number, name: string) => ({
+        id,
+        name,
+        target: 'branch',
+        enforcement: 'active',
+        source_type: id === 2 ? 'Organization' : 'Repository',
+        source: id === 2 ? 'octo' : 'octo/shop',
+        conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+        rules: [{ type: 'deletion' }, { type: 'pull_request', parameters: { required_approving_review_count: 1 } }],
+        bypass_actors: [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' }],
+      });
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/rulesets': () => [200, [{ id: 1 }, { id: 2 }]],
+        'GET /repos/octo/shop/rulesets/1': () => [200, detail(1, 'main')],
+        'GET /repos/octo/shop/rulesets/2': () => [200, detail(2, 'org')],
+        'GET /repos/octo/shop/rules/branches/develop': () => [200, [{ type: 'deletion', ruleset_id: 2 }]],
+      });
+      const all = await provider(s.fetchFn).rulesets('shop');
+      expect(all[0]).toEqual({
+        id: '1',
+        name: 'main',
+        target: 'branch',
+        enforcement: 'active',
+        source: 'Repository octo/shop',
+        include: ['~DEFAULT_BRANCH'],
+        exclude: [],
+        rules: [{ type: 'deletion' }, { type: 'pull_request', parameters: { required_approving_review_count: 1 } }],
+        bypass: ['RepositoryRole 5 (always)'],
+      });
+      expect(all.map((r) => r.id)).toEqual(['1', '2']);
+      expect(s.calls.find((c) => c.path.startsWith('/repos/octo/shop/rulesets?'))!.path).toBe(
+        '/repos/octo/shop/rulesets?includes_parents=true&per_page=100',
+      );
+      const dev = await provider(s.fetchFn).rulesets('shop', { branch: 'develop' });
+      expect(dev.map((r) => r.name)).toEqual(['org']);
+      const denied = scripted({ ...me, 'GET /repos/octo/shop/rulesets': () => [403, { message: 'no' }] });
+      await expect(provider(denied.fetchFn).rulesets('shop')).rejects.toThrow(/Administration: Read/);
+    });
+
     it('ciJobLog follows the redirect to the log without the token; none → null; refused → the permission', async () => {
       const calls: { url: string; auth: string | undefined; redirect: string | undefined }[] = [];
       const fetchFn: FetchLike = async (url, init) => {

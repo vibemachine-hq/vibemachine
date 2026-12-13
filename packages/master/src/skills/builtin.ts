@@ -145,6 +145,15 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   installing it yourself; it waits until it is on PATH.
 - End of run: \`vibem summary "<what moved, what is open, what comes next>"\`.
 
+## Reads without curl, clones or loops
+- CI of the project's repo: \`vibem ci ls\`, \`vibem ci jobs <run>\`, \`vibem ci logs [<run>]\`, \`vibem ci checks <ref>\`,
+  \`vibem ci wait <run>\`; rulesets: \`vibem repo rulesets [--branch b]\`. Never curl a provider's API.
+- Another repo's file or branch heads: \`vibem repo cat <repo> <ref>:<path>\`, \`vibem repo heads <repo> [pattern]\`
+  (a clone only to work in it).
+- Add to a task's text: \`vibem task set <KEY> --append-description @f\` / \`--append-acc "<text>"\` (no reading and
+  rewriting \`--json\`); one field: \`--field <name>\`.
+- Wait for a run's step: \`vibem run wait <id> --step push|merge\`, never \`until … grep\` loops.
+
 ## Errors
 - Exit code 2 = usage error (read \`--help\`); 1 = the API refused or failed - the message says why (not found,
   forbidden for this run's token, conflict: re-read the object and retry once). Do not loop on a failing command.
@@ -364,6 +373,11 @@ description: Diagnose VibeMachine runs that failed, stalled, looped, hit usage l
   provider output lines when the normalised log is unclear.
 - \`vibem task show <KEY>\` - attempts, handoffs and rejections; \`vibem history task <KEY>\` for state changes.
 - Live runs: \`vibem run top <id>\` (processes, ports, child containers).
+- System log steps (placement, container, push, merge): \`vibem run log <id> --system\`; wait for one with
+  \`vibem run wait <id> --step merge\`.
+- CI failures: \`vibem ci jobs <run>\` (each job's state and failed step), \`vibem ci logs <run>\` (highlights and
+  tails), \`vibem ci checks <ref>\` (checks of a branch or commit); code at a ref: \`vibem repo cat <repo> <ref>:<path>\`.
+  No curl to the provider's API.
 
 ## Typical causes
 - **Usage limit** - reason names the limit and reset time; the scheduler waits or falls back. Nothing to fix.

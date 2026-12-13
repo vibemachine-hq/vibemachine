@@ -72,6 +72,37 @@ describe('vibem run wait', () => {
     expect(res).toMatchObject({ outcome: 'reached', state: `run ${run.id} running`, item: { id: run.id } });
   });
 
+  it('--step: until a system log step finished (VM-1769); a failed step exits 1 at once', async () => {
+    const run = newRun('running');
+    const entry = (state: 'started' | 'ok' | 'failed', detail: string | null = null) =>
+      m.db.repos.runLog.append({
+        run_id: run.id,
+        step: 'push',
+        state,
+        at: new Date().toISOString(),
+        duration_ms: null,
+        source: 'node',
+        detail,
+        output: null,
+        hint: null,
+      });
+    entry('started');
+    const r = await vibem(['run', 'wait', run.id, '--step', 'push'], {
+      at: 2,
+      change: () => void entry('ok', 'pushed vibem/run-x'),
+    });
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(r.out).toEqual([`run ${run.id} running, step push ok: pushed vibem/run-x`]);
+    expect(r.err).toEqual([`run ${run.id} running, step push ok: pushed vibem/run-x`]);
+    entry('failed', 'remote refused');
+    const failed = await vibem(['run', 'wait', run.id, '--step', 'push']);
+    expect(failed.code).toBe(1);
+    expect(failed.err.at(-1)).toBe(
+      `vibem: can no longer be reached: run ${run.id} running, step push failed: remote refused`,
+    );
+    expect((await vibem(['run', 'wait', run.id, '--step', 'gate'])).code).toBe(2);
+  });
+
   it('stops early when the state can no longer be reached', async () => {
     const run = newRun('failed');
     const r = await vibem(['run', 'wait', run.id, '--until', 'running']);

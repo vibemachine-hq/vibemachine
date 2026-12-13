@@ -258,6 +258,64 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       },
     },
     {
+      name: 'ci.jobs',
+      kind: 'git',
+      trust: ciTrust,
+      summary: "A CI workflow run with its jobs (latest attempt): each job's state, conclusion and first failed step",
+      write: false,
+      target: 'repo',
+      args: [repoArg, { name: 'id', type: 'string', required: true, description: "the host's run id" }],
+      has: (g) => !!(g.ciRun && g.ciJobs),
+      run: async (cfg, args, t) => {
+        const g = git(cfg);
+        const run = (await g.ciRun!(repo(t), String(args.id))) ?? null;
+        return { run, jobs: run ? await g.ciJobs!(repo(t), run.id) : [] };
+      },
+    },
+    {
+      name: 'ci.checks',
+      kind: 'git',
+      trust: (result, ctx) => checksTrust(result, protectedRefs(ctx.record)),
+      summary: 'The CI checks (check runs and commit statuses) of the commit a branch, tag or sha names',
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'ref', type: 'string', required: true, description: 'branch, tag or commit sha' },
+        {
+          name: 'history',
+          type: 'boolean',
+          required: false,
+          description: 'every run of each check, not only the newest',
+        },
+      ],
+      has: (g) => !!g.commitChecks,
+      run: async (cfg, args, t) => {
+        const ref = String(args.ref).trim();
+        if (!ref) throw HttpError.badRequest('arg ref is empty', { field: 'args.ref' });
+        const res = await git(cfg).commitChecks!(repo(t), ref, { history: args.history === true });
+        return res ? { ref, ...res } : null;
+      },
+    },
+    {
+      name: 'repo.rulesets',
+      kind: 'git',
+      untrusted: false,
+      summary: "The repo's rulesets with their rules (GitHub; the organisation's that apply included)",
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'branch', type: 'string', required: false, description: 'only rulesets that apply to this branch' },
+      ],
+      has: (g) => !!g.rulesets,
+      run: (cfg, args, t) =>
+        git(cfg).rulesets!(
+          repo(t),
+          typeof args.branch === 'string' && args.branch.trim() ? { branch: args.branch.trim() } : {},
+        ),
+    },
+    {
       name: 'ci.dispatch',
       kind: 'git',
       summary: 'Start a workflow that has a manual trigger (workflow_dispatch) on a branch or tag',
@@ -304,6 +362,20 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       },
     },
   ];
+}
+
+/**
+ * The verdict on a `ci.checks` answer (VM-1769): check names and descriptions of a protected branch's or release tag's
+ * commit come from the project's own CI; any other ref's (a pull request branch) may carry outside text.
+ */
+export function checksTrust(result: unknown, refs: readonly string[]): CiTrust {
+  if (result === null) return { trusted: true, reason: 'no such ref' };
+  const ref = (result as { ref?: unknown } | null)?.ref;
+  if (typeof ref !== 'string') return { trusted: false, reason: 'CI checks of an unknown ref' };
+  if (refs.includes(ref) || /^v\d+(\.\d+)*([-+][0-9A-Za-z.-]+)?$/.test(ref)) {
+    return { trusted: true, reason: `CI checks of ${ref}` };
+  }
+  return { trusted: false, reason: `CI checks of ${ref} (not a protected branch or release tag)` };
 }
 
 /** The `inputs` arg of `ci.dispatch`: a JSON object of scalars, as the strings GitHub takes (VM-1470). */
