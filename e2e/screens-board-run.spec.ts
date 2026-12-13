@@ -1586,7 +1586,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
   );
   await step(
     page,
-    'research side mode: runs list mode, the side slot under the project header, board type filter (VM-224)',
+    'research tasks: board type filter and the runs list mode (VM-224; dev runs take them since VM-1839)',
     async () => {
       const created = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
         data: { title: 'Compare message queues for the order events', type: 'research', allow_duplicate: true },
@@ -1594,24 +1594,11 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       expect(created.ok()).toBe(true);
       const task = (await created.json()) as { id: string; key: string };
       try {
-        // The scheduler card: a research line beside the work line (the e2e master has no connected node).
-        const status = await api<{ projects: { slug: string; side?: { mode: string; state: string }[] }[] }>(
-          page,
-          '/scheduler',
-        );
-        expect(status.projects.find((p) => p.slug === 'shop')?.side?.map((s) => s.mode)).toEqual([
-          'research',
-          'design',
-        ]);
+        // VM-1839: research and design tasks go to the work slot's dev runs, so a ready research task opens no side
+        // line (side lines show only recorded research/design runs and design variants).
         await page.goto(`${base()}/projects/shop/board?type=research`);
         await settle(page);
-        // Folded into the summary by default (VM-737): expand it.
-        await page.getByTestId('project-scheduler-toggle').filter({ visible: true }).click();
-        await expect(page.locator('[data-testid="project-side-line"][data-mode="research"]')).toContainText(
-          'Research ·',
-        );
-        // Design has no ready task here: its idle slot is not shown (VM-521).
-        await expect(page.locator('[data-testid="project-side-line"][data-mode="design"]')).toHaveCount(0);
+        await expect(page.locator('[data-testid="project-side-line"]')).toHaveCount(0);
         // Board: only research tasks.
         // The type filter shows as a removable chip (VM-1441: the select lives in the Filters popover).
         await expect(page.getByRole('button', { name: 'Remove filter Type: research' })).toBeVisible();

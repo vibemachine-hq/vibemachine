@@ -1,0 +1,62 @@
+{
+  "lane": {
+    "label": "lane",
+    "description": "A lane groups tasks that can be worked on in parallel. Its paths and run limit help keep related work together."
+  },
+  "cycle": {
+    "label": "cycle",
+    "description": "A cycle is one pass through development, merge and test work. The next cycle starts after the current work is merged and checked."
+  },
+  "work cycle mode": {
+    "label": "work cycle mode",
+    "description": "This setting controls whether development, merge and test runs happen in ordered phases or overlap. Direct mode keeps phases separate; parallel mode runs available work together."
+  },
+  "run mode": {
+    "label": "run mode",
+    "description": "A run mode tells an agent what kind of session to perform. Development changes code, testing checks it, and merge integrates reviewed work."
+  },
+  "guard": {
+    "label": "guard",
+    "description": "A guard is a check that can stop work when a required condition is not met. The message explains what needs attention."
+  },
+  "gate": {
+    "label": "gate",
+    "description": "The gate is the project's automated quality check. It runs the required checks before work can be merged."
+  },
+  "pipeline": {
+    "label": "pipeline",
+    "description": "A pipeline is a sequence of steps that builds, tests or deploys project software. Each step reports its result."
+  },
+  "workshop": {
+    "label": "workshop",
+    "description": "A workshop is a temporary project workspace for trying an idea or exploring code. You can promote it to a product project when it is ready."
+  },
+  "owner check": {
+    "label": "owner check",
+    "description": "An owner check asks you to confirm something that an agent cannot verify itself. Its instructions explain what to inspect."
+  },
+  "diagnosis": {
+    "label": "diagnosis",
+    "description": "A diagnosis gathers checks about the master, nodes and project setup. It helps explain why a run cannot start or finish."
+  },
+  "controller": {
+    "label": "controller",
+    "description": "A controller is the project's planning assistant. You can chat with it to shape work and answer questions."
+  },
+  "node": {
+    "label": "node",
+    "description": "A node is a machine connected to the master that runs agent sessions. A project can use one or several nodes."
+  },
+  "account": {
+    "label": "account",
+    "description": "An account is a provider login that an agent can use for coding work. Its availability and usage limits affect which runs can start."
+  },
+  "integration": {
+    "label": "integration",
+    "description": "An integration connects VibeMachine to an external service. Examples include git hosting, notifications and identity providers."
+  },
+  "pre-merge gate": {
+    "label": "pre-merge gate",
+    "description": "A pre-merge gate checks a change before it is merged. It can require selected checks or approvals to pass first."
+  }
+}

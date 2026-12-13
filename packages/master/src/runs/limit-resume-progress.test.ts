@@ -1,17 +1,16 @@
-// VM-1721 bug hunt, wave 2 (runs2): a work run kept on a usage limit and resumed (VM-1677) gets a new `started_at`
-// from the resumed segment's `run.status` (dispatch.ts onStatus), so the stall monitor (SPEC §6.4, task 49) only counts
-// what the run did *after* the resume: a test run that verified its tasks before the limit and only wrote its summary
-// after it ends with `progress: false` and counts towards a project stall.
-import type { Project, Run } from '../../../../packages/shared/src/index.js';
-import { Redactor } from '../../../../packages/shared/src/index.js';
+// A work run kept on a usage limit and resumed (VM-1677) gets a new `started_at` from the resumed segment's
+// `run.status` (dispatch.ts onStatus); the stall monitor (SPEC §6.4, task 49) still counts what the run did before the
+// limit (VM-1805, found by bug hunt VM-1721): a test run that verified its tasks before the limit made progress.
+import type { Project, Run } from '@vibem/shared';
+import { Redactor } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { NodeRunDispatcher } from '../../../../packages/master/src/runs/dispatch.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { StallMonitor } from '../../../../packages/master/src/runs/stall.js';
+import { memoryDb } from '../../test/db.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { NodeRunDispatcher } from './dispatch.js';
+import { RunService } from './service.js';
+import { StallMonitor } from './stall.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -90,6 +89,7 @@ it('a resumed kept run keeps the progress it made before its usage limit', async
   } as never);
   const ended = runs.end(mdb.repos.runs.get(run.id)! as Run, 'succeeded', 'done', `node:${nodeId}`);
   const stall = new StallMonitor({ repos: mdb.repos });
-  // BUG: started_at moved to the resume, so the verify before the limit is not seen: progress false.
+  // started_at moved to the resume; the verify before the limit still counts.
+  expect(Date.parse(mdb.repos.runs.get(run.id)!.started_at!)).toBeGreaterThan(Date.now());
   expect(stall.recordProgress(ended)).toBe(true);
 });

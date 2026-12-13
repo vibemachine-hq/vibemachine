@@ -1508,7 +1508,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     },
   );
 
-  await step(page, 'settings: guard level and the run guards as a default with exceptions (VM-1684)', async () => {
+  await step(page, 'settings: guard level and the run guards as exceptions only (VM-1684, VM-1729)', async () => {
     const w = watch(page);
     await page.goto(`${base()}/settings?setting=guards.level`);
     await settle(page);
@@ -1517,13 +1517,18 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await expect(
       level.getByRole('radio', { name: 'strict' }).or(level.getByRole('option', { name: 'strict' })),
     ).toHaveCount(1);
-    // The run guards fold into a default per key; the modes with other built-in limits stay as exceptions. They are
-    // Advanced keys and the deep link to the Basic guards.level keeps Basic, so switch to Advanced first.
+    // VM-1729: the level stands for every run guard number no layer sets, so even Advanced shows none of them (the
+    // seed sets none); a number a layer sets would show as an exception. The deep link to the Basic guards.level
+    // keeps Basic, so switch to Advanced first.
     await page.goto(`${base()}/settings?setting=guards.level&advanced=1`);
     await settle(page);
-    await expect(page.locator('[data-setting="guards.run.default.api_calls"]')).toContainText('API calls per run');
-    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toHaveCount(1);
+    await expect(level).toContainText('Guard level');
+    await expect(page.locator('[data-setting^="guards.run."]')).toHaveCount(0);
     await check(page, w, info, 'vm1684-guard-level');
+    // A deep link to one number still opens its row (the way to add an exception besides the CLI).
+    await page.goto(`${base()}/settings?setting=guards.run.merge.api_calls&advanced=1`);
+    await settle(page);
+    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toContainText('API calls per merge run');
   });
 
   await step(

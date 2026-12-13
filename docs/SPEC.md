@@ -968,7 +968,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   `dedup_key` `notice-lane:<lane id>`): the run context of the lane's dev runs lists it under "Heads-ups for lane <K>"
   until a run of the lane is merged (`run.merged` after the notice). Events `notice.created` (audit) and
   `inbox.created`. Heads-ups and information are notices, not controller requests (the run protocol says so).
-- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day, built by code
+- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day (not on the day
+  of the owner setup, VM-1854), built by code
   from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
   down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
   conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
@@ -3599,7 +3600,7 @@ routing stays in Settings.
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
   is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
-  setup code** (16 base32 characters, printed as a warning in the master log on every start while no password exists, or
+  setup code** (16 base32 characters, printed as a plain `Setup code: …` line to stderr and as a warning in the master log on every start while no password exists, or
   fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
   (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
   new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
@@ -3609,7 +3610,7 @@ routing stays in Settings.
   the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
   on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
   when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
-  'setup code'` (Compose) and `journalctl -u vibemachine-master | grep 'setup code'` (native, whose installer prints the
+  'Setup code:'` (Compose) and `journalctl -u vibemachine-master | grep 'Setup code:'` (native, whose installer prints the
   machine's address and the code itself). **Guided first run** (VM-1657, owner
   decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
   5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
@@ -4238,7 +4239,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
   `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
-  configured directory.
+  configured directory; with none yet it stays ok while the master is younger (since the owner setup) than its first
+  scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
   **Parts** (VM-1530, manifest format 2): a backup may hold a subset of the parts `database` (with `doctor.json`),
   `vault_key`, `tls`, `git` (all repos, or chosen ones: then only `git/repos/<name>.git`, without the shared token
   file), `artifacts`, `transcripts`, `registry`, `node`. `POST /backup {parts?, repos?}` / `vibem backup --only
@@ -4355,7 +4357,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
   table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
   result merged or fast-forward). Periods are whole hours (a start inside an hour counts it). CLI: `vibem usage
-  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. Task, run, lane and milestone groups carry a
+  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`; `vibem usage limits` (VM-1811) lists per account the
+  work runs that ended `limited` per day and week, the time kept sessions waited on a limit and the minutes at the
+  limit (`GET /usage/accounts` `limited_runs`; per project in `vibem cycle stats`). Task, run, lane and milestone groups carry a
   `context` for links (their project; a task its title; a run its mode, status, first task and task count, lane and
   account). The Usage page's **Where the money goes** section (task VM-1009) shows them for the range: the cost split
   between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project, mode,
@@ -5000,19 +5004,20 @@ preview --blocks` / `PromptPreview.context` list the providers with their budget
 
 ### 17.18 Entity history and undo (owner 2026-11-25)
 Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations
-and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
+and project settings is kept (`entity_history {entity, id, version, data, actor, reason?, event_seq, at}`,
 written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
 version** (a new version, never destructive; a task's status is not written back directly but moved through the
 state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
 `If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
 changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
+A config PATCH may carry `why` in `X-Vibem-Call-Context`; the master stores it as the optional `reason` on that config history version.
 A revert of a config layer or of a project's `config_overrides` follows the rules of `PATCH /config` (VM-603): owner-only
 keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
 and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
 `POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
 Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
-consecutive versions (key, before → after, who, when; newest first) with a Revert on each key's newest change, and
+consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
 a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
 config PATCH (If-Match), not a layer revert, so it has the rights of an edit.
 

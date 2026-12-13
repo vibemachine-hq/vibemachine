@@ -1,18 +1,17 @@
-// VM-1721 bug hunt, wave 2 (runs2): the resume of a work run kept on a usage limit (VM-1677) sends the node the
-// mode's *current* config `max_run_minutes`, not the run's limit: the owner's live time-limit change
-// (`control.max_run_minutes`, `POST /runs/:id/control {action: time_limit}`) and the limit fixed at start
-// (`stamps.max_run_minutes`, VM-171) are dropped. The node then times the resumed session out at the config value
-// while the master's deadline (`runDeadline`/`too_late_in_run`, the run page) still uses the owner's value.
-import type { NodeRunStartMessage, Project, Run } from '../../../../packages/shared/src/index.js';
-import { Redactor } from '../../../../packages/shared/src/index.js';
+// The resume of a work run kept on a usage limit (VM-1677) sends the node the run's time limit by the runDeadline rule
+// (VM-1804, found by bug hunt VM-1721): the owner's live change (`control.max_run_minutes`, `POST /runs/:id/control
+// {action: time_limit}`), else the limit fixed at start (`stamps.max_run_minutes`, VM-171) — never today's config, so
+// the node and the master's deadline (`too_late_in_run`, the run page) agree.
+import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
+import { Redactor } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { NodeRunDispatcher } from '../../../../packages/master/src/runs/dispatch.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
-import { runDeadline } from '../../../../packages/master/src/tasks/deadline.js';
+import { memoryDb } from '../../test/db.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { runDeadline } from '../tasks/deadline.js';
+import { NodeRunDispatcher } from './dispatch.js';
+import { RunService } from './service.js';
 
 let mdb: MasterDatabase;
 let project: Project;
@@ -54,7 +53,8 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-it("a resumed kept session keeps the run's time limit (owner's live change, else the limit at start)", async () => {
+/** A dev run started, running with `stamps`/`control`, then kept on a usage limit and resumed; returns it. */
+async function keptAndResumed(set: { stamps: object; control?: object }): Promise<Run> {
   const run = mdb.repos.runs.create({
     project_id: project.id,
     mode: 'dev',
@@ -65,13 +65,11 @@ it("a resumed kept session keeps the run's time limit (owner's live change, else
   } as never) as Run;
   await dispatcher.start(run);
   expect(sent[0]!.max_run_minutes).toBe(120);
-  // Running; the owner raised its limit to 240 min on the run page (time_limit control).
   mdb.repos.runs.update(run.id, {
     status: 'running',
     started_at: '2026-12-12T10:00:00.000Z',
     session_ref: 'S1',
-    stamps: { max_run_minutes: 120 },
-    control: { paused_at: null, max_run_minutes: 240, cpus: null, memory_mb: null },
+    ...set,
   } as never);
   // Limited after working, the node keeps the session (VM-1677).
   dispatcher.onExit(nodeId, {
@@ -87,8 +85,20 @@ it("a resumed kept session keeps the run's time limit (owner's live change, else
   } as never);
   expect(mdb.repos.runs.get(run.id)!.status).toBe('idle');
   await runs.resumeLimited(mdb.repos.runs.get(run.id)! as Run, 'The usage limit reset; continue.', 'system');
-  const deadline = runDeadline(mdb.repos, project, mdb.repos.runs.get(run.id)! as Run)!;
-  expect(deadline.limit_minutes).toBe(240);
-  // BUG: the node gets 120 (the config), so it stops the session at 120 min while the master says 240.
-  expect(sent.at(-1)!.max_run_minutes).toBe(240);
+  return mdb.repos.runs.get(run.id)! as Run;
+}
+
+it("a resumed kept session keeps the owner's live time limit", async () => {
+  const run = await keptAndResumed({
+    stamps: { max_run_minutes: 120 },
+    control: { paused_at: null, max_run_minutes: 240, cpus: null, memory_mb: null },
+  });
+  expect(runDeadline(mdb.repos, project, run)!.limit_minutes).toBe(240);
+  expect(sent.at(-1)).toMatchObject({ resume_session: 'S1', max_run_minutes: 240, warn_before_minutes: 15 });
+});
+
+it('without an owner change it keeps the limit fixed at start, not the config', async () => {
+  const run = await keptAndResumed({ stamps: { max_run_minutes: 40 } });
+  expect(runDeadline(mdb.repos, project, run)!.limit_minutes).toBe(40);
+  expect(sent.at(-1)).toMatchObject({ resume_session: 'S1', max_run_minutes: 40, warn_before_minutes: 10 });
 });

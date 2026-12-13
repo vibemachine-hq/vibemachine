@@ -102,7 +102,9 @@ export class Context {
         // Task 147: a controller repeats a destructive call with the owner's approval (inbox item id).
         ...confirmHeader(typeof values.confirm === 'string' ? values.confirm : io.env.VIBEM_CONFIRM),
         // VM-1767: in a session, what the owner reads on the owner_action card the master files for an owner-only call.
-        ...(io.env.VIBEM_RUN_ID && !command.list && !isShow(command) ? this.callContextHeader() : {}),
+        ...(typeof values.why === 'string' || (io.env.VIBEM_RUN_ID && !command.list && !isShow(command))
+          ? this.callContextHeader()
+          : {}),
       },
     });
   }

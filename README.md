@@ -56,7 +56,7 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
 The script is short and commented: read it first if you like
 ([`install.sh`](https://github.com/vibemachine-hq/vibemachine/blob/main/install.sh)). It installs the latest release
 (its checksummed bundle, or its images from GHCR), starts the master on port 3100 and prints its URL and a setup code
-(standalone: also `journalctl -u vibemachine-master | grep 'setup code'`). Open the URL, enter the
+(standalone: also `journalctl -u vibemachine-master | grep 'Setup code:'`). Open the URL, enter the
 setup code, choose the owner password and follow the setup (provider accounts, git hosting, first project).
 
 - Installing step by step, from source and every environment variable: [`docs/INSTALL.md`](docs/INSTALL.md)
@@ -78,7 +78,7 @@ export VIBEM_RUN_MASTER_URL=http://<this machine's LAN IP>:3100   # how run cont
 mkdir -p "$VIBEM_NODE_DATA_DIR" && chmod 700 "$VIBEM_NODE_DATA_DIR"
 docker build -t vibemachine-run:latest -f images/vibemachine-run/Dockerfile .   # the run image agents work in
 docker compose -p vibem --profile master up -d --build
-docker logs vibem-master-1 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'Setup code:'
 ```
 
 If your user id is not 1000, hand the data volume to it once as `scripts/lib/compose-host.sh`
@@ -122,6 +122,7 @@ More in [`docs/OPERATIONS.md`](docs/OPERATIONS.md) (restoring on a new machine, 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md) — milestones and their acceptance checks
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — design decisions and their reasons
 - [`docs/DESIGN.md`](docs/DESIGN.md) — UI design system and screens ([`docs/design/`](docs/design/) mockups)
+- [`docs/GLOSSARY.md`](docs/GLOSSARY.md) — plain-language explanations for product terms, shared with the web UI
 - [`docs/SECURITY.md`](docs/SECURITY.md) — threat model, controls and security testing
 - [`docs/EXTENDING.md`](docs/EXTENDING.md) — adapters, skills, MCP servers and tools
 - [`docs/INSTALL.md`](docs/INSTALL.md) — installing the master; [`docs/OPERATIONS.md`](docs/OPERATIONS.md) — upgrades,

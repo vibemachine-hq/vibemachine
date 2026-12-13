@@ -12,7 +12,7 @@ It downloads the release's bundle for this machine (`vibemachine-<version>-linux
 inside), checks its `.sha256`, installs Docker Engine for the run containers (Debian/Ubuntu `docker.io`; `--no-docker`
 skips it: runs then use the host runtime, systemd units with weaker isolation) and installs and starts
 `vibemachine-master` (the master with its in-process node, port 3100), then prints its address and the one-time setup
-code (later: `journalctl -u vibemachine-master | grep 'setup code'`). Options, paths, upgrades and `vibem self-update`:
+code (later: `journalctl -u vibemachine-master | grep 'Setup code:'`). Options, paths, upgrades and `vibem self-update`:
 [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md). Releases carry bundles since v0.5.1.
 
 **With Docker Compose:** the master and its node as containers.
@@ -62,6 +62,10 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
   install; credentials stay on the node's data directory and are never put into images.
 - Your user in the `docker` group (or `sudo` for the docker commands below).
+
+If the installer finds an older Docker Engine or Compose plugin, upgrade from Docker's official packages at
+[`docs.docker.com/engine/install`](https://docs.docker.com/engine/install/) (remove conflicting distro packages such
+as `docker.io` first), then re-run it. Or install the standalone bundle with `--native` as shown above.
 
 ## 1. Released images or the source
 
@@ -147,14 +151,14 @@ Released images (pulls the images of `VIBEM_TAG`, builds nothing):
 
 ```sh
 docker compose -p vibem --profile master up -d
-docker logs vibem-master-1 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'Setup code:'
 ```
 
 From source (builds the `vibemachine:dev` image first):
 
 ```sh
 docker compose -p vibem --profile master up -d --build
-docker logs vibem-master-1 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'Setup code:'
 ```
 
 Either way the container is `vibem-master-1` (memory limit 512 MB, `VIBEM_MEM_LIMIT`). The log line shows the one-time

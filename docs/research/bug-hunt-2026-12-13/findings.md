@@ -48,8 +48,8 @@ VM-1767 and VM-1759. No product code was changed.
 | VM-1793 | P3 | Run follow-ups (vibem followup) | Run follow-ups wait for ever when their trigger task is cancelled or deleted | `repro/inbox-followup-never-cancelled.test.ts (test 2)` |
 | VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | fixed; test in `packages/master/src/git/read-proxy-upload-pack.test.ts` |
 | VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | fixed; test in `packages/master/src/pipelines/rerun-disabled.test.ts` |
-| VM-1804 | P3 | Runs / time limits × kept sessions | Resuming a kept session sends the config time limit, dropping the owner's live change and the limit fixed at start | `repro/runs2-limit-resume-time-limit.test.ts` |
-| VM-1805 | P3 | Runs / stall monitor × kept sessions | A resumed kept run loses the progress it made before its usage limit and can count as a run without progress | `repro/runs2-limit-resume-progress.test.ts` |
+| VM-1804 | P3 | Runs / time limits × kept sessions | Resuming a kept session sends the config time limit, dropping the owner's live change and the limit fixed at start | `packages/master/src/runs/limit-resume-time-limit.test.ts` (fixed) |
+| VM-1805 | P3 | Runs / stall monitor × kept sessions | A resumed kept run loses the progress it made before its usage limit and can count as a run without progress | `packages/master/src/runs/limit-resume-progress.test.ts` (fixed) |
 | VM-1807 | P3 | Inbox / stale sweep and gates | The stale sweep resolves an approval whose gate has a hook one hour after its run ended, so the owner can no longer approve it | fixed; test in `packages/master/test/inbox-stale.test.ts` |
 
 ## Leads from the owner and the controller
@@ -246,7 +246,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Runs / time limits × kept sessions, P3
 - **Symptom and evidence:** An owner who extended a run's limit sees the resumed segment killed early; the run page and too_late_in_run disagree with what the node enforces; a config change since the start silently applies.
 - **Where:** packages/master/src/runs/dispatch.ts:1487 payload() takes max_run_minutes from config; resume() (:454) reuses payload() unchanged; the master deadline uses control ?? stamps ?? config (tasks/deadline.ts:46)
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/runs2-limit-resume-time-limit.test.ts` — fails with: expected 120 to be 240 (runDeadline says 240)
+- **Repro:** fixed by VM-1804; the test moved to `packages/master/src/runs/limit-resume-time-limit.test.ts` ("keeps the owner's live time limit")
 - **Expected:** VM-171 (limit-drift.ts): the limit is fixed at start; only the owner's live time_limit moves it.
 - **Fix hint:** In resume() set max_run_minutes (and warn_before_minutes) by the runDeadline rule.
 
@@ -255,7 +255,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Runs / stall monitor × kept sessions, P3
 - **Symptom and evidence:** Test runs (no commits) that were kept on a limit and resumed count as runs without progress; three in a row pause the project 60 min with a blocked item.
 - **Where:** packages/master/src/runs/dispatch.ts:569 onStatus overwrites started_at on every move to running (also resumes); runs/stall.ts:62 recordProgress counts task/memory events since started_at only
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/runs2-limit-resume-progress.test.ts` — fails with: expected false to be true
+- **Repro:** fixed by VM-1805; the test moved to `packages/master/src/runs/limit-resume-progress.test.ts`
 - **Expected:** SPEC §6.4 / task 49: progress = the run changed tasks; VM-1677: the transcript continues, it is the same run.
 - **Fix hint:** Keep the first started_at on resume (segment start stored separately) or let recordProgress use the first start.
 

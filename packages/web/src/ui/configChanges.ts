@@ -15,6 +15,7 @@ export interface ConfigChange {
   /** The layer's value after (undefined = removed from this layer). */
   after: unknown;
   actor: string;
+  reason?: string | null;
   at: string;
   /** The version the change made. */
   version: number;
@@ -62,7 +63,7 @@ export function configChanges(entries: readonly HistoryEntry[], limit = 50): Con
       const before = a.get(path);
       const after = b.get(path);
       if (JSON.stringify(before) === JSON.stringify(after)) continue;
-      out.push({ path, before, after, actor: entry.actor, at: entry.at, version: entry.version });
+      out.push({ path, before, after, actor: entry.actor, reason: entry.reason, at: entry.at, version: entry.version });
     }
   }
   return out.slice(0, limit);
@@ -78,10 +79,10 @@ export function isLatest(changes: readonly ConfigChange[], change: ConfigChange)
   return changes.find((c) => c.path === change.path) === change;
 }
 
-/** Who made a change, in words: owner, global controller, controller, run <id tail>, automation, migration, … */
+/** Who made a change, in words: owner, Controller, project controller, run <id tail>, automation, migration, … (VM-1599) */
 export function changedBy(actor: string): string {
-  if (actor === 'controller:global') return 'global controller';
-  if (actor.startsWith('controller:')) return 'controller';
+  if (actor === 'controller:global') return 'Controller';
+  if (actor.startsWith('controller:')) return 'project controller';
   if (actor.startsWith('run:')) return `run ${actor.slice(4).slice(-6)}`;
   if (actor.startsWith('automation:')) return 'automation';
   if (actor === 'system:config-migration') return 'migration';

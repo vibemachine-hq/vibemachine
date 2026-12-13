@@ -116,6 +116,24 @@ describe('jobs page (task 375)', () => {
     expect(render('/activity/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
   });
 
+  it('shows a queued job next attempt as relative time with a formatted local timestamp on hover', () => {
+    const next = new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString();
+    const queued = {
+      ...base,
+      id: '01JJOB000000000000000QUEUED',
+      kind: 'mcp_install',
+      status: 'queued',
+      started_at: null,
+      next_attempt_at: next,
+      progress: { percent: 0, message: '' },
+    } as unknown as Job;
+    const html = render('/activity/jobs?job=01JJOB000000000000000QUEUED', [queued]);
+    expect(html).toContain('Next attempt');
+    expect(html).toContain('in 23 h');
+    expect(html).not.toContain('PM');
+    expect(html).not.toContain('AM');
+  });
+
   it('helpers', () => {
     expect(matchesStatus({ status: 'cancelled' }, 'done')).toBe(true);
     expect(matchesStatus({ status: 'queued' }, 'running')).toBe(false);

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { buildApp } from './app.js';
@@ -16,9 +16,18 @@ import { memoryDb } from '../test/db.js';
 import { listenOnTestPort } from '../test/ports.js';
 
 let app: FastifyInstance | undefined;
+let stderrLines: string[] = [];
+beforeEach(() => {
+  stderrLines = [];
+  vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
+    stderrLines.push(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString());
+    return true;
+  });
+});
 afterEach(async () => {
   await app?.close();
   app = undefined;
+  vi.restoreAllMocks();
 });
 
 async function make(now?: () => number): Promise<FastifyInstance> {
@@ -110,6 +119,7 @@ describe('master app', () => {
   it('prints a generated setup code while setup is pending, never a configured one (task 239)', async () => {
     const capture = async (vars: Record<string, string>) => {
       const lines: string[] = [];
+      const stderrStart = stderrLines.length;
       const destination = new Writable({
         write(chunk: Buffer, _enc, cb) {
           lines.push(chunk.toString());
@@ -124,13 +134,29 @@ describe('master app', () => {
       });
       await a.close();
       db.close();
-      return lines.join('');
+      return { log: lines.join(''), stderr: stderrLines.slice(stderrStart).join('') };
     };
     const generated = await capture({});
-    expect(generated).toMatch(/first-run setup pending: setup code [0-9A-Z]{4}(-[0-9A-Z]{4}){3} /);
+    expect(generated.log).toMatch(/first-run setup pending: setup code [0-9A-Z]{4}(-[0-9A-Z]{4}){3} /);
+    expect(generated.stderr).toMatch(/^Setup code: [0-9A-Z]{4}(-[0-9A-Z]{4}){3}\n$/);
     const configured = await capture({ VIBEM_SETUP_CODE: 'configured-code-4242' });
-    expect(configured).toContain('VIBEM_SETUP_CODE');
-    expect(configured).not.toContain('configured-code-4242');
+    expect(configured.log).toContain('VIBEM_SETUP_CODE');
+    expect(configured.log).not.toContain('configured-code-4242');
+    expect(configured.stderr).toBe('');
+  });
+
+  it('includes the install kind in first-run setup data', async () => {
+    const db = memoryDb();
+    const a = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_INSTALL_KIND: 'native' }),
+      logger: pino({ level: 'silent' }),
+      db,
+    });
+    const response = await a.inject({ method: 'GET', url: '/api/v1/auth/setup' });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({ install_kind: 'native' });
+    await a.close();
+    db.close();
   });
 
   it('uses the error format for unknown routes', async () => {

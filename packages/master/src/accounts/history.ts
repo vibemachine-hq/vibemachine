@@ -22,6 +22,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { AccountSampleRow } from '../db/repositories/account-samples.js';
+import { LIMIT_WAIT_LOOKBACK_MS, limitedRuns, type LimitedRunRow, type LimitWaitRow } from '../runs/limited-runs.js';
 import { historyWindow } from '../usage/period.js';
 
 export const ACCOUNT_SAMPLE_MS = 5 * 60_000;
@@ -46,7 +47,7 @@ export interface OutlookInputs {
 }
 
 export interface AccountHistoryOptions {
-  repos: Pick<Repositories, 'accounts' | 'accountSamples'>;
+  repos: Pick<Repositories, 'accounts' | 'accountSamples'> & Partial<Pick<Repositories, 'cycleStats'>>;
   /** Runs in flight and the ready queue per account (VM-1808); without it windows carry no outlook. */
   outlook?: (account: Account) => OutlookInputs | undefined;
   now?: () => number;
@@ -108,6 +109,14 @@ export class AccountHistory {
     }
   }
 
+  /** Ended work runs and limit waits of every project in the period (VM-1811); undefined without the read side. */
+  private limitedRows(since: string, until: string): { runs: LimitedRunRow[]; waits: LimitWaitRow[] } | undefined {
+    const repo = this.opts.repos.cycleStats;
+    if (!repo) return undefined;
+    const from = new Date(Date.parse(since) - LIMIT_WAIT_LOOKBACK_MS).toISOString();
+    return { runs: repo.limitedRunRows(null, since, until), waits: repo.limitWaitRows(null, from, until) };
+  }
+
   /** `GET /usage/accounts`. */
   report(query: AccountUsageQuery = {}): AccountUsageReport {
     const now = this.now();
@@ -122,10 +131,26 @@ export class AccountHistory {
       list.push(r);
       rows.set(r.account_id, list);
     }
+    const limited = this.limitedRows(since, until);
     const accounts = (this.opts.repos.accounts.list() as Account[])
       .slice()
       .sort((a, b) => a.provider.localeCompare(b.provider) || a.priority - b.priority || a.name.localeCompare(b.name))
-      .map((a) => accountUsage(a, rows.get(a.id) ?? [], step, now, this.outlookOf(a)));
+      .map((a) => ({
+        ...accountUsage(a, rows.get(a.id) ?? [], step, now, this.outlookOf(a)),
+        ...(limited
+          ? {
+              limited_runs: limitedRuns(
+                { since, until },
+                {
+                  runs: limited.runs.filter((r) => r.account_id === a.id),
+                  waits: limited.waits.filter((w) => w.account_id === a.id),
+                },
+                now,
+                false,
+              ),
+            }
+          : {}),
+      }));
     return { range, since, until, step_s: step / 1000, accounts };
   }
 }

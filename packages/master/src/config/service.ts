@@ -113,6 +113,8 @@ export interface ConfigServiceOptions {
 /** `?force=1` on a config patch (task VM-117): save run limits no node fits, with a warning. */
 export interface ConfigPatchOptions {
   force?: boolean;
+  /** Optional explanation recorded alongside this layer's history version. */
+  reason?: string;
   /** The owner confirmed dangerous permission grants (task VM-900, `?confirm_danger=1`). */
   confirmDanger?: boolean;
 }
@@ -609,7 +611,7 @@ export class ConfigService {
       this.modeProvidersCheck(paths, { global: next as ConfigOverrides });
       const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
       if (paths.length > 0) {
-        this.repos.config.put(next);
+        this.repos.config.put(next, opts.reason);
         this.opts.events?.publish({
           type: 'config.changed',
           actor,
@@ -863,7 +865,7 @@ export class ConfigService {
       ];
       let updated = current;
       if (paths.length > 0) {
-        updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;
+        updated = this.repos.projects.update(project.id, { config_overrides: next }, opts.reason) ?? current;
         this.opts.events?.publish({
           type: 'config.changed',
           project_id: project.id,

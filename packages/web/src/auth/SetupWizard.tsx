@@ -12,8 +12,6 @@
  * open across a reload until it is finished or skipped; the dashboard checklist takes over from there.
  */
 import {
-  isSshRemoteUrl,
-  repoRemoteProblem,
   type Account,
   type AuthMe,
   type AuthSetupInfo,
@@ -24,12 +22,14 @@ import {
 } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from '../pages/AccountAdd.js';
+import { loginConfirmed } from '../pages/AccountLogins.js';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
+import { FinishLoginDialog } from '../pages/FirstRunChecklist.js';
 import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
-import { TemplatePicker, useTemplates } from '../pages/templates/Templates.js';
+import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from '../pages/FirstProjectFields.js';
 import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
 import { Logo } from '../shell/Logo.js';
 import { SecretField } from '../ui/SecretField.js';
@@ -49,6 +49,17 @@ const STEPS = [
 ] as const;
 /** The step that sends the setup request; the steps after it run signed in (VM-1657). */
 const SETUP_STEP = 3;
+const ACCOUNT_STEP = SETUP_STEP + 1;
+
+/**
+ * How the stepper marks step `i` while on `step` (VM-1855): the code is only `entered` (the server checks it at the
+ * finish), a skipped step — or the AI account step left without a confirmed login — is `skipped`, never `done`.
+ */
+export function stepMark(i: number, step: number, skipped: ReadonlySet<number>): 'entered' | 'done' | 'skipped' | null {
+  if (i >= step) return null;
+  if (i === 0) return 'entered';
+  return skipped.has(i) ? 'skipped' : 'done';
+}
 
 /** Session flag (VM-1657): setup is done, the guided steps 5–6 are still open. */
 export const GUIDED_KEY = 'vm-guided-setup';
@@ -66,6 +77,69 @@ function setGuided(on: boolean): void {
   } catch {
     // No session storage: the guided steps end with a reload.
   }
+}
+
+/**
+ * The setup steps entered so far (VM-1858): a reload or a phone switching apps keeps them for this tab. Never the
+ * password, never a token; dropped once setup succeeded.
+ */
+export const DRAFT_KEY = 'vm-setup-draft';
+export interface SetupDraft {
+  step: number;
+  code: string;
+  tools: string[] | null;
+  pick: GitPick | null;
+  gitea: { url: string; owner: string };
+  defaults: SetupDefaults | null;
+}
+
+function draftStorage(): Storage | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** The saved draft, or null (none, unreadable, another shape). */
+export function loadDraft(storage: Storage | null = draftStorage()): SetupDraft | null {
+  try {
+    const raw = storage?.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Partial<SetupDraft>;
+    if (typeof d.step !== 'number' || typeof d.code !== 'string') return null;
+    return {
+      step: d.step,
+      code: d.code,
+      tools: Array.isArray(d.tools) ? d.tools.filter((t): t is string => typeof t === 'string') : null,
+      pick: typeof d.pick === 'string' ? (d.pick as GitPick) : null,
+      gitea: {
+        url: typeof d.gitea?.url === 'string' ? d.gitea.url : '',
+        owner: typeof d.gitea?.owner === 'string' ? d.gitea.owner : '',
+      },
+      defaults: d.defaults && typeof d.defaults === 'object' ? d.defaults : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveDraft(draft: SetupDraft | null, storage: Storage | null = draftStorage()): void {
+  try {
+    if (draft) storage?.setItem(DRAFT_KEY, JSON.stringify(draft));
+    else storage?.removeItem(DRAFT_KEY);
+  } catch {
+    // No session storage: a reload starts over.
+  }
+}
+
+/**
+ * The step a restored draft opens on: the password is never kept, so anything past the password step comes back on
+ * it (with the code and every choice in place).
+ */
+export function draftStep(draft: SetupDraft | null): number {
+  if (!draft) return 0;
+  return Math.max(0, Math.min(draft.step, 1));
 }
 
 /** First-run defaults (VM-1658): the browser's time zone, the address the wizard was opened at, the scheduler. */
@@ -118,52 +192,6 @@ export function setupDefaultsBody(d: SetupDefaults): {
   };
 }
 
-/** A repo name from a remote URL (`https://host/me/app.git` → `app`), for an existing repository (VM-1657). */
-export function repoNameFromUrl(url: string): string {
-  const last =
-    url
-      .trim()
-      .replace(/\/+$/, '')
-      .replace(/\.git$/, '')
-      .split(/[/:]/)
-      .pop() ?? '';
-  const name = last.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64);
-  return name || 'app';
-}
-
-export interface FirstProjectForm {
-  source: 'new' | 'existing';
-  name: string;
-  url: string;
-  credential: SecretInput | null;
-  template: string;
-  sample: boolean;
-}
-
-/** The `POST /projects` body of the first project, or why it cannot be sent yet (VM-1657). */
-export function firstProjectBody(f: FirstProjectForm): { body: Record<string, unknown> } | { problem: string } {
-  const name = f.name.trim();
-  if (!name) return { problem: 'Name the project.' };
-  const body: Record<string, unknown> = { name, ...(f.template !== 'generic' ? { template: f.template } : {}) };
-  if (f.sample) body.sample_task = true;
-  if (f.source === 'existing') {
-    const url = f.url.trim();
-    if (!url) return { problem: 'Paste the repository URL.' };
-    const problem = repoRemoteProblem(url);
-    if (problem) return { problem };
-    const value =
-      f.credential && typeof f.credential === 'object' && 'value' in f.credential ? f.credential.value.trim() : '';
-    body.repos = [
-      {
-        name: repoNameFromUrl(url),
-        role: 'code',
-        remote: url,
-        ...(value && !isSshRemoteUrl(url) ? { credential: { value } } : {}),
-      },
-    ];
-  }
-  return { body };
-}
 const PASSWORD_MIN = 8;
 
 const PRESET_LABELS: Record<Preset, string> = {
@@ -252,7 +280,17 @@ export function SetupWizard({
     retry: 1,
     enabled: !resume,
   });
-  const [step, setStep] = useState(resume ? SETUP_STEP + 1 : 0);
+  // A reload before the setup request keeps what was entered (VM-1858).
+  const [draft] = useState(() => (resume ? null : loadDraft()));
+  const [step, setStep] = useState(resume ? SETUP_STEP + 1 : draftStep(draft));
+  const [skipped, setSkipped] = useState<ReadonlySet<number>>(() => new Set());
+  const markSkipped = (i: number, on: boolean) =>
+    setSkipped((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(i);
+      else next.delete(i);
+      return next;
+    });
   const [project, setProject] = useState<FirstProjectForm>({
     source: 'new',
     name: '',
@@ -277,15 +315,15 @@ export function SetupWizard({
       finish();
     },
   });
-  const [code, setCode] = useState('');
+  const [code, setCode] = useState(draft?.code ?? '');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
-  const [selected, setSelected] = useState<string[] | null>(null);
+  const [selected, setSelected] = useState<string[] | null>(draft?.tools ?? null);
   const tools = info.data?.tools ?? [];
   const chosen = selected ?? info.data?.default_tools ?? [];
   const choices = info.data?.git.choices ?? [];
   const deployed = info.data?.git.provider ?? 'builtin';
-  const [pick, setPick] = useState<GitPick | null>(null);
+  const [pick, setPick] = useState<GitPick | null>(draft?.pick ?? null);
   // Default: the deploy-time provider when it can be chosen, else the built-in server (task VM-44).
   const gitPick: GitPick =
     pick ??
@@ -294,8 +332,12 @@ export function SetupWizard({
       : choices.includes('builtin')
         ? 'builtin'
         : 'keep');
-  const [gitea, setGitea] = useState<GiteaForm>({ url: '', owner: '', token: null });
-  const [defaults, setDefaults] = useState<SetupDefaults>(browserDefaults);
+  const [gitea, setGitea] = useState<GiteaForm>({ ...(draft?.gitea ?? { url: '', owner: '' }), token: null });
+  const [defaults, setDefaults] = useState<SetupDefaults>(() => draft?.defaults ?? browserDefaults());
+  useEffect(() => {
+    if (step > SETUP_STEP) return;
+    saveDraft({ step, code, tools: selected, pick, gitea: { url: gitea.url, owner: gitea.owner }, defaults });
+  }, [step, code, selected, pick, gitea.url, gitea.owner, defaults]);
   const defaultsProblem = setupDefaultsProblem(defaults);
   const gitChoice = setupGitChoice(gitPick, gitea);
   const setup = useMutation({
@@ -311,6 +353,7 @@ export function SetupWizard({
       }) as Promise<AuthMe>,
     onSuccess: (me) => {
       // Signed in: the guided steps follow (VM-1657); the gate keeps the wizard while the flag is set.
+      saveDraft(null);
       setGuided(true);
       onGuided?.();
       setStep(SETUP_STEP + 1);
@@ -320,6 +363,12 @@ export function SetupWizard({
       if (isCodeError(err)) setStep(0);
     },
   });
+  const wizardAccounts = useQuery({
+    queryKey: ACCOUNTS_KEYS.list,
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    enabled: step >= ACCOUNT_STEP,
+  });
+  const accountsConfirmed = (wizardAccounts.data ?? []).some(loginConfirmed);
   const short = password !== '' && password.length < PASSWORD_MIN;
   const mismatch = repeat !== '' && repeat !== password;
   const canContinue = [
@@ -337,6 +386,8 @@ export function SetupWizard({
     else if (step === STEPS.length - 1) createProject.mutate();
     else {
       setup.reset();
+      // Continue on the AI account step without a confirmed login counts as skipped, not done (VM-1855).
+      if (step === ACCOUNT_STEP) markSkipped(step, !accountsConfirmed);
       setStep(step + 1);
     }
   };
@@ -367,11 +418,16 @@ export function SetupWizard({
             </span>
           </div>
           <h1 className="text-[22px] font-[650]">Set up VibeMachine</h1>
-          <Stepper step={step} />
+          <Stepper step={step} skipped={skipped} />
         </header>
         <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
           {step === 0 ? (
-            <CodeStep code={code} setCode={setCode} error={setup.isError && isCodeError(setup.error)} />
+            <CodeStep
+              code={code}
+              setCode={setCode}
+              error={setup.isError && isCodeError(setup.error)}
+              installKind={info.data?.install_kind ?? null}
+            />
           ) : step === 1 ? (
             <PasswordStep
               password={password}
@@ -380,6 +436,7 @@ export function SetupWizard({
               setRepeat={setRepeat}
               short={short}
               mismatch={mismatch}
+              restored={(draft?.step ?? 0) > 1 && password === ''}
             />
           ) : step === 2 ? (
             info.data ? (
@@ -394,7 +451,7 @@ export function SetupWizard({
           ) : step === SETUP_STEP + 1 ? (
             <AccountStep />
           ) : step === SETUP_STEP + 2 ? (
-            <ProjectStep
+            <FirstProjectFields
               form={project}
               setForm={setProject}
               problem={'problem' in projectBody ? projectBody.problem : null}
@@ -448,7 +505,11 @@ export function SetupWizard({
               type="button"
               className={secondary}
               disabled={createProject.isPending}
-              onClick={() => (step === STEPS.length - 1 ? finish() : setStep(step + 1))}
+              onClick={() => {
+                if (step === STEPS.length - 1) return finish();
+                markSkipped(step, true);
+                setStep(step + 1);
+              }}
             >
               {step === STEPS.length - 1 ? 'Skip and finish' : 'Skip'}
             </button>
@@ -482,36 +543,43 @@ function setupError(err: unknown): string {
   return msg;
 }
 
-function Stepper({ step }: { step: number }) {
+function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number> }) {
   return (
     <>
       <ol className="flex flex-wrap items-center gap-x-5 gap-y-2 max-md:hidden" aria-label="Setup steps">
-        {STEPS.map((s, i) => (
-          // The code is only checked by the server at Finish, so step 1 gets no ✓ before that (task 398).
-          <li
-            key={s}
-            title={i === 0 && i < step ? 'The code is checked when you finish' : undefined}
-            aria-current={i === step ? 'step' : undefined}
-            className={`flex items-center gap-2 text-[13px] ${i === step ? 'font-semibold text-tx' : i < step ? 'text-tx2' : 'text-tx3'}`}
-          >
-            <span
-              className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-[12px] ${
-                i === 0 && i < step
-                  ? 'border border-bd text-tx2'
-                  : i < step
+        {STEPS.map((s, i) => {
+          const mark = stepMark(i, step, skipped);
+          return (
+            // The code is only checked by the server at Finish, so step 1 gets no ✓ before that (task 398).
+            <li
+              key={s}
+              title={
+                mark === 'entered' ? 'The code is checked when you finish' : mark === 'skipped' ? 'Skipped' : undefined
+              }
+              aria-current={i === step ? 'step' : undefined}
+              className={`flex items-center gap-2 text-[13px] ${i === step ? 'font-semibold text-tx' : mark === 'done' ? 'text-tx2' : 'text-tx3'}`}
+            >
+              <span
+                className={`inline-flex size-6 items-center justify-center rounded-full font-mono text-[12px] ${
+                  mark === 'done'
                     ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
                     : i === step
                       ? 'bg-ac text-ac-tx'
-                      : 'border border-bd'
-              }`}
-              aria-hidden="true"
-            >
-              {i > 0 && i < step ? <Check size={13} /> : i + 1}
-            </span>
-            {s}
-            {i < step ? <span className="sr-only">{i === 0 ? '(entered)' : '(done)'}</span> : null}
-          </li>
-        ))}
+                      : mark === 'entered'
+                        ? 'border border-bd text-tx2'
+                        : mark === 'skipped'
+                          ? 'border border-dashed border-bd text-tx3'
+                          : 'border border-bd'
+                }`}
+                aria-hidden="true"
+              >
+                {mark === 'done' ? <Check size={13} /> : mark === 'skipped' ? '–' : i + 1}
+              </span>
+              {s}
+              {mark ? <span className="sr-only">{`(${mark})`}</span> : null}
+            </li>
+          );
+        })}
       </ol>
       <div
         className="flex gap-1.5 md:hidden"
@@ -531,18 +599,38 @@ function Stepper({ step }: { step: number }) {
 
 /** Where the master prints its setup code: the compose service log or the native unit's journal (VM-622). */
 // One command per install kind (VM-1658), the same in INSTALL.md and the README.
-export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'setup code'";
-export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'setup code'";
+export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'Setup code:'";
+export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'Setup code:'";
 
-function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string) => void; error: boolean }) {
+function CodeStep({
+  code,
+  setCode,
+  error,
+  installKind,
+}: {
+  code: string;
+  setCode: (v: string) => void;
+  error: boolean;
+  installKind: AuthSetupInfo['install_kind'] | null;
+}) {
   return (
     <>
       <h2 className="text-[16px] font-[650]">Enter the setup code</h2>
       <p className="text-tx2">It proves you are the one who installed this master. Find it in the master log:</p>
-      <p className="text-[12px] text-tx3">Docker Compose install</p>
-      <CommandBlock text={COMPOSE_LOG_CMD} label="Docker Compose log command" wrap="words" />
-      <p className="text-[12px] text-tx3">Native install (systemd)</p>
-      <CommandBlock text={NATIVE_LOG_CMD} label="native install log command" wrap="words" />
+      {installKind ? (
+        <>
+          <p className="text-[12px] text-tx3">
+            {installKind === 'native' ? 'Native install (systemd)' : 'Docker Compose install'}
+          </p>
+          <CommandBlock
+            text={installKind === 'native' ? NATIVE_LOG_CMD : COMPOSE_LOG_CMD}
+            label={installKind === 'native' ? 'Native install log command' : 'Docker Compose log command'}
+            wrap="words"
+          />
+        </>
+      ) : (
+        <p className="text-[12px] text-tx3">Checking the install type…</p>
+      )}
       <label className="vm-label mt-2 block" htmlFor="setup-code">
         Setup code
       </label>
@@ -578,11 +666,18 @@ function PasswordStep(p: {
   setRepeat: (v: string) => void;
   short: boolean;
   mismatch: boolean;
+  /** Back after a reload (VM-1858): the password is never kept, the later steps are. */
+  restored?: boolean;
 }) {
   return (
     <>
       <h2 className="text-[16px] font-[650]">Choose the owner password</h2>
       <p className="text-tx2">It signs you in to this master. Long passphrases are welcome.</p>
+      {p.restored ? (
+        <p className="text-[13px] text-tx2" data-testid="setup-restored">
+          The page was reloaded: enter the password again. Your setup code and later choices are kept.
+        </p>
+      ) : null}
       <label className="vm-label mt-2 block" htmlFor="new-password">
         Password
       </label>
@@ -734,7 +829,7 @@ function GitStep({
         <div className="flex items-center gap-3 rounded-md border-2 border-[var(--ac)] px-4 py-3">
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="font-semibold">{GIT_LABELS[provider] ?? provider}</span>
-            <span className="font-mono text-[12px] text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
+            <span className="text-[12px] text-tx3">Set by the installer</span>
           </span>
         </div>
         <Summary items={[['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)']]} />
@@ -774,7 +869,7 @@ function GitStep({
                   {o === 'keep' ? 'Decide later' : GIT_LABELS[o]}
                   {o === 'builtin' ? <span className="text-[11px] font-normal text-tx3">default</span> : null}
                   {o === provider ? (
-                    <span className="font-mono text-[11px] font-normal text-tx3">{`VIBEM_GIT_PROVIDER=${provider}`}</span>
+                    <span className="text-[11px] font-normal text-tx3">set by the installer</span>
                   ) : null}
                 </span>
                 <span className="text-[12px] text-tx2">
@@ -930,11 +1025,7 @@ function AccountStep() {
       {list.length ? (
         <ul className="flex flex-col gap-1.5" aria-label="AI accounts">
           {list.map((a) => (
-            <li key={a.id} className="flex items-center gap-2 rounded-md border border-bd px-3 py-2">
-              <Check size={14} className="text-green" aria-hidden="true" />
-              <span className="font-semibold">{a.name}</span>
-              <span className="font-mono text-[12px] text-tx3">{`${a.provider} · ${a.kind}`}</span>
-            </li>
+            <AccountRow key={a.id} account={a} />
           ))}
         </ul>
       ) : (
@@ -955,117 +1046,25 @@ function AccountStep() {
   );
 }
 
-/** Step 6 (VM-1657): a new project or an existing repository, a template and its sample task. */
-function ProjectStep({
-  form,
-  setForm,
-  problem,
-}: {
-  form: FirstProjectForm;
-  setForm: (f: FirstProjectForm) => void;
-  problem: string | null;
-}) {
-  const templates = useTemplates();
-  const sample = templates.data?.find((t) => t.name === form.template)?.sample_task ?? null;
-  const edit = (patch: Partial<FirstProjectForm>) => setForm({ ...form, ...patch });
-  const url = form.url.trim();
-  const ssh = url !== '' && isSshRemoteUrl(url);
-  const urlProblem = url ? (repoRemoteProblem(url) ?? null) : null;
+/** An account of step 5: ✓ with a confirmed login, else "Login not finished" and Log in (VM-1855). */
+function AccountRow({ account: a }: { account: Account }) {
+  const [login, setLogin] = useState(false);
+  const ok = loginConfirmed(a);
   return (
-    <>
-      <h2 className="text-[16px] font-[650]">First project</h2>
-      <p className="text-tx2">A project holds the tasks, the runs and the repositories they work on.</p>
-      <fieldset className="flex flex-wrap gap-2" aria-label="Project source">
-        {(
-          [
-            ['new', 'New project', 'Repositories are created for it.'],
-            ['existing', 'Existing repository', 'Agents work on a repository you already have.'],
-          ] as const
-        ).map(([key, label, hint]) => (
-          <label
-            key={key}
-            className={`flex min-w-[220px] flex-1 cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
-              form.source === key
-                ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]'
-                : 'border-bd'
-            }`}
-          >
-            <input
-              type="radio"
-              name="project-source"
-              className="mt-1 size-4 shrink-0 accent-[var(--ac)]"
-              checked={form.source === key}
-              onChange={() => edit({ source: key })}
-            />
-            <span className="flex flex-col gap-0.5">
-              <span className="font-semibold">{label}</span>
-              <span className="text-[12px] text-tx2">{hint}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <label className="flex flex-col gap-1 text-[12px] text-tx2">
-        Name
-        <input
-          className={field}
-          value={form.name}
-          maxLength={200}
-          placeholder="e.g. Sync Music"
-          autoComplete="off"
-          onChange={(e) => edit({ name: e.target.value })}
-        />
-      </label>
-      {form.source === 'existing' ? (
-        <div className="flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3">
-          <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            Repository URL
-            <input
-              className={`${field} font-mono`}
-              value={form.url}
-              placeholder="https://git.example.com/me/app.git"
-              autoComplete="off"
-              spellCheck={false}
-              onChange={(e) => edit({ url: e.target.value })}
-              aria-invalid={urlProblem !== null}
-            />
-            {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
-          </label>
-          {ssh ? (
-            <p className="text-[12px] text-tx2">
-              SSH remotes use the project&apos;s deploy key: add it to the repository from the project&apos;s Settings ›
-              Repos after creating it (write access for pushes).
-            </p>
-          ) : (
-            <SecretField
-              label="Credential"
-              value={form.credential}
-              onChange={(credential) => edit({ credential })}
-              placeholder="Paste user:password or a token"
-              hint="For private http(s) repositories; leave empty for public ones. Only the node uses it."
-              pasteOnly
-            />
-          )}
-        </div>
-      ) : null}
-      <TemplatePicker value={form.template} onChange={(template) => edit({ template })} />
-      {sample ? (
-        <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
-          <input
-            type="checkbox"
-            className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
-            checked={form.sample}
-            onChange={(e) => edit({ sample: e.target.checked })}
-          />
-          <span className="flex flex-col gap-0.5">
-            <span>
-              Add a sample first task: <b className="font-semibold">{sample.title}</b>
-            </span>
-            <span className="text-[12px] text-tx3">{sample.description}</span>
-          </span>
-        </label>
-      ) : null}
-      {problem && (form.name.trim() || form.url.trim()) ? <p className="text-[12px] text-tx3">{problem}</p> : null}
-    </>
+    <li className="flex flex-wrap items-center gap-2 rounded-md border border-bd px-3 py-2">
+      {ok ? <Check size={14} className="text-green" aria-hidden="true" /> : null}
+      <span className="font-semibold">{a.name}</span>
+      <span className="font-mono text-[12px] text-tx3">{`${a.provider} · ${a.kind}`}</span>
+      {ok ? null : (
+        <>
+          <span className="text-[12px] text-yellow">Login not finished</span>
+          <button type="button" className={`${secondary} ml-auto`} onClick={() => setLogin(true)}>
+            Log in
+          </button>
+        </>
+      )}
+      {login ? <FinishLoginDialog account={a} onClose={() => setLogin(false)} /> : null}
+    </li>
   );
 }
 

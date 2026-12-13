@@ -5,6 +5,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import {
   AddNodeDialog,
+  defaultMethod,
   bootstrapLine,
   certWarning,
   isLoopbackOrigin,
@@ -122,5 +123,35 @@ describe('Add node dialog (task 422)', () => {
     for (const step of OWNER_STEPS) expect(html).toContain(step.replace(/'/g, '&#x27;').slice(0, 30));
     expect(html).toContain('Create bootstrap line');
     expect(html).not.toContain('Create join token');
+  });
+
+  it('opens on Manual with the reason when no account has a confirmed login; on Autonomous with one (VM-1863)', () => {
+    expect(defaultMethod(false)).toBe('manual');
+    expect(defaultMethod(true)).toBe('autonomous');
+    expect(defaultMethod(null)).toBe('autonomous');
+    const render = (accounts: unknown[]) => {
+      const client = new QueryClient();
+      client.setQueryData(['accounts', 'list'], accounts);
+      return renderToString(
+        <QueryClientProvider client={client}>
+          <StaticRouter location="/nodes">
+            <AddNodeDialog onClose={() => undefined} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    // A Codex account whose device login was never confirmed is not usable.
+    const none = render([{ id: 'A1', name: 'codex-main', secret: null, state: 'ok', nodes: [], node_states: {} }]);
+    expect(none).toMatch(/role="radio" aria-checked="true"[^>]*>Manual/);
+    expect(none).toContain('Autonomous needs a signed-in AI account');
+    expect(none).toContain('>Add account<');
+    expect(none).not.toContain('Autonomous (recommended)');
+    expect(none).not.toContain('Create bootstrap line');
+    const signed = render([
+      { id: 'A2', name: 'claude-main', secret: 'VIBEM_ACCOUNT_A', state: 'ok', nodes: [], node_states: {} },
+    ]);
+    expect(signed).toMatch(/role="radio" aria-checked="true"[^>]*>Autonomous/);
+    expect(signed).toContain('Autonomous (recommended)');
+    expect(signed).not.toContain('Autonomous needs a signed-in AI account');
   });
 });

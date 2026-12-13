@@ -1,7 +1,9 @@
 // The task form says which run mode takes the chosen type (VM-1618, of VM-1596).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { TaskRouteNote } from './TaskForm.js';
+import { TaskFormDialog, TaskRouteNote } from './TaskForm.js';
 
 const modes = {
   research: { enabled: true, task_types: ['research'], write_paths: ['docs/proposals/**', 'docs/research/**'] },
@@ -20,5 +22,25 @@ describe('TaskRouteNote (VM-1618)', () => {
     expect(chore).not.toContain('role="note"');
     // Until the config is known: nothing.
     expect(renderToString(<TaskRouteNote type="research" text="x" modes={undefined} />)).toBe('');
+  });
+});
+
+describe('new task paths placeholder (VM-1860)', () => {
+  it('uses repository-neutral examples', () => {
+    const client = new QueryClient();
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <TaskFormDialog
+          project={{ id: 'P1', slug: 'shop' } as Project}
+          task={null}
+          all={[]}
+          milestones={[]}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('placeholder="src/**, docs/*.md"');
+    expect(html).not.toContain('packages/web/src/pages/**');
   });
 });
