@@ -7,7 +7,7 @@
  * provider URL (`VIBEM_GITEA_URL`, in the session env with a gitea provider, task 292) — a run without them skips the server; the dispatcher already leaves it out of such runs (Gitea regular mode, VM-238).
  */
 import type { McpServerInput } from '../db/repositories/schedules.js';
-import type { Config, McpServer, RunMode } from '@vibem/shared';
+import { configModeOf, type Config, type McpServer, type RunMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 
 /** Catalog name of the built-in vibem-mcp server (task 350). */
@@ -149,6 +149,8 @@ export function sessionMcpEnv(
 ): Record<string, string> {
   if (entry.name !== VIBEM_MCP || !entry.builtin) return { ...entry.env };
   const tools =
-    opts.global && mode === 'controller' ? config.vibem_mcp.tools.global_controller : config.vibem_mcp.tools[mode];
+    opts.global && mode === 'controller'
+      ? config.vibem_mcp.tools.global_controller
+      : config.vibem_mcp.tools[configModeOf(mode)];
   return { ...entry.env, VIBEM_MCP_TOOLS: tools.join(',') };
 }

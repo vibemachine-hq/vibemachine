@@ -1,5 +1,5 @@
 /**
- * Design variants (VM-504, SPEC §6.2.1): with two or more `modes.design.variants` profiles a design task is drawn once
+ * Design variants (VM-504, SPEC §6.2.1): with two or more `task_types.design.variants` profiles a design task is drawn once
  * per profile. Each variant is a design subtask of the task (label `design-variant:<name>`) that only the run started
  * for it takes — the scheduler starts it with the variant's provider/model/effort and accounts — and writes its proposal
  * under `docs/design/proposals/<KEY>/<name>/`. The reviewer picks one variant from a single inbox item (VM-748).
@@ -38,12 +38,12 @@ export const isVariant = (task: Pick<Task, 'labels' | 'type' | 'parent_id'>): bo
  * A variant subtask itself never has variants.
  */
 export function designVariants(
-  config: Pick<Config, 'modes'>,
+  config: Pick<Config, 'task_types'>,
   task: Pick<Task, 'labels' | 'type' | 'parent_id'>,
 ): DesignVariant[] {
   if (task.type !== 'design' || variantName(task) !== null) return [];
   const taken = new Set<string>();
-  const all = config.modes.design.variants.map((p) => {
+  const all = config.task_types.design.variants.map((p) => {
     const base = p.name ?? p.provider;
     let name = base;
     for (let i = 2; taken.has(name); i++) name = `${base}-${i}`;
@@ -57,7 +57,7 @@ export function designVariants(
 
 /** The profile of variant subtask `task` in the current config; null when the config no longer has it. */
 export function variantProfile(
-  config: Pick<Config, 'modes'>,
+  config: Pick<Config, 'task_types'>,
   parent: Pick<Task, 'labels' | 'type' | 'parent_id'>,
   task: Pick<Task, 'labels'>,
 ): DesignVariant | null {

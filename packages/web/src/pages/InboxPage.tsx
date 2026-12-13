@@ -322,7 +322,7 @@ export function answerDestination(
     const who = controllersMayApprove
       ? 'Controllers can answer approvals too while the danger switch is on.'
       : 'Only you can answer approvals.';
-    // A design's review (VM-218): who answers follows `modes.design.approval`; the item says so in its context.
+    // A design's review (VM-218): who answers follows `task_types.design.approval`; the item says so in its context.
     if (item.options && isVariantsReview({ ...item, options: item.options })) {
       return 'Pick makes that variant the design: its implementation starts and its dev runs get this variant to match; the other variants are kept as not chosen. Request changes sends every variant (or the one you name) back to its design run with your text.';
     }

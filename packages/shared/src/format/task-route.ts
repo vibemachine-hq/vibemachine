@@ -1,15 +1,13 @@
 /**
  * Which run takes a task type (VM-1596/VM-1617, SPEC §6.2.1): merge tasks a merge run, every other type a dev run —
- * research and design tasks too since VM-1839, by the rules of an enabled `research`/`design` entry whose `task_types`
- * list it (its `write_paths`). Pure and zod-free (the CLI's light entry uses it): clients pass the effective `modes`
- * config (`GET /projects/:id/config?effective=1`) and print or show {@link taskRouteText} next to a task's type, plus
+ * research and design tasks too since VM-1839, by the rules of their type (`task_types.<type>`, VM-1840: its
+ * `write_paths`). Pure and zod-free (the CLI's light entry uses it): clients pass the effective `task_types` config
+ * (`GET /projects/:id/config?effective=1`) and print or show {@link taskRouteText} next to a task's type, plus
  * {@link codeChangeHint} for research/design tasks whose text asks for code.
  */
 
-/** The parts of a side mode's config that route task types. */
-export interface SideModeRouting {
-  enabled: boolean;
-  task_types: readonly string[];
+/** The parts of a task type's rules that route it. */
+export interface TaskTypeRouting {
   write_paths: readonly string[];
 }
 
@@ -22,19 +20,16 @@ export interface TaskRoute {
   write_paths: readonly string[] | null;
 }
 
-/** The side modes in routing order (as `SIDE_MODES`, kept here so this file stays zod-free). */
-const ROUTED_SIDE_MODES = ['research', 'design'] as const;
+/** The task types with rules of their own (as `SIDE_MODES`, kept here so this file stays zod-free). */
+const ROUTED_TYPES: readonly string[] = ['research', 'design'];
 
-/** The mode that takes tasks of `type` under `modes` (a project's effective `modes` config, or a part of it). */
+/** The mode that takes tasks of `type` under `types` (a project's effective `task_types` config, or a part of it). */
 export function taskRoute(
   type: string,
-  modes: Partial<Record<string, Partial<SideModeRouting>>> | undefined,
+  types: Partial<Record<string, Partial<TaskTypeRouting>>> | undefined,
 ): TaskRoute {
-  for (const mode of ROUTED_SIDE_MODES) {
-    const m = modes?.[mode];
-    if (m?.enabled && m.task_types?.includes(type))
-      return { mode: 'dev', kind: mode, write_paths: m.write_paths ?? [] };
-  }
+  const rules = ROUTED_TYPES.includes(type) ? types?.[type] : undefined;
+  if (rules) return { mode: 'dev', kind: type, write_paths: rules.write_paths ?? [] };
   return { mode: type === 'merge' ? 'merge' : 'dev', kind: null, write_paths: null };
 }
 

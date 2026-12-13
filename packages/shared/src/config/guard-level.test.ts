@@ -20,9 +20,17 @@ describe('guards.level (VM-1684)', () => {
       memory_entries: 50,
       self_raise_max: null,
     });
-    expect(STRICT_RUN_GUARDS.research.prompt_edits).toBe(1);
     const { config, explain } = resolveConfig({ global: layer({ guards: { level: 'strict' } }) });
     expect(config.guards.run).toEqual(STRICT_RUN_GUARDS);
+    // The task types' guards follow the level (VM-1840).
+    expect(config.task_types.research.guards).toEqual({
+      api_calls: 1000,
+      tasks_created: 5,
+      inbox_items: 2,
+      prompt_edits: 1,
+      memory_entries: 25,
+      self_raise_max: null,
+    });
     expect(explain.find((e) => e.path === 'guards.run.dev.api_calls')).toMatchObject({
       value: 1500,
       source: 'default',
@@ -37,7 +45,7 @@ describe('guards.level (VM-1684)', () => {
     expect(config.guards.run.dev.api_calls).toBe(4000);
     expect(config.guards.run.test.api_calls).toBe(1500);
     expect(config.guards.run.merge.tasks_created).toBe(7);
-    expect(config.guards.run.research.self_raise_max).toBeNull();
+    expect(config.task_types.research.guards.self_raise_max).toBeNull();
     // A project may relax the level again.
     expect(
       resolveConfig({ global: layer({ guards: { level: 'strict' } }), project: layer({ guards: { level: 'normal' } }) })
@@ -54,11 +62,15 @@ describe('guards.level (VM-1684)', () => {
       memory_entries: 200,
       self_raise_max: null,
     });
-    expect(LOOSE_RUN_GUARDS.research).toMatchObject({ api_calls: 4000, tasks_created: 20, self_raise_max: 50 });
     const { config } = resolveConfig({
       global: layer({ guards: { level: 'loose' } }),
-      project: layer({ guards: { run: { dev: { api_calls: 2500 } } } }),
+      project: layer({
+        guards: { run: { dev: { api_calls: 2500 } } },
+        task_types: { research: { guards: { api_calls: 900 } } },
+      }),
     });
+    expect(config.task_types.research.guards).toMatchObject({ api_calls: 900, tasks_created: 20, self_raise_max: 50 });
+    expect(config.task_types.design.guards.self_raise_max).toBeNull();
     expect(config.guards.run.dev.api_calls).toBe(2500);
     expect(config.guards.run.test.api_calls).toBe(6000);
     expect(config.guards.run.merge.inbox_items).toBe(DEFAULT_CONFIG.guards.run.merge.inbox_items * 2);

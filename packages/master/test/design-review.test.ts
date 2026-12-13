@@ -1,7 +1,7 @@
 // Design run finish (task VM-523): a design run that sends its design task to review raises one owner inbox item with
 // the screenshots, the proposal folder and its handoff (so does the owner or a controller sending it, VM-939); a design
 // filed `--for` a task makes that task wait for it.
-// Design review (task VM-218): Approve / Request changes on that item, `modes.design.approval`.
+// Design review (task VM-218): Approve / Request changes on that item, `task_types.design.approval`.
 import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -87,7 +87,7 @@ describe('design run finish (VM-523)', () => {
     expect(item!.context).toContain('open question: show bytes or GB?');
   });
 
-  it('a dev run sending a design to review creates its item (VM-1839); none for other tasks or with design off', () => {
+  it('a dev run sending a design to review creates its item (VM-1839); none for other tasks', () => {
     const dev = runOf('dev') as Extract<TaskActor, { kind: 'run' }>;
     const feature = tasks.create(projectId, { title: 'Feature' }, owner);
     tasks.act(feature, 'start', dev);
@@ -100,13 +100,6 @@ describe('design run finish (VM-523)', () => {
     tasks.act(tasks.load(d1.id), 'review', drawer);
     expect(items()).toEqual([expect.objectContaining({ type: 'approval', gate: 'design', run_id: drawer.runId })]);
     expect(items()[0]!.context).toContain(`A dev run finished the design **${d1.key}`);
-    // Design rules off: a design task is plain dev work, tested like any other.
-    mdb.repos.config.put({ modes: { design: { enabled: false } } } as never);
-    const d2 = tasks.create(projectId, { title: 'Design B', type: 'design' }, owner);
-    tasks.act(d2, 'start', dev);
-    tasks.act(tasks.load(d2.id), 'review', dev);
-    expect(tasks.load(d2.id).status).toBe('review');
-    expect(items()).toHaveLength(1);
   });
 
   it('the owner or a controller sending a finished design to review creates its review item (VM-939)', () => {
@@ -270,16 +263,16 @@ describe('design review answers (VM-218)', () => {
     const { item } = finishedDesign();
     expect(() => inbox.answer(item!, { option: 'approve' }, controller)).toThrow(/only the owner/);
 
-    const other = finishedDesign({ modes: { design: { approval: 'controller' } } });
+    const other = finishedDesign({ task_types: { design: { approval: 'controller' } } });
     inbox.answer(other.item!, { option: 'approve' }, controller);
     expect(tasks.load(other.design.id).status).toBe('done');
   });
 
   it('approval none: the design is done at once and the inbox keeps a resolved record', () => {
-    const { asking, design, item } = finishedDesign({ modes: { design: { approval: 'none' } } });
+    const { asking, design, item } = finishedDesign({ task_types: { design: { approval: 'none' } } });
     expect(tasks.load(design.id).status).toBe('done');
     expect(item).toMatchObject({ status: 'resolved', gate: 'design' });
-    expect(item!.context).toContain('modes.design.approval: none');
+    expect(item!.context).toContain('task_types.design.approval: none');
     expect(tasks.next(projectId, 'dev').task?.id).toBe(asking.id);
   });
 
@@ -333,7 +326,7 @@ describe('controller design review routing (VM-218)', () => {
     expect(said).toEqual([]);
 
     mdb.repos.projects.update(projectId, {
-      config_overrides: { modes: { design: { approval: 'controller' } } },
+      config_overrides: { task_types: { design: { approval: 'controller' } } },
     } as never);
     await router.onCreated(item);
     expect(said).toHaveLength(1);
@@ -361,7 +354,7 @@ describe('design variants review (VM-504)', () => {
   beforeEach(() => {
     inbox = new InboxService({ db: mdb, tasks });
     mdb.repos.projects.update(projectId, {
-      config_overrides: { modes: { design: { variants: [{ provider: 'claude' }, { provider: 'codex' }] } } },
+      config_overrides: { task_types: { design: { variants: [{ provider: 'claude' }, { provider: 'codex' }] } } },
     } as never);
   });
 
@@ -472,7 +465,7 @@ describe('design variants review (VM-504)', () => {
   it('with approval controller the controller gets the pick commands', () => {
     mdb.repos.projects.update(projectId, {
       config_overrides: {
-        modes: { design: { approval: 'controller', variants: [{ provider: 'claude' }, { provider: 'codex' }] } },
+        task_types: { design: { approval: 'controller', variants: [{ provider: 'claude' }, { provider: 'codex' }] } },
       },
     } as never);
     const { claude, codex, finish } = variants();

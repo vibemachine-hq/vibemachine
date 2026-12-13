@@ -873,27 +873,27 @@ describe('accounts per role (VM-503)', () => {
     const b = claude('claude-b');
     claude('claude-c');
     mdb.repos.config.put({
-      limits: { account_order: ['claude-a', 'claude-c', 'claude-b'], accounts: { design: ['claude-b'] } },
+      limits: { account_order: ['claude-a', 'claude-c', 'claude-b'], accounts: { merge: ['claude-b'] } },
     });
     const q = { provider: 'claude' as const, projectId: project.id, nodeId: pi.id };
-    expect(svc.select({ ...q, mode: 'design' })?.name).toBe('claude-b');
+    expect(svc.select({ ...q, mode: 'merge' })?.name).toBe('claude-b');
     expect(svc.select({ ...q, mode: 'dev' })?.name).toBe('claude-a');
     expect(svc.select({ ...q, mode: 'test' })?.name).toBe('claude-a');
-    expect(svc.forMode(project.id, 'claude', 'design').map((x) => x.name)).toEqual(['claude-b']);
+    expect(svc.forMode(project.id, 'claude', 'merge').map((x) => x.name)).toEqual(['claude-b']);
     expect(svc.forMode(project.id, 'claude', 'dev').map((x) => x.name)).toEqual(['claude-a', 'claude-c', 'claude-b']);
-    // Every account of the design list limited: design waits (no account), dev and test go on.
+    // Every account of the merge list limited: merge waits (no account), dev and test go on.
     limit(b.id);
-    expect(svc.select({ ...q, mode: 'design' })).toBeUndefined();
-    expect(svc.explain({ ...q, mode: 'design' })).toBe(
-      'design runs use only claude-b (limits.accounts.design): claude-b limited until 2026-11-25T18:00:00.000Z',
+    expect(svc.select({ ...q, mode: 'merge' })).toBeUndefined();
+    expect(svc.explain({ ...q, mode: 'merge' })).toBe(
+      'merge runs use only claude-b (limits.accounts.merge): claude-b limited until 2026-11-25T18:00:00.000Z',
     );
     expect(svc.select({ ...q, mode: 'dev' })?.id).toBe(a.id);
-    // A project layer gives its design runs another list.
-    mdb.repos.projects.update(project.id, { config_overrides: { limits: { accounts: { design: ['claude-c'] } } } });
-    expect(svc.select({ ...q, mode: 'design' })?.name).toBe('claude-c');
-    expect(svc.select({ ...q, projectId: other.id, mode: 'design' })).toBeUndefined();
+    // A project layer gives its merge runs another list.
+    mdb.repos.projects.update(project.id, { config_overrides: { limits: { accounts: { merge: ['claude-c'] } } } });
+    expect(svc.select({ ...q, mode: 'merge' })?.name).toBe('claude-c');
+    expect(svc.select({ ...q, projectId: other.id, mode: 'merge' })).toBeUndefined();
     // A list without accounts of the run's provider (a Codex fallback of dev) leaves that provider's common order.
-    expect(svc.select({ ...q, provider: 'codex', mode: 'design' })).toBeUndefined();
+    expect(svc.select({ ...q, provider: 'codex', mode: 'merge' })).toBeUndefined();
   });
 
   it('a reserved account is never picked by modes outside its list: a dev run with only the reserved account free waits', () => {
@@ -943,8 +943,8 @@ describe('accounts per role (VM-503)', () => {
     expect(
       svc.modeAccountProblems(
         cfg(
-          { accounts: { ...DEFAULT_CONFIG.limits.accounts, research: ['codex-a'] } },
-          { modes: { ...DEFAULT_CONFIG.modes, research: { ...DEFAULT_CONFIG.modes.research, provider: 'codex' } } },
+          { accounts: { ...DEFAULT_CONFIG.limits.accounts, test: ['codex-a'] } },
+          { modes: { ...DEFAULT_CONFIG.modes, test: { ...DEFAULT_CONFIG.modes.test, provider: 'codex' } } },
         ),
       ),
     ).toEqual([]);
@@ -1057,14 +1057,14 @@ describe('account strategy (VM-968)', () => {
     report(b.id, 0.5, 0.5);
     report(c.id, 0.1, 0.1);
     mdb.repos.config.put({
-      limits: { account_order: [], accounts: { design: ['claude-a', 'claude-b'] }, reserved_accounts: ['claude-c'] },
+      limits: { account_order: [], accounts: { merge: ['claude-a', 'claude-b'] }, reserved_accounts: ['claude-c'] },
     });
-    // Design: only a and b, balanced between them → b. Dev: c is reserved → b (a is fuller).
-    expect(svc.select({ ...q(), mode: 'design' })?.id).toBe(b.id);
+    // Merge: only a and b, balanced between them → b. Dev: c is reserved → b (a is fuller).
+    expect(svc.select({ ...q(), mode: 'merge' })?.id).toBe(b.id);
     expect(svc.select({ ...q(), mode: 'dev' })?.id).toBe(b.id);
     expect(svc.choose({ ...q(), mode: 'dev' })?.reason).not.toContain('claude-c');
     // A design variant naming a: pinned, whatever its use.
-    expect(svc.choose({ ...q(), mode: 'design', names: ['claude-a'] })).toMatchObject({
+    expect(svc.choose({ ...q(), mode: 'dev', names: ['claude-a'] })).toMatchObject({
       account: { id: a.id },
       reason: 'claude-a: pinned by the design variant',
       strategy: 'order',

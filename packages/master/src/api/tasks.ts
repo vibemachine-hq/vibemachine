@@ -314,8 +314,7 @@ export function registerTaskRoutes(
     if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own)) return review(call);
     let integration: TaskIntegration[];
     // Research and design work (VM-1839) merges when the run ends, after its path guard (`write_paths`).
-    const { config } = deps.repos;
-    const kind = config ? runSideRules({ ...deps.repos, config }, run) : null;
+    const kind = runSideRules(deps.repos, run);
     if (!deps.merges || kind) {
       integration = items.map((i) => ({
         repo: i.repo,
