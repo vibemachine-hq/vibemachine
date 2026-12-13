@@ -165,6 +165,23 @@ describe('morning digest item (task VM-200)', () => {
     expect(digest().tick()).toBeNull(); // a restarted master too
   });
 
+  it('creates none on the day of setup, then from the next day on (VM-1854)', () => {
+    at('2026-12-03T08:26:00.000Z'); // setup a few minutes before the digest time
+    db.repos.owner.initialize('hash');
+    busyNight();
+    const d = digest();
+    at('2026-12-03T08:30:00.000Z');
+    expect(d.tick()).toBeNull();
+    at('2026-12-03T23:59:00.000Z');
+    expect(d.tick()).toBeNull();
+    expect(db.repos.inbox.list({ type: 'digest' })).toEqual([]);
+    const p = db.repos.projects.list()[0]!;
+    at('2026-12-04T01:00:00.000Z');
+    db.repos.inbox.create({ project_id: p.id, type: 'question', title: 'Redis or memory?' });
+    at('2026-12-04T08:30:00.000Z');
+    expect(d.tick()?.dedup_key).toBe(digestKey('2026-12-04'));
+  });
+
   it('creates nothing when nothing happened, and does not keep checking that day', () => {
     db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     const d = digest();

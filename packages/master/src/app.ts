@@ -3283,7 +3283,16 @@ export async function buildApp({
           now,
           version: VERSION,
           dataDir: env.dataDir,
-          ...(backups ? { backupsDir: () => backups.dir() } : {}),
+          ...(backups
+            ? {
+                backupsDir: () => backups.dir(),
+                // Without the scheduler no backup comes by itself: the warning stays (VM-1854).
+                backupSchedule: () => ({
+                  interval_hours: schedulerEnabled ? backups.config().interval_hours : null,
+                  setup_at: db.repos.owner.firstRun()?.setup_at ?? null,
+                }),
+              }
+            : {}),
           dbPath: env.dbPath === ':memory:' ? null : env.dbPath,
           fs: nodeFs,
           uid: process.getuid?.() ?? null,
