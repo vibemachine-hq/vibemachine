@@ -2877,7 +2877,11 @@ event's `data.placement`.
   runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
   `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
   without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
-  is VM-1809, its display VM-1810.
+  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
+  one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
+  (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the
+  hour, yellow within three hours.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
