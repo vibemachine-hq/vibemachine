@@ -9,6 +9,7 @@
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
 import type { Node, NodeNixProfiles, NodeTools } from '@vibem/shared';
+import { pinsOfKind } from '@vibem/shared';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -106,7 +107,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
   const preinstall = get<string[]>('tools.preinstall', catalog.data?.preinstall ?? []);
   const exclude = get<Record<string, string[]>>('tools.exclude', {});
   const policy = get<Record<string, string>>('tools.policy', {});
-  const pins = get<Record<string, string>>('tools.pins', {});
+  const pins = pinsOfKind(get<Record<string, string>>('tools.pins', {}), 'version');
   const all = catalog.data?.tools ?? [];
   // The node's own profiles once it answered; else the shared overview (every-node entries) and 'unknown'.
   const nix = profiles.data?.state === 'ok' ? profiles.data : undefined;

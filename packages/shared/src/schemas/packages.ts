@@ -224,7 +224,7 @@ export const PackageRequest = named(
     /** Why (shown in the approval item). */
     reason: z.string().max(1000).optional(),
   }),
-  'Packages an agent needs; installed at once or after owner approval (packages.agent_policy)',
+  'Packages an agent needs; installed at once or after owner approval (tools.agent_policy)',
 );
 export type PackageRequest = z.infer<typeof PackageRequest>;
 

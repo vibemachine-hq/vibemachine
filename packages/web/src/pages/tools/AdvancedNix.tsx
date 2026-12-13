@@ -32,9 +32,10 @@ export function AdvancedNix({ rows, editing }: { rows: readonly ConfigRow[]; edi
       <RevisionCard current={o?.nixpkgs ?? null} channel={o?.channel ?? null} />
       <StoresCard />
       <Card>
-        <CardHeader title="Pinned packages" right={<span className="font-mono">packages.pins</span>} />
+        <CardHeader title="Pinned packages" right={<span className="font-mono">tools.pins</span>} />
         <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-          A pinned package stays at its commit when the revision moves. Pin from a tool's drawer.
+          A pinned package stays at its commit when the revision moves. Pin from a tool's drawer; tool versions and
+          package commits share one pin list.
         </p>
         <PinsList pins={o?.pins ?? null} />
       </Card>

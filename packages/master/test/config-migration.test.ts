@@ -2,7 +2,7 @@
 // as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
 // keys are applied as their mapping and answer `deprecated`.
 import { readFileSync } from 'node:fs';
-import { resolveConfig, type ConfigDocument } from '@vibem/shared';
+import { pinsOfKind, resolveConfig, type ConfigDocument } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { sweepConfigLayers } from '../src/config/migrate.js';
 import type { MasterDatabase } from '../src/db/index.js';
+import { agentPolicy, desiredPackages } from '../src/packages/service.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
 import { memoryDb } from './db.js';
@@ -425,5 +426,71 @@ describe('skills.controller without the built-in file-bug (VM-1733)', () => {
     expect(db2.repos.config.get()!.data).toEqual({ skills: { controller: OLD } });
     db.close();
     db2.close();
+  });
+});
+
+describe('one agent policy and one pin list (VM-1732)', () => {
+  const C1 = '1'.repeat(40); // nixpkgs commits
+  const C2 = '2'.repeat(40);
+  // vibe-machine's layers (its legacy package list and the docker-client custom entry) plus a pin and a policy of
+  // each older kind.
+  const GLOBAL = {
+    tools: {
+      custom: { 'docker-client': { attr: 'docker-client', category: 'containers', description: 'Docker CLI' } },
+      pins: { claude: '2.1.325' },
+    },
+    packages: { pins: { ripgrep: C1 }, shared: ['ripgrep'] },
+  };
+  const PROJECT = {
+    packages: { project: ['docker-client', 'crane', 'gdb'], pins: { gdb: C2 }, agent_policy: 'ask' },
+  };
+
+  it("vibe-machine's runs get the same tools and packages after the sweep, and each layer gets a notice", () => {
+    const db = memoryDb();
+    db.repos.config.put(GLOBAL as never);
+    const vm = db.repos.projects.create({ slug: 'vibe-machine', name: 'VibeMachine' });
+    db.repos.projects.update(vm.id, { config_overrides: PROJECT } as never);
+    const what = () => {
+      const project = db.repos.projects.get(vm.id)!;
+      const eff = resolveConfig({
+        global: db.repos.config.get()!.data as never,
+        project: project.config_overrides as never,
+      }).config;
+      return {
+        profiles: desiredPackages(db.repos).profiles.map((p) => ({ ...p, attrs: [...p.attrs].sort() })),
+        policy: agentPolicy(db.repos, project),
+        toolVersions: pinsOfKind(eff.tools.pins, 'version'),
+      };
+    };
+    const before = what();
+    expect(before).toEqual({
+      profiles: [
+        { scope: 'shared', attrs: [`ripgrep@${C1}`] },
+        { scope: 'project', project_id: vm.id, attrs: ['crane', 'docker-client', `gdb@${C2}`] },
+      ],
+      policy: 'ask',
+      toolVersions: { claude: '2.1.325' },
+    });
+    const swept = sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(swept.map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([
+      ['global', ['packages.pins']],
+      ['project', ['packages.agent_policy', 'packages.pins']],
+    ]);
+    expect(db.repos.config.get()!.data).toEqual({
+      tools: { ...GLOBAL.tools, pins: { claude: '2.1.325', ripgrep: C1 } },
+      packages: { shared: ['ripgrep'] },
+    });
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      packages: { project: ['docker-client', 'crane', 'gdb'] },
+      tools: { agent_policy: 'ask', pins: { gdb: C2 } },
+    });
+    expect(what()).toEqual(before);
+    expect(
+      db.repos.inbox
+        .list({ type: 'notice' })
+        .map((i) => i.context)
+        .join('\n'),
+    ).toContain('`packages.agent_policy` ask → `tools.agent_policy`');
+    db.close();
   });
 });

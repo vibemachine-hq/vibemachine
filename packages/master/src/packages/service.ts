@@ -1,8 +1,9 @@
 /**
  * Nix packages, master side (SPEC §17.32, task 298): the lists live in config — `packages.shared` (global layer) for
- * every node's shared profile, `packages.project` (effective per project) for the project's profile, `packages.pins`
- * (attr → nixpkgs commit) and `packages.nixpkgs` (the cluster's revision) — so every change has history, undo and an
- * audit event (`config.changed`). Nodes converge to them: on connect and on every change of `packages.*` the master
+ * every node's shared profile, `packages.project` (effective per project) for the project's profile, the commit pins
+ * of `tools.pins` (attr → nixpkgs commit; VM-1732: one pin list with the tool versions) and `packages.nixpkgs` (the
+ * cluster's revision) — so every change has history, undo and an audit event (`config.changed`). Nodes converge to
+ * them: on connect and on every change of `packages.*` or a tool list or pin the master
  * queues one `package_sync` job per connected node of protocol ≥ 11, which sends `packages.converge` (the profiles of
  * projects that no longer want packages are emptied). A node with nothing to install is never asked to bootstrap Nix.
  * Failures open one `node` inbox item per node and package.
@@ -12,7 +13,7 @@ import {
   isTestNode,
   NIX_ATTR,
   NIXPKGS_REVISION,
-  PACKAGE_AGENT_POLICIES,
+  pinsOfKind,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -67,6 +68,17 @@ export function projectPackages(repos: Pick<Repositories, 'config'>, project: Pr
   }
 }
 
+/** The global nixpkgs-commit pins: the commit entries of the global `tools.pins` (VM-1732). */
+export function globalPins(repos: Pick<Repositories, 'config'>): Record<string, string> {
+  const global = globalLayer(repos);
+  return pinsOfKind(resolveConfig(global ? { global } : {}).config.tools.pins, 'commit');
+}
+
+/** A project's nixpkgs-commit pins (its effective `tools.pins`); an invalid project config has none. */
+export function projectPins(repos: Pick<Repositories, 'config'>, project: Project): Record<string, string> {
+  return pinsOfKind(projectTools(repos, project)?.pins, 'commit');
+}
+
 /** Effective `tools` of a project (its tool list, policy); an invalid project config has none. */
 export function projectTools(repos: Pick<Repositories, 'config'>, project: Project): Config['tools'] | null {
   const global = globalLayer(repos);
@@ -95,24 +107,26 @@ export function projectWanted(repos: Pick<Repositories, 'config'>, project: Proj
 }
 
 /**
- * The agent policy of a project (or the global one): per layer `tools.agent_policy`, else the legacy
- * `packages.agent_policy` of the same layer; the later layer wins (task VM-872). Resolving the alias per layer keeps
- * a project's stricter `packages.agent_policy` above a global `tools.agent_policy`.
+ * The agent policy of a project (or the global one): the effective `tools.agent_policy` (VM-1732: the one policy;
+ * `packages.agent_policy` layers are migrated into it per layer). An invalid project config falls back to the global.
  */
 export function agentPolicy(
   repos: Pick<Repositories, 'config'>,
   project: Pick<Project, 'config_overrides'> | null,
-): Config['packages']['agent_policy'] {
-  type Layer = { tools?: { agent_policy?: unknown }; packages?: { agent_policy?: unknown } } | undefined;
-  const layers = [globalLayer(repos), project?.config_overrides] as Layer[];
-  let policy: Config['packages']['agent_policy'] = DEFAULT_CONFIG.packages.agent_policy;
-  for (const layer of layers) {
-    const value = layer?.tools?.agent_policy ?? layer?.packages?.agent_policy;
-    if (typeof value === 'string' && (PACKAGE_AGENT_POLICIES as readonly string[]).includes(value)) {
-      policy = value as Config['packages']['agent_policy'];
+): Config['tools']['agent_policy'] {
+  const global = globalLayer(repos);
+  try {
+    return resolveConfig({
+      ...(global ? { global } : {}),
+      ...(project?.config_overrides ? { project: project.config_overrides as ConfigOverrides } : {}),
+    }).config.tools.agent_policy;
+  } catch {
+    try {
+      return resolveConfig(global ? { global } : {}).config.tools.agent_policy;
+    } catch {
+      return DEFAULT_CONFIG.tools.agent_policy;
     }
   }
-  return policy;
 }
 
 /**
@@ -146,14 +160,18 @@ export function desiredPackages(
   profiles: NodePackageProfileSpec[];
 } {
   const g = globalPackages(repos);
+  const gPins = globalPins(repos);
   const shared = sharedWanted(repos, node);
-  const profiles: NodePackageProfileSpec[] = [{ scope: 'shared', attrs: withPins(shared, g.pins, g.nixpkgs) }];
+  const profiles: NodePackageProfileSpec[] = [{ scope: 'shared', attrs: withPins(shared, gPins, g.nixpkgs) }];
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
-    const p = projectPackages(repos, project);
     const attrs = projectWanted(repos, project);
     if (attrs.length) {
-      profiles.push({ scope: 'project', project_id: project.id, attrs: withPins(attrs, p?.pins ?? g.pins, g.nixpkgs) });
+      profiles.push({
+        scope: 'project',
+        project_id: project.id,
+        attrs: withPins(attrs, projectPins(repos, project), g.nixpkgs),
+      });
     }
   }
   return { revision: g.nixpkgs, profiles };
@@ -311,7 +329,7 @@ export class PackageSyncTrigger {
     const relevant =
       Array.isArray(paths) &&
       paths.some(
-        (p) => typeof p === 'string' && /^(packages|tools\.(preinstall|project|exclude|custom))(\.|$)/.test(p),
+        (p) => typeof p === 'string' && /^(packages|tools\.(preinstall|project|exclude|custom|pins))(\.|$)/.test(p),
       );
     if (!relevant) return;
     // Forced: a list that became empty still has to empty the nodes' profiles.
@@ -355,17 +373,16 @@ export function nixpkgsIndexRunner(index: NixpkgsIndex): JobRunner {
 
 /** Packages on any list (shared + live projects) that follow the cluster revision (pinned ones excluded). */
 export function listedPackages(repos: Pick<Repositories, 'config' | 'projects'>): Map<string, string[]> {
-  const g = globalPackages(repos);
   const out = new Map<string, string[]>();
   const add = (attr: string, scope: string, pins: Readonly<Record<string, string>>) => {
     if (pins[attr]) return;
     out.set(attr, [...(out.get(attr) ?? []), scope]);
   };
-  for (const a of sharedWanted(repos)) add(a, 'shared', g.pins);
+  for (const a of sharedWanted(repos)) add(a, 'shared', globalPins(repos));
   for (const project of repos.projects.list()) {
     if (project.status === 'archived') continue;
-    const p = projectPackages(repos, project);
-    for (const a of projectWanted(repos, project)) add(a, `project:${project.slug}`, p?.pins ?? {});
+    const pins = projectPins(repos, project);
+    for (const a of projectWanted(repos, project)) add(a, `project:${project.slug}`, pins);
   }
   return out;
 }
@@ -442,7 +459,6 @@ export class PackageService {
   async overview(projectRef?: string): Promise<PackagesOverview> {
     const project = this.project(projectRef);
     const g = globalPackages(this.opts.repos);
-    const scoped = project ? projectPackages(this.opts.repos, project) : g;
     const wanted = project ? projectWanted(this.opts.repos, project) : sharedWanted(this.opts.repos);
     const connected = new Set(this.opts.nodes.connectedNodes().map((n) => n.id));
     const nodes: PackageNodeState[] = [];
@@ -495,7 +511,7 @@ export class PackageService {
       project_id: project?.id ?? null,
       nixpkgs: g.nixpkgs,
       channel: g.channel,
-      pins: { ...(scoped?.pins ?? g.pins) },
+      pins: project ? projectPins(this.opts.repos, project) : globalPins(this.opts.repos),
       agent_policy: agentPolicy(this.opts.repos, project ?? null),
       wanted,
       nodes,
@@ -665,7 +681,7 @@ export class PackageService {
 
   /**
    * `POST /packages/requests` (task 305): an agent (run or controller token) asks for packages for its project.
-   * Policy `packages.agent_policy` of the project: `allow` adds them, `catalog` adds catalog packages
+   * Policy `tools.agent_policy` of the project: `allow` adds them, `catalog` adds catalog packages
    * (`packages.catalog`) and asks the owner for the rest, `ask` asks for everything. Owners are never asked. Asking
    * = one `approval` inbox item (gate `package_install`) with versions and descriptions when the revision is indexed
    * and the requesting run's tasks; approving it adds the packages ({@link onEvent}).
@@ -886,10 +902,10 @@ export class PackageService {
 
   /** A global pin goes with the package's last list entry (task 307): no list → nothing installs it any more. */
   dropStalePins(attrs: readonly string[], actor: string): void {
-    const g = globalPackages(this.opts.repos);
-    const stale = [...new Set(attrs)].filter((a) => g.pins[a] && !this.onAnyList(a));
+    const pins = globalPins(this.opts.repos);
+    const stale = [...new Set(attrs)].filter((a) => pins[a] && !this.onAnyList(a));
     if (stale.length) {
-      this.opts.config.patchGlobal({ packages: { pins: Object.fromEntries(stale.map((a) => [a, null])) } }, actor);
+      this.opts.config.patchGlobal({ tools: { pins: Object.fromEntries(stale.map((a) => [a, null])) } }, actor);
     }
   }
 
@@ -901,7 +917,7 @@ export class PackageService {
       .some((p) => p.status !== 'archived' && projectWanted(this.opts.repos, p).includes(attr));
   }
 
-  /** Pins a package to a nixpkgs commit (global), or unpins it (`revision` null). */
+  /** Pins a package to a nixpkgs commit (global `tools.pins`, VM-1732), or unpins it (`revision` null). */
   pin(attr: string, revision: string | null, actor: string): { pins: Record<string, string> } {
     checkAttr(attr);
     if (revision !== null && !NIXPKGS_REVISION.test(revision)) {
@@ -909,8 +925,8 @@ export class PackageService {
         { path: 'body.revision', message: 'expected a 40-hex nixpkgs commit' },
       ]);
     }
-    this.opts.config.patchGlobal({ packages: { pins: { [attr]: revision } } }, actor);
-    return { pins: { ...globalPackages(this.opts.repos).pins } };
+    this.opts.config.patchGlobal({ tools: { pins: { [attr]: revision } } }, actor);
+    return { pins: globalPins(this.opts.repos) };
   }
 
   /** Queues `package_sync` (or `package_gc`) on one node or every connected node of protocol ≥ 11. */
