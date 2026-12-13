@@ -117,7 +117,8 @@ const devRun = (p: Project) =>
   db.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
 
 beforeAll(async () => {
-  db = memoryDb();
+  // Real time: the direct-mode dev phase gate (VM-1786) compares the runs' start with the real clock.
+  db = memoryDb(Date.now());
   const tokens = new TokenService({ repos: db.repos });
   tok.owner = tokens.create({ scope: 'owner' }).secret;
   project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
