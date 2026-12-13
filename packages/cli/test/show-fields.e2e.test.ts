@@ -54,7 +54,7 @@ describe('show commands: --fields and --field (task VM-808)', () => {
     // Unknown field: usage error (exit 2) naming the valid fields.
     const bad = await vibem(['task', 'show', t.key, '--field', 'stauts']);
     expect(bad.code).toBe(2);
-    expect(bad.err.join('\n')).toMatch(/unknown field stauts; valid fields: .*\bstatus\b/);
+    expect(bad.err.join('\n')).toMatch(/unknown field stauts \(did you mean status\?\); valid fields: .*\bstatus\b/);
     expect(bad.out).toEqual([]);
     const both = await vibem(['task', 'show', t.key, '--field', 'key', '--fields', 'key']);
     expect(both.code).toBe(2);
@@ -79,7 +79,7 @@ describe('show commands: --fields and --field (task VM-808)', () => {
     ]);
     const bad = await vibem(['run', 'show', run.id, '--fields', 'mode,nope']);
     expect(bad.code).toBe(2);
-    expect(bad.err.join('\n')).toMatch(/unknown field nope; valid fields: .*\bmode\b/);
+    expect(bad.err.join('\n')).toMatch(/unknown field nope( \(did you mean [^)]*\))?; valid fields: .*\bmode\b/);
   });
 
   it('config get: --field value / --raw print the bare value of the path; dotted --field paths', async () => {

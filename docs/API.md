@@ -39,7 +39,14 @@ ready,backlog`, sent as `filter[status]=ready,backlog`); `task ls --open` = ever
 medium, low (VM-1766). A single-value option given twice with different values is a usage error, never "the last one wins". `config get`
 without `--project` (and no `$VIBEM_PROJECT`, e.g. the global controller) reads the global layer with a note on
 stderr; `config set|unset` then fail naming `--global`. Exit codes: 0 ok, 1 error from the master or network, 2 usage
-error.
+error. The CLI forgives common guesses (VM-1768): hidden aliases (`task edit` = `task set`, `task search` = `search
+--type task`, `account limits` = `usage limits`, `--search` = `--query`, `-d`/`--description` = `--body`, `--labels` =
+`--label`/`--tag`, `-m`/`--reason`/`--message` = the command's reason or note); `-p` and `--global` on a command that
+does not use them, and `-m` on a write without a reason, are accepted with a `note: … ignored` on stderr; an unknown
+option, field (`--fields`, `--field`) or a task key where a milestone/lane goes answers with the right one (an unknown
+`?fields=` name is a 400 naming the closest and every valid field). `--all` waits on a 429 (Retry-After, at least
+2^n s, at most 60 s, 6 tries) and goes on with the same cursor. Prompts and docs keep the real names (the command lint
+flags aliases).
 Show commands (task VM-808): `--json` of every `… show` / `… get` command is the entity itself as one top-level object,
 never wrapped (`vibem task show K --json` → `{id, key, status, …}`, plus `answers` when the owner answered on it;
 `config get --json` → the config document `{layer, project_id, data, version, …}`); only lists wrap (`{items,

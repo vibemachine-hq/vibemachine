@@ -143,6 +143,7 @@ function lintArgv(commands: readonly Command[], argv: readonly string[]): string
         const spec = options[long[1]!];
         // An unknown option may take a value: the next word is not counted as an argument too.
         if (!spec) problems.push(`unknown option --${long[1]} of vibem ${command.path.join(' ')}`);
+        else forgiven(`--${long[1]}`, spec, command, problems);
         if ((!spec || spec.type === 'string') && !long[2]) takesValue = true;
         if (spec?.type === 'string') {
           if (long[2]) {
@@ -154,6 +155,7 @@ function lintArgv(commands: readonly Command[], argv: readonly string[]): string
         isOption = true;
         const name = shorts.get(short[1]!);
         if (!name) problems.push(`unknown option -${short[1]} of vibem ${command.path.join(' ')}`);
+        else forgiven(`-${short[1]}`, options[name]!, command, problems);
         if (!name || options[name]!.type === 'string') takesValue = true;
         if (name && options[name]!.type === 'string') valued = [name, options[name]!];
       } else if (alt.startsWith('-') && !/^-\d/.test(alt) && !/^--?</.test(alt)) {
@@ -179,6 +181,12 @@ function lintArgv(commands: readonly Command[], argv: readonly string[]): string
     );
   }
   return problems;
+}
+
+/** The CLI forgives aliases and ignored options (VM-1768); prompts and docs still teach the real names. */
+function forgiven(written: string, spec: OptionSpec, command: Command, problems: string[]): void {
+  if (spec.aliasOf) problems.push(`${written} of vibem ${command.path.join(' ')} is an alias: write --${spec.aliasOf}`);
+  else if (spec.ignored) problems.push(`${written} of vibem ${command.path.join(' ')} is ignored`);
 }
 
 /** Every problem of the quoted `vibem` commands in a text. */

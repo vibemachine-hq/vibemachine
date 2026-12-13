@@ -115,7 +115,8 @@ export function loadCommandsFor(argv: readonly string[]): Promise<Command[]> {
   if (first === '--version' || first === '-V') words.add('version');
   else if (first !== undefined && first !== 'help' && !first.startsWith('-')) {
     words.add(first);
-    for (const a of COMMAND_ALIASES) if (a.from[0] === first) words.add(a.to[0]!);
+    // An alias's target module only when the line starts with the whole alias (`inbox search`, not `inbox mine`).
+    for (const a of COMMAND_ALIASES) if (a.from.every((w, i) => argv[i] === w)) words.add(a.to[0]!);
   }
   const modules = COMMAND_MODULES.filter((m) => m.words.some((w) => words.has(w)));
   return loadModules(modules.length > 0 ? modules : COMMAND_MODULES);

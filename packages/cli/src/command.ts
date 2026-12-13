@@ -17,6 +17,10 @@ export interface OptionSpec {
   hidden?: boolean;
   /** Deprecated option (task VM-862, docs/COMPATIBILITY.md): a warning on stderr when it is used. */
   deprecated?: Deprecation;
+  /** A hidden alias (VM-1768): its value counts as `--<aliasOf>` (`memory add -d` = `-b`, `--search` = `--query`). */
+  aliasOf?: string;
+  /** Accepted and ignored (VM-1768): this note goes to stderr when it is used (`-p` on a command without projects). */
+  ignored?: string;
 }
 
 export interface ArgSpec {
@@ -47,6 +51,11 @@ export interface Command {
   approvalWaitOption?: string;
   /** Deprecated command (task VM-862, docs/COMPATIBILITY.md): a warning on stderr on every use. */
   deprecated?: Deprecation;
+  /**
+   * The right command for a line with too many arguments (VM-1768: `milestone set VM-1 M2` means `task set VM-1
+   * --milestone M2`): appended to the usage error.
+   */
+  misuse?: (positionals: readonly string[]) => string | undefined;
   run(ctx: Context): Promise<number | void>;
 }
 
@@ -129,14 +138,16 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
     ...(cmd.write ? WRITE_OPTIONS : {}),
     ...cmd.options,
   };
+  const shortFree = (s: string) => !Object.values(all).some((o) => o.short === s);
+  const name = `vibem ${cmd.path.join(' ')}`;
   // `-p` is `--project` wherever a command has one (task 363: agents use it everywhere).
   const project = all.project;
-  if (project && !project.short && !Object.values(all).some((o) => o.short === 'p')) {
+  if (project && !project.short && shortFree('p')) {
     all.project = { ...project, short: 'p' };
   }
   // Commands scoped by `--projects` (`secret set`, `account add|set`): `-p/--project <slug>` means the same (task 500 —
   // ignoring it stored a global secret).
-  if (!project && all.projects && !Object.values(all).some((o) => o.short === 'p')) {
+  if (!project && all.projects && shortFree('p')) {
     all.project = {
       type: 'string',
       short: 'p',
@@ -145,12 +156,10 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
       description: 'same as --projects <slug>',
       hidden: true,
     };
-    return all;
-  }
-  // Commands addressed by an id (`runbook show <id>`, `schedule run <id>`) take `-p` too and ignore it: the id names
-  // the entity and its project (task 465 — agents pass `-p` habitually); runbooks and schedules also take a name
-  // with `-p` (task 473).
-  if (!project && cmd.args?.[0]?.required && !Object.values(all).some((o) => o.short === 'p')) {
+  } else if (!project && cmd.args?.[0]?.required && shortFree('p')) {
+    // Commands addressed by an id (`runbook show <id>`, `schedule run <id>`) take `-p` too and ignore it: the id names
+    // the entity and its project (task 465 — agents pass `-p` habitually); runbooks and schedules also take a name
+    // with `-p` (task 473).
     all.project = {
       type: 'string',
       short: 'p',
@@ -158,14 +167,92 @@ export function optionsOf(cmd: Command): Record<string, OptionSpec> {
       description: 'project, when a name is given instead of the id',
       hidden: true,
     };
+  } else if (!project && shortFree('p')) {
+    // Every other command takes `-p` and says it does not use it (VM-1768: agents passed -p to run scheduler).
+    all.project = {
+      type: 'string',
+      short: 'p',
+      value: '<slug>',
+      description: 'not used',
+      hidden: true,
+      ignored: `-p/--project ignored: ${name} is not per project`,
+    };
   }
+  addForgivingOptions(cmd, all, shortFree, name);
   return all;
+}
+
+/** Options that carry a change's reason or note (`-m`). */
+const REASON_NAMES = new Set(['reason', 'message', 'note', 'text', 'why']);
+
+/**
+ * Hidden aliases for the option names agents guess (VM-1768), added only where the name or letter is free:
+ * `--search` = `--query`, `-m`/`--reason`/`--message` = the command's reason or note, `-d`/`--description` = `--body`,
+ * `--labels` = `--label` (or `--tag`); `--global` and `-m` on commands without them are accepted with a note.
+ */
+function addForgivingOptions(
+  cmd: Command,
+  all: Record<string, OptionSpec>,
+  shortFree: (s: string) => boolean,
+  name: string,
+): void {
+  const alias = (from: string, to: string) => {
+    const target = all[to];
+    if (!target || all[from]) return;
+    all[from] = {
+      type: target.type,
+      ...(target.multiple ? { multiple: true } : {}),
+      description: `same as --${to}`,
+      hidden: true,
+      aliasOf: to,
+    };
+  };
+  const giveShort = (option: string, short: string) => {
+    if (all[option] && !all[option].short && shortFree(short)) all[option] = { ...all[option], short };
+  };
+  alias('search', 'query');
+  // A reason: `-m` on the reason (or a lane's `--why`), `--reason`/`--message`/`--note` on the `-m` option.
+  giveShort('reason', 'm');
+  if (cmd.options?.why) giveShort('why', 'm');
+  const m = Object.entries(all).find(([n, o]) => o.short === 'm' && REASON_NAMES.has(n));
+  if (m && !m[1].aliasOf) for (const n of ['reason', 'message', 'note']) alias(n, m[0]);
+  if (!m && cmd.write && shortFree('m') && !all.reason && !all.message && !all.note) {
+    all.reason = {
+      type: 'string',
+      short: 'm',
+      value: '<text>',
+      description: 'not used',
+      hidden: true,
+      ignored: `-m/--reason ignored: ${name} keeps no reason (vibem task note <KEY> "<text>" records one)`,
+    };
+  }
+  // A body: `-d`/`--description` (`memory add -d`), and the other way round `--body` where the text is `--description`.
+  if (all.body?.type === 'string') {
+    alias('description', 'body');
+    if (all.description?.aliasOf === 'body') giveShort('description', 'd');
+  }
+  alias('labels', 'label');
+  alias('tags', 'tag');
+  if (!all.label) alias('label', 'tag');
+  if (!all.labels) alias('labels', 'tag');
+  if (!all.global) {
+    all.global = {
+      type: 'boolean',
+      description: 'not used',
+      hidden: true,
+      ignored: all.project?.hidden
+        ? `--global ignored: ${name} is not per project`
+        : `--global ignored: ${name} has no global scope (without -p it uses $VIBEM_PROJECT or, where the command allows, every project)`,
+    };
+  }
 }
 
 export interface Parsed {
   command: Command;
   values: Record<string, string | boolean | string[] | undefined>;
   args: Record<string, string | string[] | undefined>;
+  /** Notes on stderr: options accepted and ignored (VM-1768). */
+  notes?: string[];
 }
 
 /** The command whose path is the longest prefix of the leading words of `argv`. */
@@ -220,6 +307,7 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
   // Help needs no arguments: `vibem project new --help` shows the help instead of "missing <name>".
   if (parsed.values.help === true) return { command: cmd, values: parsed.values as Parsed['values'], args: {} };
   rejectRepeats(cmd, parsed.tokens ?? []);
+  const { values, notes } = applyAliases(cmd, parsed.values as Parsed['values']);
   const positionals = [...parsed.positionals];
   const args: Record<string, string | string[] | undefined> = {};
   for (const spec of cmd.args ?? []) {
@@ -234,9 +322,42 @@ export function parseCommand(cmd: Command, rest: readonly string[]): Parsed {
       args[spec.name] = v;
     }
   }
-  if (positionals.length > 0) throw new UsageError(`unexpected argument ${positionals[0]}`, cmd);
-  return { command: cmd, values: parsed.values as Parsed['values'], args };
+  if (positionals.length > 0) {
+    const hint = cmd.misuse?.(parsed.positionals);
+    throw new UsageError(`unexpected argument ${positionals[0]}${hint ? ` — ${hint}` : ''}`, cmd);
+  }
+  return { command: cmd, values, args, ...(notes.length > 0 ? { notes } : {}) };
 }
+
+/**
+ * Moves alias values to their option and drops ignored options with their note (VM-1768). An alias and its option
+ * with different single values is a usage error (one would win silently); repeatable ones add up.
+ */
+function applyAliases(cmd: Command, given: Parsed['values']): { values: Parsed['values']; notes: string[] } {
+  const options = optionsOf(cmd);
+  const values = { ...given };
+  const notes: string[] = [];
+  for (const [n, spec] of Object.entries(options)) {
+    const v = values[n];
+    if (v === undefined) continue;
+    if (spec.ignored) {
+      delete values[n];
+      notes.push(`note: ${spec.ignored}`);
+    } else if (spec.aliasOf) {
+      delete values[n];
+      const cur = values[spec.aliasOf];
+      if (Array.isArray(v) || Array.isArray(cur)) {
+        values[spec.aliasOf] = [...toList(cur), ...toList(v)];
+      } else if (cur !== undefined && cur !== v) {
+        throw new UsageError(`--${n} is --${spec.aliasOf}: give one of them`, cmd);
+      } else values[spec.aliasOf] = v;
+    }
+  }
+  return { values, notes };
+}
+
+const toList = (v: string | boolean | string[] | undefined): string[] =>
+  Array.isArray(v) ? v : typeof v === 'string' ? [v] : [];
 
 /** Warnings for a deprecated command and the deprecated options a parsed call uses (task VM-862). */
 export function deprecationWarnings(parsed: Parsed): string[] {
