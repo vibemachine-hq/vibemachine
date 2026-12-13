@@ -122,6 +122,20 @@ describe('lane colours (VM-424)', () => {
   });
 });
 
+describe('lane badge glossary hint (VM-1884)', () => {
+  it('has no button of its own unless asked: it sits inside lane chips, links and clickable rows', () => {
+    expect(renderToString(<LaneBadge lane={{ key: 'D' }} />)).not.toContain('<button');
+    expect(renderToString(<LaneBadge lane={{ key: 'D' }} />)).toContain('lane D');
+    expect(
+      renderToString(
+        <MemoryRouter>
+          <LaneBadge lane={{ key: 'D' }} hint />
+        </MemoryRouter>,
+      ),
+    ).toContain('<button');
+  });
+});
+
 describe('lanes on the board (task 476)', () => {
   it('one stream by default: no lanes panel; the Lanes view is offered anyway (VM-1440: it opens a lane)', () => {
     const html = render('/projects/shop/board');
