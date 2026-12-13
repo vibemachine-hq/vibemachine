@@ -253,3 +253,42 @@ describe('orphan detection (task 234)', () => {
     });
   });
 });
+
+describe('node script containers (VM-1798, bug hunt VM-1721)', () => {
+  it('a running pipeline script container is not stopped as an orphan; in an archived project it still is', async () => {
+    let clock = Date.parse('2026-11-25T10:00:00.000Z');
+    const project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const archived = mdb.repos.projects.create({ slug: 'old', name: 'Old' });
+    mdb.repos.projects.update(archived.id, { status: 'archived' });
+    const scriptId = '01JZSCR1PT0000000000000000';
+    // The labels as the node's runScript sets them, plus the run label the Docker runtime adds (runLabel = spec.runId).
+    const script = (projectId: string) => ({
+      ...managedLabels({ kind: 'job', createdBy: 'automation', project: projectId, job: scriptId, node: 'N1' }),
+      'vibem.run': scriptId,
+    });
+    const inventory = {
+      collected_at: '2026-11-25T10:00:00.000Z',
+      containers: [container('step', script(project.id)), container('old-step', script(archived.id))],
+      images: [],
+    } as unknown as NodeInventory;
+    const stops: string[] = [];
+    const tracker = new OrphanTracker({
+      repos: mdb.repos,
+      nodes: {
+        list: () => [{ id: 'N1', name: 'n1', settings: {} }],
+        inventory: () => ({ inventory }),
+        dockerAction: async (_node: string, input: { target: string }) => {
+          stops.push(input.target);
+          return { ok: true };
+        },
+      } as never,
+      now: () => clock,
+    });
+    await tracker.sweep();
+    clock += ORPHAN_GRACE_MS + 1_000;
+    await tracker.sweep();
+    expect(tracker.orphanOf('N1', 'step')).toBeNull();
+    expect(tracker.orphanOf('N1', 'old-step')?.reason).toBe('project_archived');
+    expect(stops).toEqual(['old-step']);
+  });
+});

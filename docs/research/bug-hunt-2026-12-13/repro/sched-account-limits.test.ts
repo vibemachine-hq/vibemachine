@@ -1,7 +1,6 @@
 // VM-1721 bug hunt (scheduler/accounts): reproductions. Each test asserts the CORRECT behaviour and fails while the
 // bug is there.
 import { randomBytes } from 'node:crypto';
-import { ClaudeCodeAdapter } from '../../../../packages/agent-adapters/src/index.js';
 import type { Project, Run } from '../../../../packages/shared/src/index.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../../../packages/master/test/db.js';
@@ -47,28 +46,7 @@ function vaultAccount(name: string) {
 }
 const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1', mode: 'dev' as const });
 
-describe('sched: limit learnt by one run is undone by a sibling run', () => {
-  it("a sibling run's successful result (its turn ended before the limit) does not clear a fresh limit", () => {
-    const acc = vaultAccount('claude-a');
-    const a = runOf(acc.id);
-    const b = runOf(acc.id);
-    // Run A hits the 5 h limit (Claude: rate_limit_event rejected, no unifiedWindows), reset in 3 h.
-    const adapter = new ClaudeCodeAdapter({ now: () => new Date(clock) } as never);
-    const evs = adapter.parse(
-      JSON.stringify({
-        type: 'rate_limit_event',
-        rate_limit_info: { status: 'rejected', resetsAt: (NOW + 3 * H) / 1000, rateLimitType: 'five_hour' },
-      }),
-    );
-    for (const ev of evs) svc.observe(a, ev);
-    expect(svc.load(acc.id).state).toBe('limited');
-    // 20 s later run B (parallel dev run on the same account) ends its last turn: its result arrives ok.
-    clock += 20_000;
-    svc.observe(b, { kind: 'result', ok: true, summary: 'done' } as never);
-    // The scheduler must not place the next run on the account.
-    expect(svc.select(q())).toBeUndefined();
-  });
-});
+// 'limit learnt by one run is undone by a sibling run' moved to packages/master/src/accounts/service.test.ts (VM-1796).
 
 describe('sched: 5 h room check ignores runs in flight on the account (VM-1655)', () => {
   it('a window with room for one run does not take a third while two are running on it', () => {

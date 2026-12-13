@@ -262,65 +262,55 @@ describe('verification levels (VM-1602): the mapping table of proposal VM-1592 �
   });
 });
 
-describe('tests beside dev (VM-1608, proposal VM-1592 §4.3)', () => {
-  it('concurrent_test false → exclusive, true → beside_dev; max_test_sessions → test_sessions, with notes', () => {
-    const off = migrateConfigLayer({ parallel: { dev_runs: 2, concurrent_test: false, max_test_sessions: 3 } });
-    expect(off.doc).toEqual({ parallel: { dev_runs: 2, tests: 'exclusive', test_sessions: 3 } });
-    expect(off.changes.map((c) => [c.key, c.use, c.note])).toEqual([
-      [
-        'parallel.concurrent_test',
-        'parallel.tests',
-        '`parallel.concurrent_test` false → `parallel.tests` exclusive (dev waits while a test pass runs; beside_dev ' +
-          'is the new default)',
-      ],
-      [
-        'parallel.max_test_sessions',
-        'parallel.test_sessions',
-        '`parallel.max_test_sessions` 3 → `parallel.test_sessions`',
-      ],
+describe('work cycle as one setting (VM-1723; was VM-1608, VM-1642)', () => {
+  it('parallel.dev_runs above 1 → workflow parallel with that maximum; test_sessions → max_merge_test_runs; notes', () => {
+    const r = migrateConfigLayer({ parallel: { dev_runs: 4, tests: 'beside_dev', test_sessions: 2 } });
+    expect(r.doc).toEqual({ workflow: { mode: 'parallel', max_dev_runs: 4, max_merge_test_runs: 2 } });
+    expect(r.changes.map((c) => [c.key, c.use])).toEqual([
+      ['parallel.dev_runs', 'workflow.mode'],
+      ['parallel.dev_runs', 'workflow.max_dev_runs'],
+      ['parallel.test_sessions', 'workflow.max_merge_test_runs'],
+      ['parallel.tests', 'workflow.mode'],
     ]);
-    expect(migrateConfigLayer({ parallel: { concurrent_test: true } }).doc).toEqual({
-      parallel: { tests: 'beside_dev' },
+    expect(r.changes[0]!.note).toMatch(
+      /^`parallel.dev_runs` 4 → `workflow.mode` .*parallel.* \(dev, merge and test runs at once\)$/,
+    );
+    expect(r.changes[3]!.note).toMatch(/`parallel.tests` .*beside_dev.* dropped: `workflow.mode` decides it/);
+    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
+    // Read through the layers: an old project layer still sets the effective values.
+    const cfg = resolveConfig({ project: { parallel: { dev_runs: 4, test_sessions: 2 } } } as never).config;
+    expect(cfg.workflow).toEqual({ mode: 'parallel', max_dev_runs: 4, max_merge_test_runs: 2 });
+    expect(resolveConfig({} as never).config.workflow).toEqual({
+      mode: 'direct',
+      max_dev_runs: 8,
+      max_merge_test_runs: 2,
     });
   });
 
-  it('a new key in the same layer wins; the result validates and migrating again changes nothing', () => {
-    const r = migrateConfigLayer({
-      parallel: { concurrent_test: false, tests: 'beside_dev', max_test_sessions: 2, test_sessions: 4 },
-    });
-    expect(r.doc).toEqual({ parallel: { tests: 'beside_dev', test_sessions: 4 } });
-    expect(r.changes.map((c) => c.note)).toEqual([
-      '`parallel.concurrent_test` false dropped: `parallel.tests` is set in the same layer',
-      '`parallel.max_test_sessions` 2 dropped: `parallel.test_sessions` is set in the same layer',
-    ]);
-    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
-    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
-    // A layer that never set it gets the new default.
-    expect(resolveConfig({ project: { parallel: { dev_runs: 2 } } } as never).config.parallel.tests).toBe('beside_dev');
+  it('dev_runs 1 → direct; a workflow key in the same layer wins; an empty parallel goes silently', () => {
+    expect(migrateConfigLayer({ parallel: { dev_runs: 1 } }).doc).toEqual({ workflow: { mode: 'direct' } });
+    const both = migrateConfigLayer({ parallel: { dev_runs: 4, test_sessions: 3 }, workflow: { max_dev_runs: 6 } });
+    expect(both.doc).toEqual({ workflow: { max_dev_runs: 6, mode: 'parallel', max_merge_test_runs: 3 } });
+    expect(both.changes.map((c) => c.note)).toContain(
+      '`parallel.dev_runs` 4 dropped: `workflow.max_dev_runs` is set in the same layer',
+    );
+    expect(migrateConfigLayer({ parallel: {} })).toEqual({ doc: {}, changes: [] });
   });
-});
 
-describe('automatic parallelism (VM-1642, proposal VM-1592 §4.2)', () => {
-  it('parallel.max_lanes → parallel.dev_runs, the value as it is, with a note; dev_runs in the same layer wins', () => {
-    const r = migrateConfigLayer({ parallel: { max_lanes: 8, tests: 'exclusive' } });
-    expect(r.doc).toEqual({ parallel: { dev_runs: 8, tests: 'exclusive' } });
-    expect(r.changes.map((c) => [c.key, c.use, c.note])).toEqual([
-      [
-        'parallel.max_lanes',
-        'parallel.dev_runs',
-        '`parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
-      ],
+  it('older keys chain through: concurrent_test, max_test_sessions and max_lanes end in workflow.*', () => {
+    const off = migrateConfigLayer({ parallel: { concurrent_test: false, max_test_sessions: 3, max_lanes: 8 } });
+    expect(off.doc).toEqual({ workflow: { mode: 'parallel', max_dev_runs: 8, max_merge_test_runs: 3 } });
+    expect(off.changes.map((c) => c.key)).toEqual([
+      'parallel.max_lanes',
+      'parallel.concurrent_test',
+      'parallel.max_test_sessions',
+      'parallel.dev_runs',
+      'parallel.dev_runs',
+      'parallel.test_sessions',
+      'parallel.tests',
     ]);
-    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
-    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
-    const both = migrateConfigLayer({ parallel: { max_lanes: 3, dev_runs: 4 } });
-    expect(both.doc).toEqual({ parallel: { dev_runs: 4 } });
-    expect(both.changes.map((c) => c.note)).toEqual([
-      '`parallel.max_lanes` 3 dropped: `parallel.dev_runs` is set in the same layer',
-    ]);
-    // Read through the layers: an old project layer still sets the effective value.
-    expect(resolveConfig({ project: { parallel: { max_lanes: 5 } } } as never).config.parallel.dev_runs).toBe(5);
-    expect(resolveConfig({} as never).config.parallel.dev_runs).toBe(1);
+    expect(validateConfigOverrides(off.doc)).toMatchObject({ ok: true });
   });
 });
 

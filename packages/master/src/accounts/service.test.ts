@@ -1491,3 +1491,59 @@ describe('limit-aware placement (VM-1655)', () => {
     expect(svc.select(q())?.id).toBe(acc.id);
   });
 });
+
+describe('a limit learnt by one run is not undone by a sibling run (VM-1796, bug hunt VM-1721)', () => {
+  const H = 3_600_000;
+  const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1', mode: 'dev' as const });
+  const hitLimit = (run: Run) => {
+    // Claude's 5 h limit: rate_limit_event rejected, no unifiedWindows, reset in 3 h.
+    const adapter = new ClaudeCodeAdapter({ now: () => new Date(clock) } as never);
+    const line = JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'rejected', resetsAt: (clock + 3 * H) / 1000, rateLimitType: 'five_hour' },
+    });
+    for (const ev of adapter.parse(line)) svc.observe(run, ev);
+  };
+
+  it("a sibling run's successful result (its turn ended before the limit) does not clear a fresh limit", () => {
+    const acc = vaultAccount('claude-a');
+    const a = runOf(acc.id);
+    const b = runOf(acc.id);
+    hitLimit(a);
+    expect(svc.load(acc.id).state).toBe('limited');
+    // 20 s later run B (a parallel dev run on the same account) ends its last turn: its result arrives ok.
+    clock += 20_000;
+    svc.observe(b, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(svc.load(acc.id).state).toBe('limited');
+    // The scheduler does not place the next run on the account.
+    expect(svc.select(q())).toBeUndefined();
+  });
+
+  it('a run that started after the limit, or the run that hit it, proves it gone', () => {
+    const acc = vaultAccount('claude-a');
+    const a = runOf(acc.id);
+    hitLimit(a);
+    clock += 60_000;
+    const later = runOf(acc.id);
+    mdb.repos.runs.update(later.id, { started_at: new Date(clock).toISOString() } as never);
+    svc.observe(later, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(svc.load(acc.id).state).toBe('ok');
+    // Limited again by run A; A's own later success clears it.
+    clock += 60_000;
+    hitLimit(a);
+    expect(svc.load(acc.id).state).toBe('limited');
+    svc.observe(a, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(svc.load(acc.id).state).toBe('ok');
+  });
+
+  it('after a restart no result clears a limit learnt before it; the reset still does', () => {
+    const acc = vaultAccount('claude-a');
+    const a = runOf(acc.id);
+    hitLimit(a);
+    const restarted = new AccountService({ db: mdb, repos: mdb.repos, vault, events, now: () => clock });
+    restarted.observe(a, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(restarted.load(acc.id).state).toBe('limited');
+    clock += 3 * H;
+    expect(restarted.load(acc.id).state).toBe('ok');
+  });
+});

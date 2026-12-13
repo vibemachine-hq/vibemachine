@@ -1491,7 +1491,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
         await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible();
       }
       await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
-      await expect(section.locator('[data-setting="parallel.dev_runs"]')).toHaveCount(1);
+      await expect(section.locator('[data-setting="workflow.max_dev_runs"]')).toHaveCount(1);
       await expect(section.locator('[data-setting="modes.dev.max_run_minutes"]')).toContainText(
         /No new task in the last \d+ min, time warning \d+ min before the end/,
       );

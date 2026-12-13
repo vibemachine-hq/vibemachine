@@ -288,13 +288,13 @@ describe('danger switches (task 319)', () => {
     ).toBe(403);
   });
 
-  it('allow_all opens parallel.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
-    const lanes = { parallel: { dev_runs: 1 } };
-    // Off: parallel.* is the owner's (decision 57), and so are the approval keys (the rest is the global
+  it('allow_all opens workflow.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
+    const lanes = { workflow: { max_dev_runs: 1 } };
+    // Off: workflow.* is the owner's (decision 57), and so are the approval keys (the rest is the global
     // controller's standing right, VM-346).
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/config', SECURITY_PATCH.gates, globalCtl)).status).toBe(403);
-    // allow_security_changes alone does not open parallel.*.
+    // allow_security_changes alone does not open workflow.*.
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
     await danger({ switch: 'allow_security_changes', on: false });
@@ -305,7 +305,7 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
     expect((await call('PATCH', '/config', SECURITY_PATCH.gates, globalCtl)).status).toBe(200);
     // The global switch reaches the project layer too (it is part of the project's effective config).
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { dev_runs: 2 } }, ctl)).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { max_dev_runs: 2 } }, ctl)).status).toBe(200);
     const changed = mdb.repos.events.list({ type: 'config.changed' }).filter((e) => e.actor !== 'owner');
     expect(changed.length).toBeGreaterThanOrEqual(3);
     for (const e of changed) {
@@ -320,40 +320,26 @@ describe('danger switches (task 319)', () => {
 
     // Expired: closed again.
     nowMs += 61 * 60_000;
-    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { workflow: { max_dev_runs: 3 } }, globalCtl)).status).toBe(403);
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
-  it('parallel.tests defaults to beside_dev and is owner-only (VM-183, VM-1608)', async () => {
-    const view = await call<{ effective: { parallel: { tests: string } } }>('GET', '/projects/shop/config?effective=1');
-    expect(view.body.effective.parallel.tests).toBe('beside_dev');
-    const on = { parallel: { tests: 'exclusive' } };
-    expect((await call('PATCH', '/config', on, globalCtl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', on, runSecret)).status).toBe(403);
+  it('workflow.* defaults to direct, 8 dev runs, 2 merge/test runs and is owner-only (VM-1723)', async () => {
+    const view = await call<{ effective: { workflow: object } }>('GET', '/projects/shop/config?effective=1');
+    expect(view.body.effective.workflow).toEqual({ mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2 });
+    for (const patch of [{ workflow: { mode: 'parallel' } }, { workflow: { max_merge_test_runs: 3 } }]) {
+      expect((await call('PATCH', '/config', patch, globalCtl)).status).toBe(403);
+      expect((await call('PATCH', '/projects/shop/config', patch, ctl)).status).toBe(403);
+      expect((await call('PATCH', '/projects/shop/config', patch, runSecret)).status).toBe(403);
+    }
     // The security danger switch does not open it.
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
-    expect((await call('PATCH', '/projects/shop/config', on, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { mode: 'parallel' } }, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { max_merge_test_runs: 9 } })).status).toBe(400);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { mode: 'sometimes' } })).status).toBe(400);
     // The owner sets it, globally or per project.
-    expect((await call('PATCH', '/projects/shop/config', on)).status).toBe(200);
-    expect((await call('PATCH', '/config', on)).status).toBe(200);
-  });
-
-  it('parallel.test_sessions defaults to 1 and is owner-only (VM-333)', async () => {
-    const view = await call<{ effective: { parallel: { test_sessions: number } } }>(
-      'GET',
-      '/projects/shop/config?effective=1',
-    );
-    expect(view.body.effective.parallel.test_sessions).toBe(1);
-    const two = { parallel: { test_sessions: 2 } };
-    expect((await call('PATCH', '/config', two, globalCtl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', two, runSecret)).status).toBe(403);
-    await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
-    expect((await call('PATCH', '/projects/shop/config', two, ctl)).status).toBe(403);
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { test_sessions: 9 } })).status).toBe(400);
-    expect((await call('PATCH', '/projects/shop/config', two)).status).toBe(200);
-    expect((await call('PATCH', '/config', two)).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { mode: 'parallel' } })).status).toBe(200);
+    expect((await call('PATCH', '/config', { workflow: { max_merge_test_runs: 3 } })).status).toBe(200);
   });
 
   it('the sweep turns expired switches off and audits the auto-revert', async () => {
@@ -420,21 +406,21 @@ describe('danger mode (task VM-471)', () => {
   });
 
   it("implies allow_all for the global controller only, for the same window; the sweep ends it ('expired')", async () => {
-    const lanes = { parallel: { dev_runs: 1 } };
+    const lanes = { workflow: { max_dev_runs: 1 } };
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
     const on = await danger({ switch: 'danger_mode', on: true, password: PASSWORD, revert_after_minutes: 60 });
     expect(on.body.active[0]?.node).toBeNull();
     expect(on.body.active[0]?.banner).toMatch(/\(the master's host\)$/);
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
     // A project controller gets nothing from it.
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { dev_runs: 2 } }, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { workflow: { max_dev_runs: 2 } }, ctl)).status).toBe(403);
     nowMs += 61 * 60_000;
-    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { workflow: { max_dev_runs: 3 } }, globalCtl)).status).toBe(403);
     const svc = new ConfigService({ db: mdb, now: () => nowMs, events: new EventBus({ repos: mdb.repos }) });
     expect(svc.revertExpiredDanger()).toBe(1);
     const ended = mdb.repos.events.list({ type: 'danger.ended' } as never) as unknown as ActivityEvent[];
     expect(ended.map((e) => e.data)).toEqual([expect.objectContaining({ switch: 'danger_mode', reason: 'expired' })]);
-    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ parallel: { dev_runs: 1 } });
+    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ workflow: { max_dev_runs: 1 } });
   });
 });
 
@@ -479,7 +465,7 @@ describe('global controller standing rights on the global layer (task VM-346)', 
     // Strict: switches, lanes (decision 57), the host root setup and full access.
     for (const patch of [
       { controllers: { allow_all: false } },
-      { parallel: { dev_runs: 2 } },
+      { workflow: { max_dev_runs: 2 } },
       { host_root_setup: 'id' },
     ]) {
       expect([JSON.stringify(patch), (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([

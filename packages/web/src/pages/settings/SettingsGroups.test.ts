@@ -61,15 +61,19 @@ describe('Work cycle section (VM-1646)', () => {
       'prompt_builder.test.verification',
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.focus',
-      'parallel.tests',
-      'parallel.test_sessions',
     ]);
     expect(of('dev')).toEqual([
       'prompt_builder.dev.verification',
       'prompt_builder.dev.ui_checks',
       'prompt_builder.dev.subagents',
     ]);
-    expect(of('parallelism')).toEqual(['modes.research.concurrency', 'modes.design.concurrency', 'parallel.dev_runs']);
+    expect(of('parallelism')).toEqual([
+      'modes.research.concurrency',
+      'modes.design.concurrency',
+      'workflow.mode',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+    ]);
     expect(of('time')).toContain('modes.dev.max_run_minutes');
     // Run lengths and the "Finish and stop" limit (VM-1713) per mode.
     expect(of('time')).toContain('modes.dev.finish_timeout_minutes');
@@ -92,8 +96,8 @@ describe('Work cycle section (VM-1646)', () => {
       .filter((g) => g.group !== 'cadence')
       .flatMap((g) => g.shown.map((r) => r.path));
     for (const k of [
-      'parallel.dev_runs',
-      'parallel.tests',
+      'workflow.mode',
+      'workflow.max_dev_runs',
       'modes.dev.max_run_minutes',
       'modes.research.concurrency',
     ]) {

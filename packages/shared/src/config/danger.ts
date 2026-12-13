@@ -1,7 +1,7 @@
 /**
  * Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals of gated actions
  * (`controllers.allow_approvals`), change the security keys (`controllers.allow_security_changes`) or every owner-only
- * key — `parallel.*` included, the switches and `host_root_setup` never (`controllers.allow_all`, task VM-264). Default off;
+ * key — `workflow.*` included, the switches and `host_root_setup` never (`controllers.allow_all`, task VM-264). Default off;
  * a switch counts only while on and before its `*_until` auto-revert time.
  */
 import type { Config } from './schema.js';

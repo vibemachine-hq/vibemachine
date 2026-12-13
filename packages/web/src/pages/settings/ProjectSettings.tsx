@@ -45,6 +45,7 @@ import { ProjectIntegrationRoles } from '../integrations/ProjectRoles.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
+import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
 const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
@@ -125,6 +126,15 @@ export function ProjectSettings({ project }: { project: Project }) {
       { ifVersion: version },
     ),
   );
+  const historyHref = `/activity/history?entity=project&project=${encodeURIComponent(project.slug)}`;
+  // Recent changes with who/when and Revert per key (VM-1751): the panel under General, a line under each field.
+  const changes = useConfigChanges(
+    { kind: 'project', id: project.id },
+    doc.data,
+    (body, version) =>
+      api.ops.patchProjectConfig({ params: { id: project.id }, body: body as never }, { ifVersion: version }),
+    historyHref,
+  );
   const go = (k: SectionKey) => {
     const next = new URLSearchParams(params);
     next.delete('setting');
@@ -158,89 +168,96 @@ export function ProjectSettings({ project }: { project: Project }) {
 
   return (
     <DanglingProvider projectId={project.id}>
-      <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3">
-        <SettingsSubNav<SectionKey>
-          value={section}
-          onChange={go}
-          history={`/activity/history?entity=project&project=${encodeURIComponent(project.slug)}`}
-          items={NAV.map((n) => ({
-            ...n,
-            badge: counts.get(n.key) ? (
-              <span className="font-mono text-[11px] text-blue" title="Project overrides">
-                {counts.get(n.key)}
-              </span>
-            ) : undefined,
-          }))}
-        />
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <SettingsSearch
-            project={project}
-            valueOf={(p) => configValue(rows, editing, p)}
-            sourceOf={rows.length ? sourcesOf(rows) : undefined}
+      <ConfigChangesProvider value={changes}>
+        <div className="flex min-w-0 gap-5 max-md:flex-col max-md:gap-3">
+          <SettingsSubNav<SectionKey>
+            value={section}
+            onChange={go}
+            history={historyHref}
+            items={NAV.map((n) => ({
+              ...n,
+              badge: counts.get(n.key) ? (
+                <span className="font-mono text-[11px] text-blue" title="Project overrides">
+                  {counts.get(n.key)}
+                </span>
+              ) : undefined,
+            }))}
           />
-          <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
-          {section === 'general' ? (
-            <>
-              <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
-              {doc.error ? <Note tone="red">{errorMessage(doc.error)}</Note> : !doc.data ? <Note>Loading…</Note> : null}
-            </>
-          ) : section === 'integrations' ? (
-            doc.error ? (
-              <Note tone="red">{errorMessage(doc.error)}</Note>
-            ) : (
-              <ProjectIntegrationRoles project={project} doc={doc.data} rows={rows} editing={editing} />
-            )
-          ) : section === 'mcp' ? (
-            <ProjectMcp project={project} doc={doc.data} />
-          ) : section === 'skills' ? (
-            <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-          ) : section === 'tools' ? (
-            doc.error ? (
-              <Note tone="red">{errorMessage(doc.error)}</Note>
-            ) : !doc.data ? (
-              <Note>Loading…</Note>
-            ) : (
-              <ProjectTools project={project} rows={rows} editing={editing} />
-            )
-          ) : section === 'prompts' ? (
-            <>
-              <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-              <PromptOverrides project={project} />
-            </>
-          ) : section === 'registry' ? (
-            doc.error ? (
-              <Note tone="red">{errorMessage(doc.error)}</Note>
-            ) : !doc.data ? (
-              <Note>Loading…</Note>
-            ) : (
-              <RegistrySettings rows={rows} editing={editing} layer="project" project={project.id} />
-            )
-          ) : section === 'repos' ? (
-            // Repos & Git (VM-1446, design VM-1426 artboard 08): the former Repos tab as rows, then the commit identity.
-            <>
-              <ReposPage project={project} />
-              {doc.error ? (
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <SettingsSearch
+              project={project}
+              valueOf={(p) => configValue(rows, editing, p)}
+              sourceOf={rows.length ? sourcesOf(rows) : undefined}
+            />
+            <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
+            {section === 'general' ? (
+              <>
+                <General project={project} doc={doc.data} editing={editing} advancedByDefault={legacy} />
+                {doc.error ? (
+                  <Note tone="red">{errorMessage(doc.error)}</Note>
+                ) : !doc.data ? (
+                  <Note>Loading…</Note>
+                ) : null}
+                <RecentChangesPanel />
+              </>
+            ) : section === 'integrations' ? (
+              doc.error ? (
+                <Note tone="red">{errorMessage(doc.error)}</Note>
+              ) : (
+                <ProjectIntegrationRoles project={project} doc={doc.data} rows={rows} editing={editing} />
+              )
+            ) : section === 'mcp' ? (
+              <ProjectMcp project={project} doc={doc.data} />
+            ) : section === 'skills' ? (
+              <SkillsPanel project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+            ) : section === 'tools' ? (
+              doc.error ? (
                 <Note tone="red">{errorMessage(doc.error)}</Note>
               ) : !doc.data ? (
                 <Note>Loading…</Note>
               ) : (
-                <CommitIdentityCard
-                  rows={rows}
-                  editing={editing}
-                  inheritHref={(path) => `/integrations/git?setting=${encodeURIComponent(path)}`}
-                />
-              )}
-            </>
-          ) : section === 'secrets' ? (
-            <Secrets project={project} />
-          ) : section === 'permissions' ? (
-            <PermissionsSettings project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
-          ) : section === 'danger' ? (
-            <DangerZone project={project} doc={doc.data} />
-          ) : null}
-          <ConfigSaveBar editing={editing} />
+                <ProjectTools project={project} rows={rows} editing={editing} />
+              )
+            ) : section === 'prompts' ? (
+              <>
+                <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+                <PromptOverrides project={project} />
+              </>
+            ) : section === 'registry' ? (
+              doc.error ? (
+                <Note tone="red">{errorMessage(doc.error)}</Note>
+              ) : !doc.data ? (
+                <Note>Loading…</Note>
+              ) : (
+                <RegistrySettings rows={rows} editing={editing} layer="project" project={project.id} />
+              )
+            ) : section === 'repos' ? (
+              // Repos & Git (VM-1446, design VM-1426 artboard 08): the former Repos tab as rows, then the commit identity.
+              <>
+                <ReposPage project={project} />
+                {doc.error ? (
+                  <Note tone="red">{errorMessage(doc.error)}</Note>
+                ) : !doc.data ? (
+                  <Note>Loading…</Note>
+                ) : (
+                  <CommitIdentityCard
+                    rows={rows}
+                    editing={editing}
+                    inheritHref={(path) => `/integrations/git?setting=${encodeURIComponent(path)}`}
+                  />
+                )}
+              </>
+            ) : section === 'secrets' ? (
+              <Secrets project={project} />
+            ) : section === 'permissions' ? (
+              <PermissionsSettings project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
+            ) : section === 'danger' ? (
+              <DangerZone project={project} doc={doc.data} />
+            ) : null}
+            <ConfigSaveBar editing={editing} />
+          </div>
         </div>
-      </div>
+      </ConfigChangesProvider>
     </DanglingProvider>
   );
 }
