@@ -44,7 +44,7 @@ This page installs a VibeMachine master with Docker Compose on one Linux machine
 `master+node` role: it is also the first node, so agent runs start on the same machine. More machines join later as
 nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bundle
 ([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)). Day-two topics — upgrades, backups, troubleshooting — are in
-[`OPERATIONS.md`](OPERATIONS.md); every setting is in [`CONFIG.md`](CONFIG.md).
+[`OPERATIONS.md`](OPERATIONS.md); every setting is in [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md).
 
 ## Requirements
 
@@ -223,7 +223,7 @@ and app previews stay on the master's port. `scripts/proxy-it.sh` checks this se
 ## Environment variables
 
 Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that
-can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md)).
+can change at runtime live in the configuration instead ([`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

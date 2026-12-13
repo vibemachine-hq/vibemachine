@@ -5097,3 +5097,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   first byte in time. The view line reads the kernel queues from `/proc/net/tcp` instead of running `ss`: no extra
   tool in the image, no process per stall, and it is read while the client's connection is still open (a slow client
   is recorded after 60 s, before the node gives up), because after the client closed its queue says nothing.
+- 2026-12-13 (task VM-1742): **`docs/CONFIG.md` is generated and never committed; every release carries it.** It was
+  the top merge-conflict file (18 % of run-end merges, 35 % in lanes): every settings branch committed its own
+  regenerated copy, and two copies of a generated table always conflicted. Of the two options (stop committing it, or a
+  `.gitattributes` merge driver that regenerates plus a staleness check) the first was taken: a merge driver lives in
+  each clone's git config, so the master's per-task merges, merge runs and every developer's clone would need it set
+  up, and regenerating needs the workspace's dependencies, which a merge does not have; a "take either side" driver
+  would leave a stale copy that fails the staleness check after the merge. Instead the file is in `.gitignore`, the
+  gate's tree files check fails on a committed copy, `pnpm docs:config` writes it locally, and `release.yml` and the
+  nightly pre-release job of `images.yml` generate it from the tag and attach it as the release file `CONFIG.md`
+  (in SHA256SUMS) — current by construction. README, INSTALL and OPERATIONS link the latest release's copy (the
+  in-app Settings pages show the same descriptions). Lockfiles, vitest snapshots, the migration journal and
+  `perf/baseline.json` stay committed (the tree needs them to install, test and build); AGENTS.md and the merge rules
+  prompt say how each is regenerated in a merge instead.

@@ -1,4 +1,5 @@
-// The generated configuration reference (task VM-11): docs/CONFIG.md must match the setting metadata.
+// The generated configuration reference (task VM-11). docs/CONFIG.md is not committed (VM-1742): `pnpm docs:config`
+// writes it here (VIBEM_UPDATE_CONFIG_DOCS=1), the release workflows attach it.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -18,9 +19,9 @@ describe('configuration reference (VM-11)', () => {
     }
   });
 
-  it('docs/CONFIG.md is up to date (pnpm docs:config writes it)', () => {
+  it.runIf(process.env.VIBEM_UPDATE_CONFIG_DOCS === '1')('writes docs/CONFIG.md (pnpm docs:config)', () => {
     const md = `${configReference()}\n`;
-    if (process.env.VIBEM_UPDATE_CONFIG_DOCS === '1') writeFileSync(FILE, md);
-    expect(readFileSync(FILE, 'utf8'), 'docs/CONFIG.md is stale: run pnpm docs:config').toBe(md);
+    writeFileSync(FILE, md);
+    expect(readFileSync(FILE, 'utf8')).toBe(md);
   });
 });

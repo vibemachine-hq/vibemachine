@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -165,6 +165,8 @@ const fakeRoot = (version, changelog) => {
   writeFileSync(join(root, 'package.json'), JSON.stringify({ version }));
   if (changelog !== null) writeFileSync(join(root, 'CHANGELOG.md'), changelog);
   for (const f of RELEASE_FILES) writeFileSync(join(root, f), `content of ${f}\n`);
+  mkdirSync(join(root, 'docs'));
+  writeFileSync(join(root, 'docs', 'CONFIG.md'), 'content of CONFIG.md\n');
   return root;
 };
 
@@ -182,11 +184,22 @@ describe('release assets', () => {
       .trim()
       .split('\n');
     expect(sums).toEqual(
-      RELEASE_FILES.map((f) => `${createHash('sha256').update(`content of ${f}\n`).digest('hex')}  ${f}`),
+      [...RELEASE_FILES, 'CONFIG.md'].map(
+        (f) => `${createHash('sha256').update(`content of ${f}\n`).digest('hex')}  ${f}`,
+      ),
     );
+    expect(r.assets.map((f) => basename(f))).toEqual([...RELEASE_FILES, 'CONFIG.md', 'SHA256SUMS']);
     // The format sha256sum -c reads.
     const check = spawnSync('sha256sum', ['-c', 'SHA256SUMS'], { cwd: join(out, 'assets'), encoding: 'utf8' });
     if (check.error === undefined) expect(check.status).toBe(0);
+  });
+
+  it('refuses to publish without the generated configuration reference (VM-1742)', () => {
+    const root = fakeRoot('0.5.0', '## 0.5.0\n\nNotes.\n');
+    rmSync(join(root, 'docs', 'CONFIG.md'));
+    expect(() => releaseAssets({ tag: 'v0.5.0', out: tmp(), root })).toThrow(
+      /docs\/CONFIG\.md is missing.*pnpm docs:config/,
+    );
   });
 
   it('refuses a tag that is not the package version', () => {
@@ -444,7 +457,7 @@ describe('github-release.sh', () => {
     const create = calls().find((c) => c.startsWith('gh release create'));
     expect(create).toContain('gh release create v0.5.0 --latest --verify-tag --title VibeMachine v0.5.0');
     expect(create).toContain(`--notes-file ${out}/notes.md`);
-    for (const f of [...RELEASE_FILES, 'SHA256SUMS']) expect(create).toContain(`${out}/assets/${f}`);
+    for (const f of [...RELEASE_FILES, 'CONFIG.md', 'SHA256SUMS']) expect(create).toContain(`${out}/assets/${f}`);
   });
 
   it('publishes nothing when the images failed, and replaces an existing release on a rerun', () => {
@@ -496,7 +509,7 @@ describe('github-release.sh', () => {
     const sums = readFileSync(join(out, 'assets', 'SHA256SUMS'), 'utf8')
       .trim()
       .split('\n');
-    expect(sums).toHaveLength(RELEASE_FILES.length + 2);
+    expect(sums).toHaveLength(RELEASE_FILES.length + 3); // + CONFIG.md and the two bundles
     expect(sums.at(-1)).toBe(
       `${createHash('sha256').update('bundle arm64\n').digest('hex')}  vibemachine-0.5.0-linux-arm64.tar.gz`,
     );

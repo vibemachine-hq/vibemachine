@@ -441,11 +441,8 @@ jobs:
           # Every tag and the history: the notes are the commits since the previous pre-release.
           fetch-depth: 0
 
-      - name: Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
+      - name: Node and pnpm
+        uses: ./.github/actions/setup
 
       # Never forced (VM-1588): an existing tag must already be on this commit. The moving git tag `nightly` of earlier
       # builds is removed: masters find the newest nightly by its pre-release.
@@ -454,6 +451,12 @@ jobs:
           git tag "$TAG" "$SHA" 2>/dev/null || test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
           git push origin "refs/tags/$TAG"
           if git ls-remote --exit-code --tags origin refs/tags/nightly >/dev/null; then git push origin :refs/tags/nightly; fi
+
+      # The configuration reference is generated, never committed (VM-1742): the release carries the tag's copy.
+      - name: Configuration reference (docs/CONFIG.md)
+        run: |
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm docs:config
 
       - name: Notes and release files
         run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"
