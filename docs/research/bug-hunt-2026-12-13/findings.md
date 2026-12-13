@@ -44,7 +44,7 @@ VM-1767 and VM-1759. No product code was changed.
 | VM-1801 | P2 | Nodes / auto-update | A node cordoned for an automatic update stays cordoned for ever when the master restarts during the update | `repro/node2-auto-update-cordon-lost-on-master-restart.test.ts` |
 | VM-1803 | P2 | Runs / soft stop × kept limited sessions | A soft stop (budget, guard, controller, pipeline) is lost when the run hits a usage limit inside its 2-minute window: the run is kept idle and resumed later | `repro/runs2-soft-stop-limit-kept.test.ts` |
 | VM-1806 | P2 | Runs / owner gates (setup hold, stall pause) | A setup-failure hold and a stall pause are raised for the same runs, and the owner's Resume on the hold does not resume | `repro/inbox2-setup-hold-plus-stall-item.test.ts` |
-| VM-1791 | P3 | Chat follow-ups / CI | A ci:<file> follow-up never fires for a run first recorded without its workflow file: the run is never re-recorded | `repro/inbox-ci-followup-stored-run-without-file.test.ts` |
+| VM-1791 | P3 | Chat follow-ups / CI | A ci:<file> follow-up never fires for a run first recorded without its workflow file: the run is never re-recorded | fixed; test in `packages/master/test/ci-follow-ups.test.ts` |
 | VM-1793 | P3 | Run follow-ups (vibem followup) | Run follow-ups wait for ever when their trigger task is cancelled or deleted | `repro/inbox-followup-never-cancelled.test.ts (test 2)` |
 | VM-1797 | P3 | Git read proxy / traces | Read proxy counts a cut and retried upload-pack attempt's bytes as sent: traces and limiter stats overstate 'down' | `repro/git-proxy-retry-bytes-down.test.ts` |
 | VM-1802 | P3 | Pipelines | Rerun starts runs of a disabled pipeline | `repro/pipe2-rerun-of-disabled-pipeline.test.ts` |
@@ -210,7 +210,7 @@ VM-1767 and VM-1759. No product code was changed.
 - **Area / severity:** Chat follow-ups / CI, P3
 - **Symptom and evidence:** Live: follow-up 01M9QKD3S9SD10DZYYE1ZS3VYJ (ci:nightly.yml@develop#vibe-machine, set 11:42:56Z) did not fire for Nightly 49105275599 (success 11:52:02Z). Event git.workflow_run #59808 (01M9QM1RTNE5GMTHDZQBDW9PNP, 11:54:13Z) has workflow "Nightly" and no workflow_file: the master ran a build before VM-1710 then. After the upgrade the follow-up still never matches and waits until it expires (7 days). Same for any recorded run whose path was missing.
 - **Where:** packages/master/src/git/ci-workflow-runs.ts:103-112 CiWorkflowRuns.record (skips a host_run_id already recorded, so a later poll that has the file never adds it); matchesWorkflow needs workflow_file to match nightly.yml
-- **Repro:** `docs/research/bug-hunt-2026-12-13/repro/inbox-ci-followup-stored-run-without-file.test.ts` — fails with: expected 'pending' to be 'answered'
+- **Repro:** fixed by VM-1791; the test moved to `packages/master/test/ci-follow-ups.test.ts` ("first recorded without its workflow file")
 - **Expected:** VM-1710 acceptance: ci: follow-ups match the workflow file name.
 - **Fix hint:** In record(), update the stored event when the new report adds workflow_file (or dedup on host_run_id but merge fields); or let matchesWorkflow fall back to the host when workflow_file is absent.
 
