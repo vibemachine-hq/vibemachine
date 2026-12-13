@@ -486,23 +486,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('cadence', {
-    'cycle.size': {
-      label: 'Cycle size',
-      description:
-        'Most tasks one work cycle holds: dev runs take tasks until this many are in progress or in review, then the ' +
-        'next work run is a test run that verifies them (at most this many). Lower = faster feedback with more, ' +
-        'smaller test passes; higher = fewer, fuller ones.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-      basic: true,
-      unit: 'tasks',
-      subgroup: 'cycle',
-    },
     'cycle.max_hours': {
-      label: 'Close a cycle after',
+      label: 'Longest dev phase',
       description:
-        'A cycle closes early this many hours after its oldest task reached review, so work does not stay ' +
-        'unverified for long; its tasks still in progress move to the next cycle.',
+        'workflow.mode direct: the dev phase ends after this many hours (or when no dev task is left); dev runs then ' +
+        'take no new task, and the merge and test phases follow. Parallel mode does not use it.',
       control: hours,
+      basic: true,
       unit: 'h',
       subgroup: 'cycle',
     },

@@ -113,3 +113,9 @@ export function runTimings(maxRunMinutes: number): { min_minutes_for_new_task: n
   const quarter = Math.floor(Math.max(0, maxRunMinutes) / 4);
   return { min_minutes_for_new_task: Math.min(30, quarter), warn_before_minutes: Math.min(15, quarter) };
 }
+
+/**
+ * Most tasks one test run verifies (its review queue and the nudge to continue; VM-1786: fixed since `cycle.size`
+ * went, which set it before).
+ */
+export const TEST_RUN_MAX_TASKS = 20;

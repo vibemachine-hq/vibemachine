@@ -165,26 +165,33 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
 });
 
 describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
-  it("vibe-machine's layer (dev_runs 4, 2 test sessions) ends up in parallel with both kept, and its notice names each change", () => {
+  it("vibe-machine's layer (dev_runs 4, 2 test sessions, cycle 30 / 2 h) ends up in parallel with both kept, and its notice names each change", () => {
     const db = memoryDb();
     const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
+    // The project layer as stored on 2026-12-13 (`vibem config get`), plus the old tests key.
     db.repos.projects.update(vm.id, {
-      config_overrides: { parallel: { dev_runs: 4, tests: 'beside_dev', test_sessions: 2 } },
+      config_overrides: {
+        parallel: { dev_runs: 4, tests: 'beside_dev', test_sessions: 2 },
+        cycle: { size: 30, max_hours: 2 },
+      },
     } as never);
     const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
     expect(sweep().flatMap((l) => l.changes.map((c) => [c.key, c.use]))).toEqual([
+      ['cycle.size', 'workflow.mode'],
       ['parallel.dev_runs', 'workflow.mode'],
       ['parallel.dev_runs', 'workflow.max_dev_runs'],
       ['parallel.test_sessions', 'workflow.max_merge_test_runs'],
       ['parallel.tests', 'workflow.mode'],
     ]);
     expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      cycle: { max_hours: 2 },
       workflow: { mode: 'parallel', max_dev_runs: 4, max_merge_test_runs: 2 },
     });
     const [notice] = db.repos.inbox.list({ type: 'notice' });
     expect(notice!.context).toMatch(/`parallel.dev_runs` 4 → `workflow.mode` .*parallel/);
     expect(notice!.context).toContain('`parallel.test_sessions` 2 → `workflow.max_merge_test_runs` 2');
     expect(notice!.context).toMatch(/`parallel.tests` .*beside_dev.* dropped: `workflow.mode` decides it/);
+    expect(notice!.context).toContain('`cycle.size` 30 dropped: the cycle size is gone: `workflow.mode` decides');
     expect(sweep()).toEqual([]);
     db.close();
   });

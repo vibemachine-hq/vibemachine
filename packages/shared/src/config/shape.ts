@@ -128,7 +128,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "cycle": {
-    "size": true,
     "max_hours": true
   },
   "require_test_verification": true,

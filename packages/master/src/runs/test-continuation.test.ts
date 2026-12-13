@@ -1,6 +1,6 @@
 // Test runs verify the whole review queue (task VM-511): a test run that writes its summary while `vibem next` would
 // still give it a task, time is left and max_tasks is not reached gets one continuation nudge.
-import { DEFAULT_CONFIG, type Run, type Task } from '@vibem/shared';
+import { DEFAULT_CONFIG, TEST_RUN_MAX_TASKS, type Run, type Task } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -55,7 +55,7 @@ describe('test run continuation nudge (task VM-511)', () => {
     expect(nudges(run)[0]!.data).toMatchObject({
       waiting: 2,
       settled: 1,
-      max_tasks: DEFAULT_CONFIG.cycle.size,
+      max_tasks: TEST_RUN_MAX_TASKS,
     });
 
     // Once per run: a second summary ends the run.
@@ -77,12 +77,11 @@ describe('test run continuation nudge (task VM-511)', () => {
     expect(testContinuation(deps(), testRun({ mode: 'dev' } as Partial<Run>), minutes(10))).toBeNull();
     expect(testContinuation(deps(), testRun({ status: 'succeeded' }), minutes(10))).toBeNull();
 
-    // The cycle size reached (project config cycle.size = 1; prompt_builder.test.max_tasks before VM-1606).
-    mdb.repos.projects.update(projectId, {
-      config_overrides: { cycle: { size: 1 } },
-    } as never);
+    // TEST_RUN_MAX_TASKS settled (cycle.size before VM-1786, prompt_builder.test.max_tasks before VM-1606).
     const capped = testRun();
-    tasks.act(a, 'verify', as(capped), 'ok');
+    const more = Array.from({ length: TEST_RUN_MAX_TASKS - 1 }, (_, i) => inReview(`M${i}`));
+    for (const t of [a, ...more]) tasks.act(t, 'verify', as(capped), 'ok');
+    expect(tasks.testBacklog(projectId, capped.id)).toBeGreaterThan(0);
     expect(testContinuation(deps(), capped, minutes(10))).toBeNull();
     expect(nudges(capped)).toHaveLength(0);
   });

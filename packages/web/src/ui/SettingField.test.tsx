@@ -66,7 +66,7 @@ describe('SettingInput over the metadata registry', () => {
       );
     expect(at('require_test_verification')).toContain('role="switch"');
     expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
-    expect(at('cycle.size')).toContain('type="range"');
+    expect(at('context.code_search_tokens')).toContain('type="range"');
     expect(at('context_limits.dev.warn')).toContain('type="number"');
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
     expect(at('notifications.digest')).toContain('type="time"');

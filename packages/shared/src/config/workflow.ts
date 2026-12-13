@@ -2,10 +2,10 @@
  * The work cycle of a project from `workflow.*` (VM-1723): what the scheduler, lanes, tasks and prompts read instead
  * of the retired `parallel.dev_runs|tests|test_sessions`.
  *
- * - `parallel`: dev runs up to `max_dev_runs` (automatic parallel runs beside lanes when above 1), test runs beside
- *   dev, up to `max_merge_test_runs` test sessions.
- * - `direct`: no automatic parallel runs (one dev run, or one per open lane, capped by `max_dev_runs`), a test pass
- *   runs alone (dev waits), up to `max_merge_test_runs` test sessions.
+ * - `parallel` (VM-1786): dev runs up to `max_dev_runs` (automatic parallel runs beside lanes when above 1), merge and
+ *   test runs beside them as soon as their work is ready, up to `max_merge_test_runs` each.
+ * - `direct` (VM-1785): phases — one dev run, or one per open lane (capped by `max_dev_runs`), then merge, then up to
+ *   `max_merge_test_runs` test sessions; they never overlap.
  */
 import type { WorkflowMode } from './schema.js';
 
