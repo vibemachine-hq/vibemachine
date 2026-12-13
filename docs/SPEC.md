@@ -968,7 +968,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   `dedup_key` `notice-lane:<lane id>`): the run context of the lane's dev runs lists it under "Heads-ups for lane <K>"
   until a run of the lane is merged (`run.merged` after the notice). Events `notice.created` (audit) and
   `inbox.created`. Heads-ups and information are notices, not controller requests (the run protocol says so).
-- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day, built by code
+- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day (not on the day
+  of the owner setup, VM-1854), built by code
   from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
   down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
   conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
@@ -4237,7 +4238,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
   `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
-  configured directory.
+  configured directory; with none yet it stays ok while the master is younger (since the owner setup) than its first
+  scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
   **Parts** (VM-1530, manifest format 2): a backup may hold a subset of the parts `database` (with `doctor.json`),
   `vault_key`, `tls`, `git` (all repos, or chosen ones: then only `git/repos/<name>.git`, without the shared token
   file), `artifacts`, `transcripts`, `registry`, `node`. `POST /backup {parts?, repos?}` / `vibem backup --only

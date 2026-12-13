@@ -15,7 +15,15 @@ import {
   suggestName,
   type Method,
 } from './AccountAdd.js';
-import { finishBody, loginProblem, SetupTokenLogin, SetupTokenPromptView } from './AccountAddLogin.js';
+import { MemoryRouter } from 'react-router';
+import {
+  cleanNodeError,
+  finishBody,
+  LoginProblemView,
+  loginProblem,
+  SetupTokenLogin,
+  SetupTokenPromptView,
+} from './AccountAddLogin.js';
 
 const wrap = (node: ReactNode) =>
   renderToString(<QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>);
@@ -148,5 +156,70 @@ describe('the sign-in prompt (task 545)', () => {
     expect(loginProblem(err(400, 'bad_code'), 'finish').message).toContain('refused the code');
     expect(loginProblem(err(404), 'finish').message).toContain('expired');
     expect(loginProblem(err(409), 'finish')).toEqual({ message: 'Name already taken.', restart: false });
+  });
+});
+
+describe('Log in here: node failures in plain words (VM-1853)', () => {
+  const node = { node_id: '01JNODE0000000000000000001', node_name: 'steamdeck' };
+  const fail = (message: string, status = 502, reason = 'failed') =>
+    new ApiError(status, 'unavailable', message, { reason, ...node });
+  const view = (err: unknown) =>
+    renderToString(
+      <MemoryRouter>
+        <LoginProblemView problem={loginProblem(err, 'start')} onRestart={() => {}} onFallback={() => {}} />
+      </MemoryRouter>,
+    );
+  /** The text outside the Details disclosure. */
+  const outside = (html: string) => html.replace(/<details[\s\S]*<\/details>/, '');
+
+  it('no run image: says so, links the node for Update node; the Docker API text only under Details', () => {
+    const p = loginProblem(fail('POST /containers/create: No such image: vibemachine-run:latest'), 'start');
+    expect(p.message).toBe(
+      'steamdeck has no run image yet, so it cannot run the login. Open the node and use Update node: it pulls the run image (about a minute on a fast line). Then start again.',
+    );
+    expect(p.node).toEqual({ id: node.node_id, name: 'steamdeck' });
+    const html = view(fail('POST /containers/create: No such image: vibemachine-run:latest'));
+    expect(outside(html)).not.toContain('/containers/create');
+    expect(outside(html)).toContain(`href="/nodes/${node.node_id}"`);
+    expect(outside(html)).toContain('Open steamdeck');
+    expect(outside(html)).toContain('Start again');
+    expect(html).toMatch(
+      /<details[^>]*><summary[^>]*>Details<\/summary><pre[^>]*>POST \/containers\/create: No such image/,
+    );
+  });
+
+  it('CLI missing: names the first-use install; the pids line is in neither the message nor the details', () => {
+    const raw =
+      'claude setup-token ended without a sign-in URL: sh: 1: exec: claude: not found | vibem: pids: peak=2 limit=256 refused=0';
+    const p = loginProblem(fail(raw), 'start');
+    expect(p.message).toBe(
+      'Claude Code is not installed on steamdeck yet. Start again: the node installs it on first use (about a minute). An older node may need Update node first.',
+    );
+    expect(p.details).toBe('claude setup-token ended without a sign-in URL: sh: 1: exec: claude: not found');
+    const html = view(fail(raw));
+    expect(html).not.toContain('pids');
+    expect(outside(html)).not.toContain('exec: claude');
+    expect(outside(html)).toContain('Paste a setup token');
+  });
+
+  it('a failed install and an offline node map to their own sentences', () => {
+    expect(loginProblem(fail('installing the Claude CLI failed: npm ERR! network'), 'start').message).toContain(
+      'Installing Claude Code on steamdeck failed',
+    );
+    const lost = loginProblem(fail('the node disconnected before answering', 503, 'node_disconnected'), 'start');
+    expect(lost.message).toBe(
+      'steamdeck went offline or did not answer during the login. Check it on the Nodes page and start again.',
+    );
+    expect(loginProblem(fail('the node did not answer in time', 504, 'node_timeout'), 'start').message).toContain(
+      'went offline',
+    );
+  });
+
+  it('an unknown node failure is a plain sentence with the raw text under Details; no error, no Details', () => {
+    const p = loginProblem(fail('weird: EIO'), 'start');
+    expect(p.message).toBe('steamdeck could not start the login. Start again, or paste a setup token instead.');
+    expect(p.details).toBe('weird: EIO');
+    expect(view(new ApiError(409, 'conflict', 'something plain'))).not.toContain('<details');
+    expect(cleanNodeError('a | vibem: oom-kill: x | b')).toBe('a | b');
   });
 });

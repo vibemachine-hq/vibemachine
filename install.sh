@@ -557,6 +557,24 @@ fi
 
 parent="$dir"
 while [ ! -d "$parent" ]; do parent="$(dirname "$parent")"; done
+# --- lan_address: the same in install.sh and images/native/install.sh (VM-1396, VM-1852; scripts/install-lan-address.test.mjs) ---
+# This machine's LAN address: the source address of the default route, else the first of `hostname -I` that is no
+# container bridge's (docker0, br-*, veth*, …: its order is not guaranteed). Prints nothing when there is none.
+lan_address() {
+  _la_addr="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1)"
+  if [ -z "$_la_addr" ]; then
+    _la_bridges="$(ip -4 -o addr show 2>/dev/null |
+      awk '$2 ~ /^(docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr)/ { sub(/\/.*/, "", $4); print $4 }')"
+    for _la_a in $(hostname -I 2>/dev/null); do
+      case "$_la_a" in *:* | 172.17.0.1) continue ;; esac
+      printf '%s\n' "$_la_bridges" | grep -qxF "$_la_a" && continue
+      _la_addr="$_la_a"
+      break
+    done
+  fi
+  printf '%s' "$_la_addr"
+}
+# --- end lan_address ---
 free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
 root_dir="$($DOCKER info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
 for d in "$parent" ${root_dir:+"$root_dir"}; do
@@ -652,19 +670,7 @@ if [ "$role" = node ]; then
 fi
 if [ -z "$host" ]; then host="$(old VIBEM_PUBLIC_HOSTS)"; fi
 if [ "$role" = master ] && [ -z "$host" ]; then
-  # The source address of the default route (VM-1396), else the first of `hostname -I` that is no container bridge's
-  # (docker0, br-*, veth*, …: its order is not guaranteed).
-  host="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1)"
-  if [ -z "$host" ]; then
-    bridges="$(ip -4 -o addr show 2>/dev/null |
-      awk '$2 ~ /^(docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr)/ { sub(/\/.*/, "", $4); print $4 }')"
-    for a in $(hostname -I 2>/dev/null); do
-      case "$a" in *:* | 172.17.0.1) continue ;; esac
-      printf '%s\n' "$bridges" | grep -qxF "$a" && continue
-      host="$a"
-      break
-    done
-  fi
+  host="$(lan_address)"
   [ -n "$host" ] || die "could not find this machine's LAN address: pass --host <address>"
   say "Master address: $host (pass --host <address> for another one)"
 fi
