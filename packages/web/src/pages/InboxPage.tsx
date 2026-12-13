@@ -64,6 +64,7 @@ import { Button, Segmented } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
+import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
@@ -2480,6 +2481,9 @@ function DetailCard({
         <Section label="Screenshots">
           <DesignScreens taskId={item.task_ids[0]} />
         </Section>
+      ) : item.task_ids[0] ? (
+        // A task's review or owner check (VM-1777): its before/after screenshots and preview link, when it has any.
+        <UiShots taskId={item.task_ids[0]} section={(title, body) => <Section label={title}>{body}</Section>} />
       ) : null}
 
       {item.answer ? (

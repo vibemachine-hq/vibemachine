@@ -35,6 +35,7 @@ export { preGateCommandsSummary, preGateLine } from './config/merge-gate.js';
 export * from './permissions-catalog.js';
 export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
+export * from './format/ui-shots.js';
 export { genericRemoteInfo, isSshRemoteUrl } from './format/generic-remote.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
 export { ACCOUNT_PLAN_PATTERN, currentUsageWindow, planLabel, planRatio, windowCapacity } from './account-plan.js';

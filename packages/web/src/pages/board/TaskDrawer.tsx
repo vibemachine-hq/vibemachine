@@ -41,6 +41,7 @@ import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { UiShots } from './UiShots.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
 import { heldRun, runPath, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
@@ -848,6 +849,8 @@ export function DrawerBody({
     ),
     attachments: (
       <>
+        {/* Before/after screenshots of UI work beside each other (VM-1777); nothing when the task has none. */}
+        <UiShots taskId={task.id} section={(title, body) => <Section title={title}>{body}</Section>} />
         <TaskAttachments
           task={task}
           section={(title, right, body) => (

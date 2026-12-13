@@ -19,6 +19,7 @@ import {
   formatTaskNote,
   OWNER_CHECK_VERIFIED_IN,
   type OwnerCheckVerifiedIn,
+  parseUiShot,
   preGateLine,
   quoteUntrusted,
   TASK_ACTIONS,
@@ -28,7 +29,15 @@ import {
   type TaskTypeRouting,
 } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
-import { fileAttempts, hostGit, readPlan, reviewInRun, writableRepos } from '../review-sync.js';
+import {
+  changedUiPaths,
+  fileAttempts,
+  hostGit,
+  readPlan,
+  reviewInRun,
+  writableRepos,
+  type Plan,
+} from '../review-sync.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
@@ -488,6 +497,28 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
 }));
 
 /**
+ * Before review (VM-1777): a diff with web UI files and a task without before/after shots gets a reminder on stderr
+ * (never a refusal: a refactor may change no screen). Errors are ignored: the review goes on.
+ */
+async function uiShotsReminder(ctx: Context, key: string, plan: Plan): Promise<void> {
+  try {
+    const ui = await changedUiPaths(hostGit, writableRepos(plan));
+    if (!ui.length) return;
+    const shots = await ctx.call('listArtifacts', {
+      query: { task: key, fields: 'id,name', limit: 200 } as never,
+    });
+    if ((shots.items as { name: string }[]).some((a) => parseUiShot(a.name))) return;
+    ctx.io.err(
+      `${key}: the diff changes web UI files (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? `, +${ui.length - 3}` : ''}) ` +
+        `but the task has no before/after screenshots: attach them with vibem artifact add <file> --task ${key} ` +
+        `--shot before|after --width 1280|390 --screen <screen> (skip when no screen looks different)`,
+    );
+  } catch {
+    // A reminder only.
+  }
+}
+
+/**
  * `vibem task review` inside a dev run (task VM-1604): the per-task merge loop of `review-sync.ts`. Null = not a dev
  * run session (no push branch, another mode, no clone plan): review as before.
  */
@@ -504,6 +535,7 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
   const attempts = fileAttempts(
     workspace ? `${workspace.dir}/.git/vibem-review-attempts.json` : `/tmp/vibem-review-attempts-${runId}.json`,
   );
+  await uiShotsReminder(ctx, key, plan);
   let last: Task | null = null;
   const code = await reviewInRun({
     git: hostGit,

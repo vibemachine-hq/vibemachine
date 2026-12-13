@@ -80,6 +80,20 @@ each and look at it like a demanding user: overlapping or cut-off text, broken l
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.`;
 
+/**
+ * Before/after screenshots of UI work (VM-1777): only a diff that changes web UI code gets them (`isUiPath` in
+ * `@vibem/shared`); the task page and the review card pair them by `--shot`, `--width` and `--screen`.
+ */
+export const UI_SHOTS_DEV = `## Before/after screenshots
+Only when your diff changes web UI code (not only tests or docs): screenshot each changed screen at 1280 and 390 px
+before your change (take them first) and after it, and attach them with the same \`--screen\` for a pair:
+\`vibem artifact add <file> --task <KEY> --shot before|after --width 1280|390 --screen <screen>\`.
+A preview of the change (deploy, pipeline preview): \`vibem artifact preview <url> --task <KEY>\`.`;
+
+/** The test run's own after shots of UI work it verifies (VM-1777). */
+export const UI_SHOTS_TEST = `A task you verify that changed web UI code gets your own after shots (the dev run's screen names):
+\`vibem artifact add <file> --task <KEY> --shot test --width 1280|390 --screen <screen>\`.`;
+
 /** Browser checks need a web UI (VM-1602): the harness says what a project without one does. */
 const NO_UI = 'A project without a web UI skips these checks; say so in the run summary.';
 
@@ -445,7 +459,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       if (o.dev.ui_checks === 'changed_pages') {
         blocks.push({
           id: 'ui_checks',
-          text: `If you changed a web UI, check the changed pages:\n\n${UI_CHECKS}`,
+          text: `If you changed a web UI, check the changed pages:\n\n${UI_CHECKS}\n\n${UI_SHOTS_DEV}`,
           options: [],
         });
       }
@@ -456,8 +470,8 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
         id: 'ui_checks',
         text:
           o.test.verification === 'queue'
-            ? `${UI_CHECKS}\nCheck only the pages the tasks you verify changed, not the whole app.\n${NO_UI}`
-            : `${UI_CHECKS}\n${NO_UI}`,
+            ? `${UI_CHECKS}\nCheck only the pages the tasks you verify changed, not the whole app.\n${UI_SHOTS_TEST}\n${NO_UI}`
+            : `${UI_CHECKS}\n${UI_SHOTS_TEST}\n${NO_UI}`,
         options: [],
       });
     } else if (mode === 'research' || mode === 'design') {

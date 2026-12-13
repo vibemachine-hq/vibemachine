@@ -158,6 +158,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '5e4061b7679da95193e62dc8d341b30efa746a47e857b6344d9c2334d7a439a0', // task VM-1644 (new tasks carry --paths)
     'c7d6b8e0e9fd83dff8d8b3978da2c88fcf2ac65bd65dcbdfc32b8c9bc71d9fbd', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
     '79df8b353e45a7c6a6cccf5a734657796d9e4310ed816e3dae9f3d9340f9ec5c', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    'ec0626e05982b6bcec3be391fd3a00ca8da75b74233616ba12af827ea99fd6c0', // task VM-1777 (before/after screenshots of UI diffs)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -196,6 +197,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '8ddd651280281db515e14da1d5eedf6347dfaf2ba3b8003a95767e6fecd071e2', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
     '07fc5d78fbe1e3dbeb4a5d7697e0d69c0a062912ef6f455e881cf31585685875', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '2358cd9922c4c44be583e3aaad97d3d6da582494733a694660e5b9d2e4e83d68', // task VM-1786 (a test pass verifies at most 20 tasks)
+    '2f89128be817423edd5a67b289bcdc3006e7fdaa7a6e943c1e465ed66a70a68e', // task VM-1777 (test runs add their own after shots of UI tasks)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

@@ -112,6 +112,28 @@ describe('renderHarness (task 142)', () => {
     );
   });
 
+  it('asks for before/after screenshots only for UI diffs (VM-1777)', () => {
+    const dev = render('dev', D);
+    const block = dev.slice(dev.indexOf('## Before/after screenshots'));
+    expect(block).toMatch(/^## Before\/after screenshots\nOnly when your diff changes web UI code/);
+    expect(block).toContain('--shot before|after --width 1280|390 --screen <screen>');
+    expect(block).toContain('vibem artifact preview <url> --task <KEY>');
+    // Without the dev run's UI checks there is no screenshot request either.
+    expect(render('dev', opts('dev', { ui_checks: 'off' }))).not.toContain('--shot');
+    // Test runs add their own after shots of UI tasks; merge runs are never asked.
+    for (const level of ['full', 'queue'] as const) {
+      expect(render('test', opts('test', { verification: level }))).toContain('--shot test --width 1280|390');
+    }
+    expect(render('merge', D)).not.toContain('--shot');
+    for (const mode of ['dev', 'test'] as const) {
+      expect(
+        render(mode, D)
+          .split('\n')
+          .every((l) => l.length <= 120),
+      ).toBe(true);
+    }
+  });
+
   it('each verification level renders its own steps per mode (VM-1602, snapshots)', () => {
     for (const verification of ['minimal', 'targeted', 'full'] as const) {
       const r = renderHarness('dev', { options: opts('dev', { verification }) });

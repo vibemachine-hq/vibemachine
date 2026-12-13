@@ -121,6 +121,8 @@ each and look at it like a demanding user: overlapping or cut-off text, broken l
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.
 Check only the pages the tasks you verify changed, not the whole app.
+A task you verify that changed web UI code gets your own after shots (the dev run's screen names):
+\`vibem artifact add <file> --task <KEY> --shot test --width 1280|390 --screen <screen>\`.
 A project without a web UI skips these checks; say so in the run summary."
 `;
 
@@ -154,6 +156,8 @@ Checking an API is not testing a UI. Open each page in a real browser (Playwrigh
 each and look at it like a demanding user: overlapping or cut-off text, broken layout, unreadable elements, raw keys
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.
+A task you verify that changed web UI code gets your own after shots (the dev run's screen names):
+\`vibem artifact add <file> --task <KEY> --shot test --width 1280|390 --screen <screen>\`.
 A project without a web UI skips these checks; say so in the run summary."
 `;
 
