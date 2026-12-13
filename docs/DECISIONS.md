@@ -5120,3 +5120,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in-app Settings pages show the same descriptions). Lockfiles, vitest snapshots, the migration journal and
   `perf/baseline.json` stay committed (the tree needs them to install, test and build); AGENTS.md and the merge rules
   prompt say how each is regenerated in a merge instead.
+- 2026-12-13 (task VM-1746): **a task's extra verification checks count as reported by text, not by a checklist.**
+  The owner asked for a `verification` field whose checks dev and test runs must report in the handoff, and for test
+  runs not to verify a task whose checks are unreported. A structured per-check result (a list of done/not-possible
+  records) would need a new API, CLI and UI for each check and would break every time someone rewords a check. The
+  handoff is already where runs report, so the master matches it: a check counts as reported when the handoff or the
+  verify note repeats it (whitespace, case and backticks aside) or names all its anchors — the backticked parts and
+  the words that look like a path, file, command or measure. That keeps runs free to write "cluster-it.sh: green" or
+  "390 px: not possible, no browser" while a forgotten check still stops `verify` with 409 `verification_unreported`
+  naming it. A check without anchors must be repeated. Only test runs are gated; the owner and controllers verify as
+  they see fit.

@@ -728,7 +728,8 @@ id, key, project_id, title, description, acceptance (list of strings), type (fea
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
-parallelism — VM-1643, §17.35), mode (dev|test|any), requirements (placement constraints, devices),
+parallelism — VM-1643, §17.35), verification (text, optional: extra checks on top of the standard verification,
+VM-1746), mode (dev|test|any), requirements (placement constraints, devices),
 size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
@@ -836,6 +837,16 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
   `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
   rejected.
+- **Extra verification checks** (task VM-1746, owner 2026-12-13): a task's `verification` field (set by the owner,
+  controllers and runs: `vibem task add|set --verify <text>`, MCP, the task form) lists checks on top of the standard
+  verification (project rules, verification level, path map), one per line. Empty: the run verifies the standard
+  way and its prompt is unchanged. Filled: dev and test runs see it in their task block ("Verification (on top of the
+  standard checks; report each one in the handoff…)"), the test queue and `vibem next`, and report each check in the
+  handoff — done, or not possible and why. A test run's `verify` of such a task needs every check reported in the
+  task's handoff or the verify note: the check repeated (whitespace, case and backticks aside) or all its anchors
+  named (backticked parts, words that look like a path, file, command or measure — `scripts/cluster-it.sh`, `390`);
+  else 409 `verification_unreported` `{task, missing}`. The owner, controllers and other run modes are not gated.
+  The task drawer shows the field below the acceptance criteria.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.
