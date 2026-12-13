@@ -966,7 +966,7 @@ export const runCommands: Command[] = [
     path: ['guard', 'raise'],
     summary:
       "inside a run: raise this run's own tasks_created limit once, to exactly the tasks you will file (research runs, " +
-      'at most guards.run.research.self_raise_max = 50)',
+      'at most task_types.research.guards.self_raise_max = 50)',
     args: [
       { name: 'key', required: true },
       { name: 'n', required: true },

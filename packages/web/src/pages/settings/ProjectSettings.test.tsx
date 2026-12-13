@@ -90,7 +90,7 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
   } as never);
   c.setQueryData(projectMcpKey(P, 'merge'), { servers: [], schema_tokens: 0, unchecked: [], failing: [] } as never);
   // Every server on unchecked: the total is unknown (VM-731), not a green ~0.
-  c.setQueryData(projectMcpKey(P, 'research'), {
+  c.setQueryData(projectMcpKey(P, 'controller'), {
     servers: on('linear'),
     schema_tokens: 0,
     unchecked: ['linear'],
@@ -209,7 +209,7 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('~9.1k');
     expect(html).toContain('1 unchecked');
     expect(html).toContain('1 failing');
-    expect(html).toContain('title="No server of this mode has been checked yet">?</span>'); // research (VM-731)
+    expect(html).toContain('title="No server of this mode has been checked yet">?</span>'); // controller (VM-731)
     expect(html).toContain('>Reset</button>'); // dev is a project override
     expect(html).not.toContain('coming soon');
   });

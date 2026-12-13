@@ -1584,16 +1584,14 @@ modes:
   dev:   { provider: claude, model: claude-opus-5-5,   effort: medium, max_run_minutes: 120 }
   test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
   merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
-  research: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,   # side mode §6.2.1
-              concurrency: 1, max_tasks: 3, task_types: [research],
-              write_paths: ["docs/proposals/**", "docs/research/**"] }
-  design: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,     # side mode §6.2.1
-            concurrency: 1, max_tasks: 3, task_types: [design],
-            write_paths: ["docs/design/**"] }
-# every per-mode key below (placement, run_as, runtime, network, limits.fallback, guards.run, mcp, skills,
-#   vibem_mcp.tools, model_policy `when.modes`) has a `research` and a `design` entry too (defaults: dev's; mcp
-#   research [context7], design [playwright]; skills research [vibem-protocol], design [vibem-protocol, ui-testing]);
-#   prompt_builder.research / .design: { forbid, extra } — the steps are built in (§6.2.1)
+# research and design are task types of dev runs (VM-1839), not modes: no per-mode key has a research or design entry
+#   (VM-1840); their rules live in task_types (§6.2.1), dev runs of such tasks use every other dev setting
+task_types:
+  research: { write_paths: ["docs/proposals/**", "docs/research/**"], max_tasks: 3,
+              guards: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50,
+                        self_raise_max: 50 } }
+  design:   { write_paths: ["docs/design/**"], max_tasks: 3, guards: { …, self_raise_max: null },
+              approval: owner, concurrency: 1, variants: [] }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
 # derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
@@ -2078,8 +2076,18 @@ still runs and Cancel; resuming a draining project (`vibem project resume`, Canc
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
 **Since VM-1839 (owner 2026-12-13, part 1 of VM-1727) research and design are kinds of dev work, not run modes.** Dev
 runs take `ready` research and design tasks like any other (no side slot, no routing to side runs; `taskRoute` says
-`research → dev run (research rules): writes only …`). The task's type picks the rules, read from the enabled
-`modes.research` / `modes.design` entry whose `task_types` list it until VM-1840 moves them to task-type config:
+`research → dev run (research rules): writes only …`). The task's type picks the rules, read from
+`task_types.<type>` (VM-1840; `write_paths`, `max_tasks`, `guards`, and for design `approval`, `concurrency`,
+`variants`); everything else (provider/model/effort, network, MCP, skills, accounts, placement, prompt builder options)
+is the dev run's. A different model for such tasks is a `model_policy` rule `when: {modes: [dev], types: [design]}`.
+**Migration (VM-1840):** `migrateConfigLayer` rewrites a stored layer that still has the old mode keys, each change
+with a notice: `modes.<kind>.write_paths|max_tasks` (design also `approval|concurrency|variants`) move to
+`task_types.<kind>`, `guards.run.<kind>` to `task_types.<kind>.guards`, a `modes.<kind>` provider/model/effort becomes a
+model rule for dev runs of that type (first in the layer's rules), a model rule's `when.modes` research/design becomes
+dev with that type, and every other research/design copy (`enabled`, `task_types`, `max_run_minutes`, `run_as`,
+`runtime`, `network`, `placement`, `limits.fallback`, `limits.accounts`, `context_limits`, `mcp`, `skills`,
+`vibem_mcp.tools`, `prompt_builder`) is dropped: dev runs use the dev value. A value already set under `task_types` in
+the same layer wins. Runs recorded as `research`/`design` read the dev settings (`configModeOf`). The rules:
 - **One kind per dev run.** A dev run's kind is its first task's (dev, research or design): `tasks/next` hands it only
   tasks of that kind (any while it holds none; the reason names the others), and `task start` of another kind
   answers 403 (`a dev run of research work starts only research tasks …` / `a dev run that works on dev tasks starts
@@ -2087,18 +2095,20 @@ runs take `ready` research and design tasks like any other (no side slot, no rou
 - **Rules.** The kind's harness steps (below, with its `write_paths` and `max_tasks`) follow the dev harness in the
   prompt of a dev run whose task is of that kind (`# Research work` / `# Design work`), and come as `rules` with
   `tasks/next` when a dev run without tasks gets such a task. A dev run started for such a task (`vibem run start
-  --task`) gets the kind's provider/model/effort. Its run guards are `guards.run.<kind>` (`vibem guard raise`), and
+  --task`) gets the model the model policy picks for its task. Its run guards are `task_types.<kind>.guards` (`vibem
+  guard raise`), and
   its filing rules are the kind's (other types to `backlog` unless a task allows tasks).
 - **Path guard and merge.** Its review merges nothing per task (`integrate` answers `skipped`): the work merges when
   the run ends, after the path guard below (reason `dev run of research work refused: …`, `run.path_guard` data
   `kind`).
 - **Design review and variants** are unchanged: a dev run's finished design goes to its reviewer (with the design
   rules off a design task is plain dev work), and the scheduler still starts one dev run per ready design variant
-  with the variant's profile while fewer than `modes.design.concurrency` variant runs are active (`GET /scheduler`
+  with the variant's profile while fewer than `task_types.design.concurrency` variant runs are active (`GET /scheduler`
   `side` lists `design` only while variants run or wait).
 - Runs recorded with mode `research` / `design` keep their mode in history and its rules while they run.
 The rest of this section describes side runs as they were; where it says "side run", read "a dev run of research or
-design work" for the rules above.
+design work" for the rules above, and for `modes.research|design.<key>` read `task_types.<kind>.<key>` (the keys that
+moved) or the dev setting (the rest).
 
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
@@ -2132,21 +2142,20 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   (or when the node could not list a pushed repo's paths) the run ends `failed` with the paths in its reason, a
   `run.path_guard` event is published, nothing is merged and the branch stays for review. Docs-only branches merge
   as usual (new files, no conflicts with dev).
-- **Design (VM-521, of VM-217).** Task type `design`; `modes.design` (default Opus, effort high, `write_paths`
-  `docs/design/**`, `task_types` [design]); the model policy gives a design task a dev run takes (design off) Opus
-  with high effort. Its built-in harness (`# Design run`, seeded as the global `design` prompt) reads
+- **Design (VM-521, of VM-217).** Task type `design`; `task_types.design` (`write_paths` `docs/design/**`, VM-1840);
+  the model policy gives a design task Opus with high effort. Its built-in harness (`# Design run`, seeded as the global `design` prompt) reads
   `docs/DESIGN.md` and the mockups first, uses the task, the task it was filed for and their artifacts, may build and
   start the app on a 3101–3119 port to screenshot the current page, and draws every state (empty, loading, filled,
   error, dialogs, long and non-Latin text) at 1280 and 390 px as standalone HTML in `docs/design/proposals/<KEY>/`
   with a `README.md` (intent, states, responsive notes, components reused/new, open questions); screenshots go to the
   task (and its for-task) as artifacts; the run hands the task to review, never done. MCP `playwright`, skills
-  `vibem-protocol` and `ui-testing`; `prompt_builder.design` like research. With two side modes, a side slot without a ready task
+  `vibem-protocol` and `ui-testing` (since VM-1840 the dev lists); the dev builder options like research. With two side modes, a side slot without a ready task
   is `idle` in `GET /scheduler` before any reason to wait (scheduler off, paused), and the project header shows only
   side slots that are not idle. **Finish (VM-523):** when a design run sends its design task to
   review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
   task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
   handoff. A design task filed `--for <KEY>` (on create, or `for_task_id`/`type: design` set later — VM-544) makes `<KEY>` depend on it, so the
-  implementation waits for the design (the dev harness says so). **Review (VM-218):** `modes.design.approval`
+  implementation waits for the design (the dev harness says so). **Review (VM-218):** `task_types.design.approval`
   `owner` (default) | `controller` | `none` says who approves a design run's finished design. Every finished design
   gets the item; while it is open the design is the reviewer's: no test run takes it (`tasks/next` reason
   `<KEY> is a design waiting for its review item`), it does not count toward the review queue (mode choice,
@@ -2164,15 +2173,16 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   then; when no controller session can take it, the item's thread says it is the owner's. `none`: the design is done
   at once and the item is created already resolved, as a record. Headless design runs cannot read claude.ai artifact
   comments (no `ArtifactComments`, VM-536): the reviewer's feedback is the answer text and the item's thread.
-  **Variants (VM-504):** `modes.design.variants` (list of `{name?, provider, model?, effort?, accounts?}`, at most 4;
+  **Variants (VM-504):** `task_types.design.variants` (list of `{name?, provider, model?, effort?, accounts?}`, at most 4;
   empty or one = one design run) draws each design once per profile; a design task's label `variants:<n>` takes the
   first n (`variants:1` = none). The scheduler's design side pass first splits every ready design task whose
   dependencies are met and that has no subtasks into one design subtask per variant (label `design-variant:<name>`;
   name = the profile's, else its provider, numbered on repeats; the parent's dependencies, priority, milestone and
   acceptance; a description naming the folder `docs/design/proposals/<parent KEY>/<name>/`), then starts a design run
   for each ready variant no active run was started for (`{task}`) with the variant's provider/model/effort — the
-  rest from `modes.design` for its provider, else `model_policy.providers.<provider>` — and, when its `accounts`
-  name accounts of the provider, only those (else `limits.accounts.design`), while `modes.design.concurrency`
+  rest from the dev model choice for the design task when it is of the variant's provider, else
+  `model_policy.providers.<provider>` — and, when its `accounts` name accounts of the provider, only those (else
+  `limits.accounts.dev`), while `task_types.design.concurrency`
   allows: in parallel, or one after another. A refused variant does not hold the others. A variant its design run sends to review makes no item of its own; when the last live variant is in review the design gets one `approval` item (gate `design`, title `Pick a design for <KEY>: …`) with a section per variant (provider/model/effort of its latest run, the cost of its runs, its folder, screenshots, handoff) and the options `pick:<name>` per variant, `changes` (all) and `changes:<name>`; it lives while every variant it shows is in review, and while it is open the variants are the reviewer's (no test run, not in the review queue). **Pick** → the other live variants are cancelled with the label `not-chosen` (their files stay on the merge branch, their screenshots on their subtasks), the picked one is done and the design itself done (also when it has acceptance of its own) with a handoff naming the variant; its dependants' dev runs get the variant's folder and screenshots as the approved design. **Request changes** → each variant concerned goes back to `ready` with the feedback and its own folder in the handoff, gets a new variant run, and a new item comes when all are in review again. With `approval: controller` the controller gets the pick commands; with `none` the pick is still the owner's (nothing to choose by). `tasks/next` gives a variant
   only to its own run and no design run takes a design still to be split (reasons `<KEY> is a design variant: only
   the run started for it takes it` / `<KEY> is drawn in variants: …`); the parent is a container while its variants
@@ -2198,13 +2208,13 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
-  questions, sources), at most `max_tasks` tasks. `prompt_builder.research` adds forbidden actions (default
-  add_dependencies, db_migrations, docker, real_provider_calls) and extra text. The built-in text is seeded as the
+  questions, sources), at most `max_tasks` tasks. Since VM-1840 the dev builder options (forbidden actions, extra
+  text) apply; the prompt builder still shows the research and design harness (preview, edit, project override)
+  without options of its own. The built-in text is seeded as the
   global `research` prompt like dev/test/merge (VM-262); an edited one (global or project) replaces the built-in
   steps, an unedited one follows the built-in text and `write_paths`/`max_tasks`. Settings show
-  `modes.research.provider/model/effort` like the work modes, and the prompt builder lists research beside
-  dev/test/merge (forbidden actions, additional instructions, preview, history, project override); the UI takes its
-  mode lists from shared `SCHEDULED_MODES` / `SESSION_MODES` (MCP and skills per mode, task model override). Network per `network.research` (default full: web search and docs are part of research).
+  `task_types.research.*`; the prompt builder lists the research harness beside dev/test/merge (preview, history,
+  project override); MCP and skills lists are per session mode (`SESSION_MODES`: dev, test, merge, controller, chat).
 - **Asking task (VM-225).** Any run (or the owner, a controller) files a question as
   `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so.
   When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the
@@ -2436,7 +2446,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   controllers; chats are not checked): a patch breaking that — also by changing the provider — is refused with 400
   `validation_failed` `details.reason: account_provider_mismatch`. When every account of a mode is limited, that mode
   waits or falls back per `limits.on_limit` (placement finds no account for it) while other modes keep running; the
-  placement refusal names why: `no usable claude account (design runs use only claude-b (limits.accounts.design):
+  placement refusal names why: `no usable claude account (merge runs use only claude-b (limits.accounts.merge):
   claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
   Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
   usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account strategy divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
@@ -6963,7 +6973,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   merge unless the owner adds them). The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
   a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
-  `limits.fallback.<m>`, `modes.design.variants[].provider`, `model_policy.rules[].set.provider` (for `when.modes`,
+  `limits.fallback.<m>`, `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
   every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
   enabled ai integration is not restricted); and account selection skips an account whose integration does not serve

@@ -119,7 +119,7 @@ describe('a research run raises its own task limit once (VM-445)', () => {
   });
 });
 
-describe('a dev run of research work counts against guards.run.research (VM-1839)', () => {
+describe('a dev run of research work counts against task_types.research.guards (VM-1839, VM-1840)', () => {
   it('raises its task limit like a research run and files other types to the backlog', async () => {
     const question = mdb.repos.tasks.create({ project_id: project.id, title: 'Audit', type: 'research' } as never);
     const r = run('dev', [question.id]);

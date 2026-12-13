@@ -2,6 +2,7 @@ import { DEV_VERIFICATION, SCHEDULED_MODES, TEST_VERIFICATION, type HistoryEntry
 import { describe, expect, it } from 'vitest';
 import {
   BUILDER_MODES,
+  hasOwnOptions,
   blockLayer,
   reflow,
   OPTION_GROUPS,
@@ -83,12 +84,12 @@ describe('changeCount', () => {
 });
 
 describe('builder modes (VM-262)', () => {
-  it('come from the shared list of scheduled modes, research included, each with its option groups', () => {
+  it('come from the shared list of scheduled modes; research and design have no options of their own (VM-1840)', () => {
     expect(BUILDER_MODES).toEqual(SCHEDULED_MODES);
     expect(BUILDER_MODES).toContain('research');
-    for (const m of BUILDER_MODES) expect(OPTION_GROUPS[m].length).toBeGreaterThan(0);
-    expect(OPTION_GROUPS.research.flatMap((g) => g.options.map((o) => o.key))).toEqual(['forbid']);
-    expect(withValue({}, 'research', 'extra', 'Cite sources.')).toEqual({ research: { extra: 'Cite sources.' } });
+    for (const m of ['dev', 'test', 'merge'] as const) expect(hasOwnOptions(m)).toBe(true);
+    expect(hasOwnOptions('research')).toBe(false);
+    expect(hasOwnOptions('design')).toBe(false);
   });
 });
 

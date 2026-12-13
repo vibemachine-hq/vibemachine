@@ -173,7 +173,7 @@ describe('mode lists cover the config (VM-404)', () => {
     const { SKILL_MODES } = await import('../skills/model.js');
     expect([...MCP_MODES].sort()).toEqual(Object.keys(DEFAULT_CONFIG.mcp).sort());
     expect([...SKILL_MODES].sort()).toEqual(Object.keys(DEFAULT_CONFIG.skills).sort());
-    expect(MCP_MODES).toContain('research');
+    expect(MCP_MODES).not.toContain('research');
   });
 });
 

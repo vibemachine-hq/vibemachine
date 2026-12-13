@@ -103,8 +103,7 @@ describe('Work cycle section (VM-1646)', () => {
       'prompt_builder.dev.subagents',
     ]);
     expect(of('parallelism')).toEqual([
-      'modes.research.concurrency',
-      'modes.design.concurrency',
+      'task_types.design.concurrency',
       'workflow.mode',
       'workflow.max_dev_runs',
       'workflow.max_merge_test_runs',
@@ -134,7 +133,7 @@ describe('Work cycle section (VM-1646)', () => {
       'workflow.mode',
       'workflow.max_dev_runs',
       'modes.dev.max_run_minutes',
-      'modes.research.concurrency',
+      'task_types.design.concurrency',
     ]) {
       expect(elsewhere).not.toContain(k);
     }
