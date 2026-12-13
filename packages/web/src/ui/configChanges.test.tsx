@@ -172,6 +172,21 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
     expect(html).toContain('href="/activity/history?entity=config"');
   });
 
+  it('a long value is cut with the full text as its tooltip', () => {
+    const long = 'Проверка 長い '.repeat(30);
+    const change: ConfigChange = {
+      path: 'prompt_builder.dev.extra',
+      before: undefined,
+      after: long,
+      actor: 'owner',
+      at: at(1),
+      version: 3,
+    };
+    const html = render(ctx({ changes: [change] }), <RecentChangesPanel />);
+    expect(html).toContain(`title="${long}"`);
+    expect(html).toContain(`>${long.slice(0, 160)}…<`);
+  });
+
   it('empty, loading and error states', () => {
     expect(render(ctx({ changes: [] }), <RecentChangesPanel />)).toContain('No changes recorded yet.');
     expect(render(ctx({ loading: true, changes: [] }), <RecentChangesPanel />)).toContain('Loading…');

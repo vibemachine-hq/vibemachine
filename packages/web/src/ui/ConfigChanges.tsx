@@ -5,7 +5,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { settingMeta, type ConfigDocument, type HistoryEntry } from '@vibem/shared';
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Button, Dialog } from '../pages/controls.js';
@@ -50,6 +50,14 @@ export function useConfigChanges(
     queryKey: ['history', entity, id],
     queryFn: async () => (await api.ops.listHistory({ query: { entity, id, limit: 100 } })).items as HistoryEntry[],
   });
+  // Any save of the layer (the Save bar, another tab, a controller) moves its version: list the new change too.
+  const seen = useRef(doc?.version);
+  useEffect(() => {
+    if (doc?.version === undefined || seen.current === doc.version) return;
+    const first = seen.current === undefined;
+    seen.current = doc.version;
+    if (!first) void qc.invalidateQueries({ queryKey: ['history', entity, id] });
+  }, [doc?.version, qc, entity, id]);
   const revert = useMutation({
     mutationFn: (change: ConfigChange) => revertChange(change, doc?.version, patch),
     onSettled: async () => {
@@ -75,6 +83,19 @@ const labelOf = (path: string) => settingMeta(path)?.label ?? keyLabel(path);
 
 /** `inherited` for a value this layer does not set. */
 const valueText = (path: string, v: unknown) => (v === undefined ? 'inherited' : displayValue(path, v));
+
+/** Values longer than this are cut in the panel; the full value is the tooltip (long prompts, lists). */
+const CLIP = 160;
+
+function ClippedValue({ path, value, className }: { path: string; value: unknown; className: string }) {
+  const text = valueText(path, value);
+  const long = text.length > CLIP;
+  return (
+    <span className={className} title={long ? text : undefined}>
+      {long ? `${text.slice(0, CLIP)}…` : text}
+    </span>
+  );
+}
 
 /** Confirms and runs a revert; the master's refusal (an owner-only key, a stale version) shows in the dialog. */
 function RevertDialog({
@@ -190,9 +211,9 @@ export function RecentChangesPanel() {
                 </span>
                 <span className="font-mono text-[11px] break-all text-tx3">{c.path}</span>
                 <span className="min-w-0 font-mono text-[12px] break-all">
-                  <span className="text-tx3 line-through">{valueText(c.path, c.before)}</span>
+                  <ClippedValue path={c.path} value={c.before} className="text-tx3 line-through" />
                   <span className="text-tx3">{' → '}</span>
-                  <span className="text-tx">{valueText(c.path, c.after)}</span>
+                  <ClippedValue path={c.path} value={c.after} className="text-tx" />
                 </span>
               </div>
               <div className="flex shrink-0 items-center gap-3 text-[12px] text-tx3">
