@@ -5,6 +5,9 @@ such a node use the `host` runtime (systemd transient units, weaker isolation th
 too. Requirements: Linux `amd64` or `arm64` with systemd and glibc 2.36 or newer (Debian 12, Ubuntu 22.04 or newer).
 The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix>/current/bin/gitleaks`: the master
 unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
+the units also set `VIBEM_RUN_IMAGE` to the release's run image (`ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z`, a
+nightly's own tag; VM-1848), which install.sh pulls before it starts them when Docker is there; `VIBEM_RUN_IMAGE` at
+install time or in the settings file names another one;
 nothing else is installed.
 
 ## One line (recommended)
