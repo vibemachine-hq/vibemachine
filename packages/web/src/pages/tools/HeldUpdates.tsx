@@ -10,6 +10,7 @@ import { ArrowRight } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { useNodeList } from '../NodesPage.js';
 import { Button } from '../controls.js';
 import { HELD_UPDATES_KEY, heldFrom, installLabel, type HeldUpdate } from './model.js';
 
@@ -24,20 +25,40 @@ export function useHeldUpdates() {
 }
 
 export function HeldUpdates({ items, policy }: { items: readonly HeldUpdate[]; policy: Record<string, string> }) {
+  const nodes = useNodeList();
   if (!items.length) return null;
   return (
     <Card>
       <CardHeader title="Updates waiting for you" right={<span className="font-mono">{items.length}</span>} />
       <ul className="divide-y divide-bd" aria-label="Updates waiting for you">
         {items.map((u) => (
-          <HeldRow key={`${u.tool}@${u.latest}`} update={u} policy={policy[u.tool] ?? 'notify'} />
+          <HeldRow
+            key={`${u.tool}@${u.latest}`}
+            update={u}
+            policy={policy[u.tool] ?? 'notify'}
+            nodes={nodes.data}
+            nodesPending={nodes.isPending}
+            nodesError={nodes.isError}
+          />
         ))}
       </ul>
     </Card>
   );
 }
 
-function HeldRow({ update: u, policy }: { update: HeldUpdate; policy: string }) {
+function HeldRow({
+  update: u,
+  policy,
+  nodes,
+  nodesPending,
+  nodesError,
+}: {
+  update: HeldUpdate;
+  policy: string;
+  nodes: ReturnType<typeof useNodeList>['data'];
+  nodesPending: boolean;
+  nodesError: boolean;
+}) {
   const qc = useQueryClient();
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ['tools'] });
@@ -64,6 +85,14 @@ function HeldRow({ update: u, policy }: { update: HeldUpdate; policy: string }) 
   });
   const busy = install.isPending || skip.isPending;
   const error = install.error ?? skip.error;
+  const unavailable = nodesPending
+    ? 'Checking node connection…'
+    : nodesError || !nodes
+      ? 'Cannot check node connection. Reload this page before installing.'
+      : u.nodes
+          .filter((target) => nodes.find((node) => node.id === target.node_id)?.status === 'unreachable')
+          .map((target) => `${target.node_name} is unreachable`)
+          .join('; ') || null;
   return (
     <li
       className="flex min-w-0 items-center gap-3 px-4 py-3 max-md:flex-col max-md:items-stretch"
@@ -84,10 +113,16 @@ function HeldRow({ update: u, policy }: { update: HeldUpdate; policy: string }) 
         {install.isPending ? (
           <span className="text-[12px] text-blue">{`Installing ${u.tool} ${u.latest} and smoke-testing it…`}</span>
         ) : null}
+        {unavailable ? <span className="text-[12px] text-tx3">{unavailable}</span> : null}
         {error ? <span className="text-[12px] text-red [overflow-wrap:anywhere]">{errorMessage(error)}</span> : null}
       </div>
       <div className="flex shrink-0 gap-2 max-md:[&>*]:flex-1">
-        <Button disabled={busy} label={`${installLabel(u)}: ${u.tool} ${u.latest}`} onClick={() => install.mutate()}>
+        <Button
+          disabled={busy || !!unavailable}
+          title={unavailable ?? undefined}
+          label={`${installLabel(u)}: ${u.tool} ${u.latest}`}
+          onClick={() => install.mutate()}
+        >
           {installLabel(u)}
         </Button>
         <Button disabled={busy} onClick={() => skip.mutate()}>{`Skip ${u.latest}`}</Button>
