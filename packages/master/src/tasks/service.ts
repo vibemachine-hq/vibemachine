@@ -92,6 +92,21 @@ import { projectController, routedNote, routeOwnerCheck } from '../inbox/owner-c
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
+/**
+ * Tasks a work run started for them holds while it has not begun (queued or starting; VM-1772): `next` offers them to
+ * no other run. Test, chat and controller runs and `self` are left out.
+ */
+function dispatchedFor(repos: Pick<Repositories, 'runs'>, projectId: string, self: string | undefined): Set<string> {
+  const out = new Set<string>();
+  for (const status of ['queued', 'starting'] as const) {
+    for (const r of repos.runs.list({ project_id: projectId, status })) {
+      if (r.id === self || r.mode === 'test' || r.mode === 'chat' || r.mode === 'controller') continue;
+      for (const id of r.task_ids) out.add(id);
+    }
+  }
+  return out;
+}
+
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
   Partial<
     Pick<
@@ -205,6 +220,12 @@ const FROM: Record<TaskAction, readonly TaskStatus[]> = {
   unready: ['ready'],
   cancel: ['backlog', 'ready', 'in_progress', 'review', 'verified', 'blocked', 'waiting'],
   release: ['in_progress'],
+};
+
+/** Statuses in which a repeated review/verify by the run holding the task is answered as is (VM-1772). */
+const REPEATED: Record<'review' | 'verify', readonly TaskStatus[]> = {
+  review: ['review', 'verified', 'done'],
+  verify: ['verified', 'done'],
 };
 
 /** What a run may cancel as a duplicate (task VM-885): work nobody has started. */
@@ -608,9 +629,15 @@ export class TaskService {
     // the next merge run's, which the scheduler starts once this one ends (VM-787).
     const mergeCutoff = mode === 'merge' && run?.mode === 'merge' ? run.created_at : null;
     const filedLater = (t: Task) => mergeCutoff !== null && t.created_at > mergeCutoff;
-    // Parallel test sessions (VM-333): a review task another active test session holds is not offered.
-    const parallelTests = mode === 'test' && run?.mode === 'test' && this.maxTestSessions(projectId) > 1;
-    const claimed = parallelTests ? claimedByOtherTests(repos, projectId, run.id) : null;
+    // Exclusive claims (VM-333, VM-1772): a review task another active test session holds is not offered to a test run
+    // (whatever workflow.max_merge_test_runs says: a test run beside a gate run or a run started by hand counts too),
+    // nor a ready task to another run while a run started for it has not begun.
+    const testClaims = mode === 'test' && run?.mode === 'test';
+    const claimed = testClaims
+      ? claimedByOtherTests(repos, projectId, run.id)
+      : mode !== 'test'
+        ? dispatchedFor(repos, projectId, run?.id)
+        : null;
     // Candidates come ranked from the database (task 295); only those looked at are loaded, a page at a time
     // (VM-319: ranking thousands of ready tasks for the first one cost most of a `tasks/next`). A count reads them all.
     const routing = side
@@ -664,7 +691,9 @@ export class TaskService {
           ? `${t.key} is a design variant: only the run started for it takes it`
           : `${t.key} is drawn in variants: the scheduler splits it into one subtask per variant`;
       }
-      if (claimed?.has(t.id)) return `${t.key} is held by another test session`;
+      if (claimed?.has(t.id)) {
+        return testClaims ? `${t.key} is held by another test session` : `${t.key} is held by a run started for it`;
+      }
       if (designReview?.has(t.id)) return `${t.key} is a design waiting for its review item`;
       const why = unmerged?.get(t.id);
       if (why) return `${t.key} is not merged yet: ${why}`;
@@ -796,7 +825,7 @@ export class TaskService {
       return { task: null, answers: [], reason };
     }
     // The session holds what it was given until it ends (verified, rejected or left in review for the next session).
-    if (task && parallelTests && run) this.claimForRun(run.id, task.id);
+    if (task && testClaims && run) this.claimForRun(run.id, task.id);
     const answers = task
       ? repos.inbox.list({ project_id: projectId, status: 'answered' }).filter((i) => i.task_ids.includes(task.id))
       : [];
@@ -946,12 +975,6 @@ export class TaskService {
       }
       return null;
     };
-  }
-
-  /** `workflow.max_merge_test_runs` of the project (task VM-333, VM-1723); 1 without a config repository. */
-  private maxTestSessions(projectId: string): number {
-    const config = this.repos.config;
-    return config ? workCycle(projectConfigOf({ config, projects: this.repos.projects }, projectId)).testSessions : 1;
   }
 
   /** The project's enabled side modes (VM-112). */
@@ -1958,25 +1981,60 @@ export class TaskService {
       const fresh = this.repos.tasks.get(task.id);
       if (fresh?.status === 'in_progress' && this.repos.runs.get(who.runId)?.task_ids.includes(task.id)) return fresh;
     }
+    const repeated = this.repeatedAction(task, action, who);
+    if (repeated) return repeated;
     return this.atomic(() => this.doAct(task, action, who, note, opts));
   }
 
   /**
-   * Parallel test sessions (task VM-333): a test run may not act on a task another active test session of the project
-   * holds — each review task is verified by one session.
+   * Review and verify repeated by the run that holds the task (VM-1772: a retry after a lost answer, a second
+   * `vibem task review`): the task as it is now, or null when the action is not a repeat. Callers answer it instead of
+   * a transition error.
    */
-  private checkTestClaim(task: Task, runId: string): void {
-    const run = this.repos.runs.get(runId);
-    if (run?.mode !== 'test' || run.task_ids.includes(task.id) || this.maxTestSessions(task.project_id) <= 1) return;
-    const holder = ACTIVE_RUN.flatMap((status) =>
-      this.repos.runs.list({ project_id: task.project_id, mode: 'test', status }),
-    ).find((r) => r.id !== runId && r.task_ids.includes(task.id));
-    if (holder) {
-      throw HttpError.conflict(`${task.key} is verified by test run ${holder.id}; take your tasks with vibem next`, {
-        reason: 'claimed_by_test_session',
-        run_id: holder.id,
-      });
+  repeatedAction(task: Pick<Task, 'id'>, action: TaskAction, who: TaskActor): Task | null {
+    if (who.kind !== 'run' || (action !== 'review' && action !== 'verify')) return null;
+    const fresh = this.repos.tasks.get(task.id);
+    if (!fresh || !REPEATED[action].includes(fresh.status)) return null;
+    return this.repos.runs.get(who.runId)?.task_ids.includes(task.id) ? fresh : null;
+  }
+
+  /**
+   * Exclusive claims (tasks VM-333, VM-1772): a run may not work on a task another active run holds — start, review,
+   * release or a handoff of a ready/in-progress task held by another work run (dev, merge, research, design), verify or
+   * reject of a task in review another test run holds. The run's own tasks (in its `task_ids`) and tasks it filed
+   * itself are exempt. A run that lost a race (the task already moved on in another run's hands) hears who took it
+   * instead of a bare transition error. 409 `taken_by_run` with the holder.
+   */
+  checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff'): void {
+    if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
+    const run = this.repos.runs.get(who.runId);
+    if (!run || run.task_ids.includes(task.id) || task.created_by === `run:${run.id}`) return;
+    const testAction = action === 'verify' || action === 'reject';
+    const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
+    if (!testAction && !workAction) return;
+    const others = this.activeHolders(task).filter((r) => r.id !== run.id && r.mode !== 'chat');
+    let holder: Run | undefined;
+    if (testAction) {
+      holder = others.find((r) => r.mode === 'test');
+    } else if (task.status === 'in_progress') {
+      holder = others.find((r) => r.mode !== 'test');
+    } else if (task.status === 'ready') {
+      // A ready task is held only by a run started for it that has not begun (VM-1772): a running run still listing
+      // it was steered off it (a rejection, a release) and may not come back to it.
+      holder = others.find((r) => r.mode !== 'test' && (r.status === 'queued' || r.status === 'starting'));
+    } else if (action !== 'handoff') {
+      // A start or review of a task that already moved on (review, done …): the run that holds it took it.
+      holder = others.find((r) => r.mode !== 'test') ?? others[0];
     }
+    if (!holder) return;
+    const verb = action === 'handoff' ? 'write the handoff of' : action;
+    throw new HttpError(
+      409,
+      'taken_by_run',
+      `${task.key} is taken by ${holder.mode} run ${holder.id} (${task.status}); a run does not ${verb} a task another ` +
+        `run holds — leave it and take your next task with \`vibem next\` (a finding for it: vibem task note ${task.key})`,
+      { reason: 'taken_by_run', run_id: holder.id, mode: holder.mode, action, status: task.status },
+    );
   }
 
   private claimForRun(runId: string, taskId: string): void {
@@ -2259,12 +2317,20 @@ export class TaskService {
       }
       duplicate = this.checkRunCancel(task, who, note, opts.duplicateOf);
       note = `Duplicate of ${duplicate.key}: ${note!.trim()}`;
-    } else if (!opts.force) this.checkAction(task, action, who);
+    } else if (!opts.force) {
+      // Role refusals come first; a transition error of a run that lost a race names who took the task (VM-1772).
+      try {
+        this.checkAction(task, action, who);
+      } catch (err) {
+        if (err instanceof HttpError && err.code === 'invalid_transition') this.checkClaim(task, who, action);
+        throw err;
+      }
+      this.checkClaim(task, who, action);
+    }
     // Giving a task back says why (task VM-885): the next run reads it.
     if (action === 'release' && !note?.trim()) {
       throw HttpError.badRequest(`releasing ${task.key} needs a reason (-m/--message)`);
     }
-    if (!opts.force && who.kind === 'run') this.checkTestClaim(task, who.runId);
     // Starting or reopening an untrusted task nobody approved needs the owner or a controller (VM-844); doing it
     // approves it.
     const approval =
@@ -2542,6 +2608,7 @@ export class TaskService {
   }
 
   private doHandoff(task: Task, text: string, who: TaskActor): Task {
+    this.checkClaim(task, who, 'handoff');
     const next = who.kind === 'run' ? this.runHandoff(task, text, who) : { handoff: text, appended: false };
     const updated = this.repos.tasks.update(task.id, { handoff: next.handoff }) ?? task;
     this.publish(

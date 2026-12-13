@@ -117,6 +117,12 @@ export const ERROR_CODES = [
    * approves it.
    */
   'untrusted_needs_approval',
+  /**
+   * A run acted on a task another active run holds (409, task VM-1772): start, review, release or handoff of work
+   * another run started, verify or reject of a review task another test run took. `details {reason, run_id, mode,
+   * action, status}`; leave the task and take the next one with `vibem next`.
+   */
+  'taken_by_run',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

@@ -6293,7 +6293,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
-  context, and a test run's action on it is refused (409 `claimed_by_test_session`). Claims last while the holding
+  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
+  VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
+  review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
+  verify answers the task as it is. Claims last while the holding
   run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
   as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
   block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch

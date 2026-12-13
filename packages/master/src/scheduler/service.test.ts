@@ -1926,7 +1926,7 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
     const svc = new TaskService({ db: mdb });
     const task = svc.next(p.id, 'test', { runId: a.id }).task!;
     expect(svc.next(p.id, 'test', { runId: b.id }).task!.id).not.toBe(task.id);
-    expect(() => svc.act(mdb.repos.tasks.get(task.id)!, 'verify', actor(b))).toThrow(/verified by test run/);
+    expect(() => svc.act(mdb.repos.tasks.get(task.id)!, 'verify', actor(b))).toThrow(/taken by test run/);
     // a ends with the task still in review: b may take it.
     mdb.repos.runs.update(a.id, { status: 'failed', ended_at: new Date().toISOString() } as never);
     const ids = new Set<string>();
@@ -1967,13 +1967,13 @@ describe('review task claims of parallel test sessions (VM-333)', () => {
     expect(svc.next(p.id, 'test', { runId: b.id }).task).toBeNull();
   });
 
-  it('max_merge_test_runs 1: next does not claim and two test runs may see the same task (unchanged)', () => {
+  it('max_merge_test_runs 1: next still claims, a second test run never gets the same task (VM-1772)', () => {
     setGlobal({ workflow: { max_merge_test_runs: 1 } });
     const [a, b] = [testRun(), testRun()];
     const svc = new TaskService({ db: mdb });
     const first = svc.next(p.id, 'test', { runId: a.id }).task!;
-    expect(mdb.repos.runs.get(a.id)!.task_ids).toEqual([]);
-    expect(svc.next(p.id, 'test', { runId: b.id }).task!.id).toBe(first.id);
+    expect(mdb.repos.runs.get(a.id)!.task_ids).toEqual([first.id]);
+    expect(svc.next(p.id, 'test', { runId: b.id }).task!.id).not.toBe(first.id);
   });
 });
 

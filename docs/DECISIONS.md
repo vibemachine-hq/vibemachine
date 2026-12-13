@@ -5281,3 +5281,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`append_description`/`append_acceptance` on `PATCH /tasks/:id`), so two writers cannot lose each other's text and
   MCP's `update_task` gets them too. The controller prompts and the `vibem-protocol` and `troubleshoot-runs` skills
   name the commands and say no curl to a provider's API; API.md has the before/after example.
+- **2026-12-14 — Exclusive task claims for every run (task VM-1772, owner plan 2026-12-13).** Test runs failed with
+  "cannot verify a task that is done" and dev runs built a task another run had started (the start refusal was lost in
+  their output, the handoff and review of the foreign task were accepted). Now a task one active run holds is refused
+  to the others with 409 `taken_by_run` naming the holder: start/review/handoff of in-progress work, verify/reject of a
+  review task another test run took (the old 409 `claimed_by_test_session`, which applied only with several test
+  sessions, is folded into it). Every test run's `vibem next` claims its task. Choices: a run's own tasks and tasks it
+  filed stay exempt; a `ready` task counts as held only by a run started for it that has not begun (queued/starting) —
+  a running run that still lists a rejected or released task was steered off it and must not lock it; review and
+  verify repeated by the holder answer the task as it is, and a repeated review with `integrate` merges what the first
+  one did not (VM-1721's "review before the first push"), so "review again" works as the message says. `vibem next`
+  does not start a dev task in the same call: the refusal at `start` now says who took it and to take another task.
