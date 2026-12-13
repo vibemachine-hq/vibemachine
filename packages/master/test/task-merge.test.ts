@@ -12,7 +12,9 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import type { ProxyPushAudit } from '../src/git/read-proxy.js';
 import { gateHoldTaskTitle, MergeService } from '../src/runs/merge.js';
+import { recordProxyPush, type PushedRuns } from '../src/runs/git-status.js';
 import { TaskService } from '../src/tasks/service.js';
 import { unmergedReview } from '../src/tasks/test-scope.js';
 import { memoryDb } from './db.js';
@@ -61,6 +63,32 @@ function devRun(taskIds: string[] = []): Run {
     branches: { workspace: `vibem/run-${r.id}`, lib: `vibem/run-${r.id}`, site: `vibem/run-${r.id}` },
     commits: [{ repo: 'workspace', sha: SHA, message: 'work' }],
   } as never) as Run;
+}
+
+/** A dev run before its end: the node sent no `branches` yet (only the run end and older nodes do, VM-1715). */
+function liveDevRun(taskIds: string[] = []): Run {
+  const r = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    task_ids: taskIds,
+  } as never);
+  return mdb.repos.runs.update(r.id, { status: 'running' } as never) as Run;
+}
+
+/** What the master's git proxy does after the agent's plain `git push` of its run branch went upstream (app.ts onPush). */
+function proxyPush(run: Run, repo: string, sha: string): void {
+  const audit: ProxyPushAudit = {
+    run_id: run.id,
+    project: project.slug,
+    repo,
+    updates: [{ ref: `refs/heads/vibem/run-${run.id}`, old: '0'.repeat(40), new: sha }],
+    bytes: 100,
+    result: 'ok',
+  };
+  recordProxyPush(mdb.repos.runs as unknown as PushedRuns, audit, '2026-12-12T07:59:00.000Z');
 }
 
 function startedTask(title = 'Feature'): Task {
@@ -130,6 +158,22 @@ describe('MergeService.integrateTask (VM-1603)', () => {
       summary: `${task.key} merged: workspace → main, lib → develop`,
     });
     expect((ev!.data as { repos: unknown[] }).repos).toHaveLength(2);
+  });
+
+  it('a plain git push through the proxy is enough: the run branch merges without run.branches (VM-1715)', async () => {
+    const task = startedTask();
+    const run = liveDevRun([task.id]);
+    // No push seen yet: the error names the command that pushes and records the branch.
+    const none = await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    expect(none).toEqual([{ repo: 'workspace', status: 'error', message: expect.stringContaining('vibem run push') }]);
+    expect(git.merges).toEqual([]);
+    proxyPush(run, 'workspace', SHA);
+    const res = await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    expect(res).toEqual([{ repo: 'workspace', status: 'merged', sha: expect.any(String) }]);
+    expect(git.merges.map((m) => [m.repo, m.head, m.base, m.sha])).toEqual([
+      ['p-workspace', `vibem/run-${run.id}`, 'main', SHA],
+    ]);
+    expect(mdb.repos.tasks.get(task.id)!.merged?.workspace).toMatchObject({ sha: SHA, run_id: run.id });
   });
 
   it('a conflict records nothing and files no merge task; a retry merges; a recorded sha is up_to_date', async () => {
@@ -372,6 +416,18 @@ describe('POST /tasks/:id/review with integrate (VM-1603)', () => {
     });
     expect(next.statusCode).toBe(200);
     expect((next.json() as { task: Task | null }).task?.id).toBe(task.id);
+  });
+
+  it('review after a plain git push through the proxy merges without vibem run push (VM-1715)', async () => {
+    const task = startedTask();
+    const run = liveDevRun([task.id]);
+    const token = tokens.create({ scope: `run:${run.id}` }).secret;
+    proxyPush(run, 'workspace', SHA);
+    const res = await post<Answer>(`/tasks/${task.id}/review`, { integrate: [{ repo: 'workspace', sha: SHA }] }, token);
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('review');
+    expect(res.body.integration).toEqual([{ repo: 'workspace', status: 'merged', sha: expect.any(String) }]);
+    expect(git.merges.at(-1)).toMatchObject({ head: `vibem/run-${run.id}`, sha: SHA, deleteHead: false });
   });
 
   it('a conflict answers 409 merge_conflict with the files and leaves the task in progress; the retry reviews', async () => {
