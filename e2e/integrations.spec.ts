@@ -157,8 +157,12 @@ test(
         await expect(add).toHaveCount(0);
         await shot(page, info, 'integrations-notifications');
         await page.goto(`${base()}/settings?section=notifications`);
+        // The table shows from 768 px, per-event cards below it.
         await expect(
-          page.getByRole('table', { name: 'Notification routing' }).getByRole('columnheader', { name: 'Web push' }),
+          page
+            .getByRole('table', { name: 'Notification routing' })
+            .getByRole('columnheader', { name: 'Web push' })
+            .or(page.getByRole('list', { name: 'Notification routing' })),
         ).toBeVisible();
         await expect(page.getByLabel('Bot token value')).toHaveCount(0);
         await page.getByRole('link', { name: 'Integrations › Notifications' }).click();
