@@ -182,9 +182,9 @@ export const CycleStateName = z.enum(CYCLE_STATES);
 export type CycleStateName = z.infer<typeof CycleStateName>;
 
 /**
- * A stored work cycle (task VM-1607): a numbered batch of at most `size` tasks dev runs take and one test pass
- * verifies. `filling` (dev takes tasks into it) → `full` (size reached or closed early) → `testing` (a test pass
- * verifies it) → `done`.
+ * A stored work cycle (task VM-1607): a numbered batch of tasks dev runs take and one test pass verifies. `filling`
+ * (dev takes tasks into it) → `full` (closed when a test pass starts; before VM-1786 also at `size` tasks) →
+ * `testing` (a test pass verifies it) → `done`. `size` 0 = no size (cycles opened since VM-1786).
  */
 export const Cycle = named(
   'Cycle',
@@ -193,7 +193,7 @@ export const Cycle = named(
     project_id: z.string(),
     seq: z.int().min(1),
     state: CycleStateName,
-    size: z.int().min(1),
+    size: z.int().min(0),
     opened_at: Timestamp,
     full_at: Timestamp.nullable(),
     test_started_at: Timestamp.nullable(),

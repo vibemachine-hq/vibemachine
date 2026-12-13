@@ -44,7 +44,7 @@ describe('groupRows', () => {
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.verification',
     ]);
-    expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.size']);
+    expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.max_hours']);
   });
 });
 
@@ -90,7 +90,7 @@ describe('Work cycle section (VM-1646)', () => {
       'Review and merge',
       'Stalls and housekeeping',
     ]);
-    expect(of('cycle')).toEqual(['cycle.size', 'cycle.max_hours']);
+    expect(of('cycle')).toEqual(['cycle.max_hours']);
     expect(of('tests')).toEqual([
       'require_test_verification',
       'prompt_builder.test.verification',
@@ -177,6 +177,6 @@ describe('cadence presets', () => {
     }
     const dflt = (path: string) => valueAtPath(DEFAULT_CONFIG, path);
     expect(activePreset(CADENCE_PRESETS, dflt)?.id).toBe('balanced');
-    expect(activePreset(CADENCE_PRESETS, (p) => (p === 'cycle.size' ? 3 : dflt(p)))).toBeNull();
+    expect(activePreset(CADENCE_PRESETS, (p) => (p === 'cycle.max_hours' ? 3 : dflt(p)))).toBeNull();
   });
 });

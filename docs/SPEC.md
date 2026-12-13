@@ -1601,7 +1601,7 @@ controller: { provider: claude, model: claude-opus-5-5, effort: medium }
 context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
   dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
-cycle: { size: 10, max_hours: 4 }   # work cycles (§6.2, VM-1606): dev room, the cycle_full gate and when a test pass starts
+cycle: { max_hours: 4 }   # the longest dev phase of workflow.mode direct (§6.2, VM-1785; `size` retired by VM-1786)
 require_test_verification: true
 merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } }   # pre-merge gate (§6.5, VM-1696): no commands = off
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
@@ -1756,7 +1756,8 @@ merges `prompt_builder.dev.targeted_tests|full_gate|allow_e2e` into `prompt_buil
 `prompt_builder.test.full_suite|browser_checks` into `prompt_builder.test.verification` (§6.3.1 "Verification
 levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` and `alternation.test_max_hours` →
 `cycle.max_hours` (the whole `alternation` namespace goes; an `alternation` stored empty is removed silently) and drops
-`prompt_builder.dev.max_tasks` and `prompt_builder.test.max_tasks` (§6.2 "Mode choice v2 with work cycles").
+`prompt_builder.dev.max_tasks` and `prompt_builder.test.max_tasks` (§6.2 "Mode choice v2 with work cycles"). VM-1786
+drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mode` decides when test runs start).
 
 ## 6. Runs
 
@@ -1973,20 +1974,16 @@ closed after 5 h (max 4 h): waits for 2 dev runs, then merge and test`). With no
 `workflow.max_merge_test_runs`), then the next dev phase; with no dev work, tasks to verify go to test. An active merge
 or test run is its phase alone (only further test sessions join a running one). A forced mode keeps its rule. `GET
 /projects/:id/next-mode` (`vibem run mode`) carries `phase {current: dev|merge|test|idle, dev_since, max_hours}` in
-direct mode; the scheduler's lane streams say which phase they wait for. `cycle.size` still drives `parallel` mode
-until VM-1786 replaces it.
-**Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5; `workflow.mode` parallel since VM-1785):** `merge` if a merge task exists (a due test
-then waits for the merge run, which starts beside dev runs — §17.35, VM-506) → `test` if forced, or when a **work cycle**
-is ready to test: full (`cycle.size` dev tasks in progress or in review, default 10) with nothing in progress, closed
-early because its oldest review task waited `cycle.max_hours` (default 4; counted per task from its move into review:
-"untested work is never older than max_hours", VM-771), or no dev task left but review tasks exist → `dev` while the
-cycle has room and a dev task is actionable → nothing (`cycle full (10/10 tasks): waiting for 2 tasks in progress`).
-Owner can force a mode once (`vibem run start --mode test`). The cycle is computed from task states (the stored cycle
-record comes with workflow v2 T8): **room** = `cycle.size` − dev tasks `in_progress` − dev tasks in `review`; merge,
-design and research tasks ride along with a test pass but take no room, designs waiting for their review item and
-tasks behind an owner's merge hold (VM-856) count for neither. Run counters (dev runs since the last test, VM-771)
-stay in the inputs for information only; a start without a mode and without work runs `dev`; `vibem run mode` (`GET
-/projects/:id/next-mode`, `inputs.cycle {size, max_hours, in_progress, review, room, oldest_review_at}`) shows
+direct mode; the scheduler's lane streams say which phase they wait for.
+**`workflow.mode` parallel (task VM-1786):** no phases and no cycle size: every mode starts as soon as its work is
+ready, each up to its limit, beside the others (§17.35 "Parallel mode"). The choice (what a start without a mode takes,
+and the next-mode view) is `merge` if a merge task waits → `test` for a pending pre-merge gate or a task in review a
+test run can take (`tasks to verify`) → `dev` → nothing. The work cycle size (`cycle.size`, before: `alternation.
+test_review_threshold`) is gone in both modes; stored values are dropped with a notice (§5 "Retired settings").
+Owner can force a mode once (`vibem run start --mode test`; a waiting merge task still goes first). Run counters (dev
+runs since the last test, VM-771) stay in the inputs for information only; `vibem run mode` (`GET
+/projects/:id/next-mode`, `inputs.cycle {max_hours, in_progress, review, oldest_review_at}`: dev tasks in progress and
+in review, merge, design and research tasks and tasks behind an owner's merge hold not counted) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
@@ -2001,42 +1998,42 @@ can take. An owner-forced test (`--mode test`) still runs.
 **Mode windows** (task VM-188, `schedule.mode_windows.{dev,test,merge}`) were removed by workflow v2 (VM-1601):
 `schedule.work_windows` holds every mode of a project; stored values are dropped with a notice (§5 "Retired settings").
 **Batching (task 532, owner M5.5 feedback; cycles VM-1606):** fewer, fuller runs. A dev run keeps taking tasks
-(`vibem next`, a task whose dependencies are in review and merged is ready, VM-923) while the work cycle has room and
-time is left (no per-run cap; `prompt_builder.dev.max_tasks` is gone); a test pass verifies its cycle — its prompt lists
-the tasks in review, oldest first, up to `cycle.size` (`prompt_builder.test.max_tasks` is gone), each with its latest
+(`vibem next`, a task whose dependencies are in review and merged is ready, VM-923) while dev work and time are left
+(no per-run cap; `prompt_builder.dev.max_tasks` is gone; in direct mode until the dev phase closes, below); a test pass
+verifies its cycle — its prompt lists the tasks in review, oldest first, up to 20 (`TEST_RUN_MAX_TASKS`, VM-1786;
+`prompt_builder.test.max_tasks` and then `cycle.size` set it before), each with its latest
 handoff (≤ 800 chars) and the owner's answered inbox items linked to it (≤ 300 chars each; task VM-140) — instead of
 only the task the run started for. The test prompt states the loop (task VM-511): take a task with `vibem next`, verify
 or reject it, call `vibem next` again; end only when it has no task, the cycle's tasks are settled or it answers
 `too_late_in_run`, and say which in the summary. A test run that writes its summary while tasks still wait for it and
 time is left is told once to continue (the `continue` answer of `POST /runs/:id/summary`, event `run.continue_nudge`;
-not after `cycle.size` settled); run stats count the tasks per test run (`test_tasks`). One work run per project at a
+not after 20 settled); run stats count the tasks per test run (`test_tasks`). One work run per project at a
 time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
-worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606):** without room, a dev run asking for a task that is
-not its own — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` — gets 409
-`cycle_full {size, room, in_progress, review, alias: review_queue_full, threshold}` (`review_queue_full` was its name;
-kept in the error list for one release) and its prompt tells it to finish the current task, hand it over and end the
-run, so the scheduler's next choice is a test pass. This holds for a run's first task too: the scheduler **starts a dev
-run's first task at dispatch** while the cycle has room (as merge runs do, VM-195), so a queued run holds its slot, and
-`start` of a task the master already started for the run is a no-op. The room check and the start run in one
-synchronous step on the master (one SQLite transaction), so parallel runs never overshoot (with room 1 and three idle
-streams one run gets the task; the others end at `cycle_full`). Test runs and the owner are not gated. A task the run
+worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606; since VM-1786 the end of the direct-mode dev phase):** in `workflow.mode`
+direct, once the dev phase is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge
+task), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
+and `tasks/:id/start` — gets 409 `cycle_full {hours, max_hours}` ("the dev phase is over") and its prompt tells it to
+finish the current task, hand it over and end the run, so the merge and test phases follow. Parallel mode has no gate
+(before VM-1786 a full cycle of `cycle.size` tasks gated both). The scheduler **starts a dev run's first task at
+dispatch** (unless the dev phase closed; as merge runs do, VM-195), so a queued run holds its task, and `start` of a
+task the master already started for the run is a no-op. Test runs and the owner are not gated. A task the run
 filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
 `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
-is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
+has no switch (VM-1601; `alternation.review_gate`, VM-305, is gone).
 **Stored work cycles (task VM-1607, proposal VM-1592 §4.5):** the master numbers the batches in a `cycles` table
 (`seq` per project, `state` filling → full → testing → done, `size`, `opened_at`, `full_at`, `test_started_at`,
 `done_at`, `closed_by`: `max_hours` | `no_dev_work` | `pause` when closed before its size) and `tasks.cycle_seq`. A dev
 task joins the filling cycle when a dev run starts it (the first start opens cycle 1); owner starts and merge, design
-and research tasks join none. The cycle is full at `size` tasks; while it fills, a task that goes back to ready,
+and research tasks join none. Cycles opened since VM-1786 have no size (`size` 0; before, a cycle was full at `size`
+tasks) and close when a test pass starts; while it fills, a task that goes back to ready,
 blocked, waiting, backlog or is cancelled leaves it, and a rejected task (review → ready) leaves its cycle in any state
 and joins a later one when a dev run takes it again. A test pass (the project's first active test session, `run.started`)
 tests the oldest full cycle, or closes the filling cycle early when it has tasks in review (`max_hours` when its
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
-cycle is done and its tasks still in review or in progress move on to the filling cycle. The room gate stays computed
-from task states (above); the record names the batches for the view, pause after this cycle and the measures. `GET
+cycle is done and its tasks still in review or in progress move on to the filling cycle. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
-carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3/10 · cycle 3 testing 6/10`),
-and the project header shows a pill (`cycle 4 · 3/10`, `· testing 3`). **Context guard:** an internal safety net, not a
+carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
+and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
 setting — a dev run whose last reported context (`context_tokens / context_window`) is above 60 % gets 409
 `context_full {context_tokens, context_window, share}` from `tasks/next` for any task that is not its own: it finishes,
 hands over and ends; a fresh run takes the next task.
@@ -6168,13 +6165,19 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
-- Test sessions beside dev (tasks VM-183, VM-1608, `workflow.mode` parallel; `direct` = everything above unchanged): a test
-  session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)
-  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `workflow.max_dev_runs` and resource fit;
-  a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
-  starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
-  does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge starts beside
-  dev runs (VM-506; with or without lanes), never beside a test session or another merge run. The test session verifies `merge_to` **as of its start**:
+- Parallel mode (`workflow.mode` parallel; tasks VM-183, VM-1608, VM-1786; `direct` = the phases of §6.2): dev, merge
+  and test runs run at once, each as soon as its work is ready and up to its limit, within `cluster.max_parallel_runs`,
+  node caps, resource fit and account limits. Per scheduler pass and project:
+  - **merge:** a merge run when a merge task is ready, up to `workflow.max_merge_test_runs` merge runs; a further one
+    only while every active merge run holds its tasks (a merge run claims every ready merge task at dispatch, VM-327,
+    so a second one only takes merge tasks filed after that, VM-787) — "merge waits: merge run … picks its tasks
+    first", "merge waits: 2 merge runs active (workflow.max_merge_test_runs 2)";
+  - **test:** a test session as soon as a task in review can be verified (or a pre-merge gate waits) — no cycle to
+    fill, no threshold —, more up to `workflow.max_merge_test_runs` while the review queue feeds them (VM-333, below);
+  - **dev:** lanes, then the main stream (the auto stream, VM-1644), together up to `workflow.max_dev_runs`.
+  Merge and test runs start beside each other and beside dev runs (before VM-1786 a merge run never ran beside a test
+  session and nothing started beside a merge run); they wait only while a merge of an ended run is in flight (VM-195,
+  VM-1141: "merge waits: merges of ended runs are in flight", "test waits: …"). The test session verifies `merge_to` **as of its start**:
   `vibem next` and its run context offer only tasks in `review` that entered review before the session was created
   and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
   `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
@@ -6183,8 +6186,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   testing, review tasks of the cycle dev runs fill beside it wait for the next pass (`tasks/next` reason "<KEY> waits
   for the next test pass …"). The scheduler status reads "… — test running beside dev (workflow.mode parallel)"
   while both run.
-- A pending merge never stalls the project (VM-506, 2026-12-02): the merge comes first in the mode choice, so a due
-  test waits behind it, but the merge itself waits only for a test session or merge run, never for dev runs (before,
+- A pending merge never stalls the project (VM-506, 2026-12-02; parallel mode since VM-1786: above): the merge comes
+  first in the mode choice, so a due test waits behind it, but the merge itself waits only for a test session or merge
+  run, never for dev runs (before,
   an owner-started dev run on the main stream held a ready merge for an hour while review stood at its threshold and
   nothing started). Without lanes and in `workflow.mode` direct the project stays one stream (a merge waits for any
   active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
@@ -7802,6 +7806,12 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `webhook` — `POST /api/v1/pipelines/:id/hooks` with an HMAC-SHA256 signature of the body (header
   `X-VibeMachine-Signature`, key from the vault, `webhook_secret`); the JSON body is `VIBEM_TRIGGER_JSON` (at most
   64 KiB); a bad signature answers 401 and starts nothing.
+- `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed
+  (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
+  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). `workflow`
+  is its name (`Nightly`) or file (`nightly.yml`); `branch` and `conclusion` (`success`, `failure`, `cancelled`,
+  `timed_out`, …) default to any. `VIBEM_TRIGGER_REF`/`_SHA` are the run's branch and commit; its conclusion and URL
+  are in the trigger data. Project pipelines only (a global one has no repos to watch).
 Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 
 *Implemented (VM-989):* `packages/master/src/pipelines/triggers.ts` and `rules.ts`. A pipeline fires once per event

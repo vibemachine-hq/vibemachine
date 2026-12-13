@@ -43,9 +43,8 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    hint: 'cycles of 10 tasks, closed after 4 h',
+    hint: 'direct mode: a dev phase of at most 4 h',
     values: {
-      'cycle.size': 10,
       'cycle.max_hours': 4,
       require_test_verification: true,
     },
@@ -53,9 +52,8 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'thorough',
     label: 'Thorough',
-    hint: 'cycles of 3 tasks, closed after 2 h — faster feedback, more test passes',
+    hint: 'direct mode: dev phases of at most 2 h — faster feedback, more test passes',
     values: {
-      'cycle.size': 3,
       'cycle.max_hours': 2,
       require_test_verification: true,
     },
@@ -63,9 +61,8 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'cheap',
     label: 'Cheap',
-    hint: 'cycles of 20 tasks, closed after 12 h — fewer, fuller test passes',
+    hint: 'direct mode: dev phases of up to 12 h — fewer, fuller test passes',
     values: {
-      'cycle.size': 20,
       'cycle.max_hours': 12,
       require_test_verification: true,
     },

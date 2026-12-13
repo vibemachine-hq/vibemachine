@@ -45,7 +45,7 @@ export const GIT_ACTION_FIELDS: Record<string, readonly string[]> = {
   check_tag: ['name'],
 };
 
-export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook'] as const;
+export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook', 'ci'] as const;
 export type TriggerType = (typeof TRIGGER_TYPES)[number];
 export const TRIGGER_LABELS: Record<TriggerType, string> = {
   manual: 'Manual',
@@ -55,6 +55,7 @@ export const TRIGGER_LABELS: Record<TriggerType, string> = {
   tag: 'Tag',
   schedule: 'Schedule',
   webhook: 'Webhook',
+  ci: 'CI run finished',
 };
 
 export const RUN_TERMINAL = ['succeeded', 'failed', 'cancelled', 'rejected', 'skipped'] as const;
@@ -365,6 +366,9 @@ export function triggerText(t: PipelineTrigger): string {
       return describeCron(t.cron) ?? `schedule ${t.cron}`;
     case 'webhook':
       return 'webhook';
+    case 'ci':
+      // A completed CI workflow run (VM-1845): `CI nightly.yml on develop: success`.
+      return `CI ${t.workflow}${t.branch ? ` on ${t.branch}` : ''}${t.conclusion ? `: ${t.conclusion}` : ' finished'}`;
   }
 }
 
@@ -377,6 +381,8 @@ export function newTrigger(type: TriggerType): PipelineTrigger {
       return { type, cron: '0 3 * * *' };
     case 'webhook':
       return { type, secret: '' };
+    case 'ci':
+      return { type, workflow: '', conclusion: 'success' };
     default:
       return { type } as PipelineTrigger;
   }
@@ -633,10 +639,12 @@ export function problemList(err: unknown, draft?: Pick<Draft, 'steps' | 'rollbac
   const raw = problemsOf(err);
   if (!raw) return null;
   return raw.map((line) => {
-    const m = /^([A-Za-z_][\w]*(?:\.[\w]+)*): ([\s\S]+)$/.exec(line);
+    // The request schema writes `steps.0.target.ssh.host`, the pipeline checks `steps[0].target…` (one form here).
+    const m = /^([A-Za-z_]\w*(?:\.\w+|\[\d+\])*): ([\s\S]+)$/.exec(line);
     if (!m) return { path: null, text: line };
-    const label = pathLabel(m[1]!, draft);
-    return { path: m[1]!, text: m[2] === 'required' ? `${label} is required` : `${label}: ${m[2]}` };
+    const path = m[1]!.replace(/\[(\d+)\]/g, '.$1');
+    const label = pathLabel(path, draft);
+    return { path, text: m[2] === 'required' ? `${label} is required` : `${label}: ${m[2]}` };
   });
 }
 

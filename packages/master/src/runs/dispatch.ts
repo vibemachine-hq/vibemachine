@@ -32,6 +32,7 @@ import {
   runTimings,
   RUN_BACKGROUND_HOLD_MINUTES,
   RUN_LEFTOVER_GRACE_MINUTES,
+  TEST_RUN_MAX_TASKS,
   FINISHED_ON_REQUEST_REASON,
 } from '@vibem/shared';
 import type {
@@ -59,7 +60,7 @@ import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } fro
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
-import { fullCycle } from '../tasks/review-gate.js';
+import { closedDevPhase } from '../tasks/review-gate.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
@@ -1426,8 +1427,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       run,
       project,
       config.context.dynamic_budget_tokens,
-      // A test pass verifies at most one work cycle (VM-1606).
-      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.cycle.size,
+      // A test pass verifies at most TEST_RUN_MAX_TASKS of its cycle (VM-1606, fixed since VM-1786).
+      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : TEST_RUN_MAX_TASKS,
       INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
       // The danger session's "Host admin" rules (task VM-474).
       danger
@@ -1721,12 +1722,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     let answers: InboxItem[] = [];
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
-    // A merge run's task is started at dispatch (VM-195); so is a dev run's first task while the work cycle has room
-    // (VM-1606): a queued run holds its slot, and parallel runs never overshoot the cycle.
+    // A merge run's task is started at dispatch (VM-195); so is a dev run's first task (VM-1606) unless the direct-mode
+    // dev phase closed (VM-1786): a queued run holds its task, and parallel runs never take the same one.
     const startNow =
       task?.status === 'ready' &&
       (run.mode === 'merge' ||
-        (run.mode === 'dev' && !step && run.task_ids.length === 0 && fullCycle(repos, project) === null));
+        (run.mode === 'dev' && !step && run.task_ids.length === 0 && closedDevPhase(repos, project) === null));
     if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);

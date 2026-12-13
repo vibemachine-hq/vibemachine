@@ -135,3 +135,25 @@ describe('fields a failed save named (VM-1820)', () => {
     expect(render(d)).not.toContain('aria-invalid');
   });
 });
+
+describe('ci trigger (VM-1845)', () => {
+  it('offers the workflow, branch and conclusion; global pipelines do not offer it', () => {
+    const d = blankDraft(false);
+    d.triggers = [{ type: 'ci', workflow: 'nightly.yml', branch: 'develop', conclusion: 'success' }];
+    const html = render(d);
+    expect(html).toContain('<option value="ci" selected="">CI run finished</option>');
+    expect(html).toMatch(/aria-label="Trigger 1 workflow"[^>]* value="nightly.yml"/);
+    expect(html).toMatch(/aria-label="Trigger 1 branch"[^>]* value="develop"/);
+    expect(html).toMatch(/aria-label="Trigger 1 conclusion"/);
+    expect(html).toContain('<option value="success" selected="">success</option>');
+    const global = blankDraft(true);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+    const g = renderToString(
+      <QueryClientProvider client={client}>
+        <PipelineEditor draft={global} onChange={() => undefined} projectId={null} />
+      </QueryClientProvider>,
+    );
+    expect(g).toContain('>Webhook</option>');
+    expect(g).not.toContain('CI run finished');
+  });
+});

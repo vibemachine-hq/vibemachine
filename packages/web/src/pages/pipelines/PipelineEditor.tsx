@@ -6,7 +6,15 @@
  * by the caller; this component only edits it.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Integration, Node, PipelineStep, PipelineTrigger, RunStats, Secret } from '@vibem/shared';
+import {
+  CI_CONCLUSIONS,
+  type Integration,
+  type Node,
+  type PipelineStep,
+  type PipelineTrigger,
+  type RunStats,
+  type Secret,
+} from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
 import { createContext, Fragment, useContext, useEffect, useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
@@ -239,7 +247,12 @@ export function PipelineEditor({
                 />
               )}
             </Section>
-            <TriggersSection triggers={draft.triggers} onChange={(t) => set('triggers', t)} secretsList={listId} />
+            <TriggersSection
+              triggers={draft.triggers}
+              onChange={(t) => set('triggers', t)}
+              secretsList={listId}
+              global={global}
+            />
             <RulesSection rules={draft.rules} onChange={(r) => set('rules', r)} />
             <Section title="Variables and secrets">
               <Row label="Variables" help="KEY=value per line; steps get them as environment variables.">
@@ -477,10 +490,13 @@ function TriggersSection({
   triggers,
   onChange,
   secretsList,
+  global,
 }: {
   triggers: PipelineTrigger[];
   onChange: (t: PipelineTrigger[]) => void;
   secretsList: string;
+  /** A global pipeline: no `ci` trigger (it watches the project's repos, VM-1845). */
+  global: boolean;
 }) {
   const put = (i: number, t: PipelineTrigger) => onChange(triggers.map((x, j) => (j === i ? t : x)));
   return (
@@ -498,7 +514,7 @@ function TriggersSection({
               onChange={(e) => put(i, newTrigger(e.target.value as TriggerType))}
               className={`${SELECT} md:w-44`}
             >
-              {TRIGGER_TYPES.map((type) => (
+              {TRIGGER_TYPES.filter((type) => !(global && type === 'ci' && t.type !== 'ci')).map((type) => (
                 <option key={type} value={type}>
                   {TRIGGER_LABELS[type]}
                 </option>
@@ -605,6 +621,32 @@ function TriggerFields({
     }
     case 'webhook':
       return field('secret', 'signing secret', { list: secretsList, width: 'md:w-56' });
+    case 'ci':
+      // A completed CI workflow run of the project's repos (VM-1845): the Nightly, by name or file.
+      return (
+        <>
+          {field('workflow', 'workflow, e.g. nightly.yml', { width: 'md:w-48' })}
+          {field('branch', 'branch (any)')}
+          <select
+            aria-label={`Trigger ${i + 1} conclusion`}
+            value={t.conclusion ?? ''}
+            onChange={(e) => {
+              const { conclusion: _drop, ...rest } = t;
+              onChange(
+                e.target.value ? { ...rest, conclusion: e.target.value as (typeof CI_CONCLUSIONS)[number] } : rest,
+              );
+            }}
+            className={`${SELECT} md:w-40`}
+          >
+            <option value="">any conclusion</option>
+            {CI_CONCLUSIONS.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </>
+      );
   }
 }
 
