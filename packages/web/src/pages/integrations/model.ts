@@ -494,7 +494,7 @@ export function providerChoices(
   const plain: ProviderChoice[] = serving
     .map((i) => ({
       id: i.provider,
-      label: providerLabel(i.provider),
+      label: i.provider === 'github' ? 'GitHub Enterprise Server' : providerLabel(i.provider),
       provider: i.provider,
       url: DEFAULT_URL[i.provider] ?? '',
       needsUrl: needsUrlOf(i),
@@ -526,7 +526,10 @@ export function providerChoices(
         })),
     ),
   ].map((x) => ({ ...x, label: presetLabel(x.label, x.provider), needsUrl: true }));
-  return [...presets, ...plain];
+  const choices = [...presets, ...plain];
+  if (kind !== 'git') return choices;
+  const github = choices.find((c) => c.id === 'github.com');
+  return github ? [github, ...choices.filter((c) => c !== github)] : choices;
 }
 
 /** Secrets suitable for testing an HTTP git remote: user-created tokens, not VibeMachine's platform credentials. */

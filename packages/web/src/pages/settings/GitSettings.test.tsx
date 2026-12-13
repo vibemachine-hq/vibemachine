@@ -19,6 +19,7 @@ describe('Test a remote credential picker', () => {
       secret('GITHUB_TOKEN'),
       secret('VIBEM_VAPID_KEYS'),
       secret('VIBEM_DEPLOY_KEY_SHOP'),
+      secret('VIBEM_ACCOUNT_CLAUDE'),
     ]);
     const html = renderToString(
       <QueryClientProvider client={client}>
@@ -28,5 +29,6 @@ describe('Test a remote credential picker', () => {
     expect(html).toContain('<option value="GITHUB_TOKEN">GITHUB_TOKEN</option>');
     expect(html).not.toContain('VIBEM_VAPID_KEYS');
     expect(html).not.toContain('VIBEM_DEPLOY_KEY_SHOP');
+    expect(html).not.toContain('VIBEM_ACCOUNT_CLAUDE');
   });
 });

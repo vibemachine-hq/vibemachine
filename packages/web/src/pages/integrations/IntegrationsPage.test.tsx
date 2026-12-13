@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { INTEGRATIONS_KEY, IntegrationsPage, ProviderTokenHelp } from './IntegrationsPage.js';
+import { INTEGRATIONS_KEY, IntegrationDialog, IntegrationsPage, ProviderTokenHelp } from './IntegrationsPage.js';
 import {
   cardHealthError,
   INTEGRATION_TABS,
@@ -268,9 +268,10 @@ describe('integrations model (VM-1037)', () => {
     expect(tabOf(undefined)).toBeNull();
   });
 
-  it('provider choices: presets first (Codeberg = Forgejo), no built-in or login-only providers', () => {
+  it('provider choices put GitHub.com first on Git, then presets and providers; no built-in or login-only providers', () => {
     const git = providerChoices('git');
     expect(git[0]).toMatchObject({ id: 'github.com', provider: 'github', url: 'https://github.com' });
+    expect(git[1]).toMatchObject({ id: 'codeberg', provider: 'forgejo', url: 'https://codeberg.org' });
     expect(git.map((c) => c.provider)).toContain('gitea');
     expect(git.map((c) => c.provider)).not.toContain('vibemachine');
     expect(providerChoices('ai').map((c) => c.provider)).not.toContain('claude');
@@ -293,7 +294,7 @@ describe('integrations model (VM-1037)', () => {
 
   it('provider choices keep presets on the tabs of their kind and never repeat the provider (VM-1250)', () => {
     const labels = (kind: Parameters<typeof providerChoices>[0]) => providerChoices(kind).map((c) => c.label);
-    expect(labels('git').slice(0, 3)).toEqual(['GitHub.com', 'Codeberg (Forgejo)', 'GitLab.com']);
+    expect(labels('git').slice(0, 4)).toEqual(['GitHub.com', 'Codeberg (Forgejo)', 'GitLab.com', 'Bitbucket']);
     expect(labels('git')).toContain('GitHub Enterprise Server');
     expect(labels('git')).not.toContain('GitHub (GitHub)');
     // Registry: no git-host preset leads, the plain providers do.
@@ -307,9 +308,25 @@ describe('integrations model (VM-1037)', () => {
     expect(presetLabel('Codeberg', 'forgejo')).toBe('Codeberg (Forgejo)');
   });
 
-  it('starts on GitHub.com and provides provider-specific token creation links and scopes', () => {
+  it('starts on GitHub.com and shows provider-specific token links and scopes', () => {
+    const c = new QueryClient();
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/integrations/git">
+          <IntegrationDialog
+            tab={tabOf('git')!}
+            entry={null}
+            taken={[]}
+            choices={providerChoices('git')}
+            projects={[]}
+            sources={[]}
+            onClose={() => undefined}
+          />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toMatch(/<option value="github\.com" selected="">GitHub\.com<\/option>/);
     const choices = providerChoices('git');
-    expect(choices[0]).toMatchObject({ id: 'github.com', provider: 'github', url: 'https://github.com' });
     const hosted = renderToString(<ProviderTokenHelp choice={choices[0]!} url={choices[0]!.url} />);
     expect(hosted).toContain('repo (classic token)');
     expect(hosted).toContain('href="https://github.com/settings/tokens/new"');
@@ -331,6 +348,14 @@ describe('integrations model (VM-1037)', () => {
       { name: 'VIBEM_VAPID_KEYS', version: 1, project_ids: [], created_for: null, created_at: now, updated_at: now },
       {
         name: 'VIBEM_DEPLOY_KEY_SHOP',
+        version: 1,
+        project_ids: [],
+        created_for: null,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        name: 'VIBEM_ACCOUNT_CLAUDE',
         version: 1,
         project_ids: [],
         created_for: null,
