@@ -74,7 +74,9 @@ export class LimitedSessions {
   /** Resumes or expires every kept session that is due; returns the ids of the resumed runs. */
   async tick(): Promise<string[]> {
     const now = this.now();
-    const kept = this.opts.idle().filter(isLimitKept);
+    // A soft-stopped run kept on the limit is ended when its window is over (RunService.finishSoftStops, VM-1803):
+    // resuming it would spend the usage the stop was meant to save.
+    const kept = this.opts.idle().filter((r) => isLimitKept(r) && !r.stamps?.soft_stop);
     const ids = new Set(kept.map((r) => r.id));
     for (const id of [...this.since.keys()]) if (!ids.has(id)) this.since.delete(id);
     for (const id of [...this.failed.keys()]) if (!ids.has(id)) this.failed.delete(id);

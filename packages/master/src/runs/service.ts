@@ -55,6 +55,7 @@ import {
   type ServiceReservation,
   accountLimitedUntil,
   providerNearLimit,
+  INTERACTIVE_MODES,
   SOFT_STOP_MS,
   FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
@@ -1471,6 +1472,21 @@ export class RunService {
       }
       const soft = run.stamps?.soft_stop;
       if (!soft || Date.parse(soft.until) > now || this.opts.repos.runs.stopRequest(run.id)) continue;
+      try {
+        out.push(await this.stop(run, soft.actor, soft.reason));
+      } catch (err) {
+        this.opts.log?.('finishing a soft stop failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    // A work run that hit a usage limit inside its window is kept idle on the limit (VM-1677), not running: its soft
+    // stop still happens when the window is over (VM-1803), and the limit resumer leaves it alone meanwhile.
+    for (const run of this.opts.repos.runs.list({ status: 'idle' }) as Run[]) {
+      const soft = run.stamps?.soft_stop;
+      if (!soft || Date.parse(soft.until) > now || run.takeover === true) continue;
+      if ((INTERACTIVE_MODES as readonly string[]).includes(run.mode)) continue;
       try {
         out.push(await this.stop(run, soft.actor, soft.reason));
       } catch (err) {

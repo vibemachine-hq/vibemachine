@@ -2343,7 +2343,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
-  ends `lost` with the node's other runs. Stopping it ends it like any idle run. Quick ends (under
+  ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
+  (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
+  window is over (VM-1803). Quick ends (under
   5 min, VM-1655) still end `limited`: a new run loses little there.
 - Spend/credit exhaustion → account `exhausted`, inbox item.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
