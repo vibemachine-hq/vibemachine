@@ -5667,3 +5667,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   shadowed by the research rule before); a rule naming the type still wins over the row. Design variants on the other
   provider take the `design` row's cell. Old `modes.research|design` model settings still migrate to a type-naming rule
   (VM-1840), which keeps applying over the row.
+- **2026-12-14 — A main push claims its nightly git tag before the images are built (task VM-1964).** The images
+  workflow serialises runs per commit, so two main pushes of one day ran their *Release metadata* jobs at the same
+  time, both computed the same free `X.Y.Z-nightly.YYYYMMDD.N` and both published images under it before either
+  pushed the git tag. The meta job now runs `scripts/image-release.mjs --claim` on main pushes of the canonical repo:
+  it pushes the computed tag to origin at once (never forced, so the push fails when the tag exists) and, when
+  another commit won it, looks the day's tags up again and takes the next free `.N` (at most 5 tries). A re-run finds
+  its commit's tag and pushes nothing. The job therefore has `contents: write`. A build that fails after the claim
+  leaves a nightly tag without a pre-release; a re-run of that commit publishes it, and the prune step removes such
+  tags like any old nightly tag.

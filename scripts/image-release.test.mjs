@@ -1,11 +1,12 @@
 // scripts/image-release.mjs (VM-61, VM-1386): GHCR tags and build stamp per git ref.
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { imageRelease, sameDayTag, tagCommit, tagCommits } from './image-release.mjs';
+import { CLAIM_ATTEMPTS, claimRelease, imageRelease, sameDayTag, tagCommit, tagCommits } from './image-release.mjs';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'image-release.mjs');
@@ -19,6 +20,31 @@ const scriptEnv = (extra) => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GITHUB_'))),
   ...extra,
 });
+
+/** A throwaway bare remote and a clone with `n` empty commits on main (VM-1964). */
+function fixtureRepos(n) {
+  const dir = mkdtempSync(join(tmpdir(), 'image-release-claim-'));
+  const remote = join(dir, 'remote.git');
+  const work = join(dir, 'work');
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+  };
+  const git = (cwd, ...args) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env }).trim();
+  execFileSync('git', ['init', '-q', '--bare', remote]);
+  execFileSync('git', ['init', '-q', '-b', 'main', work]);
+  const shas = [];
+  for (let i = 0; i < n; i++) {
+    git(work, 'commit', '-q', '--allow-empty', '-m', `c${i}`);
+    shas.push(git(work, 'rev-parse', 'HEAD'));
+  }
+  git(work, 'push', '-q', remote, 'main');
+  const remoteTags = () => tagCommits(git(remote, 'ls-remote', '--tags', remote));
+  return { dir, remote, work, shas, git, remoteTags, done: () => rmSync(dir, { recursive: true, force: true }) };
+}
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -241,6 +267,117 @@ describe('image release metadata (VM-61)', () => {
       expect(readFileSync(out, 'utf8')).toContain('push=false\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // VM-1964: two main pushes whose meta jobs looked the day's tags up at the same time used to publish the same `.N`.
+  it('claims the nightly tag before the build: a concurrent claim moves the loser to the next .N (VM-1964)', () => {
+    const day = '0.5.2-nightly.20261205';
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(40));
+    const remote = { [day]: SHA };
+    const createTag = (tag, sha) => {
+      if (remote[tag]) throw new Error(`! [rejected] ${tag} (already exists)`);
+      remote[tag] = sha;
+    };
+    const input = (sha) => ({ ref: 'refs/heads/main', sha, version: '0.5.2', now });
+    // Both look up before either claims: the stale snapshot is what each computes from first.
+    const stale = { ...remote };
+    let looked = 0;
+    const lookUpDayTags = () => (looked++ === 0 ? { ...stale } : { ...remote });
+    const first = claimRelease(input(a), { lookUpDayTags: () => ({ ...stale }), createTag });
+    const second = claimRelease(input(b), { lookUpDayTags, createTag });
+    expect(first.nightly).toBe(`${day}.1`);
+    expect(second.nightly).toBe(`${day}.2`);
+    expect(second.tags).toContain(`${day}.2`);
+    expect(second.tags).not.toContain(`${day}.1`);
+    expect(second.ident).toBe(`${day}.2+bbbbbbbb`);
+    expect(remote).toEqual({ [day]: SHA, [`${day}.1`]: a, [`${day}.2`]: b });
+    // A re-run of one SHA keeps its version and pushes nothing.
+    const pushes = [];
+    const rerun = claimRelease(input(a), { lookUpDayTags: () => ({ ...remote }), createTag: (t) => pushes.push(t) });
+    expect(rerun.nightly).toBe(`${day}.1`);
+    expect(pushes).toEqual([]);
+    // A failed create that left the tag on this commit (the push went through, its answer was lost) is kept.
+    const lost = claimRelease(input(c), {
+      lookUpDayTags: () => ({ ...remote }),
+      createTag: (tag, sha) => {
+        remote[tag] = sha;
+        throw new Error('connection reset');
+      },
+    });
+    expect(lost.nightly).toBe(`${day}.3`);
+    expect(remote[`${day}.3`]).toBe(c);
+    // A push that failed for another reason (rights, network) is an error, not a retry.
+    expect(() =>
+      claimRelease(input('d'.repeat(40)), {
+        lookUpDayTags: () => ({ ...remote }),
+        createTag: () => {
+          throw new Error('permission denied');
+        },
+      }),
+    ).toThrow(/permission denied/);
+    // Losing every race gives up after CLAIM_ATTEMPTS look-ups.
+    let calls = 0;
+    expect(() =>
+      claimRelease(input('e'.repeat(40)), {
+        lookUpDayTags: () => ({ ...remote }),
+        createTag: (tag) => {
+          calls++;
+          remote[tag] = 'f'.repeat(40);
+          throw new Error('already exists');
+        },
+      }),
+    ).toThrow(/could not claim a nightly tag after/);
+    expect(calls).toBe(CLAIM_ATTEMPTS);
+    // Builds that publish nothing claim nothing.
+    const noClaim = (ref, event) =>
+      claimRelease(
+        { ...input('d'.repeat(40)), ref, event },
+        {
+          lookUpDayTags: () => ({}),
+          createTag: () => {
+            throw new Error('claimed');
+          },
+        },
+      );
+    expect(noClaim('refs/heads/develop', 'push').nightly).toBe('');
+    expect(noClaim('refs/heads/main', 'pull_request').push).toBe(false);
+  });
+
+  it('--claim: overlapping main pushes get distinct tags in a real remote, a re-run keeps its own (VM-1964)', async () => {
+    const repos = fixtureRepos(4);
+    try {
+      const [x, a, b, c] = repos.shas;
+      const run = (sha, ...extra) =>
+        promisify(execFile)('node', [SCRIPT, '--release-tags-from', repos.remote, ...extra], {
+          cwd: repos.work,
+          env: scriptEnv({ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, GITHUB_OUTPUT: '' }),
+          encoding: 'utf8',
+        }).then(({ stdout }) => /^nightly=(.+)$/m.exec(stdout)?.[1]);
+      // Without --claim nothing is pushed (forks, local checks).
+      const day = await run(x);
+      expect(day).toMatch(/-nightly\.\d{8}$/);
+      expect(repos.remoteTags()).toEqual({});
+      expect(await run(x, '--claim')).toBe(day);
+      expect(repos.remoteTags()).toEqual({ [day]: x });
+      // Three main pushes at once: three distinct tags, each on its own commit.
+      const got = await Promise.all([a, b, c].map((sha) => run(sha, '--claim')));
+      expect(new Set(got).size).toBe(3);
+      expect(got.sort()).toEqual([`${day}.1`, `${day}.2`, `${day}.3`]);
+      const tags = repos.remoteTags();
+      expect(Object.keys(tags).sort()).toEqual([day, `${day}.1`, `${day}.2`, `${day}.3`]);
+      expect(new Set(Object.values(tags))).toEqual(new Set([x, a, b, c]));
+      // A re-run of one SHA keeps its version, the remote is unchanged.
+      const ownB = Object.entries(tags).find(([, sha]) => sha === b)?.[0];
+      expect(await run(b, '--claim')).toBe(ownB);
+      expect(repos.remoteTags()).toEqual(tags);
+      // --claim without a remote is refused.
+      const env = scriptEnv({ GITHUB_REF: 'refs/heads/main', GITHUB_SHA: a, GITHUB_OUTPUT: '' });
+      expect(() => execFileSync('node', [SCRIPT, '--claim'], { cwd: repos.work, env, stdio: 'pipe' })).toThrow(
+        /--claim needs --release-tags-from/,
+      );
+    } finally {
+      repos.done();
     }
   });
 });

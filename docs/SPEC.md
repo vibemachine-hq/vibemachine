@@ -8494,7 +8494,8 @@ patch of package.json's version (an rc phase: the rc's core) and the date, tagge
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
 pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
 immutable, VM-1588: a later main push of the same day is the next `X.Y.Z-nightly.YYYYMMDD.N`, N = 1, 2, …, with its
-own image tags, git tag and pre-release, VM-1949; semver orders it after the day's first and before the next day's;
+own image tags, git tag and pre-release, VM-1949, its git tag claimed before the build so overlapping main pushes
+never share one, VM-1964; semver orders it after the day's first and before the next day's;
 nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the

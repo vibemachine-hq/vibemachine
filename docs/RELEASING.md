@@ -81,7 +81,9 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
   changes since the previous pre-release as notes ([Release notes](#release-notes)). Nightly tags are immutable
   (VM-1588): a second main push on the same day leaves that day's tag and pre-release untouched and is published as
   `X.Y.Z-nightly.YYYYMMDD.1`, a third as `….2` and so on (VM-1949: N = one above the highest of the day on GitHub;
-  the *Release metadata* job names the taken tags in a notice). Each gets its own image tags, git tag, build stamp
+  the *Release metadata* job names the taken tags in a notice). That job claims the git tag on GitHub before any
+  image is built (VM-1964: a plain tag push that fails when the tag exists, the loser of two overlapping main pushes
+  takes the next free `.N`), so two main pushes never publish the same version. Each gets its own image tags, git tag, build stamp
   and GitHub pre-release with the changes since the previous pre-release (the day's earlier one). By semver
   `0.5.2-nightly.20261214` < `0.5.2-nightly.20261214.1` < `0.5.2-nightly.20261214.10` < `0.5.2-nightly.20261215`, and
   the master's update check, install.sh (`--version nightly`, `--update`) and `vibem self-update` order them so. A
