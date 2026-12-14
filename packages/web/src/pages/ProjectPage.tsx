@@ -20,7 +20,7 @@ import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import {
   BOARD_VIEW_LABELS,
-  BOARD_VIEWS,
+  useBoardViews,
   BoardPage,
   type BoardTabView,
   useBoardTasks,
@@ -42,6 +42,7 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
+import { useSimple } from '../ui/uiMode.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
 import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
@@ -138,6 +139,23 @@ export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
     return { key, tab, label: tab.label, to: key, more: true };
   });
   return [...primary, ...more];
+}
+
+/**
+ * Product tabs simple mode hides (VM-1779): the Workbench (files, terminals, containers), Memory and Automation
+ * (pipelines, rules, schedules). Controller, Board, Runs and Settings stay. Workshops keep their tabs.
+ */
+export const EXPERT_TABS: ReadonlySet<string> = new Set(['workbench', 'memory', 'automation']);
+
+/** The tabs a mode shows; a hidden tab opened by link stays in the bar while it is the current one. */
+export function visibleTabs(
+  items: readonly ProjectTabItem[],
+  kind: Project['kind'],
+  simple: boolean,
+  currentKey?: string,
+): ProjectTabItem[] {
+  if (!simple || kind === 'workshop') return [...items];
+  return items.filter((t) => !EXPERT_TABS.has(t.key) || t.key === currentKey);
 }
 
 /** The tab item a project path (`rest` after the slug) shows; the first tab for an empty or unknown path. */
@@ -312,6 +330,7 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
   const [, setParams] = useLiveSearchParams();
   const phone = useMediaQuery(PHONE_QUERY);
   const [sheet, setSheet] = useState(false);
+  const views = useBoardViews(view);
   const pick = (v: BoardTabView) => {
     setParams((prev) => {
       const next = new URLSearchParams(prev);
@@ -337,7 +356,7 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
         {sheet ? (
           <Sheet title="View" label="View" onClose={() => setSheet(false)}>
             <div role="radiogroup" aria-label="View">
-              {BOARD_VIEWS.map((v) => (
+              {views.map((v) => (
                 <button
                   key={v}
                   type="button"
@@ -363,7 +382,7 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
       label="View"
       fill={fill}
       value={view}
-      options={BOARD_VIEWS}
+      options={views}
       labels={BOARD_VIEW_LABELS}
       onChange={pick}
     />
@@ -462,7 +481,8 @@ function ProjectTabsNav({
   stats: ReturnType<typeof useProjectStats>;
   navRef: React.Ref<HTMLElement>;
 }) {
-  const items = projectTabs(project.kind);
+  const simple = useSimple();
+  const items = visibleTabs(projectTabs(project.kind), project.kind, simple, current.key);
   const primary = items.filter((t) => !t.more);
   const more = items.filter((t) => t.more);
   const [moreOpen, setMoreOpen] = useState(current.more);
@@ -614,6 +634,7 @@ function ProjectHeader({
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const simple = useSimple();
   // The phone frame (VM-1625): the name, section, Needs you and ⋮ sit in the shell's one top bar; no tab row.
   const phone = usePhoneFrame();
   const head = useStickyHead<HTMLDivElement>(phone);
@@ -811,9 +832,10 @@ function ProjectHeader({
                         blocker !== null ||
                         held !== null,
                       reason: blocker ? `Nothing can start: ${blocker.reason}` : (held ?? undefined),
-                      modes: RUN_MODES,
+                      // Simple mode (VM-1779): Auto only.
+                      modes: simple ? RUN_MODES.filter((m) => m.mode === '') : RUN_MODES,
                       onRun: (m) => run.mutate({ mode: m }),
-                      onChoose: () => setChoose({ mode: '' }),
+                      onChoose: simple ? null : () => setChoose({ mode: '' }),
                     }
               }
               pause={
@@ -1168,6 +1190,8 @@ function RunNowButton({
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
+  // Simple mode (VM-1779): no run modes, one button that starts what the scheduler would start (auto).
+  const simple = useSimple();
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
@@ -1179,6 +1203,22 @@ function RunNowButton({
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  if (simple) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        title={reason ?? 'Start the next piece of work now'}
+        onClick={() => onRun('')}
+        className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold whitespace-nowrap text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11"
+      >
+        <Play size={14} />
+        <span>
+          Run<span className="max-md:sr-only"> now</span>
+        </span>
+      </button>
+    );
+  }
   return (
     <div ref={box} className="relative">
       <button

@@ -5,8 +5,16 @@
 import type { ReactNode } from 'react';
 import { Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
-import { NAV, NAV_LOW, PHONE_TABS } from '../shell/nav.js';
-import { InstallButton, MORE_ROW, SignOutButton, ThemeButton, useOpenInboxCount } from '../shell/Shell.js';
+import { NAV, NAV_LOW, PHONE_TABS, navFor } from '../shell/nav.js';
+import { useSimple } from '../ui/uiMode.js';
+import {
+  InstallButton,
+  MORE_ROW,
+  SignOutButton,
+  ThemeButton,
+  UiModeButton,
+  useOpenInboxCount,
+} from '../shell/Shell.js';
 import { Badge } from '../shell/SidebarProjects.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
@@ -85,7 +93,9 @@ export function SettingsPage() {
 
 export function MorePage() {
   // Everything that is not a phone tab, in NAV order: the Inbox first since 'Needs me' took its tab (VM-1752).
-  const rest = NAV.filter((n) => !(PHONE_TABS as readonly string[]).includes(n.to));
+  // Simple mode (VM-1779) lists only its entries; the switch below brings the rest back.
+  const simple = useSimple();
+  const rest = navFor(NAV, simple).filter((n) => !(PHONE_TABS as readonly string[]).includes(n.to));
   const NavLowIcon = NAV_LOW.icon;
   // The Inbox's open count on its row (VM-1752: the Inbox left the tab bar for 'Needs me').
   const inbox = useOpenInboxCount();
@@ -111,15 +121,18 @@ export function MorePage() {
       </ul>
       <div className="mt-4 flex flex-col divide-y divide-bd overflow-hidden rounded-xl border border-bd bg-s1">
         {/* Activity, Jobs and History: one page with three tabs (VM-1006), the sidebar's icon (VM-1245). */}
-        <Link to={NAV_LOW.to} className={MORE_ROW}>
-          <NavLowIcon size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
-          {NAV_LOW.label}
-        </Link>
+        {simple ? null : (
+          <Link to={NAV_LOW.to} className={MORE_ROW}>
+            <NavLowIcon size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
+            {NAV_LOW.label}
+          </Link>
+        )}
         <Link to="/settings?section=about" className={MORE_ROW}>
           <Info size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
           About
         </Link>
         <InstallButton row />
+        <UiModeButton row />
         <ThemeButton row />
         <SignOutButton row />
       </div>

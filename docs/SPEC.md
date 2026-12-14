@@ -6999,7 +6999,7 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
 
 ### 17.39 Owner preferences and pinned projects (task 539)
 Small UI preferences of the owner are stored on the master, so every device (desktop, phone, another browser) shows the
-same. Today one preference exists: **pinned projects**.
+same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
 - **Store**: table `preferences` (one JSON row, versioned) behind `GET|PATCH /preferences` (owner only, API.md
   "Global"); every change publishes `preferences.changed`, so open UIs on other devices refetch. Per-device view state
   (sidebar rail, theme, board density, recently opened projects) stays in the browser's localStorage.
@@ -7018,6 +7018,20 @@ same. Today one preference exists: **pinned projects**.
   a mouse or pen or Alt+↑/↓ (task VM-40; on touch a long press opens the menu with Unpin and Move up/down, the rail has
   no pin button). CLI: `vibem project pins`, `vibem project pin <project> [--at <n>]` (a pinned project moves),
   `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
+- **Interface mode** (VM-1779, owner request 2026-12-13): `ui_mode` `simple` | `expert`. Simple mode hides the expert
+  concepts and shows projects, the board, the controller chat, Needs me and usage: the navigation lists Needs me,
+  Controller, Dashboard, Projects, Usage and Settings (Inbox, Nodes, Integrations, Pipelines and Activity · Jobs ·
+  History are expert entries, also on the phone's More page); product projects show Controller, Board, Runs and
+  Settings (Workbench, Memory, Automation are expert tabs); the Board has no Lanes view or lanes strip; Run now starts
+  auto without the mode menu or Choose task, node…; the new-task form asks for title, description, acceptance and
+  priority with "More fields" for the rest; Settings lists General, Security, Notifications, Secrets, Updates & backups
+  and About (project settings: General, Repos & Git, Secrets, Danger zone), only the Basic keys, no Basic/Advanced
+  switch, Advanced section or History & undo link. Expert mode shows everything. Hidden pages still open by link (a
+  hidden tab, view or section stays listed while it is open; `?advanced=1` and `?setting=` links show the full view),
+  and Ctrl K still finds them. The switch ("Expert mode", a switch) sits next to the theme in the sidebar footer, the
+  phone's ⋮ menu and More. A new install starts simple; the data migration `VM-1779-ui-mode` stores `expert` for an
+  install from before it (one with a project of its own) whose owner never chose. A master without the field (older
+  builds) is shown in expert mode; the browser remembers the last mode it saw so a reload does not flash the other.
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Since Settings v2 (VM-1695) the registry is the project role `registry` (`integrations.roles.registry`, global default

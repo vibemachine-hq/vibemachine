@@ -135,6 +135,7 @@ import {
   type Zone,
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { useSimple } from '../../ui/uiMode.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -150,6 +151,19 @@ export const BOARD_VIEW_LABELS: Record<BoardTabView, string> = {
   lanes: 'Lanes',
   milestones: 'Milestones',
 };
+
+/**
+ * The views a mode offers (VM-1779): simple mode leaves out Lanes (an expert concept) unless it is the view open now
+ * (a link to `?view=lanes` still works).
+ */
+export function boardViews(simple: boolean, current?: BoardTabView): readonly BoardTabView[] {
+  return simple ? BOARD_VIEWS.filter((v) => v !== 'lanes' || v === current) : BOARD_VIEWS;
+}
+
+/** {@link boardViews} for the current interface mode. */
+export function useBoardViews(current?: BoardTabView): readonly BoardTabView[] {
+  return boardViews(useSimple(), current);
+}
 
 export function useBoardTasks(projectId: string) {
   return useQuery({ queryKey: boardKey(projectId), queryFn: () => loadBoard(projectId) });
@@ -246,6 +260,7 @@ export function BoardPage({
 }) {
   const [params, setParams] = useLiveSearchParams();
   const lanes = useLanes(project.id);
+  const simple = useSimple();
   const maxLanes = useMaxLanes(project.id);
   const runs = useProjectRuns(project.id);
   const runNames = useRunNames();
@@ -339,7 +354,7 @@ export function BoardPage({
                 <div className="flex flex-col gap-3 land:gap-2 max-md:gap-2">
                   <Toolbar
                     lanes={
-                      view === 'lanes' ? null : (
+                      view === 'lanes' || simple ? null : (
                         <LanesPanel
                           project={project}
                           lanes={openLanes}
@@ -376,6 +391,11 @@ export function BoardPage({
                     </>
                   ) : short ? (
                     // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
+                    <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
+                      <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                    </div>
+                  ) : simple ? (
+                    // Simple mode (VM-1779): no lanes strip, only the filters that are on.
                     <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
                       <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
                     </div>
@@ -582,6 +602,7 @@ function Toolbar({
   viewExtra?: ReactNode;
 }) {
   const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
+  const views = useBoardViews(view);
   const isPhone = useMediaQuery(PHONE_QUERY);
   // Phones in landscape (VM-1634) get the same one row: the height is what is short there.
   const landscape = useMediaQuery(LANDSCAPE_QUERY);
@@ -643,7 +664,7 @@ function Toolbar({
         <Segmented<BoardTabView>
           label="View"
           value={view}
-          options={BOARD_VIEWS}
+          options={views}
           labels={BOARD_VIEW_LABELS}
           onChange={(v) => set('view', v === 'kanban' ? null : v)}
           fill
@@ -1006,6 +1027,7 @@ function ViewSheetButton({
   setPrefs: (p: BoardPrefs) => void;
   extra?: ReactNode;
 }) {
+  const views = useBoardViews(view);
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -1023,7 +1045,7 @@ function ViewSheetButton({
       {open ? (
         <Sheet title="View" label="View" onClose={() => setOpen(false)}>
           <div role="radiogroup" aria-label="View">
-            {BOARD_VIEWS.map((v) => (
+            {views.map((v) => (
               <button
                 key={v}
                 type="button"

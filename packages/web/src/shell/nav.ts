@@ -22,6 +22,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Shows a counter: open inbox items, or the 'Needs me' queue (VM-1752). */
   badge?: NavBadge;
+  /** Shown in expert mode only (VM-1779: simple mode hides it; its page still opens by link). */
+  expert?: true;
 }
 
 export type NavBadge = 'inbox' | 'needs';
@@ -37,11 +39,11 @@ export const NAV: NavItem[] = [
   { to: '/needs-me', label: 'Needs me', icon: BellDot, badge: 'needs' },
   { to: '/controller', label: 'Controller', icon: Bot },
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
-  { to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox' },
+  { to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox', expert: true },
   { to: '/projects', label: 'Projects', icon: FolderKanban },
-  { to: '/nodes', label: 'Nodes', icon: Server },
-  { to: '/integrations', label: 'Integrations', icon: Plug },
-  { to: '/pipelines', label: 'Pipelines', icon: Workflow },
+  { to: '/nodes', label: 'Nodes', icon: Server, expert: true },
+  { to: '/integrations', label: 'Integrations', icon: Plug, expert: true },
+  { to: '/pipelines', label: 'Pipelines', icon: Workflow, expert: true },
   { to: '/usage', label: 'Usage', icon: ChartColumn },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];
@@ -50,15 +52,24 @@ export const NAV: NavItem[] = [
  * Activity, Jobs and History: one entry low in the navigation (task VM-1006) — at the bottom of the sidebar, in More on
  * phones — opening one page with the three as tabs.
  */
-export const NAV_LOW: NavItem = { to: '/activity', label: 'Activity · Jobs · History', icon: Activity };
+export const NAV_LOW: NavItem = { to: '/activity', label: 'Activity · Jobs · History', icon: Activity, expert: true };
+
+/**
+ * The entries a mode shows (VM-1779): simple mode keeps Needs me, the Controller, the Dashboard, Projects, Usage and
+ * Settings — the Inbox (Needs me lists what in it waits), Nodes (the dashboard has its card), Integrations, Pipelines
+ * and Activity · Jobs · History are expert entries.
+ */
+export function navFor<T extends Pick<NavItem, 'expert'>>(items: readonly T[], simple: boolean): T[] {
+  return simple ? items.filter((n) => !n.expert) : [...items];
+}
 
 /** Jump targets (command palette): the main entries and the hub's tabs by their own names. */
 export const NAV_TARGETS: NavItem[] = [
   ...NAV,
-  { to: '/activity', label: 'Activity', icon: Activity },
-  { to: '/activity/jobs', label: 'Jobs', icon: ListChecks },
+  { to: '/activity', label: 'Activity', icon: Activity, expert: true },
+  { to: '/activity/jobs', label: 'Jobs', icon: ListChecks, expert: true },
   // History too (VM-1244, DESIGN §4): 'history' jumped to the history.* settings first.
-  { to: '/activity/history', label: 'History', icon: History },
+  { to: '/activity/history', label: 'History', icon: History, expert: true },
 ];
 
 /**

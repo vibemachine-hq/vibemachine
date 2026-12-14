@@ -29,17 +29,19 @@ import {
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
 import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
+import { useSimple } from './uiMode.js';
 import { STICKY_SAVE_BAR } from './phoneBars.js';
 
 export { ProvenanceBadge } from './SettingField.js';
 
 /** 150–200 px vertical list of settings sections; a horizontal scroller on phones. */
 export function SettingsSubNav<K extends string>({
-  items,
+  items: allItems,
   value,
   onChange,
-  history,
+  history: historyHref,
   phoneSelect = false,
+  simpleKeys,
 }: {
   /** `badgeText`: the badge in words for the phone picker ("1 override"). */
   items: readonly { key: K; label: string; badge?: ReactNode; badgeText?: string }[];
@@ -52,7 +54,16 @@ export function SettingsSubNav<K extends string>({
    * strip, five of them visible).
    */
   phoneSelect?: boolean;
+  /**
+   * The sections simple mode lists (VM-1779), in `items` order; the section open now stays listed (a link to a hidden
+   * one still works). Simple mode also drops the History & undo link. Unset = every section in both modes.
+   */
+  simpleKeys?: readonly K[];
 }) {
+  const simple = useSimple();
+  const history = simple ? undefined : historyHref;
+  const items =
+    simple && simpleKeys ? allItems.filter((it) => simpleKeys.includes(it.key) || it.key === value) : allItems;
   const ref = useActiveInView<HTMLElement>(value);
   const picker = phoneSelect ? (
     <div className="flex min-w-0 items-center gap-3 md:hidden">

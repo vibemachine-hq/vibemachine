@@ -5539,3 +5539,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so the config service's separate danger-mode path is gone. Danger mode's owner-level route grant (VM-472) is not a
   permission capability set and stays its own rule. `vibem config danger on|off` and `POST /config/danger` keep their
   shape.
+- 2026-12-14 (VM-1779): **simple / expert interface mode** is an owner preference (`ui_mode` in `GET|PATCH
+  /preferences`, SPEC §17.39), not a config key: it changes what the UI shows, never what the platform does, and every
+  device of the owner shows the same. A new install starts simple; installs from before keep expert through the data
+  migration `VM-1779-ui-mode` (an install with a project of its own and no stored choice), so nothing disappears for
+  an existing owner. Hidden pages are not blocked: links, Ctrl K and `?advanced=1` still open them, and a hidden tab,
+  board view or settings section stays listed while it is the open one. The switch sits next to the theme (sidebar
+  footer, phone ⋮ menu, More) — there is no separate profile page. A master without the field means expert.

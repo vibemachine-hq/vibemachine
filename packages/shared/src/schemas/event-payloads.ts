@@ -687,7 +687,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('token.revoked', TokenMeta))
   .define(v1('token.renamed', TokenMeta.extend({ from: z.string() })))
   // Owner preferences changed (task 539): other devices refetch `GET /preferences`.
-  .define(v1('preferences.changed', loose({ pinned_projects: z.array(Ulid) })))
+  .define(
+    v1(
+      'preferences.changed',
+      loose({ pinned_projects: z.array(Ulid), ui_mode: z.enum(['simple', 'expert']).optional() }),
+    ),
+  )
   .define(
     v1(
       'run.ended',

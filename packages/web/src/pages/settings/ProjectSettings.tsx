@@ -89,6 +89,9 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'danger', label: 'Danger zone' },
 ];
 
+/** The project sections simple mode lists (VM-1779); the others still open by link and in expert mode. */
+const SIMPLE_SECTIONS: readonly SectionKey[] = ['general', 'repos', 'secrets', 'danger'];
+
 export function useProjectConfig(projectId: string) {
   return useQuery({
     queryKey: projectConfigKey(projectId),
@@ -178,6 +181,7 @@ export function ProjectSettings({ project }: { project: Project }) {
             value={section}
             onChange={go}
             history={historyHref}
+            simpleKeys={SIMPLE_SECTIONS}
             items={NAV.map((n) => ({
               ...n,
               badge: counts.get(n.key) ? (

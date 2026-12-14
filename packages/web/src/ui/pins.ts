@@ -49,6 +49,7 @@ export function useSetPinned() {
       client.setQueryData<OwnerPreferences>(PREFERENCES_KEY, {
         version: before?.version ?? 0,
         updated_at: before?.updated_at ?? null,
+        ui_mode: before?.ui_mode ?? 'expert',
         pinned_projects: pinned,
       });
       return { before };

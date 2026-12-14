@@ -46,6 +46,7 @@ import {
   VERIFICATION_LEVEL_MIGRATION_ID,
   verificationLevelNeeded,
 } from '../config/verification-level-migration.js';
+import { migrateUiMode, UI_MODE_MIGRATION_ID, uiModeMigrationNeeded } from '../preferences/service.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -221,6 +222,17 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: verificationLevelNeeded,
     up: (db) => {
       migrateVerificationLevel(db);
+    },
+  },
+  {
+    // VM-1779: a new install starts in simple mode; an install from before it (it has projects) keeps expert mode.
+    id: UI_MODE_MIGRATION_ID,
+    title: 'Installs from before simple mode keep the expert interface',
+    infrastructure: false,
+    tables: ['preferences'],
+    needed: (db) => uiModeMigrationNeeded(db.repos),
+    up: (db) => {
+      migrateUiMode(db.repos);
     },
   },
 ];

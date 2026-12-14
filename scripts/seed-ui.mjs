@@ -40,7 +40,8 @@ const long = r.projects.create({
 r.projects.update(long.id, { config_overrides: { workflow: { max_dev_runs: 1 } } });
 
 // Pinned sidebar projects (task 539): Sync Music is pinned, so the sidebar shows the Pinned group.
-r.preferences.put({ pinned_projects: [music.id] });
+// The seeded master shows everything (VM-1779: a new install starts simple; the e2e flow switches it there and back).
+r.preferences.put({ pinned_projects: [music.id], ui_mode: 'expert' });
 
 // Workshop (task 331): asleep for a while, two runbooks (ask-first with inputs, auto), a monthly schedule, a summary.
 const tv = r.projects.create({ slug: 'tcl-tv-cleanup', name: 'TCL TV cleanup', kind: 'workshop' });

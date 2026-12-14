@@ -32,6 +32,7 @@ import { holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { useSimple } from '../../ui/uiMode.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
 import { useStorageUseHints } from './StorageUse.js';
 import { runLengthHint } from './WorkCycle.js';
@@ -241,6 +242,9 @@ export function SettingsGroups({
     !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
   const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
+  // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Advanced section; a link that opens
+  // Advanced (`?advanced=1`, a hidden key) or a key of the Advanced section still shows it.
+  const simple = useSimple() && !advanced && !targetCollapsed;
   useEffect(() => {
     if (targetCollapsed) setCollapsedOpen(true);
   }, [targetCollapsed, target]);
@@ -349,22 +353,28 @@ export function SettingsGroups({
   const metaByPath = metaLookup();
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Segmented
-          label="Settings shown"
-          value={advanced ? 'advanced' : 'basic'}
-          options={['basic', 'advanced'] as const}
-          labels={{ basic: 'Basic', advanced: 'Advanced' }}
-          onChange={(v) => setAdvanced(v === 'advanced')}
-        />
-        <span className="text-[12px] text-tx3">
-          {advanced
-            ? layer === 'project'
-              ? `All ${total} settings. A value set here wins over the platform value.`
-              : `All ${total} settings. Global values apply to every project unless it overrides them.`
-            : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
-        </span>
-      </div>
+      {simple ? (
+        <p className="text-[12px] text-tx3" data-testid="settings-simple-note">
+          {`The ${shown} settings most owners change. Expert mode shows every setting.`}
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Segmented
+            label="Settings shown"
+            value={advanced ? 'advanced' : 'basic'}
+            options={['basic', 'advanced'] as const}
+            labels={{ basic: 'Basic', advanced: 'Advanced' }}
+            onChange={(v) => setAdvanced(v === 'advanced')}
+          />
+          <span className="text-[12px] text-tx3">
+            {advanced
+              ? layer === 'project'
+                ? `All ${total} settings. A value set here wins over the platform value.`
+                : `All ${total} settings. Global values apply to every project unless it overrides them.`
+              : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
+          </span>
+        </div>
+      )}
       {unknownTarget ? (
         <div
           role="status"
@@ -412,6 +422,14 @@ export function SettingsGroups({
             settingsIndex().some((e) => e.meta.group === group && under(e.path, d.prefix)),
         );
         if (list.length === 0 && hidden === 0 && !extra && !lead) return null;
+        if (simple && group === COLLAPSED_GROUP) return null;
+        if (simple && list.length === 0 && !extra) {
+          return lead ? (
+            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              {lead}
+            </section>
+          ) : null;
+        }
         if (group === COLLAPSED_GROUP) {
           return (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
@@ -479,7 +497,7 @@ export function SettingsGroups({
               <CardHeader
                 title={<GlossaryText>{info.title}</GlossaryText>}
                 right={
-                  !advanced && hidden ? (
+                  !advanced && !simple && hidden ? (
                     <button
                       type="button"
                       className="text-[12px] text-blue hover:underline"
