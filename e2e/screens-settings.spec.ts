@@ -1336,17 +1336,18 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         });
       };
       try {
-        // The project half: off, no node allows it yet.
+        // The project half: off is one line (VM-1740); Turn on asks first and says no node allows it yet.
         await page.goto(`${base()}/projects/shop/settings?section=danger`);
         await settle(page);
-        const card = page
-          .locator('div')
-          .filter({ has: page.getByRole('heading', { name: 'Test machines', exact: true }) })
-          .last();
-        await expect(card).toContainText('systemd as PID 1');
-        await expect(card).toContainText('Both switches must be on');
-        await expect(card.getByTestId('test-machine-nodes')).toContainText('No node allows test machines yet');
+        const off = page.getByTestId('test-machines-off');
+        await expect(off).toContainText('Test machines — off');
+        await expect(page.getByText('systemd as PID 1')).toHaveCount(0);
         await check(page, w, info, 'vm664-test-machines-off');
+        await off.getByRole('button', { name: 'Turn on test machines' }).click();
+        await expect(page.getByRole('dialog')).toContainText('systemd as PID 1');
+        await expect(page.getByTestId('test-machine-nodes-confirm')).toContainText('No node allows test machines yet');
+        await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+        await expect(page.getByRole('dialog')).toHaveCount(0);
 
         // The node half: Node → Settings → Runtime & isolation, found by search, switched on through the save bar.
         await page.goto(`${base()}/nodes/${node.id}/settings`);
@@ -1376,16 +1377,24 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         // Back in the project: the node is listed; turning the switch on asks first.
         await page.goto(`${base()}/projects/shop/settings?section=danger`);
         await settle(page);
-        await expect(card.getByTestId('test-machine-nodes')).toContainText(
-          `Nodes that allow test machines: ${node.name}`,
-        );
-        await card.getByRole('switch', { name: 'Test machines' }).click();
+        await off.getByRole('button', { name: 'Turn on test machines' }).click();
         const dialog = page.getByRole('dialog');
         await expect(dialog).toContainText('Test machines for Shop?');
         await expect(dialog).toContainText('On the node (Allow test machines)');
+        await expect(dialog.getByTestId('test-machine-nodes-confirm')).toContainText(
+          `Nodes that allow test machines: ${node.name}`,
+        );
         await check(page, w, info, 'vm664-test-machines-dialog');
         await dialog.getByRole('button', { name: 'Turn on' }).click();
         await expect(dialog).toHaveCount(0);
+        const card = page
+          .locator('div')
+          .filter({ has: page.getByRole('heading', { name: 'Test machines', exact: true }) })
+          .last();
+        await expect(card).toContainText('Both switches must be on');
+        await expect(card.getByTestId('test-machine-nodes')).toContainText(
+          `Nodes that allow test machines: ${node.name}`,
+        );
         await expect(card.getByRole('switch', { name: 'Test machines' })).toHaveAttribute('aria-checked', 'true');
         await expect(card.getByText('test machines', { exact: true })).toBeVisible();
         const config = await api<{ data: { test_machines?: { enabled?: boolean } } }>(page, '/projects/shop/config');
@@ -1393,7 +1402,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         await check(page, w, info, 'vm664-test-machines-on');
         // Off again at once (no confirmation).
         await card.getByRole('switch', { name: 'Test machines' }).click();
-        await expect(card.getByRole('switch', { name: 'Test machines' })).toHaveAttribute('aria-checked', 'false');
+        await expect(off).toBeVisible();
       } finally {
         await reset();
       }
@@ -1732,15 +1741,17 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
-    'settings: the Daily budget switch turns on with a USD amount, saves, and off saves null (task 558)',
+    'settings: the Daily budget is one line while off, Turn on gives a USD amount, saves, and off saves null (task 558, VM-1740)',
     async () => {
       const w = watch(page);
       await page.goto(`${base()}/settings`);
       await settle(page);
       const row = page.locator('[data-setting="budget.daily_usd"]');
       const toggle = row.getByRole('switch', { name: 'Daily budget: set' });
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
-      await toggle.click();
+      await expect(row.locator('[data-feature="off"]')).toContainText('Off');
+      await expect(toggle).toHaveCount(0);
+      await check(page, w, info, 'settings-budget-off');
+      await row.getByRole('button', { name: 'Turn on Daily budget' }).click();
       await expect(toggle).toHaveAttribute('aria-checked', 'true');
       await expect(row.getByRole('spinbutton', { name: 'Daily budget' })).toHaveValue('10');
       await expect(row).toContainText('USD');
@@ -1765,7 +1776,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(toggle).toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('button', { name: /^Sav(e|ing)/ })).toHaveCount(0);
       await toggle.click();
-      await expect(toggle).toHaveAttribute('aria-checked', 'false');
+      await expect(row.getByRole('button', { name: 'Turn on Daily budget' })).toBeVisible();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await saved(null);
     },

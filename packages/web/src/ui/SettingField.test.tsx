@@ -20,6 +20,7 @@ import { PROJECTS_KEY } from './projects.js';
 import {
   derivedHint,
   describeCron,
+  featureOff,
   firstValue,
   resolveSetting,
   SettingField,
@@ -115,8 +116,10 @@ describe('SettingInput over the metadata registry', () => {
     expect(at('models.dev.claude.model')).toContain('role="combobox"');
     expect(at('models.dev.claude.model', 'claude-sonnet-5-5')).toContain('Claude Sonnet 5.5');
     expect(at('model_policy.rules')).toContain('Edit as JSON');
-    // A nullable number: an explicit on/off in front, "off" shows the null label.
-    expect(at('budget.daily_usd', null)).toMatch(/role="switch" aria-checked="false"/);
+    // A nullable number: an explicit on/off in front, "off" shows the null label (an optional feature collapses to
+    // "Off · Turn on" instead, VM-1740; once set it has the switch to turn it off again).
+    expect(at('budget.daily_usd', null)).toContain('data-feature="off"');
+    expect(at('budget.daily_usd', 10)).toMatch(/role="switch" aria-checked="true"/);
   });
 });
 
@@ -354,6 +357,57 @@ describe('nullable settings switched on (task 558)', () => {
     const html = wrap(<SettingInput path="budget.daily_usd" meta={daily} value={10} onChange={() => undefined} />);
     expect(html).toMatch(/<input[^>]*type="number"[^>]*value="10"/);
     expect(html).toContain('USD');
+  });
+});
+
+describe('optional features collapsed while off (VM-1740)', () => {
+  const features = settingsIndex().filter((e) => e.meta.feature);
+  const on: Record<string, unknown> = {
+    'retrospective.every_tasks': 25,
+    'budget.daily_usd': 10,
+    'budget.per_run_usd': 2,
+    gate_hooks: { publish: { url: 'https://ci.example.com/hook' } },
+    'placement.dev.require': { arch: 'amd64' },
+    'placement.dev.prefer': { gpu: 'nvidia' },
+    'preview.ports': [5173],
+  };
+
+  it('the features the owner named carry the flag', () => {
+    const paths = features.map((e) => e.path);
+    for (const p of ['retrospective.every_tasks', 'budget.daily_usd', 'budget.per_run_usd', 'gate_hooks']) {
+      expect(paths, p).toContain(p);
+    }
+    expect(paths.some((p) => /^placement\.[^.]+\.require$/.test(p))).toBe(true);
+    expect(paths.some((p) => /^placement\.[^.]+\.prefer$/.test(p))).toBe(true);
+    expect(paths).toContain('preview.ports');
+  });
+
+  it('featureOff: unset, empty text/list/object and a switch off count as off', () => {
+    for (const v of [null, undefined, '', false, [], {}]) expect(featureOff(v), JSON.stringify(v)).toBe(true);
+    for (const v of [0, 'x', true, [1], { a: 1 }]) expect(featureOff(v), JSON.stringify(v)).toBe(false);
+  });
+
+  it('off: one line "Off · Turn on", no form; on: the form', () => {
+    for (const path of Object.keys(on)) {
+      const meta = settingMeta(path) ?? features.find((e) => e.path === path)!.meta;
+      expect(meta.feature, path).toBe(true);
+      const empty = Array.isArray(on[path]) ? [] : typeof on[path] === 'object' ? {} : null;
+      const off = wrap(<SettingInput path={path} meta={meta} value={empty} onChange={() => undefined} />);
+      expect(off, path).toContain('data-feature="off"');
+      expect(off, path).toContain(
+        'aria-label="Turn on ' + meta.label.replaceAll('&', '&amp;').replaceAll("'", '&#x27;'),
+      );
+      expect(off, path).not.toMatch(/<input|<textarea|role="switch"/);
+      const shown = wrap(<SettingInput path={path} meta={meta} value={on[path]} onChange={() => undefined} />);
+      expect(shown, path).not.toContain('data-feature="off"');
+      expect(shown, path).toContain(`data-control="${meta.control.kind}"`);
+    }
+  });
+
+  it('a key without the flag keeps its form while empty', () => {
+    const meta = settingMeta('git.commit_message_template') ?? settingsIndex().find((e) => !e.meta.feature)!.meta;
+    const html = wrap(<SettingInput path="x" meta={meta} value={null} onChange={() => undefined} />);
+    expect(html).not.toContain('data-feature="off"');
   });
 });
 

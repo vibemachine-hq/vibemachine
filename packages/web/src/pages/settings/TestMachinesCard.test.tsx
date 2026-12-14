@@ -41,17 +41,25 @@ describe('TestMachinesCard (task VM-664)', () => {
     expect(NODE_TEST_MACHINES_TEXT).toContain('throwaway privileged test machines');
   });
 
-  it('off with no allowing node: the warning, both switches, the hint to allow a node, an owner-only switch', () => {
+  it('off: one line with Turn on, no warning or switch until it is turned on (VM-1740)', () => {
     const html = render(doc({}, false), [node('pi', false)]);
+    expect(html).toContain('data-testid="test-machines-off"');
     expect(html).toContain('Test machines');
+    expect(html).toContain('aria-label="Turn on test machines"');
+    expect(html).not.toContain('systemd as PID 1');
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain('>test machines<');
+  });
+
+  it('on, set here: the warning, both switches, an owner-only switch', () => {
+    const html = render(doc({ test_machines: { enabled: true } }, true), []);
     expect(html).toContain('systemd as PID 1');
     expect(html).toContain('outside any egress policy');
     expect(html).toContain('test_machines.enabled');
     expect(html).toContain('Both switches must be on');
     expect(html).toContain('No node allows test machines yet');
     expect(html).toContain('Only you can change this');
-    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"|aria-checked="false"[^>]*role="switch"/);
-    expect(html).not.toContain('>test machines<');
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="true"|aria-checked="true"[^>]*role="switch"/);
   });
 
   it('on: the badge and the nodes that allow it; loading nodes says so', () => {
@@ -59,7 +67,7 @@ describe('TestMachinesCard (task VM-664)', () => {
     expect(html).toContain('>test machines<');
     expect(html).toContain('steamdeck');
     expect(html).toContain('Runs can get one only there.');
-    expect(render(doc({}, false), undefined)).toContain('Checking which nodes allow test machines');
+    expect(render(doc({}, true), undefined)).toContain('Checking which nodes allow test machines');
     // On globally: the switch is not the project's to turn off.
     expect(render(doc({}, true), [])).toContain('On for all projects in the global settings.');
   });

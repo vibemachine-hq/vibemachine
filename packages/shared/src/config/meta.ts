@@ -345,6 +345,11 @@ export interface SettingMeta {
    * UI can show the effective state of the default.
    */
   inherits?: string;
+  /**
+   * An optional feature (VM-1740): while its value is empty (null, `{}`, `[]`, off) the settings row shows one line
+   * "Off · Turn on" instead of its form; turning it on expands the form.
+   */
+  feature?: boolean;
 }
 
 type Entry = Pick<SettingMeta, 'label' | 'description' | 'control'> & Partial<Omit<SettingMeta, 'group'>>;
@@ -853,6 +858,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'labelled retro-proposal, rule and prompt changes as controller requests). Each retrospective is one ' +
         'research task for a dev run. Empty (the default) = off.',
       control: { kind: 'number', min: 5, max: 1000, initial: 25 },
+      feature: true,
       nullLabel: 'off',
       unit: 'tasks',
       subgroup: 'housekeeping',
@@ -953,6 +959,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'reached and the model policy switches to cheaper models from 80 %. Empty = no budget, spending is unlimited.',
       // positive(): the switch stages a valid start value (task 558).
       control: { kind: 'number', min: 0.01, step: 0.01, initial: 10 },
+      feature: true,
       basic: true,
       risk: 'dangerous',
       effect: 'immediate',
@@ -964,6 +971,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Most a single run may spend before it is stopped. Empty = no per-run cap, a long run can spend freely.',
       control: { kind: 'number', min: 0.01, step: 0.01, initial: 2 },
+      feature: true,
       risk: 'dangerous',
       unit: 'USD',
       nullLabel: 'no limit',
@@ -1088,6 +1096,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Per gate, a webhook the master POSTs when you approve that action (signed with a vault secret, optional ' +
         'timeout), e.g. to trigger a CI deploy. Gates without a hook only unblock the waiting agent.',
       control: json,
+      feature: true,
       risk: 'careful',
       effect: 'immediate',
     },
@@ -1374,6 +1383,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Node labels a node must have to take {1} runs, e.g. {"arch": "amd64"} or {"gpu": "nvidia"}. Empty = any ' +
         'node.',
       control: json,
+      feature: true,
       related: ['placement.{1}.prefer'],
     },
     'placement.*.prefer': {
@@ -1382,6 +1392,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Node labels that make a node preferred for {1} runs when several fit; other nodes are still used when ' +
         'preferred ones are busy.',
       control: json,
+      feature: true,
     },
     'cluster.max_parallel_runs': {
       label: 'Parallel runs',
@@ -2339,6 +2350,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Ports inside a run you may open through the preview tunnel, e.g. a dev server on 5173. Other ports stay ' +
         'closed.',
       control: chips(),
+      feature: true,
       example: '5173',
     },
     'preview.host': {
