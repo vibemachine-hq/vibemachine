@@ -207,6 +207,8 @@ describe('shell (task 60)', () => {
     expect(titleOf('/projects/sync-music/board')).toBe('Projects');
     expect(titleOf('/controller')).toBe('Controller');
     expect(titleOf('/zzz')).toBe('Not found');
+    expect(titleOf('/glossary')).toBe('Glossary');
+    expect(titleOf('/glossaryx')).toBe('Not found');
   });
 });
 
