@@ -52,7 +52,9 @@ const taskText = (t: Task) => `${t.title}\n${t.description}\n${t.handoff ?? ''}`
  */
 export function openRunTask(repos: Pick<Repositories, 'tasks'>, projectId: string, run: string): Task | undefined {
   const open = repos.tasks.list(projectId, { status: [...OPEN] }).filter((t) => namesRun(taskText(t), run));
-  return open.find((t) => t.labels.includes('ci')) ?? open[0];
+  // The run's own CI task (its description names the run) before an older one a job of the run was folded into.
+  const ci = open.filter((t) => t.labels.includes('ci'));
+  return ci.find((t) => namesRun(t.description, run)) ?? ci[0] ?? open[0];
 }
 
 /** Title of the task of a CI failure on a merge branch (one open task per repo, branch and check). */

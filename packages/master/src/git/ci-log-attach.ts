@@ -9,6 +9,8 @@
  * Same tests, new run (VM-1897): when the task was filed for this job's run and an older open task already names
  * every failing test this job reports (annotations, Playwright's failed list, vitest `FAIL` lines), the new task is
  * folded into the older one: the older one gets the section as a note and the new one is cancelled as its duplicate.
+ * A run folds only when the older task names the failing tests of every job the run's task carries (VM-1963); a job of
+ * a folded run with tests the older task does not name reopens the run's task, whatever order the jobs arrive in.
  */
 import type { EventEnvelope, Repo, Task } from '@vibem/shared';
 import type { ArtifactService } from '../artifacts/service.js';
@@ -145,7 +147,7 @@ export class CiLogAttacher {
     }
     // The task as it is now (the handoff may have changed while the log was read).
     const fresh = this.deps.repos.tasks.get(task.id) ?? task;
-    const section = [
+    let section = [
       ciLogHeading(job.job),
       ...(annotations.length
         ? [
@@ -157,28 +159,100 @@ export class CiLogAttacher {
       ...logLines,
     ].join('\n');
     const tests = failingTests(annotations, text === null ? [] : logHighlights(text));
-    const older = tests.length ? this.sameTestsTask(fresh, job.run, tests) : undefined;
-    if (older) {
+    if (tests.length) section += `\n${FAILING_TESTS}${tests.map((t) => `\`${t}\``).join(', ')}`;
+    return this.place(fresh, job.job, job.run, tests, section);
+  }
+
+  /**
+   * Where a job's section goes (VM-1897, VM-1963). The run's own CI task is folded into an older open task only when
+   * that task names every failing test of every job the run's task carries; a job of a run that was already folded
+   * whose tests the older task does not name reopens the run's task. Jobs without failing tests found (a build error,
+   * the summary job that only reports its sibling jobs) neither fold nor reopen a run.
+   */
+  private place(fresh: Task, job: string, run: string, tests: string[], section: string): CiLogAttachResult {
+    const system = { kind: 'controller', actor: 'system' } as const;
+    const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+    const foldNote = (older: Task, key: string) =>
       noteTask(
         this.deps,
         older,
-        `## The same tests failed again in run ${job.run} (${fresh.key} closed as a duplicate of this task)\n` +
-          `Failing: ${tests.map((t) => `\`${t}\``).join(', ')}\n\n${section}`,
+        `${foldHeading(run, key)}\nFailing: ${tests.map((t) => `\`${t}\``).join(', ')}\n\n${section}`,
       );
-      try {
-        this.deps.tasks.act(
-          fresh,
-          'cancel',
-          { kind: 'controller', actor: 'system' },
-          `The same tests already fail in ${older.key}; the failure of run ${job.run} is noted there.`,
-        );
-        return 'folded';
-      } catch (err) {
-        this.deps.log?.('CI duplicate could not be cancelled', { task: fresh.key, err: why(err) });
+    // A run that was folded into an older task: the run's cancelled task and that older task.
+    const own = isRunTask(fresh, run) ? fresh : this.foldedRunTask(fresh, run);
+    // Reopened since (a sibling job had other failures): the run's jobs go to its own task again.
+    if (own && own.id !== fresh.id && isOpen(own)) return this.place(own, job, run, tests, section);
+    const older = !own ? undefined : own.id === fresh.id ? this.foldTarget(own, run) : fresh;
+    if (!own || !older || own.status !== 'cancelled') {
+      // The run's own task (or a task that only names the run): fold it when an older task covers all of its tests.
+      const carried = carriedTests(fresh.handoff ?? '');
+      const into = tests.length ? this.sameTestsTask(fresh, run, [...new Set([...tests, ...carried])]) : undefined;
+      if (into) {
+        foldNote(into, fresh.key);
+        try {
+          this.deps.tasks.act(
+            fresh,
+            'cancel',
+            system,
+            `The same tests already fail in ${into.key}; the failure of run ${run} is noted there.`,
+          );
+          return 'folded';
+        } catch (err) {
+          this.deps.log?.('CI duplicate could not be cancelled', { task: fresh.key, err: why(err) });
+        }
       }
+      noteTask(this.deps, fresh, section);
+      return 'attached';
     }
-    noteTask(this.deps, fresh, section);
+    // `fresh` is the older task, or the cancelled run task (a job whose log was read while the run was folded).
+    if (!tests.length) {
+      noteTask(this.deps, older, section);
+      return 'attached';
+    }
+    if (covers(older, tests)) {
+      foldNote(older, own.key);
+      return 'folded';
+    }
+    // Failures the older task does not name: the run gets its task back.
+    let reopened = own;
+    try {
+      reopened = this.deps.tasks.act(
+        own,
+        'reopen',
+        system,
+        `Job ${job} of run ${run} failed in tests ${older.key} does not name.`,
+      );
+    } catch (err) {
+      this.deps.log?.('CI run task could not be reopened', { task: own.key, err: why(err) });
+    }
+    noteTask(
+      this.deps,
+      older,
+      `## Run ${run} has other failures too\nJob ${job} failed in tests this task does not name; ` +
+        `${own.key} was reopened for them.`,
+    );
+    noteTask(
+      this.deps,
+      reopened,
+      `## Reopened: job ${job} of run ${run} has failures ${older.key} does not name\n` +
+        `The run's other jobs were noted in ${older.key} (the same tests already fail there).\n\n${section}`,
+    );
     return 'attached';
+  }
+
+  /** The CI task of `run` that was folded into `older` (cancelled, or reopened since), if any (VM-1963). */
+  private foldedRunTask(older: Task, run: string): Task | undefined {
+    if (!isOpen(older) || !(older.handoff ?? '').includes(`run ${run} (`)) return undefined;
+    return this.deps.repos.tasks
+      .list(older.project_id, { status: ['cancelled', ...OPEN] })
+      .find((t) => isRunTask(t, run) && (older.handoff ?? '').includes(foldHeading(run, t.key)));
+  }
+
+  /** The open task the CI task of `run` was folded into, if any (VM-1963). */
+  private foldTarget(own: Task, run: string): Task | undefined {
+    return this.deps.repos.tasks
+      .list(own.project_id, { status: [...OPEN] })
+      .find((t) => t.id !== own.id && (t.handoff ?? '').includes(foldHeading(run, own.key)));
   }
 
   /**
@@ -188,14 +262,36 @@ export class CiLogAttacher {
     const untouched = task.labels.includes('ci') && (task.status === 'backlog' || task.status === 'ready');
     if (!untouched || !namesRun(task.description, run)) return undefined;
     return this.deps.repos.tasks
-      .list(task.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'] })
+      .list(task.project_id, { status: [...OPEN] })
       .filter((t) => t.id !== task.id && t.created_at <= task.created_at)
-      .find((t) => {
-        const text = `${t.title}\n${t.description}\n${t.handoff ?? ''}`;
-        // By file name (and line): a bug filed by hand may leave out the directory.
-        return tests.every((id) => text.includes(id.slice(id.lastIndexOf('/') + 1)));
-      });
+      .find((t) => covers(t, tests));
   }
+}
+
+const OPEN = ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'] as const;
+const isOpen = (t: Task) => (OPEN as readonly string[]).includes(t.status);
+/** A CI task filed for this run (its description names the run). */
+const isRunTask = (t: Task, run: string) => t.labels.includes('ci') && namesRun(t.description, run);
+/** The heading of a folded job's note on the older task; it names the run's cancelled task. */
+const foldHeading = (run: string, key: string) =>
+  `## The same tests failed again in run ${run} (${key} closed as a duplicate of this task)`;
+/** The line of a job's section that lists its failing tests (VM-1963). */
+const FAILING_TESTS = 'Failing tests: ';
+
+/** Does the task name every test (by file name and line: a bug filed by hand may leave out the directory)? */
+function covers(t: Task, tests: readonly string[]): boolean {
+  const text = `${t.title}\n${t.description}\n${t.handoff ?? ''}`;
+  return tests.every((id) => text.includes(id.slice(id.lastIndexOf('/') + 1)));
+}
+
+/** The failing tests of the job sections a handoff carries (their `Failing tests:` lines). */
+export function carriedTests(handoff: string): string[] {
+  const out = new Set<string>();
+  for (const line of handoff.split('\n')) {
+    if (!line.startsWith(FAILING_TESTS)) continue;
+    for (const m of line.matchAll(/`([^`]+)`/g)) out.add(m[1]!);
+  }
+  return [...out];
 }
 
 const TEST_FILE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:spec|test|e2e|it)\.[cm]?[jt]sx?)(?::(\d+))?/;
