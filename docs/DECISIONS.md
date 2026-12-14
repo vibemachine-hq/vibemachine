@@ -5646,3 +5646,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   scripted session that ignores the pause kept calling until it ended by itself). Refused creating calls during the hold
   now count like any refused creating call; the one that completes the loop settles the hold (`end` by `system`) and
   stops the run. `api_calls` holds are unchanged (an `api_calls` hit trips only once the guard was decided).
+- **2026-12-14 — `deployed:<KEY>` follow-ups wait for the running master, not for any pipeline (task VM-1954).**
+  `deployed:<KEY>` without `@` fired on any succeeded pipeline run of the project, so nightly-promote (main and a
+  pre-release) fired four follow-ups (VM-1901, 1868, 1847, 1935) whose features the prod master did not run yet.
+  Follow-ups need master and CLI features, so no `@` now means the master: the build's commit (`build-info.json`) must
+  have the task's merge commit (`merged[repo].sha`) in its history, checked with git in the master-side merge-scan
+  cache (fetching the build commit when the merge branch lacks it). A time check (built after the task was done) is
+  only the fallback for tasks merged at run end, which record no merge commit, and for builds without a commit in the
+  stamp. Projects the master is not built from (no repo has the build commit) keep the old meaning (any pipeline),
+  so ordinary projects' deploy follow-ups still fire; `@<pipeline>` is unchanged and `@master` now means the same as
+  no `@`.

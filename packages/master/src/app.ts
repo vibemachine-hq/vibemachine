@@ -4615,6 +4615,13 @@ export async function buildApp({
           tasks: taskService,
           ...(bus ? { events: bus } : {}),
           masterBuiltAt: () => masterBuildInfo.built_at,
+          // VM-1954: `deployed:<KEY>` waits for a master build whose history has the task's merge commit.
+          masterCommit: () => masterBuildInfo.commit,
+          ...(mergeScan
+            ? {
+                buildProbe: (repo: Repo, commit: string, sha: string | null) => mergeScan.probeBuild(repo, commit, sha),
+              }
+            : {}),
           ...(runService
             ? {
                 sendController: (project: Project, text: string) => runService.controllerSend(project, text, 'system'),

@@ -809,10 +809,15 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   capability `followup.create`, every role) files a task in `backlog` (label `followup`, its description names the
   trigger; any type, also from research/design runs, because it is always backlog) and a `followups` row (`waiting`).
   Triggers: `merged` — the task is `done` (done only after a test run verified its merged work, VM-529);
-  `deployed` — merged and a pipeline run (§17.45) of `<pipeline>` (none named: of any pipeline of the project) that
-  started after the task was done succeeded (VM-991: pipelines replaced environments); `@master` (when the project
-  has no pipeline of that name) is the platform itself: the
-  running master was built after the task was done; `answered` — the inbox item has an answer, which is added to the
+  `deployed:<KEY>` (VM-1954) — merged and the running master contains it: the build's commit (`build-info.json`) is
+  looked up in each repo of the project in the master-side merge-scan cache (the merge branch fetched, the commit
+  itself when the merge branch lacks it, e.g. a build of `main`), and the task's merge commit (`merged[repo].sha`,
+  VM-1603) must be in its history; a task merged at run end (no merge commit recorded) needs a build of that repo
+  made after the task was done. A project the master is not built from (no repo has the build's commit) keeps the
+  pipeline meaning below with any pipeline; without a build stamp (sources) it never fires. A pipeline that promoted or
+  published the change (nightly-promote, a pre-release) is not a deploy of the master. `deployed:<KEY>@<pipeline>` —
+  merged and a run of `<pipeline>` (§17.45) that started after the task was done succeeded (VM-991: pipelines replaced
+  environments); `@master` (when the project has no pipeline of that name) is the same as no `@`; `answered` — the inbox item has an answer, which is added to the
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note

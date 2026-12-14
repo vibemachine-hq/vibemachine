@@ -165,6 +165,27 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(await scanner().diffStat({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
   });
 
+  it('probeBuild (VM-1954): whether a build commit contains a task commit, fetching a commit off the merge branch', async () => {
+    const work = join(tmp, 'w');
+    const main = git('-C', work, 'rev-parse', 'main');
+    const first = git('-C', work, 'rev-parse', 'main~1');
+    const clean = git('-C', work, 'rev-parse', CLEAN);
+    const s = scanner();
+    expect(await s.probeBuild(repo, main, first)).toBe('contains');
+    expect(await s.probeBuild(repo, main, main)).toBe('contains');
+    expect(await s.probeBuild(repo, first, main)).toBe('lacks');
+    // A build of another branch (`main` of a promotion): fetched by its commit.
+    expect(await s.probeBuild(repo, clean, main)).toBe('contains');
+    expect(await s.probeBuild(repo, main, clean)).toBe('lacks');
+    expect(await s.probeBuild(repo, main, null)).toBe('has_commit');
+    // Not a commit of this repo: the master is not built from it.
+    expect(await s.probeBuild(repo, 'f'.repeat(40), null)).toBe('foreign');
+    expect(await s.probeBuild({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, main, first)).toBe('foreign');
+    // The merge branch cannot be fetched: cannot tell.
+    expect(await s.probeBuild({ ...repo, remote: `${server.url}/missing.git` }, main, first)).toBeNull();
+    expect(await s.probeBuild(repo, 'not-a-sha', first)).toBeNull();
+  });
+
   it('branchPaths (VM-1702): every path of the whole branch against its merge base; null when unreadable', async () => {
     expect(await scanner().branchPaths(repo, LEAKY)).toEqual(['b.txt', 'leak.txt']);
     expect(await scanner().branchPaths(repo, CLEAN)).toEqual(['a.txt']);

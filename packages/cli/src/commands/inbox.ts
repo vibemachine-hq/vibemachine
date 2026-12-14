@@ -718,7 +718,9 @@ export const inboxCommands: Command[] = [
         type: 'string',
         value: '<trigger>',
         description:
-          'merged:<KEY> | deployed:<KEY>[@<pipeline>] (a succeeded pipeline run; @master = the master itself) | answered:<inbox id>',
+          "merged:<KEY> (done) | deployed:<KEY> (the running master contains the task's merge commit; in a project " +
+          'the master is not built from: any succeeded pipeline run after it) | deployed:<KEY>@<pipeline> (a run of ' +
+          'that pipeline succeeded after the task was done) | answered:<inbox id>',
       },
       for: {
         type: 'string',

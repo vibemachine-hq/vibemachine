@@ -1,15 +1,16 @@
 // Deferred follow-ups (task VM-887, VM-803 T-followups, SPEC §4.3 "Follow-ups"): `vibem followup --when
 // merged:|deployed:|answered:` files a backlog task nobody is asked about before its trigger; then it becomes ready,
 // or a message to the project controller with --for controller. Event followup.fired.
-import type { ActivityEvent, FollowupCreated, Project, RunMode, Task } from '@vibem/shared';
+import type { ActivityEvent, FollowupCreated, Project, Repo, RunMode, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
+import type { BuildProbe } from '../src/git/merge-scan.js';
 import { FollowupService } from '../src/tasks/followups.js';
 import { TaskService, type TaskActor } from '../src/tasks/service.js';
 import { memoryDb } from './db.js';
@@ -183,6 +184,10 @@ describe('FollowupService triggers', () => {
   let tasks: TaskService;
   let projectId: string;
   let builtAt: string | null;
+  let commit: string | null;
+  /** The fake build probe (VM-1954): `<repo name>:<build commit>:<task sha>` → its answer; missing = foreign. */
+  let probes: Map<string, BuildProbe | null>;
+  let probed: string[];
   let sent: { project: string; text: string }[];
   let service: FollowupService;
   const who: TaskActor = { kind: 'controller', actor: 'controller:test' };
@@ -193,12 +198,21 @@ describe('FollowupService triggers', () => {
     tasks = new TaskService({ db: mdb, events });
     projectId = mdb.repos.projects.create({ slug: 'p', name: 'P' }).id;
     builtAt = null;
+    commit = null;
+    probes = new Map();
+    probed = [];
     sent = [];
     service = new FollowupService({
       db: mdb,
       tasks,
       events,
       masterBuiltAt: () => builtAt,
+      masterCommit: () => commit,
+      buildProbe: (repo: Repo, c: string, sha: string | null) => {
+        const key = `${repo.name}:${c}:${sha ?? ''}`;
+        probed.push(key);
+        return Promise.resolve(probes.has(key) ? probes.get(key)! : 'foreign');
+      },
       sendController: (project, text) => {
         sent.push({ project: project.id, text });
         return Promise.resolve();
@@ -215,37 +229,52 @@ describe('FollowupService triggers', () => {
     return mdb.repos.tasks.update(t.id, { done_at: doneAt })!;
   };
 
+  const pipeline = (name: string) =>
+    mdb.repos.pipelines.create({
+      project_id: projectId,
+      name,
+      triggers: [{ type: 'manual' }],
+      rules: {},
+      vars: {},
+      secrets: [],
+      steps: [{ name: 's', target: { http: { url: 'https://example.com/' } } }],
+      rollback_steps: [],
+      created_by: 'owner',
+    });
+  const run = (p: { id: string; name: string }, startedAt: string, status: 'succeeded' | 'failed' = 'succeeded') =>
+    mdb.repos.pipelineRuns.create({
+      pipeline_id: p.id,
+      pipeline_name: p.name,
+      pipeline_version: 1,
+      project_id: projectId,
+      trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+      vars: {},
+      status,
+      steps: [],
+      rerun_of: null,
+      from_step: null,
+      created_by: 'owner',
+      started_at: startedAt,
+    });
+  const repo = (name: string, role: Repo['role'] = 'code') =>
+    mdb.repos.repos.create({
+      project_id: projectId,
+      name,
+      role,
+      remote: `https://gitea.example.com/o/${name}.git`,
+    } as never);
+  /** Lets the background probes settle (they check the project again themselves). */
+  const settle = () => vi.waitFor(() => expect(probed.length).toBeGreaterThan(0)).then(() => new Promise(setImmediate));
+  const statusOf = (id: string) => mdb.repos.followups.get(id)!.status;
+
   it('deployed:<KEY>@<pipeline>: only a succeeded run of that pipeline started after the task was done (VM-991)', () => {
     const base = doneTask('2026-12-07T10:00:00.000Z');
-    const pipeline = (name: string) =>
-      mdb.repos.pipelines.create({
-        project_id: projectId,
-        name,
-        triggers: [{ type: 'manual' }],
-        rules: {},
-        vars: {},
-        secrets: [],
-        steps: [{ name: 's', target: { http: { url: 'https://example.com/' } } }],
-        rollback_steps: [],
-        created_by: 'owner',
-      });
+    // The master's build does not matter for a named pipeline.
+    commit = 'c0ffee0';
+    builtAt = '2026-12-07T10:30:00.000Z';
+    repo('workspace');
     const prod = pipeline('prod');
     const stage = pipeline('stage');
-    const run = (p: { id: string; name: string }, startedAt: string, status: 'succeeded' | 'failed' = 'succeeded') =>
-      mdb.repos.pipelineRuns.create({
-        pipeline_id: p.id,
-        pipeline_name: p.name,
-        pipeline_version: 1,
-        project_id: projectId,
-        trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
-        vars: {},
-        status,
-        steps: [],
-        rerun_of: null,
-        from_step: null,
-        created_by: 'owner',
-        started_at: startedAt,
-      });
     const { followup } = service.create(
       projectId,
       { title: 'Turn the flag on', when: `deployed:${base.key}@prod` },
@@ -262,6 +291,89 @@ describe('FollowupService triggers', () => {
     expect(() => service.create(projectId, { title: 'x', when: `deployed:${base.key}@nope` }, who)).toThrow(
       /no pipeline nope/,
     );
+    expect(probed).toEqual([]);
+  });
+
+  it('deployed:<KEY> waits for a master build that contains the task, not for a pipeline (VM-1954)', async () => {
+    const base = doneTask('2026-12-07T10:00:00.000Z');
+    mdb.repos.tasks.update(base.id, {
+      merged: {
+        workspace: { sha: 'aaa1111', at: '2026-12-07T09:00:00.000Z', run_id: null, base: 'develop', paths: [] },
+      },
+    });
+    repo('workspace');
+    repo('internal');
+    repo('docs-ref', 'reference'); // never probed
+    const promote = pipeline('nightly-promote');
+    commit = 'b0ld000'; // a nightly built before the task was merged
+    builtAt = '2026-12-07T11:00:00.000Z'; // …but the build time alone would say yes
+    probes.set('workspace:b0ld000:aaa1111', 'lacks');
+    probes.set('internal:b0ld000:', 'foreign');
+    const { followup, task } = service.create(
+      projectId,
+      { title: 'Use the new flag', when: `deployed:${base.key}`, for: 'controller' },
+      who,
+    );
+    expect(task.description).toContain(`until the running master contains ${base.key}`);
+    run(promote, '2026-12-07T11:00:00.000Z'); // the promotion succeeded: not a deploy of the master
+    service.check(projectId);
+    await settle();
+    expect(service.check(projectId)).toEqual([]);
+    expect(statusOf(followup.id)).toBe('waiting');
+
+    // The master restarted on a build whose history has the task's merge commit.
+    commit = 'c0ffee1';
+    probes.set('workspace:c0ffee1:aaa1111', 'contains');
+    probes.set('internal:c0ffee1:', 'foreign');
+    probed = [];
+    expect(service.check(projectId)).toEqual([]); // the probe runs in the background…
+    await settle();
+    expect(statusOf(followup.id)).toBe('fired'); // …and fires it when it settles
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain(`${base.key} is in the running master (build c0ffee1)`);
+    // Each probe ran once.
+    expect(probed.sort()).toEqual(['internal:c0ffee1:', 'workspace:c0ffee1:aaa1111']);
+  });
+
+  it('deployed:<KEY> of a task merged at run end (no merge commit): a build of the repo built after it was done', async () => {
+    const base = doneTask('2026-12-07T10:00:00.000Z');
+    repo('workspace');
+    commit = 'c0ffee2';
+    probes.set('workspace:c0ffee2:', 'has_commit');
+    builtAt = '2026-12-07T09:59:00.000Z';
+    const { followup } = service.create(projectId, { title: 'x', when: `deployed:${base.key}` }, who);
+    await settle();
+    expect(service.check(projectId)).toEqual([]);
+    builtAt = '2026-12-07T10:30:00.000Z';
+    expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
+  });
+
+  it('deployed:<KEY> in a project the master is not built from: a succeeded pipeline run after it was done', async () => {
+    const base = doneTask('2026-12-07T10:00:00.000Z');
+    mdb.repos.tasks.update(base.id, {
+      merged: { shop: { sha: 'aaa2222', at: '2026-12-07T09:00:00.000Z', run_id: null, base: 'main', paths: [] } },
+    });
+    repo('shop');
+    commit = 'c0ffee3'; // not a commit of `shop`: the fake probe answers foreign
+    builtAt = '2026-12-07T11:00:00.000Z';
+    const { followup } = service.create(projectId, { title: 'x', when: `deployed:${base.key}` }, who);
+    await settle();
+    expect(statusOf(followup.id)).toBe('waiting');
+    run(pipeline('deploy'), '2026-12-07T12:00:00.000Z');
+    expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
+  });
+
+  it('deployed:<KEY> asks a probe that could not tell again only after a while', async () => {
+    const base = doneTask('2026-12-07T10:00:00.000Z');
+    repo('workspace');
+    commit = 'c0ffee4';
+    probes.set('workspace:c0ffee4:', null);
+    builtAt = '2026-12-07T11:00:00.000Z';
+    const { followup } = service.create(projectId, { title: 'x', when: `deployed:${base.key}` }, who);
+    await settle();
+    service.check(projectId);
+    expect(probed).toEqual(['workspace:c0ffee4:']);
+    expect(statusOf(followup.id)).toBe('waiting');
   });
 
   it('deployed:<KEY>@master waits for a master built after the task was done (the platform itself)', () => {

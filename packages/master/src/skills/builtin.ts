@@ -129,8 +129,10 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
   \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\` (no answer, no controller turn; \`--lane\`: the lane's next
   dev runs see it until its next merge; \`--task\`: also a task note).
 - "Do X after Y merges / is deployed / is answered" is a follow-up, not a controller request:
-  \`vibem followup "<X>" -d "<details>" --when merged:<KEY>|deployed:<KEY>[@<env>]|answered:<inbox id>
+  \`vibem followup "<X>" -d "<details>" --when merged:<KEY>|deployed:<KEY>[@<pipeline>]|answered:<inbox id>
   [--for controller]\` (a backlog task nobody sees before the trigger; then ready, or a message to the controller).
+  \`deployed:<KEY>\` fires once the running master's build contains the task (a pipeline that promoted or published
+  it is not enough); \`deployed:<KEY>@<pipeline>\` once a run of that pipeline succeeded after the task was done.
 - What you may not do yourself (others' tasks, merges, settings, "needs you" points):
   \`vibem controller request "<what>" -d "<why>" --cause <c>\`. The cause is how requests are counted:
   \`missing_right\` (a run should be able to do it itself), \`platform\` (a VibeMachine bug or gap blocks you),

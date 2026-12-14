@@ -69,6 +69,9 @@ const FINGERPRINT = /\(fingerprint `([^`]+)`\)/g;
 /** Key of the warn item of a run's repo. */
 export const warnKey = (runId: string, repo: string) => `secret-scan:${runId}:${repo}`;
 
+/** What {@link MergeSecretScan.probeBuild} found (VM-1954). */
+export type BuildProbe = 'contains' | 'lacks' | 'has_commit' | 'foreign';
+
 /** What the merge does after the scan. */
 export type MergeScanVerdict = { merge: true; note?: string } | { merge: false; message: string; findings: number };
 
@@ -239,14 +242,58 @@ export class MergeSecretScan {
     }
   }
 
+  /**
+   * Whether the build of commit `commit` contains `sha` (VM-1954: `deployed:<KEY>` follow-ups wait for the master's
+   * build), from the same cache: the merge branch is fetched, and `commit` itself when the merge branch lacks it (a
+   * build of `main`). `contains` / `lacks`; with `sha` null only whether the repo has `commit` (`has_commit`).
+   * `foreign` = `commit` is not a commit of this repo (the master is not built from it) or the remote cannot be read
+   * from here (SSH); null = cannot tell now (the fetch of the merge branch failed).
+   */
+  async probeBuild(repo: Repo, commit: string, sha: string | null): Promise<BuildProbe | null> {
+    const hex = /^[0-9a-f]{7,64}$/;
+    if (!hex.test(commit) || (sha !== null && !hex.test(sha))) return null;
+    if (!/^https?:\/\//i.test(repo.remote)) return 'foreign';
+    let cache: string;
+    try {
+      cache = await this.fetchPair(repo, repo.merge_to);
+    } catch (err) {
+      this.opts.log?.(`${repo.name}: build probe fetch failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+    const has = (rev: string) =>
+      this.exec(['-C', cache, 'cat-file', '-e', `${rev}^{commit}`]).then(
+        () => true,
+        () => false,
+      );
+    if (!(await has(commit))) {
+      const source = await this.credentials(repo).catch(() => null);
+      const src = credentialArgs(source);
+      await this.exec([...src.args, '-C', cache, 'fetch', '--quiet', '--no-tags', repo.remote, commit], src.env).catch(
+        () => '',
+      );
+      if (!(await has(commit))) return 'foreign';
+    }
+    if (sha === null) return 'has_commit';
+    // The task's commit is on the merge branch (fetched above); an unknown one cannot be in the build either.
+    if (!(await has(sha))) return 'lacks';
+    return this.exec(['-C', cache, 'merge-base', '--is-ancestor', sha, commit]).then(
+      () => 'contains' as const,
+      () => 'lacks' as const,
+    );
+  }
+
+  private async credentials(repo: Repo): Promise<Creds> {
+    return repo.credential
+      ? this.reveal(repo.credential)
+      : ((await (this.opts.gitFor?.forProject(repo.project_id) ?? this.opts.git).gitCredential?.()) ?? null);
+  }
+
   /** Fetches the merge branch and `branch` into the repo's cache; returns the cache's path. */
   private async fetchPair(repo: Repo, branch: string): Promise<string> {
     if (!/^https?:\/\//i.test(repo.remote)) throw new Error('only http(s) remotes are scanned before merges');
     const valid = (b: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/.test(b) && !b.includes('..');
     if (!valid(branch) || !valid(repo.merge_to)) throw new Error(`invalid branch ${branch} or ${repo.merge_to}`);
-    const source: Creds = repo.credential
-      ? this.reveal(repo.credential)
-      : ((await (this.opts.gitFor?.forProject(repo.project_id) ?? this.opts.git).gitCredential?.()) ?? null);
+    const source = await this.credentials(repo);
     await mkdir(this.opts.cacheDir, { recursive: true });
     const cache = join(this.opts.cacheDir, `${repo.id}.git`);
     await this.exec(['init', '--quiet', '--bare', cache]).catch(() => '');

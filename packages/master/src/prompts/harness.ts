@@ -166,6 +166,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2f3200dbacfeceea8299d6db9467fd99ca7931535ad96847a7e128ca4b566c04', // VM-1895 (vibem next --start, a refused start: take another task)
     'f0fe1f6639d613b50e6dc56527e7a7d124cad85f220acbb99efbd36d47071134', // VM-1898 (a red test: search first, a fix in review is no new bug)
     'f7093ef623f2ef5dda2b45024da0c1a8c147c4cdc5262efd3c9c86300152d128', // VM-1940 (file and claim: vibem task add --start)
+    'b9d900475f2bbf2cdc7927c96884b4ff7786383102487b68c2b93ad01e7dabc2', // VM-1954 (deployed:<KEY> = the running master contains it)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -206,6 +207,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2358cd9922c4c44be583e3aaad97d3d6da582494733a694660e5b9d2e4e83d68', // task VM-1786 (a test pass verifies at most 20 tasks)
     '2f89128be817423edd5a67b289bcdc3006e7fdaa7a6e943c1e465ed66a70a68e', // task VM-1777 (test runs add their own after shots of UI tasks)
     '58d13b7b8fcab43072af9445e501404c1f028d757ecfef530c959a0c511a31cc', // VM-1898 (a red test: search first, a fix in review is no new bug)
+    'dcd1672877c32cd3eb15d4067de7f2ff00cebd931814c0c309d28055cdf859fe', // VM-1954 (deployed:<KEY> = the running master contains it)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -236,6 +238,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'a1a8952de178eda41e8f184c37825f0e158c2da2ba3b063529a62bf4a4d90b71', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '84548e944a99d9be470adae19b481e613b9149dc818594a64a768acb63221365', // task VM-1310 (secret-scan: allow marker on fake test values)
     'c0c0a9a3e616c64b330f986e45668cd0b55825d97365219f4031b701cdbf3962', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    '464cdbb8281cfcac092e46c38fe8b4575c2c43e2cf1c9841fa3b53819bf6c50b', // VM-1954 (deployed:<KEY> = the running master contains it)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -260,6 +263,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '1093b5262d0858d0cc41edbef2b1521b8c602dcf1739888261b829d12c288c05', // task VM-1656 (commit the proposal before filing its follow-ups)
     '703da8b05d359aef3ae79b9c1458e3c5e0b0141cb71306a6baa598ac30971951', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '1ea8e277d8bfbc8ed2c12c20e0f14d1ef4ac9cf697d3f2e3bd84a30a1cd87aa0', // task VM-1840 (task_types.research.guards; the dev builder options apply)
+    'a0dc35b367c85f88ddaa403494c2027993a516d4654f8e331d1b1f44a462dcd6', // VM-1954 (deployed:<KEY> = the running master contains it)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -285,6 +289,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '3839a71aa920295aa319fe893d4c1ee1292de513b5b8fc2d544a3507eae443fc', // task VM-1617 (code a task asks for: file dev tasks)
     'e21707fda720e20eb6f717558c5ad4ae9b4315f28ba069b15fc4ce980ca86e43', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '55bcc2829e9e67f64d71299a83fd20dbd2aa3c1baf4f8583f05fa7efa2f0e307', // task VM-1840 (the dev builder options apply)
+    '935036d27f80664652b0996654ecc81a2165daa326f51e370af31558af475bb9', // VM-1954 (deployed:<KEY> = the running master contains it)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

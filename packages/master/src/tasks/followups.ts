@@ -7,10 +7,16 @@
  * Triggers:
  * - `merged:<KEY>` — the task is `done`: a task reaches done only after a test run verified its work on the merge
  *   branch (VM-529), so its merge commit is on `merge_to`.
- * - `deployed:<KEY>[@<pipeline>]` — merged, and a pipeline run that started after the task was done succeeded: of
- *   `<pipeline>`, or of any pipeline of the project without one (VM-991: pipelines replace environments). `@master`
- *   (unless the project has a pipeline called `master`) is the platform itself: the running master was built after the
- *   task was done.
+ * - `deployed:<KEY>` (VM-1954) — merged, and the running master's build contains the task's work: follow-ups need
+ *   master and CLI features, and a pipeline that succeeded (a promotion, a pre-release) does not mean the master runs
+ *   them. The build's commit (`build-info.json`) is looked up in each repo of the project (`buildProbe`, the master-side
+ *   merge-scan cache): it fires when the task's merge commit (`merged[repo].sha`, VM-1603) is in its history; for a task
+ *   merged at run end (no merge commit recorded) when the master was built after the task was done. A project the
+ *   master is not built from (no repo has the build's commit) keeps the old meaning: a succeeded pipeline run of the
+ *   project that started after the task was done. Without a build stamp (from sources) it never fires.
+ * - `deployed:<KEY>@<pipeline>` — merged, and a run of `<pipeline>` that started after the task was done succeeded
+ *   (VM-991: pipelines replace environments). `@master` (unless the project has a pipeline called `master`) is the
+ *   same as no `@`.
  * - `answered:<inbox id>` — the item has an answer (answered, auto-resolved or resolved with one); the answer is added
  *   to the follow-up as a task note.
  *
@@ -30,36 +36,50 @@ import {
   type FollowupKind,
   type InboxItem,
   type Project,
+  type Repo,
   type Task,
 } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import type { BuildProbe } from '../git/merge-scan.js';
 import type { EventBus } from '../events/bus.js';
 import type { TaskActor, TaskService } from './service.js';
 
 export interface FollowupServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
     repos: Pick<Repositories, 'followups' | 'tasks' | 'inbox' | 'projects'> &
-      Partial<Pick<Repositories, 'pipelines' | 'pipelineRuns'>>;
+      Partial<Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'repos'>>;
   };
   tasks: TaskService;
   events?: EventBus;
-  /** The running master's build time (`build-info.json`); null from sources. `deployed:<KEY>@master` waits for it. */
+  /** The running master's build time (`build-info.json`); null from sources. */
   masterBuiltAt?: () => string | null;
+  /** The running master's build commit (`build-info.json`, VM-1954); null from sources. */
+  masterCommit?: () => string | null;
+  /**
+   * Whether the master's build `commit` contains `sha` in `repo` (VM-1954; `MergeSecretScan.probeBuild`): `sha` null =
+   * only whether the repo has `commit`. null = cannot tell now (asked again after `sweepMs`).
+   */
+  buildProbe?: (repo: Repo, commit: string, sha: string | null) => Promise<BuildProbe | null>;
   /** A message to the project controller (`RunService.controllerSend`); without it controller follow-ups only fire. */
   sendController?: (project: Project, text: string) => Promise<unknown>;
   onError?: (err: unknown) => void;
   sweepMs?: number;
 }
 
-/** The master's own build as a deploy target (`deployed:<KEY>@master`). */
+/** The master's own build as a deploy target (`deployed:<KEY>@master`, the same as no `@`). */
 export const MASTER_ENV = 'master';
+
+/** What the master's build says about a task (VM-1954): see {@link FollowupService} `inMaster`. */
+type MasterVerdict = 'contains' | 'lacks' | 'built_after' | 'foreign';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
 export class FollowupService {
   private timer: ReturnType<typeof setInterval> | undefined;
   private off: (() => void) | undefined;
+  /** Build probes by repo, commit and task commit: a settled one, or `pending`; failures are dropped after a while. */
+  private readonly probes = new Map<string, BuildProbe | 'pending' | { failed: number }>();
 
   constructor(private readonly opts: FollowupServiceOptions) {}
 
@@ -269,14 +289,76 @@ export class FollowupService {
     if (!task || task.status !== 'done' || !task.done_at) return null;
     if (f.kind === 'merged') return { note: `${task.key} is merged (done)` };
     const doneAt = task.done_at;
-    if (f.env && this.isMaster(f.project_id, f.env)) {
+    if (!f.env || this.isMaster(f.project_id, f.env)) {
       const built = this.opts.masterBuiltAt?.() ?? null;
-      return built && built > doneAt ? { note: `${task.key} is in the running master (built ${built})` } : null;
+      const builtAfter = !!built && built > doneAt;
+      const commit = this.opts.masterCommit?.() ?? null;
+      // No commit to look up (an old stamp): the build time alone.
+      const verdict: MasterVerdict | null = commit ? this.inMaster(f.project_id, task, commit) : 'built_after';
+      if (verdict === 'contains')
+        return { note: `${task.key} is in the running master (build ${commit!.slice(0, 12)})` };
+      if (verdict === 'built_after' || (verdict === 'foreign' && f.env)) {
+        return builtAfter ? { note: `${task.key} is in the running master (built ${built})` } : null;
+      }
+      if (verdict !== 'foreign') return null;
+      // Not a project the master is built from: deployed by any pipeline of the project (VM-991).
     }
     const pipelineId = f.env ? this.pipelineOf(f.project_id, f.env)?.id : undefined;
     if (f.env && !pipelineId) return null;
     const run = this.repos.pipelineRuns?.succeededSince(f.project_id, doneAt, pipelineId);
     return run ? { note: `${task.key} is deployed: pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
+  }
+
+  /**
+   * Whether the master's build `commit` contains the task (VM-1954), from the repos of its project: `contains` when a
+   * repo has the commit and the task's merge commit in that repo is in its history, `lacks` when it is not,
+   * `built_after` when a repo has the commit but the task recorded no merge commit there (decided by the build time),
+   * `foreign` when no repo has the commit (the master is not built from this project). null = not known yet: the
+   * probes run in the background and check the project again when they settle.
+   */
+  private inMaster(projectId: string, task: Task, commit: string): MasterVerdict | null {
+    // Reference repos are read-only material, not what the project builds.
+    const repos = (this.repos.repos?.list(projectId) ?? []).filter((r) => r.role !== 'reference');
+    const probe = this.opts.buildProbe;
+    if (!probe || !repos.length) return 'built_after';
+    let unknown = false;
+    let verdict: MasterVerdict = 'foreign';
+    for (const repo of repos) {
+      const sha = task.merged?.[repo.name]?.sha ?? null;
+      const got = this.probed(repo, commit, sha, probe);
+      if (got === null) unknown = true;
+      else if (got === 'contains') verdict = 'contains';
+      else if (got === 'lacks' && verdict !== 'contains') verdict = 'lacks';
+      else if (got === 'has_commit' && verdict === 'foreign') verdict = 'built_after';
+    }
+    if (verdict === 'contains') return verdict;
+    return unknown ? null : verdict;
+  }
+
+  /** A settled probe, or null while it runs (started here) or failed recently. */
+  private probed(
+    repo: Repo,
+    commit: string,
+    sha: string | null,
+    probe: NonNullable<FollowupServiceOptions['buildProbe']>,
+  ): BuildProbe | null {
+    const key = `${repo.id}:${commit}:${sha ?? ''}`;
+    const cached = this.probes.get(key);
+    if (typeof cached === 'string') return cached === 'pending' ? null : cached;
+    const now = Date.now();
+    if (cached && now - cached.failed < (this.opts.sweepMs ?? 300_000)) return null;
+    this.probes.set(key, 'pending');
+    void probe(repo, commit, sha).then(
+      (got) => {
+        this.probes.set(key, got ?? { failed: Date.now() });
+        if (got) this.guard(() => this.check(repo.project_id));
+      },
+      (err: unknown) => {
+        this.probes.set(key, { failed: Date.now() });
+        this.opts.onError?.(err);
+      },
+    );
+    return null;
   }
 
   private fire(f: Followup, why: { note: string; answer?: InboxItem }): Followup | undefined {
@@ -331,5 +413,6 @@ export class FollowupService {
 function triggerText(kind: FollowupKind, ref: string, env: string | null): string {
   if (kind === 'merged') return `${ref} is merged (done)`;
   if (kind === 'answered') return `${ref} is answered`;
-  return `${ref} is deployed${env ? (env === MASTER_ENV ? ' to the master' : ` by pipeline ${env}`) : ''}`;
+  if (env && env !== MASTER_ENV) return `${ref} is deployed by pipeline ${env}`;
+  return `the running master contains ${ref}`;
 }
