@@ -148,7 +148,7 @@ export const RunStamps = named(
     model_reason: z.string().nullable().optional(),
     /**
      * The `model_policy.rules` entry that decided the model (VM-1674): `rule 4: modes dev · sizes S · providers claude →
-     * model claude-sonnet-5-5`; absent when the mode profile, a lane model, a task override or the fallback decided.
+     * model claude-sonnet-5-5`; absent when the model table's cell, a lane model, a task override or the fallback decided.
      */
     model_rule: z.string().nullable().optional(),
     /**
@@ -703,8 +703,8 @@ export type RunCompactRequest = z.infer<typeof RunCompactRequest>;
 
 /**
  * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — a free interactive session in the project, opened
- * with its first message. Without `provider`/`model`/`effort` the project's dev profile decides (model policy); a
- * provider other than the dev profile's takes `model_policy.providers.<provider>` unless `model` is given.
+ * with its first message. Without `provider`/`model`/`effort` the `models.chat` cell of the dev provider decides (model policy); a
+ * provider other than the dev profile's takes the `models.chat.<provider>` cell unless `model` is given.
  */
 export const ChatStart = named(
   'ChatStart',
@@ -1037,7 +1037,7 @@ export const RunPreview = named(
     provider: Provider,
     model: z.string(),
     effort: z.enum(EFFORTS),
-    /** Why this model (`mode profile`, a policy rule, a task override, the lane model). */
+    /** Why this model (`model table (dev, claude)`, a policy rule, a task override, the lane model). */
     model_reason: z.string(),
     node: z.object({ id: Ulid, name: z.string() }),
     /** The lane the run belongs to (dev runs of a lane task), null = the main stream. */

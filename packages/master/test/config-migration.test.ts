@@ -33,7 +33,9 @@ describe('sweepConfigLayers (VM-1601)', () => {
     const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     db.repos.projects.update(shop.id, { config_overrides: OLD_PROJECT } as never);
     const clean = db.repos.projects.create({ slug: 'clean', name: 'Clean' });
-    db.repos.projects.update(clean.id, { config_overrides: { modes: { dev: { effort: 'high' } } } } as never);
+    db.repos.projects.update(clean.id, {
+      config_overrides: { models: { dev: { claude: { effort: 'high' } } } },
+    } as never);
     const cleanVersion = db.repos.projects.get(clean.id)!.version;
     const globalVersion = db.repos.config.get()!.version;
     const deps = { repos: db.repos, events: bus, transaction: db.transaction, now: () => Date.now() };

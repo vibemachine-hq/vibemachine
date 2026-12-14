@@ -143,7 +143,7 @@ export function groupOfKey(path: string): SettingGroup | undefined {
 
 /**
  * A row's metadata: its own, else its nearest indexed parent's (record leaves such as `notifications.routes.x.y` or
- * `model_policy.providers.claude.model` — their group and subgroup too, VM-1841).
+ * `model_policy.rules.0` — their group and subgroup too, VM-1841).
  */
 export function metaLookup(): (path: string) => SettingMeta | undefined {
   const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));

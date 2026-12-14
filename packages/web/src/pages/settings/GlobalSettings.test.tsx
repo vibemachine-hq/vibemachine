@@ -41,7 +41,7 @@ const doc = {
     },
     { path: 'schedule.quiet_hours', value: '23:00-08:00', source: 'default', overridden: [] },
     { path: 'notifications.digest', value: '08:30', source: 'default', overridden: [] },
-    { path: 'modes.dev.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
+    { path: 'models.dev.claude.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
     // Research and design are task types of dev runs (VM-1840/VM-1841): their rules under task_types.
     {
       path: 'task_types.research.write_paths',
@@ -442,7 +442,7 @@ describe('global settings (task 326)', () => {
     expect(block).toContain('data-setting="task_types.research.write_paths"');
     expect(block).toContain('docs/proposals/**');
     expect(block).toContain('data-setting="task_types.design.approval"');
-    expect(block).not.toContain('data-setting="modes.dev.model"');
+    expect(block).not.toContain('data-setting="models.dev.claude.model"');
     // No run mode of their own: no research/design rows anywhere in the settings.
     expect(html).not.toMatch(/data-setting="(?!task_types\.)[a-z_]+\.(research|design)\./);
     // Basic leaves the block out (none of its keys is basic).

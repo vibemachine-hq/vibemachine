@@ -609,8 +609,8 @@ export class RunService {
       /** A controller under `controllers.allow_all` (task VM-290): may start anyway (`force`) like the owner. */
       trusted?: boolean;
       /**
-       * An interactive controller/chat session (task 360) instead of a work run: dev config (model, resources,
-       * network), no task, and the first user message after the assembled context.
+       * An interactive controller/chat session (task 360) instead of a work run: dev config (resources, network; the
+       * model from its own row of the model table, VM-1675), no task, and the first user message after the assembled context.
        */
       interactive?: {
         mode: 'controller' | 'chat';
@@ -842,6 +842,8 @@ export class RunService {
       chosen ??
       chooseModel({
         mode: profileMode,
+        // Controller sessions and chats take their own row of the model table (VM-1675).
+        session: interactive?.mode,
         config,
         task: task ?? null,
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),

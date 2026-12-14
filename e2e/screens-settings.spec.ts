@@ -1867,10 +1867,11 @@ test('settings: model picker and renames', async ({ page }, info) => {
     'model picker: search, custom id with a warning, saved; New chat lists the chosen provider (task 560)',
     async () => {
       const w = watch(page);
-      await page.goto(`${base()}/settings`);
+      // A cell of the model table (VM-1675) outside the Basic rows: the link opens it.
+      await page.goto(`${base()}/settings?setting=models.test.claude.model`);
       await settle(page);
-      const row = page.locator('[data-setting="modes.test.model"]');
-      const box = row.getByRole('combobox', { name: 'Model (test runs)' });
+      const row = page.locator('[data-setting="models.test.claude.model"]');
+      const box = row.getByRole('combobox', { name: 'Model (test, Claude)' });
       await box.click();
       const list = row.getByRole('listbox');
       // Opening lists every model of the provider, the current one marked.
@@ -1888,9 +1889,9 @@ test('settings: model picker and renames', async ({ page }, info) => {
           .poll(async () =>
             page.evaluate(async () => {
               const c = (await (await fetch('/api/v1/config')).json()) as {
-                data: { modes?: { test?: { model?: unknown } } };
+                data: { models?: { test?: { claude?: { model?: unknown } } } };
               };
-              return c.data.modes?.test?.model ?? null;
+              return c.data.models?.test?.claude?.model ?? null;
             }),
           )
           .toBe(v);
@@ -2074,16 +2075,17 @@ test('settings: model picker and renames', async ({ page }, info) => {
     expect(w.problems, 'secret/token rename: errors').toEqual([]);
   });
 
-  await step(page, 'model picker in policy rules, provider profiles and a task’s model override (VM-100)', async () => {
+  await step(page, 'model picker in policy rules, the model table and a task’s model override (VM-100)', async () => {
     const w = watch(page);
     const config = () =>
       page.evaluate(async () => {
         const c = (await (await fetch('/api/v1/config')).json()) as {
           data: {
-            model_policy?: { rules?: { set: { model?: string } }[]; providers?: Record<string, { model: string }> };
+            model_policy?: { rules?: { set: { model?: string } }[] };
+            models?: { dev?: Record<string, { model?: string }> };
           };
         };
-        return c.data.model_policy ?? null;
+        return { rules: c.data.model_policy?.rules, dev: c.data.models?.dev };
       });
     await page.goto(`${base()}/settings?setting=model_policy.rules`);
     await settle(page);
@@ -2095,24 +2097,25 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await expect(rules.getByRole('option', { name: /claude-sonnet-5-5/ })).toBeVisible();
     await model.press('Enter');
     await expect(model).toHaveValue('claude-sonnet-5-5');
-    const profile = page.locator('[data-setting="model_policy.providers.codex.model"]');
-    const codex = profile.getByRole('combobox', { name: 'Model when switching to codex' });
+    // The Codex column of the model table's dev row (VM-1675).
+    const profile = page.locator('[data-setting="models.dev.codex.model"]');
+    const codex = profile.getByRole('combobox', { name: 'Model (dev, Codex)' });
     await expect(codex).toHaveValue('gpt-6-luna');
     await codex.click();
-    // Only Codex models: the provider is the key.
+    // Only Codex models: the provider is the column.
     await expect(profile.getByRole('option', { name: /claude/ })).toHaveCount(0);
     await codex.fill('gpt-5.5');
     await codex.press('Enter');
     await check(page, w, info, 'settings-policy-models');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(async () => (await config())?.rules?.[1]?.set.model).toBe('claude-sonnet-5-5');
-    expect((await config())?.providers?.codex?.model).toBe('gpt-5.5');
+    expect((await config())?.dev?.codex?.model).toBe('gpt-5.5');
     // Back to the defaults (other screens show them).
     const reset = await page.evaluate(async () => {
       const r = await fetch('/api/v1/config', {
         method: 'PATCH',
         headers: { 'content-type': 'application/merge-patch+json' },
-        body: JSON.stringify({ model_policy: null }),
+        body: JSON.stringify({ model_policy: null, models: null }),
       });
       return r.status;
     });

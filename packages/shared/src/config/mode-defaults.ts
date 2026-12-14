@@ -24,7 +24,6 @@ export const MODE_DEFAULT_GROUPS: readonly { path: string; modes: readonly strin
   { path: 'network', modes: SCHEDULED, object: true },
   { path: 'placement', modes: SCHEDULED, object: true },
   { path: 'guards.run', modes: SCHEDULED, object: true },
-  { path: 'limits.fallback', modes: SCHEDULED, object: false },
   // Item kinds rather than modes (VM-1685); `assumption` is a single value of its own, not part of the group.
   { path: 'inbox.auto_resolve_minutes', modes: ['question', 'decision', 'proposal', 'blocked'], object: true },
   {

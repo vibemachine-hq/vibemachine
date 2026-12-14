@@ -80,7 +80,7 @@ export type SettingResult =
 
 /**
  * `/model [model]` and `/effort [level]`: without an argument the current value and the choices; with one the value
- * to store in the project's `controller.*` config (`default` removes the override). A chat's model and effort are
+ * to store in the project's `models.controller.<provider>` cell (VM-1675; `default` removes the override). A chat's model and effort are
  * fixed for its run.
  */
 export function settingCommand(

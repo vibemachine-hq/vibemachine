@@ -30,7 +30,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
       alternation: { test_every_runs: 3, review_gate: false, test_review_threshold: 20 },
       schedule: { mode_windows: { test: ['22:00-06:00'], dev: [] }, work_windows: ['08:00-23:00'] },
       modes: {
-        dev: { min_minutes_for_new_task: 40, warn_before_minutes: 10, effort: 'high' },
+        dev: { min_minutes_for_new_task: 40, warn_before_minutes: 10, max_run_minutes: 120 },
         test: { max_run_minutes: 180, min_minutes_for_new_task: 15 },
         merge: { warn_before_minutes: 15 },
       },
@@ -41,7 +41,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     const { doc, changes } = migrateConfigLayer(layer);
     expect(doc).toEqual({
       schedule: { work_windows: ['08:00-23:00'] },
-      modes: { dev: { effort: 'high' }, test: { max_run_minutes: 180 } },
+      modes: { dev: { max_run_minutes: 120 }, test: { max_run_minutes: 180 } },
       failures: { auto_diagnose: 'notify' },
     });
     expect(changes.map((c) => c.note)).toEqual([
@@ -72,7 +72,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
   });
 
   it('keeps a layer without retired keys as it is (same object), objects stored empty included', () => {
-    const layer = { failures: {}, modes: { dev: { effort: 'low' } } };
+    const layer = { failures: {}, modes: { dev: { max_run_minutes: 60 } } };
     const r = migrateConfigLayer(layer);
     expect(r.doc).toBe(layer);
     expect(r.changes).toEqual([]);
@@ -226,17 +226,21 @@ describe('migrateConfigLayer (VM-1601)', () => {
     };
     expect(validateConfigOverrides(layer).ok).toBe(true);
     const { doc, changes } = migrateConfigLayer(layer);
+    // The model table (VM-1675) takes the efforts left (no provider left in their profile: both columns) and the codex
+    // profile (the rows whose provider is not codex); the fallback provider goes.
+    const high = { effort: 'high' };
     expect(doc).toEqual({
-      modes: {
-        dev: { effort: 'high' },
-        test: { provider: 'codex' },
+      modes: { test: { provider: 'codex' } },
+      models: {
+        dev: { claude: high, codex: { effort: 'high', model: 'gpt-5.5' } },
+        chat: { claude: high, codex: { effort: 'high', model: 'gpt-5.5' } },
+        controller: { claude: { effort: 'low' }, codex: { effort: 'low', model: 'gpt-5.5' } },
+        merge: { codex: { model: 'gpt-5.5' } },
       },
       // Research and design are task types of dev runs (VM-1840): the variants left move to their rules.
       task_types: { design: { variants: [{ name: 'a', provider: 'claude' }] } },
-      controller: { effort: 'low' },
-      limits: { fallback: { test: 'claude' }, on_limit: 'fallback' },
+      limits: { on_limit: 'fallback' },
       model_policy: {
-        providers: { codex: { model: 'gpt-5.5' } },
         rules: [
           { when: { providers: ['claude'] }, set: { effort: 'high' }, reason: 'both' },
           { when: { modes: ['test'] }, set: { model: 'claude-opus-5-5' }, reason: 'kept' },
@@ -259,6 +263,10 @@ describe('migrateConfigLayer (VM-1601)', () => {
       'model_policy.rules',
       'model_policy.rules',
       'modes.design.variants',
+      'modes.dev.effort',
+      'controller.effort',
+      'model_policy.providers.codex',
+      'limits.fallback.test',
     ]);
     const notes = changes.map((c) => c.note);
     expect(notes).toContain(
@@ -273,7 +281,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(migrateConfigLayer(doc).changes).toEqual([]);
     const { config } = resolveConfig({ global: layer as never });
     expect(config.modes.dev.provider).toBe('claude');
-    expect(Object.keys(config.model_policy.providers)).toEqual(['claude', 'codex']);
+    expect(Object.keys(config.models.dev)).toEqual(['claude', 'codex']);
   });
 
   it('drops registry.* with one notice and no values: the registry is the role and its row (VM-1695)', () => {
@@ -523,10 +531,10 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
 describe('context thresholds (VM-1679)', () => {
   it('controller.refresh_after(_tokens) → the controllers context warning, tokens first, with notes', () => {
     const { doc, changes } = migrateConfigLayer({
-      controller: { refresh_after: 0.7, refresh_after_tokens: 250_000, effort: 'high' },
+      controller: { refresh_after: 0.7, refresh_after_tokens: 250_000, provider: 'codex' },
     });
     expect(doc).toEqual({
-      controller: { effort: 'high' },
+      controller: { provider: 'codex' },
       context_limits: { controller: { warn: 250_000 }, global_controller: { warn: 250_000 } },
     });
     expect(changes.map((c) => c.key)).toEqual(['controller.refresh_after', 'controller.refresh_after_tokens']);
@@ -655,7 +663,7 @@ describe('research and design mode keys (VM-1840)', () => {
   it('move to task_types, a model rule and type guards; the other per-mode copies go; a notice each', () => {
     const layer = {
       modes: {
-        dev: { effort: 'high' },
+        dev: { max_run_minutes: 90 },
         research: { enabled: false, model: 'claude-sonnet-5-5', write_paths: ['notes/**'], max_tasks: 5 },
         design: { approval: 'controller', concurrency: 2, task_types: ['design'], max_run_minutes: 45 },
       },
@@ -675,7 +683,7 @@ describe('research and design mode keys (VM-1840)', () => {
     };
     const { doc, changes } = migrateConfigLayer(layer);
     expect(doc).toEqual({
-      modes: { dev: { effort: 'high' } },
+      modes: { dev: { max_run_minutes: 90 } },
       task_types: {
         research: { write_paths: ['notes/**'], max_tasks: 5, guards: { tasks_created: 20, self_raise_max: 80 } },
         // The same layer's `task_types.design.approval` wins.
@@ -742,7 +750,67 @@ describe('research and design mode keys (VM-1840)', () => {
   });
 
   it('a layer without research or design keys is left as it is', () => {
-    const layer = { modes: { dev: { effort: 'low' } }, network: { default: { policy: 'full' } } };
+    const layer = { modes: { dev: { max_run_minutes: 90 } }, network: { default: { policy: 'full' } } };
     expect(migrateConfigLayer(layer)).toEqual({ doc: layer, changes: [] });
+  });
+});
+
+describe('model table (VM-1675)', () => {
+  it('moves mode and controller models into the cell of the provider the layer names, with a note each', () => {
+    const { doc, changes } = migrateConfigLayer({
+      modes: { dev: { provider: 'codex', model: 'gpt-5.5', effort: 'high', max_run_minutes: 90 } },
+      controller: { model: 'claude-sonnet-5-5' },
+    });
+    expect(doc).toEqual({
+      modes: { dev: { provider: 'codex', max_run_minutes: 90 } },
+      models: {
+        dev: { codex: { model: 'gpt-5.5', effort: 'high' } },
+        // A chat ran on the dev profile.
+        chat: { codex: { model: 'gpt-5.5', effort: 'high' } },
+        // No provider in the layer: the model's own provider.
+        controller: { claude: { model: 'claude-sonnet-5-5' } },
+      },
+    });
+    expect(changes.map((c) => c.note)).toEqual([
+      "`modes.dev.model` gpt-5.5 → `models.dev.codex.model` and `models.chat.codex.model` (the model table holds every mode's model and effort, VM-1675)",
+      "`modes.dev.effort` high → `models.dev.codex.effort` and `models.chat.codex.effort` (the model table holds every mode's model and effort, VM-1675)",
+      "`controller.model` claude-sonnet-5-5 → `models.controller.claude.model` (the model table holds every mode's model and effort, VM-1675)",
+    ]);
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+  });
+
+  it('a cell the layer sets wins; provider profiles fill the other column; the fallback provider goes', () => {
+    const { doc, changes } = migrateConfigLayer({
+      modes: { test: { model: 'claude-opus-5-5' } },
+      models: { test: { claude: { model: 'claude-haiku-5-5' } } },
+      model_policy: { providers: { codex: { model: 'gpt-5.5', effort: 'low' } } },
+      limits: { on_limit: 'fallback', fallback: { dev: 'codex', test: 'none' } },
+    });
+    const codex = { model: 'gpt-5.5', effort: 'low' };
+    expect(doc).toEqual({
+      models: {
+        test: { claude: { model: 'claude-haiku-5-5' }, codex },
+        dev: { codex },
+        merge: { codex },
+        controller: { codex },
+        chat: { codex },
+      },
+      limits: { on_limit: 'fallback' },
+    });
+    const notes = changes.map((c) => c.note);
+    expect(notes[0]).toBe('`modes.test.model` claude-opus-5-5 dropped: `models.test` is set in the same layer');
+    expect(notes).toContain(
+      '`model_policy.providers.codex` {"model":"gpt-5.5","effort":"low"} → the codex cells of `models` (dev, test, merge, controller, chat) (the model table holds every mode\'s model and effort, VM-1675)',
+    );
+    expect(notes).toContain(
+      "`limits.fallback.test` none dropped: with `limits.on_limit` fallback every mode now falls back to the other provider's cell of `models` (VM-1675)",
+    );
+    expect(changes.find((c) => c.key === 'limits.fallback.dev')?.use).toBeNull();
+    // Read like a stored layer: the effective table has the moved cells, the rest from the defaults.
+    const { config } = resolveConfig({ global: { modes: { dev: { model: 'claude-sonnet-5-5' } } } as never });
+    expect(config.models.dev.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(config.models.chat.claude.model).toBe('claude-sonnet-5-5');
+    expect(config.models.dev.codex).toEqual(DEFAULT_CONFIG.models.dev.codex);
   });
 });

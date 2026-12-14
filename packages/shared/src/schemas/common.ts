@@ -148,6 +148,12 @@ export const PROVIDERS = ['claude', 'codex'] as const;
 export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
 
+/** The other provider (VM-1675: the limit fallback's column of the model table), or null for an unknown one. */
+export function otherProvider(provider: string): Provider | null {
+  if (!(PROVIDERS as readonly string[]).includes(provider)) return null;
+  return PROVIDERS.find((p) => p !== provider) ?? null;
+}
+
 /**
  * Provider ids as people read them (VM-734, VM-1832): every UI label and message names a provider through this map
  * or {@link providerName}, so a new provider gets its name in one place (the `Record<Provider, …>` type insists).

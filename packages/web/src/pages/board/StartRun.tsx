@@ -394,7 +394,8 @@ export function StartRunDialog({
             {p ? (
               <>
                 <span className="font-mono text-[12px] break-all text-tx">{`${p.provider} · ${p.model} · ${p.effort}`}</span>
-                {p.model_reason && p.model_reason !== 'mode profile' ? (
+                {/* The plain cell of the model table (VM-1675; `mode profile` before it) needs no line. */}
+                {p.model_reason && p.model_reason !== 'mode profile' && !p.model_reason.startsWith('model table (') ? (
                   <span className="block text-[12px] break-words text-tx3">{p.model_reason}</span>
                 ) : null}
               </>

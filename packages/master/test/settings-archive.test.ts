@@ -79,7 +79,7 @@ async function seed(): Promise<void> {
     allowed_projects: ['shop'],
   });
   expect(alerts.status, JSON.stringify(alerts.body)).toBe(201);
-  expect((await call('PATCH', '/config', { modes: { dev: { effort: 'low' } } })).status).toBeLessThan(300);
+  expect((await call('PATCH', '/config', { models: { dev: { claude: { effort: 'low' } } } })).status).toBeLessThan(300);
   expect((await call('PUT', '/prompts/house-rules', { body: 'Be brief.\n' })).status).toBe(200);
   expect((await call('POST', '/skills', { content: SKILL })).status).toBe(201);
   db.repos.pipelines.create({
@@ -104,7 +104,7 @@ describe('master settings export / import (VM-1543)', () => {
     const archive = res.body;
     expect(JSON.stringify(archive)).not.toContain(KEY_VALUE);
     expect(archive.secrets).toEqual([{ name: 'ANTHROPIC_KEY', where: ['integration gem', 'pipeline nightly-check'] }]);
-    expect(archive.config).toMatchObject({ modes: { dev: { effort: 'low' } } });
+    expect(archive.config).toMatchObject({ models: { dev: { claude: { effort: 'low' } } } });
     const gem = archive.entities.integrations.find((i) => i.name === 'gem')!;
     expect(gem).toMatchObject({ provider: 'claude', auth: { method: 'token', secret: 'ANTHROPIC_KEY' } });
     expect(gem.account).toMatchObject({ priority: 5, color: 3 });
@@ -120,7 +120,10 @@ describe('master settings export / import (VM-1543)', () => {
     expect(dry.status).toBe(201);
     expect(dry.body.missing_secrets).toEqual(['ANTHROPIC_KEY']);
     // The account pool order is config (by name) and comes along.
-    expect(dry.body.config).toEqual(['limits.account_order: (unset) → ["gem"]', 'modes.dev.effort: (unset) → "low"']);
+    expect(dry.body.config).toEqual([
+      'limits.account_order: (unset) → ["gem"]',
+      'models.dev.claude.effort: (unset) → "low"',
+    ]);
     const item = (r: SettingsImportResult, name: string) => r.items.find((i) => i.name === name);
     expect(item(dry.body, 'gem')).toMatchObject({
       action: 'skipped',
@@ -145,7 +148,7 @@ describe('master settings export / import (VM-1543)', () => {
     // Restricted to a project this master does not have yet: disabled, unrestricted until the owner sets it.
     expect(integrations.find((i) => i.name === 'shop-alerts')).toMatchObject({ enabled: false, allowed_projects: [] });
     expect(dst.db.repos.accounts.getByName('gem')).toMatchObject({ priority: 5, color: 3, secret: 'ANTHROPIC_KEY' });
-    expect(dst.db.repos.config.get()?.data).toMatchObject({ modes: { dev: { effort: 'low' } } });
+    expect(dst.db.repos.config.get()?.data).toMatchObject({ models: { dev: { claude: { effort: 'low' } } } });
     expect((await dst.call<{ body: string }>('GET', '/prompts/house-rules')).body.body).toBe('Be brief.\n');
     expect(dst.db.repos.skills.byName(null, 'changelog')).toBeTruthy();
     const pipes = (await dst.call<{ items: { name: string; enabled: boolean }[] }>('GET', '/pipelines')).body.items;

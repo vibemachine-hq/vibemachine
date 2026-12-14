@@ -3,13 +3,15 @@
  * AccountService.observe), `limits.on_limit` decides what happens next:
  *
  *   - `wait` (default): the scheduler retries; placement finds no usable account until the reset. When the earliest
- *     reset is more than `wait.max_hours` away, `wait.then` applies: `fallback` lets runs use `limits.fallback.<mode>`,
+ *     reset is more than `wait.max_hours` away, `wait.then` applies: `fallback` lets runs use the other provider,
  *     `ask` asks the owner (below).
- *   - `fallback`: runs switch to `limits.fallback.<mode>` while the provider has no usable account (model policy).
+ *   - `fallback`: runs switch to the other provider's `models.<mode>` cell while the provider has no usable account
+ *     (model policy, VM-1675).
  *   - `ask`: one open `limit` inbox item per project and provider: wait for the reset, or use the fallback provider
  *     until then (answer `fallback`).
  */
 import {
+  otherProvider,
   resolveConfig,
   type Config,
   type ConfigOverrides,
@@ -95,7 +97,8 @@ export class LimitPolicy {
       .find((i) => i.type === 'limit' && MARKER.exec(i.context)?.[1] === run.provider);
     if (open) return open;
     const mode = run.mode === 'test' || run.mode === 'merge' ? run.mode : 'dev';
-    const fallback = config.limits.fallback[mode];
+    // The fallback is the other provider's cell of the model table (VM-1675).
+    const fallback = otherProvider(run.provider);
     const until = new Date(reset).toISOString();
     const item = this.opts.repos.inbox.create({
       project_id: project.id,
@@ -104,15 +107,11 @@ export class LimitPolicy {
       context:
         `Runs of ${project.name} need ${run.provider}; every ${run.provider} account it may use hit its usage limit. ` +
         `The earliest reset is ${until}.` +
-        (fallback !== 'none' && fallback !== run.provider
-          ? ` Answer **fallback** to run ${mode} work on ${fallback} until then.`
-          : '') +
+        (fallback ? ` Answer **fallback** to run ${mode} work on ${fallback} until then.` : '') +
         `\n\n<!-- vibem-limit:${run.provider}:${until} -->`,
       options: [
         { key: 'wait', label: 'Wait for the reset' },
-        ...(fallback !== 'none' && fallback !== run.provider
-          ? [{ key: 'fallback', label: `Use ${fallback} until the reset` }]
-          : []),
+        ...(fallback ? [{ key: 'fallback', label: `Use ${fallback} until the reset` }] : []),
       ],
       default_option: 'wait',
       urgency: 'normal',

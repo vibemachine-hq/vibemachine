@@ -27,18 +27,18 @@ const project = {
 const doc = {
   layer: 'project',
   project_id: P,
-  data: { modes: { dev: { model: 'claude-sonnet-5-5' } } },
+  data: { models: { dev: { claude: { model: 'claude-sonnet-5-5' } } } },
   version: 3,
   updated_at: new Date().toISOString(),
   effective: { controllers: { allow_approvals: false, allow_approvals_until: null } },
   explain: [
     {
-      path: 'modes.dev.model',
+      path: 'models.dev.claude.model',
       value: 'claude-sonnet-5-5',
       source: 'project',
       overridden: [{ source: 'default', value: 'claude-opus-5-5' }],
     },
-    { path: 'modes.dev.effort', value: 'medium', source: 'default', overridden: [] },
+    { path: 'models.dev.claude.effort', value: 'medium', source: 'default', overridden: [] },
     { path: 'budget.daily_usd', value: 5, source: 'global', overridden: [{ source: 'default', value: null }] },
     { path: 'controllers.allow_approvals', value: false, source: 'default', overridden: [] },
     { path: 'mcp.dev', value: ['context7', 'linear'], source: 'project', overridden: [] },
@@ -221,7 +221,7 @@ describe('project settings (task 70)', () => {
     expect(html).not.toContain('Modes &amp; models'); // the old config sections are General's groups now
     expect(html).toContain('Danger zone');
     expect(html).toContain('SH');
-    expect(html).toContain('href="/projects/shop/settings?setting=modes.dev.model"');
+    expect(html).toContain('href="/projects/shop/settings?setting=models.dev.claude.model"');
     expect(html).toContain('title="Project overrides">1</span>');
   });
 
@@ -238,7 +238,7 @@ describe('project settings (task 70)', () => {
   it('settings in intent groups: overridden here with Reset to inherited, inherited from platform links (task 550)', () => {
     const html = render('/projects/shop/settings');
     expect(html).toContain('How agents work');
-    expect(html).toContain('Model (dev runs)');
+    expect(html).toContain('Model (dev, Claude)');
     expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
     expect(html).toMatch(/line-through[^>]*>claude-opus-5-5/);
     expect(html).toContain('overridden here');

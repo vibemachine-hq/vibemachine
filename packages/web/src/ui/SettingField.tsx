@@ -1254,8 +1254,8 @@ function JsonInput({
 /** The provider a model/effort control belongs to: `providerPath`, else the sibling `provider` key. */
 function providerFor(path: string, control: SettingControl, ctx: SettingContext): Provider | null {
   const named = control.kind === 'model' ? control.providerPath : undefined;
-  // `model_policy.providers.<p>.*`: the provider is the key itself (task VM-100).
-  const fromPath = /^model_policy\.providers\.([^.]+)\./.exec(path)?.[1];
+  // A cell of the model table (`models.<row>.<provider>.*`, VM-1675): the provider is the column itself.
+  const fromPath = /^models\.[^.]+\.([^.]+)\./.exec(path)?.[1];
   const p = named
     ? (PROVIDERS as readonly string[]).includes(named)
       ? named
@@ -1876,7 +1876,7 @@ export function SettingField({
               <>
                 <dt className="text-tx3">Related</dt>
                 <dd className="flex flex-wrap gap-x-2">
-                  {/* Links to the key on this page (VM-734); a pattern (`limits.fallback.*`) stays text. */}
+                  {/* Links to the key on this page (VM-734); a pattern (`models.*.*.model`) stays text. */}
                   {meta.related.map((r) =>
                     r.includes('*') ? (
                       <span key={r} className="font-mono">

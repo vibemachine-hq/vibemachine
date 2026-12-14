@@ -1,11 +1,11 @@
 /**
- * Fallback readiness (VM-1655, proposal VM-1597 §3.1 change 4) in Settings › Limits: a fallback provider
- * (`limits.fallback.<mode>`) only helps where one of its accounts can run. A vault-backed account runs on every node, a
+ * Fallback readiness (VM-1655, proposal VM-1597 §3.1 change 4) in Settings › Limits: a fallback provider (the other
+ * provider of a mode's, with its cell of the model table, VM-1675) only helps where one of its accounts can run. A vault-backed account runs on every node, a
  * node login only on the nodes it is logged in on. Warns when the fallback provider can run on fewer than half of the
  * nodes — the configured codex fallback ran once in 12 days because its account was logged in on one node only.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Account, Node } from '@vibem/shared';
+import { otherProvider, type Account, type Node } from '@vibem/shared';
 import { TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
@@ -28,6 +28,24 @@ type AccountLike = Pick<Account, 'provider' | 'state' | 'secret' | 'nodes'> & {
 
 /** Accounts that can take a run at all (not switched off, not invalid). */
 const serviceable = (a: AccountLike) => a.enabled !== false && (a.state === 'ok' || a.state === 'limited');
+
+/**
+ * The fallback provider per work mode (VM-1675): the other provider of the mode's, when a limit may switch runs at all
+ * (`limits.on_limit` fallback, or `wait.then` fallback); none otherwise.
+ */
+export function fallbackByMode(
+  onLimit: unknown,
+  waitThen: unknown,
+  providers: Readonly<Record<string, unknown>>,
+): Record<string, string> {
+  if (onLimit !== 'fallback' && !(onLimit === 'wait' && waitThen === 'fallback')) return {};
+  const out: Record<string, string> = {};
+  for (const [mode, provider] of Object.entries(providers)) {
+    const other = typeof provider === 'string' ? otherProvider(provider) : null;
+    if (other) out[mode] = other;
+  }
+  return out;
+}
 
 /** The fallback providers that can run on fewer than half of the nodes (none without nodes). */
 export function fallbackGaps(

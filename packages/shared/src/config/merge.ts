@@ -6,7 +6,7 @@ import {
   RUN_LEFTOVER_GRACE_MINUTES,
   runTimings,
 } from '../constants.js';
-import { isRemovedProvider, REMOVED_PROVIDERS } from '../schemas/common.js';
+import { isRemovedProvider, modelProvider, PROVIDERS, REMOVED_PROVIDERS, type Provider } from '../schemas/common.js';
 import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
 import {
@@ -613,6 +613,166 @@ function migrateRemovedProviders(out: Record<string, unknown>, changes: ConfigLa
   return next;
 }
 
+/** The rows of the model table (VM-1675): the session modes. */
+const TABLE_ROWS = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
+const isProvider = (v: unknown): v is Provider => typeof v === 'string' && (PROVIDERS as readonly string[]).includes(v);
+
+/**
+ * The model table (VM-1675): a layer's `modes.<mode>.model|effort` and `controller.model|effort` move into the
+ * `models.<mode>.<provider>` cell of the provider the same layer names (else the model's provider, else both columns);
+ * `model_policy.providers.<p>` (the profile a run switched to) fills the `<p>` cells this layer leaves unset in the rows
+ * whose provider is another (the layer's, else claude, the default); `limits.fallback` goes — the fallback is the
+ * other provider's cell. A cell the layer already sets wins. One note per moved or dropped key.
+ */
+function migrateModelTable(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const profileKeys = (v: unknown) => isPlainObject(v) && ('model' in v || 'effort' in v);
+  const modes = isPlainObject(out.modes) ? out.modes : null;
+  const policy = isPlainObject(out.model_policy) ? out.model_policy : null;
+  const limits = isPlainObject(out.limits) ? out.limits : null;
+  const moving =
+    (modes !== null && Object.values(modes).some(profileKeys)) ||
+    profileKeys(out.controller) ||
+    (policy !== null && 'providers' in policy) ||
+    (limits !== null && 'fallback' in limits);
+  if (!moving) return out;
+  const own = isPlainObject(out.models) ? out.models : {};
+  const added: Record<string, Record<string, Record<string, unknown>>> = {};
+  const isSet = (row: string, p: string, field: string) => {
+    const r = own[row];
+    const cell = isPlainObject(r) ? r[p] : undefined;
+    return (isPlainObject(cell) && field in cell) || added[row]?.[p]?.[field] !== undefined;
+  };
+  const put = (row: string, p: string, field: string, value: unknown) => {
+    ((added[row] ??= {})[p] ??= {})[field] = value;
+  };
+  /**
+   * Moves `model`/`effort` of one profile (`modes.dev`, `controller`) into its rows (`modes.dev` also into `chat`: a
+   * chat ran on the dev profile); the rest of the profile stays.
+   */
+  const moveProfile = (
+    key: string,
+    rows: readonly string[],
+    profile: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const columns: readonly Provider[] = isProvider(profile.provider)
+      ? [profile.provider]
+      : typeof profile.model === 'string' && modelProvider(profile.model)
+        ? [modelProvider(profile.model)!]
+        : PROVIDERS;
+    const rest: Record<string, unknown> = { ...profile };
+    for (const field of ['model', 'effort'] as const) {
+      if (!(field in profile)) continue;
+      const value = profile[field];
+      delete rest[field];
+      const uses: string[] = [];
+      for (const row of rows) {
+        for (const p of columns) {
+          if (isSet(row, p, field)) continue;
+          put(row, p, field, value);
+          uses.push(`models.${row}.${p}.${field}`);
+        }
+      }
+      const from = `${key}.${field}`;
+      changes.push({
+        key: from,
+        value,
+        use: uses[0] ?? null,
+        note: uses.length
+          ? `\`${from}\` ${shown(value)} → ${uses.map((u) => `\`${u}\``).join(' and ')} (${TABLE_WHY})`
+          : `\`${from}\` ${shown(value)} dropped: \`models.${rows[0]}\` is set in the same layer`,
+      });
+    }
+    return rest;
+  };
+  let next: Record<string, unknown> = { ...out };
+  if (modes) {
+    const moved: Record<string, unknown> = { ...modes };
+    for (const row of ['dev', 'test', 'merge'] as const) {
+      const profile = modes[row];
+      if (isPlainObject(profile) && profileKeys(profile))
+        moved[row] = moveProfile(`modes.${row}`, row === 'dev' ? ['dev', 'chat'] : [row], profile);
+    }
+    next.modes = moved;
+  }
+  if (isPlainObject(out.controller) && profileKeys(out.controller)) {
+    next.controller = moveProfile('controller', ['controller'], out.controller);
+  }
+  if (policy && 'providers' in policy) {
+    const { providers, ...rest } = policy;
+    next.model_policy = rest;
+    const rowProvider = (row: string): string => {
+      const profile = row === 'controller' ? out.controller : row === 'chat' ? modes?.dev : modes?.[row];
+      return isPlainObject(profile) && isProvider(profile.provider) ? profile.provider : 'claude';
+    };
+    for (const [p, profile] of Object.entries(isPlainObject(providers) ? providers : {})) {
+      const key = `model_policy.providers.${p}`;
+      if (!isProvider(p) || !isPlainObject(profile)) {
+        changes.push({
+          key,
+          value: profile,
+          use: null,
+          note: `\`${key}\` ${shown(profile)} dropped: the setting is gone`,
+        });
+        continue;
+      }
+      const filled: string[] = [];
+      for (const row of TABLE_ROWS) {
+        if (rowProvider(row) === p) continue;
+        for (const field of ['model', 'effort'] as const) {
+          if (!(field in profile) || isSet(row, p, field)) continue;
+          put(row, p, field, profile[field]);
+          if (!filled.includes(row)) filled.push(row);
+        }
+      }
+      changes.push({
+        key,
+        value: profile,
+        use: filled.length ? `models.${filled[0]}.${p}` : null,
+        note: filled.length
+          ? `\`${key}\` ${shown(profile)} → the ${p} cells of \`models\` (${filled.join(', ')}) (${TABLE_WHY})`
+          : `\`${key}\` ${shown(profile)} dropped: the ${p} cells of \`models\` are set (${TABLE_WHY})`,
+      });
+    }
+    if (isPlainObject(providers) && Object.keys(providers).length === 0) {
+      changes.push({
+        key: 'model_policy.providers',
+        value: providers,
+        use: null,
+        note: '`model_policy.providers` {} dropped',
+      });
+    }
+  }
+  if (limits && 'fallback' in limits) {
+    const { fallback, ...rest } = limits;
+    next.limits = rest;
+    const entries = isPlainObject(fallback) ? Object.entries(fallback) : [['', fallback] as const];
+    for (const [mode, value] of entries) {
+      const key = mode ? `limits.fallback.${mode}` : 'limits.fallback';
+      changes.push({
+        key,
+        value,
+        use: null,
+        note:
+          value === 'none'
+            ? `\`${key}\` none dropped: with \`limits.on_limit\` fallback every mode now falls back to the other provider's cell of \`models\` (VM-1675)`
+            : `\`${key}\` ${shown(value)} dropped: the limit fallback is the other provider's cell of \`models\` (VM-1675)`,
+      });
+    }
+  }
+  if (Object.keys(added).length) {
+    const models: Record<string, unknown> = { ...own };
+    for (const [row, cells] of Object.entries(added)) {
+      const r: Record<string, unknown> = isPlainObject(own[row]) ? { ...own[row] } : {};
+      for (const [p, cell] of Object.entries(cells)) r[p] = { ...(isPlainObject(r[p]) ? r[p] : {}), ...cell };
+      models[row] = r;
+    }
+    next = { ...next, models };
+  }
+  return next;
+}
+
+const TABLE_WHY = "the model table holds every mode's model and effort, VM-1675";
+
 /**
  * The controller refresh threshold (`controller.refresh_after_tokens`, else `controller.refresh_after`, task VM-78) is
  * the controllers' context warning since VM-1679: `context_limits.controller.warn` and `context_limits.global_controller.warn`
@@ -1102,6 +1262,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateToolKnobs(out, changes);
   out = migrateRemovedProviders(out, changes);
   out = migrateSideModes(out, changes);
+  out = migrateModelTable(out, changes);
   out = migrateNotificationTable(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {

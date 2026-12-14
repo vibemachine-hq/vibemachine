@@ -30,25 +30,27 @@ describe('defaults', () => {
     const c = DEFAULT_CONFIG;
     expect(c.modes.dev).toEqual({
       provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'medium',
       max_run_minutes: 120,
       finish_timeout_minutes: 30,
     });
     expect(c.modes.test).toEqual({
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'low',
       max_run_minutes: 60,
       finish_timeout_minutes: 30,
     });
     expect(c.modes.merge).toEqual({
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'low',
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     });
+    // The model table (VM-1675): every session mode × provider.
+    expect(c.models.dev).toEqual({
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    });
+    expect(c.models.test.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
+    expect(c.models.merge.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
+    expect(Object.keys(c.models)).toEqual(['dev', 'test', 'merge', 'controller', 'chat']);
     // Research and design are task types of dev runs (VM-1840): no mode profile, their rules by type.
     expect(Object.keys(c.modes)).toEqual(['dev', 'test', 'merge']);
     expect(c.task_types.research).toMatchObject({
@@ -62,11 +64,8 @@ describe('defaults', () => {
       concurrency: 1,
       variants: [],
     });
-    expect(c.controller).toEqual({
-      provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'medium',
-    });
+    expect(c.controller).toEqual({ provider: 'claude' });
+    expect(c.models.controller.claude).toEqual({ model: 'claude-opus-5-5', effort: 'medium' });
     expect(c.context_limits.dev).toEqual({ warn: 300_000, critical: 600_000 });
     expect(c.context_limits.controller).toEqual({ warn: 400_000, critical: 700_000 });
     expect(c.context_limits.global_controller.warn).toBe(400_000);
@@ -75,8 +74,7 @@ describe('defaults', () => {
     expect(c.require_test_verification).toBe(true);
     expect(c.stall).toEqual({ limit: 3, cooldown_minutes: 60 });
     expect(c.limits.on_limit).toBe('wait');
-    expect(c.limits.fallback.dev).toBe('codex');
-    expect(c.limits.fallback.test).toBe('none');
+    expect(c.limits).not.toHaveProperty('fallback');
     expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
     expect(c.limits.account_order).toEqual([]);
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
@@ -207,21 +205,19 @@ describe('mergeConfig', () => {
 
 describe('resolveConfig layering and provenance', () => {
   const layers = {
-    global: { modes: { dev: { effort: 'high' as const } }, resources: { limits: { cpus: 3 } } },
-    project: { modes: { dev: { effort: 'low' as const, model: 'claude-sonnet-5-5' } }, gates: ['deploy'] },
+    global: { models: { dev: { claude: { effort: 'high' as const } } }, resources: { limits: { cpus: 3 } } },
+    project: {
+      models: { dev: { claude: { effort: 'low' as const, model: 'claude-sonnet-5-5' } } },
+      gates: ['deploy'],
+    },
     mode: { resources: { limits: { memory_mb: 4096 } } },
-    task: { modes: { dev: { effort: 'max' as const } } },
+    task: { models: { dev: { claude: { effort: 'max' as const } } } },
   };
 
   it('applies global → project → mode → task', () => {
     const { config } = resolveConfig(layers);
-    expect(config.modes.dev).toEqual({
-      provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'max',
-      max_run_minutes: 120,
-      finish_timeout_minutes: 30,
-    });
+    expect(config.models.dev.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'max' });
+    expect(config.models.dev.codex).toEqual(DEFAULT_CONFIG.models.dev.codex);
     expect(config.resources).toEqual({
       limits: { memory_mb: 4096, cpus: 3, pids: 4096, disk_gb: 20, gpu: null },
       requests: DEFAULT_CONFIG.resources.requests,
@@ -234,8 +230,8 @@ describe('resolveConfig layering and provenance', () => {
   it('explains every leaf with its source and overridden values', () => {
     const { explain } = resolveConfig(layers);
     const byPath = new Map(explain.map((e) => [e.path, e]));
-    expect(byPath.get('modes.dev.effort')).toEqual({
-      path: 'modes.dev.effort',
+    expect(byPath.get('models.dev.claude.effort')).toEqual({
+      path: 'models.dev.claude.effort',
       value: 'max',
       source: 'task',
       overridden: [
@@ -244,7 +240,7 @@ describe('resolveConfig layering and provenance', () => {
         { source: 'project', value: 'low' },
       ],
     });
-    expect(byPath.get('modes.dev.model')?.source).toBe('project');
+    expect(byPath.get('models.dev.claude.model')?.source).toBe('project');
     expect(byPath.get('resources.limits.cpus')?.source).toBe('global');
     expect(byPath.get('resources.limits.memory_mb')?.source).toBe('mode');
     expect(byPath.get('resources.limits.pids')).toMatchObject({ source: 'default', value: 4096, overridden: [] });
@@ -320,10 +316,13 @@ describe('validation', () => {
   });
 
   it('reports wrong types with dotted paths', () => {
-    const r = validateConfigOverrides({ modes: { dev: { effort: 'turbo', max_run_minutes: -1 } } });
+    const r = validateConfigOverrides({
+      models: { dev: { claude: { effort: 'turbo' } } },
+      modes: { dev: { max_run_minutes: -1 } },
+    });
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.errors.map((e) => e.path).sort()).toEqual(['modes.dev.effort', 'modes.dev.max_run_minutes']);
+    expect(r.errors.map((e) => e.path).sort()).toEqual(['models.dev.claude.effort', 'modes.dev.max_run_minutes']);
   });
 
   it('reports unknown keys with their path', () => {
@@ -374,14 +373,14 @@ describe('validation', () => {
 
 describe('path helpers', () => {
   it('overrideAtPath builds a nested document that validates', () => {
-    const doc = overrideAtPath('modes.dev.effort', 'high');
-    expect(doc).toEqual({ modes: { dev: { effort: 'high' } } });
+    const doc = overrideAtPath('models.dev.claude.effort', 'high');
+    expect(doc).toEqual({ models: { dev: { claude: { effort: 'high' } } } });
     expect(validateConfigOverrides(doc).ok).toBe(true);
   });
 
   it('getConfigPath reads values and returns undefined for missing paths', () => {
-    expect(getConfigPath(DEFAULT_CONFIG, 'modes.test.model')).toBe('claude-sonnet-5-5');
-    expect(getConfigPath(DEFAULT_CONFIG, 'modes.nope.model')).toBeUndefined();
+    expect(getConfigPath(DEFAULT_CONFIG, 'models.test.claude.model')).toBe('claude-sonnet-5-5');
+    expect(getConfigPath(DEFAULT_CONFIG, 'models.nope.claude.model')).toBeUndefined();
   });
 });
 
@@ -430,18 +429,16 @@ describe('explicit null in a layer (task 463)', () => {
   });
 });
 
-describe('enum-keyed records in a layer (task VM-100)', () => {
-  it('a layer sets one provider profile, even one field of it; the rest comes from below', () => {
-    const layer = { model_policy: { providers: { codex: { model: 'gpt-5.5' } } } };
+describe('provider cells in a layer (task VM-100, VM-1675 model table)', () => {
+  it('a layer sets one provider cell, even one field of it; the rest comes from below', () => {
+    const layer = { models: { dev: { codex: { model: 'gpt-5.5' } } } };
     expect(validateConfigOverrides(layer).ok).toBe(true);
-    expect(resolveConfig({ global: layer }).config.model_policy.providers).toEqual({
-      claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
+    expect(resolveConfig({ global: layer }).config.models.dev).toEqual({
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
       codex: { model: 'gpt-5.5', effort: 'medium' },
     });
-    expect(validateConfigOverrides({ model_policy: { providers: { mistral: { model: 'x' } } } }).ok).toBe(false);
-    expect(validateConfigOverrides({ model_policy: { providers: { codex: { model: 'x', extra: 1 } } } }).ok).toBe(
-      false,
-    );
+    expect(validateConfigOverrides({ models: { dev: { mistral: { model: 'x' } } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ models: { dev: { codex: { model: 'x', extra: 1 } } } }).ok).toBe(false);
   });
 });
 

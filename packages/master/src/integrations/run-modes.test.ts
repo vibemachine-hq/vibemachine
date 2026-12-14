@@ -65,13 +65,11 @@ describe('run modes of ai integrations (VM-903)', () => {
         paths({
           // Design variants are dev runs (VM-1840).
           task_types: { design: { variants: [{ provider: 'codex' }, { provider: 'claude' }] } },
-          limits: { fallback: { dev: 'codex', test: 'none' } },
           model_policy: { rules: [{ when: { modes: ['test'] }, set: { provider: 'codex' }, reason: 'r' }] },
         }),
       ).toEqual([
         'modes.dev.provider',
         'controller.provider',
-        'limits.fallback.dev',
         'task_types.design.variants', // codex
         'task_types.design.variants', // claude
         'model_policy.rules',

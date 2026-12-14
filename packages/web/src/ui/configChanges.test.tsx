@@ -196,7 +196,7 @@ describe('RecentChangesPanel and FieldChangeLine (VM-1751)', () => {
   });
 
   it('explains the default value a global revert inherits', () => {
-    expect(defaultValueText('modes.dev.effort')).toBe('medium (default)');
+    expect(defaultValueText('models.dev.claude.effort')).toBe('medium (default)');
     expect(defaultValueText('unknown.path')).toBe('the default');
   });
 

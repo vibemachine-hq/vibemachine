@@ -168,7 +168,6 @@ describe('AccountsPage (task 71)', () => {
         effective: {
           limits: {
             on_limit: 'fallback',
-            fallback: { dev: 'codex', test: 'none' },
             wait: { max_hours: 6, then: 'ask' },
             account_order: ['codex-main'],
           },
@@ -207,7 +206,8 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('>all<');
     expect(html).toContain('aria-label="Move codex-main up"');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>fallback</);
-    expect(html).toContain('dev → codex');
+    // The fallback is the other provider's cell of the model table (VM-1675).
+    expect(html).toContain('Runs switch to the other provider, with its model from the model table.');
     expect(html).toContain('up to 6 h, then ask');
   });
 

@@ -5,7 +5,7 @@
  * bar saves them as one versioned patch. `TextKey` stays for the Notifications section.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Account } from '@vibem/shared';
+import { WORK_MODES, type Account } from '@vibem/shared';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -13,7 +13,7 @@ import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { ParallelismNote } from './WorkCycle.js';
-import { FallbackReadiness } from './FallbackReadiness.js';
+import { FallbackReadiness, fallbackByMode } from './FallbackReadiness.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -136,8 +136,6 @@ export function TextKey({
   );
 }
 
-const FALLBACK_PREFIX = 'limits.fallback.';
-
 export function GeneralSettings({
   rows,
   editing,
@@ -164,10 +162,12 @@ export function GeneralSettings({
             <>
               {/* A fallback provider that can run on too few nodes (VM-1655). */}
               <FallbackReadiness
-                fallback={Object.fromEntries(
-                  rows
-                    .filter((r) => r.path.startsWith(FALLBACK_PREFIX))
-                    .map((r) => [r.path.slice(FALLBACK_PREFIX.length), String(configValue(rows, editing, r.path))]),
+                fallback={fallbackByMode(
+                  configValue(rows, editing, 'limits.on_limit'),
+                  configValue(rows, editing, 'limits.wait.then'),
+                  Object.fromEntries(
+                    WORK_MODES.map((m) => [m, configValue(rows, editing, `modes.${m}.provider`)] as const),
+                  ),
                 )}
               />
               <AccountOrder rows={rows} editing={editing} />

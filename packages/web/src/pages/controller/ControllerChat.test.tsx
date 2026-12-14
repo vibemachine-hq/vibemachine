@@ -175,20 +175,30 @@ describe('controller chat (task 406)', () => {
   it("before the first message: the next session's model chip, the hint before the scope, unbroken inline code (VM-708)", () => {
     expect(
       controllerModel({
-        effective: { controller: { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium' } },
+        effective: {
+          controller: { provider: 'claude' },
+          models: { controller: { claude: { model: 'claude-opus-5-5', effort: 'medium' }, codex: { model: 'gpt-y' } } },
+        },
       }),
     ).toEqual({
       provider: 'claude',
       model: 'claude-opus-5-5',
       effort: 'medium',
     });
-    expect(controllerModel({ effective: { controller: { provider: 'codex', model: 'gpt-x' } } })).toEqual({
+    expect(
+      controllerModel({
+        effective: { controller: { provider: 'codex' }, models: { controller: { codex: { model: 'gpt-x' } } } },
+      }),
+    ).toEqual({
       provider: 'codex',
       model: 'gpt-x',
       effort: null,
     });
     expect(controllerModel(undefined)).toBeUndefined();
     expect(controllerModel({ effective: {} })).toBeUndefined();
+    expect(
+      controllerModel({ effective: { controller: { provider: 'codex' }, models: { controller: {} } } }),
+    ).toBeUndefined();
     const c = new QueryClient();
     c.setQueryData(['controller', 'p'], null);
     const html = renderToString(

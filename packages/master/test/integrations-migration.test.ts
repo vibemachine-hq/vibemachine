@@ -457,9 +457,6 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       error: { details: { reason: 'mode_not_allowed', paths: ['modes.dev.provider'] } },
     });
     expect(dev.body).toContain('no enabled codex integration serves dev runs');
-    const fallback = await api('PATCH', '/config', { limits: { fallback: { test: 'codex' } } });
-    expect(fallback.statusCode).toBe(400);
-    expect(fallback.json()).toMatchObject({ error: { details: { paths: ['limits.fallback.test'] } } });
     const rule = await api('PATCH', '/config', {
       model_policy: { rules: [{ when: { modes: ['merge'] }, set: { provider: 'codex' }, reason: 'r' }] },
     });

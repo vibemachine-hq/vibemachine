@@ -107,12 +107,13 @@ describe('SettingInput over the metadata registry', () => {
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
     expect(at('notifications.digest')).toContain('type="time"');
     expect(at('schedule.quiet_hours')).toContain('type="time"');
-    const effort = at('modes.dev.effort');
+    const effort = at('models.dev.claude.effort');
     expect(effort).toContain('>max</option>');
     expect(effort).not.toContain('>ultra</option>');
-    expect(at('modes.dev.effort', 'medium', 'codex')).toContain('>ultra</option>');
-    expect(at('modes.dev.model')).toContain('role="combobox"');
-    expect(at('modes.dev.model', 'claude-sonnet-5-5')).toContain('Claude Sonnet 5.5');
+    // The column of the model table is the provider (VM-1675).
+    expect(at('models.dev.codex.effort', 'medium')).toContain('>ultra</option>');
+    expect(at('models.dev.claude.model')).toContain('role="combobox"');
+    expect(at('models.dev.claude.model', 'claude-sonnet-5-5')).toContain('Claude Sonnet 5.5');
     expect(at('model_policy.rules')).toContain('Edit as JSON');
     // A nullable number: an explicit on/off in front, "off" shows the null label.
     expect(at('budget.daily_usd', null)).toMatch(/role="switch" aria-checked="false"/);
@@ -212,8 +213,8 @@ describe('SettingField', () => {
     expect(derivedHint('modes.test.max_run_minutes', 3)).toBe(
       'Derived: new tasks until the end (too short for a margin) · no time-left warning',
     );
-    expect(derivedHint('modes.dev.effort', 'high')).toBeNull();
-    expect(field(row({ path: 'modes.dev.effort', value: 'high' }))).not.toContain('Derived:');
+    expect(derivedHint('models.dev.claude.effort', 'high')).toBeNull();
+    expect(field(row({ path: 'models.dev.claude.effort', value: 'high' }))).not.toContain('Derived:');
   });
 
   it('an invalid staged value stays in its box with the message and Undo (VM-282)', () => {
@@ -234,15 +235,15 @@ describe('SettingField', () => {
   });
 
   it('human label, mono key, help button, provenance; Reset only for this layer’s override', () => {
-    const html = field(row({ path: 'modes.dev.effort', value: 'medium' }));
-    expect(html).toContain('Effort (dev runs)');
-    expect(html).toContain('modes.dev.effort');
-    expect(html).toContain('aria-label="Help: Effort (dev runs)"');
+    const html = field(row({ path: 'models.dev.claude.effort', value: 'medium' }));
+    expect(html).toContain('Effort (dev, Claude)');
+    expect(html).toContain('models.dev.claude.effort');
+    expect(html).toContain('aria-label="Help: Effort (dev, Claude)"');
     expect(html).toContain('>default</span>');
     expect(html).not.toContain('>Reset</button>');
     const own = field(
       row({
-        path: 'modes.dev.effort',
+        path: 'models.dev.claude.effort',
         value: 'high',
         source: 'project',
         overridden: [{ source: 'default', value: 'medium' }],

@@ -30,7 +30,7 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
   {
     key: 'models',
     label: 'Modes & models',
-    prefixes: ['modes', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'workflow'],
+    prefixes: ['modes', 'models', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'workflow'],
   },
   { key: 'limits', label: 'Limits & budget', prefixes: ['limits', 'budget', 'stall', 'resources', 'guards'] },
   {
@@ -59,7 +59,7 @@ export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
   {
     key: 'models',
     label: 'Models & policy',
-    prefixes: ['modes', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'stall'],
+    prefixes: ['modes', 'models', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'stall'],
   },
   { key: 'limits', label: 'Limits & budgets', prefixes: ['limits', 'budget', 'resources', 'guards'] },
   { key: 'notifications', label: 'Notifications', prefixes: ['notifications'] },

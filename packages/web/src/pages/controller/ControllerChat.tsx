@@ -481,10 +481,13 @@ export function ControllerChat({
     [open, chat, run, refresh, compact, canCompact, configProject, closed],
   );
   const commands = useMemo(() => slashRegistry(builtins, agentCommands), [builtins, agentCommands]);
+  // The controller row of the model table (VM-1675), in the column of the session's provider (the one the command
+  // checked the value against), else the provider of the next session.
   const setConfig = async (key: 'model' | 'effort', value: string | null) => {
+    const provider = run?.provider || nextModel?.provider || 'claude';
     await api.ops.patchProjectConfig({
       params: { id: configProject! },
-      body: { controller: { [key]: value } } as never,
+      body: { models: { controller: { [provider]: { [key]: value } } } } as never,
     });
     void qc.invalidateQueries({ queryKey: ['projects', configProject, 'config'] });
     void qc.invalidateQueries({ queryKey: ['config'] });
@@ -1044,13 +1047,23 @@ export interface NextModel {
   effort: string | null;
 }
 
-/** The controller's provider, model and effort in an effective config document (VM-708). */
+/**
+ * The controller's provider (`controller.provider`) and its cell of the model table (`models.controller.<provider>`,
+ * VM-1675) in an effective config document (VM-708).
+ */
 export function controllerModel(doc: { effective?: unknown } | undefined): NextModel | undefined {
-  const c = (doc?.effective as { controller?: { provider?: unknown; model?: unknown; effort?: unknown } } | undefined)
-    ?.controller;
+  const eff = doc?.effective as
+    | {
+        controller?: { provider?: unknown };
+        models?: { controller?: Record<string, { model?: unknown; effort?: unknown }> };
+      }
+    | undefined;
+  const provider = eff?.controller?.provider;
+  if (typeof provider !== 'string' || !provider) return undefined;
+  const c = eff?.models?.controller?.[provider];
   if (!c || typeof c.model !== 'string' || !c.model) return undefined;
   return {
-    provider: typeof c.provider === 'string' ? c.provider : '',
+    provider,
     model: c.model,
     effort: typeof c.effort === 'string' && c.effort ? c.effort : null,
   };

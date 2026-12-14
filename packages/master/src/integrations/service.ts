@@ -564,7 +564,7 @@ export class IntegrationService {
 
   /**
    * Config paths that point a mode at a provider whose ai integrations do not serve it (VM-903, SPEC §17.44):
-   * `modes.<m>.provider`, `controller.provider`, `limits.fallback.<m>`, `task_types.design.variants` and
+   * `modes.<m>.provider`, `controller.provider`, `task_types.design.variants` and
    * `model_policy.rules` (`set.provider` for `when.modes`, every scheduled mode when absent).
    */
   modeProviderProblems(config: Config): { path: string; message: string }[] {
@@ -584,9 +584,6 @@ export class IntegrationService {
       check(`modes.${mode}.provider`, profile.provider, mode as RunMode);
     }
     check('controller.provider', config.controller.provider, 'controller');
-    for (const [mode, provider] of Object.entries(config.limits.fallback)) {
-      if (provider !== 'none') check(`limits.fallback.${mode}`, provider, mode as RunMode);
-    }
     for (const v of config.task_types.design.variants) check('task_types.design.variants', v.provider, 'dev');
     for (const rule of config.model_policy.rules) {
       const provider = rule.set.provider;

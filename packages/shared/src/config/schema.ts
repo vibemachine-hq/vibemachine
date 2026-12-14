@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SESSION_MODES, WORK_MODES } from '../schemas/common.js';
-import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
+import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS, type Provider } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
@@ -291,10 +291,11 @@ const byRunMode = <T extends z.ZodType>(value: T) =>
  */
 function build() {
   const provider = z.enum(PROVIDERS);
+  /** One cell of the model table (VM-1675): the model and effort a provider's runs of a mode use. */
+  const modelCell = obj({ model: z.string().min(1), effort: z.enum(EFFORTS) });
   const runProfile = obj({
+    /** The provider runs of the mode use; its model and effort are the `models.<mode>.<provider>` cell (VM-1675). */
     provider,
-    model: z.string().min(1),
-    effort: z.enum(EFFORTS),
     /**
      * The run's limit. Derived from it (VM-1601, `runTimings`): no new task in the last `min(30, ⌊limit / 4⌋)` minutes
      * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
@@ -339,6 +340,14 @@ function build() {
 
   return obj({
     modes: byMode(runProfile),
+    /**
+     * The model table (VM-1675, owner 2026-12-13): per session mode and provider the model and effort its runs use.
+     * The run's provider picks the column (`modes.<mode>.provider`, `controller.provider`; a chat names its own); a
+     * model rule or a task's `model_override` adjusts one run; the limit fallback uses the other provider's cell.
+     */
+    models: byRunMode(
+      z.strictObject({ claude: modelCell, codex: modelCell } satisfies Record<Provider, typeof modelCell>),
+    ),
     /** Rules by task type (VM-1840): research and design tasks are dev work with their own paths and guards. */
     task_types: obj({
       research: typeRules,
@@ -366,7 +375,7 @@ function build() {
                 .regex(/^[a-z0-9][a-z0-9-]{0,30}$/)
                 .optional(),
               provider,
-              /** Default: the dev model when the provider is dev's, else `model_policy.providers.<provider>`. */
+              /** Default: the `models.dev.<provider>` cell (the design task's own model when it is that provider's). */
               model: z.string().min(1).optional(),
               effort: z.enum(EFFORTS).optional(),
               /** Account names this variant's runs may use (in order); empty = the dev accounts. */
@@ -376,10 +385,9 @@ function build() {
           .max(4),
       }),
     }),
+    /** The provider of controller sessions (project and global); model and effort: `models.controller.<provider>`. */
     controller: obj({
       provider,
-      model: z.string().min(1),
-      effort: z.enum(EFFORTS),
     }),
     /**
      * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
@@ -461,9 +469,8 @@ function build() {
       auto_diagnose: z.enum(AUTO_DIAGNOSE_MODES),
     }),
     limits: obj({
+      /** `fallback`: a run whose provider has no usable account uses the other provider's `models` cell (VM-1675). */
       on_limit: z.enum(ON_LIMIT_POLICIES),
-      /** Fallback provider per mode (`none` = no fallback). */
-      fallback: byMode(z.enum([...PROVIDERS, 'none'])),
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
       /** Account names in selection order. */
       account_order: z.array(z.string().min(1)),
@@ -485,9 +492,9 @@ function build() {
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     /**
-     * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the mode profile's provider/model/effort
-     * for one run; a task's `model_override` wins; a provider without a usable account switches to
-     * `limits.fallback.<mode>` (with `providers.<p>` as its profile) when `limits.on_limit` is `fallback`.
+     * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the `models` cell's provider/model/effort
+     * for one run (a rule's `provider` without `model` takes that provider's cell); a task's `model_override` wins; a
+     * provider without a usable account switches to the other provider's cell when `limits.on_limit` is `fallback`.
      */
     model_policy: obj({
       rules: z
@@ -514,8 +521,6 @@ function build() {
           }),
         )
         .max(50),
-      /** Profile of a provider the policy switches to (fallback or a rule's `provider` without `model`). */
-      providers: z.record(provider, obj({ model: z.string().min(1), effort: z.enum(EFFORTS) })),
     }),
     /**
      * Node labels per mode, and how placement counts the memory of a node's active runs (VM-1311): `reserved` (their
@@ -1324,7 +1329,7 @@ function deepPartial(schema: z.ZodType): z.ZodType {
     );
     return z.strictObject(shape);
   }
-  // A record keyed by an enum (`model_policy.providers`) merges key by key: a layer may set any subset of the keys
+  // A record keyed by an enum merges key by key: a layer may set any subset of the keys
   // and part of a value (task VM-100: one provider's model alone was refused).
   if (schema instanceof z.ZodRecord && schema.keyType instanceof z.ZodEnum) {
     return z.partialRecord(schema.keyType, deepPartial(schema.valueType as z.ZodType));
@@ -1368,24 +1373,42 @@ export const DEFAULT_CONFIG: Config = {
   modes: {
     dev: {
       provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'medium',
       max_run_minutes: 120,
       finish_timeout_minutes: 30,
     },
     test: {
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'low',
       max_run_minutes: 60,
       finish_timeout_minutes: 30,
     },
     merge: {
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'low',
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
+    },
+  },
+  // The model table (VM-1675): the Claude column as the mode profiles had it, the OpenAI column as
+  // `model_policy.providers.codex` had it (the profile a run switched to) for every mode.
+  models: {
+    dev: {
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    test: {
+      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    merge: {
+      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    controller: {
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    chat: {
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
   },
   task_types: {
@@ -1421,8 +1444,6 @@ export const DEFAULT_CONFIG: Config = {
   },
   controller: {
     provider: 'claude',
-    model: 'claude-opus-5-5',
-    effort: 'medium',
   },
   context_limits: {
     dev: { warn: 300_000, critical: 600_000 },
@@ -1442,7 +1463,6 @@ export const DEFAULT_CONFIG: Config = {
   failures: { auto_diagnose: 'act' },
   limits: {
     on_limit: 'wait',
-    fallback: { dev: 'codex', test: 'none', merge: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
     account_strategy: 'balanced',
@@ -1491,10 +1511,6 @@ export const DEFAULT_CONFIG: Config = {
         reason: 'size L: more effort',
       },
     ],
-    providers: {
-      claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
-      codex: { model: 'gpt-6-luna', effort: 'medium' },
-    },
   },
   placement: {
     dev: { require: {}, prefer: {} },

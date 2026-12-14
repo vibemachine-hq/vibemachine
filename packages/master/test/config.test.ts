@@ -84,7 +84,7 @@ describe('global config', () => {
     expect(eff.body.effective).toEqual(DEFAULT_CONFIG);
     expect(eff.body.explain).toBeUndefined();
     const explained = await call('GET', '/config?explain=1');
-    expect(explained.body.explain?.find((e) => e.path === 'modes.dev.effort')).toMatchObject({
+    expect(explained.body.explain?.find((e) => e.path === 'models.dev.claude.effort')).toMatchObject({
       source: 'default',
       overridden: [],
     });
@@ -99,25 +99,37 @@ describe('global config', () => {
   });
 
   it('PATCH merges, validates, versions, records history and announces the changed paths', async () => {
-    const res = await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, gates: ['push'] }, owner, {
-      'if-match': '"0"',
-      [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use high effort for this difficult work.' })!,
-    });
+    const res = await call(
+      'PATCH',
+      '/config',
+      { models: { dev: { claude: { effort: 'high' } } }, gates: ['push'] },
+      owner,
+      {
+        'if-match': '"0"',
+        [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use high effort for this difficult work.' })!,
+      },
+    );
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ data: { modes: { dev: { effort: 'high' } }, gates: ['push'] }, version: 1 });
+    expect(res.body).toMatchObject({
+      data: { models: { dev: { claude: { effort: 'high' } } }, gates: ['push'] },
+      version: 1,
+    });
     expect(res.headers.etag).toBe('"1"');
-    const second = await call('PATCH', '/config', { modes: { test: { model: 'cheap' } } });
-    expect(second.body.data).toEqual({ modes: { dev: { effort: 'high' }, test: { model: 'cheap' } }, gates: ['push'] });
+    const second = await call('PATCH', '/config', { models: { test: { claude: { model: 'cheap' } } } });
+    expect(second.body.data).toEqual({
+      models: { dev: { claude: { effort: 'high' } }, test: { claude: { model: 'cheap' } } },
+      gates: ['push'],
+    });
     const explained = await call('GET', '/config?explain=1');
-    expect(explained.body.explain?.find((e) => e.path === 'modes.dev.effort')).toMatchObject({
+    expect(explained.body.explain?.find((e) => e.path === 'models.dev.claude.effort')).toMatchObject({
       value: 'high',
       source: 'global',
-      overridden: [{ source: 'default', value: DEFAULT_CONFIG.modes.dev.effort }],
+      overridden: [{ source: 'default', value: DEFAULT_CONFIG.models.dev.claude.effort }],
     });
     const events = mdb.repos.events.list({ types: ['config.changed'], limit: 10 }).reverse();
     expect(events.map((e) => (e.data as { paths: string[] }).paths)).toEqual([
-      ['modes.dev.effort', 'gates'],
-      ['modes.test.model'],
+      ['models.dev.claude.effort', 'gates'],
+      ['models.test.claude.model'],
     ]);
     expect(events[0]?.actor).toBe('owner');
     const history = await call<{ items: HistoryEntry[] }>('GET', '/history?entity=config&id=global');
@@ -126,8 +138,8 @@ describe('global config', () => {
   });
 
   it('null removes a key (back to the default) and empty objects are pruned; a no-op changes nothing', async () => {
-    await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, budget: { daily_usd: 5 } });
-    const res = await call('PATCH', '/config', { modes: { dev: { effort: null } } });
+    await call('PATCH', '/config', { models: { dev: { claude: { effort: 'high' } } }, budget: { daily_usd: 5 } });
+    const res = await call('PATCH', '/config', { models: { dev: { claude: { effort: null } } } });
     expect(res.body.data).toEqual({ budget: { daily_usd: 5 } });
     expect(res.body.version).toBe(2);
     const noop = await call('PATCH', '/config', { budget: { daily_usd: 5 } });
@@ -187,28 +199,36 @@ describe('global config', () => {
 
 describe('project config', () => {
   it('layers defaults → global → project with provenance', async () => {
-    await call('PATCH', '/config', { modes: { dev: { effort: 'high', model: 'big' } } });
-    const res = await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } }, ctl, {
-      [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use the project-specific run policy.' })!,
-    });
+    await call('PATCH', '/config', { models: { dev: { claude: { effort: 'high', model: 'big' } } } });
+    const res = await call(
+      'PATCH',
+      '/projects/sync-music/config',
+      { models: { dev: { claude: { effort: 'low' } } } },
+      ctl,
+      {
+        [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use the project-specific run policy.' })!,
+      },
+    );
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       layer: 'project',
       project_id: project.id,
-      data: { modes: { dev: { effort: 'low' } } },
+      data: { models: { dev: { claude: { effort: 'low' } } } },
     });
     const view = await call('GET', '/projects/sync-music/config?explain=1', undefined, ctl);
     const leaf = (p: string) => view.body.explain?.find((e) => e.path === p);
-    expect(leaf('modes.dev.effort')).toMatchObject({
+    expect(leaf('models.dev.claude.effort')).toMatchObject({
       value: 'low',
       source: 'project',
       overridden: [
-        { source: 'default', value: DEFAULT_CONFIG.modes.dev.effort },
+        { source: 'default', value: DEFAULT_CONFIG.models.dev.claude.effort },
         { source: 'global', value: 'high' },
       ],
     });
-    expect(leaf('modes.dev.model')).toMatchObject({ value: 'big', source: 'global' });
-    expect((view.body.effective as { modes: { dev: { effort: string } } }).modes.dev.effort).toBe('low');
+    expect(leaf('models.dev.claude.model')).toMatchObject({ value: 'big', source: 'global' });
+    expect((view.body.effective as { models: { dev: { claude: { effort: string } } } }).models.dev.claude.effort).toBe(
+      'low',
+    );
     const ev = mdb.repos.events.list({ types: ['config.changed'], limit: 1 })[0];
     expect(ev).toMatchObject({ project_id: project.id, actor: `controller:${project.id}` });
     const history = await call<{ items: HistoryEntry[] }>(

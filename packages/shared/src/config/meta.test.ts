@@ -15,6 +15,7 @@ import {
   type SettingControlKind,
 } from './meta.js';
 import { DEFAULT_CONFIG, EFFORTS } from './schema.js';
+import { PROVIDERS } from '../schemas/common.js';
 
 const leaves = configLeaves();
 
@@ -61,7 +62,7 @@ describe('setting metadata (task 546)', () => {
   it('walks every leaf of the config schema', () => {
     expect(leaves.length).toBeGreaterThan(150);
     expect(new Set(leaves.map((l) => l.path)).size).toBe(leaves.length);
-    expect(leaves.map((l) => l.path)).toContain('modes.dev.effort');
+    expect(leaves.map((l) => l.path)).toContain('models.dev.codex.effort');
     expect(leaves.map((l) => l.path)).toContain('vibem_mcp.tools.global_controller');
     expect(leaves.map((l) => l.path)).toContain('tools.policy');
   });
@@ -81,7 +82,7 @@ describe('setting metadata (task 546)', () => {
     // The pattern of every leaf, computed once: calling settingPattern per key x leaf took ~20 s under
     // parallel vitest load (VM-718).
     const used = new Set(leaves.map((l) => settingPattern(l.path)));
-    // Keys inside a record leaf are listed per key too (`model_policy.providers.<p>.model`, task VM-100).
+    // Keys inside a record leaf are listed per key too (task VM-100).
     const records = leaves.filter((l) => unwrap(l.schema) instanceof z.ZodRecord).map((l) => `${l.path}.`);
     const stale = Object.keys(SETTINGS_META).filter((k) => !used.has(k) && !records.some((r) => k.startsWith(r)));
     expect(stale).toEqual([]);
@@ -110,10 +111,11 @@ describe('setting metadata (task 546)', () => {
         else expect(el, path).toBeInstanceOf(z.ZodString);
       }
       if (m.control.kind === 'model' && m.control.providerPath) {
-        expect(
-          leaves.some((l) => l.path === (m.control as { providerPath: string }).providerPath),
-          path,
-        ).toBe(true);
+        // A config key holding the provider, or the provider itself (a column of the model table, VM-1675).
+        const named = m.control.providerPath;
+        expect(leaves.some((l) => l.path === named) || (PROVIDERS as readonly string[]).includes(named), path).toBe(
+          true,
+        );
       }
       if (m.nullLabel !== undefined) expect(schema.safeParse(null).success, `${path} nullLabel`).toBe(true);
     }
@@ -196,12 +198,17 @@ describe('setting metadata (task 546)', () => {
       'question',
       'low',
     ]);
-    expect(matchSettingPattern('modes.*.effort', 'modes.dev.model')).toBeNull();
+    expect(matchSettingPattern('models.*.*.effort', 'models.dev.claude.model')).toBeNull();
+    expect(settingPattern('models.dev.codex.model')).toBe('models.dev.*.model');
+    expect(settingPattern('models.test.codex.model')).toBe('models.*.*.model');
     expect(settingPattern('prompt_builder.dev.forbid')).toBe('prompt_builder.*.forbid');
     expect(settingPattern('guards.controller.api_calls')).toBe('guards.controller.api_calls');
-    const m = settingMeta('modes.test.model')!;
-    expect(m.label).toBe('Model (test runs)');
-    expect(m.control).toEqual({ kind: 'model', providerPath: 'modes.test.provider' });
+    const m = settingMeta('models.test.codex.model')!;
+    expect(m.label).toBe('Model (test, Codex)');
+    expect(m.control).toEqual({ kind: 'model', providerPath: 'codex' });
+    expect(m.related).toEqual(['models.test.codex.effort', 'model_policy.rules']);
+    expect(m.basic).toBe(false);
+    expect(settingMeta('models.dev.claude.effort')).toMatchObject({ label: 'Effort (dev, Claude)', basic: true });
     expect(settingMeta('network.dev.policy')!.related).toEqual(['network.dev.allow']);
     expect(settingMeta('inbox.auto_resolve_minutes.blocked.urgent')!.label).toBe('Auto-resolve blocked (urgent)');
     expect(settingMeta('no.such.key')).toBeUndefined();
@@ -210,8 +217,8 @@ describe('setting metadata (task 546)', () => {
 
 describe('human labels (VM-734)', () => {
   it('provider names in labels, option labels for raw enums', () => {
-    expect(settingMeta('model_policy.providers.claude.model')?.label).toBe('Model when switching to Claude');
-    expect(settingMeta('model_policy.providers.codex.effort')?.label).toBe('Effort when switching to Codex');
+    expect(settingMeta('models.controller.claude.model')?.label).toBe('Model (controller, Claude)');
+    expect(settingMeta('models.chat.codex.effort')?.label).toBe('Effort (chat, Codex)');
     expect(settingMeta('ui.send_with')?.control).toMatchObject({
       labels: { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' },
     });

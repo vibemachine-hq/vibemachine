@@ -116,7 +116,7 @@ describe('vibem project export / import (VM-23)', () => {
 
   it('vibem settings export / import moves the global config (VM-1543)', async () => {
     const io = fakeIO();
-    a.db.repos.config.put({ ...(a.db.repos.config.get()?.data ?? {}), modes: { dev: { effort: 'low' } } });
+    a.db.repos.config.put({ ...(a.db.repos.config.get()?.data ?? {}), models: { dev: { claude: { effort: 'low' } } } });
     const exp = await vibem(a, ['settings', 'export', '-o', 'settings.json'], io);
     expect(exp.code, exp.err.join('\n')).toBe(0);
     expect(exp.out[0]).toBe('saved settings.json');
@@ -126,10 +126,10 @@ describe('vibem project export / import (VM-23)', () => {
     const dry = await vibem(b, ['settings', 'import', 'settings.json', '--dry-run'], io);
     expect(dry.code, dry.err.join('\n')).toBe(0);
     expect(dry.out[0]).toBe('dry run: nothing changed');
-    expect(dry.out).toContain('  modes.dev.effort: (unset) → "low"');
+    expect(dry.out).toContain('  models.dev.claude.effort: (unset) → "low"');
     const imp = await vibem(b, ['settings', 'import', 'settings.json'], io);
     expect(imp.code, imp.err.join('\n')).toBe(0);
-    expect(b.db.repos.config.get()?.data).toMatchObject({ modes: { dev: { effort: 'low' } } });
+    expect(b.db.repos.config.get()?.data).toMatchObject({ models: { dev: { claude: { effort: 'low' } } } });
   });
 
   it('reads plain and gzip archives and parses --remote pairs', async () => {

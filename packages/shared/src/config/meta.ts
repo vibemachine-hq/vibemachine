@@ -5,7 +5,7 @@
  *
  * Keys are path patterns where `*` matches one segment (`modes.*.effort`); the most specific pattern wins (a literal
  * segment beats `*`, compared left to right). `{1}`, `{2}` … in a label, description or `control.providerPath` are
- * replaced with the segments the wildcards matched (`modes.dev.effort` → `{1}` = `dev`).
+ * replaced with the segments the wildcards matched (`models.dev.claude.effort` → `{1}` = `dev`).
  */
 import { z } from 'zod';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
@@ -376,6 +376,38 @@ function guardEntries(): Record<string, Entry> {
   return out;
 }
 
+/** The settings of one row of the model table (VM-1675): `models.<row>.<provider>.model|effort`. */
+function modelRow(row: string, basic: boolean): Record<string, Entry> {
+  const mode = row === '*' ? '{1}' : row;
+  const p = row === '*' ? 2 : 1;
+  const rowPath = row === '*' ? 'models.{1}' : `models.${row}`;
+  const pattern = row === '*' ? 'models.*.*' : `models.${row}.*`;
+  return {
+    [`${pattern}.model`]: {
+      subgroup: 'models',
+      label: `Model (${mode}, {p${p}})`,
+      description:
+        `The model ${mode} sessions on {p${p}} use (the model table), e.g. claude-opus-5-5 for hard work or ` +
+        'claude-sonnet-5-5 to save limits. The run’s provider picks the column; the model policy and a task’s model ' +
+        'override can change it for a single run.',
+      control: { kind: 'model', providerPath: `{${p}}` },
+      ...(basic ? { basic: true } : {}),
+      example: 'claude-opus-5-5',
+      related: [`${rowPath}.{${p}}.effort`, 'model_policy.rules'],
+    },
+    [`${pattern}.effort`]: {
+      subgroup: 'models',
+      label: `Effort (${mode}, {p${p}})`,
+      description:
+        `How hard the model thinks in ${mode} sessions on {p${p}}. Higher effort is slower and uses more of your ` +
+        'limits but handles harder tasks; each provider accepts its own subset (Claude low…max, Codex none…ultra).',
+      control: { kind: 'effort' },
+      ...(basic ? { basic: true } : {}),
+      related: [`${rowPath}.{${p}}.model`],
+    },
+  };
+}
+
 /** The registry: path pattern → metadata. */
 export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   ...group('agents', {
@@ -383,32 +415,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       subgroup: 'models',
       label: 'Provider ({1} runs)',
       description:
-        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model below must belong to this ' +
-        'provider; a usage limit may still switch a run to the fallback provider.',
+        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model and effort are this ' +
+        'provider’s cell of the model table; a usage limit may still switch a run to the other provider’s cell.',
       control: { kind: 'provider' },
-      related: ['modes.{1}.model', 'limits.fallback.{1}'],
+      related: ['models.{1}.claude.model', 'models.{1}.codex.model'],
     },
-    'modes.*.model': {
-      subgroup: 'models',
-      label: 'Model ({1} runs)',
-      description:
-        'The model {1} runs use, e.g. claude-opus-5-5 for hard work or claude-sonnet-5-5 to save limits. The model ' +
-        'policy and a task’s model override can change it for a single run.',
-      control: { kind: 'model', providerPath: 'modes.{1}.provider' },
-      basic: true,
-      example: 'claude-opus-5-5',
-      related: ['modes.{1}.effort', 'model_policy.rules'],
-    },
-    'modes.*.effort': {
-      subgroup: 'models',
-      label: 'Effort ({1} runs)',
-      description:
-        'How hard the model thinks in {1} runs. Higher effort is slower and uses more of your limits but handles ' +
-        'harder tasks; each provider accepts its own subset (Claude low…max, Codex none…ultra).',
-      control: { kind: 'effort' },
-      basic: true,
-      related: ['modes.{1}.model'],
-    },
+    // The model table (VM-1675): one model and effort per session mode and provider; the dev and controller rows are
+    // Basic (the page the owner starts from), the rest stays in the full list.
+    ...modelRow('*', false),
+    ...modelRow('dev', true),
+    ...modelRow('controller', true),
     'task_types.*.max_tasks': {
       subgroup: 'task_types',
       label: 'Tasks per run ({1})',
@@ -453,27 +469,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Controller provider',
       description:
         'Which agent CLI runs the project controller (the planning session you chat with that manages tasks and ' +
-        'milestones): claude or codex.',
+        'milestones): claude or codex. Its model and effort: the controller row of the model table.',
       control: { kind: 'provider' },
-    },
-    'controller.model': {
-      subgroup: 'models',
-      label: 'Controller model',
-      description:
-        'The model of the project controller. It plans the roadmap, triages the inbox and answers you, so a strong ' +
-        'model pays off; applies from the next controller session.',
-      control: { kind: 'model', providerPath: 'controller.provider' },
-      basic: true,
-      example: 'claude-opus-5-5',
-    },
-    'controller.effort': {
-      subgroup: 'models',
-      label: 'Controller effort',
-      description:
-        'How hard the controller model thinks. Higher effort gives more careful plans but slower answers and more ' +
-        'usage; applies from the next controller session.',
-      control: { kind: 'effort' },
-      basic: true,
+      related: ['models.controller.claude.model', 'models.controller.codex.model'],
     },
     'context_limits.*.warn': {
       subgroup: 'context',
@@ -509,31 +507,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'cheaper one for size S.',
       control: { kind: 'policy_rules' },
       effect: 'next_run',
-      related: ['model_policy.providers', 'budget.daily_usd'],
-    },
-    'model_policy.providers': {
-      subgroup: 'policy',
-      label: 'Provider profiles',
-      description:
-        'Model and effort used when a run switches to another provider, through a fallback or a policy rule that ' +
-        'names only a provider, e.g. codex → gpt-6-luna at medium effort.',
-      control: json,
-      related: ['limits.fallback.*'],
-    },
-    // The settings list shows the record per key (task VM-100: the model with the provider's searchable picker).
-    'model_policy.providers.*.model': {
-      subgroup: 'policy',
-      label: 'Model when switching to {p1}',
-      description:
-        'The model a run uses when the policy or a usage-limit fallback switches it to {p1} without naming a model.',
-      control: { kind: 'model', providerPath: '{1}' },
-      related: ['limits.fallback.*', 'model_policy.rules'],
-    },
-    'model_policy.providers.*.effort': {
-      subgroup: 'policy',
-      label: 'Effort when switching to {p1}',
-      description: 'The effort of a run switched to {p1} by the policy or a usage-limit fallback.',
-      control: { kind: 'effort' },
+      related: ['models.*.*.model', 'budget.daily_usd'],
     },
     'prompt_builder.*.forbid': {
       label: 'Forbidden actions ({1} runs)',
@@ -835,20 +809,12 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'When a usage limit is hit',
       description:
         'What a run does when its account hits a usage limit: wait = retry when the limit resets; fallback = use ' +
-        'the next account or the fallback provider of the mode; ask = open an inbox item and let you decide.',
+        'the next account or the other provider (its cell of the model table); ask = open an inbox item and let you ' +
+        'decide.',
       control: sel(ON_LIMIT_POLICIES),
       basic: true,
       effect: 'immediate',
-      related: ['limits.fallback.*', 'limits.wait.max_hours'],
-    },
-    'limits.fallback.*': {
-      label: 'Fallback provider ({1} runs)',
-      description:
-        'Provider {1} runs switch to when their provider is limited and the policy allows a fallback; none = no ' +
-        'fallback, the run waits or asks. Its model comes from the provider profiles. Settings › Limits warns when ' +
-        'its accounts can run on fewer than half of the nodes.',
-      control: { kind: 'provider', allowNone: true },
-      related: ['model_policy.providers'],
+      related: ['models.*.*.model', 'limits.wait.max_hours'],
     },
     'limits.wait.max_hours': {
       label: 'Longest wait for a reset',

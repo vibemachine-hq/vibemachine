@@ -42,24 +42,70 @@ export const CONFIG_SHAPE: ConfigShape = {
   "modes": {
     "dev": {
       "provider": true,
-      "model": true,
-      "effort": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "test": {
       "provider": true,
-      "model": true,
-      "effort": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "merge": {
       "provider": true,
-      "model": true,
-      "effort": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
+    }
+  },
+  "models": {
+    "dev": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "test": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "merge": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "controller": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "chat": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
     }
   },
   "task_types": {
@@ -92,9 +138,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "controller": {
-    "provider": true,
-    "model": true,
-    "effort": true
+    "provider": true
   },
   "context_limits": {
     "dev": {
@@ -154,11 +198,6 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "limits": {
     "on_limit": true,
-    "fallback": {
-      "dev": true,
-      "test": true,
-      "merge": true
-    },
     "wait": {
       "max_hours": true,
       "then": true
@@ -180,13 +219,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "per_run_usd": true
   },
   "model_policy": {
-    "rules": true,
-    "providers": {
-      "*": {
-        "model": true,
-        "effort": true
-      }
-    }
+    "rules": true
   },
   "placement": {
     "dev": {

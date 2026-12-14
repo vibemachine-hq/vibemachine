@@ -114,7 +114,7 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
   expect((await call('PUT', '/projects/sync-music/prompts/rules', { body: 'v1 rules\n' })).status).toBe(200);
   expect((await call('PUT', '/projects/sync-music/prompts/rules', { body: 'v2 rules\n' })).status).toBe(200);
   expect(
-    (await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } })).status,
+    (await call('PATCH', '/projects/sync-music/config', { models: { dev: { claude: { effort: 'low' } } } })).status,
   ).toBeLessThan(300);
   expect((await call('POST', '/skills', { project: 'sync-music', content: SKILL })).status).toBe(201);
   expect(
@@ -469,7 +469,7 @@ describe('selective export and import into a project (VM-1487)', () => {
     expect(
       (
         await dst.call('PATCH', '/projects/target/config', {
-          modes: { dev: { effort: 'high' }, test: { effort: 'low' } },
+          models: { dev: { claude: { effort: 'high' } }, test: { claude: { effort: 'low' } } },
         })
       ).status,
     ).toBeLessThan(300);
@@ -488,7 +488,7 @@ describe('selective export and import into a project (VM-1487)', () => {
     expect(archive.entities.memories).toEqual([]);
     expect(archive.entities.prompts).toEqual([]);
     expect(archive.entities.history.every((h) => h.entity_id === archive.source.project_id)).toBe(true);
-    expect(archive.project.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
+    expect(archive.project.config_overrides).toEqual({ models: { dev: { claude: { effort: 'low' } } } });
 
     const before = await target();
     const tasksBefore = dst.db.repos.tasks.list(before.id).length;
@@ -499,14 +499,16 @@ describe('selective export and import into a project (VM-1487)', () => {
     });
     expect(dry.status).toBe(201);
     expect(dry.body.parts).toEqual(['settings']);
-    expect(dry.body.changes?.config).toEqual(['modes.dev.effort: "high" → "low"']);
+    expect(dry.body.changes?.config).toEqual(['models.dev.claude.effort: "high" → "low"']);
     expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual(before.config_overrides);
 
     const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, into: 'target' });
     expect(done.status).toBe(201);
     expect(done.body.project?.id).toBe(before.id);
     const after = dst.db.repos.projects.get(before.id)!;
-    expect(after.config_overrides).toEqual({ modes: { dev: { effort: 'low' }, test: { effort: 'low' } } });
+    expect(after.config_overrides).toEqual({
+      models: { dev: { claude: { effort: 'low' } }, test: { claude: { effort: 'low' } } },
+    });
     expect(after).toMatchObject({ name: 'Target', key_prefix: 'TG', status: before.status });
     expect(dst.db.repos.tasks.list(before.id)).toHaveLength(tasksBefore);
     expect((await dst.call<{ body: string }>('GET', '/projects/target/prompts/rules')).body.body).toBe(
@@ -519,8 +521,10 @@ describe('selective export and import into a project (VM-1487)', () => {
       into: 'target',
       settings: 'replace',
     });
-    expect(replaced.body.changes?.config).toEqual(['modes.test.effort: "low" → (unset)']);
-    expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
+    expect(replaced.body.changes?.config).toEqual(['models.test.claude.effort: "low" → (unset)']);
+    expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual({
+      models: { dev: { claude: { effort: 'low' } } },
+    });
   });
 
   it('tasks only: milestones they use come along, titles already there are skipped, dependencies point at them', async () => {

@@ -28,7 +28,7 @@ describe('settings control helpers', () => {
   });
 
   it('reports the schema message for invalid values', () => {
-    expect(validateSetting('modes.dev.effort', 'loud')).toMatch(/./);
+    expect(validateSetting('models.dev.claude.effort', 'loud')).toMatch(/./);
     expect(validateSetting('modes.dev.max_run_minutes', -5)).toMatch(/./);
     expect(validateSetting('modes.dev.max_run_minutes', 90)).toBeNull();
     expect(validateSetting('unknown.key', 1)).toBeNull();
@@ -36,7 +36,7 @@ describe('settings control helpers', () => {
 
   it('knows which keys take null', () => {
     expect(settingNullable('budget.daily_usd')).toBe(true);
-    expect(settingNullable('modes.dev.model')).toBe(false);
+    expect(settingNullable('models.dev.claude.model')).toBe(false);
   });
 
   it('provider efforts are config efforts; suggestions include the defaults', () => {

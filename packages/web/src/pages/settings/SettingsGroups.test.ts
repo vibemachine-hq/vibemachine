@@ -103,11 +103,13 @@ describe('How agents work: the Task types block (VM-1841)', () => {
     expect(parts.find((p) => p.id === 'task_types')!.note).toMatch(/^Research and design tasks are dev work/);
     // Research and design have no mode rows of their own.
     expect(of('models').filter((p) => /\.(research|design)\./.test(p))).toEqual([]);
-    expect(of('models')).toContain('modes.dev.model');
-    expect(of('models')).toContain('controller.model');
+    // The model table (VM-1675): every row and column in the Models block.
+    expect(of('models')).toContain('models.dev.claude.model');
+    expect(of('models')).toContain('models.controller.codex.effort');
+    expect(of('models')).toContain('controller.provider');
     // Record leaves the index does not list take their parent's block, not the untitled rest after Task types.
-    expect(metaLookup()('model_policy.providers.claude.model')?.subgroup).toBe('policy');
-    const leaf = { path: 'model_policy.providers.claude.model', value: 'x', source: 'default', overridden: [] };
+    expect(metaLookup()('model_policy.rules.0.set')?.subgroup).toBe('policy');
+    const leaf = { path: 'model_policy.rules.0.set', value: 'x', source: 'default', overridden: [] };
     const split = splitBySubgroup(SETTING_SUBGROUPS.agents!, [...agents.shown, leaf], (p) => metaLookup()(p)?.subgroup);
     expect(split.map((p) => p.id)).toEqual(['models', 'policy', 'context', 'task_types']);
   });

@@ -121,7 +121,7 @@ describe('usage limits (task 50)', () => {
     hitLimit(2);
     const run = await start();
     expect(run).toMatchObject({ provider: 'codex', model: 'gpt-6-luna' });
-    expect(run.stamps.model_reason).toMatch(/fallback to codex \(limits.on_limit fallback\)/);
+    expect(run.stamps.model_reason).toMatch(/fallback to codex, models\.dev\.codex \(limits.on_limit fallback\)/);
   });
 
   it('ask: one limit item per provider; answering fallback lets runs switch until the reset', async () => {
