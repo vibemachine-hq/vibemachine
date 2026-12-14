@@ -84,6 +84,8 @@ export const VULN_SCAN_MODES = ['off', 'weekly', 'daily'] as const;
 /** Days of the week as config values (`notifications.weekly_report.day`, task VM-1778), Monday first. */
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
+/** Who writes the short summary on top of a weekly report (`notifications.weekly_report.summary`, VM-1939). */
+export const WEEKLY_REPORT_SUMMARIES = ['off', 'controller'] as const;
 /** Severities, lowest first; the threshold reports itself and everything above. */
 export const VULN_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 export type VulnSeverity = (typeof VULN_SEVERITIES)[number];
@@ -935,6 +937,8 @@ function build() {
         enabled: z.boolean(),
         day: z.enum(WEEKDAYS),
         time: z.string().regex(HHMM, 'expected HH:MM'),
+        /** VM-1939: `controller` = the project controller adds 2–3 sentences to each new report (one turn). */
+        summary: z.enum(WEEKLY_REPORT_SUMMARIES),
       }),
       // The channels' own settings (telegram, ntfy, discord, slack, matrix, smtp, webhook) live on their integration
       // rows since Settings v2 (VM-1693); the stored keys are dropped with a notice (`migrateConfigLayer`).
@@ -1697,7 +1701,7 @@ export const DEFAULT_CONFIG: Config = {
     approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
     digest: '08:30',
     digest_inbox: true,
-    weekly_report: { enabled: true, day: 'mon', time: '09:00' },
+    weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'off' },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {

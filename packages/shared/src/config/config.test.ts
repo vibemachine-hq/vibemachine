@@ -144,7 +144,7 @@ describe('defaults', () => {
       approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
       digest: '08:30',
       digest_inbox: true,
-      weekly_report: { enabled: true, day: 'mon', time: '09:00' },
+      weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'off' },
       ui_url: null,
       watchdog: { enabled: true, after_minutes: 3 },
       routes: {

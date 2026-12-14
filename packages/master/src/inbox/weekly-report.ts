@@ -13,6 +13,10 @@
  *   stuck) gets none.
  * - Life: low urgency, option `read` (the default); it resolves itself after 7 days, and the project's next report
  *   resolves the previous unread one. A push goes to the channels of the `digest` route (`announce`).
+ * - Summary (task VM-1939): with `notifications.weekly_report.summary: controller` (project layer counts) the new item
+ *   also goes to the project controller's chat (`summarize`) with a request for two or three plain sentences, which
+ *   the controller adds to the item's thread (`vibem inbox say`). One message; it is dropped, not held, while the
+ *   controller is at its usage limit. Off (the default) = no provider usage.
  */
 import {
   DEFAULT_CONFIG,
@@ -61,6 +65,36 @@ export interface WeeklyReportDeps {
   now?: () => number;
   /** Announces a new report (the push service). Never throws. */
   announce?: (item: InboxItem) => unknown;
+  /**
+   * Sends a message about a new report to the project controller's chat (VM-1939), dropped while the controller is
+   * limited. Resolves to whether it went in.
+   */
+  summarize?: (project: Project, item: InboxItem, message: string) => Promise<{ sent: boolean; reason?: string }>;
+  /** A failed or skipped summary request (logging). */
+  onSummaryError?: (project: Project, reason: string) => void;
+}
+
+/** Longest report text copied into the controller message. */
+const SUMMARY_REPORT_MAX = 12_000;
+
+/** The project controller's request for the short summary of a report (VM-1939). */
+export function summaryRequest(item: Pick<InboxItem, 'id' | 'title' | 'context'>): string {
+  const report =
+    item.context.length > SUMMARY_REPORT_MAX ? `${item.context.slice(0, SUMMARY_REPORT_MAX)}…` : item.context;
+  return [
+    `This week's report for the owner is out (inbox item ${item.id}): ${item.title}`,
+    '',
+    'Write two or three plain sentences on top of it for the owner: how the week went, what matters most and what ' +
+      'they may want to look at. Plain language, no task list, no markdown headings, nothing the report already ' +
+      'lists line by line. Add them to the report with:',
+    '',
+    `vibem inbox say ${item.id} "<your sentences>"`,
+    '',
+    "That is all for this message: keep it short, start no runs and file no tasks for it. Don't answer the item.",
+    '',
+    '--- report ---',
+    report,
+  ].join('\n');
 }
 
 export interface ReportLine {
@@ -505,7 +539,31 @@ export class WeeklyReport {
     } catch {
       // the item stands without its push
     }
+    this.requestSummary(project, item);
     return item;
+  }
+
+  /** VM-1939: asks the project controller for the short summary when the project's config says so. Never throws. */
+  private requestSummary(project: Project, item: InboxItem): void {
+    const { summarize, onSummaryError } = this.deps;
+    if (!summarize || this.settings(project).notifications.weekly_report.summary !== 'controller') return;
+    const failed = (reason: string) => {
+      try {
+        onSummaryError?.(project, reason);
+      } catch {
+        // logging only
+      }
+    };
+    try {
+      void summarize(project, item, summaryRequest(item)).then(
+        (r) => {
+          if (!r.sent) failed(r.reason ?? 'not sent');
+        },
+        (err: unknown) => failed(err instanceof Error ? err.message : String(err)),
+      );
+    } catch (err) {
+      failed(err instanceof Error ? err.message : String(err));
+    }
   }
 
   private resolve(item: InboxItem, note: string): void {

@@ -2562,13 +2562,15 @@ export class RunService {
    * of the provider (a fresh session) instead. Held messages go in first, together with this one, oldest first.
    * `text: null` only delivers what is held. `item_id`: the inbox item the message is about (gets the notes). `meta`:
    * extra data of its `run.input` event when it goes in alone (the chat request it answers, VM-1150).
+   * `skip_if_limited` (VM-1939): a message that is only worth it now — when the controller is limited it is dropped
+   * instead of held (`skipped`), and nothing held goes in with it.
    */
   async controllerSend(
     project: Project,
     text: string | null,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { item_id?: string | null; meta?: JsonObject } = {},
+    opts: { item_id?: string | null; meta?: JsonObject; skip_if_limited?: boolean } = {},
   ): Promise<ControllerDelivery> {
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
@@ -2594,6 +2596,7 @@ export class RunService {
     // Another usable account of the mode's pool (the runs' account choice, VM-645/VM-1418): a fresh session there now,
     // whatever the session's state (asleep, idle or mid-turn); only with none the messages wait for the reset.
     if (limit && current && (await this.moveController(project, current, limit, text ?? 'held messages'))) limit = null;
+    if (limit && opts.skip_if_limited) return { run: current, queued: null, skipped: limit };
     const held = store.list(project.id);
     if (limit) return this.holdForLimit(project, fresh, limit, current, false);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
@@ -2610,6 +2613,10 @@ export class RunService {
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) throw err;
+      if (opts.skip_if_limited) {
+        // The held messages stay held; only this one is dropped.
+        return { run: current, queued: null, skipped: refused };
+      }
       return this.holdForLimit(project, fresh, refused, current, false);
     }
     if (held.length) this.pendingDelivered(project, held, run);

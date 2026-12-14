@@ -5189,6 +5189,21 @@ export async function buildApp({
             events: bus,
             now,
             announce: (item) => push.announceReport(item),
+            // VM-1939: `notifications.weekly_report.summary: controller` — the report goes to the project controller's
+            // chat for a short summary; dropped (not held) while the controller is limited.
+            ...(runService
+              ? {
+                  summarize: async (project: Project, item: InboxItem, message: string) => {
+                    const sent = await runService.controllerSend(project, message, 'system', [], {
+                      item_id: item.id,
+                      skip_if_limited: true,
+                    });
+                    return sent.skipped ? { sent: false, reason: sent.skipped.reason } : { sent: true };
+                  },
+                  onSummaryError: (project: Project, reason: string) =>
+                    app.log.info({ project: project.slug, reason }, 'weekly report summary skipped'),
+                }
+              : {}),
           });
           let digestTimer: NodeJS.Timeout | undefined;
           const telegramLoop = new AbortController();

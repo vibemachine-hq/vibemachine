@@ -18,6 +18,7 @@ import {
   renderWeeklyReport,
   reportKey,
   spendLine,
+  summaryRequest,
   WeeklyReport,
   type ReportFacts,
 } from './weekly-report.js';
@@ -332,5 +333,95 @@ describe('report text (task VM-1778)', () => {
     expect(spendLine({ week: 5, previous: 0, unpriced: false, tokens: 0, previous_tokens: 0 })).toBe(
       '$5.00 this week, $0.00 the week before.',
     );
+  });
+});
+
+describe('controller summary (task VM-1939)', () => {
+  type Call = { project: string; item: string; message: string };
+  const flush = () => new Promise((r) => setImmediate(r));
+  function summarizing(result: () => Promise<{ sent: boolean; reason?: string }>) {
+    const calls: Call[] = [];
+    const errors: string[] = [];
+    const r = new WeeklyReport({
+      repos: db.repos,
+      now: () => t,
+      summarize: (project, item, message) => {
+        calls.push({ project: project.slug, item: item.id, message });
+        return result();
+      },
+      onSummaryError: (project, reason) => void errors.push(`${project.slug}: ${reason}`),
+    });
+    return { r, calls, errors };
+  }
+
+  it('is off by default: no controller message', async () => {
+    busyWeek();
+    const { r, calls } = summarizing(async () => ({ sent: true }));
+    expect(r.tick()).toHaveLength(1);
+    await flush();
+    expect(calls).toEqual([]);
+  });
+
+  it('sends the new report to the project controller once, with how to add the sentences', async () => {
+    const p = busyWeek();
+    db.repos.config.put({
+      notifications: { weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'controller' } },
+    });
+    const { r, calls, errors } = summarizing(async () => ({ sent: true }));
+    const [item] = r.tick();
+    expect(r.tick()).toEqual([]);
+    await flush();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ project: 'shop', item: item!.id });
+    expect(calls[0]!.message).toContain(`vibem inbox say ${item!.id} "<your sentences>"`);
+    expect(calls[0]!.message).toContain('two or three plain sentences');
+    expect(calls[0]!.message).toContain(item!.context);
+    expect(errors).toEqual([]);
+
+    // A project layer turns it off for its project.
+    at('2026-12-21T09:00:00.000Z');
+    usage(p.id, '2026-12-16T12:00:00Z', 1);
+    db.repos.projects.update(p.id, { config_overrides: { notifications: { weekly_report: { summary: 'off' } } } });
+    expect(r.tick()).toHaveLength(1);
+    await flush();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a project layer turns it on for its project only', async () => {
+    const p = busyWeek();
+    db.repos.projects.update(p.id, {
+      config_overrides: { notifications: { weekly_report: { summary: 'controller' } } },
+    });
+    const { r, calls } = summarizing(async () => ({ sent: true }));
+    r.tick();
+    await flush();
+    expect(calls.map((c) => c.project)).toEqual(['shop']);
+  });
+
+  it('a skipped or failed request leaves the report as it is and is only logged', async () => {
+    busyWeek();
+    db.repos.config.put({
+      notifications: { weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'controller' } },
+    });
+    const skipped = summarizing(async () => ({ sent: false, reason: 'account a is at its usage limit' }));
+    const [item] = skipped.r.tick();
+    await flush();
+    expect(skipped.errors).toEqual(['shop: account a is at its usage limit']);
+    expect(db.repos.inbox.get(item!.id)).toMatchObject({ status: 'open', thread: [] });
+
+    const failed = summarizing(async () => {
+      throw new Error('node offline');
+    });
+    at('2026-12-21T09:00:00.000Z');
+    usage(db.repos.projects.list()[0]!.id, '2026-12-16T12:00:00Z', 1);
+    expect(failed.r.tick()).toHaveLength(1);
+    await flush();
+    expect(failed.errors).toEqual(['shop: node offline']);
+  });
+
+  it('clips a very long report in the message', () => {
+    const msg = summaryRequest({ id: 'i1', title: 'Weekly report: S', context: 'x'.repeat(20_000) });
+    expect(msg.length).toBeLessThan(13_500);
+    expect(msg.endsWith('…')).toBe(true);
   });
 });
