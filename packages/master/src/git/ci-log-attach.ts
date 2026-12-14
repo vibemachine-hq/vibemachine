@@ -17,8 +17,18 @@ import type { ArtifactService } from '../artifacts/service.js';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { namesRun, noteTask } from './ci-failures.js';
-import { actionsJobOf, CI_TAIL_DEFAULT, logHighlights, logTail } from './ci-logs.js';
+import {
+  actionsJobOf,
+  carriedTests,
+  CI_TAIL_DEFAULT,
+  failingTests,
+  FAILING_TESTS,
+  logHighlights,
+  logTail,
+} from './ci-logs.js';
 import type { CheckAnnotation } from './provider.js';
+
+export { failingTests } from './ci-logs.js';
 import { remoteName } from './provider-sync.js';
 import type { ProjectGit } from './providers.js';
 
@@ -275,8 +285,6 @@ const isRunTask = (t: Task, run: string) => t.labels.includes('ci') && namesRun(
 /** The heading of a folded job's note on the older task; it names the run's cancelled task. */
 const foldHeading = (run: string, key: string) =>
   `## The same tests failed again in run ${run} (${key} closed as a duplicate of this task)`;
-/** The line of a job's section that lists its failing tests (VM-1963). */
-const FAILING_TESTS = 'Failing tests: ';
 
 /**
  * Does the task name every test (by file name and line: a bug filed by hand may leave out the directory)? Whole
@@ -295,45 +303,6 @@ function namesTest(text: string, id: string): boolean {
   // After a line no more digits; after a file name no longer name (a mention with any line names the file).
   const end = name.includes(':') ? '(?!\\d)' : '(?![\\w@-]|\\.\\w)';
   return new RegExp(`(?<![\\w.@-])${escape(name)}${end}`).test(text);
-}
-
-/** The failing tests of the job sections a handoff carries (their `Failing tests:` lines). */
-export function carriedTests(handoff: string): string[] {
-  const out = new Set<string>();
-  for (const line of handoff.split('\n')) {
-    if (!line.startsWith(FAILING_TESTS)) continue;
-    for (const m of line.matchAll(/`([^`]+)`/g)) out.add(m[1]!);
-  }
-  return [...out];
-}
-
-const TEST_FILE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:spec|test|e2e|it)\.[cm]?[jt]sx?)(?::(\d+))?/;
-
-/**
- * The failing tests a job reports (VM-1897), as `file[:line]`: failure annotations on a test file, the tests in
- * Playwright's `N failed` list and vitest's `FAIL` lines. Flaky and skipped tests do not count.
- */
-export function failingTests(annotations: readonly CheckAnnotation[], highlights: readonly string[]): string[] {
-  const out = new Set<string>();
-  const add = (m: RegExpExecArray | null) => {
-    if (m) out.add(m[2] ? `${m[1]}:${m[2]}` : m[1]!);
-  };
-  for (const a of annotations) {
-    if (a.level !== 'failure' && a.level !== 'error') continue;
-    // A test file's annotation is at the failing test; others may name it in the message (Playwright's reporter).
-    add(TEST_FILE.exec(TEST_FILE.test(a.path) ? `${a.path}${a.line ? `:${a.line}` : ''}` : `${a.title} ${a.message}`));
-  }
-  let section: string | null = null;
-  for (const l of highlights) {
-    const head = /^\s+\d+ (failed|flaky|interrupted|did not run|skipped)$/.exec(l);
-    if (head) {
-      section = head[1]!;
-      continue;
-    }
-    if (/^\s+\d+ passed\b/.test(l) || !/^\s/.test(l)) section = null;
-    if (section === 'failed' || /^\s*(FAIL|✘|×)\s/.test(l)) add(TEST_FILE.exec(l));
-  }
-  return [...out].sort();
 }
 
 /** Does the task already carry this job's log? */
