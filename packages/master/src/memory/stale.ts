@@ -130,9 +130,12 @@ export function sweepStaleMemory(deps: StaleSweepDeps, projectId: string, actor 
   };
   const changed: Memory[] = [];
   const at = new Date(now).toISOString();
-  const days = deps.factReviewDays !== undefined ? deps.factReviewDays : factReviewDays(repos, projectId);
   const mark = () => {
-    for (const m of repos.memory.list(projectId, { current_only: true })) {
+    const current = repos.memory.list(projectId, { current_only: true });
+    // Resolving the config is the costly part of a sweep that runs on every settled task: only with entries to check.
+    if (current.length === 0) return;
+    const days = deps.factReviewDays !== undefined ? deps.factReviewDays : factReviewDays(repos, projectId);
+    for (const m of current) {
       const reason = staleReason(m, task, lane, now, days);
       if (reason === null) continue;
       const updated = repos.memory.update(m.id, { stale_at: at, stale_reason: reason }) ?? m;

@@ -296,8 +296,10 @@ const RUNS_ONLY = '    ok   ok   ok   ok   ok   ok   ok   403  403';
 const GC_ONLY = '      403  403  403  403  403  403  403  403  ok';
 
 describe('rights matrix of run types and controllers (today; VM-803 tasks flip their rows)', () => {
-  it('tasks', async () => {
-    const pid = (f: Fixture) => f.project.id;
+  const pid = (f: Fixture) => f.project.id;
+  // The tasks rows run as three tests in order (about 270 requests: one test took over the 15 s budget under the
+  // gate's load, VM-1948); later rows build on earlier writes (the revert row undoes the priority row's write).
+  it('tasks: reads and edits', async () => {
     await check([
       { row: 'tasks.read: list project tasks', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/tasks`] },
       {
@@ -371,6 +373,11 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: ALL_OK,
         call: (f, r) => ['POST', `/tasks/${f.review.id}/handoff`, { text: `written by ${r}` }],
       },
+    ]);
+  });
+
+  it('tasks: start, review, verify, duplicates, release', async () => {
+    await check([
       {
         row: 'tasks.start: own ready task',
         expect: 'ok 403 403 ok ok ok ok ok ok',
@@ -436,6 +443,11 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: CTL_ONLY,
         call: (f) => ['POST', `/tasks/${f.original.id}/reopen`, {}],
       },
+    ]);
+  });
+
+  it('tasks: filing and reverting (rows read the earlier tasks rows’ writes)', async () => {
+    await check([
       {
         // VM-880: research and design runs file any type (as backlog unless their task allows ready follow-ups).
         row: 'tasks.create: a feature',
@@ -489,7 +501,6 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
   });
 
   it('lanes, scheduler, runs', async () => {
-    const pid = (f: Fixture) => f.project.id;
     await check([
       { row: 'lanes.read: list', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/lanes`] },
       {
@@ -582,7 +593,6 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
   });
 
   it('memory, inbox, artifacts, search, activity', async () => {
-    const pid = (f: Fixture) => f.project.id;
     await check([
       { row: 'memory.read: search', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/memory`] },
       {
@@ -640,7 +650,6 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
   });
 
   it('config, prompts, nodes, repos', async () => {
-    const pid = (f: Fixture) => f.project.id;
     await check([
       { row: 'config.read: project config', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/config`] },
       {
