@@ -149,6 +149,14 @@ export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
 
 /**
+ * Provider ids as people read them (VM-734, VM-1832): every UI label and message names a provider through this map
+ * or {@link providerName}, so a new provider gets its name in one place (the `Record<Provider, …>` type insists).
+ */
+export const PROVIDER_NAMES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
+/** {@link PROVIDER_NAMES} for any string: unknown ids (a removed provider in run history) show as written. */
+export const providerName = (id: string): string => (PROVIDER_NAMES as Readonly<Record<string, string>>)[id] ?? id;
+
+/**
  * Providers VibeMachine no longer runs (VM-1726, owner decision 2026-12-13): stored configs, accounts and integrations
  * naming them are migrated with a notice; run history keeps them as it was.
  */

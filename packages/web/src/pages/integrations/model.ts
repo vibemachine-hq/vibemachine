@@ -21,6 +21,7 @@ import {
   type RunMode,
   type Secret,
   type SecretInput,
+  PROVIDER_NAMES,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
@@ -154,8 +155,7 @@ export const PROVIDER_LABEL: Readonly<Record<string, string>> = {
   matrix: 'Matrix',
   smtp: 'Email (SMTP)',
   webhook: 'Webhook',
-  claude: 'Claude',
-  codex: 'Codex',
+  ...PROVIDER_NAMES,
   ollama: 'Ollama',
   jira: 'Jira',
   plane: 'Plane',

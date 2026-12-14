@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
-import { PROVIDERS } from '../schemas/common.js';
+import { PROVIDERS, providerName } from '../schemas/common.js';
 import { BACKUP_PARTS } from './enums.js';
 import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
 import {
@@ -2472,8 +2472,6 @@ function moreSpecific(a: string[], b: string[]): boolean {
   return false;
 }
 
-/** Provider ids as people read them (`{p1}`, VM-734: 'switching to Claude', not 'claude'). */
-const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
 /** `<group>.default[.<key>]` of a per-mode group (VM-1664). */
 function isModeDefaultPath(path: string): boolean {
   return MODE_DEFAULT_GROUPS.some(
@@ -2488,7 +2486,7 @@ const fill = (s: string, captured: string[]) =>
   s
     .replace(/\{p(\d+)\}/g, (m, n) => {
       const v = captured[Number(n) - 1];
-      return v === undefined ? m : (PROVIDER_NAMES[v] ?? v);
+      return v === undefined ? m : providerName(v);
     })
     .replace(/\{(\d+)\}/g, (m, n) => captured[Number(n) - 1] ?? m);
 
