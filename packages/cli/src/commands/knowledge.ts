@@ -1,5 +1,5 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import type { Memory, Prompt, PromptVersion, RuleMode, SearchHit } from '@vibem/shared';
+import type { Memory, Prompt, PromptVersion, RuleMode, SearchHit, SimilarDecision } from '@vibem/shared';
 import { RULE_MODES, RULES_PROMPT, ruleModeOf, rulesPromptName } from '@vibem/shared/light';
 import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
@@ -18,6 +18,18 @@ const memoryLine = (m: Memory) =>
     m.stale_at && `stale: ${oneLine(m.stale_reason ?? 'stale', 80)}`,
     m.created_at,
   );
+/**
+ * The current decisions most like a new one (VM-1765) and how to mark them superseded by it: the CLI cannot ask, so it
+ * names the command.
+ */
+export function similarLines(id: string, similar: readonly SimilarDecision[]): string[] {
+  if (similar.length === 0) return [];
+  return [
+    `similar current decisions — does the new one supersede any? vibem memory set <id> --superseded-by ${id}`,
+    ...similar.map((s) => `  ${line(s.id, oneLine(s.title, 80), s.source, s.created_at)}`),
+  ];
+}
+
 /** Repeatable, comma-separable list option (`--tag a --tag b,c`). */
 function listOf(ctx: Context, name: string): string[] {
   return ctx
@@ -181,7 +193,12 @@ export const knowledgeCommands: Command[] = [
       body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'body (markdown)' },
       tag: { type: 'string', multiple: true, value: '<tag>', description: 'tag (repeatable)' },
       task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked task (repeatable)' },
-      supersedes: { type: 'string', value: '<id>', description: 'the entry this one replaces' },
+      supersedes: {
+        type: 'string',
+        multiple: true,
+        value: '<id>',
+        description: 'an entry this one replaces (repeatable; a decision answers with similar ones, VM-1765)',
+      },
       lane: {
         type: 'string',
         value: '<lane>',
@@ -201,6 +218,7 @@ export const knowledgeCommands: Command[] = [
       const body = await textArg(ctx, ctx.str('body'));
       const tags = listOf(ctx, 'tag');
       const tasks = listOf(ctx, 'task');
+      const supersedes = listOf(ctx, 'supersedes');
       const m = await ctx.call('createMemory', {
         params: { id: ctx.project() },
         body: {
@@ -209,14 +227,35 @@ export const knowledgeCommands: Command[] = [
           ...(body !== undefined ? { body } : {}),
           ...(tags.length > 0 ? { tags } : {}),
           ...(tasks.length > 0 ? { task_ids: tasks } : {}),
-          ...(ctx.str('supersedes') ? { supersedes: ctx.str('supersedes') } : {}),
+          ...(supersedes.length === 1 ? { supersedes: supersedes[0] } : supersedes.length > 1 ? { supersedes } : {}),
           ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
           ...(ctx.str('until') ? { until: ctx.str('until') } : {}),
           ...(ctx.flag('keep') ? { keep: true } : {}),
           ...(ctx.str('source') ? { source: ctx.str('source') as Memory['source'] } : {}),
         },
       });
-      ctx.print(m, () => [`added ${memoryLine(m)}`]);
+      ctx.print(m, () => [`added ${memoryLine(m)}`, ...similarLines(m.id, m.similar ?? [])]);
+    },
+  },
+  {
+    path: ['memory', 'similar'],
+    summary: 'current decisions most like a draft decision, to supersede (VM-1765), best first',
+    args: [{ name: 'title', required: true }],
+    options: {
+      project: projectOpt,
+      body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'draft body' },
+    },
+    async run(ctx) {
+      const body = await textArg(ctx, ctx.str('body'));
+      const res = await ctx.call('similarMemory', {
+        params: { id: ctx.project() },
+        query: { title: ctx.arg('title') as string, ...(body !== undefined ? { body: body.slice(0, 4000) } : {}) },
+      });
+      ctx.print(res, () =>
+        res.items.length === 0
+          ? ['no similar current decision']
+          : res.items.map((s) => line(s.id, oneLine(s.title, 80), s.source, s.created_at)),
+      );
     },
   },
   {

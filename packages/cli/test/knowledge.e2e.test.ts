@@ -77,6 +77,42 @@ describe('vibem memory', () => {
     expect((await vibem(['memory', 'list', '--kind', 'decision'], S)).out).toEqual([expect.stringContaining(id)]);
   });
 
+  it('a new decision prints the similar current decisions; --supersedes (repeatable) retires them (VM-1765)', async () => {
+    await vibem(['project', 'new', 'Mem Similar']);
+    const S = { env: { VIBEM_PROJECT: 'mem-similar' } };
+    const add = async (...argv: string[]) => vibem(['memory', 'add', ...argv], S);
+    const a = idOf((await add('-k', 'decision', 'Test runs exclusive: threshold 15')).out);
+    const b = idOf((await add('-k', 'decision', 'Test runs every 2 h')).out);
+    const c = idOf((await add('-k', 'decision', 'Dark mode default')).out);
+    const draft = await vibem(['memory', 'similar', 'Test runs beside dev'], S);
+    expect(draft.code).toBe(0);
+    expect(draft.out.map((l) => l.slice(0, 26)).sort()).toEqual([a, b].sort());
+    const res = await add('-k', 'decision', 'Test runs beside dev, no threshold');
+    expect(res.code).toBe(0);
+    expect(res.out[1]).toMatch(
+      /^similar current decisions — does the new one supersede any\? vibem memory set <id> --superseded-by [0-9A-Z]{26}$/,
+    );
+    expect(res.out[2]).toMatch(new RegExp(`^  ${a}  Test runs exclusive: threshold 15  owner  `));
+    expect(res.out.slice(2).some((l) => l.includes(b))).toBe(true);
+    expect(res.out.some((l) => l.includes(c))).toBe(false);
+    // --json carries them too (the contract's additive `similar`).
+    const json = parse<{ id: string; similar: { id: string }[] }>(
+      (await add('-k', 'decision', 'Test runs on two nodes', '--json')).out,
+    );
+    expect(json.similar.length).toBeGreaterThanOrEqual(2);
+    // Choosing: --supersedes, repeatable and comma-separated.
+    const d = await add('-k', 'decision', 'Test runs beside dev for good', '--supersedes', a, '--supersedes', `${b}`);
+    const id = idOf(d.out);
+    const old = parse<{ superseded_by: string | null }>((await vibem(['memory', 'show', a, '--json'])).out);
+    expect(old.superseded_by).toBe(id);
+    expect(
+      parse<{ superseded_by: string | null }>((await vibem(['memory', 'show', b, '--json'])).out).superseded_by,
+    ).toBe(id);
+    expect(d.out.slice(1).some((l) => l.includes(a) || l.includes(b))).toBe(false);
+    // A fact gets no similar list.
+    expect((await add('-k', 'fact', 'Test runs take 12 minutes')).out).toHaveLength(1);
+  });
+
   it('add, search (query, kind, tag, superseded, list flags), set, rm', async () => {
     const key = await newTask('know-proj', 'Storage');
     const a = await vibem(

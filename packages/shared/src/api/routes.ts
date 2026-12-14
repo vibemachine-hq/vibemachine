@@ -199,9 +199,12 @@ import {
 import {
   Memory,
   MemoryCreate,
+  MemoryCreated,
   MemoryExportResult,
   MemoryListQuery,
   MemoryPatch,
+  MemorySimilarList,
+  MemorySimilarQuery,
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
@@ -2229,8 +2232,19 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectParams,
     body: MemoryCreate,
-    response: Memory,
+    // VM-1765: a decision's answer lists the current decisions most like it (`similar`), to supersede.
+    response: MemoryCreated,
     status: 201,
+  },
+  similarMemory: {
+    method: 'GET',
+    path: '/projects/:id/memory/similar',
+    summary: 'Current decisions most like a draft decision, to supersede (task VM-1765)',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: MemorySimilarQuery,
+    response: MemorySimilarList,
   },
   getMemory: {
     method: 'GET',

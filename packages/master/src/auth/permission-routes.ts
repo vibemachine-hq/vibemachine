@@ -32,6 +32,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   // Memory
   listMemory: 'memory.read',
   getMemory: 'memory.read',
+  similarMemory: 'memory.read',
   getProjectState: 'memory.read',
   createMemory: 'memory.write',
   updateMemory: 'memory.edit',

@@ -73,6 +73,11 @@ const MemoryUntil = z.string().trim().min(1).max(64);
 /** Longest project state document (SPEC §6.3: the state is compact, it goes into every prompt). */
 export const STATE_MAX_CHARS = 16_384;
 
+/** Most entries one new entry may supersede at once (VM-1765). */
+export const MEMORY_SUPERSEDES_MAX = 20;
+/** Most similar current decisions a new decision is offered (VM-1765). */
+export const SIMILAR_DECISIONS_MAX = 5;
+
 /** `POST /projects/:id/memory` */
 export const MemoryCreate = named(
   'MemoryCreate',
@@ -84,8 +89,11 @@ export const MemoryCreate = named(
     task_ids: z.array(TaskRef).max(100).optional(),
     /** Derived from the token scope when omitted; runs are always `agent`, only the owner may claim `owner`. */
     source: MemorySource.optional(),
-    /** An entry of the same project this one replaces (its `superseded_by` is set to the new entry). */
-    supersedes: Ulid.optional(),
+    /**
+     * Entries of the same project this one replaces (their `superseded_by` is set to the new entry): one id or, since
+     * VM-1765, a list (the similar decisions a new decision is offered, `similar`).
+     */
+    supersedes: z.union([Ulid, z.array(Ulid).min(1).max(MEMORY_SUPERSEDES_MAX)]).optional(),
     /** A lane of the project (key or id) the entry is about: a decision goes stale when it closes (VM-1595). */
     lane: z.string().trim().min(1).max(64).optional(),
     /** Expiry (VM-1595): a date, a timestamp or a task key. */
@@ -95,6 +103,43 @@ export const MemoryCreate = named(
   }),
 );
 export type MemoryCreate = z.input<typeof MemoryCreate>;
+
+/** A current decision like a new one (VM-1765): offered to be superseded by it. */
+export const SimilarDecision = named(
+  'SimilarDecision',
+  z.object({
+    id: Ulid,
+    title: NonEmptyString,
+    source: MemorySource,
+    created_at: Timestamp,
+  }),
+);
+export type SimilarDecision = z.infer<typeof SimilarDecision>;
+
+/**
+ * `POST /projects/:id/memory` answer: the entry; for a decision (VM-1765) also up to {@link SIMILAR_DECISIONS_MAX}
+ * current decisions most like it (best first, the superseded ones left out) the caller may want it to supersede.
+ */
+export const MemoryCreated = named(
+  'MemoryCreated',
+  Memory.extend({
+    similar: z.array(SimilarDecision).optional(),
+  }),
+);
+export type MemoryCreated = z.infer<typeof MemoryCreated>;
+
+/** `GET /projects/:id/memory/similar` (VM-1765): current decisions like a draft, before it is saved. */
+export const MemorySimilarQuery = named(
+  'MemorySimilarQuery',
+  z.object({
+    title: z.string().max(500),
+    body: z.string().max(4000).optional(),
+  }),
+);
+export type MemorySimilarQuery = z.input<typeof MemorySimilarQuery>;
+
+export const MemorySimilarList = named('MemorySimilarList', z.object({ items: z.array(SimilarDecision) }));
+export type MemorySimilarList = z.infer<typeof MemorySimilarList>;
 
 /** `PATCH /memory/:id` */
 export const MemoryPatch = named(
@@ -131,6 +176,8 @@ export const MemoryListQuery = listQuery(
     source: 'enum',
     created_at: 'time',
     lane_id: 'string',
+    // VM-1765: the entries a newer one superseded (`filter[superseded_by]=<id>` with `include_superseded`).
+    superseded_by: 'string',
   },
   {
     kind: MemoryKind.optional(),

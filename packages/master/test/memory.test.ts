@@ -226,6 +226,77 @@ describe('supersede', () => {
   });
 });
 
+describe('similar decisions (VM-1765)', () => {
+  type Created = Memory & { similar?: { id: string; title: string; source: string; created_at: string }[] };
+  it('a new decision answers with up to 5 similar current decisions, best first; others get none', async () => {
+    const exclusive = await add({
+      kind: 'decision',
+      title: 'Test runs back to exclusive: threshold 15, test every 2 h',
+    });
+    const gemini = await add({ kind: 'decision', title: 'Gemini on Vertex AI deferred; API-key Gemini only' });
+    for (let i = 0; i < 6; i++) await add({ kind: 'decision', title: `Test runs on node ${i}` });
+    const replaced = await add({ kind: 'decision', title: 'Test runs exclusive on Sundays' });
+    await add({ kind: 'decision', title: 'Test runs nightly', supersedes: replaced.id });
+    await add({ kind: 'fact', title: 'Test runs take 12 minutes' });
+    const stale = await add({ kind: 'decision', title: 'Test runs exclusive until the move' });
+    await call('PATCH', `/memory/${stale.id}`, { stale: true });
+
+    const created = (await add({
+      kind: 'decision',
+      title: 'Test runs beside dev runs (parallel.tests beside_dev), no exclusive threshold',
+    })) as Created;
+    expect(created.similar).toHaveLength(5);
+    // The title shares most words with the 'exclusive … threshold' decision: it ranks first.
+    expect(created.similar![0]).toMatchObject({ id: exclusive.id, source: 'owner' });
+    const ids = created.similar!.map((s) => s.id);
+    // Never itself, a superseded or stale decision, a fact or an unrelated decision.
+    expect(ids).not.toContain(created.id);
+    expect(ids).not.toContain(replaced.id);
+    expect(ids).not.toContain(stale.id);
+    expect(ids).not.toContain(gemini.id);
+    expect(((await add({ kind: 'fact', title: 'Test runs exclusive threshold' })) as Created).similar).toBeUndefined();
+    // Nothing alike: an empty list.
+    expect(((await add({ kind: 'decision', title: 'Dark mode default' })) as Created).similar).toEqual([]);
+
+    // The same list before saving: GET /memory/similar (the UI's draft), runs may ask too.
+    const draft = await call<{ items: { id: string }[] }>(
+      'GET',
+      `/projects/sync-music/memory/similar?title=${encodeURIComponent('Gemini removed')}`,
+      undefined,
+      runToken(),
+    );
+    expect(draft.status).toBe(200);
+    expect(draft.body.items.map((s) => s.id)).toEqual([gemini.id]);
+    expect((await call('GET', '/projects/sync-music/memory/similar?title=x', undefined, otherCtl)).status).toBe(403);
+  });
+
+  it('choosing some marks them superseded by the new decision; the decision lists what it superseded', async () => {
+    const a = await add({ kind: 'decision', title: 'Gemini on Vertex AI deferred; API-key Gemini only' });
+    const b = await add({ kind: 'decision', title: 'Gemini API key in the vault' });
+    const c = await add({ kind: 'decision', title: 'Gemini default model flash' });
+    const created = (await add(
+      { kind: 'decision', title: 'Gemini removed from the providers', supersedes: [a.id, b.id] },
+      runToken(),
+    )) as Created;
+    expect(created.similar!.map((s) => s.id)).toEqual([c.id]);
+    const all = (await list('?include_superseded=1&kind=decision')).items;
+    expect(all.find((m) => m.id === a.id)?.superseded_by).toBe(created.id);
+    expect(all.find((m) => m.id === b.id)?.superseded_by).toBe(created.id);
+    expect(all.find((m) => m.id === c.id)?.superseded_by).toBeNull();
+    // What it superseded: filter[superseded_by].
+    const replaced = await list(`?include_superseded=1&filter[superseded_by]=${created.id}`);
+    expect(replaced.items.map((m) => m.id).sort()).toEqual([a.id, b.id].sort());
+    // One already superseded in the list → 409, nothing written.
+    const res = await call('POST', '/projects/sync-music/memory', {
+      kind: 'decision',
+      title: 'Gemini back',
+      supersedes: [c.id, a.id],
+    });
+    expect(res.status).toBe(409);
+    expect((await list('?kind=decision')).items.map((m) => m.id).sort()).toEqual([c.id, created.id].sort());
+  });
+});
+
 describe('stale (VM-1595)', () => {
   it('decisions of finished tasks go stale: hidden by default, listed with include_stale, searchable; un-stale keeps', async () => {
     const done = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'ship the sync' })).body;

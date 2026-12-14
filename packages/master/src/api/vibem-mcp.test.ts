@@ -255,3 +255,23 @@ describe('vibem-mcp over stdio (task 144)', () => {
     expect(msgs.find((m) => m.error?.code === -32700)).toBeTruthy();
   });
 });
+
+describe('vibem-mcp create_memory (task VM-1765)', () => {
+  it('a decision answers with the similar current decisions; supersedes takes the chosen ones', async () => {
+    const add = async (body: object) =>
+      (await call('create_memory', { id: 'shop', body }, ctlShop)).body.result.structuredContent;
+    const a = await add({ kind: 'decision', title: 'Checkout uses Stripe only' });
+    const b = await add({ kind: 'decision', title: 'Checkout without guest accounts' });
+    await add({ kind: 'decision', title: 'Dark mode default' });
+    const tools = (await rpc('tools/list', undefined, ctlShop)).body.result.tools as any[];
+    const create = tools.find((t) => t.name === 'create_memory');
+    expect(create.inputSchema.properties.body.properties).toHaveProperty('supersedes');
+    expect(tools.map((t) => t.name)).toContain('similar_memory');
+    const created = await add({ kind: 'decision', title: 'Checkout through Stripe and PayPal' });
+    expect(created.similar.map((s: { id: string }) => s.id)).toEqual([a.id, b.id]);
+    const next = await add({ kind: 'decision', title: 'Checkout through PayPal', supersedes: [a.id, created.id] });
+    expect(next.similar.map((s: { id: string }) => s.id)).toEqual([b.id]);
+    expect(mdb.repos.memory.get(a.id)?.superseded_by).toBe(next.id);
+    expect(mdb.repos.memory.get(created.id)?.superseded_by).toBe(next.id);
+  });
+});
