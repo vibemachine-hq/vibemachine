@@ -73,6 +73,33 @@ describe('foldModeRows (VM-1682)', () => {
   });
 });
 
+describe('one finish timeout (VM-1739)', () => {
+  const limits = (merge = 30) =>
+    MODES.flatMap((m) => [
+      row(`modes.${m}.max_run_minutes`, { dev: 120, test: 60, merge: 30 }[m]),
+      row(
+        `modes.${m}.finish_timeout_minutes`,
+        m === 'merge' ? merge : 30,
+        m === 'merge' && merge !== 30 ? 'global' : 'default',
+      ),
+    ]);
+
+  it('folds only the finish limit into one row; the run lengths stay per mode', () => {
+    expect(foldModeRows(limits()).rows.map((r) => [r.path, r.value])).toEqual([
+      ['modes.dev.max_run_minutes', 120],
+      ['modes.default.finish_timeout_minutes', 30],
+      ['modes.test.max_run_minutes', 60],
+      ['modes.merge.max_run_minutes', 30],
+    ]);
+  });
+
+  it('a mode with its own limit shows as the exception; editing the one value writes the default', () => {
+    expect(foldModeRows(limits(10)).rows.map((r) => r.path)).toContain('modes.merge.finish_timeout_minutes');
+    const edit = new Map<string, PendingEdit>([['modes.default.finish_timeout_minutes', { kind: 'set', value: 45 }]]);
+    expect(buildPatch(edit)).toEqual({ modes: { default: { finish_timeout_minutes: 45 } } });
+  });
+});
+
 describe('ConfigTable with folded groups (VM-1682)', () => {
   const render = (rows: ConfigRow[], pending = new Map<string, PendingEdit>()) =>
     renderToString(

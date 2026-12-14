@@ -425,6 +425,8 @@ export function foldModeRows(
       const rest = r.path.slice(g.path.length + 1);
       const mode = rest.split('.')[0]!;
       if (!g.modes.includes(mode)) continue;
+      // A keyed group (VM-1739: `modes`) folds only its listed keys; the others stay one row per mode.
+      if (g.keys && !g.keys.includes(rest.slice(mode.length + 1))) continue;
       const key = `${g.path}.${MODE_DEFAULT_KEY}${rest.slice(mode.length)}`;
       sets.set(key, [...(sets.get(key) ?? []), { mode, row: r }]);
       keyOf.set(r.path, key);

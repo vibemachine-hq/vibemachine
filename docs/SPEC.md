@@ -1671,7 +1671,8 @@ retention is config `history.retention_days` (default: tasks 90 days, everything
 it never removes an entity's newest record, its current version, which revert and undo by actor restore (VM-1289).
 
 ```yaml
-modes:
+modes:   # Settings › Work cycle › Run limits (VM-1739) with cycle.max_hours, cluster.slice_hours, review.stale_after_hours
+  default: { finish_timeout_minutes: 30 }   # "Finish and stop" ceiling: one value; a mode's own value is an exception (VM-1739)
   dev:   { max_run_minutes: 120 }
   test:  { max_run_minutes: 60 }
   merge: { max_run_minutes: 30 }
@@ -1727,7 +1728,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
-# Per-mode groups (run_as, runtime, network, placement, guards.run; per item kind
+# Per-mode groups (run_as, runtime, network, placement, guards.run, modes for finish_timeout_minutes only; per item kind
 # inbox.auto_resolve_minutes without assumption, VM-1685) take a
 # `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
 # not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
@@ -5374,7 +5375,8 @@ line in the run log). While it is set, `task next` and `task start` of a task th
 (`delivered: false`) and learns it from that 409. The run then ends normally: a succeeded end says `finished on
 request`, its branch merges as usual, its tasks still `in_progress` go back to `ready` (VM-128) and a split parent
 stays as it is. The run keeps its slot until it ended, so the scheduler starts no follow-up for it before. A ceiling:
-past `modes.<mode>.finish_timeout_minutes` (default 30) the master falls back to the soft stop (kind `finish`, "not
+past `modes.<mode>.finish_timeout_minutes` (default 30; one value `modes.default.finish_timeout_minutes`, per mode only
+as an exception, VM-1739) the master falls back to the soft stop (kind `finish`, "not
 finished after N min", said in the run log). `{cancel_finish: true}` (`--cancel-finish`, the run page's Cancel)
 removes the stamp and steers "carry on"; Stop and Kill escalate at any time. **Drain** with it: `POST
 /nodes/:id/drain?finish=1` (`vibem node drain <node> --finish`) drains the node (no new runs) and asks each running

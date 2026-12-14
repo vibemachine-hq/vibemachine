@@ -63,7 +63,9 @@ describe('layers with defaults (VM-1664)', () => {
     expect(configShapeAt('inbox.auto_resolve_minutes.default')).toBeDefined();
     // VM-1728: the account lists are gone with their default.
     expect(configShapeAt('limits.accounts.default')).toBeUndefined();
-    expect(configShapeAt('modes.default')).toBeUndefined();
+    // VM-1739: the run modes take a default too (the one "Finish and stop" limit).
+    expect(configShapeAt('modes.default.finish_timeout_minutes')).toBe(true);
+    expect(configShapeAt('models.default')).toBeUndefined();
     for (const g of MODE_DEFAULT_GROUPS) expect(configShapeAt(`${g.path}.default`), g.path).toBeDefined();
   });
 });
@@ -71,7 +73,7 @@ describe('layers with defaults (VM-1664)', () => {
 describe('compactModeCopies (VM-1664): only the differences', () => {
   it('a group set the same for every mode becomes its default; partial or differing groups stay', () => {
     const full = { run_as: Object.fromEntries(MODES.map((m) => [m, 'root'])) };
-    expect(compactModeCopies(full)).toEqual({ doc: { run_as: { default: 'root' } }, compacted: ['run_as'] });
+    expect(compactModeCopies(full)).toEqual({ doc: { run_as: { default: 'root' } }, compacted: ['run_as.default'] });
     const partial = {
       run_as: { dev: 'root', test: 'root' },
       runtime: { ...Object.fromEntries(MODES.map((m) => [m, 'docker'])), dev: 'host' },
@@ -81,13 +83,65 @@ describe('compactModeCopies (VM-1664): only the differences', () => {
 
   it('the built-in defaults compact to one value per group, and reading them back gives the same config', () => {
     const { doc, compacted } = compactModeCopies(structuredClone(DEFAULT_CONFIG));
-    expect(compacted).toEqual(expect.arrayContaining(['run_as', 'runtime', 'network', 'placement']));
+    expect(compacted).toEqual(
+      expect.arrayContaining([
+        'run_as.default',
+        'runtime.default',
+        'network.default',
+        'placement.default',
+        'modes.default.finish_timeout_minutes',
+      ]),
+    );
     // The run guards differ per mode by default: they stay as they are.
-    expect(compacted).not.toContain('guards.run');
+    expect(compacted).not.toContain('guards.run.default');
+    // VM-1739: of the run modes only the finish limit becomes one value; the run lengths stay per mode.
+    expect((doc as { modes: unknown }).modes).toEqual({
+      default: { finish_timeout_minutes: 30 },
+      dev: { max_run_minutes: 120 },
+      test: { max_run_minutes: 60 },
+      merge: { max_run_minutes: 30 },
+    });
     expect((doc as { network: Record<string, unknown> }).network).toEqual({
       default: DEFAULT_CONFIG.network.dev,
     });
     expect(expandModeDefaults(doc)).toEqual(DEFAULT_CONFIG);
+  });
+});
+
+describe('one finish timeout (VM-1739)', () => {
+  it('a layer with the same finish limit for every mode keeps one value; differing ones stay exceptions', () => {
+    const same = {
+      modes: {
+        dev: { finish_timeout_minutes: 20, max_run_minutes: 90 },
+        test: { finish_timeout_minutes: 20 },
+        merge: { finish_timeout_minutes: 20 },
+      },
+    };
+    expect(compactModeCopies(same)).toEqual({
+      doc: { modes: { default: { finish_timeout_minutes: 20 }, dev: { max_run_minutes: 90 } } },
+      compacted: ['modes.default.finish_timeout_minutes'],
+    });
+    const differing = { modes: { dev: { finish_timeout_minutes: 20 }, test: { finish_timeout_minutes: 45 } } };
+    expect(compactModeCopies(differing)).toEqual({ doc: differing, compacted: [] });
+  });
+
+  it('the default fills every mode the layer does not name; a mode with its own value is the exception', () => {
+    const config = resolveConfig({
+      global: {
+        modes: { default: { finish_timeout_minutes: 20 }, merge: { finish_timeout_minutes: 10 } },
+      } as unknown as ConfigOverrides,
+    }).config;
+    expect(config.modes.dev).toEqual({ max_run_minutes: 120, finish_timeout_minutes: 20 });
+    expect(config.modes.test.finish_timeout_minutes).toBe(20);
+    expect(config.modes.merge.finish_timeout_minutes).toBe(10);
+    expect(Object.keys(config.modes)).not.toContain('default');
+    expect(validateConfigOverrides({ modes: { default: { finish_timeout_minutes: 0 } } }).ok).toBe(false);
+  });
+
+  it('labels the one value for every mode', async () => {
+    const { settingMeta } = await import('./meta.js');
+    expect(settingMeta('modes.default.finish_timeout_minutes')?.label).toBe('Finish and stop limit (default)');
+    expect(settingMeta('modes.default.finish_timeout_minutes')?.description).toMatch(/^How long runs asked/);
   });
 });
 
