@@ -2143,6 +2143,27 @@ describe('RunExecutor steer (task 316)', () => {
       expect(exitReport()!.reason ?? '').not.toMatch(/stopped/);
     });
 
+    it('a subagent hold ends with the session: no timer re-arms after the run ended (VM-1917)', async () => {
+      // The hold re-armed itself every holdMs while only subagents were pending; when the session ended first (a crash,
+      // a stop, the time limit) nothing cleared it, and its timer kept the run's whole state alive in the node.
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 30 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        output: [agentCall('ag1'), taskStarted('ag1', 'a1'), result('waiting for it')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      const rearmed = () =>
+        holdSteps().filter((s) => /^1 background subagent\(s\) still running: holding/.test(s ?? ''));
+      await until(() => rearmed().length >= 2);
+      runtime.exit(1);
+      await until(() => exitReport() !== undefined);
+      const after = rearmed().length;
+      await new Promise((r) => setTimeout(r, 200));
+      expect(rearmed()).toHaveLength(after);
+    });
+
     it('a session a subagent woke after its stdin closed is not killed while the subagent runs (VM-1501)', async () => {
       executor = new RunExecutor(executorOptions({ backgroundHoldMs: 0, leftoverGraceMs: 150, leftoverNoticeMs: 20 }));
       executor.attach(channel);

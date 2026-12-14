@@ -2788,6 +2788,11 @@ export class RunExecutor {
         }
         const expire = () => {
           if (!input.holding) return;
+          // The session is gone or this input was replaced (a resume): nothing to hold for (VM-1917).
+          if (entry.exited || entry.input !== input) {
+            this.dropInputTimers(input);
+            return;
+          }
           const jobs = input.jobs.size;
           // Background subagents (VM-1501) report their end and wake the session: hold on for them, another `holdMs` at
           // a time (the run's time limit bounds it), instead of stopping it.
@@ -2844,6 +2849,19 @@ export class RunExecutor {
     }, until - this.now());
     timer.unref?.();
     input.holding = { until, timer };
+  }
+
+  /**
+   * The session's process is gone (VM-1917): the live input's hold and quiet timers go with it. A hold for background
+   * subagents re-arms itself every `holdMs`; left pending after the session exited it kept the run's whole state (its
+   * entry, the run start with the prompt, the launch spec) reachable from the timer list for the life of the node.
+   */
+  private dropInputTimers(input: ActiveRun['input']): void {
+    if (!input) return;
+    if (input.holding) clearTimeout(input.holding.timer);
+    input.holding = undefined;
+    if (input.quiet) clearTimeout(input.quiet);
+    input.quiet = undefined;
   }
 
   /** Ends a hold between turns (VM-213); `close` = nothing came: let the CLI go as before. */
@@ -3848,6 +3866,8 @@ export class RunExecutor {
             : p;
         }
         entry.exited = true;
+        // Its hold and quiet timers neither (VM-1917): a subagent hold re-arms itself and kept the run alive forever.
+        this.dropInputTimers(entry.input);
         // The session exited by itself or was stopped for its leftovers (VM-966): no leftover timer outlives it.
         if (entry.leftover) {
           clearTimeout(entry.leftover.notice);
@@ -4048,7 +4068,7 @@ export class RunExecutor {
       if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
       if (entry.timer) clearTimeout(entry.timer);
       if (entry.warn?.timer) clearTimeout(entry.warn.timer);
-      if (entry.input?.quiet) clearTimeout(entry.input.quiet);
+      this.dropInputTimers(entry.input);
       if (entry.interactive?.idle) clearTimeout(entry.interactive.idle);
       // A failed output stream or wait must not leave the container running on a released workspace (task 403).
       if (entry.handle && !exited) {
