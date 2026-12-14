@@ -432,7 +432,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
 
   await step(
     page,
-    'MCP matrix: research can be changed; on phones the matrix shows a scroll cue (VM-404)',
+    'MCP matrix: a mode column can be changed; on phones the matrix shows a scroll cue (VM-404)',
     async () => {
       const w = watch(page);
       const phone = info.project.name === 'phone';
@@ -444,20 +444,20 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
         await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
         await page.goto(`${base()}/projects/shop/settings?section=mcp`);
         await settle(page);
-        await expect(table.locator('th', { hasText: 'research' })).toHaveCount(1);
-        const research = table.getByRole('switch', { name: /^context7 in research$/ });
-        await expect(research).toHaveCount(1);
-        const before = await research.getAttribute('aria-checked');
+        await expect(table.locator('th', { hasText: 'test' })).toHaveCount(1);
+        const testCol = table.getByRole('switch', { name: /^context7 in test$/ });
+        await expect(testCol).toHaveCount(1);
+        const before = await testCol.getAttribute('aria-checked');
         if (theme === 'light') {
-          // Change it and back: research is saved like any other mode.
-          await research.click();
-          await expect(research).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
-          await research.click();
-          await expect(research).toHaveAttribute('aria-checked', before!);
+          // Change it and back: a mode column saves its list (research and design left the modes, VM-1840).
+          await testCol.click();
+          await expect(testCol).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
+          await testCol.click();
+          await expect(testCol).toHaveAttribute('aria-checked', before!);
           // Back to the global list (the seeded master is shared by the worker's tests).
-          const researchFoot = table.locator('tfoot td').nth(1 + 3);
-          await researchFoot.getByRole('button', { name: 'Reset' }).click();
-          await expect(researchFoot.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+          const testFoot = table.locator('tfoot td').nth(1 + 1);
+          await testFoot.getByRole('button', { name: 'Reset' }).click();
+          await expect(testFoot.getByRole('button', { name: 'Reset' })).toHaveCount(0);
         }
         const cue = page.getByTestId('scroll-cue');
         if (phone) {
@@ -2236,7 +2236,7 @@ test('settings: prompt builder', async ({ page }, info) => {
       await settle(page);
       const approval = page.locator('[data-setting="task_types.design.approval"]');
       await expect(approval).toContainText('Design approval');
-      await approval.locator('select').selectOption('controller');
+      await approval.getByRole('radio', { name: 'controller', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(async () => (await global()).data.task_types?.design?.approval).toBe('controller');
       await check(page, w, info, 'settings-design-approval');
