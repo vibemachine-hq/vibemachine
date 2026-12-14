@@ -18,8 +18,10 @@ export const DEFAULT_TEMPLATE_NAME: string = DEFAULT_TEMPLATE;
 /** The master's rule for template names (`TemplateName` in shared). */
 export const TEMPLATE_NAME_RE = /^[a-z][a-z0-9-]{0,39}$/;
 
-export function useTemplates() {
+/** The project templates; `enabled: false` holds the request back (the setup wizard before sign-in, VM-1981). */
+export function useTemplates({ enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: TEMPLATES_KEY,
     queryFn: async () =>
       ((await api.ops.listTemplates({ query: { limit: 200 } as never })) as { items: ProjectTemplate[] }).items,
