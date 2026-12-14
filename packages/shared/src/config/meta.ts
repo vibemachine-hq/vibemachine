@@ -1811,6 +1811,18 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'keep all',
       risk: 'careful',
     },
+    'memory.fact_review_days': {
+      label: 'Review facts after',
+      description:
+        'Days after which a memory fact nobody confirmed goes stale (out of run prompts, still searchable); a run, ' +
+        'controller or you confirm it to keep it current. Facts with an expiry or marked keep are exempt. The ' +
+        'project gets a weekly notice of the facts due. Empty = facts never age.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'never',
+      risk: 'careful',
+    },
     'trash.retention_days': {
       label: 'Keep deleted projects',
       description: 'Days a deleted project stays restorable before it is purged for good.',

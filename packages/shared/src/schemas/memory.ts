@@ -52,6 +52,12 @@ export const Memory = named(
     until_task_id: Ulid.nullable(),
     /** The lane the entry is about: a decision goes stale when the lane closes. */
     lane_id: Ulid.nullable(),
+    /**
+     * VM-1764: when a run, a controller or the owner last confirmed the entry is still true (`POST
+     * /memory/:id/confirm`). A fact without `keep` or an expiry goes stale `memory.fact_review_days` after this (or
+     * after `created_at` before its first confirmation).
+     */
+    reviewed_at: Timestamp.nullable(),
   }),
   'A structured project memory entry (SPEC §4.10)',
 );
@@ -137,6 +143,11 @@ export const MemoryListQuery = listQuery(
     include_stale: QueryFlag.optional(),
     /** Only superseded or stale entries (VM-1595); implies both include flags. */
     retired: QueryFlag.optional(),
+    /**
+     * Only facts due for review (VM-1764): current facts without `keep` or an expiry that go stale within the next 7
+     * days unless confirmed, the soonest first; empty while `memory.fact_review_days` is off.
+     */
+    review: QueryFlag.optional(),
   },
 );
 export type MemoryListQuery = z.input<typeof MemoryListQuery>;

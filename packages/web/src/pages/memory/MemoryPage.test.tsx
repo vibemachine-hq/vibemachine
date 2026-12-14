@@ -40,12 +40,12 @@ const entries = [
   },
 ] as unknown as Memory[];
 
-function render(path: string) {
+function render(path: string, items: Memory[] = entries) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   const search = new URLSearchParams(path.split('?')[1] ?? '');
   c.setQueryData(memoryListKey(P, parseMemoryFilter(search)), {
-    pages: [{ items: entries, next_cursor: null }],
+    pages: [{ items, next_cursor: null }],
     pageParams: [undefined],
   });
   c.setQueryData(projectStateKey(P), { body: 'Checkout **done**; next: VAT.', updated_at: now });
@@ -59,6 +59,47 @@ function render(path: string) {
     </QueryClientProvider>,
   );
 }
+
+const fact = (over: Partial<Memory>) =>
+  ({
+    ...entries[0],
+    id: 'F1',
+    kind: 'fact',
+    title: 'Prod runs v0.5.1',
+    keep: false,
+    until: null,
+    until_task_id: null,
+    stale_at: null,
+    stale_reason: null,
+    reviewed_at: null,
+    ...over,
+  }) as Memory;
+
+describe('fact review (VM-1764)', () => {
+  it('a fact on the review clock offers Confirm and Keep; kept or expiring facts do not', () => {
+    const html = render('/projects/shop/memory?entry=F1', [fact({})]);
+    expect(html).toMatch(/Confirm<\/button>/);
+    expect(html).toContain('>Keep</button>');
+    expect(html).toContain('Mark stale');
+    for (const over of [{ keep: true }, { until: now }, { kind: 'decision' as const }]) {
+      expect(render('/projects/shop/memory?entry=F1', [fact(over)])).not.toMatch(/Confirm<\/button>/);
+    }
+  });
+
+  it('an aged-out fact is confirmed back instead of made current; the review filter explains itself', () => {
+    const aged = fact({ stale_at: now, stale_reason: 'not confirmed for 30 days', reviewed_at: now });
+    const html = render('/projects/shop/memory?entry=F1&stale=1', [aged]);
+    expect(html).toMatch(/Confirm<\/button>/);
+    expect(html).not.toContain('>Keep</button>');
+    expect(html).not.toContain('Make current');
+    expect(html).toContain('Confirmed');
+    const review = render('/projects/shop/memory?review=1', []);
+    expect(review).toContain('Due for review');
+    expect(review).toContain('data-testid="memory-review-hint"');
+    expect(review).toContain('No facts are due for review.');
+    expect(review).not.toContain('Project state');
+  });
+});
 
 describe('memory tab (task 69)', () => {
   it('lists entries with kind pills, the pinned state and superseded ones greyed', () => {

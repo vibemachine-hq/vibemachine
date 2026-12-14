@@ -546,6 +546,9 @@ export const CONFIG_SHAPE: ConfigShape = {
   "activity": {
     "retention_days": true
   },
+  "memory": {
+    "fact_review_days": true
+  },
   "trash": {
     "retention_days": true
   },

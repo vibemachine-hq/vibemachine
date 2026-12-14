@@ -31,6 +31,7 @@ export type MemoryUpdate = Partial<
     | 'until'
     | 'until_task_id'
     | 'lane_id'
+    | 'reviewed_at'
   >
 >;
 
@@ -70,6 +71,7 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
           until: input.until ?? null,
           until_task_id: input.until_task_id ?? null,
           lane_id: input.lane_id ?? null,
+          reviewed_at: null,
         })
         .returning()
         .get();

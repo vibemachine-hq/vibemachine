@@ -37,7 +37,8 @@ export function registerMemoryRoutes(
         query,
       ),
     );
-    const searched = query.q !== undefined && query.q.trim() !== '';
+    // A search and the review queue (VM-1764) are ranked; plain lists newest first.
+    const searched = (query.q !== undefined && query.q.trim() !== '') || Boolean(query.review);
     const page = pageList(
       ranked.filter((r) => kept.has(r.memory)),
       { ...query, filter: undefined },
@@ -60,6 +61,9 @@ export function registerMemoryRoutes(
     memory.delete(expectVersion(memory.load(params.id)), who(principal));
     return { ok: true as const };
   });
+  registerRoute(api, routes.confirmMemory, deps, ({ params, principal }) =>
+    memory.confirm(memory.load(params.id), who(principal)),
+  );
   registerRoute(api, routes.exportMemory, deps, async ({ params, principal }) => {
     try {
       return await memory.export(project(params.id), who(principal));

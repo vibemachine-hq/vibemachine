@@ -681,10 +681,11 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 ## Memory
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /projects/:id/memory `?kind&tag&q&include_superseded&include_stale&retired` + list conventions (`filter[id]=` finds one entry of any age without a 404, the web's memory links, VM-697) | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--stale] [--retired] [--all] [--body]` |
+| GET | /projects/:id/memory `?kind&tag&q&include_superseded&include_stale&retired&review` + list conventions (`filter[id]=` finds one entry of any age without a 404, the web's memory links, VM-697) | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--stale] [--retired] [--all] [--body]` |
 | POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID] [--lane L] [--until <date\|KEY>] [--keep]` |
 | GET | /memory/:id → `Memory` (task VM-1422; 404 unknown) | O C R | `vibem memory show <id> [--field f]` |
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
+| POST | /memory/:id/confirm → `Memory` (VM-1764; 409 superseded or stale for another reason) | O C R | `vibem memory confirm <id>` |
 | GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
 
@@ -700,6 +701,12 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
   `lane|null`, `until|null`, `keep` and `stale`: `true` marks it stale (`marked stale by hand`; not the state),
   `false` makes it current again and sets `keep` (O C; runs 403). `vibem memory set <id> --stale|--current
   [--keep|--no-keep] [--until <date|KEY|none>] [--lane <L|none>]`.
+- Fact review (VM-1764, SPEC §4.10): a fact added without `until`/`keep` whose text says "until|till|before|once
+  <KEY>" of an open task of the project gets that task as `until_task_id`. Other facts without `keep` or an expiry go
+  stale (`not confirmed for N days`) `memory.fact_review_days` after `reviewed_at` (else `created_at`); `POST
+  /memory/:id/confirm` sets `reviewed_at` (event `memory.updated`, fields `reviewed_at` and, for an aged-out fact,
+  `stale_at, stale_reason`). `review=1` lists only the current facts that go stale within 7 days, soonest first
+  (`vibem memory review`); the other list filters do not apply.
 - Lists hide superseded entries unless `include_superseded=1` and stale ones unless `include_stale=1` (a search with
   `q` includes stale ones); `retired=1` lists only superseded and stale entries; newest first. `vibem memory ls|search
   --all` (every page) includes both. `q` is a full-text search (SQLite FTS5,

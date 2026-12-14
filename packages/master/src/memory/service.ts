@@ -22,10 +22,21 @@ import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor } from '../tasks/index.js';
 import { renderMemoryExport } from './export.js';
-import { sweepStaleMemory } from './stale.js';
+import {
+  conditionTaskKeys,
+  factReviewDays,
+  REVIEW_WINDOW_DAYS,
+  reviewDueAt,
+  sweepStaleMemory,
+  UNCONFIRMED_REASON,
+} from './stale.js';
 
 export interface MemoryServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks' | 'repos' | 'lanes'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'memory' | 'tasks' | 'repos' | 'lanes'> &
+      // The project's `memory.fact_review_days` (VM-1764); without them facts never age.
+      Partial<Pick<Repositories, 'config' | 'projects'>>;
+  };
   /** Clock for stale marks and expiries (VM-1595); `Date.now` when omitted. */
   now?: () => number;
   events?: EventBus;
@@ -93,9 +104,11 @@ export class MemoryService {
    */
   list(
     project: Project,
-    query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired'>,
+    query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired' | 'review'>,
   ): RankedMemory[] {
     this.sweep(project.id);
+    // The review queue keeps its order (soonest due first): the position is its rank.
+    if (query.review) return this.dueForReview(project.id).map((memory, i) => ({ memory, rank: i }));
     const all = this.repos.memory.list(project.id, {
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.tag ? { tag: normTag(query.tag) } : {}),
@@ -125,7 +138,11 @@ export class MemoryService {
     const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
     const lane_id = input.lane !== undefined ? this.laneId(project.id, input.lane) : null;
     const expiry =
-      input.until !== undefined ? this.expiry(project.id, input.until) : { until: null, until_task_id: null };
+      input.until !== undefined
+        ? this.expiry(project.id, input.until)
+        : input.kind === 'fact' && !input.keep
+          ? this.conditionExpiry(project.id, `${input.title}\n${input.body ?? ''}`)
+          : { until: null, until_task_id: null };
     return this.atomic(() => {
       // The project state is one document: a new state entry supersedes the current one.
       const previous =
@@ -217,6 +234,54 @@ export class MemoryService {
     });
   }
 
+  /**
+   * A run, controller or the owner confirms the entry is still true (VM-1764): its review clock restarts, and a fact
+   * that went stale for want of review is current again. Superseded entries and other stale ones stay as they are.
+   */
+  confirm(memory: Memory, who: TaskActor): Memory {
+    if (memory.superseded_by !== null) {
+      throw HttpError.conflict('a superseded entry cannot be confirmed: confirm the entry that replaced it');
+    }
+    if (memory.stale_at !== null && !memory.stale_reason?.startsWith(UNCONFIRMED_REASON)) {
+      throw HttpError.conflict(
+        `the entry is stale (${memory.stale_reason ?? 'by hand'}): make it current with vibem memory set --current`,
+      );
+    }
+    const values = {
+      reviewed_at: new Date(this.now()).toISOString(),
+      ...(memory.stale_at !== null ? { stale_at: null, stale_reason: null } : {}),
+    };
+    return this.atomic(() => {
+      const updated = this.repos.memory.update(memory.id, values) ?? memory;
+      this.publish('memory.updated', updated, who.actor, `${updated.title} confirmed`, {
+        memory: updated,
+        fields: Object.keys(values),
+      });
+      return updated;
+    });
+  }
+
+  /**
+   * Facts of the project that go stale within {@link REVIEW_WINDOW_DAYS} days unless confirmed (VM-1764), the soonest
+   * first; empty while `memory.fact_review_days` is off.
+   */
+  dueForReview(projectId: string): Memory[] {
+    return this.reviewQueue(projectId).map((e) => e.memory);
+  }
+
+  /** {@link dueForReview} with when each goes stale unless confirmed. */
+  reviewQueue(projectId: string): { memory: Memory; due_at: string }[] {
+    const days = factReviewDays(this.repos, projectId);
+    if (days === null) return [];
+    const horizon = this.now() + REVIEW_WINDOW_DAYS * 86_400_000;
+    return this.repos.memory
+      .list(projectId, { kind: 'fact', current_only: true })
+      .map((memory) => ({ memory, due: reviewDueAt(memory, days) }))
+      .filter((e): e is { memory: Memory; due: number } => e.due !== null && e.due <= horizon)
+      .sort((a, b) => a.due - b.due || a.memory.id.localeCompare(b.memory.id))
+      .map((e) => ({ memory: e.memory, due_at: new Date(e.due).toISOString() }));
+  }
+
   delete(memory: Memory, who: TaskActor): void {
     this.atomic(() => {
       // Entries it superseded become current again only if they pointed at it: FK `set null` does that.
@@ -292,6 +357,21 @@ export class MemoryService {
       });
     }
     return lane.id;
+  }
+
+  /**
+   * A fact naming the task that ends its truth ("until VM-237 is deployed", "before VM-109's fix", "once VM-225 is on
+   * prod"; VM-1764) expires with the first such task of the project that is still open. A task already done or
+   * cancelled is skipped: the fact was written after it, so the review clock judges it instead.
+   */
+  private conditionExpiry(projectId: string, text: string): { until: null; until_task_id: string | null } {
+    for (const key of conditionTaskKeys(text)) {
+      const t = this.repos.tasks.resolve(key);
+      if (t && t.project_id === projectId && t.status !== 'done' && t.status !== 'cancelled') {
+        return { until: null, until_task_id: t.id };
+      }
+    }
+    return { until: null, until_task_id: null };
   }
 
   /** `until`: a date (end of that day, UTC), a timestamp or a task of the project (VM-1595). */
