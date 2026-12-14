@@ -622,3 +622,82 @@ export function replaceRoleDocPatch(
   }
   return { permissions: { [role]: patch } };
 }
+
+/** A danger switch that is on, with its auto-revert time (null = no expiry). */
+export interface ActiveSwitch {
+  name: 'allow_approvals' | 'allow_security_changes' | 'allow_all' | 'danger_mode';
+  until: string | null;
+}
+
+/** What a switch widens beyond the layers (VM-1927, SPEC §10 "Danger switches"); view only, enforcement is unchanged. */
+export interface SwitchWidening {
+  switch: ActiveSwitch['name'];
+  until: string | null;
+}
+
+/**
+ * Capabilities `controllers.allow_all` never opens (its route never-list: sign-in, API tokens, secrets, accounts, node
+ * exec and provisioning, the danger switches; approvals need `allow_approvals`; git pushes go through the git proxy).
+ */
+const ALLOW_ALL_NEVER_CAPS: ReadonlySet<string> = new Set([
+  'tokens.manage',
+  'secrets.read_value',
+  'secrets.write',
+  'accounts.edit',
+  'accounts.read',
+  'safety.danger_switches',
+  'safety.gate_approve',
+  'inbox.approve',
+  'inbox.secret_answer',
+  'nodes.exec',
+  'nodes.host_exec',
+  'git.push_other',
+  'git.force',
+]);
+
+/** Capabilities danger mode never opens to the global controller (tokens, secret values, the switches, git proxy). */
+const DANGER_MODE_NEVER_CAPS: ReadonlySet<string> = new Set([
+  'tokens.manage',
+  'secrets.read_value',
+  'inbox.secret_answer',
+  'safety.danger_switches',
+  'git.push_other',
+  'git.force',
+]);
+
+/** What each switch opens to controllers, by capability (null = everything not on its never-list). */
+const SWITCH_CAPS: Record<ActiveSwitch['name'], { caps: ReadonlySet<string> | null; never?: ReadonlySet<string> }> = {
+  allow_approvals: { caps: new Set(['inbox.approve', 'safety.gate_approve']) },
+  allow_security_changes: { caps: new Set(['config.write_security', 'safety.gates_edit']) },
+  allow_all: { caps: null, never: ALLOW_ALL_NEVER_CAPS },
+  danger_mode: { caps: null, never: DANGER_MODE_NEVER_CAPS },
+};
+
+/** The order a cell names its switch in: the narrowest that widens it first. */
+const SWITCH_ORDER: readonly ActiveSwitch['name'][] = [
+  'allow_approvals',
+  'allow_security_changes',
+  'allow_all',
+  'danger_mode',
+];
+
+/**
+ * The switch that widens a controller's capability past its layers (VM-1927): only controllers, only a value that is not
+ * `allow` already, and danger mode only for the global controller. Null when no switch that is on widens it.
+ */
+export function switchWidening(
+  role: PermissionRole,
+  capability: string,
+  value: PermissionValue,
+  on: readonly ActiveSwitch[],
+): SwitchWidening | null {
+  if (value === 'allow' || !role.endsWith('_controller')) return null;
+  for (const name of SWITCH_ORDER) {
+    const sw = on.find((s) => s.name === name);
+    if (!sw) continue;
+    if (name === 'danger_mode' && role !== 'global_controller') continue;
+    const rule = SWITCH_CAPS[name];
+    if (rule.caps ? rule.caps.has(capability) : !rule.never?.has(capability)) return { switch: name, until: sw.until };
+  }
+  return null;
+}

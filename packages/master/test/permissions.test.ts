@@ -175,3 +175,31 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
     expect(entry(view, 'dev', 'secrets.read_value')).toMatchObject({ value: 'allow', source: 'project' });
   });
 });
+
+describe('switch sources (VM-1927)', () => {
+  it('an entry names the danger switch that widens it, with its expiry; runs and allowed values get none', async () => {
+    const plain = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(plain.roles.flatMap((r) => r.entries).some((e) => e.switch)).toBe(false);
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    mdb.repos.config.put({
+      controllers: { allow_approvals: true, allow_approvals_until: until, danger_mode: true, danger_mode_until: until },
+    } as never);
+    const view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(entry(view, 'project_controller', 'inbox.approve').switch).toEqual({ name: 'allow_approvals', until });
+    expect(entry(view, 'global_controller', 'inbox.approve').switch).toEqual({ name: 'allow_approvals', until });
+    // Danger mode widens the global controller only, never tokens.
+    expect(entry(view, 'global_controller', 'nodes.host_exec').switch).toEqual({ name: 'danger_mode', until });
+    expect(entry(view, 'project_controller', 'nodes.host_exec').switch).toBeUndefined();
+    expect(entry(view, 'global_controller', 'tokens.manage').switch).toBeUndefined();
+    // The layers are unchanged; allowed values and run roles name no switch.
+    expect(entry(view, 'global_controller', 'nodes.host_exec')).toMatchObject({ value: 'deny', source: 'default' });
+    expect(entry(view, 'global_controller', 'tasks.cancel').switch).toBeUndefined();
+    expect(entry(view, 'dev', 'inbox.approve').switch).toBeUndefined();
+    // An expired switch widens nothing.
+    mdb.repos.config.put({
+      controllers: { allow_approvals: true, allow_approvals_until: new Date(Date.now() - 1000).toISOString() },
+    } as never);
+    const later = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(entry(later, 'project_controller', 'inbox.approve').switch).toBeUndefined();
+  });
+});

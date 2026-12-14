@@ -3971,7 +3971,14 @@ routing stays in Settings.
   project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
   value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
   grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
-  no git push) replace a role's document of the layer. Phones show one role at a time. Every run's prompt carries a
+  no git push) replace a role's document of the layer. Phones show one role at a time. Danger switches as a source
+  (VM-1927, view only): a controller entry that a danger switch now on widens past its layers carries `switch {name,
+  until}` — `allow_approvals` (`inbox.approve`, `safety.gate_approve`), `allow_security_changes`
+  (`config.write_security`, `safety.gates_edit`), `allow_all` (everything not allowed except its never-list: tokens,
+  secrets, accounts, approvals, node exec and host exec, the switches, git pushes) and danger mode (the global
+  controller only; all but tokens, secret values and the switches); the matrix marks such cells ⚡ with the switch and
+  its auto-revert time, and `vibem permissions show` without `--role` prints one table role × capability (`*` set in
+  a layer, `!` allowed by a switch, `~` expires) followed by every non-default cell's source and expiry. Every run's prompt carries a
   generated "Your permissions" section (task VM-902) right after the harness (stable part, run context section
   `permissions`): what its role may do, must ask for (with the 409 confirmation repeat) and may not do (runs file a
   controller request for a missing right, controllers tell the owner; VM-924), grouped by

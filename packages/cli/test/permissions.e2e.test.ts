@@ -27,6 +27,12 @@ describe('vibem permissions (VM-897)', () => {
     expect(shown.code, shown.err).toBe(0);
     expect(shown.out).toContain('permissions (project rights layer over the shipped defaults)');
     expect(shown.out).toMatch(/^ {2}tasks\.cancel {2}deny {2}default$/m);
+    // Every role: one table role x capability (VM-1927).
+    const table = await vibem(['permissions', 'show']);
+    expect(table.code, table.err).toBe(0);
+    expect(table.out).toMatch(/^capability +dev +test +ptest .* pctl +gctl$/m);
+    expect(table.out).toMatch(/^tasks\.cancel +- +- +- +- +- +- +- +- +allow +allow$/m);
+    expect(table.out).toContain('every value is the shipped default');
 
     expect((await vibem(['permissions', 'set', 'dev', 'tasks.cancel', 'allow', '--global'])).code).toBe(0);
     const set = await vibem(['permissions', 'set', 'dev', 'git.*', 'deny']);

@@ -46,6 +46,16 @@ export const PermissionEntryView = z.object({
   default: PermissionValue,
   /** When the deciding key expires (`permissions_until`, VM-900). */
   until: z.string().optional(),
+  /**
+   * A danger switch that widens it past the layers (VM-1927, controllers only): while it is on the controller may do it
+   * whatever `value` says; `until` = the switch's auto-revert time (null = none).
+   */
+  switch: z
+    .object({
+      name: z.enum(['allow_approvals', 'allow_security_changes', 'allow_all', 'danger_mode']),
+      until: z.string().nullable(),
+    })
+    .optional(),
 });
 
 /**

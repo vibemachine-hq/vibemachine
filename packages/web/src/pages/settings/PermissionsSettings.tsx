@@ -110,9 +110,26 @@ function isDangerousGrant(err: unknown): err is ApiError {
 /** Whether a cell is set by this layer's exact key (it can be reset to inherit). */
 const ownExact = (e: Entry, layer: Layer) => e.source === layer && e.key === e.capability;
 
-function sourceText(e: Entry): string {
-  if (e.source === 'default') return 'shipped default';
-  return `${e.source === 'global' ? 'global' : 'project'} · ${e.key}`;
+/** Danger switch names as the page shows them (VM-1927). */
+export const SWITCH_LABELS: Record<NonNullable<Entry['switch']>['name'], string> = {
+  allow_approvals: 'Allow approvals',
+  allow_security_changes: 'Allow security changes',
+  allow_all: 'Allow all',
+  danger_mode: 'Danger mode',
+};
+
+/** The switch that allows a cell past its layers, with its expiry; null without one (VM-1927). */
+export function switchText(e: Pick<Entry, 'switch'>): string | null {
+  if (!e.switch) return null;
+  const until = e.switch.until ? ` until ${fullTime(e.switch.until)}` : '';
+  return `allowed while the danger switch ${SWITCH_LABELS[e.switch.name]} is on${until}`;
+}
+
+export function sourceText(e: Pick<Entry, 'source' | 'key' | 'switch'>): string {
+  const layer =
+    e.source === 'default' ? 'shipped default' : `${e.source === 'global' ? 'global' : 'project'} · ${e.key}`;
+  const sw = switchText(e);
+  return sw ? `${layer}; ${sw}` : layer;
 }
 
 export function PermissionsSettings({
@@ -368,6 +385,10 @@ function Legend({ project }: { project: boolean }) {
       <li>
         <AlertTriangle size={12} className="inline text-red" aria-label="dangerous" /> dangerous
       </li>
+      <li>
+        <span className="font-semibold text-red">⚡</span> allowed while a danger switch is on
+      </li>
+      <li>⏱ expires</li>
     </ul>
   );
 }
@@ -442,6 +463,15 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
           <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
         ) : null}
       </select>
+      {entry.switch && !isPending ? (
+        <span
+          className={`text-[10px] font-semibold text-red ${compact ? 'pointer-events-none absolute -bottom-1.5 -right-1' : ''}`}
+          aria-label={switchText(entry)!}
+          data-testid="switch-mark"
+        >
+          ⚡
+        </span>
+      ) : null}
       {entry.until ? (
         <span
           className={`text-[10px] text-tx3 ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
@@ -580,7 +610,7 @@ function RoleList({
                   <li key={c.id} className="flex items-center gap-3 border-b border-bd px-4 py-1.5 last:border-b-0">
                     <span className="min-w-0 flex-1">
                       <CapLabel cap={c} />
-                      {e && e.source !== 'default' ? (
+                      {e && (e.source !== 'default' || e.switch) ? (
                         <span className="block text-[11px] text-tx3">{`from ${sourceText(e)}`}</span>
                       ) : null}
                     </span>
