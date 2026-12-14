@@ -54,9 +54,13 @@ describe('owner-only 403 with the refused call (VM-1419)', () => {
     const res = await call('POST', '/projects?x=1', controller, { slug: 'blog', name: 'Blog' });
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('forbidden');
-    expect(res.body.error.message).toBe('this endpoint is not available to controller tokens (owner only)');
+    // The refusal names the capability the role lacks (VM-1942).
+    expect(res.body.error.message).toBe(
+      'this endpoint is not available to controller tokens (owner only; needs permission projects.create)',
+    );
     expect(res.body.error.details).toEqual({
       reason: 'owner_only',
+      capability: 'projects.create',
       operation: 'createProject',
       method: 'POST',
       path: '/projects?x=1',

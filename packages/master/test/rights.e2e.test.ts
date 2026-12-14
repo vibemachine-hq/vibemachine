@@ -913,7 +913,9 @@ describe('run reads: related runs, project runs and inbox, search and audit', ()
     expect([403, 404]).toContain((await inject(token, 'GET', `/projects/${other.id}/tasks`)).status);
     expect([403, 404]).toContain((await inject(token, 'GET', `/tasks/${otherTask.id}`)).status);
     expect((await inject(token, 'GET', '/registry/usage')).status).toBe(403);
-    expect((await inject(token, 'GET', `/nodes/${node.id}/history`)).status).toBe(403);
+    expect((await inject(token, 'GET', `/nodes/${node.id}/inventory`)).status).toBe(403);
+    // Node history is node state (nodes.read, VM-1942): every role reads it.
+    expect((await inject(token, 'GET', `/nodes/${node.id}/history`)).status).toBe(200);
     expect((await inject(token, 'GET', '/config')).status).toBe(403);
     // The global controller itself reads them.
     expect((await inject(tok.gctl, 'GET', `/projects/${other.id}/tasks`)).status).toBe(200);

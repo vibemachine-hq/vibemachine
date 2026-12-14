@@ -1,4 +1,5 @@
-// GET /nodes/:id/history (task VM-310): the node's resource history over the API, by id or name, with owner scope.
+// GET /nodes/:id/history (task VM-310): the node's resource history over the API, by id or name; it follows
+// nodes.read (VM-1942): project controllers and runs read it, a denied nodes.read answers permission_denied.
 import type { NodeHistory } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -25,9 +26,25 @@ afterEach(async () => {
   db.close();
 });
 
+type ErrorBody = { error?: { code: string; message: string; details?: Record<string, unknown> } };
 const get = async (url: string, token = owner) => {
   const res = await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${token}` } });
-  return { status: res.statusCode, body: res.json() as NodeHistory & { error?: { code: string } } };
+  return { status: res.statusCode, body: res.json() as NodeHistory & ErrorBody };
+};
+const patch = async (url: string, payload: object) => {
+  const res = await app.inject({ method: 'PATCH', url, headers: { authorization: `Bearer ${owner}` }, payload });
+  expect(res.statusCode, res.body).toBe(200);
+};
+const runToken = (projectId: string, mode: string): string => {
+  const run = db.repos.runs.create({
+    project_id: projectId,
+    mode,
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  } as never);
+  return tokens.create({ scope: `run:${run.id}` }).secret;
 };
 
 describe('GET /nodes/:id/history', () => {
@@ -60,5 +77,45 @@ describe('GET /nodes/:id/history', () => {
     expect((await get('/api/v1/nodes/nope/history')).status).toBe(404);
     const global = tokens.create({ scope: 'controller:global' }).secret;
     expect((await get(`/api/v1/nodes/${node.id}/history`, global)).status).toBe(200);
+  });
+
+  it('follows nodes.read: project controllers and dev runs read it; a denied nodes.read names the permission (VM-1942)', async () => {
+    const node = db.repos.nodes.create({ name: 'deck', arch: 'amd64' });
+    const nodes = (app as unknown as { nodes: NodeService }).nodes;
+    nodes.history!.record(node.id, {
+      at: new Date().toISOString(),
+      cpu: 40,
+      ram: { total_mb: 8000, free_mb: 5000 },
+      agent_memory: { rss_mb: 210, used_mb: 180, peak_mb: null, limit_mb: null, heap_used_mb: 90, heap_live_mb: 70 },
+    });
+    const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
+    const controller = tokens.create({ scope: `controller:${project.id}` }).secret;
+    const dev = runToken(project.id, 'dev');
+    const test = runToken(project.id, 'test');
+    for (const token of [controller, dev, test]) {
+      const res = await get(`/api/v1/nodes/deck/history`, token);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.samples[0]).toMatchObject({
+        cpu_pct: 40,
+        memory_used_mb: 3000,
+        agent_rss_mb: 210,
+        agent_heap_used_mb: 90,
+        agent_heap_live_mb: 70,
+      });
+    }
+
+    // The project layer denies nodes.read to dev runs: 403 permission_denied naming the capability, not "owner only".
+    await patch(`/api/v1/projects/${project.id}/config`, { permissions: { dev: { nodes: { read: 'deny' } } } });
+    const denied = await get(`/api/v1/nodes/deck/history`, dev);
+    expect(denied.status).toBe(403);
+    expect(denied.body.error?.message).not.toMatch(/owner only/);
+    expect(denied.body.error?.details).toMatchObject({ reason: 'permission_denied', capability: 'nodes.read' });
+    expect((await get(`/api/v1/nodes/deck/history`, test)).status).toBe(200);
+
+    // A route its role lacks by default names the capability too (the inventory stays nodes.inspect).
+    const inventory = await get(`/api/v1/nodes/deck/inventory`, controller);
+    expect(inventory.status).toBe(403);
+    expect(inventory.body.error?.message).toMatch(/needs permission nodes\.inspect/);
+    expect(inventory.body.error?.details).toMatchObject({ capability: 'nodes.inspect' });
   });
 });

@@ -178,8 +178,9 @@ test('pwa: install, push and share', async ({ page, browser }) => {
             form.method = 'POST';
             form.action = '/share';
             form.enctype = 'multipart/form-data';
+            // A textarea: an <input>'s value drops line breaks, which a share's text keeps (VM-1947).
             const field = (name: string, value: string) => {
-              const i = document.createElement('input');
+              const i = document.createElement('textarea');
               i.name = name;
               i.value = value;
               form.append(i);

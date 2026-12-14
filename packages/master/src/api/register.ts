@@ -182,6 +182,7 @@ export function registerRoute<R extends RouteDef>(
     let decidedBy: PermissionEntry | undefined;
     const viaDanger = authorize(grant, route, lazyTarget, {
       invalidToken: request.invalidToken,
+      ...(capability ? { capability } : {}),
       // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
       ownerOnly: () => ({
         ...ownerOnlyDetails(route.operationId, route.method, request.url, request.body, request.server.redactor),

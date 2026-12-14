@@ -4,6 +4,7 @@ import { HttpError } from '../errors.js';
 import type { ChatFiles } from '../runs/chat-files.js';
 import type { OwnerCall } from '../runs/chat-owner-actions.js';
 import type { ChatRequests } from '../runs/chat-requests.js';
+import { explicitPermission } from '../auth/permissions.js';
 import { actorOf } from './actor.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -67,8 +68,11 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
   registerRoute(api, routes.getChatRequestProgress, deps, ({ params, principal }) =>
     requests.progressStatus(params.id, principal?.grant),
   );
-  registerRoute(api, routes.getChatRequestData, deps, ({ params, principal }) =>
-    requests.tableData(params.id, principal?.grant),
+  // A node_history dataset follows nodes.read (VM-1942): an explicit deny of the caller's role refuses it.
+  registerRoute(api, routes.getChatRequestData, deps, ({ params, principal, request }) =>
+    requests.tableData(params.id, principal?.grant, () => {
+      explicitPermission(request, 'nodes.read');
+    }),
   );
   registerRoute(api, routes.retryChatRequest, deps, ({ params, principal, request }) =>
     requests.retry(params.id, actorOf(principal), ownerCallFor(api, request)),

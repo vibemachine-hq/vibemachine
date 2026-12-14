@@ -167,8 +167,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   // Nodes
   listNodes: 'nodes.read',
   getNode: 'nodes.read',
+  getNodeHistory: 'nodes.read',
   getNodeDevices: 'nodes.inspect',
-  getNodeHistory: 'nodes.inspect',
   getNodeInventory: 'nodes.inspect',
   getNodeLogs: 'nodes.inspect',
   getNodeTools: 'nodes.inspect',

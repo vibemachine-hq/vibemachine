@@ -385,8 +385,13 @@ describe('tables and charts: the service (VM-1003)', () => {
       { at: '2026-12-07T10:01:00.000Z', memory: null, memory_mb: 2048 },
     ]);
     expect(data.note).toMatch(/^Node pi, last 24h, averages per minute/);
-    // A project session does not read node history back; the owner does.
-    expect(() => svc.tableData(req.id, grant)).toThrow(/owner only/);
+    // A project session reads node history back with nodes.read (VM-1942); a denied nodes.read refuses it.
+    expect(svc.tableData(req.id, grant).rows).toHaveLength(2);
+    expect(() =>
+      svc.tableData(req.id, grant, () => {
+        throw new Error('permission_denied nodes.read');
+      }),
+    ).toThrow(/permission_denied nodes.read/);
     expect(() =>
       svc.create(
         chat.id,
