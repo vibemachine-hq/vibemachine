@@ -2345,10 +2345,10 @@ test('settings: prompt builder', async ({ page }, info) => {
       // the old design runs, and the select shows that mode while it is chosen.
       await page.goto(`${base()}/projects/sync-music/runs`);
       await settle(page);
-      await expect(page.getByLabel('Mode').locator('option[value="design"]')).toHaveCount(0);
+      await expect(page.getByLabel('Mode', { exact: true }).locator('option[value="design"]')).toHaveCount(0);
       await page.goto(`${base()}/projects/sync-music/runs?mode=design`);
       await settle(page);
-      await expect(page.getByLabel('Mode')).toHaveValue('design');
+      await expect(page.getByLabel('Mode', { exact: true })).toHaveValue('design');
       // A table row on the desktop, a card on the phone.
       await expect(page.getByRole('link', { name: /^design run / }).first()).toBeVisible();
       await check(page, w, info, 'runs-design-filter');
