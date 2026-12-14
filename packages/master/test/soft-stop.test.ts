@@ -192,6 +192,36 @@ describe('guard stops are soft (VM-1656)', () => {
   });
 });
 
+describe('a soft stop during a guard hold (VM-1970)', () => {
+  it('lets the wind-down calls for the handoff and summary through; creating calls stay refused', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { guards: { run: { dev: { api_calls: 2 } } } },
+    } as never);
+    app.guards!.setHoldHooks({ ask: async () => undefined, tell: async () => undefined });
+    const run = running('dev');
+    const auth = tokens.create({ scope: `run:${run.id}` }).secret;
+    for (let i = 0; i < 2; i++) expect((await call('GET', '/projects/alpha/tasks', auth)).status).toBe(200);
+    expect((await call('GET', '/projects/alpha/tasks', auth)).body.error?.details).toMatchObject({
+      paused: true,
+      guard: 'api_calls',
+    });
+    // Still paused before a soft stop.
+    expect((await call('POST', `/runs/${run.id}/summary`, auth, { text: 'x' })).status).toBe(429);
+    await runs().softStop(get(run.id), 'budget', 'system', 'daily budget reached');
+    expect((await call('POST', `/runs/${run.id}/summary`, auth, { text: 'Finished work' })).status).toBeLessThan(300);
+    expect((await call('POST', '/projects/alpha/tasks', auth, { title: 'one more' })).status).toBe(429);
+    expect(mdb.repos.tasks.list(project.id)).toHaveLength(0);
+    clock += SOFT_STOP_MS - 1;
+    expect((await call('GET', '/projects/alpha/tasks', auth)).status).toBe(200);
+    // The allowance is bounded, as for a tripped run.
+    for (let i = 2; i < WIND_DOWN_CALLS; i++) await call('GET', '/projects/alpha/tasks', auth);
+    expect((await call('GET', '/projects/alpha/tasks', auth)).status).toBe(429);
+    clock += 1;
+    await runs().finishSoftStops();
+    expect(stopped).toHaveLength(1);
+  });
+});
+
 describe('who stops softly (VM-1656)', () => {
   it("a controller's stop is soft; the owner's stop and kill act at once", async () => {
     const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;

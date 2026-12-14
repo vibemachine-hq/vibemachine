@@ -310,6 +310,16 @@ export class GuardService {
       );
     }
     const held = run.stamps?.guard_hold;
+    // Paused at a guard and soft-stopped meanwhile (a budget or owner stop, VM-1970): the run winds down like a tripped
+    // one, its plain calls for the handoff and summary pass within the allowance; creating calls still wait.
+    if (held && run.stamps?.soft_stop && c.windDown < WIND_DOWN_CALLS) {
+      const creating = GUARD_KINDS.some((k) => k !== 'api_calls' && (add[k] ?? 0) > 0);
+      if (!creating) {
+        c.windDown += 1;
+        c.counts.api_calls += 1;
+        return;
+      }
+    }
     if (held && (held.guard === 'api_calls' || (add[held.guard] ?? 0) > 0)) {
       // Paused at a guard (VM-1763): calls of that kind wait for the decision.
       if (held.guard !== 'api_calls') {

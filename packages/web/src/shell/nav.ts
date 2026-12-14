@@ -96,6 +96,8 @@ export function titleOf(pathname: string): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
   if (pathname === '/share') return 'Share';
+  // Registered pages without a nav entry (VM-1977): the term help links open the glossary.
+  if (pathname === '/glossary') return 'Glossary';
   if (pathname.startsWith('/history') || pathname.startsWith('/activity/history')) return 'History';
   if (pathname.startsWith('/activity/jobs') || pathname.startsWith('/jobs')) return 'Jobs';
   if (isActive('/activity', pathname)) return 'Activity';

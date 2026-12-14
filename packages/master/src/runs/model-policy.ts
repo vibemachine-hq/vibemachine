@@ -209,12 +209,17 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
     const fallback = otherProvider(c.provider);
     if (fallback && i.usable(fallback)) {
       const p = modelCell(i.config, row, fallback);
-      c = {
-        provider: fallback,
-        model: p.model,
-        effort: p.effort,
-        reason: `no usable ${c.provider} account: fallback to ${fallback}, models.${row}.${fallback} (${byPolicy ? 'limits.on_limit fallback' : 'limit policy: wait exceeded or owner answer'})`,
-      };
+      // The destination cell gets the same provider check as a direct choice (VM-1966).
+      c = fitModel(
+        {
+          provider: fallback,
+          model: p.model,
+          effort: p.effort,
+          reason: `no usable ${c.provider} account: fallback to ${fallback}, models.${row}.${fallback} (${byPolicy ? 'limits.on_limit fallback' : 'limit policy: wait exceeded or owner answer'})`,
+        },
+        i.config,
+        row,
+      );
     }
   }
   return c;
@@ -300,13 +305,17 @@ function pinned(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: Model
   if (fallback && i.usable(fallback)) {
     const cell = modelCell(i.config, row, fallback);
     const { rule: _rule, ...rest } = c;
-    return {
-      ...rest,
-      provider: fallback,
-      model: cell.model,
-      effort: cell.effort,
-      reason: `${pinText(p)} cannot take the run: fallback to ${fallback}, models.${row}.${fallback} (${profileName(p)} allows a fallback)`,
-    };
+    return fitModel(
+      {
+        ...rest,
+        provider: fallback,
+        model: cell.model,
+        effort: cell.effort,
+        reason: `${pinText(p)} cannot take the run: fallback to ${fallback}, models.${row}.${fallback} (${profileName(p)} allows a fallback)`,
+      },
+      i.config,
+      row,
+    );
   }
   // Nothing can take it: placement refuses with its own reasons, as without a profile.
   return c;
@@ -358,10 +367,6 @@ export function variantModel(
 }
 
 /**
- * Replaces a model of another provider by the provider's own cell of the row (task 317, VM-1675); when the cell itself
- * holds another provider's model, by the cell's shipped default.
- */
-/**
  * A run profile's effort on a provider whose CLI does not accept it (VM-1965: `ultra` is Codex only): without a pinned
  * provider the run goes to the other provider (its model table cell, the profile's effort) when that one accepts the
  * effort and can take the run; else it waits with the reason instead of a run the adapter refuses.
@@ -375,12 +380,16 @@ function fitEffort(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: Mo
   if (other && PROVIDER_EFFORTS[other].includes(effort)) {
     if (!i.usable || i.usable(other)) {
       const { rule: _rule, ...rest } = c;
-      return {
-        ...rest,
-        provider: other,
-        model: modelCell(i.config, row, other).model,
-        reason: `${profileName(p)}: effort ${effort}; ${refused}: ${other}, models.${row}.${other}`,
-      };
+      return fitModel(
+        {
+          ...rest,
+          provider: other,
+          model: modelCell(i.config, row, other).model,
+          reason: `${profileName(p)}: effort ${effort}; ${refused}: ${other}, models.${row}.${other}`,
+        },
+        i.config,
+        row,
+      );
     }
     return {
       ...c,
@@ -390,6 +399,10 @@ function fitEffort(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: Mo
   return { ...c, waiting: `${profileName(p)} asks for effort ${effort}: ${refused}` };
 }
 
+/**
+ * Replaces a model of another provider by the provider's own cell of the row (task 317, VM-1675); when the cell itself
+ * holds another provider's model, by the cell's shipped default.
+ */
 function fitModel(c: ModelChoice, config: Pick<Config, 'models'>, row: ModelRow): ModelChoice {
   const owner = modelProvider(c.model);
   if (!owner || owner === c.provider) return c;
