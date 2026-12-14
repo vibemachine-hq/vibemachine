@@ -7535,7 +7535,9 @@ project / global default / platform default), the warnings, and a picker (single
 checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
 `integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override. VM-1057: each
 card has an "MCP for agents" section — a switch and a configure dialog (server URL, credential header and prefix when
-the integration has a credential, run modes, tool allowlist, write tools), owner-only (others see it read-only) —
+the integration has a credential, run modes — the session modes dev, test, merge, controller and chat; research and
+design tasks run as dev runs, so a stored `research`/`design` is shown and served as `dev` and a one-time data
+migration rewrote such rows with a notice, VM-1903 —, tool allowlist, write tools), owner-only (others see it read-only) —
 showing the generated entry name `integration-<name>`, the server, modes and tools and that the credential stays on
 the master; switching on without a server opens the dialog first. A legacy row whose toggle maps a catalog entry (the
 built-in `gitea`) shows the switch only. The MCP tab lists generated entries with a `generated` pill, a locked switch

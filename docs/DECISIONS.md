@@ -5318,3 +5318,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   by the node (at most twice per run) instead of failing the run. The four runs that failed this way (2026-12-08/10)
   all predate VM-1501's fix of the exit timer that killed working sessions; the resume is the safety net for any other
   cause (an external kill, a CLI abort), since the conversation is intact and the work would otherwise be lost.
+- 2026-12-14 (VM-1903): the "MCP for agents" run modes of an integration are the session modes (dev, test, merge,
+  controller, chat). Research and design tasks run as dev runs since VM-1839/1840, so a toggle on only for `research`
+  would never reach a session: reads and writes map `research`/`design` to `dev` (`mcpSessionModes`) and the data
+  migration `VM-1903-mcp-modes` rewrites stored rows with one owner notice, instead of dropping the server silently.
+  `RUN_MODES` keeps both for the history of older runs.

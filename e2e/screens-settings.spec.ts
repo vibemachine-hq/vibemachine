@@ -393,7 +393,7 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       await dialog.getByLabel('MCP server URL').fill('https://mcp.example.com/mcp');
       await dialog.getByLabel('Credential header').fill('X-Api-Key');
       await dialog.getByLabel('Prefix').fill('');
-      await dialog.getByRole('checkbox', { name: 'research' }).check();
+      await dialog.getByRole('checkbox', { name: 'merge' }).check();
       await dialog.getByLabel('Tool allowlist').fill('list_issues, get_issue');
       await shot(page, info, 'integrations-mcp-dialog');
       await dialog.getByRole('button', { name: 'Save' }).click();
