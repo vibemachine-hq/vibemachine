@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { allowsFullAccess, RunPlacePills, RunStatusPill, statusTone } from './kit.js';
+import { allowsFullAccess, CardHeader, RunPlacePills, RunStatusPill, statusTone } from './kit.js';
 
 describe('RunPlacePills (task 467)', () => {
   it('host and root badges; nothing for a container run as a user', () => {
@@ -46,5 +46,14 @@ describe('RunStatusPill (VM-1260)', () => {
     expect(renderToString(<RunStatusPill status="idle" />)).toContain('>sleeping<');
     expect(renderToString(<RunStatusPill status="idle" />)).not.toContain('>idle<');
     expect(renderToString(<RunStatusPill status="succeeded" />)).toContain('>succeeded<');
+  });
+});
+
+describe('CardHeader wrap (VM-763, VM-1828)', () => {
+  it('a wrapping header lets the right part go below the title and stay within the row', () => {
+    const html = renderToString(<CardHeader wrap title="Preview DNS" right={<span>now: x.sslip.io (default)</span>} />);
+    expect(html).toContain('flex-wrap');
+    expect(html).toContain('max-w-full');
+    expect(renderToString(<CardHeader title="T" right={<span>r</span>} />)).not.toContain('flex-wrap');
   });
 });
