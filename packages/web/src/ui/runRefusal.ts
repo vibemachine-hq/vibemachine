@@ -83,7 +83,7 @@ export function plainRefusal(message: string | null | undefined): PlainRefusal |
     const until = new Date(limited[1]!);
     const when = Number.isNaN(until.getTime())
       ? limited[1]!
-      : until.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+      : until.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' });
     return {
       text: `The ${P} account ${name} reached its usage limit until ${when}. Runs start again then, or add a ${other(provider)} account to keep working.`,
       fix: ACCOUNTS,
