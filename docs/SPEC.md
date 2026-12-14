@@ -2168,7 +2168,8 @@ tests the oldest full cycle, or closes the filling cycle early when it has tasks
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
 cycle is done and its tasks still in review or in progress move on to the filling cycle. A testing cycle that no
 active test session holds when one starts is left over from a missed pass end (master restart, lost run; VM-1874): it
-is done first and the session starts a pass of its own. The record names the batches for the view, pause after this cycle and the measures. `GET
+is done first and the session starts a pass of its own. Only test sessions that started before it hold the pass
+(VM-1974): sessions queued with it, or started after it, join the new pass. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
 carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
 and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
