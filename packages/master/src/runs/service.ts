@@ -65,6 +65,7 @@ import {
   effectiveRunProfile,
   modelProvider,
   runProfileProvider,
+  runProfileKey,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -1019,6 +1020,7 @@ export class RunService {
           ...(profile.rule ? { model_rule: profile.rule } : {}),
           ...(profile.profile ? { model_profile: profile.profile } : {}),
           ...(profile.account !== undefined ? { account_pin: profile.account } : {}),
+          ...(runProfileKey(runProfile?.profile) ? { run_profile: runProfileKey(runProfile?.profile)! } : {}),
           ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],

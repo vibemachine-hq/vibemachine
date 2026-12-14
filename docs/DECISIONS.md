@@ -5428,3 +5428,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   need an explicit move back, while the wait ends by itself the next time a start for the task succeeds; it is
   written only when its reason changes so a scheduler retry loop does not bump the task version. Lane runs without a
   task are refused with the same 409 but record nothing on a task.
+- 2026-12-14 (VM-1912): runs never mix run profiles. The identity of a profile is `runProfileKey` (account, model,
+  effort; `allow_fallback` is left out: it only changes what happens when the account is limited, not which run the
+  task needs), stamped on the run as `stamps.run_profile` (no new column: it is fixed at start like the other
+  stamps). Matching is exact: a plain run takes only plain tasks, so profiled work never runs on the plain stream by
+  accident. A dedicated run is started per profile, not per task: further tasks of the profile reach it through `vibem
+  next`, which keeps runs few. Dedicated runs count toward `workflow.max_dev_runs` and in lanes respect one run per
+  lane (lane path ownership), so a lane task with a profile other than its lane's waits until its lane is free.

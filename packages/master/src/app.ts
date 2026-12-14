@@ -49,6 +49,8 @@ import {
   isSideMode,
   publishedImage,
   masterUpdateHowTo,
+  effectiveRunProfile,
+  runProfileKey,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
@@ -3077,6 +3079,14 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // Run profiles (VM-1912): a ready task whose profile no active run has gets a dev run of its own.
+      profileTask: (project: Project, lane: string | null, except: ReadonlySet<string>) => {
+        const task = new TaskService({ db, laneScope }).next(project.id, 'dev', { lane, profile: { except } }).task;
+        if (!task) return null;
+        const own = lane ? (db.repos.lanes.get(lane) ?? null) : null;
+        const profile = runProfileKey(effectiveRunProfile(task, own));
+        return profile ? { task: task.key, profile } : null;
+      },
       // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
       cycleFull: (project) => cycleFullReason(db.repos, project, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
