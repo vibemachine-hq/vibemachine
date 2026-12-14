@@ -430,48 +430,50 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
     },
   );
 
-  await step(page, 'MCP matrix: merge can be changed; on phones the matrix shows a scroll cue (VM-404)', async () => {
-    const w = watch(page);
-    const phone = info.project.name === 'phone';
-    const table = page.getByRole('table', { name: 'MCP servers per mode' });
-    // One theme since VM-1430: the screen sweeps render both.
-    {
-      const theme = 'light';
-      await page.goto(`${base()}/`);
-      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
-      await page.goto(`${base()}/projects/shop/settings?section=mcp`);
-      await settle(page);
-      // Research and design are task types of dev runs since VM-1840: no column of their own.
-      await expect(table.locator('th', { hasText: 'research' })).toHaveCount(0);
-      await expect(table.locator('th', { hasText: 'merge' })).toHaveCount(1);
-      const merge = table.getByRole('switch', { name: /^context7 in merge$/ });
-      await expect(merge).toHaveCount(1);
-      const before = await merge.getAttribute('aria-checked');
-      if (theme === 'light') {
-        // Change it and back: merge is saved like any other mode.
-        await merge.click();
-        await expect(merge).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
-        await merge.click();
-        await expect(merge).toHaveAttribute('aria-checked', before!);
-        // Back to the global list (the seeded master is shared by the worker's tests). Columns: dev, test, merge, …
-        const mergeFoot = table.locator('tfoot td').nth(1 + 2);
-        await mergeFoot.getByRole('button', { name: 'Reset' }).click();
-        await expect(mergeFoot.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+  await step(
+    page,
+    'MCP matrix: a mode column can be changed; on phones the matrix shows a scroll cue (VM-404)',
+    async () => {
+      const w = watch(page);
+      const phone = info.project.name === 'phone';
+      const table = page.getByRole('table', { name: 'MCP servers per mode' });
+      // One theme since VM-1430: the screen sweeps render both.
+      {
+        const theme = 'light';
+        await page.goto(`${base()}/`);
+        await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+        await page.goto(`${base()}/projects/shop/settings?section=mcp`);
+        await settle(page);
+        await expect(table.locator('th', { hasText: 'test' })).toHaveCount(1);
+        const testCol = table.getByRole('switch', { name: /^context7 in test$/ });
+        await expect(testCol).toHaveCount(1);
+        const before = await testCol.getAttribute('aria-checked');
+        if (theme === 'light') {
+          // Change it and back: a mode column saves its list (research and design left the modes, VM-1840).
+          await testCol.click();
+          await expect(testCol).toHaveAttribute('aria-checked', before === 'true' ? 'false' : 'true');
+          await testCol.click();
+          await expect(testCol).toHaveAttribute('aria-checked', before!);
+          // Back to the global list (the seeded master is shared by the worker's tests).
+          const testFoot = table.locator('tfoot td').nth(1 + 1);
+          await testFoot.getByRole('button', { name: 'Reset' }).click();
+          await expect(testFoot.getByRole('button', { name: 'Reset' })).toHaveCount(0);
+        }
+        const cue = page.getByTestId('scroll-cue');
+        if (phone) {
+          await expect(cue).toBeVisible();
+          await check(page, w, info, `vm404-mcp-cue-${theme}`);
+          await table.locator('xpath=..').evaluate((el) => (el.scrollLeft = el.scrollWidth));
+          await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
+          await expect(cue).toHaveCount(0);
+        } else {
+          await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
+          await expect(cue).toHaveCount(0);
+        }
+        await check(page, w, info, `vm404-mcp-${theme}`);
       }
-      const cue = page.getByTestId('scroll-cue');
-      if (phone) {
-        await expect(cue).toBeVisible();
-        await check(page, w, info, `vm404-mcp-cue-${theme}`);
-        await table.locator('xpath=..').evaluate((el) => (el.scrollLeft = el.scrollWidth));
-        await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
-        await expect(cue).toHaveCount(0);
-      } else {
-        await expect(table.getByRole('switch', { name: /^context7 in chat$/ })).toBeInViewport();
-        await expect(cue).toHaveCount(0);
-      }
-      await check(page, w, info, `vm404-mcp-${theme}`);
-    }
-  });
+    },
+  );
 
   await step(page, 'setting labels open the explain panel under their row (VM-405)', async () => {
     // Several settings pages in two themes: a budget of its own for the page loads (stretched by load; VM-588).
@@ -2234,8 +2236,7 @@ test('settings: prompt builder', async ({ page }, info) => {
       await settle(page);
       const approval = page.locator('[data-setting="task_types.design.approval"]');
       await expect(approval).toContainText('Design approval');
-      // Three choices with a default (owner): a segmented control, not a dropdown (SettingField's Choice).
-      await approval.getByRole('radiogroup').getByRole('radio', { name: 'controller' }).click();
+      await approval.getByRole('radio', { name: 'controller', exact: true }).click();
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(async () => (await global()).data.task_types?.design?.approval).toBe('controller');
       await check(page, w, info, 'settings-design-approval');
