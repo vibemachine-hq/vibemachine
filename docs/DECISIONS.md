@@ -5463,3 +5463,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   one list, the union, instead of being dropped: the hosts the owner collected are kept for the day the policy becomes
   allowlist. Lists that decide a run's egress are never merged, so no run's network changes. The settings pages mark an
   allow list inactive (policy full or none for every mode it applies to, staged edits included).
+- 2026-12-14 (task VM-1917): **run output is pulled line by line, and the node names its heap's allocation sites.**
+  The steamdeck node died of a heap OOM (old space 604 MB, large objects 129 MB) with 5 active runs while two more
+  cloned their workspace. The clone's pack never passes through the node process (the clone container's git talks to
+  the master's read proxy), and Node's fatal-OOM report has no JS stack, so the report could not name the retainer.
+  Measured instead: the runtimes read a run's output with `readline`'s async iterator, which queues up to 1024 lines of
+  any size before it pauses the stream; with 200 KB provider lines and a consumer stalled for 2 s that was a 572 MB
+  heap peak against 39 MB for a reader that pulls one chunk per line (`streamLines`, Docker and host runtimes). So
+  that the next OOM names its retainer, the node keeps V8's sampling heap profiler running (one stack walk per 512 KiB
+  allocated) and writes the live heap by allocation site at 50/65/80 % of the heap limit; the next start's crash
+  detail names the top sites. A heap snapshot near the limit stays dropped (VM-602: it needs a multiple of the heap).
+  The master's read proxy keeps only 4 MiB of a spooled fetch pack in memory and the rest in a temp file (VM-1716's
+  retry unchanged).

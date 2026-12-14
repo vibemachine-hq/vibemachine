@@ -440,7 +440,13 @@ one project.
   image passes `--report-exclude-env`), and a report written since the marker makes it a `crash` with the event, the
   heap used of its limit, the biggest heap spaces, RSS and the report's path; every report is stripped of its
   environment and made 0600, the newest three are kept. No heap snapshots: one needs about ten times the used heap,
-  which in a 512 MB node container turned the V8 abort into a cgroup OOM kill with an empty snapshot. The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
+  which in a 512 MB node container turned the V8 abort into a cgroup OOM kill with an empty snapshot. The report has no
+  JS stack on a fatal OOM, so it never names the retainer (VM-1917): the node runs V8's sampling heap profiler for its
+  whole life (one sample per 512 KiB allocated, dropped when its object is collected) and, when the live heap crosses
+  50, 65 or 80 % of the heap limit (each once until it falls 15 points below), logs the live heap by allocation site
+  (innermost frame ← first frame of the node's own code) and writes `heap-sites.<time>.json` (top 30, newest three
+  kept); a fatal report's `crash` detail then names the top three sites of the last file (`VIBEM_NODE_HEAP_SITES=0`
+  turns it off). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
   whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
@@ -695,7 +701,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
   **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
-  first read from the upstream at full speed into memory, at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
+  under `<data>/tmp/git-proxy`, cleared at start and removed after each answer: VM-1917, concurrent clones held whole
+  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
   streams every pack. The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
