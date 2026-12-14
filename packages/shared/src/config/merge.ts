@@ -182,6 +182,15 @@ const DROPPED: readonly {
     use: null,
     why: () => REMOVED_WHY,
   })),
+  // The Rules page (VM-1735): the master's data migration moved every stored layer's additional instructions into the
+  // versioned prompts `rules` / `rules.<mode>` of that layer before this sweep; a layer that still has one (an old
+  // import) keeps its text in the note.
+  ...([[], ['dev'], ['test'], ['merge']] as const).map((mode) => ({
+    path: ['prompt_builder', ...mode, 'extra'],
+    use: 'the Rules page (`vibem rules`)',
+    why: () =>
+      `run instructions live on the Rules page (\`vibem rules set${mode.length ? ` --mode ${mode[0]}` : ''}\`, VM-1735)`,
+  })),
   {
     path: ['integrations', 'smoke_spend_cap_usd'],
     use: null,

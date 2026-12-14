@@ -7,7 +7,14 @@
  * A mode prompt the owner edited in the prompt store (`vibem prompt edit dev`) replaces the built-in blocks; the
  * option blocks that add text (not allowed actions, subagents, focus, additional instructions) are still appended.
  */
-import { configModeOf, DEFAULT_CONFIG, TEST_RUN_MAX_TASKS, type Config } from '@vibem/shared';
+import {
+  configModeOf,
+  DEFAULT_CONFIG,
+  RULES_PROMPT,
+  rulesPromptName,
+  TEST_RUN_MAX_TASKS,
+  type Config,
+} from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
 type Builder = Config['prompt_builder'];
@@ -116,13 +123,24 @@ export interface HarnessBlock {
   id: string;
   text: string;
   options: string[];
+  /** A rules block (VM-1735): the rules prompt and its layer. */
+  rule?: { name: string; scope: 'global' | 'project' };
+}
+
+/** One layer's rules texts (VM-1735). */
+export interface LayerRules {
+  common?: string | null;
+  mode?: string | null;
 }
 
 export interface HarnessInput {
   /** Effective `prompt_builder` config. */
   options: Builder;
-  /** Additional instructions per layer (from the config explain; null = none). */
-  extra?: { global?: string | null; project?: string | null };
+  /**
+   * The rules of each layer (VM-1735, the prompts `rules` and `rules.<mode>`): `common` for every run, `mode` for runs
+   * of the mode's config mode (research and design read the dev ones); null = none.
+   */
+  rules?: { global?: LayerRules; project?: LayerRules };
   /** An owner-edited mode prompt replacing the built-in blocks (null = built-in). */
   custom?: string | null;
   /** A side run's `modes.<mode>.write_paths` (VM-112, VM-521; default: the built-in paths). */
@@ -426,17 +444,25 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       options: ['prompt_builder.test.focus'],
     });
   }
-  const extras: [string, string | null | undefined, string][] = [
-    ['extra.global', input.extra?.global, 'global'],
-    ['extra.project', input.extra?.project, 'project'],
-    [`extra.${own}`, o[own].extra, `${own} runs`],
+  // Rules (VM-1735): common rules of each layer, then each layer's rules of the mode. The headings are the ones the
+  // additional instructions (`prompt_builder.*.extra`) had, so a migrated project's runs get the same text.
+  const global = input.rules?.global;
+  const project = input.rules?.project;
+  const bothModes = Boolean(global?.mode?.trim() && project?.mode?.trim());
+  const modeName = rulesPromptName(own);
+  const rules: [string, 'global' | 'project', string | null | undefined, string][] = [
+    [RULES_PROMPT, 'global', global?.common, 'global'],
+    [RULES_PROMPT, 'project', project?.common, 'project'],
+    [modeName, 'global', global?.mode, bothModes ? `${own} runs, global` : `${own} runs`],
+    [modeName, 'project', project?.mode, bothModes ? `${own} runs, project` : `${own} runs`],
   ];
-  for (const [id, text, label] of extras) {
+  for (const [name, scope, text, label] of rules) {
     if (text?.trim()) {
       out.push({
-        id,
+        id: `${name}.${scope}`,
         text: `## Additional instructions (${label})\n${text.trim()}`,
-        options: [id === `extra.${own}` ? `prompt_builder.${own}.extra` : 'prompt_builder.extra'],
+        options: [],
+        rule: { name, scope },
       });
     }
   }

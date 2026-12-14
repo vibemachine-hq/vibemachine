@@ -462,21 +462,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description: 'The effort of a run switched to {p1} by the policy or a usage-limit fallback.',
       control: { kind: 'effort' },
     },
-    'prompt_builder.extra': {
-      label: 'Additional instructions (all modes)',
-      description:
-        'Free text added to the prompt of every run, e.g. project conventions the agents keep missing. Leave empty ' +
-        'for none; keep it short, it is sent with every run.',
-      control: { kind: 'text', multiline: true },
-      nullLabel: 'none',
-    },
-    'prompt_builder.*.extra': {
-      label: 'Additional instructions ({1} runs)',
-      description:
-        'Free text added only to the prompt of {1} runs, after the instructions for all modes. Leave empty for none.',
-      control: { kind: 'text', multiline: true },
-      nullLabel: 'none',
-    },
     'prompt_builder.*.forbid': {
       label: 'Forbidden actions ({1} runs)',
       description: `Actions the prompt tells {1} runs not to take. ${FORBID_HELP}`,

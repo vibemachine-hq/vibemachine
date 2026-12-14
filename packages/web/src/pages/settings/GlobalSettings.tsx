@@ -44,6 +44,7 @@ import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { AutomationsPanel } from '../automations/AutomationsPanel.js';
 import { SchedulesSection } from '../automations/SchedulesSection.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
+import { RulesPanel } from '../prompts/RulesPanel.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { TemplatesSettings } from '../templates/Templates.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
@@ -59,6 +60,7 @@ type SectionKey =
   | 'automations'
   | 'skills'
   | 'prompts'
+  | 'rules'
   | 'templates'
   | 'notifications'
   | 'preview'
@@ -77,6 +79,7 @@ export const SETTINGS_NAV: { key: SectionKey; label: string }[] = [
   { key: 'automations', label: 'Automations' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompt builder' },
+  { key: 'rules', label: 'Rules' },
   { key: 'templates', label: 'Templates' },
   { key: 'notifications', label: 'Notifications' },
   { key: 'preview', label: 'Preview DNS' },
@@ -281,6 +284,8 @@ export function GlobalSettings() {
               <SkillsPanel project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
             ) : section === 'prompts' ? (
               <PromptBuilder project={null} doc={doc.data} configKey={GLOBAL_CONFIG_KEY} />
+            ) : section === 'rules' ? (
+              <RulesPanel project={null} />
             ) : section === 'templates' ? (
               <TemplatesSettings />
             ) : section === 'secrets' ? (

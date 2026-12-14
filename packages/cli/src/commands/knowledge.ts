@@ -1,5 +1,6 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import type { Memory, Prompt, PromptVersion, SearchHit } from '@vibem/shared';
+import type { Memory, Prompt, PromptVersion, RuleMode, SearchHit } from '@vibem/shared';
+import { RULE_MODES, RULES_PROMPT, ruleModeOf, rulesPromptName } from '@vibem/shared/light';
 import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -46,6 +47,38 @@ const promptScope = {
   global: { type: 'boolean', description: 'the global prompt instead of the project one' },
   project: projectOpt,
 } as const;
+
+const ruleModeOpt = (description: string) =>
+  ({ type: 'string', short: 'm', value: '<dev|test|merge>', description }) as const;
+
+/** `--mode` of the rules commands: null = the common rules. */
+function ruleModeArg(ctx: Context): RuleMode | null {
+  const mode = ctx.str('mode');
+  if (mode === undefined) return null;
+  if (!(RULE_MODES as readonly string[]).includes(mode)) {
+    throw new UsageError('--mode must be dev, test or merge', ctx.command);
+  }
+  return mode as RuleMode;
+}
+
+const ruleTitle = (name: string) => {
+  const mode = ruleModeOf(name);
+  return mode ? `${mode} runs` : 'every run';
+};
+
+/** A project's own rules prompt (no fallback to the global one: both layers apply). */
+async function ownRules(ctx: Context, name: string, query: { history?: true } = {}): Promise<Prompt> {
+  const p = await ctx.call('getProjectPrompt', { params: { id: ctx.project(), name }, query });
+  if (p.scope !== 'project') throw new UsageError(`the project has no ${name} of its own`, ctx.command);
+  return p;
+}
+
+async function putRules(ctx: Context, body: string): Promise<Prompt> {
+  const name = rulesPromptName(ruleModeArg(ctx));
+  return ctx.flag('global')
+    ? ctx.call('putGlobalPrompt', { params: { name }, body: { body } })
+    : ctx.call('putPrompt', { params: { id: ctx.project(), name }, body: { body } });
+}
 
 /** Snippet hits (between U+E000 and U+E001, task VM-359) shown as `**hit**` in the terminal. */
 const snippetText = (s: string) => s.replaceAll(SEARCH_MARK_START, '**').replaceAll(SEARCH_MARK_END, '**');
@@ -451,6 +484,97 @@ export const knowledgeCommands: Command[] = [
         `deleted ${r.deleted.name} (project, was v${r.deleted.version}; history archived in the activity log)`,
         r.effective ? `now follows ${promptLine(r.effective)}` : `no global prompt ${r.deleted.name}: none in effect`,
       ]);
+    },
+  },
+
+  // ── Rules (the versioned prompts `rules` / `rules.<mode>` of a layer) ────
+  {
+    path: ['rules', 'show'],
+    summary:
+      'the rules runs get: common and per mode, the global ones and the project ones (--global: only the global ones)',
+    options: {
+      ...promptScope,
+      mode: ruleModeOpt('only the rules of this mode (common rules always show)'),
+    },
+    async run(ctx) {
+      const only = ruleModeArg(ctx);
+      const names = [RULES_PROMPT, ...RULE_MODES.filter((m) => !only || m === only).map((m) => rulesPromptName(m))];
+      const global = await ctx.call('listGlobalPrompts', { query: { limit: 200 } as never });
+      const own = ctx.flag('global')
+        ? null
+        : await ctx.call('listProjectPrompts', { params: { id: ctx.project() }, query: { limit: 200 } as never });
+      const rules = [
+        ...global.items.filter((p) => names.includes(p.name)),
+        ...(own?.items ?? []).filter((p) => p.scope === 'project' && names.includes(p.name)),
+      ].sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+      ctx.print({ items: rules }, () =>
+        rules.length === 0
+          ? ['(no rules)']
+          : rules.flatMap((p, i) => [
+              ...(i > 0 ? [''] : []),
+              `── ${ruleTitle(p.name)} (${p.scope}, v${p.version}) ──`,
+              ...(p.body.trim() ? clean(p.body).split('\n') : ['(empty)']),
+            ]),
+      );
+    },
+  },
+  {
+    path: ['rules', 'set'],
+    summary: 'set the rules of a layer from a file or stdin (-f -): common, or --mode dev|test|merge; a new version',
+    write: true,
+    options: {
+      ...promptScope,
+      mode: ruleModeOpt('the rules of runs of this mode (default: the common rules of every run)'),
+      file: { type: 'string', short: 'f', value: '<file|->', description: 'the rules text from a file or stdin (-)' },
+    },
+    async run(ctx) {
+      const file = ctx.str('file');
+      if (file === undefined) throw new UsageError('give the rules with -f <file|->', ctx.command);
+      const body = (file === '-' ? await ctx.io.readStdin() : await ctx.io.readFile(file)).trim();
+      if (!body) throw new UsageError('empty rules: use `vibem rules clear`', ctx.command);
+      const p = await putRules(ctx, body);
+      ctx.print(p, () => [promptLine(p)]);
+    },
+  },
+  {
+    path: ['rules', 'clear'],
+    summary: 'empty the rules of a layer (common, or --mode); a new version, revertible',
+    write: true,
+    options: { ...promptScope, mode: ruleModeOpt('the rules of runs of this mode (default: the common rules)') },
+    async run(ctx) {
+      const p = await putRules(ctx, '');
+      ctx.print(p, () => [`cleared ${promptLine(p)}`]);
+    },
+  },
+  {
+    path: ['rules', 'history'],
+    summary: "the versions of a layer's rules (newest first; common, or --mode)",
+    options: { ...promptScope, mode: ruleModeOpt('the rules of runs of this mode (default: the common rules)') },
+    async run(ctx) {
+      const name = rulesPromptName(ruleModeArg(ctx));
+      const query = { history: true } as const;
+      const p = ctx.flag('global')
+        ? await ctx.call('getGlobalPrompt', { params: { name }, query })
+        : await ownRules(ctx, name, query);
+      ctx.print(p, () => [promptLine(p), ...(p.versions ?? []).map(versionLine)]);
+    },
+  },
+  {
+    path: ['rules', 'revert'],
+    summary: "append a version of a layer's rules with the text of an earlier version (common, or --mode)",
+    args: [{ name: 'version', required: true }],
+    write: true,
+    options: { ...promptScope, mode: ruleModeOpt('the rules of runs of this mode (default: the common rules)') },
+    async run(ctx) {
+      const version = Number(ctx.arg('version'));
+      if (!Number.isInteger(version) || version < 1) {
+        throw new UsageError('<version> must be an integer ≥ 1', ctx.command);
+      }
+      const name = rulesPromptName(ruleModeArg(ctx));
+      const p = ctx.flag('global')
+        ? await ctx.call('revertGlobalPrompt', { params: { name }, body: { version } })
+        : await ctx.call('revertPrompt', { params: { id: ctx.project(), name }, body: { version } });
+      ctx.print(p, () => [`reverted ${promptLine(p)}`]);
     },
   },
 

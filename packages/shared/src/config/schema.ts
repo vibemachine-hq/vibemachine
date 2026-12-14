@@ -195,7 +195,6 @@ export const NotificationTarget = z
   );
 const channelList = z.array(NotificationTarget);
 /** Free-text prompt block ("additional instructions"), null = none. */
-const extraText = z.string().max(8000).nullable();
 /** Actions the prompt builder can forbid (SPEC §6.3.1 "allowed actions"). */
 export const PROMPT_FORBIDDABLE = [
   'system_packages',
@@ -776,12 +775,11 @@ function build() {
       code_search_tokens: z.number().int().min(0).max(50_000),
     }),
     /**
-     * Prompt builder (SPEC §6.3.1, task 142): structured options that pick the harness blocks of each run mode, plus
-     * free-text "additional instructions" (`extra`) per layer (global, project) and per mode. Defaults render the
-     * built-in harness unchanged.
+     * Prompt builder (SPEC §6.3.1, task 142): structured options that pick the harness blocks of each run mode.
+     * Defaults render the built-in harness unchanged. The free-text additional instructions (`extra`) left the config
+     * for the Rules page (VM-1735: the versioned prompts `rules` and `rules.<mode>`).
      */
     prompt_builder: obj({
-      extra: extraText,
       dev: obj({
         /**
          * What a dev run verifies before each task goes to review (tasks VM-1031, VM-1602, proposal VM-1592 §4.6):
@@ -797,7 +795,6 @@ function build() {
         subagents: z.number().int().min(0).max(8).nullable(),
         /** Actions the agent must not take. */
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
       }),
       test: obj({
         /**
@@ -812,7 +809,6 @@ function build() {
         /** Areas for exploratory testing. */
         focus: z.array(z.string().min(1).max(200)).max(20),
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
       }),
       merge: obj({
         /** Most merge tasks one merge run claims and merges in one pass (VM-327). */
@@ -820,7 +816,6 @@ function build() {
         /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
         ask_owner: z.enum(['product_decisions', 'always', 'never']),
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
       }),
     }),
     /** Owner UI preferences (task 529). */
@@ -1615,22 +1610,19 @@ export const DEFAULT_CONFIG: Config = {
   gate_hooks: {},
   context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 },
   prompt_builder: {
-    extra: null,
     dev: {
       verification: 'targeted',
       ui_checks: 'changed_pages',
       subagents: null,
       forbid: [],
-      extra: null,
     },
     test: {
       verification: 'full',
       may_write_tests: true,
       focus: [],
       forbid: [],
-      extra: null,
     },
-    merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [], extra: null },
+    merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [] },
   },
 
   ui: { send_with: 'enter' },

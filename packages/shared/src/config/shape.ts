@@ -358,26 +358,22 @@ export const CONFIG_SHAPE: ConfigShape = {
     "code_search_tokens": true
   },
   "prompt_builder": {
-    "extra": true,
     "dev": {
       "verification": true,
       "ui_checks": true,
       "subagents": true,
-      "forbid": true,
-      "extra": true
+      "forbid": true
     },
     "test": {
       "verification": true,
       "may_write_tests": true,
       "focus": true,
-      "forbid": true,
-      "extra": true
+      "forbid": true
     },
     "merge": {
       "max_tasks": true,
       "ask_owner": true,
-      "forbid": true,
-      "extra": true
+      "forbid": true
     }
   },
   "ui": {

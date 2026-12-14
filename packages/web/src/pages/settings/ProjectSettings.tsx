@@ -36,6 +36,7 @@ import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
 import { PromptBuilder } from '../prompts/PromptBuilder.js';
 import { PromptOverrides } from '../prompts/PromptOverrides.js';
+import { RulesPanel } from '../prompts/RulesPanel.js';
 import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { ProjectTools } from '../tools/ProjectTools.js';
@@ -58,6 +59,7 @@ type SectionKey =
   | 'mcp'
   | 'skills'
   | 'prompts'
+  | 'rules'
   | 'tools'
   | 'registry'
   | 'repos'
@@ -77,6 +79,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'mcp', label: 'MCP' },
   { key: 'skills', label: 'Skills' },
   { key: 'prompts', label: 'Prompts' },
+  { key: 'rules', label: 'Rules' },
   { key: 'tools', label: 'Tools' },
   { key: 'registry', label: 'Registry' },
   { key: 'repos', label: 'Repos & Git' },
@@ -223,6 +226,8 @@ export function ProjectSettings({ project }: { project: Project }) {
                 <PromptBuilder project={project} doc={doc.data} configKey={projectConfigKey(project.id)} />
                 <PromptOverrides project={project} />
               </>
+            ) : section === 'rules' ? (
+              <RulesPanel project={project} />
             ) : section === 'registry' ? (
               doc.error ? (
                 <Note tone="red">{errorMessage(doc.error)}</Note>

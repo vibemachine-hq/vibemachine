@@ -1,6 +1,6 @@
 /**
  * The effective harness of a run mode for a project (or globally): prompt builder options of the effective config,
- * additional instructions per layer, and the mode prompt from the store when the owner edited it (task 142). Used
+ * the rules of each layer (VM-1735), and the mode prompt from the store when the owner edited it (task 142). Used
  * by the run dispatcher (task 46) and `GET …/prompts/preview`.
  */
 import {
@@ -14,6 +14,8 @@ import {
   type PromptPreview,
   workCycle,
   configModeOf,
+  RULES_PROMPT,
+  rulesPromptName,
 } from '@vibem/shared';
 import { layersOf } from '../auth/permissions.js';
 import type { Repositories } from '../db/index.js';
@@ -45,13 +47,20 @@ export function effectiveHarness(
     ...(project ? { project: withDraft(project.config_overrides as ConfigOverrides) } : {}),
   });
   const explainOf = new Map(resolved.explain.map((e) => [e.path, e]));
-  // Additional instructions per layer: the project's value overrides the global one in the merged config, so both
-  // are read from the provenance.
-  const extraEntry = explainOf.get('prompt_builder.extra');
-  const layerValue = (layer: 'global' | 'project') => {
-    if (!extraEntry) return null;
-    if (extraEntry.source === layer) return extraEntry.value as string | null;
-    return (extraEntry.overridden.find((o) => o.source === layer)?.value as string | null | undefined) ?? null;
+  // Rules per layer (VM-1735): the prompts `rules` and `rules.<mode>` of the global layer and of the project.
+  const ruleMode = configModeOf(mode);
+  const layerPrompts = (projectId: string | null) => {
+    const list = repos.prompts?.list(projectId) ?? [];
+    return {
+      common: list.find((p) => p.name === RULES_PROMPT),
+      mode: list.find((p) => p.name === rulesPromptName(ruleMode)),
+    };
+  };
+  const globalRules = layerPrompts(null);
+  const projectRules = project ? layerPrompts(project.id) : { common: undefined, mode: undefined };
+  const ruleVersion = (name: string, scope: 'global' | 'project') => {
+    const layer = scope === 'global' ? globalRules : projectRules;
+    return (name === RULES_PROMPT ? layer.common : layer.mode)?.version ?? 1;
   };
   // The stored mode prompt (project, else global) replaces the built-in blocks only when someone edited it.
   const stored =
@@ -65,7 +74,10 @@ export function effectiveHarness(
     parallelTests: workCycle(resolved.config).testSessions > 1,
     preGate: resolved.config.merge.pre_gate.commands.length > 0,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
-    extra: { global: layerValue('global'), project: layerValue('project') },
+    rules: {
+      global: { common: globalRules.common?.body ?? null, mode: globalRules.mode?.body ?? null },
+      project: { common: projectRules.common?.body ?? null, mode: projectRules.mode?.body ?? null },
+    },
     custom: edited?.body ?? null,
     ...(mode === 'research' || mode === 'design'
       ? {
@@ -115,14 +127,11 @@ export function effectiveHarness(
       id: b.id,
       tokens: estimateTokens(b.text),
       text: b.text,
-      sources: b.options.map((path) => {
-        // Both additional-instruction blocks read `prompt_builder.extra`: each comes from its own layer (task 314).
-        if (b.id === 'extra.global' || b.id === 'extra.project') {
-          return { path, source: b.id === 'extra.global' ? ('global' as const) : ('project' as const) };
-        }
-        const e = explainOf.get(path);
-        return { path, source: e?.source ?? 'default' };
-      }),
+      sources: b.rule
+        ? // A rules block (VM-1735) comes from its layer's rules prompt.
+          [{ path: `prompts/${b.rule.name}`, source: b.rule.scope }]
+        : b.options.map((path) => ({ path, source: explainOf.get(path)?.source ?? 'default' })),
+      ...(b.rule ? { rule: { ...b.rule, version: ruleVersion(b.rule.name, b.rule.scope) } } : {}),
     })),
   };
 }

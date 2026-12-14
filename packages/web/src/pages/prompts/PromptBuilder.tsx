@@ -1,7 +1,7 @@
 /**
  * Prompt builder (task 143, DESIGN `PromptBuilder`) for the global layer (Settings › Prompt builder) or a project
  * (Project › Settings › Prompts): mode sub-tabs dev/test/merge and a provenance legend; left the option groups
- * (Testing, Allowed actions, Session) with provenance per option and "Additional instructions" per layer and mode;
+ * (Testing, Allowed actions, Session) with provenance per option and a pointer to the Rules page (VM-1735);
  * right the live preview of the draft (`POST …/harness/preview`) as blocks with tokens, changed blocks marked, the
  * context providers, and the version list (history of the layer) with Diff and Revert (confirmed). Discard / Save new
  * version. Version numbers are the layer's config versions, so other settings changes leave gaps (task 347).
@@ -149,13 +149,7 @@ export function PromptBuilder({
     return row.value;
   };
   const savedBlocks = new Map((base.data?.blocks ?? []).map((b) => [b.id, b.text]));
-  const lowerExtra = layer === 'project' ? rows.get('prompt_builder.extra') : undefined;
-  const inheritedExtra =
-    lowerExtra?.source === 'project'
-      ? lowerExtra.overridden.at(-1)?.value
-      : lowerExtra?.source === 'global'
-        ? lowerExtra.value
-        : null;
+  const rulesHref = project ? `/projects/${project.slug}/settings?section=rules` : '/settings/rules';
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -173,7 +167,7 @@ export function PromptBuilder({
           {hasOwnOptions(mode) ? null : (
             <Card>
               <p className="px-4 py-3 text-[13px] text-tx2" data-testid="dev-options-note">
-                {`${mode} tasks run in dev runs: the dev options and the dev additional instructions apply. Write paths and tasks per run are task type settings (task_types.${mode}).`}
+                {`${mode} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are task type settings (task_types.${mode}).`}
               </p>
             </Card>
           )}
@@ -196,33 +190,14 @@ export function PromptBuilder({
             </Card>
           ))}
           <Card>
-            <CardHeader title="Additional instructions" />
-            <div className="flex flex-col gap-3 px-4 py-3">
-              {layer === 'project' && typeof inheritedExtra === 'string' && inheritedExtra ? (
-                <div className="flex flex-col gap-1">
-                  <span className="flex items-center gap-1.5 text-[12px] text-tx3">
-                    <ProvenanceBadge source="global" /> every project
-                  </span>
-                  <p className="rounded-md border border-dashed border-bd px-2.5 py-2 text-[12px] whitespace-pre-wrap text-tx2">
-                    {inheritedExtra}
-                  </p>
-                </div>
-              ) : null}
-              <ExtraField
-                label={layer === 'project' ? 'This project (all modes)' : 'Every project (all modes)'}
-                source={layer}
-                value={(draftValue(draft, null, 'extra') as string | null | undefined) ?? ''}
-                onChange={(v) => set(null, 'extra', v.trim() ? v : undefined)}
-              />
-              {hasOwnOptions(mode) ? (
-                <ExtraField
-                  label={`${mode} runs only`}
-                  source={layer}
-                  value={(draftValue(draft, mode, 'extra') as string | null | undefined) ?? ''}
-                  onChange={(v) => set(mode, 'extra', v.trim() ? v : undefined)}
-                />
-              ) : null}
-            </div>
+            <CardHeader title="Rules" />
+            <p className="px-4 py-3 text-[13px] text-tx2" data-testid="rules-link">
+              {'Run instructions in plain words (for every run and per mode) are versioned on the '}
+              <Link className="text-ac hover:underline" to={rulesHref}>
+                Rules
+              </Link>
+              {' page; the preview shows each rule block with its source and version.'}
+            </p>
           </Card>
         </div>
         <div className="flex min-w-0 flex-col gap-3">
@@ -278,8 +253,19 @@ export function PromptBuilder({
                     >
                       <header className="mb-1 flex min-w-0 items-center gap-1.5">
                         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">
-                          {`## ${b.id} · ${from} · ${b.tokens} tokens`}
+                          {b.rule
+                            ? `## ${b.rule.name} · ${b.rule.scope} v${b.rule.version} · ${b.tokens} tokens`
+                            : `## ${b.id} · ${from} · ${b.tokens} tokens`}
                         </span>
+                        {b.rule ? (
+                          <Link
+                            className="shrink-0 text-[11px] text-ac hover:underline"
+                            to={b.rule.scope === 'global' ? '/settings/rules' : rulesHref}
+                            aria-label={`Edit the ${b.rule.scope} rules ${b.rule.name}`}
+                          >
+                            Rules
+                          </Link>
+                        ) : null}
                         {changed ? <Pill tone="ac">changed</Pill> : null}
                         {src.map((s) => (
                           <ProvenanceBadge key={s} source={s as ConfigLayer} />
@@ -528,34 +514,6 @@ function OptionRow({
         ))}
       </div>
     </li>
-  );
-}
-
-function ExtraField({
-  label,
-  source,
-  value,
-  onChange,
-}: {
-  label: string;
-  source: ConfigLayer;
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="flex items-center gap-1.5 text-[12px] text-tx3">
-        <ProvenanceBadge source={source} /> {label}
-      </span>
-      <textarea
-        aria-label={`Additional instructions: ${label}`}
-        value={value}
-        rows={Math.max(3, value.split('\n').length + 1)}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Plain words the agent should follow (shown as its own block)."
-        className="w-full rounded-md border border-bd bg-s1 px-2.5 py-2 text-[13px] text-tx placeholder:text-tx3"
-      />
-    </label>
   );
 }
 

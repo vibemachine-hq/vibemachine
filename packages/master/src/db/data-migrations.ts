@@ -33,6 +33,7 @@ import {
   REMOVED_PROVIDERS_MIGRATION_ID,
 } from '../integrations/removed-providers-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
+import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -148,6 +149,19 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: removedProvidersNeeded,
     up: (db) => {
       migrateRemovedProviders(db);
+    },
+  },
+  {
+    // VM-1735 (SPEC §6.3.2): the additional instructions (`prompt_builder.extra`, `prompt_builder.<mode>.extra`) of every
+    // stored layer move into that layer's versioned rules prompts (`rules`, `rules.<mode>`) with one notice. Reads the
+    // raw stored layers, so it runs before the app (and its config sweep, which would drop the keys) starts.
+    id: RULES_MIGRATION_ID,
+    title: 'Additional instructions of the prompt builder move to the Rules page',
+    infrastructure: false,
+    tables: ['prompts', 'prompt_versions', 'config', 'projects'],
+    needed: rulesMigrationNeeded,
+    up: (db) => {
+      migrateRules(db);
     },
   },
 ];
