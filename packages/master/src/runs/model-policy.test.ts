@@ -392,6 +392,80 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
     expect(c.provider).toBe('codex');
     expect(c.waiting).toBeUndefined();
   });
+
+  it('a fallback to the other provider checks its cell like a direct choice: a mismatched cell takes the default (VM-1966)', () => {
+    const config = resolveConfig({
+      project: { models: { dev: { codex: { model: 'claude-opus-5-5' } } }, limits: { on_limit: 'fallback' } },
+    }).config;
+    const input = { mode: 'dev' as const, config, task: task(), usable: usableOn(['codex']) };
+    const codexDefault = DEFAULT_CONFIG.models.dev.codex.model;
+    const why = `model claude-opus-5-5 is a claude model: codex uses the default of models.dev.codex (${codexDefault})`;
+    const direct = choose({ ...input, provider: 'codex' });
+    expect(direct).toMatchObject({ provider: 'codex', model: codexDefault });
+    expect(direct.reason).toContain(why);
+    const byLimit = choose(input);
+    expect(byLimit).toMatchObject({ provider: 'codex', model: codexDefault });
+    expect(byLimit.reason).toMatch(/^no usable claude account: fallback to codex/);
+    expect(byLimit.reason).toContain(why);
+    const byProfile = choose({
+      ...input,
+      profile: profile({ account: 'provider:claude', allow_fallback: true }, { provider: 'claude' }),
+    });
+    expect(byProfile).toMatchObject({ provider: 'codex', model: codexDefault });
+    expect(byProfile.reason).toContain(why);
+    const byEffort = choose({ ...input, profile: profile({ effort: 'ultra' }), usable: usableOn(['claude', 'codex']) });
+    expect(byEffort).toMatchObject({ provider: 'codex', model: codexDefault, effort: 'ultra' });
+    expect(byEffort.reason).toContain(why);
+  });
+
+  it("an effort the provider's CLI does not accept moves the run to the provider that does, or it waits (VM-1965)", () => {
+    const ultra = profile({ effort: 'ultra' });
+    const moved = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: ultra,
+      usable: usableOn(['claude', 'codex']),
+    });
+    expect(moved).toMatchObject({ provider: 'codex', model: DEFAULT_CONFIG.models.dev.codex.model, effort: 'ultra' });
+    expect(moved.waiting).toBeUndefined();
+    expect(moved.reason).toMatch(
+      /^task VM-12 run profile: effort ultra; Claude does not accept effort ultra .*: codex, models\.dev\.codex$/,
+    );
+    const waits = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: ultra,
+      usable: usableOn(['claude']),
+    });
+    expect(waits.waiting).toBe(
+      'task VM-12 run profile asks for effort ultra: Claude does not accept effort ultra (one of low, medium, high, ' +
+        'xhigh, max) and no Codex account can take the run',
+    );
+    // A pinned Claude provider is not switched: the run waits with the reason.
+    const pinned = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: profile({ account: 'provider:claude', effort: 'ultra' }, { provider: 'claude' }),
+      usable: usableOn(['claude', 'codex']),
+    });
+    expect(pinned).toMatchObject({
+      provider: 'claude',
+      waiting: expect.stringMatching(/^task VM-12 run profile asks for effort ultra: Claude does not accept/),
+    });
+    // An effort both accept stays where it is.
+    expect(
+      choose({
+        mode: 'dev',
+        config: DEFAULT_CONFIG,
+        task: task(),
+        profile: profile({ effort: 'max' }),
+        usable: usableOn(['claude', 'codex']),
+      }),
+    ).toMatchObject({ provider: 'claude', effort: 'max' });
+  });
 });
 
 describe('limit pacing takes the cheapest cell (VM-1809)', () => {

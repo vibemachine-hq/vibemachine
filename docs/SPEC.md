@@ -2168,7 +2168,8 @@ tests the oldest full cycle, or closes the filling cycle early when it has tasks
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
 cycle is done and its tasks still in review or in progress move on to the filling cycle. A testing cycle that no
 active test session holds when one starts is left over from a missed pass end (master restart, lost run; VM-1874): it
-is done first and the session starts a pass of its own. The record names the batches for the view, pause after this cycle and the measures. `GET
+is done first and the session starts a pass of its own. Only test sessions that started before it hold the pass
+(VM-1974): sessions queued with it, or started after it, join the new pass. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
 carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
 and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
@@ -5571,7 +5572,11 @@ invalid, deleted, not on any usable node), the run does not start and the limit 
 does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
 `{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
 `allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
-A lane run (no task) refused this way waits like any refused stream (scheduler status).
+A lane run (no task) refused this way waits like any refused stream (scheduler status). A profile's effort that the
+chosen provider's CLI does not take (VM-1965: an effort-only `ultra` profile, which only Codex takes, while the account
+order picks Claude) moves an unpinned run to the provider that takes it (its cell's model, the profile's effort) when
+that provider can take the run; otherwise, and always for a pinned provider, the start is refused with
+`run_profile_wait` naming the effort and the provider, never queued for an adapter that refuses it.
 
 **Runs never mix run profiles (VM-1912).** A dev run records the profile it was started for: `Run.stamps.run_profile`
 = `runProfileKey` of the effective profile of its task (else its lane), `account=<a> model=<m> effort=<e>`; absent = a
