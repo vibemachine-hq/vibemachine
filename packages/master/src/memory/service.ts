@@ -141,17 +141,18 @@ export class MemoryService {
   ): SimilarDecision[] {
     const terms = ftsTerms(`${draft.title}\n${(draft.body ?? '').slice(0, 2000)}`);
     if (terms.length === 0) return [];
-    const ranked = this.repos.memory.search(projectId, terms.join(' OR '));
+    const ranked = this.repos.memory.search(projectId, terms.join(' OR '), {
+      kind: 'decision',
+      current: true,
+      limit: SIMILAR_DECISIONS_MAX + exclude.length,
+    });
     const skip = new Set(exclude);
     const out: SimilarDecision[] = [];
     for (const { id } of ranked) {
-      if (out.length >= SIMILAR_DECISIONS_MAX) break;
-      if (skip.has(id)) continue;
-      const m = this.repos.memory.get(id);
-      if (!m || m.kind !== 'decision' || m.superseded_by !== null || m.stale_at !== null) continue;
-      out.push({ id: m.id, title: m.title, source: m.source, created_at: m.created_at });
+      const m = skip.has(id) ? undefined : this.repos.memory.get(id);
+      if (m) out.push({ id: m.id, title: m.title, source: m.source, created_at: m.created_at });
     }
-    return out;
+    return out.slice(0, SIMILAR_DECISIONS_MAX);
   }
 
   /**
