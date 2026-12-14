@@ -59,6 +59,11 @@ const doc = {
     // Records are explained per entry (VM-1866).
     { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
     { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
+    // A per-mode group, shown folded as `network.default.*` (VM-1682/VM-1923).
+    ...['dev', 'test', 'merge'].flatMap((m) => [
+      { path: `network.${m}.policy`, value: 'allowlist', source: 'default', overridden: [] },
+      { path: `network.${m}.allow`, value: ['registry.npmjs.org'], source: 'default', overridden: [] },
+    ]),
   ],
 } as unknown as ConfigDocument;
 const secrets = [
@@ -449,6 +454,16 @@ describe('global settings (task 326)', () => {
     expect(html).not.toMatch(/data-setting="(?!task_types\.)[a-z_]+\.(research|design)\./);
     // Basic leaves the block out (none of its keys is basic).
     expect(render('/settings')).not.toContain('data-subgroup="task_types"');
+  });
+
+  it('a deep link to a folded per-mode default opens its row; an unknown key gets the note (VM-1923)', () => {
+    for (const key of ['network.default.allow', 'network.default.policy', 'network.dev.allow']) {
+      const html = render(`/settings?setting=${key}`);
+      expect(html).not.toContain('There is no setting');
+      expect(html).toContain(`data-setting="${key}"`);
+    }
+    expect(render('/settings?setting=network.default.nope')).toContain('There is no setting');
+    expect(render('/settings?setting=no_such.key')).toContain('There is no setting');
   });
 
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {
