@@ -173,7 +173,7 @@ export function ProjectsPage() {
           <select
             value={sort}
             onChange={(e) => set('sort', e.target.value === 'priority' ? null : e.target.value)}
-            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx"
+            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
           >
             {Object.entries(PROJECT_SORTS).map(([k, label]) => (
               <option key={k} value={k}>
