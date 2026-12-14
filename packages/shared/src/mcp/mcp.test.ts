@@ -46,6 +46,21 @@ describe('vibem-mcp tools (task 144)', () => {
     expect(toCallInput(get, { id: 'shop', extra: 1 })).toEqual({ params: { id: 'shop' } });
   });
 
+  it('input schemas are compact: nullable as type arrays, no long-text limits, id patterns as words (VM-1919)', () => {
+    const t = allMcpTools().find((x) => x.name === 'create_task')!;
+    const body = (t.inputSchema.properties as any).body.properties;
+    expect(body.milestone_id).toEqual({ type: ['string', 'null'], description: 'ULID' });
+    expect(body.parent_id).toEqual({ type: ['string', 'null'], description: 'task key or ULID' });
+    expect(body.depends_on.items).toEqual({ type: 'string', description: 'task key or ULID' });
+    expect(body.description).toEqual({ type: 'string' });
+    expect(body.title).toMatchObject({ maxLength: 200 });
+    expect(body.run_profile.type).toEqual(['object', 'null']);
+    const json = JSON.stringify(allMcpTools().map((x) => x.inputSchema));
+    expect(json).not.toContain('"maxLength":65536');
+    expect(json).not.toContain('"pattern":"^[0-9A-HJKMNP-TV-Za-hjkmnp-tv-z]{26}$"');
+    expect(json).not.toMatch(/"anyOf":\[\{"type":"(string|object|integer|boolean)"[^{}]*\},\{"type":"null"\}\]/);
+  });
+
   it('search has the duplicate-search options of GET /search: status, open, match, min_match (VM-891)', () => {
     const t = allMcpTools().find((x) => x.name === 'search')!;
     const query = (t.inputSchema.properties as Record<string, { properties?: Record<string, unknown> }>).query!;
