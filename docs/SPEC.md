@@ -2659,10 +2659,15 @@ dev|test|merge] [--global]`.
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
   with `updated_at`). The Accounts page and the Dashboard draw the limit bars from them (share, provider reset time,
   "from provider · <age>"), VibeMachine's tokens as secondary text; an account without a report shows **unknown —
-  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report.
-  Codex (task 540): `codex exec --json` prints no limits, so after each Codex process the node reads the thread's
-  rollout under the session's `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) and sends a
-  `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly). **Refresh now** (task 541): `POST
+  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report: its
+  share reads **unknown** ("reset since report") until the next report — never the old figure (VM-1984; Accounts page,
+  Dashboard, Usage page, the `account_limits` chat dataset and `vibem account show` `limit 5 h` / `limit week`).
+  Codex (task 540): `codex exec --json` prints no limits, so the node follows the thread's rollout under the session's
+  `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) **while the process runs** (VM-1984: every 30 s,
+  and once more when it ends) and sends a `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly) when
+  they changed or every 5 minutes. The same lines carry each model call's tokens (`last_token_usage`): sent as
+  `usage_live` until the turn's `turn.completed` usage replaces them, so a turn that ends on the usage limit
+  (`turn.failed`, no usage) still counts what it used. **Refresh now** (task 541): `POST
   /accounts/:id/refresh-limits` (UI button on the Accounts page, `vibem account refresh`) sends `account.probe`
   (protocol 22) to one node — the one named, else a connected ready node of protocol ≥ 22 that can use the account (a
   node login only where it lives, a vault account anywhere). The node makes **one** call: the conformance prompt
