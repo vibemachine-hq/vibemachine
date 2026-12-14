@@ -199,8 +199,6 @@ import {
 import {
   Memory,
   MemoryCreate,
-  MemoryCreated,
-  MemorySupersede,
   MemoryExportResult,
   MemoryListQuery,
   MemoryPatch,
@@ -2231,7 +2229,7 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectParams,
     body: MemoryCreate,
-    response: MemoryCreated,
+    response: Memory,
     status: 201,
   },
   getMemory: {
@@ -2272,18 +2270,6 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: Memory,
-  },
-  supersedeMemory: {
-    method: 'POST',
-    path: '/memory/:id/supersede',
-    summary:
-      'Mark entries as replaced by this one (VM-1765): each an entry of the same project not superseded yet; answers ' +
-      'the entries now superseded',
-    tags: ['memory'],
-    scopes: [O, C, R],
-    params: IdParams,
-    body: MemorySupersede,
-    response: z.object({ items: z.array(Memory) }),
   },
   getProjectState: {
     method: 'GET',

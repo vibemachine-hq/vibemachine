@@ -161,20 +161,10 @@ const STOP_WORDS = new Set(
  * the singular too ("playlists" → `"playlist"*`).
  */
 export function ftsTerms(text: string): string[] {
-  return wordStems(text)
-    .slice(0, 32)
-    .map((w) => `"${w}"*`);
-}
-
-/**
- * The distinct lower-case words of free text without stop words (unless nothing else is left), a trailing `s` of a
- * word of four letters or more dropped ("playlists" → "playlist"); in order of appearance.
- */
-export function wordStems(text: string): string[] {
   const words = [...new Set((text.match(/[\p{L}\p{N}_]+/gu) ?? []).map((w) => w.toLowerCase()))];
   const meaningful = words.filter((w) => !STOP_WORDS.has(w));
   const stems = (meaningful.length > 0 ? meaningful : words).map((w) =>
     w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w,
   );
-  return [...new Set(stems)];
+  return [...new Set(stems)].slice(0, 32).map((w) => `"${w}"*`);
 }

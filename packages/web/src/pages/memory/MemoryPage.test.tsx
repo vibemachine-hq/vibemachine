@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
-import { SupersedeSimilar, tagText } from './MemoryPage.js';
+import { tagText } from './MemoryPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -49,9 +49,6 @@ function render(path: string, items: Memory[] = entries) {
     pageParams: [undefined],
   });
   c.setQueryData(projectStateKey(P), { body: 'Checkout **done**; next: VAT.', updated_at: now });
-  // What M1 superseded (VM-1765).
-  c.setQueryData(['memory', 'superseded-by', 'M1'], [entries[1]]);
-  c.setQueryData(['memory', 'superseded-by', 'M0'], []);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -127,37 +124,6 @@ describe('memory tab (task 69)', () => {
     const html = render('/projects/shop/memory?entry=M0');
     expect(html).toContain('Replaced by a newer entry');
     expect(html).not.toContain('>Supersede</button>');
-  });
-
-  it('an entry lists what it superseded; one that superseded nothing does not (VM-1765)', () => {
-    const html = render('/projects/shop/memory?entry=M1');
-    expect(html).toMatch(/>Supersedes<\/span><button[^>]*><span[^>]*>Use Postgres<\/span>/);
-    expect(render('/projects/shop/memory?entry=M0')).not.toContain('>Supersedes</span>');
-  });
-
-  it('a new decision asks which similar current decisions it supersedes (VM-1765)', () => {
-    const created = {
-      ...entries[0]!,
-      similar: [
-        { id: 'S1', title: 'Test runs exclusive (VM-12)', created_at: now, score: 0.8 },
-        { id: 'S2', title: 'Test every 2 h', created_at: now, score: 0.4 },
-      ],
-    };
-    const html = renderToString(
-      <QueryClientProvider client={new QueryClient()}>
-        <StaticRouter location="/">
-          <SupersedeSimilar entry={created} onDone={() => {}} />
-        </StaticRouter>
-      </QueryClientProvider>,
-    );
-    expect(html).toContain('Does it supersede older decisions?');
-    expect(html).toContain('“Use SQLite with WAL” is saved.');
-    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
-    expect(html).toContain('Test runs exclusive');
-    expect(html).toContain('Test every 2 h');
-    expect(html).toContain('>Skip</button>');
-    // Nothing ticked yet: the mark button waits.
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Mark superseded<\/button>/);
   });
 
   it('the project state document', () => {

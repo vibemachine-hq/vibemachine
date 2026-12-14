@@ -1,5 +1,5 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import type { Memory, MemoryCreated, Prompt, PromptVersion, RuleMode, SearchHit } from '@vibem/shared';
+import type { Memory, Prompt, PromptVersion, RuleMode, SearchHit } from '@vibem/shared';
 import { RULE_MODES, RULES_PROMPT, ruleModeOf, rulesPromptName } from '@vibem/shared/light';
 import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
@@ -149,19 +149,6 @@ async function listMemory(ctx: Context): Promise<void> {
   await ctx.list((query) => ctx.call('listMemory', { params: { id }, query: query as never }), format, extra);
 }
 
-/**
- * The current decisions like a new one (VM-1765) and how to mark the ones it replaces: agents read this, so it says
- * the command to run.
- */
-function similarLines(m: MemoryCreated): string[] {
-  const similar = m.similar ?? [];
-  if (similar.length === 0) return [];
-  return [
-    `similar current decisions (does this one supersede any? vibem memory supersede ${m.id} <id>…):`,
-    ...similar.map((s) => `  ${line(s.id, oneLine(s.title, 80), s.created_at.slice(0, 10), `score ${s.score}`)}`),
-  ];
-}
-
 /** A memory entry in full (VM-1422). */
 function memoryDetail(m: Memory): string[] {
   return [
@@ -194,12 +181,7 @@ export const knowledgeCommands: Command[] = [
       body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'body (markdown)' },
       tag: { type: 'string', multiple: true, value: '<tag>', description: 'tag (repeatable)' },
       task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked task (repeatable)' },
-      supersedes: {
-        type: 'string',
-        multiple: true,
-        value: '<id>',
-        description: 'an entry this one replaces (repeatable)',
-      },
+      supersedes: { type: 'string', value: '<id>', description: 'the entry this one replaces' },
       lane: {
         type: 'string',
         value: '<lane>',
@@ -219,8 +201,7 @@ export const knowledgeCommands: Command[] = [
       const body = await textArg(ctx, ctx.str('body'));
       const tags = listOf(ctx, 'tag');
       const tasks = listOf(ctx, 'task');
-      const supersedes = listOf(ctx, 'supersedes');
-      const m: MemoryCreated = await ctx.call('createMemory', {
+      const m = await ctx.call('createMemory', {
         params: { id: ctx.project() },
         body: {
           kind: kind as Memory['kind'],
@@ -228,14 +209,14 @@ export const knowledgeCommands: Command[] = [
           ...(body !== undefined ? { body } : {}),
           ...(tags.length > 0 ? { tags } : {}),
           ...(tasks.length > 0 ? { task_ids: tasks } : {}),
-          ...(supersedes.length > 0 ? { supersedes: supersedes.length === 1 ? supersedes[0]! : supersedes } : {}),
+          ...(ctx.str('supersedes') ? { supersedes: ctx.str('supersedes') } : {}),
           ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
           ...(ctx.str('until') ? { until: ctx.str('until') } : {}),
           ...(ctx.flag('keep') ? { keep: true } : {}),
           ...(ctx.str('source') ? { source: ctx.str('source') as Memory['source'] } : {}),
         },
       });
-      ctx.print(m, () => [`added ${memoryLine(m)}`, ...similarLines(m)]);
+      ctx.print(m, () => [`added ${memoryLine(m)}`]);
     },
   },
   {
@@ -331,23 +312,6 @@ export const knowledgeCommands: Command[] = [
     async run(ctx) {
       const m = await ctx.call('confirmMemory', { params: { id: ctx.arg('id') as string } });
       ctx.print(m, () => [`confirmed ${memoryLine(m)}`]);
-    },
-  },
-  {
-    path: ['memory', 'supersede'],
-    summary: 'mark entries as replaced by this one (e.g. the similar decisions memory add named)',
-    args: [
-      { name: 'id', required: true },
-      { name: 'old-id', required: true, rest: true },
-    ],
-    write: true,
-    async run(ctx) {
-      const ids = (ctx.args['old-id'] as string[]).flatMap((v) => v.split(',')).map((v) => v.trim());
-      const res = await ctx.call('supersedeMemory', {
-        params: { id: ctx.arg('id') as string },
-        body: { ids: ids.filter(Boolean) },
-      });
-      ctx.print(res, () => res.items.map((m) => `superseded ${memoryLine(m)}`));
     },
   },
   {

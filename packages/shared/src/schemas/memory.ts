@@ -84,11 +84,8 @@ export const MemoryCreate = named(
     task_ids: z.array(TaskRef).max(100).optional(),
     /** Derived from the token scope when omitted; runs are always `agent`, only the owner may claim `owner`. */
     source: MemorySource.optional(),
-    /**
-     * Entries of the same project this one replaces (their `superseded_by` is set to the new entry): one id or, since
-     * VM-1765, up to 10.
-     */
-    supersedes: z.union([Ulid, z.array(Ulid).min(1).max(10)]).optional(),
+    /** An entry of the same project this one replaces (its `superseded_by` is set to the new entry). */
+    supersedes: Ulid.optional(),
     /** A lane of the project (key or id) the entry is about: a decision goes stale when it closes (VM-1595). */
     lane: z.string().trim().min(1).max(64).optional(),
     /** Expiry (VM-1595): a date, a timestamp or a task key. */
@@ -98,30 +95,6 @@ export const MemoryCreate = named(
   }),
 );
 export type MemoryCreate = z.input<typeof MemoryCreate>;
-
-/** A current decision like a new one (VM-1765): offered to be superseded by it. */
-export const MemorySimilar = named(
-  'MemorySimilar',
-  z.object({
-    id: Ulid,
-    title: z.string(),
-    created_at: Timestamp,
-    /** Share of the meaningful words the two entries have in common (0–1, higher = more alike). */
-    score: z.number(),
-  }),
-);
-export type MemorySimilar = z.infer<typeof MemorySimilar>;
-
-/**
- * `POST /projects/:id/memory` answer: the entry; a new decision also names up to 5 current decisions most like it
- * (VM-1765), so the writer can mark them superseded (`POST /memory/:id/supersede`). Empty for other kinds.
- */
-export const MemoryCreated = named('MemoryCreated', Memory.extend({ similar: z.array(MemorySimilar).optional() }));
-export type MemoryCreated = z.infer<typeof MemoryCreated>;
-
-/** `POST /memory/:id/supersede` (VM-1765): the entries the given entry replaces. */
-export const MemorySupersede = named('MemorySupersede', z.object({ ids: z.array(Ulid).min(1).max(10) }));
-export type MemorySupersede = z.input<typeof MemorySupersede>;
 
 /** `PATCH /memory/:id` */
 export const MemoryPatch = named(
@@ -158,8 +131,6 @@ export const MemoryListQuery = listQuery(
     source: 'enum',
     created_at: 'time',
     lane_id: 'string',
-    // VM-1765: what an entry replaced (`filter[superseded_by]=<id>` with `include_superseded`).
-    superseded_by: 'string',
   },
   {
     kind: MemoryKind.optional(),

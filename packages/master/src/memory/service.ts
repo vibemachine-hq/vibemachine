@@ -8,7 +8,6 @@ import type {
   Memory,
   MemoryExportResult,
   MemoryCreate,
-  MemoryCreated,
   MemoryListQuery,
   MemoryPatch,
   MemorySource,
@@ -23,7 +22,6 @@ import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor } from '../tasks/index.js';
 import { renderMemoryExport } from './export.js';
-import { similarDecisions } from './similar.js';
 import {
   conditionTaskKeys,
   factReviewDays,
@@ -129,18 +127,7 @@ export class MemoryService {
       .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || a.memory.id.localeCompare(b.memory.id));
   }
 
-  /**
-   * A new entry. A decision's answer also names the current decisions most like it (VM-1765, `similar`), so the writer
-   * can mark the ones it replaces superseded ({@link supersede}); the ones given in `supersedes` already are.
-   */
-  create(project: Project, input: MemoryCreate, who: TaskActor): MemoryCreated {
-    const created = this.add(project, input, who);
-    if (created.kind !== 'decision') return created;
-    const current = this.repos.memory.list(project.id, { kind: 'decision', current_only: true });
-    return { ...created, similar: similarDecisions(created, current) };
-  }
-
-  private add(project: Project, input: MemoryCreate, who: TaskActor): Memory {
+  create(project: Project, input: MemoryCreate, who: TaskActor): Memory {
     if (input.kind === 'state') {
       // Same rules as PUT /state: runs read the state, it never exceeds the cap (it goes into every prompt).
       if (who.kind === 'run') throw new HttpError(403, 'forbidden', 'runs cannot replace the project state');
@@ -148,8 +135,7 @@ export class MemoryService {
     }
     const source = sourceFor(who, input.source);
     const task_ids = this.taskIds(project.id, input.task_ids ?? []);
-    const replaced = input.supersedes === undefined ? [] : [input.supersedes].flat();
-    const olds = [...new Set(replaced)].map((id) => this.supersedable(project.id, id));
+    const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
     const lane_id = input.lane !== undefined ? this.laneId(project.id, input.lane) : null;
     const expiry =
       input.until !== undefined
@@ -173,7 +159,7 @@ export class MemoryService {
         lane_id,
         ...expiry,
       });
-      for (const p of [...previous, ...olds]) {
+      for (const p of [...previous, ...(old ? [old] : [])]) {
         if (p.id !== created.id && p.superseded_by === null)
           this.repos.memory.update(p.id, { superseded_by: created.id });
       }
@@ -186,33 +172,6 @@ export class MemoryService {
       );
       return created;
     });
-  }
-
-  /**
-   * Marks entries as replaced by `memory` (VM-1765: the similar decisions a new one was offered). Each must be an entry
-   * of the same project other than `memory` not superseded yet, and `memory` itself not superseded; all or none are
-   * marked.
-   */
-  supersede(memory: Memory, ids: readonly string[], who: TaskActor): Memory[] {
-    if (memory.superseded_by !== null) {
-      throw HttpError.conflict('a superseded entry cannot supersede others: use the entry that replaced it');
-    }
-    const olds = [...new Set(ids)].map((id) => {
-      if (id === memory.id) {
-        throw new HttpError(400, 'validation_failed', 'an entry cannot supersede itself', { field: 'ids' });
-      }
-      return this.supersedable(memory.project_id, id, 'ids');
-    });
-    return this.atomic(() =>
-      olds.map((old) => {
-        const updated = this.repos.memory.update(old.id, { superseded_by: memory.id }) ?? old;
-        this.publish('memory.updated', updated, who.actor, `${updated.title} superseded by ${memory.title}`, {
-          memory: updated,
-          fields: ['superseded_by'],
-        });
-        return updated;
-      }),
-    );
   }
 
   update(memory: Memory, patch: MemoryPatch, who: TaskActor): Memory {
@@ -449,10 +408,12 @@ export class MemoryService {
     return [...new Set(ids)];
   }
 
-  private supersedable(projectId: string, id: string, field = 'supersedes'): Memory {
+  private supersedable(projectId: string, id: string): Memory {
     const old = this.repos.memory.get(id);
     if (!old || old.project_id !== projectId) {
-      throw new HttpError(400, 'validation_failed', `${field} must name entries of the same project`, { field });
+      throw new HttpError(400, 'validation_failed', 'supersedes must be an entry of the same project', {
+        field: 'supersedes',
+      });
     }
     if (old.superseded_by !== null) {
       throw new HttpError(409, 'invalid_transition', 'that entry is already superseded', {
