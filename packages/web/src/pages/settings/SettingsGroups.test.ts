@@ -133,17 +133,12 @@ describe('Work cycle section (VM-1646)', () => {
       'Cycle',
       'Verification',
       'Parallelism',
-      'Time',
+      'Run limits',
       'Review and merge',
       'Stalls and housekeeping',
     ]);
-    // VM-1724: the direct/parallel switch, its two numbers, then the direct mode's longest dev phase.
-    expect(of('cycle')).toEqual([
-      'workflow.mode',
-      'workflow.max_dev_runs',
-      'workflow.max_merge_test_runs',
-      'cycle.max_hours',
-    ]);
+    // VM-1724: the direct/parallel switch and its two numbers (the dev phase's limit is under Run limits, VM-1739).
+    expect(of('cycle')).toEqual(['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs']);
     // VM-1756: the verification level, then the keys it stands for (shown as its exceptions).
     expect(of('tests')).toEqual([
       'verification.level',
@@ -162,16 +157,24 @@ describe('Work cycle section (VM-1646)', () => {
       'merge.pre_gate.max_tasks',
     ]);
     expect(of('parallelism')).toEqual(['task_types.design.concurrency']);
-    expect(of('time')).toContain('modes.dev.max_run_minutes');
-    // Run lengths and the "Finish and stop" limit (VM-1713) per mode.
-    expect(of('time')).toContain('modes.dev.finish_timeout_minutes');
-    expect(of('time').every((p) => /^modes\.\w+\.(max_run_minutes|finish_timeout_minutes)$/.test(p))).toBe(true);
+    // VM-1739: every time limit in one block: run lengths, the finish limit (one value once folded), the dev phase,
+    // the fair share slice and the stuck-in-review alert.
+    expect(of('run_limits')).toEqual([
+      'modes.dev.max_run_minutes',
+      'modes.test.max_run_minutes',
+      'modes.merge.max_run_minutes',
+      'modes.dev.finish_timeout_minutes',
+      'modes.test.finish_timeout_minutes',
+      'modes.merge.finish_timeout_minutes',
+      'cycle.max_hours',
+      'cluster.slice_hours',
+      'review.stale_after_hours',
+    ]);
     expect(of('review').sort()).toEqual([
       // The pre-merge gate (VM-1696) moved under the verification level (VM-1756).
       'prompt_builder.merge.ask_owner',
       'prompt_builder.merge.max_tasks',
       'review.complete_parent_on',
-      'review.stale_after_hours',
     ]);
   });
 

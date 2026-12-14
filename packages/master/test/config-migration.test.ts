@@ -173,6 +173,40 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
   });
 });
 
+describe('one finish timeout (VM-1739)', () => {
+  it('a finish limit set the same for every mode becomes one value with a notice; run lengths and exceptions stay', () => {
+    const db = memoryDb();
+    const all = { finish_timeout_minutes: 45 };
+    db.repos.config.put({ modes: { dev: { ...all, max_run_minutes: 90 }, test: all, merge: all } } as never);
+    const project = db.repos.projects.create({ name: 'Mixed', slug: 'mixed' } as never);
+    db.repos.projects.update(project.id, {
+      config_overrides: { modes: { dev: { finish_timeout_minutes: 20 }, test: { finish_timeout_minutes: 60 } } },
+    });
+    const before = resolveConfig({ global: db.repos.config.get()!.data as never }).config;
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+    const swept = sweepConfigLayers(deps);
+    expect(swept).toHaveLength(1);
+    const [global] = swept;
+    expect(global!.layer).toBe('global');
+    expect(global!.changes.map((c) => [c.key, c.use])).toEqual([
+      ['modes.*.finish_timeout_minutes', 'modes.default.finish_timeout_minutes'],
+    ]);
+    expect(global!.changes[0]!.note).toBe(
+      '`modes.*.finish_timeout_minutes` set 45 for every mode → `modes.default.finish_timeout_minutes` (one value; ' +
+        'modes listed later are exceptions, VM-1739)',
+    );
+    const data = db.repos.config.get()!.data;
+    expect(data).toEqual({ modes: { default: { finish_timeout_minutes: 45 }, dev: { max_run_minutes: 90 } } });
+    expect(resolveConfig({ global: data as never }).config).toEqual(before);
+    expect(db.repos.inbox.get(global!.notice_id)?.type).toBe('notice');
+    // The project's differing values are its exceptions: left as they are.
+    expect(db.repos.projects.get(project.id)!.config_overrides).toEqual({
+      modes: { dev: { finish_timeout_minutes: 20 }, test: { finish_timeout_minutes: 60 } },
+    });
+    expect(sweepConfigLayers(deps)).toEqual([]);
+  });
+});
+
 describe('one network policy and one allow list (VM-1738)', () => {
   const lists = {
     dev: ['registry.npmjs.org', 'github.com', 'pypi.org'],

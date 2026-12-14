@@ -5546,3 +5546,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   an existing owner. Hidden pages are not blocked: links, Ctrl K and `?advanced=1` still open them, and a hidden tab,
   board view or settings section stays listed while it is the open one. The switch sits next to the theme (sidebar
   footer, phone ⋮ menu, More) — there is no separate profile page. A master without the field means expert.
+- 2026-12-14 (VM-1739, owner 2026-12-13, plan 01M9QTSKPQF564SDM6Y9Q358YV): **run time limits in one block; one
+  finish timeout.** Settings › Work cycle gets a Run limits block (it replaces the Time block) with every time limit
+  of runs and the cycle: `modes.<mode>.max_run_minutes`, the "Finish and stop" limit, `cycle.max_hours` (from the
+  Cycle block, VM-1723/1724), `cluster.slice_hours` (from Resources) and `review.stale_after_hours` (from Review and
+  merge). The config paths stay as they are — only the UI grouping moves. The finish limit becomes one value through
+  the per-mode `default` of Settings v2 (VM-1664): `modes` is a per-mode group limited to `finish_timeout_minutes`
+  (`keys`), so `modes.default.finish_timeout_minutes` stands for every mode a layer does not name and the settings
+  page shows one row plus exceptions; the run lengths stay per mode (their defaults differ on purpose) and are never
+  folded or compacted. The effective config keeps the flat `modes.<mode>.finish_timeout_minutes`, so readers are
+  unchanged. Migration: the startup config sweep compacts a layer that sets the same finish limit for every mode into
+  the default, with a line in that layer's notice; differing values stay as exceptions.

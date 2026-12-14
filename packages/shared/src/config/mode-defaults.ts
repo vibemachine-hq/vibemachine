@@ -16,14 +16,22 @@ const SCHEDULED = ['dev', 'test', 'merge'] as const;
 /**
  * The groups with a `default` (VM-1664): the dotted path, the modes (or item kinds) it stands for and whether a mode's value is an
  * object merged over the default key by key (`network.default.allow` + `network.test.policy`) or a leaf that
- * replaces it.
+ * replaces it. `keys` (object groups only, VM-1739) limits the keys the settings UI shows as one default row and a
+ * stored layer is compacted for: the others stay per mode (`modes.<mode>.max_run_minutes` differs by design).
  */
-export const MODE_DEFAULT_GROUPS: readonly { path: string; modes: readonly string[]; object: boolean }[] = [
+export const MODE_DEFAULT_GROUPS: readonly {
+  path: string;
+  modes: readonly string[];
+  object: boolean;
+  keys?: readonly string[];
+}[] = [
   { path: 'run_as', modes: SCHEDULED, object: false },
   { path: 'runtime', modes: SCHEDULED, object: false },
   { path: 'network', modes: SCHEDULED, object: true },
   { path: 'placement', modes: SCHEDULED, object: true },
   { path: 'guards.run', modes: SCHEDULED, object: true },
+  // VM-1739: one "Finish and stop" limit for every mode, per mode only as an exception; run lengths stay per mode.
+  { path: 'modes', modes: SCHEDULED, object: true, keys: ['finish_timeout_minutes'] },
   // Item kinds rather than modes (VM-1685); `assumption` is a single value of its own, not part of the group.
   { path: 'inbox.auto_resolve_minutes', modes: ['question', 'decision', 'proposal', 'blocked'], object: true },
 ];
@@ -96,8 +104,10 @@ const sameJson = (a: unknown, b: unknown): boolean => {
 
 /**
  * The differences-only form of one layer (VM-1664): a group whose layer names every mode with the same value becomes
- * `{default: value}`; partial or differing groups stay as they are. Reading the result
- * ({@link expandModeDefaults}) gives the same modes back. Returns the compacted paths.
+ * `{default: value}`; partial or differing groups stay as they are. A group with `keys` (VM-1739) is compacted key by
+ * key: a listed key every mode sets the same moves into `default`, the rest stays per mode. Reading the result
+ * ({@link expandModeDefaults}) gives the same modes back. Returns the default paths written (`run_as.default`,
+ * `modes.default.finish_timeout_minutes`).
  */
 export function compactModeCopies(doc: unknown): { doc: unknown; compacted: string[] } {
   if (!isPlainObject(doc)) return { doc, compacted: [] };
@@ -107,12 +117,32 @@ export function compactModeCopies(doc: unknown): { doc: unknown; compacted: stri
     const path = g.path.split('.');
     const group = at(out, path);
     if (!isPlainObject(group) || MODE_DEFAULT_KEY in group) continue;
+    if (g.keys) {
+      const next: Record<string, unknown> = { ...group };
+      const def: Record<string, unknown> = {};
+      for (const key of g.keys) {
+        const values = g.modes.map((m) =>
+          isPlainObject(group[m]) ? (group[m] as Record<string, unknown>)[key] : undefined,
+        );
+        const first = values[0];
+        if (first === undefined || first === null || !values.every((v) => sameJson(v, first))) continue;
+        def[key] = structuredClone(first);
+        for (const m of g.modes) {
+          const { [key]: _, ...rest } = next[m] as Record<string, unknown>;
+          if (Object.keys(rest).length > 0) next[m] = rest;
+          else delete next[m];
+        }
+        compacted.push(`${g.path}.${MODE_DEFAULT_KEY}.${key}`);
+      }
+      if (Object.keys(def).length > 0) out = withAt(out, path, { ...next, [MODE_DEFAULT_KEY]: def });
+      continue;
+    }
     const first = group[g.modes[0]!];
     if (first === undefined || first === null) continue;
     if (!g.modes.every((m) => m in group && sameJson(group[m], first))) continue;
     const rest = Object.fromEntries(Object.entries(group).filter(([k]) => !g.modes.includes(k)));
     out = withAt(out, path, { ...rest, [MODE_DEFAULT_KEY]: structuredClone(first) });
-    compacted.push(g.path);
+    compacted.push(`${g.path}.${MODE_DEFAULT_KEY}`);
   }
   return { doc: compacted.length ? out : doc, compacted };
 }

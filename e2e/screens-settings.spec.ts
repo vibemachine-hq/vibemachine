@@ -1561,15 +1561,22 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
-    'settings: Work cycle section — subgroups, the direct/parallel switch, live cycle line, derived run length, change the cycle size (VM-1646, VM-1724)',
+    'settings: Work cycle section — subgroups, the direct/parallel switch, live cycle line, derived run length, run limits, change the cycle size (VM-1646, VM-1724, VM-1739)',
     async () => {
       const w = watch(page);
       await page.goto(`${base()}/projects/shop/settings?advanced=1`);
       await settle(page);
       const section = page.getByRole('region', { name: 'Work cycle' });
-      for (const title of ['Cycle', 'Verification', 'Parallelism', 'Time', 'Review and merge']) {
+      for (const title of ['Cycle', 'Verification', 'Parallelism', 'Run limits', 'Review and merge']) {
         await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible();
       }
+      // VM-1739: every time limit in one block; the "Finish and stop" limit is one row (no per-mode copies).
+      const limits = section.locator('[data-subgroup="run_limits"]');
+      for (const key of ['cycle.max_hours', 'cluster.slice_hours', 'review.stale_after_hours']) {
+        await expect(limits.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+      }
+      await expect(limits.locator('[data-setting="modes.default.finish_timeout_minutes"]')).toHaveCount(1);
+      await expect(limits.locator('[data-setting="modes.test.finish_timeout_minutes"]')).toHaveCount(0);
       await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
       await expect(section.locator('[data-setting="workflow.max_dev_runs"]')).toHaveCount(1);
       await expect(section.locator('[data-setting="modes.dev.max_run_minutes"]')).toContainText(

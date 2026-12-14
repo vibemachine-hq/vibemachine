@@ -63,18 +63,34 @@ export function migrationNotice(
   };
 }
 
-/** The change of a group compacted to its default (VM-1683). */
-function compactionChange(path: string, before: unknown): ConfigLayerChange {
+/**
+ * The change of a group compacted to its default (VM-1683): `defaultPath` is the default written (`run_as.default`, or
+ * one key of a keyed group, `modes.default.finish_timeout_minutes`, VM-1739).
+ */
+function compactionChange(defaultPath: string, before: unknown): ConfigLayerChange {
+  const [path, key] = defaultPath.split('.default') as [string, string];
   let group: unknown = before;
   for (const seg of path.split('.')) group = (group as Record<string, unknown> | undefined)?.[seg];
-  const value = Object.values((group ?? {}) as Record<string, unknown>)[0];
-  const shown = typeof value === 'string' ? value : JSON.stringify(value);
+  const first = Object.values((group ?? {}) as Record<string, unknown>)[0];
+  if (key) {
+    const leaf = key.slice(1);
+    const value = (first as Record<string, unknown> | undefined)?.[leaf];
+    return {
+      key: `${path}.*.${leaf}`,
+      value,
+      use: defaultPath,
+      note:
+        `\`${path}.*.${leaf}\` set ${JSON.stringify(value)} for every mode → \`${defaultPath}\` (one value; modes listed ` +
+        'later are exceptions, VM-1739)',
+    };
+  }
+  const shown = typeof first === 'string' ? first : JSON.stringify(first);
   return {
     key: path,
     value: group,
-    use: `${path}.default`,
+    use: defaultPath,
     note:
-      `\`${path}\` set ${shown} for every mode → \`${path}.default\` (one value; modes listed later are ` +
+      `\`${path}\` set ${shown} for every mode → \`${defaultPath}\` (one value; modes listed later are ` +
       'exceptions, VM-1683)',
   };
 }

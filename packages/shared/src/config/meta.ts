@@ -66,8 +66,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     id: 'cadence',
     title: 'Work cycle',
     description:
-      'How work flows: cycle size, how tasks are tested and verified, what dev runs check, how many runs go at once, ' +
-      'how long runs take, and review and merge.',
+      'How work flows: direct or parallel, how tasks are tested and verified, what dev runs check, how many runs go ' +
+      'at once, run limits (how long runs, the dev phase and a busy project may take), and review and merge.',
   },
   {
     id: 'limits',
@@ -161,6 +161,23 @@ export const STORAGE_RETENTION_KEYS = [
 ] as const;
 
 /**
+ * The Run limits block's keys in display order (VM-1739): run lengths per mode, the one "Finish and stop" limit (its
+ * per-mode exceptions follow it), the direct mode's dev phase, the fair share slice and the stuck-in-review alert.
+ */
+export const RUN_LIMIT_KEYS = [
+  'modes.dev.max_run_minutes',
+  'modes.test.max_run_minutes',
+  'modes.merge.max_run_minutes',
+  'modes.default.finish_timeout_minutes',
+  'modes.dev.finish_timeout_minutes',
+  'modes.test.finish_timeout_minutes',
+  'modes.merge.finish_timeout_minutes',
+  'cycle.max_hours',
+  'cluster.slice_hours',
+  'review.stale_after_hours',
+] as const;
+
+/**
  * Subgroups of a group, in display order (VM-1646, proposal VM-1592 §7: the Work cycle section). A key names its
  * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
  */
@@ -195,7 +212,7 @@ export const SETTING_SUBGROUPS: Partial<
     {
       id: 'cycle',
       title: 'Cycle',
-      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs'],
     },
     // VM-1756: the verification level leads; the verification keys below it show only as its exceptions.
     {
@@ -207,7 +224,15 @@ export const SETTING_SUBGROUPS: Partial<
         'sets; they win over the level.',
     },
     { id: 'parallelism', title: 'Parallelism' },
-    { id: 'time', title: 'Time' },
+    // VM-1739: every time limit of runs and the cycle in one block; the finish timeout is one value (modes.default).
+    {
+      id: 'run_limits',
+      title: 'Run limits',
+      first: RUN_LIMIT_KEYS,
+      note:
+        'How long runs, the dev phase and one busy project may take, and when a task waiting in review is ' +
+        'flagged. The finish limit is one value; a mode listed with its own value is an exception.',
+    },
     { id: 'review', title: 'Review and merge' },
     { id: 'housekeeping', title: 'Stalls and housekeeping' },
   ],
@@ -554,7 +579,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: hours,
       basic: true,
       unit: 'h',
-      subgroup: 'cycle',
+      subgroup: 'run_limits',
     },
     'verification.level': {
       label: 'Verification level',
@@ -724,16 +749,26 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'minutes before the end the agent is told how much time is left (120 → 30/15, 60 → 15/15, 30 → 7/7).',
       control: minutes,
       unit: 'min',
-      subgroup: 'time',
+      subgroup: 'run_limits',
     },
     'modes.*.finish_timeout_minutes': {
       label: 'Finish and stop limit ({1} runs)',
       description:
-        'How long a {1} run asked to "Finish and stop" may take to finish its current task. After it the run gets ' +
+        'How long {1} runs asked to "Finish and stop" may take to finish their current task. After it a run gets ' +
         'two minutes to commit and hand off, then it is stopped.',
       control: minutes,
       unit: 'min',
-      subgroup: 'time',
+      subgroup: 'run_limits',
+    },
+    'cluster.slice_hours': {
+      label: 'Fair share slice',
+      description:
+        'A project that has run back to back for this long while other projects wait yields after its current ' +
+        'run, so one busy project cannot starve the rest.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+      subgroup: 'run_limits',
     },
     'review.complete_parent_on': {
       label: 'Complete a parent task when its subtasks are',
@@ -752,7 +787,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: hours,
       unit: 'h',
       nullLabel: 'off',
-      subgroup: 'review',
+      subgroup: 'run_limits',
     },
     'prompt_builder.merge.max_tasks': {
       label: 'Merge tasks per merge run',
@@ -1375,15 +1410,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 1000, max: 10_000_000, step: 1000 },
       effect: 'immediate',
       unit: 'tokens',
-    },
-    'cluster.slice_hours': {
-      label: 'Fair share slice',
-      description:
-        'A project that has run back to back for this long while other projects wait yields after its current ' +
-        'run, so one busy project cannot starve the rest.',
-      control: hours,
-      effect: 'immediate',
-      unit: 'h',
     },
     'cluster.scheduler': {
       label: 'Start runs automatically',
