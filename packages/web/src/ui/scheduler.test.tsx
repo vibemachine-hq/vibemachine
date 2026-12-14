@@ -88,6 +88,31 @@ describe('scheduler UI (task 530)', () => {
     expect(html).toContain('cpus 4 CPUs &gt; 3 CPUs');
     expect(html).toContain('href="/projects/demo/settings"');
   });
+
+  it('a refusal it knows reads in plain words with the page that fixes it, the raw reason below (VM-1850)', () => {
+    const reason = 'no node can take the run: pi: no usable claude account (no claude account for dev runs)';
+    const html = render(
+      <ProjectSchedulerLine projectId="P1" />,
+      status({
+        projects: [
+          {
+            project_id: 'P1',
+            slug: 'demo',
+            state: 'waiting',
+            reason: `dev run cannot start: ${reason}`,
+            cannot_start: { reason, since: '2026-12-13T10:00:00.000Z' },
+          },
+        ],
+      }),
+    );
+    expect(html).toMatch(
+      /data-testid="project-cannot-start-text">No AI account can take dev runs yet\. Add a Claude or Codex account/,
+    );
+    expect(html).toContain('href="/integrations/ai"');
+    expect(html).toContain('Open Accounts');
+    expect(html).not.toContain('href="/projects/demo/settings"');
+    expect(html).toContain('no usable claude account (no claude account for dev runs)');
+  });
 });
 
 describe('side slot line (VM-224)', () => {

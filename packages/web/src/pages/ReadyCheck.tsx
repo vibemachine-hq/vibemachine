@@ -5,6 +5,7 @@
  * dry run, `POST /projects/:id/runs/preview`) — each with a fix action, notes the tools installing in the background,
  * and starts the first run at once (`POST /projects/:id/runs` with the task: not on the next scheduler pass).
  */
+import { plainRefusal } from '../ui/runRefusal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, DoctorReport, DoctorState, Node, Run, RunPreview, RunPreviewRefused } from '@vibem/shared';
 import { Check, CircleDashed, Play, X } from 'lucide-react';
@@ -179,13 +180,7 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
       p === undefined
         ? { key: 'start', label: 'Run can start', state: 'pending', detail: 'Checking…', fix: null }
         : 'refused' in p
-          ? {
-              key: 'start',
-              label: 'Run can start',
-              state: 'missing',
-              detail: p.refused.message,
-              fix: { kind: 'recheck' },
-            }
+          ? refusedStart(p.refused.message)
           : {
               key: 'start',
               label: 'Run can start',
@@ -196,6 +191,21 @@ export function readyChecks(i: ReadyInput): ReadyItem[] {
     );
   }
   return items;
+}
+
+/**
+ * The start check of a refused dry run (VM-1850): the refusal in plain words with the page that fixes it, else the
+ * message as it came with Check again.
+ */
+function refusedStart(message: string): ReadyItem {
+  const plain = plainRefusal(message);
+  return {
+    key: 'start',
+    label: 'Run can start',
+    state: 'missing',
+    detail: plain?.text ?? message,
+    fix: plain?.fix ? { kind: 'link', href: plain.fix.href, label: plain.fix.label } : { kind: 'recheck' },
+  };
 }
 
 /** Whether "Start the first run" can be pressed: nothing is missing and the start's dry run placed it. */

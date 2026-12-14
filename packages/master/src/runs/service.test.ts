@@ -346,6 +346,21 @@ describe('RunService.start', () => {
     expect(mdb.repos.events.list({ type: 'run.queued' })).toHaveLength(0);
   });
 
+  it('a master with only a Codex account runs dev, test and controller sessions on Codex (VM-1850, VM-1906)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'codex', name: 'codex-only', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('codex-only').id, { nodes: [pi.id] });
+    const codex = accounts.load('codex-only').id;
+    for (const mode of ['dev', 'test'] as const) {
+      const run = await svc.start(project, { mode }, 'owner');
+      expect(run, mode).toMatchObject({ mode, provider: 'codex', account_id: codex });
+      expect(run.model, mode).toMatch(/^gpt-/);
+    }
+    const controller = await svc.controllerSay(project, 'What is open?', 'owner');
+    expect(controller).toMatchObject({ mode: 'controller', provider: 'codex', account_id: codex });
+  });
+
   it('honours project config (provider/model, run_as root) and project status', async () => {
     const pi = node('pi');
     connected.add(pi.id);
