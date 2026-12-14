@@ -761,6 +761,8 @@ if [ "$from_source" = 1 ]; then
   if [ -n "$mem_mb" ] && [ "$mem_mb" -lt 6144 ]; then
     export VIBEM_BUILD_CONCURRENCY="${VIBEM_BUILD_CONCURRENCY:-1}"
     export VIBEM_BUILD_NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS:---max-old-space-size=1792}"
+    # Master's type check alone outgrew that heap (VM-1933): the released tree was checked, so the build only emits.
+    export VIBEM_BUILD_NOCHECK="${VIBEM_BUILD_NOCHECK:-1}"
     say "${mem_mb} MiB of memory: building one package at a time (VIBEM_BUILD_CONCURRENCY=$VIBEM_BUILD_CONCURRENCY)"
     [ "$mem_mb" -ge 2900 ] || say "warning: building needs about 3 GB of memory; this may fail (add swap or install the published images)"
   fi
