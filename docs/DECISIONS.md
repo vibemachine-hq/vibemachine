@@ -5361,3 +5361,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   step" — the first dev run plans and files the rest — rather than starting a controller chat run before any account
   is confirmed. The dashboard checklist hides once the first run reached review (a task in review counts, not only the
   recorded succeeded run).
+- 2026-12-14 (VM-1675, part 1 of the owner's 2026-12-13 model table): `models.<mode>.<provider> {model, effort}` for
+  the session modes dev, test, merge, controller and chat is the only place a model and effort live;
+  `modes.<m>.model|effort`, `controller.model|effort`, `model_policy.providers` and `limits.fallback` are gone and
+  migrate with a notice per key (stored layers through the config sweep). `modes.<m>.provider` and
+  `controller.provider` stay until VM-1906 lets the account pick the provider. Choices: a layer's `model`/`effort`
+  without a provider in the same layer goes into the column of the model's provider, else both columns (the provider
+  below is unknown when a layer is read alone); `modes.dev.*` also fills the chat row, since chats ran on the dev
+  profile; `model_policy.providers.<p>` fills the `<p>` cells of rows whose provider is another (where a run switched
+  to it). The limit fallback is the other provider's cell for every mode, so a `limits.fallback.<m>: none` no longer
+  holds that mode back (its note says so) — the owner's table has no per-mode fallback. Controller sessions now take
+  `models.controller` with `controller.provider` (they used the dev profile before; `controller.model` was a setting no
+  run read). A cell holding another provider's model falls back to the shipped cell default, since the cell itself is
+  the provider's own profile now. The stamped reason names the cell (`model table (dev, claude)`); Start run still
+  hides the plain cell line.

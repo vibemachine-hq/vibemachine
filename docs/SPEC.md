@@ -1602,9 +1602,18 @@ it never removes an entity's newest record, its current version, which revert an
 
 ```yaml
 modes:
-  dev:   { provider: claude, model: claude-opus-5-5,   effort: medium, max_run_minutes: 120 }
-  test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
-  merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
+  dev:   { provider: claude, max_run_minutes: 120 }
+  test:  { provider: claude, max_run_minutes: 60 }
+  merge: { provider: claude, max_run_minutes: 30 }
+models:   # the model table (VM-1675, §17.23): per session mode and provider the model and effort; the only place they live
+  dev:        { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  test:       { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+# the run's provider picks the column (modes.<mode>.provider, controller.provider; a chat may name its own); a layer
+#   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
+#   limits.fallback migrate into it with a notice (VM-1675)
 # research and design are task types of dev runs (VM-1839), not modes: no per-mode key has a research or design entry
 #   (VM-1840); their rules live in task_types (§6.2.1), dev runs of such tasks use every other dev setting
 task_types:
@@ -1617,7 +1626,7 @@ task_types:
 # derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
 #   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
-controller: { provider: claude, model: claude-opus-5-5, effort: medium }
+controller: { provider: claude }   # its model and effort: models.controller.<provider> (VM-1675)
 context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
   dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
@@ -1629,8 +1638,7 @@ review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review i
 stall: { limit: 3, cooldown_minutes: 60 }
 sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
-  on_limit: wait                 # wait | fallback | ask
-  fallback: { dev: codex, test: none, merge: none }
+  on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
   account_order: []                  # existing account names only; the first account added goes here (VM-120)
   account_strategy: balanced         # order | balanced | pace: how a run picks among its usable accounts (VM-968)
@@ -1638,12 +1646,10 @@ limits:
                                      # accounts per role (VM-503): names in order; [] = the common order
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
-model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
+model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
         set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
-  providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-                                # a layer may set one provider or one field of it (VM-100: merged key by key)
 placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }
@@ -1652,7 +1658,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
-# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.fallback, limits.accounts; per item kind
+# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.accounts; per item kind
 # inbox.auto_resolve_minutes without assumption, VM-1685) take a
 # `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
 # not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
@@ -1699,7 +1705,8 @@ guards: {                                     # §17.19 runaway guards (per run)
 ```
 Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
-Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the work modes `dev`, `test`, `merge`.
+Per-mode maps (`modes`, `placement`) have exactly the work modes `dev`, `test`, `merge`; the model table `models` has
+the session modes `dev`, `test`, `merge`, `controller`, `chat`, each with exactly the providers `claude` and `codex`.
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
@@ -2217,7 +2224,7 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   acceptance; a description naming the folder `docs/design/proposals/<parent KEY>/<name>/`), then starts a design run
   for each ready variant no active run was started for (`{task}`) with the variant's provider/model/effort — the
   rest from the dev model choice for the design task when it is of the variant's provider, else
-  `model_policy.providers.<provider>` — and, when its `accounts` name accounts of the provider, only those (else
+  the `models.dev.<provider>` cell (VM-1675) — and, when its `accounts` name accounts of the provider, only those (else
   `limits.accounts.dev`), while `task_types.design.concurrency`
   allows: in parallel, or one after another. A refused variant does not hold the others. A variant its design run sends to review makes no item of its own; when the last live variant is in review the design gets one `approval` item (gate `design`, title `Pick a design for <KEY>: …`) with a section per variant (provider/model/effort of its latest run, the cost of its runs, its folder, screenshots, handoff) and the options `pick:<name>` per variant, `changes` (all) and `changes:<name>`; it lives while every variant it shows is in review, and while it is open the variants are the reviewer's (no test run, not in the review queue). **Pick** → the other live variants are cancelled with the label `not-chosen` (their files stay on the merge branch, their screenshots on their subtasks), the picked one is done and the design itself done (also when it has acceptance of its own) with a handoff naming the variant; its dependants' dev runs get the variant's folder and screenshots as the approved design. **Request changes** → each variant concerned goes back to `ready` with the feedback and its own folder in the handoff, gets a new variant run, and a new item comes when all are in review again. With `approval: controller` the controller gets the pick commands; with `none` the pick is still the owner's (nothing to choose by). `tasks/next` gives a variant
   only to its own run and no design run takes a design still to be split (reasons `<KEY> is a design variant: only
@@ -2471,9 +2478,8 @@ dev|test|merge] [--global]`.
 - Spend/credit exhaustion → account `exhausted`, inbox item.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
   usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`
-  away, `wait.then` applies (`fallback`: runs may use `limits.fallback.<mode>`; `ask`: as below). `ask` = one open
-  `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
-  configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
+  away, `wait.then` applies (`fallback`: runs may use the other provider's cell of `models`, VM-1675; `ask`: as below). `ask` = one open
+  `limit` inbox item per project and provider (options `wait`, default, and `fallback`); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
   `limits.account_order` (names), then priority, then name. **Account strategy (VM-968, VM-946):** among the
   usable accounts of that pool, `limits.account_strategy` picks: `order` = the first one (spend one account before the
   next); `balanced` (default) = the lowest expected utilization after the run, `max(u5h + share5h, u7d + share7d)` from
@@ -3009,7 +3015,8 @@ event's `data.placement`.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
-  Settings › Limits warns when a fallback provider (`limits.fallback.<mode>`) can run on fewer than half of the nodes
+  Settings › Limits warns when a fallback provider (the other provider of a mode's, while `limits.on_limit` or
+  `wait.then` is `fallback`; VM-1675) can run on fewer than half of the nodes
   (a vault account runs everywhere, a node login only where it is logged in). Resuming a limited session (change 3)
   is a later task.
 - On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
@@ -3437,7 +3444,7 @@ event's `data.placement`.
   provider/account, model, effort, context used/window, cost, node), `/fresh` (Fresh context, with its dialog),
   `/compact [what to keep]` (Compact, VM-79), `/stop` (controllers: stop the session after a confirmation, no summary;
   chats: End chat), `/model [model]` and `/effort [level]` (controllers: without an argument the current value and the
-  choices; with one the project's `controller.model`/`controller.effort` override — the global controller's internal
+  choices; with one the project's `models.controller.<provider>` model/effort override (VM-1675) — the global controller's internal
   project for the global one — applying from the next controller session, `default` removes the override; a manual
   chat keeps the model and effort it started with and says so), `/attach` (the file picker). Unavailable commands are
   listed dimmed with the reason. Results and errors show as local system lines at the end of the chat ("only you see
@@ -3500,8 +3507,8 @@ event's `data.placement`.
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
   Implemented (task 80): `POST /projects/:id/chats` opens an interactive `chat` session with its first message;
-  provider/model/effort/node are optional (the dev profile, or `model_policy.providers.<provider>` for the other
-  provider). Every chat works on its own `vibem/chat-<run id>` branch (not only while a run is active — decision in
+  provider/model/effort/node are optional (the dev provider and the `models.chat.<provider>` cell, VM-1675; a named
+  provider takes its own cell of the chat row). Every chat works on its own `vibem/chat-<run id>` branch (not only while a run is active — decision in
   DECISIONS.md) and is merged into `merge_to` like a run when it ends (also when an idle chat is stopped: the branch it
   pushed when it went idle). Nothing an interactive session (chat, controller) leaves uncommitted is lost (task 501):
   when it goes idle, and when it is stopped (not killed, not taken over), the node first commits the leftovers of every
@@ -5238,10 +5245,22 @@ effort (+ reason recorded on the run, §17.7). Default rules (configurable, laye
 cheaper model; architecture/research or `attempts ≥ 2` → stronger model/effort; near limits → fallback per
 `limits.on_limit`. Task-level `model_override` still wins.
 Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `model_policy {rules[{when {modes?,
-providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}], providers}`
-(rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
-be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
-`limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
+providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
+(rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
+**Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = `modes.<mode>.provider`
+(controller sessions: `controller.provider`; a chat may name its provider, model and effort, the rest from its cell).
+A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be
+placed (no usable account) switches to the other provider's cell of the same row when `limits.on_limit` is `fallback`
+(or `wait.then` fallback past `wait.max_hours`, or the owner's fallback answer) — every mode may fall back, there is no
+per-mode fallback provider. The reason names the cell (`model table (dev, claude)`; a rule: `<reason> (models.dev.claude,
+rule <n>: …)`; the fallback: `… fallback to codex, models.dev.codex (…)`). Old layers migrate when read and are rewritten
+by the config sweep with one notice per key: `modes.<m>.model|effort` → the `<m>` row (`dev` also the `chat` row: chats
+ran on the dev profile) in the column of the provider the layer names, else the model's provider, else both;
+`controller.model|effort` → the `controller` row; `model_policy.providers.<p>` → the `<p>` cells of the rows whose
+provider is another; `limits.fallback` is dropped (a `none` entry's note says that mode now falls back too). A cell
+the layer sets wins. Settings show the table as `Model (<row>, <provider>)` / `Effort (…)` rows; the dev and controller
+rows are Basic. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
 `Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
 (VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
 VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)
@@ -5250,8 +5269,9 @@ migration sweep drops stored copies of them (exact match) with a notice; an inst
 rules gets one notice (migration 0138). A budget rule is still a condition a project can use (`min_budget_pct`).
 A model that evidently belongs to another provider than the chosen one (Claude names
 `claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
-by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
-project runs `gpt-6-luna`, not the Claude default (task 317).
+by the provider's own cell of the row (VM-1675; the cell's shipped default when the cell itself holds another
+provider's model), with the reason appended — e.g. a `models.dev.codex.model` of `claude-opus-5-5` runs `gpt-6-luna`
+(task 317).
 
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
@@ -7070,7 +7090,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   design run recorded before counts as a dev run. The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
   a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
-  `limits.fallback.<m>`, `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
+  `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
   every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
   enabled ai integration is not restricted); and account selection skips an account whose integration does not serve
