@@ -60,7 +60,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
-import { checkRunProfile } from './run-profile.js';
+import { checkRunProfile, strictPinMet } from './run-profile.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
 import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
@@ -69,6 +69,7 @@ import {
   claimedByOtherTests,
   runsNamedByMerge,
   supersededMerge,
+  reviewedAfterCheckout,
   testRunScope,
   unmergedDependency,
   unmergedReview,
@@ -736,12 +737,16 @@ export class TaskService {
               ? runProfileKey(profileLane?.run_profile)
               : undefined;
     const profileOf = (t: Task) => runProfileKey(effectiveRunProfile(t, profileLane));
+    // A strict pin (no allow_fallback) needs the run's actual account and model too (VM-1960).
+    const pinRun = run?.mode === 'dev' && context.profile === undefined ? run : null;
     const profileOk = (t: Task) => {
       if (wantProfile === undefined) return true;
       const key = profileOf(t);
-      return wantProfile !== null && typeof wantProfile === 'object'
-        ? key !== null && !wantProfile.except.has(key)
-        : key === wantProfile;
+      const same =
+        wantProfile !== null && typeof wantProfile === 'object'
+          ? key !== null && !wantProfile.except.has(key)
+          : key === wantProfile;
+      return same && (!pinRun || strictPinMet(effectiveRunProfile(t, profileLane), pinRun, repos.accounts));
     };
     // Limit pacing (VM-1809): near an account window's limit an L task waits for the reset (asked once per select).
     let pacedBy: string | null | undefined;
@@ -769,6 +774,9 @@ export class TaskService {
       if (pacedOut(t)) return `${t.key} (size L) waits for the window's reset: ${pacing()}`;
       if (!profileOk(t)) {
         const key = profileOf(t);
+        if (pinRun && key !== null && key === wantProfile) {
+          return `${t.key} runs only on its pinned account (no allow_fallback): this run fell back to another one`;
+        }
         return key === null
           ? `${t.key} has no run profile: a plain run takes it`
           : `${t.key} has its own run profile (${key}): only a run started with it takes it — the scheduler starts one`;
@@ -2150,7 +2158,9 @@ export class TaskService {
   checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
-    if (!run || run.task_ids.includes(task.id)) return;
+    if (!run) return;
+    if (action === 'verify' && run.mode === 'test') this.checkTestScope(task, run);
+    if (run.task_ids.includes(task.id)) return;
     const testAction = action === 'verify' || action === 'reject';
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
     if (!testAction && !workAction) return;
@@ -2176,6 +2186,22 @@ export class TaskService {
       `${task.key} is taken by ${holder.mode} run ${holder.id} (${task.status}); a run does not ${verb} a task another ` +
         `run holds — leave it and take your next task with \`vibem next\` (a finding for it: vibem task note ${task.key})`,
       { reason: 'taken_by_run', key: task.key, run_id: holder.id, mode: holder.mode, action, status: task.status },
+    );
+  }
+
+  /**
+   * A parallel test session verifies only what its checkout holds (VM-1962): a task that reached review after the
+   * session started ({@link reviewedAfterCheckout}, as `tasks/next` filters it) waits for the next pass. 409 `conflict` (`details.reason: not_in_checkout`). A later session, whose checkout has the work, verifies it.
+   */
+  private checkTestScope(task: Task, run: Run): void {
+    if (!reviewedAfterCheckout(this.repos, run, task)) return;
+    throw new HttpError(
+      409,
+      'conflict',
+      `${task.key} reached review after this test session started: its work is not ` +
+        `in this session's checkout, so it waits for the next test pass — leave it and take your next task with ` +
+        '`vibem next`',
+      { reason: 'not_in_checkout', key: task.key, run_id: run.id },
     );
   }
 
@@ -2300,8 +2326,20 @@ export class TaskService {
   private checkProfileStart(task: Task, run: Run): void {
     const lanes = this.repos.lanes?.list(task.project_id, { status: 'open' }) ?? [];
     const lane = lanes.find((l) => this.opts.laneScope?.(task.project_id, l.id)?.only?.has(task.id)) ?? null;
-    const key = runProfileKey(effectiveRunProfile(task, lane));
+    const profile = effectiveRunProfile(task, lane);
+    const key = runProfileKey(profile);
     const own = run.stamps?.run_profile ?? null;
+    if (key === own && !strictPinMet(profile, run, this.repos.accounts)) {
+      // Same profile key, but this run fell back from the pinned account and the task allows no fallback (VM-1960).
+      throw new HttpError(
+        409,
+        'conflict',
+        `${task.key} runs only on its pinned ${profile?.account ?? profile?.model} (its run profile allows no ` +
+          `fallback), but this run fell back to another account or model: take your work with \`vibem next\` ` +
+          '(the scheduler starts a run for it once the pin can take it)',
+        { reason: 'run_profile_mismatch', task: task.key, task_profile: key, run_profile: own, pin: 'strict' },
+      );
+    }
     if (key === own) return;
     throw new HttpError(
       409,

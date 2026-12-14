@@ -1,6 +1,13 @@
 // Usage page account section (task VM-1008): current use of a window and when it runs out at the current pace.
 import { describe, expect, it } from 'vitest';
-import { FORECAST_MIN_ELAPSED_MS, limitForecast, windowUtilization, type ProviderLimits } from './account.js';
+import {
+  FORECAST_MIN_ELAPSED_MS,
+  limitForecast,
+  providerWindowOf,
+  shownProviderWindow,
+  windowUtilization,
+  type ProviderLimits,
+} from './account.js';
 
 const H = 3_600_000;
 const NOW = Date.parse('2026-12-07T12:00:00Z');
@@ -15,6 +22,25 @@ describe('windowUtilization (VM-1008)', () => {
     expect(windowUtilization(limits(0.4, -H), 'weekly', NOW)).toBe(0);
     expect(windowUtilization(limits(0.4, H), 'five_hour', NOW)).toBeNull();
     expect(windowUtilization(null, 'weekly', NOW)).toBeNull();
+  });
+});
+
+describe('shownProviderWindow (VM-1984)', () => {
+  it('the reported share and reset while ahead; past the reset unknown, never the old share', () => {
+    const shown = (l: ProviderLimits) => shownProviderWindow(providerWindowOf(l, 'weekly'), NOW);
+    expect(shown(limits(0.4, H))).toEqual({
+      utilization: 0.4,
+      resets_at: new Date(NOW + H).toISOString(),
+      reset: false,
+    });
+    expect(shown(limits(0.2, -H))).toEqual({ utilization: null, resets_at: null, reset: true });
+    // No reset reported: the share as is.
+    expect(shownProviderWindow({ utilization: 0.3, resets_at: null }, NOW)).toEqual({
+      utilization: 0.3,
+      resets_at: null,
+      reset: false,
+    });
+    expect(shownProviderWindow(undefined, NOW)).toBeNull();
   });
 });
 

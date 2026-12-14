@@ -9,6 +9,7 @@ import {
   currentUsageWindow,
   limitForecast,
   providerWindowOf,
+  shownProviderWindow,
   windowCapacity,
   windowUtilization,
   type Account,
@@ -202,7 +203,8 @@ export function accountUsage(
     windows: KEYS.map((key) => {
       const w = providerWindowOf(a.provider_limits, key);
       const resets = w?.resets_at && Date.parse(w.resets_at) > now ? w.resets_at : null;
-      const utilization = windowUtilization(a.provider_limits, key, now);
+      // Past its reported reset the new window's share is unknown (VM-1984), not 0 % and never the old figure.
+      const utilization = shownProviderWindow(w, now)?.utilization ?? null;
       const capacity = windowCapacity(a, key, now);
       return {
         key,

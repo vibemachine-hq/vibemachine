@@ -2327,6 +2327,24 @@ describe('Scheduler with run profiles (VM-1912): runs never mix profiles, a dedi
     mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys.plain!)!.id, { status: 'done' });
     expect(tasks().next(p.id, 'dev', { runId: plain.id }).task).toBeNull();
   });
+
+  it('a waiting pin leaves its slot to another profile in the same pass (VM-1961)', async () => {
+    // One dev run, no plain work: the slot was planned for the first profiled task, whose account is limited.
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 1 } } } as never);
+    mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys.plain!)!.id, { status: 'done' });
+    const c2 = accounts.list().find((a) => a.name === 'c2')!;
+    accounts.recordProviderLimits(c2.id, [
+      { name: 'five_hour', utilization: 1, resetsAt: new Date(now + HOUR).toISOString() },
+    ]);
+    const pass = await profiled().tick();
+    expect(pass.refused.some((x) => /waits: account c2/.test(x.reason))).toBe(true);
+    expect(pass.started).toHaveLength(1);
+    expect(active().map(taskOf)).toEqual([keys['max-a']]);
+    // The slot is taken now: the next pass starts nothing, the pinned task keeps waiting.
+    now += 60_000;
+    expect((await profiled().tick()).started).toHaveLength(0);
+    expect(active().some((r) => taskOf(r) === keys.pinned)).toBe(false);
+  });
 });
 
 describe('limit pacing: one dev run at a time near a window limit, L tasks held (VM-1809)', () => {

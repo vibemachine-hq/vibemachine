@@ -265,6 +265,9 @@ function parseShow(out: string): Record<string, string> {
 
 /** systemd-quoted env file line (`NAME="value"` with `\`, `"`, `$` and newlines escaped). */
 /** Unit states that are only reached after the main process started (the EnvironmentFile was read). */
+/** Output a host run's line buffer holds before a reader's backpressure pauses its pipes (VM-1972). */
+export const HOST_OUTPUT_HIGH_WATER = 1024 * 1024;
+
 const STARTED_STATES = new Set(['active', 'reloading', 'deactivating', 'failed']);
 
 export function envFileLine(name: string, value: string): string {
@@ -436,16 +439,29 @@ export class HostRuntime implements Runtime {
       ...command.argv,
     ];
     const child = this.cmd.spawn(argv);
-    const lines = new PassThrough();
+    // Backpressure (VM-1972, as the Docker runtime's VM-592): while a reader pulls the lines, both pipes pause once
+    // the buffer is full and resume when it drained, so a stalled reader holds the command (blocked on its pipe)
+    // instead of queueing all its output here. Output nobody reads keeps flowing: the command never blocks on a reader
+    // that is gone, and its end (cleanup, the exit code) never waits for one.
+    const lines = new PassThrough({ highWaterMark: HOST_OUTPUT_HIGH_WATER });
+    const pipes = [child.stdout, child.stderr].filter((p): p is NonNullable<typeof p> => !!p);
+    let readers = 0;
+    const resumePipes = () => {
+      for (const p of pipes) p.resume();
+    };
+    const push = (d: Buffer) => {
+      if (!lines.write(d) && readers > 0) for (const p of pipes) p.pause();
+    };
+    lines.on('drain', resumePipes);
     let stderrTail = '';
     let open = 2;
     const closeOne = () => {
       if (--open === 0) lines.end();
     };
-    child.stdout?.on('data', (d: Buffer) => lines.write(d));
+    child.stdout?.on('data', push);
     child.stderr?.on('data', (d: Buffer) => {
       stderrTail = (stderrTail + d.toString('latin1')).slice(-4096);
-      lines.write(d);
+      push(d);
     });
     child.stdout?.on('end', closeOne);
     child.stderr?.on('end', closeOne);
@@ -534,7 +550,13 @@ export class HostRuntime implements Runtime {
       id: unit,
       async *output() {
         // Pulled line by line (VM-1917): readline's iterator queued up to 1024 lines of any size.
-        yield* streamLines(lines);
+        readers++;
+        try {
+          yield* streamLines(lines);
+        } finally {
+          // The last reader went (VM-1972): nothing holds the command any more.
+          if (--readers === 0) resumePipes();
+        }
       },
       wait: () => done,
       async stop(graceMs: number) {

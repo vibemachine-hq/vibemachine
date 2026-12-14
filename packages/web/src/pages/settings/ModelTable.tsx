@@ -1,6 +1,7 @@
 /**
  * The model table (VM-1676, owner plan 2026-12-13; config VM-1675): per session mode and provider the model and effort
- * its runs use, edited as one table in Settings › General (global and project). Rows = dev, test, merge, controller,
+ * its runs use, edited as one table in Settings › General (global and project). Rows = dev (with the dev task types
+ * research and design under it, VM-1957: their cells show where the value comes from), test, merge, controller,
  * chat; columns = Claude and Codex, each cell a model picker and an effort picker. No column is marked as in use: a
  * run's provider is the provider of the account it gets (VM-1906), not a setting of the row. On a phone every mode is a
  * card with its two provider cells. On the project layer a cell the
@@ -14,9 +15,14 @@ import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { resolveSetting, SettingInput } from '../../ui/SettingField.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
-/** The rows of the table: the session modes. */
+/**
+ * The rows of the table: the session modes, and under dev the dev task types with a row of their own (VM-1957: a dev
+ * run of a research or design task takes that row).
+ */
 export const MODEL_TABLE_ROWS = [
   { row: 'dev', label: 'Dev runs' },
+  { row: 'research', label: 'Research tasks', taskType: true },
+  { row: 'design', label: 'Design tasks', taskType: true },
   { row: 'test', label: 'Test runs' },
   { row: 'merge', label: 'Merge runs' },
   { row: 'controller', label: 'Controller' },
@@ -47,20 +53,48 @@ export function cellSetHere(
   });
 }
 
+/** The layer a cell's value comes from (VM-1957): the last of its fields' sources; a staged edit counts as this layer. */
+export function cellSource(
+  rows: readonly ConfigRow[],
+  editing: ConfigEditing,
+  layer: 'global' | 'project',
+  row: string,
+  provider: Provider,
+): 'default' | 'global' | 'project' {
+  const order = ['default', 'global', 'project'] as const;
+  let best = 0;
+  for (const f of FIELDS) {
+    const path = `models.${row}.${provider}.${f}`;
+    const p = editing.pending.get(path);
+    const r = rows.find((x) => x.path === path);
+    let source: string = r?.source ?? 'default';
+    if (p?.kind === 'set') source = layer;
+    else if (p?.kind === 'reset' && source === layer) source = r?.overridden.at(-1)?.source ?? 'default';
+    best = Math.max(best, order.indexOf(source as (typeof order)[number]));
+  }
+  return order[best]!;
+}
+
+const SOURCE_LABEL = { default: 'built-in', global: 'global', project: 'project' } as const;
+
 function Cell({
   rows,
   editing,
   layer,
   row,
   provider,
+  showSource = false,
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   layer: 'global' | 'project';
   row: string;
   provider: Provider;
+  /** Show where the value comes from (the dev task type rows, VM-1957). */
+  showSource?: boolean;
 }) {
   const here = cellSetHere(rows, editing, layer, row, provider);
+  const source = showSource ? cellSource(rows, editing, layer, row, provider) : null;
   const ctx = { valueOf: (path: string) => configValue(rows, editing, path) };
   return (
     <div
@@ -74,6 +108,10 @@ function Cell({
           <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
             {layer === 'project' ? 'overridden here' : 'set here'}
           </Pill>
+        ) : source ? (
+          <span data-source={source} className="text-tx3">
+            {`from ${SOURCE_LABEL[source]}`}
+          </span>
         ) : null}
         {here && layer === 'project' ? (
           <button
@@ -111,6 +149,15 @@ function Cell({
   );
 }
 
+/** How many model rules name a task type in `when.types` (VM-1957: only they change the model of its row). */
+function rulesNaming(rules: unknown, type: string): number {
+  if (!Array.isArray(rules)) return 0;
+  return rules.filter((r: unknown) => {
+    const types = (r as { when?: { types?: unknown } } | null)?.when?.types;
+    return Array.isArray(types) && types.includes(type);
+  }).length;
+}
+
 export function ModelTable({
   rows,
   editing,
@@ -132,7 +179,7 @@ export function ModelTable({
         <p className="max-w-[72ch] text-[13px] text-tx2">
           The model and effort each kind of session uses, per provider. A session uses the column of the provider of its
           account: the first usable account by priority decides; when a usage limit switches it to the other provider,
-          that provider&apos;s cell applies.
+          that provider&apos;s cell applies. Dev runs of research and design tasks use their own rows.
         </p>
         {/* Column headers: the table on wide screens; a phone shows one card per mode instead. */}
         <div
@@ -145,16 +192,39 @@ export function ModelTable({
           ))}
         </div>
         <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
-          {MODEL_TABLE_ROWS.map(({ row, label }) => {
+          {MODEL_TABLE_ROWS.map((r) => {
+            const { row, label } = r;
+            const taskType = 'taskType' in r;
+            const typeRules = taskType ? rulesNaming(rules, row) : 0;
             return (
               <li
                 key={row}
                 data-row={row}
                 className="grid min-w-0 gap-2 md:grid-cols-[minmax(110px,160px)_minmax(0,1fr)_minmax(0,1fr)] max-md:rounded-md max-md:border max-md:border-bd max-md:p-2"
               >
-                <span className="min-w-0 pt-2 text-[13px] font-medium text-tx max-md:pt-0">{label}</span>
+                {taskType ? (
+                  <span className="flex min-w-0 flex-col pt-2 md:pl-3 max-md:pt-0">
+                    <span className="text-[13px] font-medium text-tx">{label}</span>
+                    <span className="text-[12px] text-tx3">
+                      dev task type
+                      {typeRules
+                        ? ` · ${typeRules} model rule${typeRules === 1 ? '' : 's'} for ${row} tasks can change it`
+                        : ''}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="min-w-0 pt-2 text-[13px] font-medium text-tx max-md:pt-0">{label}</span>
+                )}
                 {PROVIDERS.map((p) => (
-                  <Cell key={p} rows={rows} editing={editing} layer={layer} row={row} provider={p} />
+                  <Cell
+                    key={p}
+                    rows={rows}
+                    editing={editing}
+                    layer={layer}
+                    row={row}
+                    provider={p}
+                    showSource={taskType}
+                  />
                 ))}
               </li>
             );
@@ -162,7 +232,7 @@ export function ModelTable({
         </ul>
         <p className="text-[12px] text-tx3">
           {ruleCount
-            ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts); a task's model override wins over them. `
+            ? `${ruleCount} model rule${ruleCount === 1 ? '' : 's'} adjust single runs (by task type, label, size or attempts; on the research and design rows only rules naming the type change the model); a task's model override wins over them. `
             : "No model rules: every run uses its cell; a task's model override still wins. "}
           <Link to={rulesHref} className="text-ac hover:underline">
             Model rules

@@ -141,6 +141,7 @@ export {
   planRatio,
   providerWindowOf,
   providerWindowStart,
+  shownProviderWindow,
   windowCapacity,
   type UsageWindowKey,
 } from '../account-plan.js';

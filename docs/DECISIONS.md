@@ -5656,3 +5656,32 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   stamp. Projects the master is not built from (no repo has the build commit) keep the old meaning (any pipeline),
   so ordinary projects' deploy follow-ups still fire; `@<pipeline>` is unchanged and `@master` now means the same as
   no `@`.
+- **2026-12-14 — Research and design tasks get rows of the model table (task VM-1957, owner request 2026-12-14).**
+  The owner could not find where the research worker's model is set: since VM-1840 it came from two built-in
+  `model_policy.rules` entries, which the Settings model table does not show. `models` now has the rows `research` and
+  `design` (defaults: Claude opus-5-5 high as the rules had, Codex the dev cell), shown under Dev runs as dev task types
+  with the layer each cell comes from (built-in, global, project); `vibem config get --explain` shows them like any
+  cell. A dev run of such a task starts from its row; the two built-in rules are gone and a layer's stored copy of them
+  is dropped with a notice (`RETIRED_MODEL_RULES`). On those rows a rule that does not name the type in `when.types`
+  changes only the effort, so the built-in "size S → sonnet" rule keeps not downgrading research and design (it was
+  shadowed by the research rule before); a rule naming the type still wins over the row. Design variants on the other
+  provider take the `design` row's cell. Old `modes.research|design` model settings still migrate to a type-naming rule
+  (VM-1840), which keeps applying over the row.
+- **2026-12-14 — Codex rollouts are followed while the session runs; a past reset reads unknown (task VM-1984, owner
+  report 2026-12-14).** A two-hour Codex dev run ended on the 5-hour limit while the Accounts page still showed the
+  previous day's 20 %: `codex exec --json` reports usage only at `turn.completed` (none on `turn.failed`) and the node
+  read the rollout's `rate_limits` only after the process ended. The node now reads the thread's rollout every 30 s
+  while it runs: each model call's `token_count` becomes `usage_live` (the turn's exact usage replaces it; between a
+  turn's result and the next `turn.started` nothing is counted, so a late line is never added twice) and the windows a
+  `rate_windows` event when they change or every 5 minutes. A provider window past its reported `resets_at` is shown as
+  unknown ("reset since report") instead of 0 % or its old share; placement and the forecasts keep treating it as a
+  fresh window (`windowUtilization` 0, VM-1008).
+- **2026-12-14 — A main push claims its nightly git tag before the images are built (task VM-1964).** The images
+  workflow serialises runs per commit, so two main pushes of one day ran their *Release metadata* jobs at the same
+  time, both computed the same free `X.Y.Z-nightly.YYYYMMDD.N` and both published images under it before either
+  pushed the git tag. The meta job now runs `scripts/image-release.mjs --claim` on main pushes of the canonical repo:
+  it pushes the computed tag to origin at once (never forced, so the push fails when the tag exists) and, when
+  another commit won it, looks the day's tags up again and takes the next free `.N` (at most 5 tries). A re-run finds
+  its commit's tag and pushes nothing. The job therefore has `contents: write`. A build that fails after the claim
+  leaves a nightly tag without a pre-release; a re-run of that commit publishes it, and the prune step removes such
+  tags like any old nightly tag.

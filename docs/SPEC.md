@@ -1687,6 +1687,10 @@ models:   # the model table (VM-1675, §17.23): per session mode and provider th
   merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  research:   { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  design:     { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+# research/design: rows of the dev task types (VM-1957): a dev run of such a task starts from that row, not dev (they
+#   replaced the built-in "research/design task: stronger model" rules; a stored copy of those is dropped with a notice)
 # the run's provider picks the column: the provider of the account the run gets, the first serviceable account by
 #   priority (VM-1906, VM-1728; a chat may name its own); a layer
 #   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
@@ -1722,7 +1726,7 @@ limits:
   # accounts.<mode> and reserved_accounts migrate away with a notice
 budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_cost_outlier: × the size's median, null = off (VM-1748)
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
-  rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
+  rules:                        # default: dev attempts ≥ 2 → effort high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
         set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
 placement:
@@ -1783,7 +1787,8 @@ guards: {                                     # §17.19 runaway guards (per run)
 Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
 Per-mode maps (`modes`, `placement`) have exactly the work modes `dev`, `test`, `merge`; the model table `models` has
-the session modes `dev`, `test`, `merge`, `controller`, `chat`, each with exactly the providers `claude` and `codex`.
+the session modes `dev`, `test`, `merge`, `controller`, `chat` and the dev task types `research`, `design` (VM-1957),
+each with exactly the providers `claude` and `codex`.
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
@@ -2163,7 +2168,8 @@ tests the oldest full cycle, or closes the filling cycle early when it has tasks
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
 cycle is done and its tasks still in review or in progress move on to the filling cycle. A testing cycle that no
 active test session holds when one starts is left over from a missed pass end (master restart, lost run; VM-1874): it
-is done first and the session starts a pass of its own. The record names the batches for the view, pause after this cycle and the measures. `GET
+is done first and the session starts a pass of its own. Only test sessions that started before it hold the pass
+(VM-1974): sessions queued with it, or started after it, join the new pass. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
 carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
 and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
@@ -2654,10 +2660,15 @@ dev|test|merge] [--global]`.
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
   with `updated_at`). The Accounts page and the Dashboard draw the limit bars from them (share, provider reset time,
   "from provider · <age>"), VibeMachine's tokens as secondary text; an account without a report shows **unknown —
-  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report.
-  Codex (task 540): `codex exec --json` prints no limits, so after each Codex process the node reads the thread's
-  rollout under the session's `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) and sends a
-  `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly). **Refresh now** (task 541): `POST
+  updates after the first use**, never 0 %; a reset time in the past means the window restarted since the report: its
+  share reads **unknown** ("reset since report") until the next report — never the old figure (VM-1984; Accounts page,
+  Dashboard, Usage page, the `account_limits` chat dataset and `vibem account show` `limit 5 h` / `limit week`).
+  Codex (task 540): `codex exec --json` prints no limits, so the node follows the thread's rollout under the session's
+  `CODEX_HOME/sessions/` (`token_count.rate_limits.primary|secondary`) **while the process runs** (VM-1984: every 30 s,
+  and once more when it ends) and sends a `rate_windows` event (windows `primary` = 5 h, `secondary` = weekly) when
+  they changed or every 5 minutes. The same lines carry each model call's tokens (`last_token_usage`): sent as
+  `usage_live` until the turn's `turn.completed` usage replaces them, so a turn that ends on the usage limit
+  (`turn.failed`, no usage) still counts what it used. **Refresh now** (task 541): `POST
   /accounts/:id/refresh-limits` (UI button on the Accounts page, `vibem account refresh`) sends `account.probe`
   (protocol 22) to one node — the one named, else a connected ready node of protocol ≥ 22 that can use the account (a
   node login only where it lives, a vault account anywhere). The node makes **one** call: the conformance prompt
@@ -5427,7 +5438,9 @@ offers Raise (twice the limit) and End; on the API the owner may raise up to ten
 15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
 hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
 (title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
-decision"). A guard decided once is not held again: a second hit follows the rules above.
+decision"). A run stopped by another guard, or soft-stopped otherwise, while a hold is pending ends that hold at once
+(VM-1969: decision `end` by `system`, card resolved, no message to the session); a late decision answers 409 and never
+tells the session to go on. A guard decided once is not held again: a second hit follows the rules above.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
@@ -5501,7 +5514,10 @@ Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `mode
 providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
 **Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
-(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = the provider of the account the
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`; a dev run of a research or design task
+`research`/`design`, VM-1957 — on those rows only a rule whose `when.types` names the type changes the provider or model,
+any other matching rule only its effort, so "size S → sonnet" does not downgrade a research task; a design variant on
+the other provider takes the `design` row's cell), provider = the provider of the account the
 run gets (VM-1906, §9 "the provider follows the account": the first serviceable account by priority, VM-1728; a chat
 may name its provider, model and effort, the rest from its cell).
 A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be
@@ -5556,7 +5572,11 @@ invalid, deleted, not on any usable node), the run does not start and the limit 
 does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
 `{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
 `allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
-A lane run (no task) refused this way waits like any refused stream (scheduler status).
+A lane run (no task) refused this way waits like any refused stream (scheduler status). A profile's effort that the
+chosen provider's CLI does not take (VM-1965: an effort-only `ultra` profile, which only Codex takes, while the account
+order picks Claude) moves an unpinned run to the provider that takes it (its cell's model, the profile's effort) when
+that provider can take the run; otherwise, and always for a pinned provider, the start is refused with
+`run_profile_wait` naming the effort and the provider, never queued for an adapter that refuses it.
 
 **Runs never mix run profiles (VM-1912).** A dev run records the profile it was started for: `Run.stamps.run_profile`
 = `runProfileKey` of the effective profile of its task (else its lane), `account=<a> model=<m> effort=<e>`; absent = a
@@ -6688,7 +6708,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
-  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
+  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772).
+  A review task that reached review after a session started (and was not merged before) is not in its checkout: the
+  session's `vibem next` does not offer it, and its `verify` answers 409 `conflict` (`details.reason:
+  not_in_checkout`, VM-1962); a later session verifies it. Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
   review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
   verify answers the task as it is. A task the run filed itself is no exception once another live run holds it
@@ -8486,7 +8509,8 @@ patch of package.json's version (an rc phase: the rc's core) and the date, tagge
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
 pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
 immutable, VM-1588: a later main push of the same day is the next `X.Y.Z-nightly.YYYYMMDD.N`, N = 1, 2, …, with its
-own image tags, git tag and pre-release, VM-1949; semver orders it after the day's first and before the next day's;
+own image tags, git tag and pre-release, VM-1949, its git tag claimed before the build so overlapping main pushes
+never share one, VM-1964; semver orders it after the day's first and before the next day's;
 nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the

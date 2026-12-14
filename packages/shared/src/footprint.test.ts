@@ -110,6 +110,35 @@ describe('footprintOverlap and normTaskPaths', () => {
     expect(footprintOverlap(web, { source: null, globs: [] })).toEqual([]);
   });
 
+  it('compares learned file paths literally: a bracketed route is no character class (VM-1973)', () => {
+    const learned = (...globs: string[]) => ({ source: 'learned' as const, globs });
+    const paths = (...globs: string[]) => ({ source: 'paths' as const, globs });
+    // The probe: `[slug]` as a pattern met `contact.tsx`'s first letter… now a different file is disjoint.
+    expect(footprintOverlap(learned('pages/[slug].tsx'), paths('pages/contact.tsx'))).toEqual([]);
+    expect(footprintOverlap(paths('pages/contact.tsx'), learned('pages/[slug].tsx'))).toEqual([]);
+    expect(footprintOverlap(learned('pages/[slug].tsx'), learned('pages/s.tsx', 'src/{a,b}.ts'))).toEqual([]);
+    expect(footprintOverlap(learned('src/{a,b}.ts', 'a/*.md'), learned('src/a.ts', 'a/x.md'))).toEqual([]);
+    // The same file still conflicts, whichever side holds it and even when the explicit side has brackets.
+    expect(footprintOverlap(learned('pages/[slug].tsx'), paths('pages/[slug].tsx'))).toEqual([
+      ['pages/[slug].tsx', 'pages/[slug].tsx'],
+    ]);
+    expect(footprintOverlap(learned('pages/[slug].tsx'), learned('pages/[slug].tsx'))).toEqual([
+      ['pages/[slug].tsx', 'pages/[slug].tsx'],
+    ]);
+    // Explicit wildcards and directories of the other side still own the learned file.
+    expect(footprintOverlap(paths('pages/**'), learned('pages/[slug].tsx'))).toEqual([
+      ['pages/**', 'pages/[slug].tsx'],
+    ]);
+    expect(footprintOverlap(learned('pages/[slug].tsx'), paths('pages/*.tsx'))).toEqual([
+      ['pages/[slug].tsx', 'pages/*.tsx'],
+    ]);
+    expect(footprintOverlap(learned('pages/[slug].tsx'), paths('pages'))).toEqual([['pages/[slug].tsx', 'pages']]);
+    expect(footprintOverlap(learned('./pages/a.tsx'), paths('pages/a.tsx/'))).toEqual([
+      ['./pages/a.tsx', 'pages/a.tsx/'],
+    ]);
+    expect(footprintOverlap(learned('pages/a.tsx'), paths('pages/b.tsx', 'docs/*.md'))).toEqual([]);
+  });
+
   it('normalizes stored paths', () => {
     expect(normTaskPaths([' ./packages/web/ ', 'packages/web', '', 'docs//SPEC.md'])).toEqual([
       'packages/web',

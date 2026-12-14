@@ -1421,7 +1421,10 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.goto(`${base()}/settings`);
       await settle(page);
       const rows = page.locator('[data-setting]');
-      const basic = await rows.count();
+      // The model table's cells are settings too (4 per row, rows grow with the task types, VM-1957): not counted.
+      const table = await page.locator('[aria-label="Models per mode"] [data-setting]').count();
+      expect(table).toBeGreaterThan(0);
+      const basic = (await rows.count()) - table;
       expect(basic).toBeGreaterThan(5);
       expect(basic).toBeLessThan(40);
       await expect(page.locator('[data-setting="stall.cooldown_minutes"]')).toHaveCount(0);
@@ -2211,12 +2214,17 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await settle(page);
     const rules = page.locator('[data-setting="model_policy.rules"]');
     await expect(rules).toBeInViewport();
-    const model = rules.getByRole('combobox', { name: 'Model policy rules 2: model' });
-    await expect(model).toHaveValue('claude-opus-5-5');
-    await model.fill('son');
-    await expect(rules.getByRole('option', { name: /claude-sonnet-5-5/ })).toBeVisible();
-    await model.press('Enter');
+    // Rule 3 is the built-in size S rule (the research/design rules became model table rows, VM-1957).
+    const model = rules.getByRole('combobox', { name: 'Model policy rules 3: model' });
     await expect(model).toHaveValue('claude-sonnet-5-5');
+    await model.fill('opus-5-5');
+    await expect(rules.getByRole('option', { name: /claude-opus-5-5/ })).toBeVisible();
+    await model.press('Enter');
+    await expect(model).toHaveValue('claude-opus-5-5');
+    // Research and design tasks have rows of their own under Dev runs (VM-1957), with the built-in stronger model.
+    for (const row of ['research', 'design']) {
+      await expect(page.getByRole('combobox', { name: `Model (${row} tasks, Claude)` })).toHaveValue('claude-opus-5-5');
+    }
     // The Codex column of the model table's dev row (VM-1675).
     const profile = page.locator('[data-setting="models.dev.codex.model"]');
     const codex = profile.getByRole('combobox', { name: 'Model (dev, Codex)' });
@@ -2228,7 +2236,7 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await codex.press('Enter');
     await check(page, w, info, 'settings-policy-models');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
-    await expect.poll(async () => (await config())?.rules?.[1]?.set.model).toBe('claude-sonnet-5-5');
+    await expect.poll(async () => (await config())?.rules?.[2]?.set.model).toBe('claude-opus-5-5');
     expect((await config())?.dev?.codex?.model).toBe('gpt-6.2-sol');
     // Back to the defaults (other screens show them).
     const reset = await page.evaluate(async () => {

@@ -71,3 +71,28 @@ export function checkRunProfile(
   }
   return profile;
 }
+
+/**
+ * Whether a run's actual placement satisfies a profile that allows no fallback (VM-1960): its account is the pinned
+ * one (by name; `provider:<p>`: any account of that provider), and its model the pinned model. A profile with
+ * `allow_fallback`, or none, is met by any run of its key: the profile key leaves the fallback policy out, so a run
+ * that fell back for one task would otherwise take a strict task of the same key on the wrong account.
+ */
+export function strictPinMet(
+  profile: RunProfile | null | undefined,
+  run: { account_id: string | null; provider: string; model: string },
+  accounts: { getByName(name: string): { id: string } | undefined } | undefined,
+): boolean {
+  if (!profile || profile.allow_fallback) return true;
+  if (profile.account !== undefined) {
+    const provider = runProfileProvider(profile.account);
+    if (provider !== null) {
+      if (run.provider !== provider) return false;
+    } else {
+      // No account yet: the run was not placed, its placement honours the pin.
+      const pinned = accounts?.getByName(profile.account);
+      if (run.account_id !== null && (!pinned || run.account_id !== pinned.id)) return false;
+    }
+  }
+  return profile.model === undefined || run.model === profile.model;
+}

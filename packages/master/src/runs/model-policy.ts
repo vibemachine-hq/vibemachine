@@ -2,7 +2,9 @@
  * Model policy (SPEC §17.23, task 175): provider, model and effort of one run. The provider is the provider of the
  * account the run would get, by account priority (VM-1906, VM-1728: {@link ModelPolicyInput.provider}, from
  * `AccountService.providerFor`), its model and effort the model table's cell
- * (`models.<row>.<provider>`, VM-1675; row = the session mode: dev/test/merge, controller or chat), adjusted by the
+ * (`models.<row>.<provider>`, VM-1675; row = the session mode: dev/test/merge, controller or chat; a dev run of a
+ * research or design task takes that type's row, VM-1957, where a rule that does not name the type changes only the
+ * effort), adjusted by the
  * first matching `model_policy.rules` entry (task type, labels, attempts, budget, provider; a rule's `provider` without
  * `model` takes that provider's cell), then the lane's model, the lane's run profile, the task's `model_override` for
  * the mode and the task's run profile (VM-1911: precedence task > lane > rules > cell; each sets only the fields it
@@ -20,6 +22,8 @@ import {
   configModeOf,
   modelProvider,
   otherProvider,
+  PROVIDER_EFFORTS,
+  providerName,
   type Config,
   type Effort,
   type Provider,
@@ -126,6 +130,17 @@ export interface ModelPolicyInput {
 
 type Rule = Config['model_policy']['rules'][number];
 
+/** The task types with a row of their own in the model table (VM-1957). */
+export const TYPE_ROWS = ['research', 'design'] as const satisfies readonly ModelRow[];
+
+/** The model table row of a dev task's type (VM-1957): `research` or `design`, else null (the `dev` row). */
+export function typeRow(type: string | null | undefined): (typeof TYPE_ROWS)[number] | null {
+  return (TYPE_ROWS as readonly string[]).includes(type ?? '') ? (type as (typeof TYPE_ROWS)[number]) : null;
+}
+
+/** A rule with only its effort change (VM-1957: a rule that does not name a task type keeps the type row's model). */
+const effortOnly = (rule: Rule): Rule => ({ ...rule, set: rule.set.effort ? { effort: rule.set.effort } : {} });
+
 /** The model table's cell of a row and provider (VM-1675). */
 export function modelCell(
   config: Pick<Config, 'models'>,
@@ -139,7 +154,8 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   const policy = i.config.model_policy;
   // Research and design runs recorded before VM-1839 read the dev settings (VM-1840).
   const mode = configModeOf(i.mode);
-  const row: ModelRow = i.session ?? mode;
+  const type = mode === 'dev' && !i.session ? typeRow(i.task?.type) : null;
+  const row: ModelRow = i.session ?? type ?? mode;
   const prof = i.profile ?? null;
   // A run profile's pinned provider (VM-1911) wins over the account order's.
   const provider = prof?.provider ?? i.provider;
@@ -151,8 +167,12 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
     reason: `model table (${row}, ${provider})`,
   };
   const index = policy.rules.findIndex((r) => matches(r, { ...i, mode }, c.provider));
-  const rule = index >= 0 ? policy.rules[index] : undefined;
-  if (rule) {
+  const found = index >= 0 ? policy.rules[index] : undefined;
+  // On a task type's row (VM-1957) only a rule that names the type changes the provider or model; others its effort.
+  const rule = found && type && !found.when.types?.includes(type) ? effortOnly(found) : found;
+  if (rule && !rule.set.provider && !rule.set.model && !rule.set.effort) {
+    c = { ...c, reason: `${c.reason}; the model rule "${rule.reason}" does not name ${type} tasks: their row stays` };
+  } else if (rule) {
     // A pinned provider is not switched by a rule (task > lane > rules); the rule's model then goes through fitModel.
     if (rule.set.provider && rule.set.provider !== c.provider && !prof?.provider) {
       const p = modelCell(i.config, row, rule.set.provider);
@@ -177,6 +197,11 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   }
   if (prof?.source === 'task') c = withProfile(c, prof);
   c = fitModel(c, i.config, row);
+  // The profile's effort must be one the provider's CLI accepts (VM-1965): else the other provider, or the run waits.
+  if (prof) {
+    c = fitEffort(c, prof, i, row);
+    if (c.waiting) return c;
+  }
   // A pinned account or provider (VM-1911): it runs there, or waits, or falls back only when the profile allows it.
   if (prof && (prof.account !== null || prof.provider !== null)) return pinned(c, prof, i, row);
   const byPolicy = i.config.limits.on_limit === 'fallback';
@@ -184,12 +209,17 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
     const fallback = otherProvider(c.provider);
     if (fallback && i.usable(fallback)) {
       const p = modelCell(i.config, row, fallback);
-      c = {
-        provider: fallback,
-        model: p.model,
-        effort: p.effort,
-        reason: `no usable ${c.provider} account: fallback to ${fallback}, models.${row}.${fallback} (${byPolicy ? 'limits.on_limit fallback' : 'limit policy: wait exceeded or owner answer'})`,
-      };
+      // The destination cell gets the same provider check as a direct choice (VM-1966).
+      c = fitModel(
+        {
+          provider: fallback,
+          model: p.model,
+          effort: p.effort,
+          reason: `no usable ${c.provider} account: fallback to ${fallback}, models.${row}.${fallback} (${byPolicy ? 'limits.on_limit fallback' : 'limit policy: wait exceeded or owner answer'})`,
+        },
+        i.config,
+        row,
+      );
     }
   }
   return c;
@@ -275,13 +305,17 @@ function pinned(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: Model
   if (fallback && i.usable(fallback)) {
     const cell = modelCell(i.config, row, fallback);
     const { rule: _rule, ...rest } = c;
-    return {
-      ...rest,
-      provider: fallback,
-      model: cell.model,
-      effort: cell.effort,
-      reason: `${pinText(p)} cannot take the run: fallback to ${fallback}, models.${row}.${fallback} (${profileName(p)} allows a fallback)`,
-    };
+    return fitModel(
+      {
+        ...rest,
+        provider: fallback,
+        model: cell.model,
+        effort: cell.effort,
+        reason: `${pinText(p)} cannot take the run: fallback to ${fallback}, models.${row}.${fallback} (${profileName(p)} allows a fallback)`,
+      },
+      i.config,
+      row,
+    );
   }
   // Nothing can take it: placement refuses with its own reasons, as without a profile.
   return c;
@@ -311,15 +345,15 @@ export function chatModel(
 
 /**
  * A design variant's provider/model/effort (VM-504): what the variant names; the rest from `own` — the model the
- * policy picks for the design task in a dev run (VM-1840: the dev cell with the design task's rule) — when the
- * provider is its provider, else from the `models.dev.<provider>` cell.
+ * policy picks for the design task in a dev run (VM-1840; VM-1957: the design row) — when the provider is its
+ * provider, else from the `models.design.<provider>` cell.
  */
 export function variantModel(
   config: Pick<Config, 'models'>,
   own: Pick<ModelChoice, 'provider' | 'model' | 'effort'>,
   want: { name: string; provider: Provider; model?: string | undefined; effort?: Effort | undefined },
 ): ModelChoice {
-  const base = want.provider === own.provider ? own : modelCell(config, 'dev', want.provider);
+  const base = want.provider === own.provider ? own : modelCell(config, 'design', want.provider);
   return fitModel(
     {
       provider: want.provider,
@@ -328,8 +362,41 @@ export function variantModel(
       reason: `design variant ${want.name}`,
     },
     config,
-    'dev',
+    'design',
   );
+}
+
+/**
+ * A run profile's effort on a provider whose CLI does not accept it (VM-1965: `ultra` is Codex only): without a pinned
+ * provider the run goes to the other provider (its model table cell, the profile's effort) when that one accepts the
+ * effort and can take the run; else it waits with the reason instead of a run the adapter refuses.
+ */
+function fitEffort(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: ModelRow): ModelChoice {
+  const effort = p.profile.effort;
+  if (!effort || PROVIDER_EFFORTS[c.provider].includes(effort)) return c;
+  const name = providerName(c.provider);
+  const refused = `${name} does not accept effort ${effort} (one of ${PROVIDER_EFFORTS[c.provider].join(', ')})`;
+  const other = p.provider === null ? otherProvider(c.provider) : null;
+  if (other && PROVIDER_EFFORTS[other].includes(effort)) {
+    if (!i.usable || i.usable(other)) {
+      const { rule: _rule, ...rest } = c;
+      return fitModel(
+        {
+          ...rest,
+          provider: other,
+          model: modelCell(i.config, row, other).model,
+          reason: `${profileName(p)}: effort ${effort}; ${refused}: ${other}, models.${row}.${other}`,
+        },
+        i.config,
+        row,
+      );
+    }
+    return {
+      ...c,
+      waiting: `${profileName(p)} asks for effort ${effort}: ${refused} and no ${providerName(other)} account can take the run`,
+    };
+  }
+  return { ...c, waiting: `${profileName(p)} asks for effort ${effort}: ${refused}` };
 }
 
 /**

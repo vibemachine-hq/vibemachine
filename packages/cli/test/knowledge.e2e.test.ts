@@ -451,6 +451,23 @@ describe('vibem rules (VM-1735)', () => {
     expect((await vibem(['rules', 'set'], P)).code).toBe(2);
     expect((await vibem(['rules', 'set', '-f', '-'], { ...P, stdin: ' \n' })).code).toBe(2);
   });
+
+  it('show finds the rules past the first page of prompts (VM-1975)', async () => {
+    const id = m.db.repos.projects.resolve('know-proj')!.id;
+    // 200 project prompts that sort before `rules.*` fill the first page of the listing.
+    for (let i = 0; i < 200; i++) {
+      m.db.repos.prompts.put({ project_id: id, name: `a${i}`, body: 'test', author: 'owner', agent_editable: false });
+    }
+    expect((await vibem(['rules', 'set', '--mode', 'dev', '-f', '-'], { ...P, stdin: 'Check pagination.' })).code).toBe(
+      0,
+    );
+    const shown = (await vibem(['rules', 'show', '--mode', 'dev'], P)).out;
+    expect(shown.join('\n')).toContain('Check pagination.');
+    // Common rules (set by the test before, when it ran) first, then the mode's.
+    const titles = shown.filter((l) => l.startsWith('── '));
+    expect(titles.at(-1)).toMatch(/^── dev runs \(project, v\d+\) ──$/);
+    expect(titles.slice(0, -1).every((t) => t.startsWith('── every run ('))).toBe(true);
+  });
 });
 
 describe('vibem search', () => {

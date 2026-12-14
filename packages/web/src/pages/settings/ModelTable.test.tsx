@@ -5,7 +5,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow, PendingEdit } from '../../ui/config.js';
-import { cellSetHere, MODEL_TABLE_KEYS, MODEL_TABLE_ROWS, ModelTable } from './ModelTable.js';
+import { cellSetHere, cellSource, MODEL_TABLE_KEYS, MODEL_TABLE_ROWS, ModelTable } from './ModelTable.js';
 
 const editing = (pending: [string, PendingEdit][] = []): ConfigEditing => ({
   pending: new Map(pending),
@@ -22,7 +22,11 @@ const editing = (pending: [string, PendingEdit][] = []): ConfigEditing => ({
 });
 
 /** The effective rows of the table's keys: defaults, with `set` values from the given layer. */
-function rows(set: Record<string, unknown> = {}, source: 'global' | 'project' = 'project'): ConfigRow[] {
+function rows(
+  set: Record<string, unknown> = {},
+  source: 'global' | 'project' = 'project',
+  rules: unknown = DEFAULT_CONFIG.model_policy.rules,
+): ConfigRow[] {
   const out: ConfigRow[] = MODEL_TABLE_KEYS.map((path) => {
     const [, row, p, f] = path.split('.') as [
       string,
@@ -35,7 +39,7 @@ function rows(set: Record<string, unknown> = {}, source: 'global' | 'project' = 
       ? { path, value: set[path], source, overridden: [{ source: 'default', value: dflt }] }
       : { path, value: dflt, source: 'default', overridden: [] };
   });
-  out.push({ path: 'model_policy.rules', value: DEFAULT_CONFIG.model_policy.rules, source: 'default', overridden: [] });
+  out.push({ path: 'model_policy.rules', value: rules, source: 'default', overridden: [] });
   return out;
 }
 
@@ -48,8 +52,16 @@ const render = (r: ConfigRow[], layer: 'global' | 'project', e = editing()) =>
 
 describe('ModelTable (VM-1676)', () => {
   it('a row per session mode, a model and an effort picker per provider; no column is marked in use', () => {
-    expect(MODEL_TABLE_ROWS.map((r) => r.row)).toEqual(['dev', 'test', 'merge', 'controller', 'chat']);
-    expect(MODEL_TABLE_KEYS).toHaveLength(20);
+    expect(MODEL_TABLE_ROWS.map((r) => r.row)).toEqual([
+      'dev',
+      'research',
+      'design',
+      'test',
+      'merge',
+      'controller',
+      'chat',
+    ]);
+    expect(MODEL_TABLE_KEYS).toHaveLength(28);
     const html = render(rows(), 'global');
     for (const path of MODEL_TABLE_KEYS) expect(html).toContain(`data-setting="${path}"`);
     expect(html).toContain('aria-label="Model (dev, Claude)"');
@@ -91,5 +103,65 @@ describe('ModelTable (VM-1676)', () => {
     const global = render(rows({ 'models.chat.claude.model': 'claude-sonnet-5-5' }, 'global'), 'global');
     expect(global.match(/>set here</g)).toHaveLength(1);
     expect(global).not.toContain('title="Reset to inherited"');
+  });
+
+  it('research and design rows under dev: dev task types with the value in effect and its source (VM-1957)', () => {
+    const html = render(rows(), 'global');
+    const at = (row: string) => html.indexOf(`data-row="${row}"`);
+    expect(at('dev')).toBeLessThan(at('research'));
+    expect(at('research')).toBeLessThan(at('design'));
+    expect(at('design')).toBeLessThan(at('test'));
+    const research = html.slice(at('research'), at('design'));
+    expect(research).toContain('Research tasks');
+    expect(research).toContain('dev task type');
+    expect(research).toContain('aria-label="Model (research tasks, Claude)"');
+    // The built-in values: Claude opus high, Codex the dev cell.
+    const claude = research.slice(
+      research.indexOf('data-cell="research.claude"'),
+      research.indexOf('data-cell="research.codex"'),
+    );
+    expect(claude).toContain('from built-in');
+    expect(claude).toMatch(/value="claude-opus-5-5"/);
+    expect(claude).toMatch(/<option value="high" selected="">/);
+    expect(html.slice(at('design'), at('test'))).toContain('Design tasks');
+    // Mode rows show no source line.
+    expect(html.slice(at('dev'), at('research'))).not.toContain('data-source=');
+
+    // Global layer value seen from the project page: "from global"; a project value: overridden here.
+    const r = rows({ 'models.research.claude.model': 'claude-sonnet-5-5' }, 'global');
+    const project = render(r, 'project');
+    const cell = project.slice(
+      project.indexOf('data-cell="research.claude"'),
+      project.indexOf('data-cell="research.codex"'),
+    );
+    expect(cell).toContain('data-source="global"');
+    expect(cell).toMatch(/value="claude-sonnet-5-5"/);
+    expect(cellSource(r, editing(), 'project', 'research', 'claude')).toBe('global');
+    expect(cellSource(r, editing(), 'project', 'design', 'claude')).toBe('default');
+    const own = rows({ 'models.design.codex.effort': 'high' }, 'project');
+    expect(cellSource(own, editing(), 'project', 'design', 'codex')).toBe('project');
+    const ownHtml = render(own, 'project');
+    expect(ownHtml.slice(ownHtml.indexOf('data-cell="design.codex"'))).toMatch(/^[^]*?overridden here/);
+    // Staged: a set is this layer; a reset of this layer's value falls back to the layer below.
+    expect(
+      cellSource(
+        r,
+        editing([['models.design.claude.model', { kind: 'set', value: 'x' }]]),
+        'project',
+        'design',
+        'claude',
+      ),
+    ).toBe('project');
+    expect(
+      cellSource(own, editing([['models.design.codex.effort', { kind: 'reset' }]]), 'project', 'design', 'codex'),
+    ).toBe('default');
+  });
+
+  it('a model rule naming the task type is pointed out on its row (VM-1957)', () => {
+    const rule = { when: { types: ['research'] }, set: { model: 'claude-sonnet-5-5' }, reason: 'mine' };
+    const html = render(rows({}, 'global', [rule]), 'global');
+    const research = html.slice(html.indexOf('data-row="research"'), html.indexOf('data-row="design"'));
+    expect(research).toContain('1 model rule for research tasks can change it');
+    expect(html.slice(html.indexOf('data-row="design"'), html.indexOf('data-row="test"'))).not.toContain('model rule');
   });
 });
