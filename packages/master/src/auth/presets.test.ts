@@ -1,13 +1,20 @@
 import { CAPABILITIES, resolvePermission, routes, type JsonObject, type RouteDef } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { ROUTE_CAPABILITIES } from './permission-routes.js';
-import { namesProject, presetCapabilities, presetOfEntry, SKIP_CONFIRMATIONS, syncPresetKeys } from './presets.js';
+import {
+  namesProject,
+  presetCapabilities,
+  presetKeysMissing,
+  presetOfEntry,
+  SKIP_CONFIRMATIONS,
+  syncPresetKeys,
+} from './presets.js';
 
 const NOW = Date.parse('2026-12-14T10:00:00.000Z');
 const H1 = '2026-12-14T11:00:00.000Z';
 const H2 = '2026-12-14T12:00:00.000Z';
 
-const on = (sw: string, until: string) => ({ [sw]: true, [`${sw}_until`]: until });
+const on = (sw: string, until: string) => ({ [sw]: until });
 type Doc = {
   permissions?: Record<string, Record<string, Record<string, string>>>;
   permissions_until?: Record<string, Record<string, string>>;
@@ -20,7 +27,7 @@ const until = (doc: JsonObject, role: string, cap: string) => (doc as Doc).permi
 
 describe('danger presets over permissions (VM-1928)', () => {
   it('turning a preset on writes allow until its expiry for both controllers of the global layer', () => {
-    const next = syncPresetKeys({}, { controllers: on('allow_approvals', H1) }, 'global', NOW);
+    const next = syncPresetKeys({}, { permissions_presets: on('allow_approvals', H1) }, 'global', NOW);
     for (const role of ['global_controller', 'project_controller']) {
       expect(perm(next, role, 'inbox.approve')).toBe('allow');
       expect(until(next, role, 'inbox.approve')).toBe(H1);
@@ -29,7 +36,7 @@ describe('danger presets over permissions (VM-1928)', () => {
   });
 
   it("a project layer's preset is its project controller's only", () => {
-    const next = syncPresetKeys({}, { controllers: on('allow_security_changes', H1) }, 'project', NOW);
+    const next = syncPresetKeys({}, { permissions_presets: on('allow_security_changes', H1) }, 'project', NOW);
     expect(Object.keys((next as Doc).permissions ?? {})).toEqual(['project_controller']);
     expect(perm(next, 'project_controller', 'config.write_security')).toBe('allow');
   });
@@ -38,7 +45,7 @@ describe('danger presets over permissions (VM-1928)', () => {
     const before = syncPresetKeys(
       {},
       {
-        controllers: on('allow_approvals', H1),
+        permissions_presets: on('allow_approvals', H1),
         permissions: { dev: { tasks: { note: 'deny' } }, global_controller: { inbox: { approve: 'deny' } } },
       },
       'global',
@@ -47,7 +54,7 @@ describe('danger presets over permissions (VM-1928)', () => {
     // The owner's deny decides: the preset does not overwrite it.
     expect(perm(before, 'global_controller', 'inbox.approve')).toBe('deny');
     expect(perm(before, 'project_controller', 'inbox.approve')).toBe('allow');
-    const off = { ...before, controllers: {} };
+    const off = { ...before, permissions_presets: {} };
     const next = syncPresetKeys(before, off, 'global', NOW);
     expect(next.permissions).toEqual({
       dev: { tasks: { note: 'deny' } },
@@ -59,23 +66,23 @@ describe('danger presets over permissions (VM-1928)', () => {
   it('overlapping presets: a shared key lasts as long as the latest; turning one off keeps the other', () => {
     const both = syncPresetKeys(
       {},
-      { controllers: { ...on('allow_all', H1), ...on('allow_security_changes', H2) } },
+      { permissions_presets: { ...on('allow_all', H1), ...on('allow_security_changes', H2) } },
       'global',
       NOW,
     );
     expect(until(both, 'project_controller', 'config.write_security')).toBe(H2);
     expect(until(both, 'project_controller', 'config.write_workflow')).toBe(H1);
-    const next = syncPresetKeys(both, { ...both, controllers: on('allow_all', H1) }, 'global', NOW);
+    const next = syncPresetKeys(both, { ...both, permissions_presets: on('allow_all', H1) }, 'global', NOW);
     expect(until(next, 'project_controller', 'config.write_security')).toBe(H1);
     expect(perm(next, 'project_controller', 'config.write_workflow')).toBe('allow');
   });
 
   it('allow_all with allow_approvals adds skipping confirmations until the earlier expiry', () => {
-    const all = syncPresetKeys({}, { controllers: on('allow_all', H2) }, 'global', NOW);
+    const all = syncPresetKeys({}, { permissions_presets: on('allow_all', H2) }, 'global', NOW);
     expect(perm(all, 'global_controller', SKIP_CONFIRMATIONS)).toBeUndefined();
     const both = syncPresetKeys(
       all,
-      { ...all, controllers: { ...on('allow_all', H2), ...on('allow_approvals', H1) } },
+      { ...all, permissions_presets: { ...on('allow_all', H2), ...on('allow_approvals', H1) } },
       'global',
       NOW,
     );
@@ -89,15 +96,20 @@ describe('danger presets over permissions (VM-1928)', () => {
   });
 
   it('an expired marker writes nothing; a patch that leaves the switches alone is returned as is', () => {
-    const next = syncPresetKeys({}, { controllers: on('allow_all', '2026-12-14T09:00:00.000Z') }, 'global', NOW);
+    const next = syncPresetKeys(
+      {},
+      { permissions_presets: on('allow_all', '2026-12-14T09:00:00.000Z') },
+      'global',
+      NOW,
+    );
     expect(next.permissions).toBeUndefined();
-    const same = { controllers: on('allow_all', H1) };
+    const same = { permissions_presets: on('allow_all', H1) };
     const synced = syncPresetKeys({}, same, 'global', NOW);
     expect(syncPresetKeys(synced, synced, 'global', NOW)).toBe(synced);
   });
 
   it('presetOfEntry names the preset only for its own keys', () => {
-    const doc = syncPresetKeys({}, { controllers: on('allow_approvals', H1) }, 'global', NOW);
+    const doc = syncPresetKeys({}, { permissions_presets: on('allow_approvals', H1) }, 'global', NOW);
     const layers = {
       global: (doc as Doc).permissions as never,
       until: { global: (doc as Doc).permissions_until },
@@ -130,5 +142,20 @@ describe('danger presets over permissions (VM-1928)', () => {
     expect(pc.has('config.write_global')).toBe(false);
     expect(presetCapabilities('allow_all', 'global_controller').has('config.write_global')).toBe(false); // standing
     expect(presetCapabilities('allow_all', 'global_controller').has('system.backups')).toBe(true);
+  });
+
+  it('danger mode is the allow_all preset of the global controller for its window, never a project controller (VM-1929)', () => {
+    const mode = { controllers: { danger_mode: true, danger_mode_until: H1 } };
+    const next = syncPresetKeys({}, mode, 'global', NOW);
+    expect(perm(next, 'global_controller', 'config.write_workflow')).toBe('allow');
+    expect(until(next, 'global_controller', 'config.write_workflow')).toBe(H1);
+    expect(perm(next, 'project_controller', 'config.write_workflow')).toBeUndefined();
+    expect(presetKeysMissing(mode, NOW, 'global')).toBe(true);
+    expect(presetKeysMissing(next, NOW, 'global')).toBe(false);
+    // Danger mode off removes its keys; the owner's own preset with a later end keeps the shared ones.
+    const both = syncPresetKeys({}, { ...mode, permissions_presets: on('allow_all', H2) }, 'global', NOW);
+    expect(until(both, 'global_controller', 'config.write_workflow')).toBe(H2);
+    const off = syncPresetKeys(next, { ...next, controllers: {} }, 'global', NOW);
+    expect(off.permissions).toBeUndefined();
   });
 });

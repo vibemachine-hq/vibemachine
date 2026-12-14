@@ -48,12 +48,15 @@ const OWNER_PAGES: Readonly<Record<string, string>> = {
 };
 const DEFAULT_PAGE = 'the web UI';
 
-/** Config patches: the danger switches under `controllers` in them are never applied from a chat (VM-1767). */
+/**
+ * Config patches: the danger switches under `controllers` and the presets' markers (`permissions_presets`, VM-1929) in
+ * them are never applied from a chat (VM-1767).
+ */
 const CONFIG_PATCHES: ReadonlySet<string> = new Set(['patchConfig', 'patchProjectConfig']);
 const DANGER_WHY = 'danger switches are turned on only with the owner password';
 
 function touchesDangerSwitches(body: unknown): boolean {
-  return !!body && typeof body === 'object' && 'controllers' in body;
+  return !!body && typeof body === 'object' && ('controllers' in body || 'permissions_presets' in body);
 }
 
 function containsRedacted(value: unknown): boolean {
@@ -104,8 +107,8 @@ export function ownerOnlyDetails(
 const FIELD_REFUSAL = /^only the owner can change /;
 /** Denied fields that carry or route credentials: the owner enters them themselves (VM-1767). */
 const CREDENTIAL_FIELD = /(^|\.)(secrets?|credentials?|password|auth|api_key|tokens?|\w+_(secret|token))$/;
-/** The danger switches (`controllers.*`): turned on only with the owner password, never through a card. */
-const DANGER_FIELD = /^controllers($|\.)/;
+/** The danger switches (`controllers.*`, presets VM-1929): turned on only with the owner password, never through a card. */
+const DANGER_FIELD = /^(controllers|permissions_presets)($|\.)/;
 
 /**
  * A 403 "only the owner can change <keys>" a handler threw for owner-only config keys, node settings or fields of a

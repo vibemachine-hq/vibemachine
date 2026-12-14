@@ -127,7 +127,7 @@ export function scopeAllows(grant: Grant, scopes: RouteDef['scopes']): boolean {
 /**
  * Authorises a request (SPEC §12, API.md scope letters). `grant` is null for anonymous callers; `target` is only
  * consulted for project-confined grants. Throws 401/403/404 HttpErrors. `allowAll` (task VM-290) decides whether a
- * controller passes an owner-only route under `controllers.allow_all`; returns true when the call passed that way.
+ * controller passes an owner-only route under the `allow_all` preset; returns true when the call passed that way.
  */
 export function authorize(
   grant: Grant | null,

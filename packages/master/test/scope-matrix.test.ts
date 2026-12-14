@@ -309,7 +309,7 @@ describe('project isolation beyond path params', () => {
 describe('allow_all preset × route', () => {
   const until = '2099-01-01T00:00:00.000Z';
   beforeAll(() => {
-    const on = { controllers: { allow_all: true, allow_all_until: until } };
+    const on = { permissions_presets: { allow_all: until } };
     mdb.repos.config.put(syncPresetKeys({}, on, 'global', Date.now()) as never);
   });
   afterAll(() => mdb.repos.config.put({}));

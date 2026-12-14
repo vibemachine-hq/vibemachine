@@ -19,6 +19,7 @@ const fakeHasher: PasswordHasher = {
   verify: async (h, p) => h === `fake:${p}`,
 };
 const PASSWORD = 'owner-password-1';
+const FUTURE = '2099-01-01T00:00:00.000Z';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -169,8 +170,8 @@ describe('danger switches (task 319)', () => {
     const item = await approval();
     expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, ctl)).status).toBe(403);
     // A switch past its time is still stored until the sweep turns it off (audited as auto-reverted).
-    const stored = await call<{ data: { controllers?: object } }>('GET', '/config');
-    expect(stored.body.data.controllers).toMatchObject({ allow_approvals: true });
+    const stored = await call<{ data: { permissions_presets?: object } }>('GET', '/config');
+    expect(stored.body.data.permissions_presets).toMatchObject({ allow_approvals: expect.any(String) });
 
     // A preset is always time-boxed: "until turned off" lasts at most 7 days.
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: null });
@@ -186,16 +187,19 @@ describe('danger switches (task 319)', () => {
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD });
     expect((await danger({ switch: 'allow_approvals', on: false }, globalCtl)).status).toBe(403);
     expect((await danger({ switch: 'allow_approvals', on: false }, runSecret)).status).toBe(403);
-    expect((await call('PATCH', '/config', { controllers: { allow_approvals: true } }, globalCtl)).status).toBe(403);
     expect(
-      (await call('PATCH', '/projects/shop/config', { controllers: { allow_security_changes: false } }, ctl)).status,
+      (await call('PATCH', '/config', { permissions_presets: { allow_approvals: FUTURE } }, globalCtl)).status,
+    ).toBe(403);
+    expect(
+      (await call('PATCH', '/projects/shop/config', { permissions_presets: { allow_security_changes: FUTURE } }, ctl))
+        .status,
     ).toBe(403);
     // A plain owner patch may turn a switch off, never on (that needs the password).
-    expect((await call('PATCH', '/config', { controllers: { allow_approvals: true } })).status).toBe(403);
+    expect((await call('PATCH', '/config', { permissions_presets: { allow_approvals: FUTURE } })).status).toBe(403);
     expect(
       (
         await call('PATCH', '/config', {
-          controllers: { allow_security_changes: null, allow_security_changes_until: null },
+          permissions_presets: { allow_security_changes: null },
         })
       ).status,
     ).toBe(200);
@@ -316,7 +320,7 @@ describe('danger switches (task 319)', () => {
       expect(e.data).toMatchObject({ under_switch: 'allow_all' });
     }
     // Never: the switches themselves, the host root setup, run tokens.
-    expect((await call('PATCH', '/config', { controllers: { allow_all: false } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { permissions_presets: { allow_all: null } }, globalCtl)).status).toBe(403);
     expect((await danger({ switch: 'allow_all', on: false }, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/config', { host_root_setup: 'id' }, globalCtl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', lanes, runSecret)).status).toBe(403);
@@ -363,7 +367,7 @@ describe('danger switches (task 319)', () => {
 describe('switches on before the presets (VM-1928)', () => {
   it('the sweep writes the missing preset keys of a switch that is on once', async () => {
     const until = new Date(nowMs + 60 * 60_000).toISOString();
-    mdb.repos.config.put({ controllers: { allow_approvals: true, allow_approvals_until: until } } as never);
+    mdb.repos.config.put({ permissions_presets: { allow_approvals: until } } as never);
     const svc = new ConfigService({ db: mdb, now: () => nowMs });
     svc.revertExpiredDanger();
     type Layer = {
@@ -492,7 +496,7 @@ describe('global controller standing rights on the global layer (task VM-346)', 
     }
     // Strict: switches, lanes (decision 57), the host root setup and full access.
     for (const patch of [
-      { controllers: { allow_all: false } },
+      { permissions_presets: { allow_all: FUTURE } },
       { workflow: { max_dev_runs: 2 } },
       { host_root_setup: 'id' },
     ]) {

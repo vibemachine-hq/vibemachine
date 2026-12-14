@@ -960,25 +960,14 @@ function build() {
       } satisfies Record<NotifyEvent, typeof channelList>),
     }),
     /**
-     * Danger switches (decision 51, task 319): owner-only, default off. While on (and not past `*_until`),
-     * controllers may answer approvals / change the security keys. Only `POST /config/danger` (owner password)
-     * turns them on; a config patch may only turn them off.
+     * Danger mode and its workspace (decision 51, task VM-471, VM-1929): owner-only. The danger switches
+     * `allow_approvals` / `allow_security_changes` / `allow_all` are permission presets now (`permissions_presets`,
+     * VM-1928/VM-1929); only what is really separate stays here.
      */
     controllers: obj({
-      allow_approvals: z.boolean(),
-      /** Auto-revert time (ISO); null = until the owner turns it off. */
-      allow_approvals_until: z.iso.datetime({ offset: true }).nullable(),
-      allow_security_changes: z.boolean(),
-      allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
-      /**
-       * Allow everything (task VM-264, owner 2026-12-01): controllers may change every owner-only config key —
-       * `workflow.*` and the security keys — but never `controllers.*` or `host_root_setup`.
-       */
-      allow_all: z.boolean(),
-      allow_all_until: z.iso.datetime({ offset: true }).nullable(),
       /**
        * Danger mode (task VM-471, owner 2026-12-02): the global controller acts as the owner on a host — global layer
-       * only, always timed (≤ 24 h), implies `allow_all` for the global controller. `danger_mode_node` = the node id
+       * only, always timed (≤ 24 h), writes the `allow_all` preset for the global controller for its window (VM-1929). `danger_mode_node` = the node id
        * whose host the session runs on (null = the master's).
        */
       danger_mode: z.boolean(),
@@ -1277,6 +1266,17 @@ function build() {
         typeof PermissionUntilDoc
       >,
     ),
+    /**
+     * Danger presets that are on in this layer (VM-1928/VM-1929, SPEC §10): switch → when it reverts (ISO, always
+     * timed). Each one's `allow` keys sit in `permissions.<controller role>` of the same layer with that expiry in
+     * `permissions_until`; this key names them (banner, `vibem config danger`, the rights table's source). Only `POST
+     * /config/danger` (owner password) sets one; a patch may only clear it. Strict owner-only key.
+     */
+    permissions_presets: obj({
+      allow_approvals: z.iso.datetime({ offset: true }).nullable(),
+      allow_security_changes: z.iso.datetime({ offset: true }).nullable(),
+      allow_all: z.iso.datetime({ offset: true }).nullable(),
+    }),
     /**
      * The work cycle (VM-1723, replaces `parallel.dev_runs|tests|test_sessions`): `mode` direct (default) = one dev
      * run, or one per open lane, then merge, then test, then dev again; parallel = dev runs up to `max_dev_runs` with
@@ -1695,12 +1695,6 @@ export const DEFAULT_CONFIG: Config = {
     },
   },
   controllers: {
-    allow_approvals: false,
-    allow_approvals_until: null,
-    allow_security_changes: false,
-    allow_security_changes_until: null,
-    allow_all: false,
-    allow_all_until: null,
     danger_mode: false,
     danger_mode_until: null,
     danger_mode_node: null,
@@ -1774,6 +1768,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
+  permissions_presets: { allow_approvals: null, allow_security_changes: null, allow_all: null },
   permissions_until: {
     dev: {},
     test: {},

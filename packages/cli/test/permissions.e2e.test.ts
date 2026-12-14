@@ -89,7 +89,7 @@ describe('vibem permissions (VM-897)', () => {
   it('show and --table name the danger preset behind a controller value, with its expiry (VM-1927/1928)', async () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
     const before = m.db.repos.config.get()?.data ?? {};
-    const on = { ...before, controllers: { allow_approvals: true, allow_approvals_until: until } };
+    const on = { ...before, permissions_presets: { allow_approvals: until } };
     m.db.repos.config.put(syncPresetKeys(before as never, on as never, 'global', Date.now()) as never);
     try {
       const shown = await vibem(['permissions', 'show', '--role', 'global_controller']);

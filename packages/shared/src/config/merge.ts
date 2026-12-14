@@ -122,6 +122,16 @@ const DROPPED: readonly {
   /** The note leaves the value out: it may hold a pasted credential (`{"value": …}` of an old client). */
   hideValue?: boolean;
 }[] = [
+  // VM-1929: the danger switches are permission presets (`permissions_presets`); the master's startup sweep turns stored
+  // ones into presets first, so only a patch or an imported layer still naming them reaches this row.
+  ...(['allow_approvals', 'allow_security_changes', 'allow_all'] as const).flatMap((sw) =>
+    [sw, `${sw}_until`].map((key) => ({
+      path: ['controllers', key],
+      use: `permissions_presets.${sw}`,
+      why: () =>
+        `the danger switch is a permission preset now: \`vibem config danger on ${sw}\` or Settings › Danger zone (VM-1929)`,
+    })),
+  ),
   {
     path: ['alternation', 'test_every_runs'],
     use: 'workflow.mode',

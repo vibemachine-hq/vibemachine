@@ -71,6 +71,16 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
   });
 
+  it('drops old danger switch keys a patch or import still names (VM-1929: they are presets)', () => {
+    const r = migrateConfigLayer({ controllers: { allow_all: null, allow_all_until: null, danger_repos: ['shop'] } });
+    expect(r.doc).toEqual({ controllers: { danger_repos: ['shop'] } });
+    expect(r.changes.map((c) => [c.key, c.use])).toEqual([
+      ['controllers.allow_all', 'permissions_presets.allow_all'],
+      ['controllers.allow_all_until', 'permissions_presets.allow_all'],
+    ]);
+    expect(validateConfigOverrides({ controllers: { allow_approvals: false } }).ok).toBe(true);
+  });
+
   it('keeps a layer without retired keys as it is (same object), objects stored empty included', () => {
     const layer = { failures: {}, modes: { dev: { max_run_minutes: 60 } } };
     const r = migrateConfigLayer(layer);

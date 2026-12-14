@@ -8,6 +8,7 @@
  * stored as its `default` (`compactModeCopies`; the effective config is unchanged). VM-1738: the `network` group keeps
  * one policy and one allow list in `network.default`, per-mode values only where they differ; allow lists that do
  * nothing (policy full or none wherever they reach) become one list (`foldNetworkLayer`), so every run keeps its network.
+ * VM-1929: the old danger switches `controllers.allow_*` become permission presets (`danger-migration.ts`).
  */
 import {
   allowListActive,
@@ -27,6 +28,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { NOTICE_OK } from '../inbox/notice.js';
+import { migrateDangerSwitches } from './danger-migration.js';
 
 export interface ConfigSweepDeps {
   repos: Pick<Repositories, 'config' | 'projects' | 'inbox' | 'skills'> & Partial<Pick<Repositories, 'accounts'>>;
@@ -209,7 +211,9 @@ function sweepLayer(
 ): SweptLayer | null {
   // The global order becomes account priorities first (VM-1728): the layer migration below would only drop it.
   const ordered = project ? { doc: stored, changes: [] } : migrateAccountOrder(deps, stored);
-  const migrated = migrateConfigLayer(ordered.doc);
+  // The danger switches become presets first (VM-1929): the layer migration below would only drop the old keys.
+  const presets = migrateDangerSwitches(ordered.doc, layer, deps.now());
+  const migrated = migrateConfigLayer(presets.doc);
   const skills = migrateControllerSkills(deps, project, migrated.doc);
   // Settings v2 (VM-1683): a group the layer sets the same for every mode keeps one default — only differences.
   const compact = compactModeCopies(skills.doc);
@@ -218,6 +222,7 @@ function sweepLayer(
   const doc = network.doc;
   const changes = [
     ...ordered.changes,
+    ...presets.changes,
     ...migrated.changes,
     ...skills.changes,
     ...compact.compacted.map((path) => compactionChange(path, skills.doc)),

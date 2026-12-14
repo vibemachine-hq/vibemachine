@@ -90,8 +90,8 @@ export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
   { key: 'other', label: 'Other', prefixes: null },
 ];
 
-/** Keys changed only through the Danger zone (password-confirmed, auto-revert). */
-export const READ_ONLY_PREFIXES = ['controllers'] as const;
+/** Keys changed only through the Danger zone (password-confirmed, auto-revert; the presets VM-1929). */
+export const READ_ONLY_PREFIXES = ['controllers', 'permissions_presets'] as const;
 
 function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}.`);

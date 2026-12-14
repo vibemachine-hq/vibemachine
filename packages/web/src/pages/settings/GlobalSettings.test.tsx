@@ -31,7 +31,7 @@ const doc = {
   data: { schedule: { timezone: 'Europe/Lisbon' } },
   version: 4,
   updated_at: now,
-  effective: { controllers: { allow_approvals: true, allow_approvals_until: null } },
+  effective: { permissions_presets: { allow_approvals: '2099-01-01T00:00:00Z' } },
   explain: [
     {
       path: 'schedule.timezone',
@@ -719,7 +719,7 @@ describe('global settings (task 326)', () => {
   it('danger zone: global switches with their state', () => {
     const html = render('/settings?section=security');
     expect(html).toContain('Danger zone (all projects)');
-    expect(html).toContain('on until turned off');
+    expect(html).toContain('Its permissions expire');
     expect(html).toMatch(/role="switch" aria-checked="true"/);
     expect(html).toContain('Turn off after');
   });

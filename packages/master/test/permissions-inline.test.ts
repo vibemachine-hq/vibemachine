@@ -141,7 +141,7 @@ describe('inline owner checks follow permissions.<role> (VM-917)', () => {
   it('under allow_all an explicit deny still closes the check', async () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
     // The allow_all preset as POST /config/danger writes it (VM-1928): the marker and its permission keys.
-    const on = { controllers: { allow_all: true, allow_all_until: until } };
+    const on = { permissions_presets: { allow_all: until } };
     mdb.repos.config.put(syncPresetKeys({}, on, 'global', Date.now()) as never);
     const add = (name: string) =>
       call('POST', `/projects/${project.id}/repos`, pctl, {

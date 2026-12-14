@@ -616,7 +616,7 @@ export class RunService {
     opts: {
       /** Scheduler starts respect each node's `capacity.max_runs` (SPEC §7); manual starts do not (task 48). */
       nodeCaps?: boolean;
-      /** A controller under `controllers.allow_all` (task VM-290): may start anyway (`force`) like the owner. */
+      /** A controller under the `allow_all` preset (task VM-290): may start anyway (`force`) like the owner. */
       trusted?: boolean;
       /**
        * An interactive controller/chat session (task 360) instead of a work run: dev config (resources, network; the

@@ -1058,69 +1058,47 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['full', 'project']),
       risk: 'dangerous',
     },
-    'controllers.allow_approvals': {
-      label: 'Controllers may approve gated actions',
+    'permissions_presets.allow_approvals': {
+      label: 'Preset: controllers may approve gated actions',
       description:
-        'Danger preset: lets controllers answer approvals of gated actions (deploys, publishing, deleting data) ' +
-        'without you, as permissions that expire with it (Permissions shows them). Only turned on with your password ' +
-        'and auto-reverts; use it only for a short, supervised session.',
-      control: sw,
+        'Danger preset, on until this time: controllers may answer approvals of gated actions (deploys, publishing, ' +
+        'deleting data) without you, as permissions that expire with it (Permissions shows them). Only turned on ' +
+        'with your password (Danger zone, vibem config danger on), at most 7 days; use it only for a short, ' +
+        'supervised session.',
+      control: { kind: 'datetime' },
       risk: 'dangerous',
       effect: 'immediate',
+      nullLabel: 'off',
     },
-    'controllers.allow_approvals_until': {
-      label: 'Controller approvals until',
+    'permissions_presets.allow_security_changes': {
+      label: 'Preset: controllers may change security settings',
       description:
-        'When the controller-approvals danger preset and its permissions turn themselves off again (at most 7 days).',
+        'Danger preset, on until this time: controllers may change security keys (network, container user, runtime, ' +
+        'gates, notifications, Docker in runs), as permissions that expire with it. Only turned on with your ' +
+        'password, at most 7 days.',
       control: { kind: 'datetime' },
-      risk: 'careful',
-      effect: 'immediate',
-      nullLabel: 'until turned off',
-    },
-    'controllers.allow_security_changes': {
-      label: 'Controllers may change security settings',
-      description:
-        'Danger preset: lets controllers change security keys (network, container user, runtime, gates, ' +
-        'notifications, Docker in runs), as permissions that expire with it. Only turned on with your password and ' +
-        'auto-reverts.',
-      control: sw,
       risk: 'dangerous',
       effect: 'immediate',
+      nullLabel: 'off',
     },
-    'controllers.allow_security_changes_until': {
-      label: 'Controller security changes until',
+    'permissions_presets.allow_all': {
+      label: 'Preset: controllers may do everything',
       description:
-        'When the security-changes danger preset and its permissions turn themselves off again (at most 7 days).',
+        'Danger preset, on until this time: controllers may change every owner-only setting and make owner-only ' +
+        'calls — workflow and the security keys included — as permissions that expire with it; never the danger ' +
+        'switches, the host root setup, tokens, secrets, accounts or your own session. Only turned on with your ' +
+        'password, at most 7 days.',
       control: { kind: 'datetime' },
-      risk: 'careful',
-      effect: 'immediate',
-      nullLabel: 'until turned off',
-    },
-    'controllers.allow_all': {
-      label: 'Controllers may do everything',
-      description:
-        'Danger preset: lets controllers change every owner-only setting and make owner-only calls — workflow and ' +
-        'the security keys included — as permissions that expire with it; never the danger switches, the host root ' +
-        'setup, tokens, secrets, accounts or your own session. Only turned on with your password and auto-reverts.',
-      control: sw,
       risk: 'dangerous',
       effect: 'immediate',
-    },
-    'controllers.allow_all_until': {
-      label: 'Controllers may do everything until',
-      description:
-        'When the allow-everything danger preset and its permissions turn themselves off again (at most 7 days).',
-      control: { kind: 'datetime' },
-      risk: 'careful',
-      effect: 'immediate',
-      nullLabel: 'until turned off',
+      nullLabel: 'off',
     },
     'controllers.danger_mode': {
       label: 'Danger mode',
       description:
         'Danger switch: the Controller acts as you on a host — owner-equivalent rights, its session on the ' +
         'host runtime with full machine access. Only turned on with your password (vibem danger on), for at most ' +
-        '24 hours; it implies "Controllers may do everything" for the Controller.',
+        '24 hours; for that window it turns on the "do everything" preset for the Controller (not project controllers).',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',

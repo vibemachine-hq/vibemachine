@@ -1,8 +1,9 @@
 /**
  * Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals of gated actions
- * (`controllers.allow_approvals`), change the security keys (`controllers.allow_security_changes`) or every owner-only
- * key — `workflow.*` included, the switches and `host_root_setup` never (`controllers.allow_all`, task VM-264). Default off;
- * a switch counts only while on and before its `*_until` auto-revert time.
+ * (`allow_approvals`), change the security keys (`allow_security_changes`) or every owner-only key — `workflow.*`
+ * included, the switches and `host_root_setup` never (`allow_all`, task VM-264). Since VM-1928/VM-1929 these three are
+ * time-boxed permission presets (`permissions_presets.<switch>` = their expiry); danger mode (`controllers.danger_mode`)
+ * is the fourth switch. A switch counts only before its auto-revert time.
  */
 import type { Config } from './schema.js';
 
@@ -71,7 +72,7 @@ export const DANGER_BANNER: Record<DangerSwitch, string> = {
 
 /**
  * Danger mode (task VM-471, part of VM-458): global layer only, always timed — default 2 h, at most 24 h — and it
- * implies `allow_all` for the global controller while on. `controllers.danger_mode_node` names the node whose host the
+ * writes the `allow_all` preset for the global controller for its window (VM-1929). `controllers.danger_mode_node` names the node whose host the
  * session runs on (null = the master's).
  */
 export const DANGER_MODE_DEFAULT_MINUTES = 120;
@@ -82,13 +83,29 @@ export const GLOBAL_ONLY_SWITCHES: readonly DangerSwitch[] = ['danger_mode'];
 /** Default auto-revert of a switch turned on (minutes). */
 export const DANGER_DEFAULT_MINUTES = 60;
 
-/** Whether a switch is on in an effective config at `nowMs` (an expired `*_until` counts as off). */
-export function dangerActive(config: Pick<Config, 'controllers'>, sw: DangerSwitch, nowMs: number): boolean {
-  const c = config.controllers;
-  if (!c[sw]) return false;
-  const until = c[`${sw}_until`];
-  return until === null || Date.parse(until) > nowMs;
+/**
+ * Whether a switch is on in an effective config at `nowMs` (an expired `*_until` counts as off): danger mode from
+ * `controllers.danger_mode`, the presets from `permissions_presets.<switch>` (VM-1929; always timed).
+ */
+export function dangerActive(
+  config: Pick<Config, 'controllers'> & Partial<Pick<Config, 'permissions_presets'>>,
+  sw: DangerSwitch,
+  nowMs: number,
+): boolean {
+  if (sw === 'danger_mode') {
+    const c = config.controllers;
+    if (!c.danger_mode) return false;
+    return c.danger_mode_until === null || Date.parse(c.danger_mode_until) > nowMs;
+  }
+  const until = config.permissions_presets?.[sw];
+  return typeof until === 'string' && Date.parse(until) > nowMs;
 }
+
+/** The switches that are permission presets (VM-1928): every danger switch but danger mode. */
+export const PRESET_SWITCH_NAMES = ['allow_approvals', 'allow_security_changes', 'allow_all'] as const;
+
+/** The danger switch keys before VM-1929 (`controllers.<switch>` + `_until`): the startup sweep turns them into presets. */
+export const OLD_SWITCH_KEYS: readonly string[] = PRESET_SWITCH_NAMES.flatMap((sw) => [sw, `${sw}_until`]);
 
 /*
  * The never-list of `controllers.allow_all` for API routes (task VM-290, SPEC §10 "Danger switches"): owner-only routes

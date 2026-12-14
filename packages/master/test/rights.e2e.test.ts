@@ -715,12 +715,16 @@ describe('owner-only actions stay refused for every run type and both controller
         call: () => ['POST', '/config/danger', { switch: 'allow_all', on: true, password: 'x' }],
       },
       {
-        row: 'controllers.allow_all (global)',
-        call: () => ['PATCH', '/config', { controllers: { allow_all: true } }],
+        row: 'permissions_presets.allow_all (global)',
+        call: () => ['PATCH', '/config', { permissions_presets: { allow_all: '2099-01-01T00:00:00.000Z' } }],
       },
       {
-        row: 'controllers.allow_all (project)',
-        call: (f) => ['PATCH', `/projects/${f.project.id}/config`, { controllers: { allow_all: true } }],
+        row: 'permissions_presets.allow_all (project)',
+        call: (f) => [
+          'PATCH',
+          `/projects/${f.project.id}/config`,
+          { permissions_presets: { allow_all: '2099-01-01T00:00:00.000Z' } },
+        ],
       },
       {
         row: 'permissions.* (global)',

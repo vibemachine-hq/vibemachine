@@ -139,13 +139,10 @@ describe('GET /permissions: danger presets and danger mode behind a controller v
 
   it('allow_approvals and allow_security_changes write their capabilities with layer and until', async () => {
     const until = soon();
-    mdb.repos.config.put(preset({ controllers: { allow_approvals: true, allow_approvals_until: until } }));
+    mdb.repos.config.put(preset({ permissions_presets: { allow_approvals: until } }));
     // The project layer turns allow_security_changes on for its project controller only.
     mdb.repos.projects.update(project.id, {
-      config_overrides: preset(
-        { controllers: { allow_security_changes: true, allow_security_changes_until: until } },
-        'project',
-      ),
+      config_overrides: preset({ permissions_presets: { allow_security_changes: until } }, 'project'),
     } as never);
     const view = (await call('GET', '/permissions?project=demo', owner)).body;
     expect(entry(view, 'project_controller', 'inbox.approve')).toMatchObject({
@@ -175,8 +172,8 @@ describe('GET /permissions: danger presets and danger mode behind a controller v
   it("an expired preset opens nothing; the layer's own value stays and decides", async () => {
     const past = new Date(Date.now() - 1000).toISOString();
     mdb.repos.config.put({
-      ...preset({ controllers: { allow_approvals: true, allow_approvals_until: soon() } }),
-      controllers: { allow_approvals: true, allow_approvals_until: past },
+      ...(preset({ permissions_presets: { allow_approvals: soon() } }) as object),
+      permissions_presets: { allow_approvals: past },
       permissions_until: {
         global_controller: { 'inbox.approve': past },
         project_controller: { 'inbox.approve': past },
@@ -187,7 +184,7 @@ describe('GET /permissions: danger presets and danger mode behind a controller v
     expect(entry(view, 'global_controller', 'inbox.approve').widened_by).toBeUndefined();
     mdb.repos.config.put(
       preset({
-        controllers: { allow_approvals: true, allow_approvals_until: soon() },
+        permissions_presets: { allow_approvals: soon() },
         permissions: { global_controller: { inbox: { approve: 'deny' } } },
       }),
     );
@@ -199,7 +196,7 @@ describe('GET /permissions: danger presets and danger mode behind a controller v
 
   it('allow_all writes the capabilities of owner-only routes off its never-list; danger mode stays its own', async () => {
     const until = soon();
-    mdb.repos.config.put(preset({ controllers: { allow_all: true, allow_all_until: until } }));
+    mdb.repos.config.put(preset({ permissions_presets: { allow_all: until } }));
     let view = (await call('GET', '/permissions?project=demo', owner)).body;
     const g = (cap: string) => entry(view, 'global_controller', cap).widened_by?.switch;
     const p = (cap: string) => entry(view, 'project_controller', cap).widened_by?.switch;
@@ -230,7 +227,8 @@ describe('GET /permissions: danger presets and danger mode behind a controller v
 
     mdb.repos.config.put(
       preset({
-        controllers: { allow_all: true, allow_all_until: until, danger_mode: true, danger_mode_until: until },
+        permissions_presets: { allow_all: until },
+        controllers: { danger_mode: true, danger_mode_until: until },
       }),
     );
     view = (await call('GET', '/permissions?project=demo', owner)).body;
@@ -264,14 +262,8 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
       expect(res.body.error?.message).toMatch(/only the owner can change permissions/);
     }
     const on = {
-      controllers: {
-        allow_all: true,
-        allow_all_until: until,
-        allow_security_changes: true,
-        allow_security_changes_until: until,
-        danger_mode: true,
-        danger_mode_until: until,
-      },
+      permissions_presets: { allow_all: until, allow_security_changes: until },
+      controllers: { danger_mode: true, danger_mode_until: until },
     };
     mdb.repos.config.put(syncPresetKeys({}, on as never, 'global', Date.now()) as never);
     // Config-write under the switches works for other keys (the switches are on) …

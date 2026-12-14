@@ -14,7 +14,7 @@ import {
   DANGER_MODE_MAX_MINUTES,
   DANGER_SWITCHES,
   DANGER_WARNING,
-  dangerActive,
+  PRESET_SWITCH_NAMES,
   SECURITY_CONFIG_PATHS,
   type Config,
   type DangerState,
@@ -198,12 +198,14 @@ function validationError(where: string, errors: { path: string; message: string 
 /**
  * Security policy only the owner changes (task 306): a controller token that patches one of these paths gets 403 —
  * otherwise a controller could lift the gates, let agents install any package, open the run network or run as root.
- * The owner's danger switch `controllers.allow_security_changes` opens them to controllers (decision 51).
+ * The owner's danger preset `allow_security_changes` opens them to controllers (decision 51).
  */
 export const OWNER_ONLY_CONFIG_PATHS = SECURITY_CONFIG_PATHS;
 
 /** The danger switches themselves: never writable by controllers or runs, not even with a switch on. */
 const DANGER_PATH = 'controllers';
+/** The danger presets' markers (VM-1929): switch → expiry. */
+const PRESETS_PATH = 'permissions_presets';
 
 /**
  * Owner-only keys the danger switch does not open either: `workflow.*` (decision 57, VM-1723: was `parallel.dev_runs` — only the owner decides
@@ -213,6 +215,7 @@ const DANGER_PATH = 'controllers';
  */
 const STRICT_OWNER_PATHS = [
   DANGER_PATH,
+  PRESETS_PATH,
   'workflow',
   'host_root_setup',
   'full_access',
@@ -348,23 +351,19 @@ const WORKFLOW_PATHS = ['workflow'] as const;
  * Who may write which paths (VM-1928: permissions only): controllers never touch `controllers.*` or `host_root_setup`;
  * `workflow.*` needs the owner or an explicit `config.write_workflow`; the security keys (and lifting runtime-mapped
  * forbids) need the owner or an explicit `config.write_security` (gates: `safety.gates_edit`; approval channels:
- * `safety.approval_channels`). Danger mode opens them all to the global controller (VM-471, its own path until
- * VM-1929). Returns the danger preset (or `allow_all` for danger mode) a controller's change used, for the audit.
+ * `safety.approval_channels`). Danger mode opens them to the global controller through its `allow_all` preset
+ * (VM-1929). Returns the danger preset a controller's change used, for the audit.
  */
 function checkOwnerOnly(
   paths: readonly string[],
   writer: ConfigWriter,
   layers: () => [Layers, Layers],
-  nowMs: number,
 ): DangerSwitch | null {
   if (writer.owner) return null;
   const [before, after] = layers();
-  const was = effectiveOf(before);
-  // Danger mode opens every owner-only key but the strict ones to the global controller (task VM-471).
-  const all = was !== null && writer.globalController === true && dangerActive(was, 'danger_mode', nowMs);
   const strict = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
   const workflow = paths.filter((p) => underAny(p, WORKFLOW_PATHS));
-  const opened = workflow.length > 0 && (all || decided(writer.workflow) === true) ? workflow : [];
+  const opened = workflow.length > 0 && decided(writer.workflow) === true ? workflow : [];
   const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
   if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
   // permissions.<role> (VM-898): an explicit false closes its keys whatever standing right or switch would open them.
@@ -391,15 +390,14 @@ function checkOwnerOnly(
   guarded.splice(0, guarded.length, ...guarded.filter((p) => !grantedPaths.includes(p)));
   const denied = [
     ...strict.filter((p) => !opened.includes(p)),
-    ...(all ? [] : guarded),
-    ...closed.filter((p) => !guarded.includes(p) || all),
+    ...guarded,
+    ...closed.filter((p) => !guarded.includes(p)),
   ];
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
       paths: denied,
     });
   }
-  if (all && (opened.length > 0 || guarded.length > 0)) return 'allow_all';
   const used = [...(opened.length > 0 ? ['config.write_workflow'] : []), ...grantedPaths.map(capOf)];
   for (const cap of used) {
     const sw = writer.presetOf?.(cap);
@@ -413,8 +411,22 @@ function checkOwnerOnly(
  * changes `controllers` (a switch turned on, off or auto-reverted), so a preset key the owner edits stays as edited.
  */
 function withPresets(before: JsonObject, merged: JsonObject, layer: 'global' | 'project', nowMs: number): JsonObject {
-  if (isDeepStrictEqual(before[DANGER_PATH] ?? null, merged[DANGER_PATH] ?? null)) return merged;
+  if (
+    isDeepStrictEqual(before[DANGER_PATH] ?? null, merged[DANGER_PATH] ?? null) &&
+    isDeepStrictEqual(before[PRESETS_PATH] ?? null, merged[PRESETS_PATH] ?? null)
+  )
+    return merged;
   return syncPresetKeys(before, merged, layer, nowMs);
+}
+
+/** A switch as a layer stores it: danger mode in `controllers`, a preset in `permissions_presets` (VM-1929). */
+function switchOf(data: JsonObject, sw: DangerSwitch): { on: boolean; until: string | null } {
+  if (sw === 'danger_mode') {
+    const c = (data[DANGER_PATH] ?? {}) as Record<string, unknown>;
+    return { on: c.danger_mode === true, until: typeof c.danger_mode_until === 'string' ? c.danger_mode_until : null };
+  }
+  const until = ((data[PRESETS_PATH] ?? {}) as Record<string, unknown>)[sw];
+  return { on: typeof until === 'string', until: typeof until === 'string' ? until : null };
 }
 
 /** ` (controller under allow_all)` for the audit summary of a change a danger switch allowed. */
@@ -428,11 +440,18 @@ function checkDangerPatch(before: JsonObject, next: JsonObject, what = 'a config
   const was = (before[DANGER_PATH] ?? {}) as Record<string, unknown>;
   const now = (next[DANGER_PATH] ?? {}) as Record<string, unknown>;
   const raised: string[] = [];
-  for (const sw of DANGER_SWITCHES) {
-    if (now[sw] === true && was[sw] !== true) raised.push(`controllers.${sw}`);
-    const until = `${sw}_until`;
-    if (now[until] !== undefined && now[until] !== null && now[until] !== was[until])
-      raised.push(`controllers.${until}`);
+  if (now.danger_mode === true && was.danger_mode !== true) raised.push('controllers.danger_mode');
+  if (
+    now.danger_mode_until !== undefined &&
+    now.danger_mode_until !== null &&
+    now.danger_mode_until !== was.danger_mode_until
+  )
+    raised.push('controllers.danger_mode_until');
+  // A preset (VM-1929) is set only with the password; a patch may clear it.
+  const wasP = (before[PRESETS_PATH] ?? {}) as Record<string, unknown>;
+  const nowP = (next[PRESETS_PATH] ?? {}) as Record<string, unknown>;
+  for (const sw of PRESET_SWITCH_NAMES) {
+    if (nowP[sw] !== undefined && nowP[sw] !== null && nowP[sw] !== wasP[sw]) raised.push(`${PRESETS_PATH}.${sw}`);
   }
   // The danger mode's host node is chosen with the switch (task VM-471).
   if (
@@ -463,9 +482,10 @@ export function checkConfigLayerWrite(
   next: JsonObject,
   writer: ConfigWriter,
   layers: () => [Layers, Layers],
-  nowMs: number,
+  /** Kept for callers; danger mode opens keys through its preset's permissions now (VM-1929). */
+  _nowMs?: number,
 ): void {
-  checkOwnerOnly(changedConfigPaths(before, next), writer, layers, nowMs);
+  checkOwnerOnly(changedConfigPaths(before, next), writer, layers);
   checkDangerPatch(before, next, 'a revert');
 }
 
@@ -620,12 +640,10 @@ export class ConfigService {
         global: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      const under = checkOwnerOnly(
-        paths,
-        writer,
-        () => [{ global: before as ConfigOverrides }, { global: next as ConfigOverrides }],
-        this.now(),
-      );
+      const under = checkOwnerOnly(paths, writer, () => [
+        { global: before as ConfigOverrides },
+        { global: next as ConfigOverrides },
+      ]);
       if (!danger) checkDangerPatch(before, next);
       const permissionAudit = this.permissionsCheck(
         paths,
@@ -856,15 +874,10 @@ export class ConfigService {
         project: doc,
       }));
       const paths = changedConfigPaths(before, next);
-      const under = checkOwnerOnly(
-        paths,
-        writer,
-        () => [
-          { global: global as ConfigOverrides, project: before as ConfigOverrides },
-          { global: global as ConfigOverrides, project: next as ConfigOverrides },
-        ],
-        this.now(),
-      );
+      const under = checkOwnerOnly(paths, writer, () => [
+        { global: global as ConfigOverrides, project: before as ConfigOverrides },
+        { global: global as ConfigOverrides, project: next as ConfigOverrides },
+      ]);
       if (!danger) checkDangerPatch(before, next);
       const permissionAudit = this.permissionsCheck(
         paths,
@@ -970,15 +983,18 @@ export class ConfigService {
     const summary = req.on
       ? `DANGER ON (${where}): ${DANGER_BANNER[req.switch]}${until ? ` until ${until}` : ' until turned off'}` +
         (mode ? ` on ${node ? `node ${node.name}` : "the master's host"}` : '')
-      : `danger switch off (${where}): controllers.${req.switch}`;
+      : `danger switch off (${where}): ${mode ? 'controllers.danger_mode' : `${PRESETS_PATH}.${req.switch}`}`;
     const wasOn = mode && this.dangerState().active.some((a) => a.switch === 'danger_mode');
-    const patch = {
-      [DANGER_PATH]: {
-        [req.switch]: req.on ? true : null,
-        [`${req.switch}_until`]: until,
-        ...(mode ? { danger_mode_node: req.on ? (node?.id ?? null) : null } : {}),
-      },
-    };
+    // Danger mode keeps its switch; a preset is its marker in `permissions_presets` (VM-1929).
+    const patch = mode
+      ? {
+          [DANGER_PATH]: {
+            danger_mode: req.on ? true : null,
+            danger_mode_until: until,
+            danger_mode_node: req.on ? (node?.id ?? null) : null,
+          },
+        }
+      : { [PRESETS_PATH]: { [req.switch]: until } };
     const change: DangerChange = { summary, data: { switch: req.switch, on: req.on, until, auto_reverted: false } };
     // The preset's permission keys follow the switch in the same write (VM-1928); the password was the confirmation.
     const confirmed = { confirmDanger: true };
@@ -1018,14 +1034,14 @@ export class ConfigService {
       { layer: 'global', project: null, data: this.globalData() },
       ...this.repos.projects
         .list()
-        .filter((p) => p.config_overrides[DANGER_PATH] !== undefined)
+        .filter((p) => p.config_overrides[PRESETS_PATH] !== undefined)
         .map((p) => ({ layer: 'project' as const, project: p, data: p.config_overrides })),
     ];
     for (const l of layers) {
       const c = (l.data[DANGER_PATH] ?? {}) as Record<string, unknown>;
       for (const sw of DANGER_SWITCHES) {
-        if (c[sw] !== true) continue;
-        const until = typeof c[`${sw}_until`] === 'string' ? (c[`${sw}_until`] as string) : null;
+        const { on, until } = switchOf(l.data, sw);
+        if (!on) continue;
         if (until !== null && Date.parse(until) <= nowMs) continue;
         if (sw === 'danger_mode' && l.layer !== 'global') continue;
         const nodeId = sw === 'danger_mode' && typeof c.danger_mode_node === 'string' ? c.danger_mode_node : null;
@@ -1050,23 +1066,17 @@ export class ConfigService {
   revertExpiredDanger(): number {
     const nowMs = this.now();
     let count = 0;
-    const expired = (data: JsonObject): DangerSwitch[] => {
-      const c = (data[DANGER_PATH] ?? {}) as Record<string, unknown>;
-      return DANGER_SWITCHES.filter((sw) => {
-        const until = c[`${sw}_until`];
-        return c[sw] === true && typeof until === 'string' && Date.parse(until) <= nowMs;
+    const expired = (data: JsonObject): DangerSwitch[] =>
+      DANGER_SWITCHES.filter((sw) => {
+        const { on, until } = switchOf(data, sw);
+        return on && until !== null && Date.parse(until) <= nowMs;
       });
-    };
     const off = (sw: DangerSwitch, where: string): [JsonObject, DangerChange] => [
+      sw === 'danger_mode'
+        ? { [DANGER_PATH]: { danger_mode: null, danger_mode_until: null, danger_mode_node: null } }
+        : { [PRESETS_PATH]: { [sw]: null } },
       {
-        [DANGER_PATH]: {
-          [sw]: null,
-          [`${sw}_until`]: null,
-          ...(sw === 'danger_mode' ? { danger_mode_node: null } : {}),
-        },
-      },
-      {
-        summary: `danger switch auto-reverted (${where}): controllers.${sw}`,
+        summary: `danger switch auto-reverted (${where}): ${sw === 'danger_mode' ? DANGER_PATH : PRESETS_PATH}.${sw}`,
         data: { switch: sw, on: false, until: null, auto_reverted: true },
       },
     ];
@@ -1093,7 +1103,7 @@ export class ConfigService {
    */
   private writeMissingPresetKeys(nowMs: number): void {
     const fill = (data: JsonObject, layer: 'global' | 'project'): JsonObject | null => {
-      if (!presetKeysMissing(data, nowMs)) return null;
+      if (!presetKeysMissing(data, nowMs, layer)) return null;
       const next = syncPresetKeys(data, data, layer, nowMs);
       if (next === data) return null;
       return {

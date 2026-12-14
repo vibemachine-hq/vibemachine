@@ -1,7 +1,9 @@
 /**
- * Danger switches card (decision 51, tasks 319, 70, 326, VM-264): turn `controllers.allow_approvals` /
- * `allow_security_changes` / `allow_all` on (re-entered owner password, auto-revert 1 h / 8 h / 7 days; VM-1928: each is a permission preset) or off, in the global
- * layer or a project's. The state comes from the layer's effective config; the shell's red banner shows active ones.
+ * Danger switches card (decision 51, tasks 319, 70, 326, VM-264): turn the presets `allow_approvals` /
+ * `allow_security_changes` / `allow_all` on (re-entered owner password, auto-revert 1 h / 8 h / 7 days; VM-1928/VM-1929:
+ * each is a permission preset, `permissions_presets.<switch>` = its expiry, shown with the switch) or off, in the global
+ * layer or a project's; danger mode (`controllers.danger_mode`) in the global one. The state comes from the layer's
+ * effective config; the shell's red banner shows active ones.
  * In a project's card a switch that is on only in the global layer is marked "on globally" (task VM-621): its project
  * toggle cannot turn it off (off only removes the project's own override), so it is disabled with the way to turn it
  * off — Settings › Security or the banner.
@@ -34,7 +36,7 @@ const SWITCHES = [
   {
     key: 'danger_mode',
     label: 'Danger mode: the Controller acts as you',
-    hint: 'The Controller gets your rights on a host (full machine access) for at most 24 hours; it includes "Controllers may do everything" for it.',
+    hint: 'The Controller gets your rights on a host (full machine access) for at most 24 hours; for that window it turns on the "do everything" preset for the Controller.',
     warn: 'Danger mode hands the Controller your host: it can change system files, run as root and act as you. Stay in the chat while it is on.',
     globalOnly: true,
   },
@@ -78,10 +80,23 @@ export function switchState(
 }
 
 function stateIn(config: unknown, key: SwitchKey, now: number): { on: boolean; until: string | null } {
-  const c = (config as { controllers?: Record<string, unknown> } | undefined)?.controllers ?? {};
-  const until = (c[`${key}_until`] as string | null | undefined) ?? null;
-  const on = c[key] === true && (until === null || Date.parse(until) > now);
+  const doc = config as
+    { controllers?: Record<string, unknown>; permissions_presets?: Record<string, unknown> } | undefined;
+  if (key !== 'danger_mode') {
+    // A preset (VM-1929) is on while its marker, the expiry, lies ahead.
+    const at = doc?.permissions_presets?.[key];
+    const until = typeof at === 'string' ? at : null;
+    return { on: until !== null && Date.parse(until) > now, until };
+  }
+  const c = doc?.controllers ?? {};
+  const until = (c.danger_mode_until as string | null | undefined) ?? null;
+  const on = c.danger_mode === true && (until === null || Date.parse(until) > now);
   return { on, until };
+}
+
+/** The config key a switch is stored under: a preset's marker, or danger mode's switch (VM-1929). */
+export function switchKeyOf(key: SwitchKey): string {
+  return key === 'danger_mode' ? 'controllers.danger_mode' : `permissions_presets.${key}`;
 }
 
 /**
@@ -153,8 +168,15 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
             <li key={s.key} className="flex items-center gap-3 px-4 py-3">
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold">{s.label}</span>
-                <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx3">{`controllers.${s.key}`}</span>
+                <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx3">
+                  {s.key === 'danger_mode' ? switchKeyOf(s.key) : `preset · ${switchKeyOf(s.key)}`}
+                </span>
                 <span className="max-w-[72ch] text-[12px] text-tx3">{s.hint}</span>
+                {st.on && st.until ? (
+                  <span data-testid="danger-until" className="text-[12px] text-tx2">
+                    {s.key === 'danger_mode' ? 'Ends' : 'Its permissions expire'} {new Date(st.until).toLocaleString()}
+                  </span>
+                ) : null}
                 {st.inherited ? (
                   <span data-testid="danger-inherited" className="text-[12px] text-tx2">
                     On for all projects — turn it off in{' '}

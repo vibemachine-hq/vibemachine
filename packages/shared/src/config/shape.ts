@@ -473,12 +473,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "controllers": {
-    "allow_approvals": true,
-    "allow_approvals_until": true,
-    "allow_security_changes": true,
-    "allow_security_changes_until": true,
-    "allow_all": true,
-    "allow_all_until": true,
     "danger_mode": true,
     "danger_mode_until": true,
     "danger_mode_node": true,
@@ -658,6 +652,11 @@ export const CONFIG_SHAPE: ConfigShape = {
     "global_controller": {
       "*": true
     }
+  },
+  "permissions_presets": {
+    "allow_approvals": true,
+    "allow_security_changes": true,
+    "allow_all": true
   },
   "workflow": {
     "mode": true,

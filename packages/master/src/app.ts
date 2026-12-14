@@ -612,7 +612,7 @@ declare module 'fastify' {
     confirmations?: ConfirmationService | undefined;
     /** Owner-only refusals of sessions filed as owner_action cards (task VM-1767); absent without chat requests. */
     ownerOnlyCards?: OwnerOnlyCards | undefined;
-    /** `controllers.allow_all` for owner-only routes and actions (task VM-290); undefined without a database. */
+    /** the `allow_all` preset for owner-only routes and actions (task VM-290); undefined without a database. */
     allowAll: AllowAll | undefined;
     /** `permissions.<role>` enforcement (task VM-898); undefined without a database. */
     permissions: PermissionService | undefined;

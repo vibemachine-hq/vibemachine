@@ -335,7 +335,16 @@ export function wideningOf(
   if (entry.source !== 'default') {
     const doc = layerDocOf(repos, entry.source, project);
     const sw = presetOfEntry(entry, doc);
-    return sw ? { switch: sw, layer: entry.source, until: entry.until ?? null } : null;
+    if (!sw) return null;
+    // Danger mode's own `allow_all` preset (VM-1929) names danger mode, unless the owner's preset has the same end.
+    const d = doc as
+      { controllers?: Record<string, unknown>; permissions_presets?: Record<string, unknown> } | undefined;
+    const viaMode =
+      sw === 'allow_all' &&
+      d?.controllers?.danger_mode === true &&
+      d.controllers.danger_mode_until === entry.until &&
+      d.permissions_presets?.allow_all !== entry.until;
+    return { switch: viaMode ? 'danger_mode' : sw, layer: entry.source, until: entry.until ?? null };
   }
   if (entry.role !== 'global_controller' || entry.value === 'allow') return null;
   if (!dangerModeCapabilities().has(entry.capability)) return null;

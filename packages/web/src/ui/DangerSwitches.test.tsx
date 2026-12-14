@@ -21,7 +21,7 @@ function doc(data: object, effective: object, layer: 'global' | 'project' = 'pro
   } as unknown as ConfigDocument;
 }
 
-const globalOn = { controllers: { allow_approvals: true, allow_approvals_until: '2026-12-04T01:00:00Z' } };
+const globalOn = { permissions_presets: { allow_approvals: '2026-12-04T01:00:00Z' } };
 
 describe('layerSwitchState / switchCount (VM-621)', () => {
   it('a switch on only globally is inherited in the project card', () => {
@@ -42,15 +42,13 @@ describe('layerSwitchState / switchCount (VM-621)', () => {
 
   it('own and inherited switches are counted apart; expired ones not at all', () => {
     const effective = {
-      controllers: {
-        ...globalOn.controllers,
-        allow_all: true,
-        allow_all_until: null,
-        allow_security_changes: true,
-        allow_security_changes_until: '2026-12-03T23:00:00Z',
+      permissions_presets: {
+        ...globalOn.permissions_presets,
+        allow_all: '2026-12-10T00:00:00Z',
+        allow_security_changes: '2026-12-03T23:00:00Z',
       },
     };
-    const d = doc({ controllers: { allow_all: true, allow_all_until: null } }, effective);
+    const d = doc({ permissions_presets: { allow_all: '2026-12-10T00:00:00Z' } }, effective);
     expect(switchCount(d, P, NOW)).toBe('1 switch on · 1 on globally');
   });
 
@@ -74,7 +72,7 @@ function render(d: ConfigDocument, projectId?: string): string {
 }
 
 describe('DangerSwitches card (VM-621)', () => {
-  const on = { controllers: { allow_approvals: true, allow_approvals_until: IN_1H } };
+  const on = { permissions_presets: { allow_approvals: IN_1H } };
 
   it('project card: an inherited switch is marked "on globally", its toggle disabled with the way to turn it off', () => {
     const html = render(doc({}, on), P);
@@ -90,8 +88,11 @@ describe('DangerSwitches card (VM-621)', () => {
     expect(html).toMatch(/role="switch" aria-checked="false" aria-label="Controllers may do everything"(?! disabled)/);
   });
 
-  it("project card: the project's own switch stays a working toggle", () => {
+  it("project card: the project's own switch stays a working toggle; it shows as a preset with its expiry (VM-1929)", () => {
     const html = render(doc(on, on), P);
+    expect(html).toContain('preset · permissions_presets.allow_approvals');
+    expect(html).toContain('data-testid="danger-until"');
+    expect(html).toContain('Its permissions expire');
     expect(html).toContain('1 switch on');
     expect(html).not.toContain('on globally');
     expect(html).toMatch(

@@ -354,9 +354,14 @@ describe('vibem config danger (task 319)', () => {
     expect(on.out[0]).toMatch(/^DANGER\s+allow_approvals\s+global\s+until \S+/);
     expect(on.out.at(-1)).toMatch(/^Dangerous: /);
     expect((await vibem(['config', 'danger'])).out).toHaveLength(1);
+    // VM-1929: stored as the preset's marker, its expiry, no longer as controllers.allow_approvals.
+    const data = m.db.repos.config.get()!.data as { controllers?: object; permissions_presets?: object };
+    expect(data.permissions_presets).toEqual({ allow_approvals: expect.any(String) });
+    expect(data.controllers).toBeUndefined();
     expect((await vibem(['config', 'danger', 'off', 'allow_approvals', '--global'])).out).toEqual([
       'no danger switch is on',
     ]);
+    expect((m.db.repos.config.get()!.data as { permissions_presets?: object }).permissions_presets).toBeUndefined();
   });
 });
 

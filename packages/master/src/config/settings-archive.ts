@@ -15,6 +15,7 @@ import { and, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import {
   DANGER_SWITCHES,
+  OLD_SWITCH_KEYS,
   SETTINGS_ARCHIVE_ENTITIES,
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_VERSION,
@@ -355,15 +356,17 @@ function secretUses(config: Row, entities: Record<SettingsArchiveEntity, Row[]>)
 
 /** The config without its danger switches (they go on only with the password, SPEC §17.18). */
 function withoutDanger(data: Row): Row {
-  const controllers = data.controllers as Row | undefined;
-  if (!controllers || typeof controllers !== 'object') return data;
+  // The presets' markers (VM-1929) go too; their permission keys expire with them.
+  const { permissions_presets: _presets, ...out } = data;
+  const controllers = out.controllers as Row | undefined;
+  if (!controllers || typeof controllers !== 'object') return out;
   const rest = { ...controllers };
-  for (const sw of DANGER_SWITCHES) {
+  for (const sw of [...DANGER_SWITCHES, ...OLD_SWITCH_KEYS]) {
     delete rest[sw];
     delete rest[`${sw}_until`];
   }
   delete rest.danger_mode_node;
-  return { ...data, controllers: rest };
+  return { ...out, controllers: rest };
 }
 
 /** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes). */

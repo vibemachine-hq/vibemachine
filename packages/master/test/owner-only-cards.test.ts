@@ -238,8 +238,12 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
   it('secrets, tokens, logins and danger switches never become cards; nor calls outside a session', async () => {
     const { run, token } = session('cards-excluded');
     const refused = [
-      await call('PATCH', '/projects/cards-excluded/config', token, { controllers: { allow_all: true } }),
-      await call('PATCH', '/config', token, { controllers: { allow_security_changes: false } }),
+      await call('PATCH', '/projects/cards-excluded/config', token, {
+        permissions_presets: { allow_all: '2099-01-01T00:00:00.000Z' },
+      }),
+      await call('PATCH', '/config', token, {
+        permissions_presets: { allow_security_changes: '2099-01-01T00:00:00.000Z' },
+      }),
       await call('POST', '/secrets', token, { name: 'GH', value: 'not-a-real-value-123' }),
       await call('POST', '/tokens', token, { scope: 'owner' }),
       await call('POST', '/accounts/acc1/login', token, {}),
@@ -299,13 +303,13 @@ describe('owner-only refusals become owner_action cards (VM-1767)', () => {
       body: { run_modes: ['dev'] },
     });
     const danger = withOwnerOnlyCall(
-      new HttpError(403, 'forbidden', 'only the owner can change controllers.allow_all', {
-        paths: ['controllers.allow_all'],
+      new HttpError(403, 'forbidden', 'only the owner can change permissions_presets.allow_all', {
+        paths: ['permissions_presets.allow_all'],
       }),
       'patchConfig',
       'PATCH',
       '/api/v1/config',
-      { controllers: { allow_all: true } },
+      { permissions_presets: { allow_all: '2099-01-01T00:00:00.000Z' } },
     ) as HttpError;
     expect(danger.details).toMatchObject({ owner_action: false, owner_page: expect.stringContaining('danger') });
     // Other errors pass through untouched.

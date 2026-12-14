@@ -1,13 +1,14 @@
 /**
  * Danger switches as time-boxed permission presets (task VM-1928, SPEC §10 "Danger switches", §12 "Permissions").
- * Turning `controllers.allow_approvals`, `allow_security_changes` or `allow_all` on (owner password, `POST
- * /config/danger`) writes `allow` keys into the same layer's `permissions.<controller role>` with a
- * `permissions_until` of the switch's auto-revert time; turning it off or its expiry removes them. Enforcement reads
+ * Turning `allow_approvals`, `allow_security_changes` or `allow_all` on (owner password, `POST /config/danger`) sets
+ * `permissions_presets.<switch>` to its auto-revert time and writes `allow` keys into the same layer's
+ * `permissions.<controller role>` with that `permissions_until`; turning it off or its expiry removes them. Enforcement reads
  * only permissions: the route guard (an explicit allow opens a route past its scope), the inline owner checks
  * (`ownerOrPermitted`), the config service (security, gate, approval-channel and workflow keys) and the inbox service
- * (`inbox.approve`). `controllers.<switch>` / `<switch>_until` stay as the preset's marker (banner, `vibem config
- * danger`, the rights table's source) and identify the keys the preset wrote: same layer, `allow`, expiry equal to the
- * marker's `_until`.
+ * (`inbox.approve`). `permissions_presets.<switch>` is the preset's marker (banner, `vibem config danger`, the rights
+ * table's source; VM-1929 moved it out of `controllers.*`) and identifies the keys the preset wrote: same layer,
+ * `allow`, expiry equal to the marker. Danger mode (`controllers.danger_mode`, global layer) is the `allow_all` preset
+ * of the global controller for its window (VM-1929): its `danger_mode_until` marks those keys.
  *
  * What a preset grants:
  * - `allow_approvals`: answering approvals of gated actions (`inbox.approve`, `safety.gate_approve`);
@@ -143,29 +144,54 @@ export function presetRoles(layer: 'global' | 'project'): ControllerRole[] {
 
 type LayerDoc = {
   controllers?: Record<string, unknown>;
+  permissions_presets?: Partial<Record<PresetSwitch, string | null>>;
   permissions?: PermissionsDoc;
   permissions_until?: PermissionsUntilDoc;
 };
 
-/** The presets a layer turns on now: switch → its expiry (an expired or untimed marker counts as off). */
-export function activePresets(doc: unknown, nowMs: number): Map<PresetSwitch, string> {
+/** Danger mode's window on a layer (VM-1929): its `danger_mode_until` while the switch is set, else null. */
+function dangerModeUntil(doc: unknown): string | null {
   const c = (doc as LayerDoc | undefined)?.controllers ?? {};
+  return c.danger_mode === true && typeof c.danger_mode_until === 'string' ? c.danger_mode_until : null;
+}
+
+/** The marker of a preset in a layer: its expiry, or null when it is not set. */
+function markerOf(doc: unknown, sw: PresetSwitch): string | null {
+  const until = (doc as LayerDoc | undefined)?.permissions_presets?.[sw];
+  return typeof until === 'string' ? until : null;
+}
+
+/**
+ * The presets a layer turns on now for a role: switch → its expiry (an expired marker counts as off). On the global
+ * layer danger mode adds `allow_all` for the global controller until its own end (the later of the two, VM-1929).
+ */
+export function activePresets(
+  doc: unknown,
+  nowMs: number,
+  opts: { layer?: 'global' | 'project'; role?: ControllerRole } = {},
+): Map<PresetSwitch, string> {
   const out = new Map<PresetSwitch, string>();
   for (const sw of PRESET_SWITCHES) {
-    const until = c[`${sw}_until`];
-    if (c[sw] === true && typeof until === 'string' && Date.parse(until) > nowMs) out.set(sw, until);
+    const until = markerOf(doc, sw);
+    if (until !== null && Date.parse(until) > nowMs) out.set(sw, until);
+  }
+  const mode = opts.layer !== 'project' && opts.role === 'global_controller' ? dangerModeUntil(doc) : null;
+  if (mode !== null && Date.parse(mode) > nowMs) {
+    const all = out.get('allow_all');
+    if (!all || Date.parse(mode) > Date.parse(all)) out.set('allow_all', mode);
   }
   return out;
 }
 
-/** The expiries of every preset marker of a layer, on or expired: keys with one of them are the presets'. */
+/** The expiries of every preset marker of a layer (danger mode's included), on or expired: keys with one are the presets'. */
 function markerTimes(doc: unknown): Set<string> {
-  const c = (doc as LayerDoc | undefined)?.controllers ?? {};
   const out = new Set<string>();
   for (const sw of PRESET_SWITCHES) {
-    const until = c[`${sw}_until`];
-    if (c[sw] === true && typeof until === 'string') out.add(until);
+    const until = markerOf(doc, sw);
+    if (until !== null) out.add(until);
   }
+  const mode = dangerModeUntil(doc);
+  if (mode !== null) out.add(mode);
   return out;
 }
 
@@ -190,7 +216,6 @@ export function syncPresetKeys(
   nowMs: number,
 ): JsonObject {
   const owned = new Set([...markerTimes(before), ...markerTimes(next)]);
-  const active = activePresets(next, nowMs);
   const doc = next as LayerDoc;
   const perms = structuredClone(doc.permissions ?? {}) as Record<string, PermissionRoleDoc>;
   const untils = structuredClone(doc.permissions_until ?? {}) as Record<string, Record<string, string>>;
@@ -211,6 +236,7 @@ export function syncPresetKeys(
   }
   // 2. Write what the active presets grant.
   for (const role of presetRoles(layer)) {
+    const active = activePresets(next, nowMs, { layer, role });
     const want = new Map<string, string>();
     for (const [sw, until] of active) {
       for (const cap of presetCapabilities(sw, role)) {
@@ -250,14 +276,15 @@ export function syncPresetKeys(
 }
 
 /**
- * Whether a layer has a preset on whose keys were never written (a switch turned on before VM-1928): an active marker
- * no `permissions_until` key carries the expiry of. The sweep then writes them once.
+ * Whether a layer has a preset on whose keys were never written (a switch turned on before VM-1928, or migrated by
+ * VM-1929): an active marker no `permissions_until` key carries the expiry of. The sweep then writes them once.
  */
-export function presetKeysMissing(doc: unknown, nowMs: number): boolean {
+export function presetKeysMissing(doc: unknown, nowMs: number, layer: 'global' | 'project' = 'global'): boolean {
   const untils = Object.values((doc as LayerDoc | undefined)?.permissions_until ?? {}).flatMap((k) =>
     Object.values(k ?? {}),
   );
-  return [...activePresets(doc, nowMs).values()].some((until) => !untils.includes(until));
+  const active = presetRoles(layer).flatMap((role) => [...activePresets(doc, nowMs, { layer, role }).values()]);
+  return active.some((until) => !untils.includes(until));
 }
 
 /**
@@ -267,8 +294,9 @@ export function presetKeysMissing(doc: unknown, nowMs: number): boolean {
 export function presetOfEntry(entry: PermissionEntry, layerDoc: unknown): PresetSwitch | null {
   if (entry.source === 'default' || entry.value !== 'allow' || !entry.until) return null;
   if (entry.role !== 'global_controller' && entry.role !== 'project_controller') return null;
-  const c = (layerDoc as LayerDoc | undefined)?.controllers ?? {};
-  const marked = (sw: PresetSwitch) => c[sw] === true && c[`${sw}_until`] === entry.until;
+  const mode = entry.role === 'global_controller' ? dangerModeUntil(layerDoc) : null;
+  const marked = (sw: PresetSwitch) =>
+    markerOf(layerDoc, sw) === entry.until || (sw === 'allow_all' && mode !== null && mode === entry.until);
   if (entry.capability === SKIP_CONFIRMATIONS) {
     return marked('allow_all') || marked('allow_approvals') ? 'allow_all' : null;
   }

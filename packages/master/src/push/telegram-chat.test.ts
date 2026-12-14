@@ -184,13 +184,13 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
     });
   });
 
-  it('during a Telegram turn the controller cannot approve, even with controllers.allow_approvals on', async () => {
+  it('during a Telegram turn the controller cannot approve, even with the allow_approvals preset on', async () => {
     putConfig(db.repos, {
       notifications: {
         channels: ['webpush', 'telegram'],
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42', controller_chat: true },
       },
-      controllers: { allow_approvals: true },
+      permissions_presets: { allow_approvals: '2099-01-01T00:00:00.000Z' },
       // What the allow_approvals preset grants (VM-1928): only permissions open the approval.
       permissions: { global_controller: { inbox: { approve: 'allow' } } },
     } as never);
