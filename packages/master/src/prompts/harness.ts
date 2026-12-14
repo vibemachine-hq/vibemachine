@@ -164,6 +164,8 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '79df8b353e45a7c6a6cccf5a734657796d9e4310ed816e3dae9f3d9340f9ec5c', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     'ec0626e05982b6bcec3be391fd3a00ca8da75b74233616ba12af827ea99fd6c0', // task VM-1777 (before/after screenshots of UI diffs)
     '2f3200dbacfeceea8299d6db9467fd99ca7931535ad96847a7e128ca4b566c04', // VM-1895 (vibem next --start, a refused start: take another task)
+    'f0fe1f6639d613b50e6dc56527e7a7d124cad85f220acbb99efbd36d47071134', // VM-1898 (a red test: search first, a fix in review is no new bug)
+    'f7093ef623f2ef5dda2b45024da0c1a8c147c4cdc5262efd3c9c86300152d128', // VM-1940 (file and claim: vibem task add --start)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -203,6 +205,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '07fc5d78fbe1e3dbeb4a5d7697e0d69c0a062912ef6f455e881cf31585685875', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     '2358cd9922c4c44be583e3aaad97d3d6da582494733a694660e5b9d2e4e83d68', // task VM-1786 (a test pass verifies at most 20 tasks)
     '2f89128be817423edd5a67b289bcdc3006e7fdaa7a6e943c1e465ed66a70a68e', // task VM-1777 (test runs add their own after shots of UI tasks)
+    '58d13b7b8fcab43072af9445e501404c1f028d757ecfef530c959a0c511a31cc', // VM-1898 (a red test: search first, a fix in review is no new bug)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

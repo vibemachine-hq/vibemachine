@@ -68,7 +68,7 @@ import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
 import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
 import { LimitDrift } from './runs/limit-drift.js';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
@@ -142,6 +142,7 @@ import { sweepConfigLayers } from './config/migrate.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
+import { StorageUseService } from './storage-use.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -170,6 +171,7 @@ import {
   stopActorText,
 } from './runs/index.js';
 import { RunSalvage } from './runs/salvage.js';
+import { resumeBlock } from './runs/resume-block.js';
 import { recordProxyPush, type PushedRuns } from './runs/git-status.js';
 import {
   preinstallList,
@@ -204,6 +206,8 @@ import { InboxService } from './inbox/index.js';
 import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
 import { sweepStaleMemory } from './memory/stale.js';
+import { memoryRetentionSweep } from './memory/retention.js';
+import { MEMORY_REVIEW_CHECK_MS, MemoryReviewNotices } from './memory/review.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
@@ -384,6 +388,7 @@ import {
 } from './nodes/index.js';
 import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
+import { WeeklyReport } from './inbox/weekly-report.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
 import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
@@ -439,7 +444,7 @@ import {
 } from './packages/service.js';
 import { registerRoute } from './api/register.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
-import { BudgetMonitor, UsageService } from './usage/index.js';
+import { BudgetMonitor, TaskCostService, UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
 import {
   MCP_INSTALL_JOB,
@@ -610,7 +615,7 @@ declare module 'fastify' {
     confirmations?: ConfirmationService | undefined;
     /** Owner-only refusals of sessions filed as owner_action cards (task VM-1767); absent without chat requests. */
     ownerOnlyCards?: OwnerOnlyCards | undefined;
-    /** `controllers.allow_all` for owner-only routes and actions (task VM-290); undefined without a database. */
+    /** the `allow_all` preset for owner-only routes and actions (task VM-290); undefined without a database. */
     allowAll: AllowAll | undefined;
     /** `permissions.<role>` enforcement (task VM-898); undefined without a database. */
     permissions: PermissionService | undefined;
@@ -923,7 +928,7 @@ export async function buildApp({
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('redactor', redactor);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
-  const permissionService = db ? new PermissionService(db.repos) : undefined;
+  const permissionService = db ? new PermissionService(db.repos, now) : undefined;
   app.decorate('permissions', permissionService);
   let registryServiceRef: RegistryService | undefined;
   if (provision) {
@@ -1380,6 +1385,9 @@ export async function buildApp({
         };
       }, now)
     : undefined;
+  // Fetch packs beyond a few MiB wait on disk, not in memory (VM-1917); what a previous process left goes.
+  const gitProxySpoolDir = join(env.dataDir, 'tmp', 'git-proxy');
+  if (db && gitReadProxy) rmSync(gitProxySpoolDir, { recursive: true, force: true });
   if (db && gitReadProxy) {
     registerGitReadProxy(
       app,
@@ -1450,6 +1458,7 @@ export async function buildApp({
         (runId, state, detail) => void runLog?.record(runId, { step: 'git', state, source: 'master', detail }),
         now,
       ),
+      gitProxySpoolDir,
     );
   }
   const outbox =
@@ -1650,7 +1659,18 @@ export async function buildApp({
     jobs.register(
       'gc',
       // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
-      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory, dbStats),
+      gcRunner(
+        db.repos,
+        now,
+        artifactService,
+        () => transcriptRetention,
+        nodeHistory,
+        masterHistory,
+        dbStats,
+        undefined,
+        () =>
+          memoryRetentionSweep({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }, (fn) => db.transaction(fn)),
+      ),
     );
     // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
     let gcTimer: NodeJS.Timeout | undefined;
@@ -1673,6 +1693,42 @@ export async function buildApp({
       gcTimer.unref();
     });
     app.addHook('onClose', async () => clearTimeout(gcTimer));
+    if (schedulerEnabled) {
+      // Weekly fact review (VM-1764): hourly check (first 10 min after the start); one notice per project per week.
+      const reviews = new MemoryReviewNotices({
+        repos: db.repos,
+        memory: new MemoryService({ db, now, ...(bus ? { events: bus } : {}) }),
+        now,
+        ...(bus ? { events: bus } : {}),
+        uiUrl: () => {
+          try {
+            return (
+              resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.notifications
+                .ui_url ?? null
+            );
+          } catch {
+            return null;
+          }
+        },
+      });
+      let reviewTimer: NodeJS.Timeout | undefined;
+      const reviewTick = () => {
+        try {
+          reviews.tick();
+        } catch (err) {
+          app.log.warn({ err }, 'memory review notices failed');
+        }
+      };
+      app.addHook('onReady', async () => {
+        reviewTimer = setTimeout(() => {
+          reviewTick();
+          reviewTimer = setInterval(reviewTick, MEMORY_REVIEW_CHECK_MS);
+          reviewTimer.unref();
+        }, 10 * 60_000);
+        reviewTimer.unref();
+      });
+      app.addHook('onClose', async () => clearTimeout(reviewTimer));
+    }
     if (backups) {
       jobs.register('backup', backups.runner());
       // Scheduled backups (task VM-6): checked hourly (first 10 min after the start) against the newest backup's age,
@@ -2027,6 +2083,20 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  // Limit pacing (VM-1809): why a project's dev runs are paced near an account window's limit, with `limits.pacing` on.
+  const pacingHold =
+    db && accountService
+      ? (projectId: string): string | null => {
+          const project = db.repos.projects.get(projectId);
+          if (!project) return null;
+          const on = resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            project: (project.config_overrides ?? {}) as ConfigOverrides,
+          }).config.limits.pacing;
+          return on ? (accountService.pacing(projectId)?.reason ?? null) : null;
+        }
+      : undefined;
+  const pacingOpt = pacingHold ? { pacingHold } : {};
   if (accountService) {
     // Usage window counters summed again from the usage buckets at start (VM-1163): heals a counter that lost usage.
     app.addHook('onReady', async () => {
@@ -2069,6 +2139,20 @@ export async function buildApp({
     : undefined;
   if (budgetMonitor && bus) {
     const off = bus.subscribe((event) => budgetMonitor.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
+  // Task cost and its outlier notice (VM-1748): each ended work run checks its tasks.
+  const taskCosts = db
+    ? new TaskCostService({
+        repos: db.repos,
+        transaction: db.transaction,
+        ...(bus ? { events: bus } : {}),
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (taskCosts && bus) {
+    const off = bus.subscribe((event) => taskCosts.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
   const usageService = db
@@ -2537,7 +2621,7 @@ export async function buildApp({
           }).config,
         // Why a lane run would find nothing (VM-505): the same selection its `vibem next` uses.
         idleReason: (lane): string | null => {
-          const next: { task: unknown; reason?: string } = new TaskService({ db, laneScope }).next(
+          const next: { task: unknown; reason?: string } = new TaskService({ db, laneScope, ...pacingOpt }).next(
             lane.project_id,
             'dev',
             {
@@ -2716,6 +2800,23 @@ export async function buildApp({
         ...(runSummaries
           ? { controllerRefreshSummary: (run: Run, reason: string) => void runSummaries.refresh(run, reason) }
           : {}),
+        // A lost controller/chat session's replacement starts from its context (task VM-1771).
+        ...(db
+          ? {
+              resumeBlock: (run: Run, cause: string, pending: string) =>
+                resumeBlock(
+                  {
+                    repos: db.repos,
+                    ...(transcriptService
+                      ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) }
+                      : {}),
+                  },
+                  run,
+                  cause,
+                  pending,
+                ),
+            }
+          : {}),
         log: (msg: string, data?: Record<string, unknown>) => app.log.warn(data ?? {}, msg),
         // Model policy input (task 175): the project's spend over the last 24 h against budget.daily_usd.
         ...(usageService
@@ -2732,7 +2833,14 @@ export async function buildApp({
             }
           : {}),
         selectMode: (project, config) =>
-          selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+          selectMode(
+            { repos: db.repos, tasks: new TaskService({ db, ...pacingOpt }) },
+            project.id,
+            config,
+            null,
+            now(),
+          ),
+        ...(pacingHold ? { pacing: (project: Project) => pacingHold(project.id) } : {}),
         ...(limitPolicy
           ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
           : {}),
@@ -2743,6 +2851,27 @@ export async function buildApp({
   // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
   if (guardService && runService)
     guardService.setStopper((run, why) => runService.softStop(run, 'guard', 'system', why));
+  // A guard hit pauses the run and asks its controller (VM-1763); the session hears of it and of the decision.
+  if (guardService && runService && db) {
+    const repos = db.repos;
+    guardService.setHoldHooks({
+      ask: async (run, text, itemId) => {
+        const project = repos.projects.get(run.project_id);
+        if (!project) throw new Error('project not found');
+        const sent = await runService.controllerSend(project, text, 'system', [], { item_id: itemId });
+        if (!sent.run && !sent.queued) throw new Error('no Controller session could take it');
+      },
+      tell: (run, text) => runService.steer(run, text, 'system'),
+    });
+    if (bus) {
+      const guards = guardService;
+      const offHolds = bus.subscribe((event) => {
+        if (event.type !== 'inbox.answered') return;
+        guards.ownerAnswered(event.data as Parameters<typeof guards.ownerAnswered>[0]);
+      });
+      app.addHook('onClose', async () => void offHolds());
+    }
+  }
   // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
   // node, so it runs nowhere, yet it held its project's stream, a max_parallel_runs slot and its tasks for ever. Every
   // queued run in the database now is such a run (this process has created none yet): it ends `lost` (tasks released
@@ -2897,7 +3026,7 @@ export async function buildApp({
           ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) =>
-            new TaskService({ db, laneScope, pausedLanes }).next(projectId, mode, { runId }),
+            new TaskService({ db, laneScope, pausedLanes, ...pacingOpt }).next(projectId, mode, { runId }),
           // A merge run's task (VM-195) and a dev run's first one while the cycle has room (VM-1606) are started when the run
           // is dispatched, held by the run.
           startTask: (task, run) =>
@@ -3071,17 +3200,21 @@ export async function buildApp({
             lanes: {
               open: (projectId: string) => laneService.openLanes(projectId),
               hasDevWork: (projectId: string, lane: string | null) =>
-                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane }).task !== null,
+                new TaskService({ db, laneScope, ...pacingOpt }).next(projectId, 'dev', { lane }).task !== null,
               whyIdle: (projectId: string, lane: string | null) =>
-                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane, explain: true }).reason ?? null,
+                new TaskService({ db, laneScope, ...pacingOpt }).next(projectId, 'dev', { lane, explain: true })
+                  .reason ?? null,
             },
           }
         : {}),
       selectMode: (project, config) =>
-        selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+        selectMode({ repos: db.repos, tasks: new TaskService({ db, ...pacingOpt }) }, project.id, config, null, now()),
       // Run profiles (VM-1912): a ready task whose profile no active run has gets a dev run of its own.
       profileTask: (project: Project, lane: string | null, except: ReadonlySet<string>) => {
-        const task = new TaskService({ db, laneScope }).next(project.id, 'dev', { lane, profile: { except } }).task;
+        const task = new TaskService({ db, laneScope, ...pacingOpt }).next(project.id, 'dev', {
+          lane,
+          profile: { except },
+        }).task;
         if (!task) return null;
         const own = lane ? (db.repos.lanes.get(lane) ?? null) : null;
         const profile = runProfileKey(effectiveRunProfile(task, own));
@@ -3093,8 +3226,15 @@ export async function buildApp({
       deviceTask: (project, lane, mode) => {
         // Test sessions (VM-502): a review task that requires hardware a ready node can give now.
         if (mode === 'test')
-          return new TaskService({ db, laneScope }).next(project.id, 'test', { hardware: true }).task?.key ?? null;
-        const next = new TaskService({ db, laneScope }).next(project.id, 'dev', lane === undefined ? {} : { lane });
+          return (
+            new TaskService({ db, laneScope, ...pacingOpt }).next(project.id, 'test', { hardware: true }).task?.key ??
+            null
+          );
+        const next = new TaskService({ db, laneScope, ...pacingOpt }).next(
+          project.id,
+          'dev',
+          lane === undefined ? {} : { lane },
+        );
         return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
           ? next.task.key
           : null;
@@ -3104,7 +3244,10 @@ export async function buildApp({
       // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait — ones a test run can take
       // (VM-1540: not those behind a held merge or a pending dependency).
       testBacklog: (projectId: string) =>
-        Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
+        Math.min(
+          unclaimedReview(db.repos, projectId),
+          new TaskService({ db, laneScope, ...pacingOpt }).testableCount(projectId),
+        ),
       // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `task_types.design.concurrency`.
       variantRuns: (project) =>
         (['queued', 'starting', 'running', 'idle'] as const)
@@ -3132,6 +3275,7 @@ export async function buildApp({
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
+      ...(accountService ? { pacing: (project: Project) => accountService.pacing(project.id)?.reason ?? null } : {}),
       pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
       // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
@@ -3168,7 +3312,7 @@ export async function buildApp({
       // Side modes that cannot start (task VM-770): one `health` item per project and mode and episode.
       sideStuck: {
         raise: (project, mode, reason, since) => {
-          const tasks = new TaskService({ db, laneScope });
+          const tasks = new TaskService({ db, laneScope, ...pacingOpt });
           // Research and design tasks have their own type rules (VM-1840): the mode names the type.
           const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
@@ -3237,7 +3381,7 @@ export async function buildApp({
       },
       // Work held back by a subtask whose mode cannot run is not "no work" (task VM-770).
       blockedParents: (project, lane) =>
-        new TaskService({ db, laneScope })
+        new TaskService({ db, laneScope, ...pacingOpt })
           .blockedParents(project.id, lane)
           .map((b) => ({ parent: b.parent.key, subtasks: b.subtasks.map((c) => ({ key: c.task.key, mode: c.mode })) })),
       modeNowhere: (mode) => {
@@ -3783,6 +3927,12 @@ export async function buildApp({
         void runService
           ?.expireSleeping()
           .catch((err: unknown) => app.log.warn({ err }, 'expiring sleeping sessions failed'));
+        // Guard holds nobody decided in time end cleanly (VM-1763).
+        try {
+          app.guards?.expireHolds();
+        } catch (err) {
+          app.log.warn({ err }, 'expiring guard holds failed');
+        }
         // Soft stops whose 2 minutes are over end hard (VM-1656).
         void runService
           ?.finishSoftStops()
@@ -4123,7 +4273,7 @@ export async function buildApp({
           );
         }
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
-        registerPermissionRoutes(api, { repos: db.repos });
+        registerPermissionRoutes(api, { repos: db.repos, now });
         registerPreferencesRoutes(
           api,
           { repos: db.repos },
@@ -4144,6 +4294,7 @@ export async function buildApp({
           },
           laneScope,
           pausedLanes,
+          ...pacingOpt,
           // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
           // the transaction, never failing the change.
           ...(runService
@@ -4482,6 +4633,13 @@ export async function buildApp({
             ...(laneService ? { lanes: laneService } : {}),
             // Per-task merge on review (VM-1603).
             ...(runMerges ? { merges: runMerges } : {}),
+            // Checks by touched path (VM-1745): the run's shell commands from its transcript.
+            ...(transcriptService
+              ? {
+                  transcripts: (runId: string, opts: Parameters<TranscriptService['read']>[1]) =>
+                    transcriptService.read(runId, opts),
+                }
+              : {}),
           },
           taskService,
           inbox,
@@ -5083,6 +5241,18 @@ export async function buildApp({
             now,
             announce: (item) => push.announceDigest(item),
           });
+          // The weekly report per project (task VM-1778): one `report` item per active project at
+          // `notifications.weekly_report`, pushed on the digest route.
+          const weekly = new WeeklyReport({
+            repos: db.repos,
+            events: bus,
+            now,
+            announce: (item) => push.announceReport(item),
+            // `summary: controller` (task VM-1939): the report into the project controller's chat; skipped, not held,
+            // while the controller is at its usage limit.
+            tellController: (project, text, item) =>
+              runService?.controllerSend(project, text, 'system', [], { item_id: item.id, skip_if_limited: true }),
+          });
           let digestTimer: NodeJS.Timeout | undefined;
           const telegramLoop = new AbortController();
           app.addHook('onReady', async () => {
@@ -5090,6 +5260,7 @@ export async function buildApp({
             slack.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'slack socket failed'));
             digestTimer = setInterval(() => {
               morning.tick();
+              weekly.tick();
               void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed'));
             }, 60_000);
             digestTimer.unref();
@@ -5485,6 +5656,14 @@ export async function buildApp({
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
+        // What each Storage and retention setting governs now (VM-1737), owner only.
+        const storageUse = new StorageUseService({
+          sqlite: db.sqlite,
+          ...(env.dbPath === ':memory:' ? {} : { transcriptsDir: join(env.dataDir, 'transcripts') }),
+          ...(backups ? { backups: () => backups.list() } : {}),
+          now,
+        });
+        registerRoute(api, routes.getStorageUse, { repos: db.repos }, () => storageUse.read());
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
         // The master update check and the command that installs a release (task VM-1334, VM-1582).
@@ -5885,7 +6064,8 @@ export async function buildApp({
           return own === null ? status : { ...status, projects: status.projects.filter((p) => p.project_id === own) };
         });
       }
-      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory, now);
+      if (db && usageService)
+        registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory, now, taskCosts);
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),

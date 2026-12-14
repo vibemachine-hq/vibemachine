@@ -226,6 +226,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('memory.created', Memory))
   .define(v1('memory.updated', loose({ memory: Memory, fields: z.array(z.string()) })))
   .define(v1('memory.deleted', loose({ id: Ulid, kind: z.string() })))
+  /** Retention or a prune deleted entries (VM-1926): counts by kind, the first 200 ids and titles. */
+  .define(
+    v1(
+      'memory.pruned',
+      loose({
+        count: z.number(),
+        reason: z.string(),
+        kinds: z.record(z.string(), z.number()),
+        entries: z.array(loose({ id: Ulid, kind: z.string(), title: z.string() })),
+      }),
+    ),
+  )
   .define(
     v1(
       'memory.exported',
@@ -360,7 +372,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Permission keys whose expiry passed, removed by the sweep (task VM-900).
   .define(v1('permissions.expired', loose({ layer: z.enum(['global', 'project']), keys: z.array(z.string()) })))
-  // An owner-only call or action a controller made under controllers.allow_all (task VM-290): the audit trail.
+  // An owner-only call or action a controller made under the allow_all preset (task VM-290): the audit trail.
   .define(
     v1(
       'controller.allow_all',
@@ -675,7 +687,12 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('token.revoked', TokenMeta))
   .define(v1('token.renamed', TokenMeta.extend({ from: z.string() })))
   // Owner preferences changed (task 539): other devices refetch `GET /preferences`.
-  .define(v1('preferences.changed', loose({ pinned_projects: z.array(Ulid) })))
+  .define(
+    v1(
+      'preferences.changed',
+      loose({ pinned_projects: z.array(Ulid), ui_mode: z.enum(['simple', 'expert']).optional() }),
+    ),
+  )
   .define(
     v1(
       'run.ended',

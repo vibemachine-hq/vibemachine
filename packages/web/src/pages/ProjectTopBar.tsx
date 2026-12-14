@@ -37,7 +37,8 @@ import { resetMainScroll, riseIn } from '../ui/motion.js';
 import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
 import type { StartMode } from './board/StartRun.js';
-import { projectTabs, type ProjectTabItem } from './ProjectPage.js';
+import { projectTabs, visibleTabs, type ProjectTabItem } from './ProjectPage.js';
+import { useSimple } from '../ui/uiMode.js';
 import type { SectionExtra } from './sectionExtra.js';
 
 /** The counts the bar and the Section sheet show (null = not loaded or nothing to say). */
@@ -233,6 +234,7 @@ function SectionSheet({
     return [...p, ...items].filter((x) => x.id !== project.id).slice(0, 8);
   })();
   const kindOf = new Map(list.map((p) => [p.id, p.kind]));
+  const simple = useSimple();
   return (
     <Sheet
       title={project.name}
@@ -252,7 +254,7 @@ function SectionSheet({
         </nav>
       ) : null}
       <nav aria-label="Project sections">
-        {projectTabs(project.kind).map((t) => {
+        {visibleTabs(projectTabs(project.kind), project.kind, simple, current.key).map((t) => {
           const Icon = t.key === 'workbench' && project.kind === 'workshop' ? FileText : (ICONS[t.key] ?? SquareKanban);
           const on = t.key === current.key;
           const c = sectionCount(t.key, counts);
@@ -319,7 +321,8 @@ export interface MenuRun {
   reason?: string | undefined;
   modes: readonly { mode: StartMode; label: string; hint: string }[];
   onRun: (mode: StartMode) => void;
-  onChoose: () => void;
+  /** Choose task, node…; null in simple mode (VM-1779: no placement). */
+  onChoose: (() => void) | null;
 }
 
 /** Pause / Resume in the project menu: null where there is none. */
@@ -394,7 +397,7 @@ export function ProjectMenuBody({
               act(() => run.onRun(m.mode)),
             ),
           )}
-          {choice('Choose task, node…', 'mode, task, node, overcommit', act(run.onChoose))}
+          {run.onChoose ? choice('Choose task, node…', 'mode, task, node, overcommit', act(run.onChoose)) : null}
         </div>
       </>
     );

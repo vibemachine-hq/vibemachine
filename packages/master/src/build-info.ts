@@ -21,11 +21,11 @@ export interface BuildInfo {
 }
 
 const RELEASE_TAG = /^v(\d+\.\d+\.\d+)(-rc\.\d+)?$/;
-const NIGHTLY_STAMP = /^(\d+\.\d+\.\d+)-nightly\.\d{8}$/;
+const NIGHTLY_STAMP = /^(\d+\.\d+\.\d+)-nightly\.\d{8}(?:\.[1-9]\d*)?$/;
 
 /**
  * The release a nightly stamp runs as (VM-1589): `vX.Y.Z` or `vX.Y.Z-rc.N` of `image` when the stamp is the nightly
- * `X.Y.Z-nightly.YYYYMMDD` of the same `X.Y.Z`; else null (any other stamp, tag or a local image).
+ * `X.Y.Z-nightly.YYYYMMDD[.N]` of the same `X.Y.Z`; else null (any other stamp, tag or a local image).
  */
 export function releaseOfImage(version: string, image: string | null): string | null {
   const tag = RELEASE_TAG.exec(imageTag(image) ?? '');

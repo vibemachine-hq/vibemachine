@@ -17,6 +17,7 @@ import {
   runReasonText,
   setupRetryLines,
   softStopText,
+  SummaryRow,
 } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
@@ -536,5 +537,16 @@ describe('Details › Setup retries (VM-1744)', () => {
     );
     expect(html).toContain('Setup retries');
     expect(html).toContain('2. 15:01 UTC: clone failed: exit 143 → again at 15:06');
+  });
+});
+
+describe('the run summary row (VM-1925)', () => {
+  it('shows the summary kept on the run, collapsed to its first line; nothing without one', () => {
+    const html = renderToString(<SummaryRow run={{ summary: '## Added paging\n\nAll **list** endpoints page.' }} />);
+    expect(html).toContain('Summary:');
+    expect(html).toContain('Added paging');
+    expect(html).toMatch(/<(strong|b)[^>]*>list<\/(strong|b)>/);
+    expect(renderToString(<SummaryRow run={{ summary: null }} />)).toBe('');
+    expect(renderToString(<SummaryRow run={{}} />)).toBe('');
   });
 });

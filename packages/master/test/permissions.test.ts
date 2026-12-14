@@ -6,6 +6,7 @@ import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { syncPresetKeys } from '../src/auth/presets.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
@@ -108,12 +109,12 @@ describe('GET /permissions', () => {
 
   it('runs and project controllers read their own project only', async () => {
     // memory.* only: `*: ask` would also cover projects.read_other and ask the owner instead (VM-899).
-    await call('PATCH', '/projects/demo/config', owner, { permissions: { research: { memory: { '*': 'ask' } } } });
-    const run = runToken(project, 'research');
-    const own = await call('GET', '/permissions?role=research', run);
+    await call('PATCH', '/projects/demo/config', owner, { permissions: { merge: { memory: { '*': 'ask' } } } });
+    const run = runToken(project, 'merge');
+    const own = await call('GET', '/permissions?role=merge', run);
     expect(own.status).toBe(200);
     expect(own.body.project_id).toBe(project.id);
-    expect(entry(own.body, 'research', 'memory.read')).toMatchObject({
+    expect(entry(own.body, 'merge', 'memory.read')).toMatchObject({
       value: 'ask',
       source: 'project',
       key: 'memory.*',
@@ -125,8 +126,127 @@ describe('GET /permissions', () => {
   });
 });
 
+describe('GET /permissions: danger presets and danger mode behind a controller value (VM-1927/1928)', () => {
+  const soon = () => new Date(Date.now() + 3_600_000).toISOString();
+  // A layer as POST /config/danger writes it (VM-1928): the switch's marker and the preset's permission keys.
+  const preset = (doc: object, layer: 'global' | 'project' = 'global') =>
+    syncPresetKeys({}, doc as never, layer, Date.now()) as never;
+
+  it('no preset on: no entry names one', async () => {
+    const view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(view.roles.flatMap((r) => r.entries).some((e) => e.widened_by)).toBe(false);
+  });
+
+  it('allow_approvals and allow_security_changes write their capabilities with layer and until', async () => {
+    const until = soon();
+    mdb.repos.config.put(preset({ permissions_presets: { allow_approvals: until } }));
+    // The project layer turns allow_security_changes on for its project controller only.
+    mdb.repos.projects.update(project.id, {
+      config_overrides: preset({ permissions_presets: { allow_security_changes: until } }, 'project'),
+    } as never);
+    const view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(entry(view, 'project_controller', 'inbox.approve')).toMatchObject({
+      value: 'allow',
+      source: 'global',
+      until,
+      widened_by: { switch: 'allow_approvals', layer: 'global', until },
+    });
+    expect(entry(view, 'global_controller', 'safety.gate_approve').widened_by).toMatchObject({
+      switch: 'allow_approvals',
+    });
+    expect(entry(view, 'project_controller', 'config.write_security').widened_by).toEqual({
+      switch: 'allow_security_changes',
+      layer: 'project',
+      until,
+    });
+    // The project's preset is not the global controller's.
+    expect(entry(view, 'global_controller', 'config.write_security').widened_by).toBeUndefined();
+    expect(entry(view, 'global_controller', 'safety.gates_edit').widened_by).toBeUndefined();
+    // Runs never get a preset.
+    expect(entry(view, 'dev', 'inbox.approve').widened_by).toBeUndefined();
+    // The other project has no project preset.
+    const other = (await call('GET', '/permissions?project=other', owner)).body;
+    expect(entry(other, 'project_controller', 'config.write_security').widened_by).toBeUndefined();
+  });
+
+  it("an expired preset opens nothing; the layer's own value stays and decides", async () => {
+    const past = new Date(Date.now() - 1000).toISOString();
+    mdb.repos.config.put({
+      ...(preset({ permissions_presets: { allow_approvals: soon() } }) as object),
+      permissions_presets: { allow_approvals: past },
+      permissions_until: {
+        global_controller: { 'inbox.approve': past },
+        project_controller: { 'inbox.approve': past },
+      },
+    } as never);
+    let view = (await call('GET', '/permissions', owner)).body;
+    expect(entry(view, 'global_controller', 'inbox.approve')).toMatchObject({ source: 'default', value: 'deny' });
+    expect(entry(view, 'global_controller', 'inbox.approve').widened_by).toBeUndefined();
+    mdb.repos.config.put(
+      preset({
+        permissions_presets: { allow_approvals: soon() },
+        permissions: { global_controller: { inbox: { approve: 'deny' } } },
+      }),
+    );
+    view = (await call('GET', '/permissions', owner)).body;
+    expect(entry(view, 'global_controller', 'inbox.approve')).toMatchObject({ source: 'global', value: 'deny' });
+    expect(entry(view, 'global_controller', 'inbox.approve').widened_by).toBeUndefined();
+    expect(entry(view, 'project_controller', 'inbox.approve').widened_by?.switch).toBe('allow_approvals');
+  });
+
+  it('allow_all writes the capabilities of owner-only routes off its never-list; danger mode stays its own', async () => {
+    const until = soon();
+    mdb.repos.config.put(preset({ permissions_presets: { allow_all: until } }));
+    let view = (await call('GET', '/permissions?project=demo', owner)).body;
+    const g = (cap: string) => entry(view, 'global_controller', cap).widened_by?.switch;
+    const p = (cap: string) => entry(view, 'project_controller', cap).widened_by?.switch;
+    expect(g('config.write_security')).toBe('allow_all');
+    expect(p('config.write_security')).toBe('allow_all');
+    // An owner-only route of the capability (pushRepoMirror) the preset lets through.
+    expect(g('git.push_other')).toBe('allow_all');
+    expect(p('projects.delete_own')).toBe('allow_all');
+    expect(g('system.backups')).toBe('allow_all');
+    // Never: API tokens, secrets, accounts, approvals, the switches, the owner's session.
+    for (const cap of [
+      'tokens.manage',
+      'secrets.write',
+      'accounts.edit',
+      'inbox.approve',
+      'safety.danger_switches',
+      'owner.terminals',
+      'safety.skip_confirmations',
+    ]) {
+      expect(g(cap), cap).toBeUndefined();
+      expect(entry(view, 'global_controller', cap).value, cap).toBe('deny');
+    }
+    expect(entry(view, 'global_controller', 'tokens.manage').owner_only).toBe(true);
+    // A project controller gets project routes only, never global ones.
+    expect(p('projects.create')).toBeUndefined();
+    expect(p('config.write_global')).toBeUndefined();
+    expect(p('system.backups')).toBeUndefined();
+
+    mdb.repos.config.put(
+      preset({
+        permissions_presets: { allow_all: until },
+        controllers: { danger_mode: true, danger_mode_until: until },
+      }),
+    );
+    view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(g('git.push_other')).toBe('allow_all');
+    expect(g('secrets.write')).toBe('danger_mode');
+    expect(entry(view, 'global_controller', 'secrets.write').widened_by).toEqual({
+      switch: 'danger_mode',
+      layer: 'global',
+      until,
+    });
+    expect(g('tokens.manage')).toBeUndefined();
+    expect(g('safety.danger_switches')).toBeUndefined();
+    expect(p('secrets.write')).toBeUndefined();
+  });
+});
+
 describe('only the owner changes permissions (VM-864 safety rule)', () => {
-  const widen = { permissions: { project_controller: { '*': 'allow' }, dev: { secrets: { read_value: 'allow' } } } };
+  const widen = { permissions: { project_controller: { '*': 'allow' }, dev: { nodes: { host_exec: 'allow' } } } };
   const until = new Date(Date.now() + 3_600_000).toISOString();
 
   it('controllers are refused on both layers, also with allow_all, allow_security_changes or danger mode on', async () => {
@@ -141,16 +261,11 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
       expect(res.status, JSON.stringify(res.body)).toBe(403);
       expect(res.body.error?.message).toMatch(/only the owner can change permissions/);
     }
-    mdb.repos.config.put({
-      controllers: {
-        allow_all: true,
-        allow_all_until: until,
-        allow_security_changes: true,
-        allow_security_changes_until: until,
-        danger_mode: true,
-        danger_mode_until: until,
-      },
-    } as never);
+    const on = {
+      permissions_presets: { allow_all: until, allow_security_changes: until },
+      controllers: { danger_mode: true, danger_mode_until: until },
+    };
+    mdb.repos.config.put(syncPresetKeys({}, on as never, 'global', Date.now()) as never);
     // Config-write under the switches works for other keys (the switches are on) …
     expect(
       (await call('PATCH', '/projects/demo/config', ctl, { workflow: { mode: 'parallel', max_dev_runs: 2 } })).status,
@@ -158,7 +273,9 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
     // … but never for permissions.
     for (const res of await tries()) expect(res.status, JSON.stringify(res.body)).toBe(403);
     const view = (await call('GET', '/permissions?project=demo', owner)).body;
-    expect(view.roles.every((r) => r.changed === 0)).toBe(true);
+    expect(entry(view, 'dev', 'nodes.host_exec')).toMatchObject({ value: 'deny', source: 'default' });
+    expect(entry(view, 'project_controller', 'nodes.exec')).toMatchObject({ value: 'deny', source: 'default' });
+    expect(view.roles.filter((r) => !r.role.endsWith('_controller')).every((r) => r.changed === 0)).toBe(true);
   });
 
   it('runs cannot write config at all; the owner can', async () => {
@@ -171,7 +288,9 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
     expect((await call('PATCH', '/projects/demo/config', owner, widen)).status).toBe(409);
     expect((await call('PATCH', '/projects/demo/config?confirm_danger=1', owner, widen)).status).toBe(200);
     const view = (await call('GET', '/permissions?project=demo', owner)).body;
-    expect(entry(view, 'project_controller', 'tokens.manage')).toMatchObject({ value: 'allow', key: '*' });
-    expect(entry(view, 'dev', 'secrets.read_value')).toMatchObject({ value: 'allow', source: 'project' });
+    expect(entry(view, 'project_controller', 'nodes.exec')).toMatchObject({ value: 'allow', key: '*' });
+    expect(entry(view, 'dev', 'nodes.host_exec')).toMatchObject({ value: 'allow', source: 'project' });
+    // Owner-only capabilities (VM-1928) stay the owner's whatever a layer says.
+    expect(entry(view, 'project_controller', 'tokens.manage')).toMatchObject({ value: 'deny', source: 'default' });
   });
 });

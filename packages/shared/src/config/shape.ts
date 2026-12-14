@@ -163,6 +163,10 @@ export const CONFIG_SHAPE: ConfigShape = {
   "cycle": {
     "max_hours": true
   },
+  "verification": {
+    "level": true,
+    "paths": true
+  },
   "require_test_verification": true,
   "merge": {
     "pre_gate": {
@@ -195,11 +199,13 @@ export const CONFIG_SHAPE: ConfigShape = {
     "wait": {
       "max_hours": true,
       "then": true
-    }
+    },
+    "pacing": true
   },
   "budget": {
     "daily_usd": true,
-    "per_run_usd": true
+    "per_run_usd": true,
+    "task_cost_outlier": true
   },
   "model_policy": {
     "rules": true
@@ -449,6 +455,12 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "digest": true,
     "digest_inbox": true,
+    "weekly_report": {
+      "enabled": true,
+      "day": true,
+      "time": true,
+      "summary": true
+    },
     "ui_url": true,
     "watchdog": {
       "enabled": true,
@@ -468,12 +480,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "controllers": {
-    "allow_approvals": true,
-    "allow_approvals_until": true,
-    "allow_security_changes": true,
-    "allow_security_changes_until": true,
-    "allow_all": true,
-    "allow_all_until": true,
     "danger_mode": true,
     "danger_mode_until": true,
     "danger_mode_node": true,
@@ -506,7 +512,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "registry": true,
       "issue_sources": true,
       "notify": true,
-      "ai": true,
       "deploy": true
     },
     "issue_intake": {
@@ -544,6 +549,11 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "activity": {
     "retention_days": true
+  },
+  "memory": {
+    "fact_review_days": true,
+    "controller_summaries": true,
+    "retired_delete_days": true
   },
   "trash": {
     "retention_days": true
@@ -600,12 +610,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     "merge": {
       "*": true
     },
-    "research": {
-      "*": true
-    },
-    "design": {
-      "*": true
-    },
     "chat": {
       "*": true
     },
@@ -632,12 +636,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     "merge": {
       "*": true
     },
-    "research": {
-      "*": true
-    },
-    "design": {
-      "*": true
-    },
     "chat": {
       "*": true
     },
@@ -650,6 +648,11 @@ export const CONFIG_SHAPE: ConfigShape = {
     "global_controller": {
       "*": true
     }
+  },
+  "permissions_presets": {
+    "allow_approvals": true,
+    "allow_security_changes": true,
+    "allow_all": true
   },
   "workflow": {
     "mode": true,

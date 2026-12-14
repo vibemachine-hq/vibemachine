@@ -37,8 +37,9 @@ describe('vibem-mcp in sessions (task 350)', () => {
     expect(ctl.schema_tokens).toBe(lean);
     // ≈ 4.4k tokens (create/update/bulk task, attachments, memory and inbox writes; VM-1892: the `why` argument of
     // VM-1767 pushed it to 4560, dropping zod's safe-integer bounds brought it back; VM-1919: VM-1910's run_profile
-    // pushed it to 4783, compacting nullable unions, long-text limits and id patterns brought it to ≈ 4.4k).
-    expect(lean).toBeLessThan(4_500);
+    // pushed it to 4783, compacting nullable unions, long-text limits and id patterns brought it to ≈ 4.4k; VM-1770:
+    // the example call in the write tools' descriptions, asked for by the owner, adds ≈ 120 → ≈ 4.6k).
+    expect(lean).toBeLessThan(4_700);
     expect(lean).toBeLessThan(toolsContextCost(allMcpTools()) / 10);
     const chat = mcp.forProject(project, 'chat');
     expect(chat.servers.map((s) => s.name)).toEqual(['vibem']);

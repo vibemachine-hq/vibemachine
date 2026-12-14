@@ -66,8 +66,11 @@ describe('bundled vibem CLI (task 227)', () => {
     // ~43 KB), ~666 KB more with VM-809's waits (run, node, provision, job, artifact wait), ~770 KB at VM-1095 (task
     // notes, duplicates, revert, chat requests, integrations, approval waits; CLI sources ~640 KB, shared ~125 KB, no
     // dependency), ~800 KB at VM-1022/VM-985 (diagnosis commands; still zod-free), split into main.mjs + chunks at
-    // VM-1127 (same total); ~900 KB at VM-1785 (direct-mode phase in `run mode`); zod would add far more.
-    expect(main.length).toBeLessThan(950_000);
+    // VM-1127 (same total); ~900 KB at VM-1785 (direct-mode phase in `run mode`); ~950 KB at VM-1946 (memory
+    // prune/supersede VM-1926/VM-1938, rights table and presets VM-1927/VM-1928, checks by path VM-1745, task add
+    // --start VM-1940; spread over the commands, CLI sources ~766 KB, shared ~160 KB, no dependency); zod would add
+    // far more.
+    expect(main.length).toBeLessThan(1_050_000);
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {

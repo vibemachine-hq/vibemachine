@@ -5,12 +5,17 @@
 // order), then the other `*.e2e.test.*` files, then vitest's size order.
 import { BaseSequencer } from 'vitest/node';
 
-/** Files measured slowest alone (VM-1490, 8-CPU node), slowest first. Keep it short; order matters, not precision. */
+/**
+ * Files measured slowest alone (VM-1490, re-measured after the VM-1932 splits; 8-CPU node), slowest first. Keep it
+ * short; order matters, not precision.
+ */
 export const KNOWN_SLOW = [
   'packages/master/test/scenarios.e2e.test.ts',
+  'packages/master/test/scenarios-lanes-conflict.e2e.test.ts',
+  'packages/master/test/scenarios-batching.e2e.test.ts',
   'packages/master/test/scenarios-lanes.e2e.test.ts',
   'packages/master/test/run-lifecycle.e2e.test.ts',
-  'packages/master/test/scenarios-chat-requests.e2e.test.ts',
+  'packages/master/test/scenarios-limits.e2e.test.ts',
   'packages/master/test/scenarios-m5.e2e.test.ts',
   'packages/master/test/run-control.e2e.test.ts',
   'packages/master/test/scenarios-pipeline-agent.e2e.test.ts',

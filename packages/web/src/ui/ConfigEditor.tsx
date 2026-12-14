@@ -15,6 +15,7 @@ import {
   displayValue,
   foldModeRows,
   guardExceptionRows,
+  verificationExceptionRows,
   inactiveAllowNote,
   keyLabel,
   configFieldErrors,
@@ -28,17 +29,19 @@ import {
 import { Card, CardHeader, SCROLL_FADE } from './kit.js';
 import { ProvenanceBadge, SettingField, type SettingContext } from './SettingField.js';
 import { useActiveInView } from './scroll.js';
+import { useSimple } from './uiMode.js';
 import { STICKY_SAVE_BAR } from './phoneBars.js';
 
 export { ProvenanceBadge } from './SettingField.js';
 
 /** 150–200 px vertical list of settings sections; a horizontal scroller on phones. */
 export function SettingsSubNav<K extends string>({
-  items,
+  items: allItems,
   value,
   onChange,
-  history,
+  history: historyHref,
   phoneSelect = false,
+  simpleKeys,
 }: {
   /** `badgeText`: the badge in words for the phone picker ("1 override"). */
   items: readonly { key: K; label: string; badge?: ReactNode; badgeText?: string }[];
@@ -51,7 +54,16 @@ export function SettingsSubNav<K extends string>({
    * strip, five of them visible).
    */
   phoneSelect?: boolean;
+  /**
+   * The sections simple mode lists (VM-1779), in `items` order; the section open now stays listed (a link to a hidden
+   * one still works). Simple mode also drops the History & undo link. Unset = every section in both modes.
+   */
+  simpleKeys?: readonly K[];
 }) {
+  const simple = useSimple();
+  const history = simple ? undefined : historyHref;
+  const items =
+    simple && simpleKeys ? allItems.filter((it) => simpleKeys.includes(it.key) || it.key === value) : allItems;
   const ref = useActiveInView<HTMLElement>(value);
   const picker = phoneSelect ? (
     <div className="flex min-w-0 items-center gap-3 md:hidden">
@@ -156,10 +168,14 @@ export function ConfigTable({
   /** A save is running: the rows' controls are disabled until the refetched document lands (VM-650). */
   saving?: boolean;
 }) {
+  // VM-1756: verification keys show under their level only where a layer sets them, unless the owner asks for all.
+  const [allVerification, setAllVerification] = useState(false);
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
   // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ; guard numbers show only
   // where a layer sets them (VM-1729: the level stands for the rest).
-  const { rows: shown, folded } = foldModeRows(guardExceptionRows(rows, pending, reveal), pending, reveal);
+  const verification = verificationExceptionRows(rows, pending, reveal, allVerification);
+  const levelFollowers = verificationExceptionRows(rows, pending, reveal).hidden;
+  const { rows: shown, folded } = foldModeRows(guardExceptionRows(verification.rows, pending, reveal), pending, reveal);
   const editRow = (path: string, edit: PendingEdit) => {
     const f = folded.get(path);
     onEdit(path, edit);
@@ -196,7 +212,29 @@ export function ConfigTable({
       </span>
     ) : null;
   };
+  const levelToggle =
+    levelFollowers > 0 ? (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline max-md:min-h-11"
+        aria-expanded={allVerification}
+        data-testid="verification-all"
+        onClick={() => setAllVerification((v) => !v)}
+      >
+        {allVerification
+          ? 'Show only the exceptions'
+          : `Show all verification settings (${levelFollowers} follow the level)`}
+      </button>
+    ) : null;
   const hintOf = (r: ConfigRow): ReactNode => {
+    if (r.path === 'verification.level' && levelToggle) {
+      return (
+        <>
+          {hints?.[r.path]}
+          {levelToggle}
+        </>
+      );
+    }
     const hint = hints?.[r.path] ?? modeHint(r);
     const note = inactiveNote(r);
     return note ? (

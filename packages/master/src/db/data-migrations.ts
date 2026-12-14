@@ -40,6 +40,13 @@ import {
 import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../integrations/mcp-modes-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
+import { migrateRunSummaries, RUN_SUMMARIES_MIGRATION_ID, runSummariesNeeded } from '../runs/summary-migration.js';
+import {
+  migrateVerificationLevel,
+  VERIFICATION_LEVEL_MIGRATION_ID,
+  verificationLevelNeeded,
+} from '../config/verification-level-migration.js';
+import { migrateUiMode, UI_MODE_MIGRATION_ID, uiModeMigrationNeeded } from '../preferences/service.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -192,6 +199,40 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: aiRunModesNeeded,
     up: (db) => {
       migrateAiRunModes(db);
+    },
+  },
+  {
+    // VM-1925 (VM-1762): worker runs keep their summary on the run; the ones in memory move there, with one notice.
+    id: RUN_SUMMARIES_MIGRATION_ID,
+    title: 'Run summaries of dev, test, merge, research and design runs move from memory onto their runs',
+    infrastructure: false,
+    tables: ['memories', 'runs'],
+    needed: runSummariesNeeded,
+    up: (db) => {
+      migrateRunSummaries(db);
+    },
+  },
+  {
+    // VM-1756: the verification keys of every stored layer move to its nearest verification level, with one notice.
+    // Once, not on every read: the keys stay valid as the level's exceptions.
+    id: VERIFICATION_LEVEL_MIGRATION_ID,
+    title: 'Verification settings become a verification level (quick, standard or thorough)',
+    infrastructure: false,
+    tables: ['config', 'projects'],
+    needed: verificationLevelNeeded,
+    up: (db) => {
+      migrateVerificationLevel(db);
+    },
+  },
+  {
+    // VM-1779: a new install starts in simple mode; an install from before it (it has projects) keeps expert mode.
+    id: UI_MODE_MIGRATION_ID,
+    title: 'Installs from before simple mode keep the expert interface',
+    infrastructure: false,
+    tables: ['preferences'],
+    needed: (db) => uiModeMigrationNeeded(db.repos),
+    up: (db) => {
+      migrateUiMode(db.repos);
     },
   },
 ];

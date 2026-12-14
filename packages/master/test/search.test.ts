@@ -142,17 +142,18 @@ describe('GET /search', () => {
     expect(devHits.length).toBeGreaterThan(0);
     expect(devHits.every((i) => i.project_id === music.id && (i.type === 'task' || i.type === 'memory'))).toBe(true);
     expect((await call('GET', '/search?q=conflict&project=other', undefined, dev)).status).toBe(403);
-    const research = mdb.repos.runs.create({
+    // A chat reads the project inbox (research runs did until VM-1890: they have the dev role).
+    const chat = mdb.repos.runs.create({
       project_id: music.id,
-      mode: 'research',
+      mode: 'chat',
       provider: 'claude',
       model: 'm',
       effort: 'low',
       status: 'running',
     });
-    const researchHits = await search('q=conflict', tokens.create({ scope: `run:${research.id}` }).secret);
-    expect(researchHits.some((i) => i.type === 'inbox')).toBe(true);
-    expect(researchHits.every((i) => i.project_id === music.id)).toBe(true);
+    const chatHits = await search('q=conflict', tokens.create({ scope: `run:${chat.id}` }).secret);
+    expect(chatHits.some((i) => i.type === 'inbox')).toBe(true);
+    expect(chatHits.every((i) => i.project_id === music.id)).toBe(true);
     expect(other.slug).toBe('other');
   });
 

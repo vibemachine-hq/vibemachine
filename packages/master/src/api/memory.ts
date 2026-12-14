@@ -37,7 +37,8 @@ export function registerMemoryRoutes(
         query,
       ),
     );
-    const searched = query.q !== undefined && query.q.trim() !== '';
+    // A search and the review queue (VM-1764) are ranked; plain lists newest first.
+    const searched = (query.q !== undefined && query.q.trim() !== '') || Boolean(query.review);
     const page = pageList(
       ranked.filter((r) => kept.has(r.memory)),
       { ...query, filter: undefined },
@@ -52,6 +53,9 @@ export function registerMemoryRoutes(
   registerRoute(api, routes.createMemory, deps, ({ params, body, principal }) =>
     memory.create(project(params.id), body, who(principal)),
   );
+  registerRoute(api, routes.similarMemory, deps, ({ params, query }) => ({
+    items: memory.similarDecisions(project(params.id).id, query),
+  }));
   registerRoute(api, routes.getMemory, deps, ({ params }) => memory.load(params.id));
   registerRoute(api, routes.updateMemory, deps, ({ params, body, principal, expectVersion }) =>
     memory.update(expectVersion(memory.load(params.id)), body, who(principal)),
@@ -60,6 +64,15 @@ export function registerMemoryRoutes(
     memory.delete(expectVersion(memory.load(params.id)), who(principal));
     return { ok: true as const };
   });
+  registerRoute(api, routes.supersedeMemory, deps, ({ params, body, principal }) => ({
+    items: memory.supersede(memory.load(params.id), body.ids, who(principal)),
+  }));
+  registerRoute(api, routes.confirmMemory, deps, ({ params, principal }) =>
+    memory.confirm(memory.load(params.id), who(principal)),
+  );
+  registerRoute(api, routes.pruneMemory, deps, ({ params, body, principal }) =>
+    memory.prune(project(params.id), body, who(principal)),
+  );
   registerRoute(api, routes.exportMemory, deps, async ({ params, principal }) => {
     try {
       return await memory.export(project(params.id), who(principal));

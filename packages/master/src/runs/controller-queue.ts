@@ -114,6 +114,8 @@ export function nextCheckIn(held: readonly Pick<ControllerPendingMessage, 'limit
 export interface ControllerDelivery {
   run: Run | null;
   queued: { until: string | null; reason: string; note: string; count: number } | null;
+  /** Dropped for the limit instead of held (`skip_if_limited`, VM-1939). */
+  skipped?: ControllerLimit;
 }
 
 /** The text kept for a held message: its files are not kept while it waits (only their names). */

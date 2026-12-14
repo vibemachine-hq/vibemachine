@@ -127,7 +127,7 @@ export function scopeAllows(grant: Grant, scopes: RouteDef['scopes']): boolean {
 /**
  * Authorises a request (SPEC §12, API.md scope letters). `grant` is null for anonymous callers; `target` is only
  * consulted for project-confined grants. Throws 401/403/404 HttpErrors. `allowAll` (task VM-290) decides whether a
- * controller passes an owner-only route under `controllers.allow_all`; returns true when the call passed that way.
+ * controller passes an owner-only route under the `allow_all` preset; returns true when the call passed that way.
  */
 export function authorize(
   grant: Grant | null,
@@ -145,6 +145,8 @@ export function authorize(
     crossProject?: () => boolean;
     /** `details` of the 403 for an owner-only route (VM-1419: the refused call, see `ownerOnlyDetails`). */
     ownerOnly?: () => JsonObject;
+    /** The route's capability (VM-1942): a refusal by scope names it (`needs permission nodes.inspect`). */
+    capability?: string;
   } = {},
 ): boolean {
   if (route.scopes.includes('public')) return false;
@@ -163,11 +165,15 @@ export function authorize(
   if (!permission && !scopeAllows(grant, route.scopes)) {
     viaAllowAll = grant.kind === 'controller' && route.scopes.includes('owner') && (opts.allowAll?.() ?? false);
     if (!viaAllowAll) {
-      const details = route.scopes.includes('owner') ? opts.ownerOnly?.() : undefined;
+      const owner = route.scopes.includes('owner') ? opts.ownerOnly?.() : undefined;
+      const cap = opts.capability;
+      // VM-1942: the refusal names the capability the caller's role lacks, so it can be asked for (permissions.<role>).
+      const why = [owner ? 'owner only' : null, cap ? `needs permission ${cap}` : null].filter(Boolean).join('; ');
+      const details = owner || cap ? { ...owner, ...(cap ? { capability: cap } : {}) } : undefined;
       throw new HttpError(
         403,
         'forbidden',
-        `this endpoint is not available to ${grant.kind} tokens${details ? ' (owner only)' : ''}`,
+        `this endpoint is not available to ${grant.kind} tokens${why ? ` (${why})` : ''}`,
         details,
       );
     }

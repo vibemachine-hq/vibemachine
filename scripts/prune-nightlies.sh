@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Prunes old nightly pre-releases (task VM-1476, the prerelease job of .github/workflows/images.yml, docs/RELEASING.md).
 #   [DRY_RUN=1] [VIBEM_NIGHTLY_KEEP=14] scripts/prune-nightlies.sh
-# Keeps the newest VIBEM_NIGHTLY_KEEP nightlies (X.Y.Z-nightly.YYYYMMDD, by version) and deletes every older one: the
+# Keeps the newest VIBEM_NIGHTLY_KEEP nightlies (X.Y.Z-nightly.YYYYMMDD[.N], by version;
+# a day's later .N pre-releases count one each, VM-1949) and deletes every older one: the
 # GitHub pre-release together with its git tag (`gh release delete --cleanup-tag`), a nightly tag without a release
 # (from before VM-1476) as a tag. Releases, release candidates and their tags are never touched; neither are the
 # images on GHCR. Needs `gh` (GH_TOKEN, GH_REPO) and a git checkout whose `origin` may push tags.

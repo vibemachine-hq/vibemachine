@@ -104,6 +104,11 @@ export const ERROR_CODES = [
    * repeat with `allow_duplicate: true` (CLI `--allow-duplicate`) to create it anyway.
    */
   'possible_duplicate',
+  /**
+   * A run or controller filed a bug/test task naming the same test as an open, in-review or recently done task (409,
+   * task VM-1898): `details {candidates[…]}`; note the existing task or repeat with `not_duplicate: true`.
+   */
+  'similar_tasks',
   /** Run limits saved in a config patch that no online node fits (422, task VM-117); `?force=1` saves with a warning. */
   'no_node_fits',
   /**

@@ -94,10 +94,10 @@ describe('project templates', () => {
     expect(files.get('.gitignore')).toContain('.venv/');
     expect(files.get('.vibemachine/rules.md')).toContain('# Py App — agent rules');
     const cfg = await config('py-app');
-    expect(cfg.prompt_builder.dev.verification).toBe('targeted');
+    expect(cfg.verification.level).toBe('standard');
     // The template's run instructions are the project's dev rules (VM-1735).
     expect(db.repos.prompts.getByName(res.body.id, 'rules.dev')?.body).toMatch(/uv run pytest/);
-    expect(cfg.prompt_builder.dev).not.toHaveProperty('extra');
+    expect(cfg.prompt_builder?.dev).toBeUndefined();
     expect(db.repos.milestones.list(res.body.id).map((m) => m.title)).toEqual(['Skeleton', 'First feature']);
     const events = db.repos.events.list({ project_id: res.body.id, limit: 50 });
     expect(events.find((e) => e.type === 'project.template_applied')?.data).toMatchObject({

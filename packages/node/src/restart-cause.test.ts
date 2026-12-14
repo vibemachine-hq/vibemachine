@@ -122,6 +122,32 @@ describe('diagnostic report of a fatal error (VM-602)', () => {
     expect(notePreviousExit(dir, { memoryLimitMb: 512 })).toMatchObject({ cause: 'killed' });
   });
 
+  it('names the live heap by allocation site the previous process wrote near the limit (VM-1917)', () => {
+    notePreviousExit(dir, { now: () => Date.now() - 60_000 });
+    const sites = {
+      at: '2026-12-14T04:12:30.000Z',
+      heap_live_mb: 640,
+      heap_limit_mb: 780,
+      threshold: 0.8,
+      sites: [
+        { site: 'readline ← pump (runs.js:42)', mb: 310 },
+        { site: 'stringify ← send (agent.js:1730)', mb: 120.5 },
+        { site: 'parse ← parse (claude.js:88)', mb: 40 },
+        { site: 'other', mb: 1 },
+      ],
+    };
+    writeFileSync(join(dir, 'heap-sites.20261214T041230000Z.json'), JSON.stringify(sites));
+    const file = join(dir, 'report.20261214.041246.7.0.001.json');
+    writeFileSync(file, report());
+    const exit = notePreviousExit(dir, { memoryLimitMb: 1024 });
+    expect(exit!.detail).toBe(
+      'the previous node process died of a fatal error: JavaScript heap out of memory (heap 379 of 384 MB used; ' +
+        'old 363 MB, large object 15 MB; RSS 450 MB); live heap by allocation site at 640 MB (2026-12-14T04:12:30.000Z): ' +
+        'readline ← pump (runs.js:42) 310 MB, stringify ← send (agent.js:1730) 120.5 MB, parse ← parse (claude.js:88) 40 MB' +
+        ` — report ${file}`,
+    );
+  });
+
   it('keeps the newest reports only; one older than the previous start is not its cause', () => {
     mkdirSync(dir, { recursive: true });
     const old = Date.now() / 1000 - 3600;

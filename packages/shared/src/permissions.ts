@@ -14,6 +14,8 @@ import {
   type PermissionValue as ValueName,
 } from './permissions-catalog.js';
 
+import { DANGER_SWITCHES } from './config/danger.js';
+
 export * from './permissions-catalog.js';
 
 export const PermissionRole = z.enum(PERMISSION_ROLES);
@@ -40,12 +42,26 @@ export const PermissionEntryView = z.object({
   group: z.string(),
   label: z.string(),
   danger: z.boolean(),
+  /** Owner-only (VM-1928): no layer or preset changes it. */
+  owner_only: z.literal(true).optional(),
   value: PermissionValue,
   source: z.enum(['default', 'global', 'project']),
   key: z.string().nullable(),
   default: PermissionValue,
   /** When the deciding key expires (`permissions_until`, VM-900). */
   until: z.string().optional(),
+  /**
+   * The danger preset whose key decides this controller value (VM-1928: an `allow` until the preset's expiry), or
+   * danger mode opening a shipped default that is not `allow` (VM-1927): which switch, the config layer that turned it
+   * on and when it reverts (null = no expiry). View only.
+   */
+  widened_by: z
+    .object({
+      switch: z.enum(DANGER_SWITCHES),
+      layer: z.enum(['global', 'project']),
+      until: z.string().nullable(),
+    })
+    .optional(),
 });
 
 /**
@@ -65,7 +81,8 @@ export const PermissionUntilDoc = z.record(z.string(), z.iso.datetime({ offset: 
 
 /** A run's permissions as fixed at its start (`Run.stamps.permissions`, task VM-900). */
 export const RunPermissionsStamp = z.object({
-  role: PermissionRole,
+  /** A stamp of a run recorded as research/design (before VM-1839) reads as dev: the roles went (VM-1890). */
+  role: z.preprocess((v) => (v === 'research' || v === 'design' ? 'dev' : v), PermissionRole),
   /** When they were fixed (dispatch). */
   at: z.string(),
   /** The role's documents of the global and project layers then (null = none). */

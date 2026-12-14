@@ -9,6 +9,7 @@ import {
   guardExceptionRows,
   inactiveAllowNote,
   type ConfigRow,
+  verificationExceptionRows,
   type PendingEdit,
 } from './config.js';
 
@@ -72,6 +73,33 @@ describe('foldModeRows (VM-1682)', () => {
   });
 });
 
+describe('one finish timeout (VM-1739)', () => {
+  const limits = (merge = 30) =>
+    MODES.flatMap((m) => [
+      row(`modes.${m}.max_run_minutes`, { dev: 120, test: 60, merge: 30 }[m]),
+      row(
+        `modes.${m}.finish_timeout_minutes`,
+        m === 'merge' ? merge : 30,
+        m === 'merge' && merge !== 30 ? 'global' : 'default',
+      ),
+    ]);
+
+  it('folds only the finish limit into one row; the run lengths stay per mode', () => {
+    expect(foldModeRows(limits()).rows.map((r) => [r.path, r.value])).toEqual([
+      ['modes.dev.max_run_minutes', 120],
+      ['modes.default.finish_timeout_minutes', 30],
+      ['modes.test.max_run_minutes', 60],
+      ['modes.merge.max_run_minutes', 30],
+    ]);
+  });
+
+  it('a mode with its own limit shows as the exception; editing the one value writes the default', () => {
+    expect(foldModeRows(limits(10)).rows.map((r) => r.path)).toContain('modes.merge.finish_timeout_minutes');
+    const edit = new Map<string, PendingEdit>([['modes.default.finish_timeout_minutes', { kind: 'set', value: 45 }]]);
+    expect(buildPatch(edit)).toEqual({ modes: { default: { finish_timeout_minutes: 45 } } });
+  });
+});
+
 describe('ConfigTable with folded groups (VM-1682)', () => {
   const render = (rows: ConfigRow[], pending = new Map<string, PendingEdit>()) =>
     renderToString(
@@ -125,6 +153,53 @@ describe('ConfigTable with folded groups (VM-1682)', () => {
     expect(html).toContain('API calls per test run');
     expect(html).not.toContain('API calls per dev run');
     expect(html).not.toContain('per controller session');
+  });
+});
+
+describe('the verification level and its exceptions (VM-1756)', () => {
+  const render = (rows: ConfigRow[]) =>
+    renderToString(
+      <MemoryRouter>
+        <ConfigTable
+          rows={rows}
+          layer="project"
+          pending={new Map()}
+          selected={null}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+  const rows = [
+    row('verification.level', 'quick', 'project'),
+    row('prompt_builder.dev.verification', 'minimal'),
+    row('prompt_builder.dev.ui_checks', 'changed_pages', 'project'),
+    row('merge.pre_gate.commands', []),
+    row('cycle.max_hours', 4),
+  ];
+
+  it('shows the level, the keys a layer sets and other keys; the rest follow the level', () => {
+    const r = verificationExceptionRows(rows);
+    expect(r.rows.map((x) => x.path)).toEqual([
+      'verification.level',
+      'prompt_builder.dev.ui_checks',
+      'cycle.max_hours',
+    ]);
+    expect(r.hidden).toBe(2);
+    // All of them on request, a pending edit or a deep link.
+    expect(verificationExceptionRows(rows, new Map(), null, true).rows).toHaveLength(5);
+    const pending = new Map<string, PendingEdit>([['merge.pre_gate.commands', { kind: 'set', value: ['pnpm test'] }]]);
+    expect(verificationExceptionRows(rows, pending, 'prompt_builder.dev.verification').hidden).toBe(0);
+    // A list without the level's row (search, another section) hides nothing.
+    expect(verificationExceptionRows(rows.slice(1)).hidden).toBe(0);
+  });
+
+  it('renders the level with a toggle that lists every verification setting', () => {
+    const html = render(rows);
+    expect(html).toContain('Verification level');
+    expect(html).toContain('Show all verification settings (2 follow the level)');
+    expect(html).not.toContain('Pre-merge gate commands');
   });
 });
 

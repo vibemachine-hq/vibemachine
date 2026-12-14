@@ -1269,6 +1269,13 @@ export function triStateValue(choice: string): boolean | null {
   return choice === '' ? null : choice === 'on';
 }
 
+/** An optional feature's value that counts as off (VM-1740): unset, empty text, list or object, or a switch off. */
+export function featureOff(value: unknown): boolean {
+  if (value === null || value === undefined || value === false || value === '') return true;
+  if (Array.isArray(value)) return value.length === 0;
+  return typeof value === 'object' && Object.keys(value).length === 0;
+}
+
 /** The widget of one setting (`data-control` = the metadata control kind). */
 export function SettingInput({
   path,
@@ -1290,6 +1297,27 @@ export function SettingInput({
   const nullable = settingNullable(path);
   const nullLabel = meta.nullLabel ?? 'not set';
   const fromText = (v: string) => onChange(v === '' && nullable ? null : v);
+  // An optional feature while off (VM-1740): one line instead of its form until it is turned on.
+  const [opened, setOpened] = useState(false);
+  const toggled = nullable && !EMPTY_IS_NULL.has(c.kind) && c.kind !== 'switch';
+  if (meta.feature && !opened && featureOff(value)) {
+    return (
+      <span data-control={c.kind} data-feature="off" className="flex min-h-8 min-w-0 items-center gap-2">
+        <span className="text-[12px] text-tx3">Off</span>
+        <Button
+          label={`Turn on ${label}`}
+          disabled={!!disabled}
+          onClick={() => {
+            if (toggled) onChange(firstValue(c, valueAtPath(DEFAULT_CONFIG, path)));
+            else if (c.kind === 'switch') onChange(true);
+            else setOpened(true);
+          }}
+        >
+          Turn on
+        </Button>
+      </span>
+    );
+  }
   let widget: ReactNode;
   switch (c.kind) {
     case 'switch':
@@ -1566,7 +1594,7 @@ export function SettingInput({
   }
   const grow = GROW_KINDS.has(c.kind) ? 'flex-1 basis-56' : '';
   // A nullable key whose control cannot express "empty": an explicit on/off in front (off = null).
-  if (nullable && !EMPTY_IS_NULL.has(c.kind) && c.kind !== 'switch') {
+  if (toggled) {
     const on = value !== null && value !== undefined;
     const dflt = valueAtPath(DEFAULT_CONFIG, path);
     return (
@@ -1784,7 +1812,11 @@ export function SettingField({
               {source === 'project' ? (
                 <span className="text-blue">overridden here</span>
               ) : inheritHref ? (
-                <Link to={inheritHref(row.path)} className="text-tx3 hover:text-tx hover:underline">
+                // Phones: padded, so the value control under it does not cover its 44 px hit area (VM-1900).
+                <Link
+                  to={inheritHref(row.path)}
+                  className="text-tx3 hover:text-tx hover:underline max-md:inline-block max-md:py-2"
+                >
                   inherited from platform →
                 </Link>
               ) : (

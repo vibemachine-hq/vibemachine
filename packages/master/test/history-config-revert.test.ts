@@ -78,10 +78,10 @@ describe('history revert of config (VM-603)', () => {
     expect(byOwner.status, JSON.stringify(byOwner.body)).toBe(403);
     expect(byOwner.body.error?.message).toMatch(/danger switches are turned on only with the owner password/);
     expect(byOwner.body.error?.message).toMatch(/a revert may only turn them off/);
-    // A controller never writes controllers.* at all.
+    // A controller never writes the presets' markers at all.
     const byController = await revert(onVersion, globalCtl);
     expect(byController.status).toBe(403);
-    expect(byController.body.error?.message).toMatch(/only the owner can change controllers/);
+    expect(byController.body.error?.message).toMatch(/only the owner can change permissions_presets/);
     expect(await active()).toEqual([]);
 
     // Turning one off by a revert is fine (the owner reverts to the version before it was on).

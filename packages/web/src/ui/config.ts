@@ -4,7 +4,13 @@
  * layer) turned into one JSON Merge Patch of the layer (`null` removes a key, `{"$null": true}`
  * stores null).
  */
-import { allowListActive, settingMeta, type ConfigDocument, type NetworkPolicy } from '@vibem/shared';
+import {
+  allowListActive,
+  settingMeta,
+  VERIFICATION_KEYS,
+  type ConfigDocument,
+  type NetworkPolicy,
+} from '@vibem/shared';
 import { EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
@@ -84,8 +90,8 @@ export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
   { key: 'other', label: 'Other', prefixes: null },
 ];
 
-/** Keys changed only through the Danger zone (password-confirmed, auto-revert). */
-export const READ_ONLY_PREFIXES = ['controllers'] as const;
+/** Keys changed only through the Danger zone (password-confirmed, auto-revert; the presets VM-1929). */
+export const READ_ONLY_PREFIXES = ['controllers', 'permissions_presets'] as const;
 
 function under(path: string, prefix: string): boolean {
   return path === prefix || path.startsWith(`${prefix}.`);
@@ -362,6 +368,27 @@ export function guardExceptionRows(
   );
 }
 
+const VERIFICATION = new Set<string>(VERIFICATION_KEYS);
+
+/**
+ * The verification level and its exceptions (VM-1756): a verification key no layer sets follows the level and is left
+ * out unless `all` asks for every one ("Show all verification settings"); one a layer sets, a pending edit or a
+ * deep-linked row stays. Only in a list that holds the level's row. Returns the rows and how many it left out.
+ */
+export function verificationExceptionRows(
+  rows: readonly ConfigRow[],
+  pending: ReadonlyMap<string, PendingEdit> = new Map(),
+  reveal: string | null = null,
+  all = false,
+): { rows: ConfigRow[]; hidden: number } {
+  // Only beside the level's own row: a list without it (a search, another section) shows every key.
+  if (!rows.some((r) => r.path === 'verification.level')) return { rows: [...rows], hidden: 0 };
+  const kept = rows.filter(
+    (r) => all || !VERIFICATION.has(r.path) || r.source !== 'default' || pending.has(r.path) || r.path === reveal,
+  );
+  return { rows: kept, hidden: rows.length - kept.length };
+}
+
 /** A per-mode key folded into its default (VM-1682): the modes that equal it, offered as "+ exception". */
 export interface FoldedDefault {
   /** `<group>.<mode>[.<key>]` rows that equal the default and are not shown. */
@@ -398,6 +425,8 @@ export function foldModeRows(
       const rest = r.path.slice(g.path.length + 1);
       const mode = rest.split('.')[0]!;
       if (!g.modes.includes(mode)) continue;
+      // A keyed group (VM-1739: `modes`) folds only its listed keys; the others stay one row per mode.
+      if (g.keys && !g.keys.includes(rest.slice(mode.length + 1))) continue;
       const key = `${g.path}.${MODE_DEFAULT_KEY}${rest.slice(mode.length)}`;
       sets.set(key, [...(sets.get(key) ?? []), { mode, row: r }]);
       keyOf.set(r.path, key);

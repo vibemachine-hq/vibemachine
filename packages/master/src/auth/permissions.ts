@@ -15,6 +15,14 @@
  */
 import {
   capability as capabilityOf,
+  dangerActive,
+  dangerModeOpens,
+  resolveConfig,
+  routes,
+  type Config,
+  type ConfigOverrides,
+  type DangerSwitch,
+  type RouteDef,
   permissionRoleOf,
   resolvePermission,
   type PermissionEntry,
@@ -29,6 +37,8 @@ import type { Repositories } from '../db/index.js';
 import { askApproved } from './ask-context.js';
 import { HttpError } from '../errors.js';
 import { projectConfigOf } from '../runs/side-modes.js';
+import { ROUTE_CAPABILITIES } from './permission-routes.js';
+import { presetOfEntry, type PresetSwitch } from './presets.js';
 import type { Grant } from './tokens.js';
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
@@ -45,7 +55,11 @@ export interface PermissionSubject {
 export type PermissionRepos = Pick<Repositories, 'config' | 'projects' | 'runs'>;
 
 export class PermissionService {
-  constructor(private readonly repos: PermissionRepos) {}
+  /** `now`: the clock expiries (`permissions_until`, VM-900; danger presets, VM-1928) are measured with. */
+  constructor(
+    private readonly repos: PermissionRepos,
+    private readonly now: () => number = Date.now,
+  ) {}
 
   /** The role of a grant; null for the owner, nodes, join tokens and runs of an unknown mode. */
   subjectOf(grant: Grant | null | undefined): PermissionSubject | null {
@@ -110,9 +124,10 @@ export class PermissionService {
           global: s.until.global ? { [s.role]: s.until.global } : undefined,
           project: s.until.project ? { [s.role]: s.until.project } : undefined,
         },
+        now: this.now(),
       };
     }
-    return liveLayers(this.repos, subject.project ?? targetProject ?? null);
+    return { ...liveLayers(this.repos, subject.project ?? targetProject ?? null), now: this.now() };
   }
 
   /**
@@ -191,6 +206,15 @@ export class PermissionService {
   }
 
   /**
+   * The preset that opened `entry` for a subject (VM-1928): the danger switch whose preset wrote the deciding key;
+   * null for keys of the owner's own and for defaults.
+   */
+  presetOf(subject: PermissionSubject, entry: PermissionEntry, targetProject?: string | null): PresetSwitch | null {
+    if (entry.source === 'default' || subject.snapshot) return null;
+    return presetOfEntry(entry, layerDocOf(this.repos, entry.source, subject.project ?? targetProject ?? null));
+  }
+
+  /**
    * The finer service rules in one call: an explicit allow → true, an explicit deny → 403, else `legacy` (the existing
    * rule, equal to the shipped default).
    */
@@ -266,4 +290,83 @@ export function explicitPermission(
   const grant = request.principal?.grant;
   if (!p || !grant || grant.kind === 'owner') return undefined;
   return p.overrideFor(p.subjectOf(grant), capability, targetProject);
+}
+
+/** What a danger switch or preset widens: the switch, the layer that turned it on and its auto-revert time (VM-1927). */
+export interface PermissionWidening {
+  switch: DangerSwitch;
+  layer: 'global' | 'project';
+  until: string | null;
+}
+
+const dangerModeCaps = new Map<string, ReadonlySet<string>>();
+
+/**
+ * The capabilities danger mode opens for the global controller (VM-1927; danger mode keeps its own path until
+ * VM-1929): the security keys and gates, plus those of owner-only routes its never-list lets through.
+ */
+function dangerModeCapabilities(): ReadonlySet<string> {
+  const hit = dangerModeCaps.get('gc');
+  if (hit) return hit;
+  const out = new Set<string>(['config.write_security', 'safety.gates_edit', 'safety.approval_channels']);
+  for (const [op, cap] of Object.entries(ROUTE_CAPABILITIES)) {
+    const route = (routes as Record<string, RouteDef | undefined>)[op];
+    if (!route || !cap) continue;
+    const own = route.scopes as readonly string[];
+    if (!own.includes('owner') || own.includes('controller') || own.includes('global_controller')) continue;
+    if (dangerModeOpens(route)) out.add(cap);
+  }
+  dangerModeCaps.set('gc', out);
+  return out;
+}
+
+/**
+ * How a capability of a controller role is widened now (VM-1927/1928), for the rights table: the preset that wrote
+ * its deciding key (`allow` until the preset's expiry), else danger mode on a shipped default that is not `allow`
+ * (global controller only).
+ */
+export function wideningOf(
+  repos: Pick<PermissionRepos, 'config' | 'projects'>,
+  entry: PermissionEntry,
+  project: string | null,
+  nowMs: number,
+): PermissionWidening | null {
+  if (entry.role !== 'global_controller' && entry.role !== 'project_controller') return null;
+  if (entry.source !== 'default') {
+    const doc = layerDocOf(repos, entry.source, project);
+    const sw = presetOfEntry(entry, doc);
+    if (!sw) return null;
+    // Danger mode's own `allow_all` preset (VM-1929) names danger mode, unless the owner's preset has the same end.
+    const d = doc as
+      { controllers?: Record<string, unknown>; permissions_presets?: Record<string, unknown> } | undefined;
+    const viaMode =
+      sw === 'allow_all' &&
+      d?.controllers?.danger_mode === true &&
+      d.controllers.danger_mode_until === entry.until &&
+      d.permissions_presets?.allow_all !== entry.until;
+    return { switch: viaMode ? 'danger_mode' : sw, layer: entry.source, until: entry.until ?? null };
+  }
+  if (entry.role !== 'global_controller' || entry.value === 'allow') return null;
+  if (!dangerModeCapabilities().has(entry.capability)) return null;
+  let config: Config;
+  try {
+    config = resolveConfig({ global: (repos.config.get()?.data ?? {}) as ConfigOverrides }).config;
+  } catch {
+    return null;
+  }
+  if (!dangerActive(config, 'danger_mode', nowMs)) return null;
+  return { switch: 'danger_mode', layer: 'global', until: config.controllers.danger_mode_until ?? null };
+}
+
+/** The raw document of a config layer (the global one, or a project's overrides). */
+export function layerDocOf(
+  repos: Pick<PermissionRepos, 'config' | 'projects'>,
+  layer: 'global' | 'project',
+  project: string | null,
+): unknown {
+  return layer === 'global'
+    ? repos.config.get()?.data
+    : project
+      ? repos.projects.get(project)?.config_overrides
+      : undefined;
 }

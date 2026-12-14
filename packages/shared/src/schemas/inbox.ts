@@ -46,6 +46,12 @@ export const INBOX_TYPES = [
    */
   'digest',
   /**
+   * The weekly report of a project (task VM-1778): built by code once a week at `notifications.weekly_report` from the
+   * project's tasks, milestones, usage and memory; low urgency, one option `read` (the default), resolves itself after
+   * 7 days or when the project's next report arrives.
+   */
+  'report',
+  /**
    * A non-blocking notice (task VM-882): a heads-up or information from a run or controller that nobody has to answer
    * (`vibem notice`). Low urgency, one option `ok`; never sent into a controller session, no push, not a "Needs you"
    * item; resolves itself after `NOTICE_TTL_DAYS`.
@@ -409,6 +415,34 @@ export const HEALTH_ACK_QUIET_MINUTES = 24 * 60;
 /** One-shot health items (no recovery condition, e.g. a run a guard stopped) resolve as expired after 7 days. */
 export const HEALTH_ONE_SHOT_DAYS = 7;
 export const HEALTH_EXPIRED_OPTION = 'expired';
+
+/**
+ * A health item's episode bookkeeping (VM-1619, VM-1760: one live status per cause), kept as a hidden marker in its
+ * context: how often the cause came back in this item, when the current occurrence started, when it last recovered
+ * (null while open) and when its check last saw it (null in markers before VM-1760).
+ */
+export interface HealthEpisode {
+  count: number;
+  since: string;
+  resolved: string | null;
+  last_seen: string | null;
+}
+
+/** The marker (`hideMarkers` hides it like every `<!-- vibem-… -->`). */
+export const HEALTH_EPISODE_MARKER = /\n*<!-- vibem-episode (\d+) ([0-9TZ:.-]+) ([0-9TZ:.-]+|-)(?: ([0-9TZ:.-]+))? -->/;
+
+/** The episode of a health item; an item without a marker is its first occurrence, seen when it was created. */
+export function healthEpisode(item: Pick<InboxItem, 'context' | 'created_at'>): HealthEpisode {
+  const m = HEALTH_EPISODE_MARKER.exec(item.context);
+  if (!m) return { count: 1, since: item.created_at, resolved: null, last_seen: null };
+  return { count: Number(m[1]), since: m[2]!, resolved: m[3] === '-' ? null : m[3]!, last_seen: m[4] ?? null };
+}
+
+/** The context with the episode's marker set (replacing an older one), cut to the context limit. */
+export function withHealthEpisode(context: string, e: HealthEpisode): string {
+  const marker = `<!-- vibem-episode ${e.count} ${e.since} ${e.resolved ?? '-'}${e.last_seen ? ` ${e.last_seen}` : ''} -->`;
+  return `${context.replace(HEALTH_EPISODE_MARKER, '').slice(0, 65_536 - marker.length - 2)}\n\n${marker}`;
+}
 
 /** `POST /inbox/acknowledge` (task VM-447): "Got it" for several health items at once. */
 export const InboxAcknowledgeRequest = named(

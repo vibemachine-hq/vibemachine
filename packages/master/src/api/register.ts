@@ -8,10 +8,11 @@ import {
   type PermissionEntry,
   type RouteDef,
 } from '@vibem/shared';
+import { validationIssues } from './validation-issues.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
+import { authorize, resolveTarget, scopeAllows, type AccessTarget } from '../auth/authorize.js';
 import { ownerOnlyDetails, withOwnerOnlyCall } from '../auth/owner-only-call.js';
 import type { RefusedCall } from '../runs/owner-only-cards.js';
 import { withAskApproval } from '../auth/ask-context.js';
@@ -92,10 +93,8 @@ function parse<S extends z.ZodType>(schema: S | undefined, value: unknown, where
   if (!schema) return undefined;
   const res = schema.safeParse(value ?? (where === 'body' ? {} : value));
   if (!res.success) {
-    const issues = res.error.issues.map((i) => ({
-      path: [where, ...i.path.map(String)].join('.'),
-      message: i.message,
-    }));
+    // VM-1770: the exact path and what is expected there (allowed keys, required fields, union types).
+    const issues = validationIssues(res.error.issues, where, schema, value);
     throw new HttpError(400, 'validation_failed', `invalid request ${where}`, issues);
   }
   return res.data;
@@ -172,22 +171,32 @@ export function registerRoute<R extends RouteDef>(
       const t = lazyTarget();
       return t.kind === 'project' ? t.id : null;
     };
+    const skipsConfirmation = () => {
+      if (!permissions || grant?.kind !== 'controller') return false;
+      const allowed = (cap: string) => permissions.override(subjectOf(), cap, targetProject())?.allowed === true;
+      return allowed('safety.skip_confirmations') || (!!allowAll?.dangerMode(grant) && allowed('inbox.approve'));
+    };
     // A capability set to `ask` on the way (VM-899): the call needs the owner's confirmation below.
     let askEntry: PermissionEntry | undefined;
-    const viaAllowAll = authorize(grant, route, lazyTarget, {
+    // The explicit value of the route's capability for the caller, when it decided (VM-898).
+    let decidedBy: PermissionEntry | undefined;
+    const viaDanger = authorize(grant, route, lazyTarget, {
       invalidToken: request.invalidToken,
+      ...(capability ? { capability } : {}),
       // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
       ownerOnly: () => ({
         ...ownerOnlyDetails(route.operationId, route.method, request.url, request.body, request.server.redactor),
         actor: actorOf(request.principal),
       }),
-      allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
+      // Danger mode (VM-472): the global controller passes owner-only routes but its never-list.
+      allowAll: () => allowAll?.opens(grant, route) ?? false,
       // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
       ...(permissions && capability
         ? {
             permission: () => {
               const hit = permissions.override(subjectOf(), capability, targetProject());
               if (hit?.entry.value === 'ask') askEntry = hit.entry;
+              decidedBy = hit?.entry;
               return hit;
             },
           }
@@ -205,6 +214,14 @@ export function registerRoute<R extends RouteDef>(
           }
         : {}),
     });
+    // A controller let past an owner-only scope by a danger preset's key (VM-1928): audited as `controller.allow_all`.
+    const viaPreset =
+      grant?.kind === 'controller' &&
+      decidedBy?.value === 'allow' &&
+      route.scopes.includes('owner') &&
+      !scopeAllows(grant, route.scopes) &&
+      permissions?.presetOf(subjectOf()!, decidedBy, targetProject()) === 'allow_all';
+    const viaAllowAll = viaDanger || viaPreset;
     // Without an inbox no one can approve an `ask`: it stays a refusal.
     if (askEntry && !request.server.confirmations) throw permissionDenied(askEntry);
     annotateRequest(request.principal, lazyTarget());
@@ -259,14 +276,14 @@ export function registerRoute<R extends RouteDef>(
       // A request the handler would refuse anyway must not ask the owner first (task VM-30).
       options.validate?.(call);
       // Destructive controller calls need the owner's approval (task 147); a replay above was confirmed already.
-      // Under allow_all they still do, unless allow_approvals is on too (task VM-290). A capability set to `ask`
-      // (VM-899) always does.
+      // `safety.skip_confirmations` explicitly allowed skips it (the allow_all + allow_approvals presets together, task
+      // VM-290/VM-1928; under danger mode with allow_approvals). A capability set to `ask` (VM-899) always does.
       const confirmations = request.server.confirmations;
       const confirmHeader = request.headers[CONFIRM_HEADER];
       const confirmation =
         confirmations?.check(grant, route, raw, confirmHeader, t.kind === 'project' ? t.id : null, {
           ask: askEntry,
-          skipDestructive: !!(allowAll?.active(grant) && allowAll.active(grant, 'allow_approvals')),
+          skipDestructive: skipsConfirmation(),
           facts: callFacts(request),
         }) ??
         // An approval a service-level `ask` asked for (the guard cannot know before the handler runs).

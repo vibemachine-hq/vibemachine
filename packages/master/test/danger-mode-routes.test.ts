@@ -106,7 +106,16 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
         .status,
     ).toBe(403);
     // Nor through a config patch.
-    expect((await call('PATCH', '/config', { controllers: { allow_approvals: false } }, globalCtl)).status).toBe(403);
+    expect(
+      (
+        await call(
+          'PATCH',
+          '/config',
+          { permissions_presets: { allow_approvals: '2099-01-01T00:00:00.000Z' } },
+          globalCtl,
+        )
+      ).status,
+    ).toBe(403);
     expect((await call('PATCH', '/config', { controllers: { danger_mode: false } }, globalCtl)).status).toBe(403);
     // The danger session's own workspace (VM-548): the owner sets it with a plain patch, the controller never.
     const workspace = { danger_repos: ['vibe-machine'], danger_companion_remote: 'https://git.example.com/o/c.git' };

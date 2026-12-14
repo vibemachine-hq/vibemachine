@@ -409,6 +409,8 @@ export class PushService {
         if (item.type === 'health' && item.dedup_key?.startsWith('doctor:node.connection@')) return null;
         // The morning digest (task VM-200) is announced by `announceDigest`, together with the held notifications.
         if (item.type === 'digest') return null;
+        // A weekly project report (task VM-1778) is announced by `announceReport`.
+        if (item.type === 'report') return null;
         // A notice (task VM-882) is information nobody answers: it shows in the inbox, it does not push.
         if (item.type === 'notice') return null;
         // An owner check the controller does (task VM-1761) pushes only when the controller hands it back.
@@ -572,6 +574,37 @@ export class PushService {
             urgency: 'low',
           };
       const to = (ch: string) => this.routed('digest', ch) || held.some((h) => this.routed(h.kind as NotifyEvent, ch));
+      if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
+      if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
+      if (to('discord') && this.discord?.configured() != null) this.discordSend(payload);
+      if (to('slack') && this.slack?.configured() != null) this.slackSend(payload);
+      if (to('matrix') && this.matrix?.configured() != null) this.matrixSend(payload);
+      if (to('smtp') && this.smtp?.configured() != null) this.deliverSend('smtp', payload);
+      if (to('webhook') && this.webhook?.configured() != null) this.deliverSend('webhook', payload);
+      this.integrationSend(this.integrationTargets(to), payload);
+      if (!to('webpush')) return null;
+      return await this.send(this.repos.pushSubscriptions.list(), payload);
+    } catch (err) {
+      this.deps.onError?.(err);
+      return null;
+    }
+  }
+
+  /**
+   * The push of a new weekly project report (task VM-1778): a calm notification deep-linking to the item, to every
+   * channel the `digest` route names. Reports wait for the end of the quiet hours themselves. Never throws.
+   */
+  async announceReport(item: InboxItem): Promise<PushSendResult | null> {
+    try {
+      const slug = item.project_id ? this.repos.projects.get(item.project_id)?.slug : undefined;
+      const payload: PushPayload = {
+        title: item.title.slice(0, 120),
+        body: 'Done, next, stuck, spend and decisions of the week.',
+        url: `/inbox?item=${item.id}`,
+        tag: `report-${slug ?? item.project_id ?? 'project'}`,
+        urgency: 'low',
+      };
+      const to = (ch: string) => this.routed('digest', ch);
       if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
       if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
       if (to('discord') && this.discord?.configured() != null) this.discordSend(payload);

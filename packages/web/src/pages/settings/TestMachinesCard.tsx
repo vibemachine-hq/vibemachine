@@ -54,6 +54,66 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
     },
   });
   const allowing = nodes.data ? testMachineNodes(nodes.data) : null;
+  const nodesLine =
+    allowing === null ? (
+      'Checking which nodes allow test machines…'
+    ) : allowing.length ? (
+      <>
+        {'Nodes that allow test machines: '}
+        <span className="font-mono text-tx2">{allowing.join(', ')}</span>
+        {'. Runs can get one only there.'}
+      </>
+    ) : (
+      <>
+        <span className="text-red">No node allows test machines yet</span>
+        {': turn on Allow test machines in a node’s '}
+        <Link to="/nodes" className="text-blue hover:underline">
+          Settings
+        </Link>
+        {' too.'}
+      </>
+    );
+  const dialog = confirming ? (
+    <Dialog
+      title={`Test machines for ${project.name}?`}
+      onClose={() => {
+        save.reset();
+        setConfirming(false);
+      }}
+      actions={
+        <>
+          <Button onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button kind="danger" disabled={save.isPending} onClick={() => save.mutate(true)}>
+            Turn on
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <p className="text-red">{TEST_MACHINES_WARNING}</p>
+        <p>{`On the node (Allow test machines): ${NODE_TEST_MACHINES_TEXT}`}</p>
+        <p data-testid="test-machine-nodes-confirm">{nodesLine}</p>
+        {save.error ? <p className="text-red">{errorMessage(save.error)}</p> : null}
+      </div>
+    </Dialog>
+  ) : null;
+  // Off: one line (VM-1740); the warning and the node list come with turning it on (the dialog says them).
+  if (!state.on) {
+    return (
+      <Card>
+        <div className="flex min-w-0 items-center gap-3 px-4 py-3" data-testid="test-machines-off">
+          <span className="min-w-0 flex-1 text-[13px]">
+            <span className="font-semibold">Test machines</span>
+            <span className="text-tx3"> — off</span>
+          </span>
+          <Button label="Turn on test machines" disabled={!doc} onClick={() => setConfirming(true)}>
+            Turn on
+          </Button>
+        </div>
+        {dialog}
+      </Card>
+    );
+  }
   return (
     <Card className="border-red bg-[color-mix(in_srgb,var(--red)_4%,var(--s1))]">
       <CardHeader
@@ -88,50 +148,11 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
         />
       </div>
       <div className="border-t border-bd px-4 py-3 text-[12px] break-words text-tx3" data-testid="test-machine-nodes">
-        {allowing === null ? (
-          'Checking which nodes allow test machines…'
-        ) : allowing.length ? (
-          <>
-            {'Nodes that allow test machines: '}
-            <span className="font-mono text-tx2">{allowing.join(', ')}</span>
-            {'. Runs can get one only there.'}
-          </>
-        ) : (
-          <>
-            <span className="text-red">No node allows test machines yet</span>
-            {': turn on Allow test machines in a node’s '}
-            <Link to="/nodes" className="text-blue hover:underline">
-              Settings
-            </Link>
-            {' too.'}
-          </>
-        )}
+        {nodesLine}
         {' Only you can change this; a controller’s change is refused.'}
       </div>
       {save.error && !confirming ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(save.error)}</p> : null}
-      {confirming ? (
-        <Dialog
-          title={`Test machines for ${project.name}?`}
-          onClose={() => {
-            save.reset();
-            setConfirming(false);
-          }}
-          actions={
-            <>
-              <Button onClick={() => setConfirming(false)}>Cancel</Button>
-              <Button kind="danger" disabled={save.isPending} onClick={() => save.mutate(true)}>
-                Turn on
-              </Button>
-            </>
-          }
-        >
-          <div className="flex flex-col gap-2">
-            <p className="text-red">{TEST_MACHINES_WARNING}</p>
-            <p>{`On the node (Allow test machines): ${NODE_TEST_MACHINES_TEXT}`}</p>
-            {save.error ? <p className="text-red">{errorMessage(save.error)}</p> : null}
-          </div>
-        </Dialog>
-      ) : null}
+      {dialog}
     </Card>
   );
 }

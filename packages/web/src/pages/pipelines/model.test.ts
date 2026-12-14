@@ -268,9 +268,11 @@ describe('pipelines page model (VM-990)', () => {
         details: [
           { path: 'body.steps.0.target.ssh.host', message: 'Invalid input: expected string, received undefined' },
           { path: 'body.name', message: 'expected a lower-case name' },
+          // The master's wording since VM-1770.
+          { path: 'body.steps.0.run', message: 'required (expected string)' },
         ],
       }),
-    ).toEqual(['steps.0.target.ssh.host: required', 'name: expected a lower-case name']);
+    ).toEqual(['steps.0.target.ssh.host: required', 'name: expected a lower-case name', 'steps.0.run: required']);
   });
 
   it('says the problems in words with the field each names (VM-1820)', () => {

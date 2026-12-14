@@ -263,7 +263,9 @@ describe('vibem-mock record (CLI)', () => {
   });
 });
 
-describe('the mock output conforms to the output schema', () => {
+// Concurrent (VM-1932): each replay is a process that mostly waits; 70 of them one after another made this the slowest
+// file of the package. Each gets its own workdir and mock state dir.
+describe.concurrent('the mock output conforms to the output schema', () => {
   // One `git init` for all scenarios: each copies it (VM-1495).
   let seed: string | undefined;
   const seedRepo = () => {
@@ -280,11 +282,14 @@ describe('the mock output conforms to the output schema', () => {
     .sort();
   for (const provider of ['claude', 'codex'] as const) {
     for (const name of scenarios) {
-      it(`${provider}: ${name}`, async () => {
+      it(`${provider}: ${name}`, async ({ expect }) => {
         const cwd = workdir();
         cpSync(seedRepo(), cwd, { recursive: true });
         // Output shape, not timing: delay steps (loop-runaway's 3 s) run at 1 % (VM-1495).
-        const r = await replay(provider, join(SCENARIO_DIR, `${name}.yaml`), cwd, { VIBEM_MOCK_TIME_SCALE: '0.01' });
+        const r = await replay(provider, join(SCENARIO_DIR, `${name}.yaml`), cwd, {
+          VIBEM_MOCK_TIME_SCALE: '0.01',
+          VIBEM_MOCK_STATE_DIR: `${cwd}-state`,
+        });
         // `noisy` prints a malformed line on purpose; everything else must be clean.
         const report = checkConformance(provider, r.lines);
         const drift = formatDrift(report.drift.filter((d) => d.kind !== 'malformed'));

@@ -1,6 +1,15 @@
 import type { Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { draftOf, findDuplicates, normalizeTitle, repeatedCreate, similarity } from './duplicates.js';
+import {
+  draftOf,
+  findDuplicates,
+  findRedTestDuplicates,
+  normalizeTitle,
+  redTestLines,
+  repeatedCreate,
+  similarity,
+  testRefs,
+} from './duplicates.js';
 
 let n = 0;
 const task = (title: string, extra: Partial<Task> = {}): Task =>
@@ -79,5 +88,56 @@ describe('repeatedCreate', () => {
     expect(repeatedCreate([old], 'run:A', 'Fix login bug', 600, now)).toBeUndefined();
     expect(repeatedCreate([first], 'run:A', 'Fix login bug', 0, now)).toBeUndefined();
     expect(repeatedCreate([first], 'run:A', 'Another title', 600, now)).toBeUndefined();
+  });
+});
+
+describe('testRefs (VM-1898)', () => {
+  it('finds test file names without directories and quoted test titles', () => {
+    const refs = testRefs(
+      'packages/master/src/tasks/Service.test.ts and e2e/screens-inbox.spec.ts fail: "inbox swipe left opens the sheet"',
+    );
+    expect([...refs].sort()).toEqual([
+      'file:screens-inbox.spec.ts',
+      'file:service.test.ts',
+      'name:inbox swipe left opens the sheet',
+    ]);
+    expect(testRefs('packages/master/test/gitea.it.test.ts').has('file:gitea.it.test.ts')).toBe(true);
+  });
+  it('ignores short quotes, paths and commands in quotes', () => {
+    expect(testRefs(`'too short' "pnpm vitest run packages/master" 'packages/web/src/x.ts' plain words`).size).toBe(0);
+  });
+});
+
+describe('findRedTestDuplicates (VM-1898)', () => {
+  const now = Date.parse('2026-12-14T00:00:00Z');
+  const hoursAgo = (h: number) => new Date(now - h * 3600_000).toISOString();
+
+  it('matches open, review and recently done tasks naming the same test; old done and cancelled ones do not count', () => {
+    const tasks = [
+      task('Gate red: inbox-swipe.spec.ts times out', { type: 'bug', status: 'review' }),
+      task('Fix flaky inbox-swipe.spec.ts', { type: 'bug', status: 'done', done_at: hoursAgo(10) }),
+      task('inbox-swipe.spec.ts slow', { type: 'bug', status: 'done', done_at: hoursAgo(80) }),
+      task('inbox-swipe.spec.ts again', { type: 'bug', status: 'cancelled' }),
+      task('Unrelated feature', { type: 'feature' }),
+    ];
+    const found = findRedTestDuplicates(tasks, 'e2e red on develop', 'e2e/inbox-swipe.spec.ts fails at step 2', now);
+    expect(found.map((c) => [c.key, c.status, c.shared])).toEqual([
+      [tasks[0]!.key, 'review', ['file:inbox-swipe.spec.ts']],
+      [tasks[1]!.key, 'done', ['file:inbox-swipe.spec.ts']],
+    ]);
+    expect(redTestLines(found)[0]).toBe(
+      `${tasks[0]!.key} (review; same test file inbox-swipe.spec.ts): Gate red: inbox-swipe.spec.ts times out`,
+    );
+  });
+
+  it('without a shared test, a similar title counts only against bug/test tasks', () => {
+    const tasks = [
+      task('Gate red: settings deep link test fails on develop', { type: 'bug', status: 'in_progress' }),
+      task('Gate red: settings deep link test fails on develop now', { type: 'feature' }),
+    ];
+    const found = findRedTestDuplicates(tasks, 'Gate red: settings deep link test fails', undefined, now);
+    expect(found.map((c) => c.key)).toEqual([tasks[0]!.key]);
+    expect(redTestLines(found)[0]).toMatch(/similar title 0\.\d+/);
+    expect(findRedTestDuplicates(tasks, 'Dark mode toggle flickers', undefined, now)).toEqual([]);
   });
 });

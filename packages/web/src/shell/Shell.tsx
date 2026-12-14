@@ -9,10 +9,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DangerSwitch } from '@vibem/shared';
 import {
   ArrowLeft,
+  ChevronDown,
   Download,
   HeartPulse,
   Info,
   LogOut,
+  SlidersHorizontal,
   Moon,
   ShieldAlert,
   MoreHorizontal,
@@ -50,7 +52,9 @@ import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
-import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavCounts, type NavItem } from './nav.js';
+import { useMoreBelow } from './moreBelow.js';
+import { NAV, NAV_LOW, PHONE_TABS, isActive, navFor, titleOf, type NavCounts, type NavItem } from './nav.js';
+import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
@@ -277,7 +281,17 @@ function Sidebar({
   counts: NavCounts;
   pathname: string;
 }) {
-  const [listRef, listHeight] = useHeight<HTMLUListElement>();
+  const [heightRef, listHeight] = useHeight<HTMLUListElement>();
+  const below = useMoreBelow<HTMLUListElement>();
+  const listRef = useCallback(
+    (el: HTMLUListElement | null) => {
+      heightRef(el);
+      below.ref(el);
+    },
+    [heightRef, below.ref],
+  );
+  const simple = useUiMode() === 'simple';
+  const nav = navFor(NAV, simple);
   return (
     <nav
       aria-label="Main"
@@ -286,22 +300,43 @@ function Sidebar({
       <Link to="/" className={`flex h-[58px] shrink-0 items-center ${rail ? 'justify-center' : 'px-4'}`}>
         <Logo compact={rail} />
       </Link>
-      <ul
-        ref={listRef}
-        className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] ${rail ? 'px-2' : 'px-2.5'}`}
-      >
-        {NAV.map((item) => (
-          <li key={item.to}>
-            <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} counts={counts} />
-          </li>
-        ))}
-        <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={NAV.length} />
-      </ul>
+      <div className="relative flex min-h-0 flex-1 flex-col self-stretch">
+        <ul
+          ref={listRef}
+          className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] ${rail ? 'px-2' : 'px-2.5'}`}
+        >
+          {nav.map((item) => (
+            <li key={item.to}>
+              <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} counts={counts} />
+            </li>
+          ))}
+          <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={nav.length} />
+        </ul>
+        {below.more ? (
+          // The list hides its scrollbar: show that pinned projects (or entries) wait below the fold (VM-1944).
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-6 items-end justify-center bg-linear-to-b from-transparent to-s1">
+            <button
+              type="button"
+              data-testid="nav-more-below"
+              className="pointer-events-auto mb-0.5 flex h-4 w-9 items-center justify-center rounded-full bg-s2 text-tx2 shadow-sm ring-1 ring-bd hover:bg-s3 hover:text-tx"
+              onClick={below.scrollToEnd}
+              aria-label="Scroll the navigation down"
+              title="More below"
+              tabIndex={-1}
+            >
+              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+      </div>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         {/* Activity, Jobs and History: one entry at the bottom (VM-1006). */}
-        <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} counts={counts} />
+        {simple ? null : (
+          <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} counts={counts} />
+        )}
         <AboutLink rail={rail} />
         <InstallButton rail={rail} />
+        <UiModeButton rail={rail} />
         <ThemeButton rail={rail} />
         <SignOutButton rail={rail} />
         <button
@@ -450,6 +485,44 @@ export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row
         <Moon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
       )}
       {!rail && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
+    </button>
+  );
+}
+
+/**
+ * The owner's simple/expert switch (VM-1779), next to the theme in the sidebar footer, the phone menu and More: simple
+ * mode hides the expert concepts, expert mode shows everything. Stored on the master for every device.
+ */
+export function UiModeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
+  const mode = useUiMode();
+  const set = useSetUiMode();
+  const expert = mode === 'expert';
+  const label = expert ? 'Expert mode: on' : 'Expert mode: off';
+  const hint = expert
+    ? 'Switch to simple mode: hide lanes, pipelines, nodes, history and advanced settings'
+    : 'Switch to expert mode: show lanes, pipelines, nodes, history and advanced settings';
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={expert}
+      className={row ? MORE_ROW : navClass(false, rail)}
+      onClick={() => set.mutate(expert ? 'simple' : 'expert')}
+      aria-label={rail ? label : 'Expert mode'}
+      title={hint}
+      data-testid="ui-mode-switch"
+    >
+      <SlidersHorizontal
+        size={row ? 18 : NAV_ICON}
+        strokeWidth={1.8}
+        className={`shrink-0 ${row ? 'text-tx2' : ''} ${expert ? 'text-ac' : ''}`}
+      />
+      {!rail && (
+        <span className="flex min-w-0 flex-1 items-center gap-2">
+          <span>Expert mode</span>
+          <span className="ml-auto font-mono text-[11px] text-tx3">{expert ? 'on' : 'off'}</span>
+        </span>
+      )}
     </button>
   );
 }
@@ -678,6 +751,7 @@ function GlobalMenu() {
       {open ? (
         <Sheet title="VibeMachine" label="Menu" onClose={() => setOpen(false)}>
           <div onClick={() => setOpen(false)}>
+            <UiModeButton row />
             <ThemeButton row />
             <InstallButton row />
             <SignOutButton row />
@@ -815,12 +889,13 @@ export function UpdateBanner({ state, onReload }: { state: Exclude<UpdateState, 
 
 function BottomTabs({ counts, pathname, hidden }: { counts: NavCounts; pathname: string; hidden: boolean }) {
   const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
+  const simple = useUiMode() === 'simple';
   // More is active on /more and the screens it lists — not on search or an unknown path (task 349).
   // Activity · Jobs · History is a More row too (VM-380).
   const moreActive =
     pathname === '/more' ||
-    isActive(NAV_LOW.to, pathname) ||
-    NAV.some((n) => !(PHONE_TABS as readonly string[]).includes(n.to) && isActive(n.to, pathname));
+    (!simple && isActive(NAV_LOW.to, pathname)) ||
+    navFor(NAV, simple).some((n) => !(PHONE_TABS as readonly string[]).includes(n.to) && isActive(n.to, pathname));
   const cls = (active: boolean) =>
     `relative flex h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${active ? 'font-semibold text-tx' : 'text-tx3'}`;
   return (

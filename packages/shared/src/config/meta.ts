@@ -22,6 +22,10 @@ import {
   DEV_VERIFICATION,
   WORKFLOW_MODES,
   TEST_VERIFICATION,
+  VERIFICATION_KEYS,
+  VERIFICATION_LEVELS,
+  WEEKDAYS,
+  WEEKLY_REPORT_SUMMARY,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -62,8 +66,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     id: 'cadence',
     title: 'Work cycle',
     description:
-      'How work flows: cycle size, how tasks are tested and verified, what dev runs check, how many runs go at once, ' +
-      'how long runs take, and review and merge.',
+      'How work flows: direct or parallel, how tasks are tested and verified, what dev runs check, how many runs go ' +
+      'at once, run limits (how long runs, the dev phase and a busy project may take), and review and merge.',
   },
   {
     id: 'limits',
@@ -74,7 +78,9 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'safety',
     title: 'Safety and isolation',
-    description: 'Network access, container user and runtime, Docker in runs, approvals, gates and runaway guards.',
+    description:
+      'Run access (one ladder: container, Docker in runs, test machines, host, full access), network access, ' +
+      'approvals, gates, runaway guards, and the secret and dependency scans of merged code.',
   },
   {
     id: 'resources',
@@ -105,8 +111,10 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   },
   {
     id: 'retention',
-    title: 'History and cleanup',
-    description: 'How long history, deleted projects and idle workshops are kept, and how the master is backed up.',
+    title: 'Storage and retention',
+    description:
+      'How long the activity log, history, transcripts, deleted projects and idle workshops are kept, and how the ' +
+      'master is backed up — each with what it holds now.',
   },
   {
     id: 'advanced',
@@ -114,7 +122,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     description:
       'Internal tuning most installations never change: database health alerts, the self-test watch, memory-based ' +
       'placement, git proxy limits, prompt context budgets, vibem MCP tools per mode, permission expiry — and ' +
-      'previews, git polling, integrations and scans.',
+      'previews, git polling and integration checks. Integration roles and issue intake are edited on the ' +
+      'Integrations page, the merge and dependency scans under Safety and isolation.',
   },
 ];
 
@@ -129,6 +138,44 @@ export const SCHEDULE_TIME_KEYS = [
   'notifications.urgent_bypass_quiet',
   'inbox.pause_in_quiet_hours',
   'notifications.digest',
+  'notifications.weekly_report.day',
+  'notifications.weekly_report.time',
+] as const;
+
+/**
+ * The Storage and retention block's keys in display order (VM-1737): what grows on the master's disk and how long it
+ * is kept. The settings page shows what each holds now (`GET /system/storage/use`).
+ */
+export const STORAGE_RETENTION_KEYS = [
+  'activity.retention_days',
+  'history.retention_days.task',
+  'history.retention_days.project',
+  'history.retention_days.milestone',
+  'history.retention_days.config',
+  'transcripts.keep_per_mode',
+  'trash.retention_days',
+  'workshop.sleep_after_days',
+  'workshop.archive_after_days',
+  'memory.fact_review_days',
+  'memory.controller_summaries',
+  'memory.retired_delete_days',
+] as const;
+
+/**
+ * The Run limits block's keys in display order (VM-1739): run lengths per mode, the one "Finish and stop" limit (its
+ * per-mode exceptions follow it), the direct mode's dev phase, the fair share slice and the stuck-in-review alert.
+ */
+export const RUN_LIMIT_KEYS = [
+  'modes.dev.max_run_minutes',
+  'modes.test.max_run_minutes',
+  'modes.merge.max_run_minutes',
+  'modes.default.finish_timeout_minutes',
+  'modes.dev.finish_timeout_minutes',
+  'modes.test.finish_timeout_minutes',
+  'modes.merge.finish_timeout_minutes',
+  'cycle.max_hours',
+  'cluster.slice_hours',
+  'review.stale_after_hours',
 ] as const;
 
 /**
@@ -166,14 +213,39 @@ export const SETTING_SUBGROUPS: Partial<
     {
       id: 'cycle',
       title: 'Cycle',
-      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs'],
     },
-    { id: 'tests', title: 'Tests' },
-    { id: 'dev', title: 'Dev' },
+    // VM-1756: the verification level leads; the verification keys below it show only as its exceptions.
+    {
+      id: 'tests',
+      title: 'Verification',
+      first: ['verification.level', 'verification.paths', ...VERIFICATION_KEYS],
+      note:
+        'The level sets how strictly dev and test runs check work. The settings below it are exceptions a layer ' +
+        'sets; they win over the level.',
+    },
     { id: 'parallelism', title: 'Parallelism' },
-    { id: 'time', title: 'Time' },
+    // VM-1739: every time limit of runs and the cycle in one block; the finish timeout is one value (modes.default).
+    {
+      id: 'run_limits',
+      title: 'Run limits',
+      first: RUN_LIMIT_KEYS,
+      note:
+        'How long runs, the dev phase and one busy project may take, and when a task waiting in review is ' +
+        'flagged. The finish limit is one value; a mode listed with its own value is an exception.',
+    },
     { id: 'review', title: 'Review and merge' },
     { id: 'housekeeping', title: 'Stalls and housekeeping' },
+  ],
+  // VM-1737: what is kept and for how long first (each row says what it holds now), then backups and updates.
+  retention: [
+    {
+      id: 'retention',
+      title: 'Retention',
+      first: STORAGE_RETENTION_KEYS,
+    },
+    { id: 'backups', title: 'Backups' },
+    { id: 'updates', title: 'Updates' },
   ],
   // VM-1736: the timezone and every time of day of the owner in one block, the timezone first.
   schedule: [
@@ -274,6 +346,11 @@ export interface SettingMeta {
    * UI can show the effective state of the default.
    */
   inherits?: string;
+  /**
+   * An optional feature (VM-1740): while its value is empty (null, `{}`, `[]`, off) the settings row shows one line
+   * "Off · Turn on" instead of its form; turning it on expands the form.
+   */
+  feature?: boolean;
 }
 
 type Entry = Pick<SettingMeta, 'label' | 'description' | 'control'> & Partial<Omit<SettingMeta, 'group'>>;
@@ -353,8 +430,8 @@ function guardEntries(): Record<string, Entry> {
         `Runaway guard: the most ${what} a single {1} run may make. Past it further such requests are refused, ` +
         'so a looping or prompt-injected agent cannot flood the project.' +
         (key === 'api_calls'
-          ? ' The first call past it stops the run.'
-          : ' The run itself goes on (you get a low-urgency notice).'),
+          ? ' The first call past it pauses the run until its Controller raises the limit once or ends it cleanly.'
+          : ' The run itself goes on; the first refusal asks its Controller to raise the limit once.'),
       control: num(1),
     };
     out[`task_types.*.guards.${key}`] = {
@@ -508,7 +585,49 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: hours,
       basic: true,
       unit: 'h',
-      subgroup: 'cycle',
+      subgroup: 'run_limits',
+    },
+    'verification.level': {
+      label: 'Verification level',
+      description:
+        'How strictly work is checked. quick = dev runs check only what the task touched (typecheck, lint, the ' +
+        'tests it added), no browser checks in dev runs, a test pass verifies its queue only and writes no tests; ' +
+        'standard = dev runs also run the tests covering what they touched and check changed pages in a browser, a ' +
+        'test pass also runs the full suites; thorough = dev runs also run the full quality gate including e2e ' +
+        'before each task goes to review. Settings shows only the level and the verification settings a layer sets ' +
+        'as exceptions, which win over the level (Show all verification settings lists every one). The path map and ' +
+        "a task's own verification checks add to it.",
+      control: {
+        kind: 'select',
+        options: VERIFICATION_LEVELS,
+        labels: { quick: 'Quick', standard: 'Standard', thorough: 'Thorough' },
+        hints: {
+          quick: 'Only what the task touched; test passes verify their queue.',
+          standard: 'Also the covering tests and browser checks; test passes run the full suites.',
+          thorough: 'Also the full quality gate with e2e before each review.',
+        },
+      },
+      basic: true,
+      risk: 'careful',
+      effect: 'next_run',
+      related: ['prompt_builder.dev.verification', 'prompt_builder.test.verification', 'require_test_verification'],
+      subgroup: 'tests',
+    },
+    'verification.paths': {
+      label: 'Checks by touched path',
+      description:
+        'Which checks a change needs by the paths it touches, on top of the level: a list of ' +
+        '{paths: [globs], commands: [unit commands], e2e: [specs]}. Paths are files, directories ending in / or ' +
+        'globs (* within a folder, ** across folders). Dev runs see the map and run the commands of what they ' +
+        'touched before review; the review answer names the commands the run log does not show; test runs get ' +
+        'the commands and e2e specs of the tasks they verify. Empty = no extra checks.',
+      control: json,
+      example:
+        '[{"paths": ["packages/shared/src/config/**"], "commands": ["pnpm vitest run packages/shared/src/config"], ' +
+        '"e2e": ["e2e/screens-settings.spec.ts"]}]',
+      effect: 'next_run',
+      related: ['verification.level'],
+      subgroup: 'tests',
     },
     require_test_verification: {
       label: 'Tasks need a test run to be done',
@@ -557,7 +676,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'run them, including the specs the dev handoffs name.',
       control: sel(DEV_VERIFICATION),
       related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
-      subgroup: 'dev',
+      subgroup: 'tests',
     },
     'prompt_builder.dev.ui_checks': {
       label: 'Browser checks in dev runs',
@@ -565,7 +684,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
         'checks in dev runs (test runs may still do them).',
       control: sel(['changed_pages', 'off']),
-      subgroup: 'dev',
+      subgroup: 'tests',
     },
     'prompt_builder.dev.subagents': {
       label: 'Subagents in dev runs',
@@ -574,7 +693,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'subagents and the agent decides.',
       control: { kind: 'slider', min: 0, max: 8, step: 1 },
       nullLabel: 'not mentioned',
-      subgroup: 'dev',
+      subgroup: 'tests',
     },
     'workflow.mode': {
       label: 'Work cycle',
@@ -636,16 +755,26 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'minutes before the end the agent is told how much time is left (120 → 30/15, 60 → 15/15, 30 → 7/7).',
       control: minutes,
       unit: 'min',
-      subgroup: 'time',
+      subgroup: 'run_limits',
     },
     'modes.*.finish_timeout_minutes': {
       label: 'Finish and stop limit ({1} runs)',
       description:
-        'How long a {1} run asked to "Finish and stop" may take to finish its current task. After it the run gets ' +
+        'How long {1} runs asked to "Finish and stop" may take to finish their current task. After it a run gets ' +
         'two minutes to commit and hand off, then it is stopped.',
       control: minutes,
       unit: 'min',
-      subgroup: 'time',
+      subgroup: 'run_limits',
+    },
+    'cluster.slice_hours': {
+      label: 'Fair share slice',
+      description:
+        'A project that has run back to back for this long while other projects wait yields after its current ' +
+        'run, so one busy project cannot starve the rest.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+      subgroup: 'run_limits',
     },
     'review.complete_parent_on': {
       label: 'Complete a parent task when its subtasks are',
@@ -664,7 +793,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: hours,
       unit: 'h',
       nullLabel: 'off',
-      subgroup: 'review',
+      subgroup: 'run_limits',
     },
     'prompt_builder.merge.max_tasks': {
       label: 'Merge tasks per merge run',
@@ -692,7 +821,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       risk: 'careful',
       related: ['merge.pre_gate.shared_paths', 'merge.pre_gate.max_packages', 'merge.pre_gate.max_tasks'],
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'merge.pre_gate.shared_paths': {
       label: 'Shared areas',
@@ -700,7 +829,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Paths whose change needs the pre-merge gate: a file, a directory ending in / (everything below it) or a ' +
         'glob (* within a folder, ** across folders), e.g. packages/shared/src/config/ or e2e/*.ts.',
       control: chips(),
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'merge.pre_gate.max_packages': {
       label: 'Gate a branch that changes more than',
@@ -710,7 +839,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 1, max: 100, initial: 3 },
       unit: 'packages',
       nullLabel: 'no limit',
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'merge.pre_gate.max_tasks': {
       label: 'Gate a merge that carries more than',
@@ -720,7 +849,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 1, max: 100, initial: 5 },
       unit: 'tasks',
       nullLabel: 'no limit',
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',
@@ -730,6 +859,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'labelled retro-proposal, rule and prompt changes as controller requests). Each retrospective is one ' +
         'research task for a dev run. Empty (the default) = off.',
       control: { kind: 'number', min: 5, max: 1000, initial: 25 },
+      feature: true,
       nullLabel: 'off',
       unit: 'tasks',
       subgroup: 'housekeeping',
@@ -813,6 +943,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'fallback provider until the reset.',
       control: sel(['ask', 'fallback']),
     },
+    'limits.pacing': {
+      label: 'Pace runs near a limit',
+      description:
+        'When every account dev runs may use is forecast to run out before its usage window resets: one dev run at ' +
+        'a time, large (L) tasks wait until the reset, and small (S) tasks, merge and test runs use the cheapest ' +
+        'model of the provider’s model table. Off = runs start as usual until the limit is hit.',
+      control: sw,
+      effect: 'immediate',
+      related: ['limits.on_limit', 'models.*.*.model'],
+    },
     'budget.daily_usd': {
       label: 'Daily budget',
       description:
@@ -820,6 +960,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'reached and the model policy switches to cheaper models from 80 %. Empty = no budget, spending is unlimited.',
       // positive(): the switch stages a valid start value (task 558).
       control: { kind: 'number', min: 0.01, step: 0.01, initial: 10 },
+      feature: true,
       basic: true,
       risk: 'dangerous',
       effect: 'immediate',
@@ -831,9 +972,21 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Most a single run may spend before it is stopped. Empty = no per-run cap, a long run can spend freely.',
       control: { kind: 'number', min: 0.01, step: 0.01, initial: 2 },
+      feature: true,
       risk: 'dangerous',
       unit: 'USD',
       nullLabel: 'no limit',
+    },
+    'budget.task_cost_outlier': {
+      label: 'Costly task alert',
+      description:
+        'A task that costs more than this many times the project’s median for finished tasks of its size (S/M/L) ' +
+        'is marked on the board and you get one notice for it. The median needs at least 5 finished tasks of that ' +
+        'size with a cost. Empty = no alert.',
+      control: { kind: 'number', min: 1, step: 0.5, initial: 3 },
+      effect: 'immediate',
+      unit: '× median',
+      nullLabel: 'no alert',
     },
   }),
 
@@ -955,6 +1108,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Per gate, a webhook the master POSTs when you approve that action (signed with a vault secret, optional ' +
         'timeout), e.g. to trigger a CI deploy. Gates without a hook only unblock the waiting agent.',
       control: json,
+      feature: true,
       risk: 'careful',
       effect: 'immediate',
     },
@@ -966,68 +1120,47 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['full', 'project']),
       risk: 'dangerous',
     },
-    'controllers.allow_approvals': {
-      label: 'Controllers may approve gated actions',
+    'permissions_presets.allow_approvals': {
+      label: 'Preset: controllers may approve gated actions',
       description:
-        'Danger switch: lets controllers answer approvals of gated actions (deploys, publishing, deleting data) ' +
-        'without you. Only turned on with your password and auto-reverts; use it only for a short, supervised session.',
-      control: sw,
+        'Danger preset, on until this time: controllers may answer approvals of gated actions (deploys, publishing, ' +
+        'deleting data) without you, as permissions that expire with it (Permissions shows them). Only turned on ' +
+        'with your password (Danger zone, vibem config danger on), at most 7 days; use it only for a short, ' +
+        'supervised session.',
+      control: { kind: 'datetime' },
       risk: 'dangerous',
       effect: 'immediate',
+      nullLabel: 'off',
     },
-    'controllers.allow_approvals_until': {
-      label: 'Controller approvals until',
+    'permissions_presets.allow_security_changes': {
+      label: 'Preset: controllers may change security settings',
       description:
-        'When the controller-approvals danger switch turns itself off again. Empty = it stays on until you turn it ' +
-        'off.',
+        'Danger preset, on until this time: controllers may change security keys (network, container user, runtime, ' +
+        'gates, notifications, Docker in runs), as permissions that expire with it. Only turned on with your ' +
+        'password, at most 7 days.',
       control: { kind: 'datetime' },
-      risk: 'careful',
-      effect: 'immediate',
-      nullLabel: 'until turned off',
-    },
-    'controllers.allow_security_changes': {
-      label: 'Controllers may change security settings',
-      description:
-        'Danger switch: lets controllers change security keys (network, container user, runtime, gates, ' +
-        'notifications, Docker in runs). Only turned on with your password and auto-reverts.',
-      control: sw,
       risk: 'dangerous',
       effect: 'immediate',
+      nullLabel: 'off',
     },
-    'controllers.allow_security_changes_until': {
-      label: 'Controller security changes until',
+    'permissions_presets.allow_all': {
+      label: 'Preset: controllers may do everything',
       description:
-        'When the security-changes danger switch turns itself off again. Empty = it stays on until you turn it off.',
+        'Danger preset, on until this time: controllers may change every owner-only setting and make owner-only ' +
+        'calls — workflow and the security keys included — as permissions that expire with it; never the danger ' +
+        'switches, the host root setup, tokens, secrets, accounts or your own session. Only turned on with your ' +
+        'password, at most 7 days.',
       control: { kind: 'datetime' },
-      risk: 'careful',
-      effect: 'immediate',
-      nullLabel: 'until turned off',
-    },
-    'controllers.allow_all': {
-      label: 'Controllers may do everything',
-      description:
-        'Danger switch: lets controllers change every owner-only setting — parallel lanes and the security keys ' +
-        'included — except the danger switches themselves and the host root setup. Only turned on with your ' +
-        'password and auto-reverts.',
-      control: sw,
       risk: 'dangerous',
       effect: 'immediate',
-    },
-    'controllers.allow_all_until': {
-      label: 'Controllers may do everything until',
-      description:
-        'When the allow-everything danger switch turns itself off again. Empty = it stays on until you turn it off.',
-      control: { kind: 'datetime' },
-      risk: 'careful',
-      effect: 'immediate',
-      nullLabel: 'until turned off',
+      nullLabel: 'off',
     },
     'controllers.danger_mode': {
       label: 'Danger mode',
       description:
         'Danger switch: the Controller acts as you on a host — owner-equivalent rights, its session on the ' +
         'host runtime with full machine access. Only turned on with your password (vibem danger on), for at most ' +
-        '24 hours; it implies "Controllers may do everything" for the Controller.',
+        '24 hours; for that window it turns on the "do everything" preset for the Controller (not project controllers).',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1262,6 +1395,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Node labels a node must have to take {1} runs, e.g. {"arch": "amd64"} or {"gpu": "nvidia"}. Empty = any ' +
         'node.',
       control: json,
+      feature: true,
       related: ['placement.{1}.prefer'],
     },
     'placement.*.prefer': {
@@ -1270,6 +1404,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Node labels that make a node preferred for {1} runs when several fit; other nodes are still used when ' +
         'preferred ones are busy.',
       control: json,
+      feature: true,
     },
     'cluster.max_parallel_runs': {
       label: 'Parallel runs',
@@ -1298,15 +1433,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 1000, max: 10_000_000, step: 1000 },
       effect: 'immediate',
       unit: 'tokens',
-    },
-    'cluster.slice_hours': {
-      label: 'Fair share slice',
-      description:
-        'A project that has run back to back for this long while other projects wait yields after its current ' +
-        'run, so one busy project cannot starve the rest.',
-      control: hours,
-      effect: 'immediate',
-      unit: 'h',
     },
     'cluster.scheduler': {
       label: 'Start runs automatically',
@@ -1359,6 +1485,50 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'next_run',
       risk: 'dangerous',
       example: '{"tasks": {"note": "allow"}, "git": {"push_own": "deny"}}',
+    },
+    // VM-1757: the merge secret scan and the dependency scan are safety choices, no longer under Advanced.
+    'security.secret_scan': {
+      label: 'Secret scan before merges',
+      description:
+        'Before a run branch is merged into its merge branch, gitleaks scans its new commits. warn merges and ' +
+        'opens an inbox item with the findings; block leaves the branch unmerged until you allow the findings or ' +
+        'mark them false positives; off skips the scan.',
+      control: sel(['off', 'warn', 'block']),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
+    'security.secret_scan_allow': {
+      label: 'Accepted secret scan findings',
+      description:
+        'Findings of the merge secret scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
+        'adds them): <commit>:<file>:<rule>[:<line>], the commit may be * for any commit. A .gitleaksignore in the ' +
+        'repo works too.',
+      control: chips(),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
+    'security.vuln_scan': {
+      label: 'Dependency vulnerability scan',
+      description:
+        "How often trivy scans the lockfiles of every repo's merge branch for known vulnerabilities: off, weekly or " +
+        'daily. Its vulnerability database takes about 1.8 GB in the data dir after the first scan.',
+      control: sel(['off', 'weekly', 'daily']),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'security.vuln_severity': {
+      label: 'Vulnerability scan: lowest severity reported',
+      description: 'Vulnerabilities of this severity and above are reported; lower ones are left out.',
+      control: sel(['low', 'medium', 'high', 'critical']),
+      effect: 'immediate',
+    },
+    'security.vuln_report': {
+      label: 'Vulnerability report',
+      description:
+        'inbox = one notice per scan listing the vulnerable packages; tasks = one bug task per vulnerable package ' +
+        '(critical = priority 0, high = 1), not filed again while one is open.',
+      control: sel(['inbox', 'tasks']),
+      effect: 'immediate',
     },
   }),
 
@@ -1570,6 +1740,36 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'when quiet hours end',
       subgroup: 'times',
     },
+    'notifications.weekly_report.day': {
+      label: 'Weekly report day',
+      description:
+        'The day each active project gets its weekly report: what got done by milestone, what is next, what is ' +
+        'stuck, spend against the week before and the decisions taken.',
+      control: sel(WEEKDAYS, {
+        mon: 'Monday',
+        tue: 'Tuesday',
+        wed: 'Wednesday',
+        thu: 'Thursday',
+        fri: 'Friday',
+        sat: 'Saturday',
+        sun: 'Sunday',
+      }),
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.enabled', 'notifications.weekly_report.time'],
+      subgroup: 'times',
+    },
+    'notifications.weekly_report.time': {
+      label: 'Weekly report time',
+      description:
+        'Time of the weekly report on its day. Inside the quiet hours it waits until they end; a master that was ' +
+        'down then sends it later the same day.',
+      control: { kind: 'time' },
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.enabled', 'notifications.weekly_report.day'],
+      subgroup: 'times',
+    },
     'inbox.auto_resolve_minutes.*.*': {
       label: 'Auto-resolve {1} ({2})',
       description:
@@ -1662,6 +1862,29 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       related: ['notifications.digest', 'schedule.quiet_hours'],
+    },
+    'notifications.weekly_report.enabled': {
+      label: 'Weekly report',
+      description:
+        'On = once a week every active project gets one inbox item and a notification (the morning digest route) ' +
+        'with what got done by milestone and its screenshots, what is next, what is stuck and why, spend against ' +
+        'the week before and the decisions taken. Built from tasks, usage and memory without any provider usage. ' +
+        "Off in a project's settings = no report for that project.",
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.day', 'notifications.weekly_report.time'],
+    },
+    'notifications.weekly_report.summary': {
+      label: 'Weekly report summary',
+      description:
+        "Controller = the weekly report also goes into the project controller's chat, and the controller adds two " +
+        'or three plain sentences to it: one controller turn per project and week, which uses your provider limits ' +
+        '(skipped while the controller is at its usage limit). Off = the report is built by code only.',
+      control: sel(WEEKLY_REPORT_SUMMARY, { off: 'Off', controller: 'Controller' }),
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.enabled'],
     },
     'notifications.ui_url': {
       label: 'VibeMachine address',
@@ -1779,6 +2002,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('retention', {
     'history.retention_days.*': {
+      subgroup: 'retention',
       label: 'Keep {1} history',
       description:
         'Days to keep old versions of {1} records; the cleanup job deletes older ones. Empty = keep all history.',
@@ -1789,6 +2013,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'activity.retention_days': {
+      subgroup: 'retention',
       label: 'Keep activity log',
       description:
         'Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); ' +
@@ -1799,7 +2024,44 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'keep all',
       risk: 'careful',
     },
+    'memory.fact_review_days': {
+      subgroup: 'retention',
+      label: 'Review facts after',
+      description:
+        'Days after which a memory fact nobody confirmed goes stale (out of run prompts, still searchable); a run, ' +
+        'controller or you confirm it to keep it current. Facts with an expiry or marked keep are exempt. The ' +
+        'project gets a weekly notice of the facts due. Empty = facts never age.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'never',
+      risk: 'careful',
+    },
+    'memory.controller_summaries': {
+      subgroup: 'retention',
+      label: 'Controller summaries kept',
+      description:
+        'How many controller session summaries of a project stay current in memory, newest first; older ones go ' +
+        'stale (out of prompts, still searchable) and are deleted with the other retired entries.',
+      control: num(1, 1000),
+      effect: 'immediate',
+      unit: 'summaries',
+      risk: 'careful',
+    },
+    'memory.retired_delete_days': {
+      subgroup: 'retention',
+      label: 'Delete retired memory after',
+      description:
+        'Days after which superseded and stale memory entries are deleted for good (counted from when they were ' +
+        'retired; each cleanup is logged in the activity log). Current entries are never deleted. Empty = keep them.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
     'trash.retention_days': {
+      subgroup: 'retention',
       label: 'Keep deleted projects',
       description: 'Days a deleted project stays restorable before it is purged for good.',
       control: days,
@@ -1808,6 +2070,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'transcripts.keep_per_mode': {
+      subgroup: 'retention',
       label: 'Keep transcripts per mode',
       description:
         'Finished runs whose transcripts are kept per mode in each project (the newest ones); the cleanup job ' +
@@ -1819,6 +2082,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.interval_hours': {
+      subgroup: 'backups',
       label: 'Back up every',
       description:
         'Hours between scheduled backups of the master (database, vault key, internal TLS, built-in git repos, ' +
@@ -1830,6 +2094,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.keep': {
+      subgroup: 'backups',
       label: 'Backups kept',
       description: 'The newest backups that are kept; older ones are deleted after each successful backup.',
       control: num(1, 365),
@@ -1837,6 +2102,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.path': {
+      subgroup: 'backups',
       label: 'Backup directory',
       description:
         'Absolute directory, as the master sees it, where backups are written — mount another disk there for a ' +
@@ -1847,12 +2113,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.transcripts': {
+      subgroup: 'backups',
       label: 'Back up transcripts',
       description: 'Include run transcripts in backups (they can be large on busy masters).',
       control: sw,
       effect: 'immediate',
     },
     'backups.registry': {
+      subgroup: 'backups',
       label: 'Back up registry images',
       description:
         "Include the built-in container registry's images. They are large and can be rebuilt, so this is off.",
@@ -1860,6 +2128,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'backups.parts': {
+      subgroup: 'backups',
       label: 'Parts of scheduled backups',
       description:
         'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts and the ' +
@@ -1878,6 +2147,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'everything',
     },
     'whats_new.smoke_check': {
+      subgroup: 'updates',
       label: 'Smoke check after an update',
       description:
         'After each master update, load the key pages (/, Inbox, Projects, Settings and their scripts) and the API ' +
@@ -1887,6 +2157,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'updates.check': {
+      subgroup: 'updates',
       label: 'Check for VibeMachine updates',
       description:
         'Look for a newer VibeMachine release on GHCR (ghcr.io/vibemachine-hq/vibemachine) and read its release notes ' +
@@ -1896,6 +2167,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'updates.channel': {
+      subgroup: 'updates',
       label: 'Update channel',
       description:
         'stable: only releases (vX.Y.Z). prerelease: also release candidates (vX.Y.Z-rc.N) and the nightly ' +
@@ -1907,6 +2179,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'updates.interval_hours': {
+      subgroup: 'updates',
       label: 'Check every',
       description: 'Hours between update checks (1–168). "Check now" in Settings › Updates & backups checks at once.',
       control: hours,
@@ -1914,6 +2187,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'updates.command': {
+      subgroup: 'updates',
       label: 'Update command',
       description:
         'The command the update notice shows to install a new release (Settings › Updates & backups, the Updates ' +
@@ -1924,6 +2198,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'install.sh line',
     },
     'workshop.sleep_after_days': {
+      subgroup: 'retention',
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',
       control: days,
@@ -1932,6 +2207,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'never',
     },
     'workshop.archive_after_days': {
+      subgroup: 'retention',
       label: 'Archive dormant workshops after',
       description: 'Days a workshop stays dormant before it is archived. Empty = never archive.',
       control: days,
@@ -2130,6 +2406,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Ports inside a run you may open through the preview tunnel, e.g. a dev server on 5173. Other ports stay ' +
         'closed.',
       control: chips(),
+      feature: true,
       example: '5173',
     },
     'preview.host': {
@@ -2211,13 +2488,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Notification channels (integrations)',
       description:
         'Notification integrations the owner is notified through (kind notify): setting it sets Notification channels to them (an added integration also joins every event already routed somewhere); per-event routing stays in Notifications. Only enabled integrations of that kind allowed for the project. Only you can change it.',
-      control: chips(),
-      effect: 'immediate',
-    },
-    'integrations.roles.ai': {
-      label: 'AI accounts',
-      description:
-        'AI integrations runs may use, in order (kind ai). Empty = every allowed account. Only enabled integrations of that kind allowed for the project. Only you can change it.',
       control: chips(),
       effect: 'immediate',
     },
@@ -2368,49 +2638,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       effect: 'immediate',
       risk: 'dangerous',
-    },
-    'security.secret_scan': {
-      label: 'Secret scan before merges',
-      description:
-        'Before a run branch is merged into its merge branch, gitleaks scans its new commits. warn merges and ' +
-        'opens an inbox item with the findings; block leaves the branch unmerged until you allow the findings or ' +
-        'mark them false positives; off skips the scan.',
-      control: sel(['off', 'warn', 'block']),
-      effect: 'immediate',
-      risk: 'dangerous',
-    },
-    'security.secret_scan_allow': {
-      label: 'Accepted secret scan findings',
-      description:
-        'Findings of the merge secret scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
-        'adds them): <commit>:<file>:<rule>[:<line>], the commit may be * for any commit. A .gitleaksignore in the ' +
-        'repo works too.',
-      control: chips(),
-      effect: 'immediate',
-      risk: 'dangerous',
-    },
-    'security.vuln_scan': {
-      label: 'Dependency vulnerability scan',
-      description:
-        "How often trivy scans the lockfiles of every repo's merge branch for known vulnerabilities: off, weekly or " +
-        'daily. Its vulnerability database takes about 1.8 GB in the data dir after the first scan.',
-      control: sel(['off', 'weekly', 'daily']),
-      effect: 'immediate',
-      risk: 'careful',
-    },
-    'security.vuln_severity': {
-      label: 'Lowest reported severity',
-      description: 'Vulnerabilities of this severity and above are reported; lower ones are left out.',
-      control: sel(['low', 'medium', 'high', 'critical']),
-      effect: 'immediate',
-    },
-    'security.vuln_report': {
-      label: 'Vulnerability report',
-      description:
-        'inbox = one notice per scan listing the vulnerable packages; tasks = one bug task per vulnerable package ' +
-        '(critical = priority 0, high = 1), not filed again while one is open.',
-      control: sel(['inbox', 'tasks']),
-      effect: 'immediate',
     },
     'config_sync.enabled': {
       label: 'Config as code',

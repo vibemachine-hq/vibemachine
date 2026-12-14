@@ -50,7 +50,7 @@ async function call<T = Run>(method: 'GET' | 'POST', url: string, bearer = owner
 }
 
 describe('/runs', () => {
-  it('lists and shows runs; dev run tokens see their own and related runs; controllers their project', async () => {
+  it('lists and shows runs; run tokens and controllers their project (VM-1773)', async () => {
     const a1 = mkRun(alpha);
     const a2 = mkRun(alpha, 'queued');
     const b1 = mkRun(beta);
@@ -69,11 +69,13 @@ describe('/runs', () => {
 
     const runTok = tokens.create({ scope: `run:${a1.id}` }).secret;
     expect((await call('GET', `/runs/${a1.id}`, runTok)).status).toBe(200);
-    expect((await call('GET', `/runs/${a2.id}`, runTok)).status).toBe(403);
+    // VM-1773: a dev run reads every run of its project (show and system log), never another project's.
+    expect((await call('GET', `/runs/${a2.id}`, runTok)).status).toBe(200);
+    expect((await call('GET', `/runs/${a2.id}/log`, runTok)).status).toBe(200);
     expect((await call('GET', `/runs/${b1.id}`, runTok)).status).toBe(403);
-    // VM-883: a dev run lists its own run (and related runs: none here), never another project's.
+    expect((await call('GET', `/runs/${b1.id}/log`, runTok)).status).toBe(403);
     const listed = await call<{ items: Run[] }>('GET', '/runs', runTok);
-    expect(listed.body.items.map((r) => r.id)).toEqual([a1.id]);
+    expect(listed.body.items.map((r) => r.id).sort()).toEqual([a1.id, a2.id].sort());
     expect((await call('GET', '/runs?project=beta', runTok)).status).toBe(403);
     expect((await call('POST', `/runs/${a2.id}/stop`, runTok)).status).toBe(403);
 

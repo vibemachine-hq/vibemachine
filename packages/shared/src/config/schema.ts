@@ -17,6 +17,18 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
+/** One rule of `verification.paths` (task VM-1745): touched paths → the checks they need. */
+export const PathCheckRuleSchema = z
+  .object({
+    paths: z.array(z.string().trim().min(1).max(300)).min(1).max(50),
+    commands: z.array(z.string().trim().min(1).max(1000)).max(20).default([]),
+    e2e: z.array(z.string().trim().min(1).max(300)).max(20).default([]),
+  })
+  .strict();
+export type PathCheckRule = z.output<typeof PathCheckRuleSchema>;
+/** `verification.level` (task VM-1756): how strictly work is checked, weakest first. */
+export const VERIFICATION_LEVELS = ['quick', 'standard', 'thorough'] as const;
+export type VerificationLevel = (typeof VERIFICATION_LEVELS)[number];
 /**
  * `workflow.mode` (VM-1723): `direct` = dev, merge and test take turns (phases never overlap); `parallel` = everything
  * at once up to the limits.
@@ -69,6 +81,11 @@ export const TOOL_POLICIES = ['auto', 'notify', 'manual'] as const;
 export const SECRET_SCAN_MODES = ['off', 'warn', 'block'] as const;
 /** Periodic dependency vulnerability scan (task VM-1134). */
 export const VULN_SCAN_MODES = ['off', 'weekly', 'daily'] as const;
+/** Days of the week as config values (`notifications.weekly_report.day`, task VM-1778), Monday first. */
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+/** Who adds a short summary to the weekly report (task VM-1939): nobody, or the project controller. */
+export const WEEKLY_REPORT_SUMMARY = ['off', 'controller'] as const;
 /** Severities, lowest first; the threshold reports itself and everything above. */
 export const VULN_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 export type VulnSeverity = (typeof VULN_SEVERITIES)[number];
@@ -406,6 +423,22 @@ function build() {
     cycle: obj({
       max_hours: z.number().positive(),
     }),
+    /**
+     * Verification level (task VM-1756): one baseline for how strictly work is checked. Its preset
+     * ({@link VERIFICATION_PRESETS}) sets the verification keys ({@link VERIFICATION_KEYS}) no layer at or below the
+     * level's layer sets; a key a layer sets there is an exception and wins. The path map (VM-1745) and a task's
+     * `verification` field (VM-1746) add checks on top.
+     */
+    verification: obj({
+      level: z.enum(VERIFICATION_LEVELS),
+      /**
+       * Checks by touched path (task VM-1745): a change touching one of `paths` (globs as in `merge.pre_gate`) needs
+       * `commands` run by the dev run before review and `e2e` specs run by the test run. Dev runs see the map,
+       * `vibem task review` answers the commands of the merged paths the run's log does not show, and test runs get
+       * the commands and specs of their review queue. See `requiredChecks` (`path-checks.ts`).
+       */
+      paths: z.array(PathCheckRuleSchema).max(50),
+    }),
     require_test_verification: z.boolean(),
     /**
      * Pre-merge gate (task VM-1696): a branch whose changed paths touch a shared area (`shared_paths`: a file, a
@@ -465,9 +498,23 @@ function build() {
       /** `fallback`: a run whose provider has no usable account uses the other provider's `models` cell (VM-1675). */
       on_limit: z.enum(ON_LIMIT_POLICIES),
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
+      /**
+       * Limit pacing (VM-1809, SPEC §17.8): while every account a project's dev runs may use is forecast to run out
+       * before its window resets, one dev run at a time, L tasks wait for the reset and S tasks, merge and test runs
+       * take the cheapest cell of the provider's model table.
+       */
+      pacing: z.boolean(),
       // Which account a run gets is the account's priority, then headroom (VM-1728): no setting here.
     }),
-    budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
+    budget: obj({
+      daily_usd: z.number().positive().nullable(),
+      per_run_usd: z.number().positive().nullable(),
+      /**
+       * Task cost outliers (VM-1748): a task whose cost passes this many times the project's median cost of finished
+       * tasks of its size gets one owner notice and a marked card; null = no outlier check.
+       */
+      task_cost_outlier: z.number().min(1).max(100).nullable(),
+    }),
     /**
      * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the `models` cell's provider/model/effort
      * for one run (a rule's `provider` without `model` takes that provider's cell); a task's `model_override` wins; a
@@ -888,6 +935,20 @@ function build() {
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
       /** The morning digest as an inbox item (task VM-200): an overnight summary built by code; off = push only. */
       digest_inbox: z.boolean(),
+      /**
+       * The weekly report per project (task VM-1778): once a week at `day` and `time` (owner timezone; held until the
+       * quiet hours end) each active project gets one `report` inbox item — done by milestone (with the UI
+       * screenshots), next, stuck and why, spend vs the week before, decisions — built by code, and a push on the
+       * `digest` route. A project layer turns it off for one project (`enabled: false`). `summary: controller` (task
+       * VM-1939) also posts the report into the project controller's chat and asks it for a short plain summary on the
+       * item (one controller turn; off = no provider usage).
+       */
+      weekly_report: obj({
+        enabled: z.boolean(),
+        day: z.enum(WEEKDAYS),
+        time: z.string().regex(HHMM, 'expected HH:MM'),
+        summary: z.enum(WEEKLY_REPORT_SUMMARY),
+      }),
       // The channels' own settings (telegram, ntfy, discord, slack, matrix, smtp, webhook) live on their integration
       // rows since Settings v2 (VM-1693); the stored keys are dropped with a notice (`migrateConfigLayer`).
       /**
@@ -926,25 +987,14 @@ function build() {
       } satisfies Record<NotifyEvent, typeof channelList>),
     }),
     /**
-     * Danger switches (decision 51, task 319): owner-only, default off. While on (and not past `*_until`),
-     * controllers may answer approvals / change the security keys. Only `POST /config/danger` (owner password)
-     * turns them on; a config patch may only turn them off.
+     * Danger mode and its workspace (decision 51, task VM-471, VM-1929): owner-only. The danger switches
+     * `allow_approvals` / `allow_security_changes` / `allow_all` are permission presets now (`permissions_presets`,
+     * VM-1928/VM-1929); only what is really separate stays here.
      */
     controllers: obj({
-      allow_approvals: z.boolean(),
-      /** Auto-revert time (ISO); null = until the owner turns it off. */
-      allow_approvals_until: z.iso.datetime({ offset: true }).nullable(),
-      allow_security_changes: z.boolean(),
-      allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
-      /**
-       * Allow everything (task VM-264, owner 2026-12-01): controllers may change every owner-only config key —
-       * `workflow.*` and the security keys — but never `controllers.*` or `host_root_setup`.
-       */
-      allow_all: z.boolean(),
-      allow_all_until: z.iso.datetime({ offset: true }).nullable(),
       /**
        * Danger mode (task VM-471, owner 2026-12-02): the global controller acts as the owner on a host — global layer
-       * only, always timed (≤ 24 h), implies `allow_all` for the global controller. `danger_mode_node` = the node id
+       * only, always timed (≤ 24 h), writes the `allow_all` preset for the global controller for its window (VM-1929). `danger_mode_node` = the node id
        * whose host the session runs on (null = the master's).
        */
       danger_mode: z.boolean(),
@@ -1034,7 +1084,6 @@ function build() {
         registry: IntegrationRef.nullable(),
         issue_sources: z.array(IntegrationRef).max(50),
         notify: z.array(IntegrationRef).max(50),
-        ai: z.array(IntegrationRef).max(50),
         deploy: IntegrationRef.nullable(),
       }),
       /**
@@ -1104,6 +1153,18 @@ function build() {
      */
     activity: obj({
       retention_days: z.number().int().positive().nullable(),
+    }),
+    /**
+     * Fact review (VM-1764): a fact without `keep` or an expiry goes stale this many days after it was written or last
+     * confirmed (`vibem memory confirm`); the project's weekly review notice lists the facts due within 7 days. null =
+     * facts never age. Retention (VM-1926): only the newest `controller_summaries` controller session summaries of a
+     * project stay current (older ones go stale); superseded and stale entries are deleted `retired_delete_days` after
+     * they were retired (the daily `gc` job, a `memory.pruned` event per project); null = keep them.
+     */
+    memory: obj({
+      fact_review_days: z.number().int().min(7).max(3650).nullable(),
+      controller_summaries: z.number().int().min(1).max(1000),
+      retired_delete_days: z.number().int().min(7).max(3650).nullable(),
     }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
@@ -1235,6 +1296,17 @@ function build() {
         typeof PermissionUntilDoc
       >,
     ),
+    /**
+     * Danger presets that are on in this layer (VM-1928/VM-1929, SPEC §10): switch → when it reverts (ISO, always
+     * timed). Each one's `allow` keys sit in `permissions.<controller role>` of the same layer with that expiry in
+     * `permissions_until`; this key names them (banner, `vibem config danger`, the rights table's source). Only `POST
+     * /config/danger` (owner password) sets one; a patch may only clear it. Strict owner-only key.
+     */
+    permissions_presets: obj({
+      allow_approvals: z.iso.datetime({ offset: true }).nullable(),
+      allow_security_changes: z.iso.datetime({ offset: true }).nullable(),
+      allow_all: z.iso.datetime({ offset: true }).nullable(),
+    }),
     /**
      * The work cycle (VM-1723, replaces `parallel.dev_runs|tests|test_sessions`): `mode` direct (default) = one dev
      * run, or one per open lane, then merge, then test, then dev again; parallel = dev runs up to `max_dev_runs` with
@@ -1425,6 +1497,7 @@ export const DEFAULT_CONFIG: Config = {
     global_controller: { warn: 400_000, critical: 700_000 },
   },
   cycle: { max_hours: 4 },
+  verification: { level: 'standard', paths: [] },
   require_test_verification: true,
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
@@ -1435,8 +1508,9 @@ export const DEFAULT_CONFIG: Config = {
   limits: {
     on_limit: 'wait',
     wait: { max_hours: 6, then: 'ask' },
+    pacing: true,
   },
-  budget: { daily_usd: null, per_run_usd: null },
+  budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 },
   model_policy: {
     rules: [
       {
@@ -1635,6 +1709,7 @@ export const DEFAULT_CONFIG: Config = {
     approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
     digest: '08:30',
     digest_inbox: true,
+    weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'off' },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {
@@ -1651,12 +1726,6 @@ export const DEFAULT_CONFIG: Config = {
     },
   },
   controllers: {
-    allow_approvals: false,
-    allow_approvals_until: null,
-    allow_security_changes: false,
-    allow_security_changes_until: null,
-    allow_all: false,
-    allow_all_until: null,
     danger_mode: false,
     danger_mode_until: null,
     danger_mode_node: null,
@@ -1681,7 +1750,7 @@ export const DEFAULT_CONFIG: Config = {
     health_minutes: 15,
     poll_seconds: 300,
     secret_cache_seconds: 60,
-    roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], ai: [], deploy: null },
+    roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], deploy: null },
     issue_intake: {
       // Owner decision in VM-843: the owner and collaborators get a backlog task, everyone else an inbox card first.
       rules: [
@@ -1709,6 +1778,7 @@ export const DEFAULT_CONFIG: Config = {
   workshop: { sleep_after_days: 14, archive_after_days: null },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   activity: { retention_days: 180 },
+  memory: { fact_review_days: 30, controller_summaries: 10, retired_delete_days: 90 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
@@ -1722,20 +1792,17 @@ export const DEFAULT_CONFIG: Config = {
     test: {},
     parallel_test: {},
     merge: {},
-    research: {},
-    design: {},
     chat: {},
     workshop_chat: {},
     project_controller: {},
     global_controller: {},
   },
+  permissions_presets: { allow_approvals: null, allow_security_changes: null, allow_all: null },
   permissions_until: {
     dev: {},
     test: {},
     parallel_test: {},
     merge: {},
-    research: {},
-    design: {},
     chat: {},
     workshop_chat: {},
     project_controller: {},
@@ -1879,3 +1946,58 @@ export function guardLevelTypes(level: GuardLevel): Record<'research' | 'design'
     design: levelGuards(DEFAULT_CONFIG.task_types.design.guards, level),
   };
 }
+
+/**
+ * The keys a verification level stands for (task VM-1756), in display order: the ones its preset sets, then the ones
+ * that are only ever exceptions (project-specific: focus areas, the pre-merge gate, the test-run requirement). Settings
+ * shows the level and, of these, only what a layer sets.
+ */
+export const VERIFICATION_KEYS = [
+  'prompt_builder.dev.verification',
+  'prompt_builder.dev.ui_checks',
+  'prompt_builder.test.verification',
+  'prompt_builder.test.may_write_tests',
+  'prompt_builder.dev.subagents',
+  'prompt_builder.test.focus',
+  'require_test_verification',
+  'merge.pre_gate.commands',
+  'merge.pre_gate.shared_paths',
+  'merge.pre_gate.max_packages',
+  'merge.pre_gate.max_tasks',
+] as const;
+export type VerificationKey = (typeof VERIFICATION_KEYS)[number];
+
+/** The keys a level's preset sets (the rest of {@link VERIFICATION_KEYS} keep their built-in default at every level). */
+export type VerificationPreset = {
+  'prompt_builder.dev.verification': (typeof DEV_VERIFICATION)[number];
+  'prompt_builder.dev.ui_checks': Config['prompt_builder']['dev']['ui_checks'];
+  'prompt_builder.test.verification': (typeof TEST_VERIFICATION)[number];
+  'prompt_builder.test.may_write_tests': boolean;
+};
+
+/**
+ * The verification levels' presets (task VM-1756). `standard` is the built-in default (what every project had before
+ * the level). quick = dev runs check only what the task touched (typecheck, lint, the tests it added), no browser
+ * checks in dev runs, a test pass verifies its queue only and does not write tests; thorough = dev runs also run the
+ * full quality gate including e2e before review.
+ */
+export const VERIFICATION_PRESETS: Readonly<Record<VerificationLevel, Readonly<VerificationPreset>>> = {
+  quick: {
+    'prompt_builder.dev.verification': 'minimal',
+    'prompt_builder.dev.ui_checks': 'off',
+    'prompt_builder.test.verification': 'queue',
+    'prompt_builder.test.may_write_tests': false,
+  },
+  standard: {
+    'prompt_builder.dev.verification': 'targeted',
+    'prompt_builder.dev.ui_checks': 'changed_pages',
+    'prompt_builder.test.verification': 'full',
+    'prompt_builder.test.may_write_tests': true,
+  },
+  thorough: {
+    'prompt_builder.dev.verification': 'full',
+    'prompt_builder.dev.ui_checks': 'changed_pages',
+    'prompt_builder.test.verification': 'full',
+    'prompt_builder.test.may_write_tests': true,
+  },
+};

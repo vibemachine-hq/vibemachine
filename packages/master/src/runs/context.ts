@@ -14,12 +14,14 @@
 import {
   formatApprovedDesigns,
   isOpenAssumption,
+  requiredChecks,
   untrustedTaskBlock,
   untrustedTitle,
   type ApprovedDesign,
   type InboxItem,
   type Memory,
   type NodePlatforms,
+  type PathCheckRule,
   type Task,
 } from '@vibem/shared';
 
@@ -65,6 +67,8 @@ export interface ContextSection {
 
 export interface ContextInput {
   run: { id: string; mode: string };
+  /** The project's checks by touched path (`verification.paths`, task VM-1745): a test run gets its queue's. */
+  pathChecks?: readonly PathCheckRule[];
   /**
    * Work runs (task VM-84): the time limit and when it ends (from the dispatch), and the "no new task" margin — the
    * run context names the deadline so the agent can plan its tasks and hand over in time.
@@ -114,7 +118,8 @@ export interface ContextInput {
   queueAnswers?: ReadonlyMap<string, readonly InboxItem[]>;
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
   memory: readonly Memory[];
-  lastSummary: Memory | null;
+  /** The last earlier run's summary of the mode (on the run for worker runs, VM-1925; memory otherwise). */
+  lastSummary: Pick<Memory, 'id' | 'body'> | null;
   /**
    * Workshop chats (task 440): the last few chat summaries (newest first) instead of `lastSummary`, so a visit months
    * later starts with what happened before.
@@ -225,6 +230,17 @@ export function handoffSpecs(tasks: readonly Pick<Task, 'key' | 'handoff'>[]): [
     }
   }
   return [...specs].slice(0, 40);
+}
+
+/** A task's checks by touched path (VM-1745) from the paths its merges recorded, or null when none applies. */
+export function pathChecksLine(t: Pick<Task, 'key' | 'merged'>, rules: readonly PathCheckRule[]): string | null {
+  const paths = Object.values(t.merged ?? {}).flatMap((m) => m.paths);
+  const r = requiredChecks(rules, paths);
+  const parts = [
+    r.commands.length ? `run ${r.commands.map((c) => `\`${c}\``).join(', ')}` : '',
+    r.e2e.length ? `e2e ${r.e2e.map((e) => `\`${e}\``).join(', ')}` : '',
+  ].filter(Boolean);
+  return parts.length ? `- ${t.key}: ${parts.join('; ')}` : null;
 }
 
 /** Most characters of a queued task's handoff and of each owner answer in the queue (task VM-140). */
@@ -468,6 +484,18 @@ export function assembleContext(input: ContextInput): AssembledContext {
         specs.map(([spec, keys]) => ({ id: spec, line: `- ${spec} — ${keys.join(', ')}` })),
       );
     }
+  }
+  if (input.run.mode === 'test' && input.pathChecks?.length) {
+    // Checks by touched path (VM-1745): per task the commands and e2e specs its merged paths need.
+    const tasks = [...(input.task ? [input.task] : []), ...(input.queue ?? [])];
+    group(
+      'queue',
+      '## Checks by touched path (`verification.paths`) — run these for the tasks you verify',
+      tasks.flatMap((t) => {
+        const line = pathChecksLine(t, input.pathChecks!);
+        return line ? [{ id: `checks:${t.key}`, line }] : [];
+      }),
+    );
   }
   group(
     'answers',

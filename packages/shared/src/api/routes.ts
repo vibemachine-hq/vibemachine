@@ -199,9 +199,16 @@ import {
 import {
   Memory,
   MemoryCreate,
+  MemoryCreated,
   MemoryExportResult,
   MemoryListQuery,
   MemoryPatch,
+  MemoryPruneRequest,
+  MemoryPruneResult,
+  MemorySimilarList,
+  MemorySimilarQuery,
+  MemorySupersede,
+  MemorySupersedeResult,
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
@@ -317,6 +324,8 @@ import {
   RunControlAction,
   RunPushResult,
   RunGitStatus,
+  GuardDecideBody,
+  GuardDecideResult,
   GuardRaiseBody,
   GuardRaiseResult,
   RunActivityView,
@@ -390,6 +399,7 @@ import {
   PreviewSettings,
   VersionInfo,
   MasterStorage,
+  StorageUse,
   GitProxyStats,
   SchedulerStatus,
 } from '../schemas/system.js';
@@ -408,7 +418,8 @@ import {
   TaskLookupQuery,
   TaskLookupResult,
   TaskBulkResult,
-  TaskCreate,
+  TaskCreateBody,
+  TaskCosts,
   TaskListQuery,
   TaskNext,
   TaskNextQuery,
@@ -1421,6 +1432,17 @@ const coreRoutes = defineRoutes({
     query: TaskListQuery,
     response: listOf(Task),
   },
+  getTaskCosts: {
+    method: 'GET',
+    path: '/projects/:id/task-costs',
+    summary:
+      "Cost, work runs and attempts of the project's tasks (each run's cost split equally among its tasks), the median " +
+      'cost of done tasks per size and which tasks cost more than `budget.task_cost_outlier` × that median (VM-1748)',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    response: TaskCosts,
+  },
   getNextTask: {
     method: 'GET',
     path: '/projects/:id/tasks/next',
@@ -1448,7 +1470,7 @@ const coreRoutes = defineRoutes({
     tags: ['tasks'],
     scopes: [O, C, R],
     params: ProjectParams,
-    body: TaskCreate,
+    body: TaskCreateBody,
     response: Task,
     status: 201,
   },
@@ -2228,8 +2250,19 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectParams,
     body: MemoryCreate,
-    response: Memory,
+    // VM-1765: a decision's answer lists the current decisions most like it (`similar`), to supersede.
+    response: MemoryCreated,
     status: 201,
+  },
+  similarMemory: {
+    method: 'GET',
+    path: '/projects/:id/memory/similar',
+    summary: 'Current decisions most like a draft decision, to supersede (task VM-1765)',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: MemorySimilarQuery,
+    response: MemorySimilarList,
   },
   getMemory: {
     method: 'GET',
@@ -2258,6 +2291,42 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     response: OkResponse,
+  },
+  supersedeMemory: {
+    method: 'POST',
+    path: '/memory/:id/supersede',
+    summary:
+      'Mark entries as replaced by this one after it was added (task VM-1938: the similar decisions a new one was ' +
+      'offered; the same right as `supersedes` on create, runs too); all or none',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: MemorySupersede,
+    response: MemorySupersedeResult,
+  },
+  confirmMemory: {
+    method: 'POST',
+    path: '/memory/:id/confirm',
+    summary:
+      'Confirm a memory entry is still true (VM-1764): restarts its review clock; a fact that went stale for want of ' +
+      'review is current again',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Memory,
+  },
+  pruneMemory: {
+    method: 'POST',
+    path: '/projects/:id/memory/prune',
+    summary:
+      'Delete memory entries of one kind (older than N days, only retired ones); dry run by default, a real delete ' +
+      'by a controller asks the owner (task VM-1926)',
+    tags: ['memory'],
+    scopes: [O, C],
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
+    params: ProjectParams,
+    body: MemoryPruneRequest,
+    response: MemoryPruneResult,
   },
   getProjectState: {
     method: 'GET',
@@ -2491,9 +2560,7 @@ const coreRoutes = defineRoutes({
   listRuns: {
     method: 'GET',
     path: '/runs',
-    summary:
-      'List runs (run tokens, VM-883: research, design and chat runs the whole project; dev, test and merge runs ' +
-      'their own and related runs, sharing a task they hold)',
+    summary: 'List runs (run tokens: every run of their project, VM-883, VM-1773)',
     tags: ['runs'],
     scopes: [O, C, R],
     query: RunListQuery,
@@ -3084,7 +3151,8 @@ const coreRoutes = defineRoutes({
     summary:
       'What a table or chart in a chat shows (task VM-1003): its inline rows, or its dataset (account usage, account ' +
       'limit windows, node history, run stats) read now, with columns, formats, the x axis and series. The session ' +
-      'that sent it (run tokens: their own; node history and account limits of a project session: the owner only) or ' +
+      'that sent it (run tokens: their own; account limits of a project session: the owner only; node history: with ' +
+      '`nodes.read`, VM-1942) or ' +
       'the owner. 409 not_data',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -3204,6 +3272,20 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     body: GuardRaiseBody,
     response: GuardRaiseResult,
+  },
+  decideRunGuard: {
+    method: 'POST',
+    path: '/runs/:id/guards/decide',
+    summary:
+      'Decide a run paused at a guard (VM-1763, SPEC §17.19): `raise` its limit once to `to` (above the limit, at most ' +
+      '`stamps.guard_hold.max`, bounded by `guards.level`) or `end` it cleanly (a soft stop: it commits, hands off and ' +
+      'pushes). The project controller or the owner; an owner-only hold (a controller session, `guards.level: strict`) ' +
+      'only the owner (403). No pending hold, or `to` out of range → 409',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: GuardDecideBody,
+    response: GuardDecideResult,
   },
   pushRun: {
     method: 'POST',
@@ -4000,9 +4082,9 @@ const coreRoutes = defineRoutes({
   listJobs: {
     method: 'GET',
     path: '/jobs',
-    summary: 'List jobs, newest first (project controllers: their project only)',
+    summary: 'List jobs, newest first (project controllers and run tokens: their project only, VM-1773)',
     tags: ['jobs'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     query: JobListQuery,
     response: listOf(Job),
   },
@@ -4022,7 +4104,7 @@ const coreRoutes = defineRoutes({
     path: '/jobs/:id',
     summary: 'Show a job',
     tags: ['jobs'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: IdParams,
     response: Job,
   },
@@ -4031,7 +4113,7 @@ const coreRoutes = defineRoutes({
     path: '/jobs/:id/logs',
     summary: 'Log lines of a job, oldest first',
     tags: ['jobs'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: IdParams,
     query: JobLogQuery,
     response: listOf(JobLogLine),
@@ -4074,6 +4156,16 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getStorageUse: {
+    method: 'GET',
+    path: '/system/storage/use',
+    summary:
+      'What each Storage and retention setting governs now (VM-1737): activity log and entity history rows and ' +
+      'bytes, transcripts, backups, deleted projects and workshops; measured on demand, cached 10 minutes; owner only',
+    tags: ['system'],
+    scopes: [O],
+    response: StorageUse,
   },
   getMasterUpdates: {
     method: 'GET',
@@ -4326,9 +4418,10 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/history',
     summary:
       'Resource history of a node (task VM-310): CPU, load, memory, disk and temperature from its heartbeats in ' +
-      '1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), oldest first',
+      '1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), oldest first; readable with `nodes.read` like ' +
+      'the node itself (VM-1942: project controllers and runs too)',
     tags: ['nodes'],
-    scopes: [O, CG],
+    scopes: [O, C, R],
     params: NodeParams,
     query: NodeHistoryQuery,
     response: NodeHistory,

@@ -73,6 +73,7 @@ export function effectiveHarness(
     concurrentTest: workCycle(resolved.config).testsBeside,
     parallelTests: workCycle(resolved.config).testSessions > 1,
     preGate: resolved.config.merge.pre_gate.commands.length > 0,
+    pathChecks: resolved.config.verification.paths,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
     rules: {
       global: { common: globalRules.common?.body ?? null, mode: globalRules.mode?.body ?? null },

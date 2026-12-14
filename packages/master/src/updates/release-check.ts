@@ -6,7 +6,7 @@
  * - Channel `stable`: the newest `vX.Y.Z` tag of the image on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, anonymous
  *   pull token, no GitHub token) and its GitHub release notes; newer = a higher version than the running build's.
  * - Channel `prerelease` (task VM-1360; `main` is its old name): the newest by semver of the stable tags, the release
- *   candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop (`.github/workflows/nightly.yml`),
+ *   candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD[.N]` of develop (`.github/workflows/nightly.yml`),
  *   so never older than the newest stable. A release or rc has its GitHub release notes (since the previous release,
  *   VM-1477); a nightly published as a GitHub pre-release (VM-1476) has its notes too (since the previous
  *   pre-release); a nightly whose pre-release has no notes: its commit is its own immutable git tag
@@ -39,7 +39,8 @@ const MANIFEST_ACCEPT = [
 
 const STABLE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const RC_TAG = /^v(\d+\.\d+\.\d+-rc\.\d+)$/;
-const NIGHTLY_TAG = /^(\d+\.\d+\.\d+-nightly\.(\d{4})(\d{2})(\d{2}))$/;
+/** `X.Y.Z-nightly.YYYYMMDD`, or `….YYYYMMDD.N` for a later pre-release of the same day (VM-1949; semver: after the day's first). */
+const NIGHTLY_TAG = /^(\d+\.\d+\.\d+-nightly\.(\d{4})(\d{2})(\d{2})(?:\.[1-9]\d*)?)$/;
 
 export interface UpdatesConfig {
   check: boolean;

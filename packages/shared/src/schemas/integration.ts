@@ -866,7 +866,6 @@ export const INTEGRATION_ROLES = {
   registry: { kind: 'registry', multiple: false },
   issue_sources: { kind: 'tracker', multiple: true },
   notify: { kind: 'notify', multiple: true },
-  ai: { kind: 'ai', multiple: true },
   deploy: { kind: 'deploy', multiple: false },
 } as const satisfies Record<string, { kind: IntegrationKind; multiple: boolean }>;
 export type IntegrationRole = keyof typeof INTEGRATION_ROLES;
@@ -886,11 +885,6 @@ export const ProjectIntegrationRole = named(
     effective: z.array(z.object({ id: Ulid, name: z.string(), provider: z.string() })),
     /** Why a configured name is left out (a disabled integration falls back as if unset). */
     warnings: z.array(z.string()),
-    /**
-     * True when the role names nothing that qualifies and that means every allowed integration of its kind (`ai`:
-     * every enabled ai integration allowed for the project, VM-1255); `effective` then lists those.
-     */
-    all: z.boolean().optional(),
   }),
 );
 export type ProjectIntegrationRole = z.infer<typeof ProjectIntegrationRole>;

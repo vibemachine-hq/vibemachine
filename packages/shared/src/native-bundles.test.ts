@@ -29,6 +29,23 @@ describe('native bundles (VM-590)', () => {
     expect(sorted).toEqual(['0.9', '1.2.0-rc10', '1.2.0-rc2', '1.2.0', '1.2.0+abc', '1.10.0', '2.0.0-it']);
     expect(compareBundleVersions('1.0.0-1', '1.0.0-alpha')).toBe(-1);
     expect(compareBundleVersions('1.0.0+a', '1.0.0+b')).toBe(0);
+    // A later pre-release of the same day (VM-1949): after the day's first, before the next day's.
+    const day = [
+      '0.5.2-nightly.20261215',
+      '0.5.2-nightly.20261214.10',
+      '0.5.2-nightly.20261214',
+      '0.5.2-nightly.20261214.9',
+    ];
+    expect(day.sort(compareBundleVersions)).toEqual([
+      '0.5.2-nightly.20261214',
+      '0.5.2-nightly.20261214.9',
+      '0.5.2-nightly.20261214.10',
+      '0.5.2-nightly.20261215',
+    ]);
+    expect(parseNativeBundleName('vibemachine-0.5.2-nightly.20261214.1-linux-arm64.tar.gz')).toMatchObject({
+      version: '0.5.2-nightly.20261214.1',
+      arch: 'arm64',
+    });
   });
 
   it('scans a directory: only names with a valid .sha256, newest first (same version: newer file)', async () => {

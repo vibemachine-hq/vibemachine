@@ -40,7 +40,8 @@ const long = r.projects.create({
 r.projects.update(long.id, { config_overrides: { workflow: { max_dev_runs: 1 } } });
 
 // Pinned sidebar projects (task 539): Sync Music is pinned, so the sidebar shows the Pinned group.
-r.preferences.put({ pinned_projects: [music.id] });
+// The seeded master shows everything (VM-1779: a new install starts simple; the e2e flow switches it there and back).
+r.preferences.put({ pinned_projects: [music.id], ui_mode: 'expert' });
 
 // Workshop (task 331): asleep for a while, two runbooks (ask-first with inputs, auto), a monthly schedule, a summary.
 const tv = r.projects.create({ slug: 'tcl-tv-cleanup', name: 'TCL TV cleanup', kind: 'workshop' });
@@ -1586,6 +1587,41 @@ for (const [name, w, h, cards] of [
   const { MorningDigest, localDay } = await import('../packages/master/dist/inbox/morning-digest.js');
   const { ownerTimeZone } = await import('../packages/shared/dist/index.js');
   new MorningDigest({ repos: r, now: () => Date.now() + 1000 }).create(localDay(now, ownerTimeZone(null)));
+}
+
+// The weekly report (task VM-1778): Sync Music's week, built by the master's own code; its done task has UI shots.
+{
+  r.tasks.update(la3.id, { done_at: iso(60 * 24 * 2) });
+  for (const [name, w, h, cards] of [
+    ['ui-after-1280-playlist-sync.png', 640, 400, 2],
+    ['ui-after-390-playlist-sync.png', 195, 422, 3],
+  ]) {
+    await artifacts.upload({
+      runId: laneRun.id,
+      name,
+      kind: 'screenshot',
+      mime: 'image/png',
+      tasks: [la3.id],
+      data: (async function* () {
+        yield new Uint8Array(png(w, h, [214, 236, 226], cards));
+      })(),
+      grant: { kind: 'owner' },
+      actor: `run:${laneRun.id}`,
+    });
+  }
+  r.memory.create({
+    project_id: music.id,
+    kind: 'decision',
+    title: 'Dedupe tracks by ISRC, fall back to title + duration',
+    source: 'owner',
+  });
+  const { WeeklyReport } = await import('../packages/master/dist/inbox/weekly-report.js');
+  const { localDay } = await import('../packages/master/dist/inbox/morning-digest.js');
+  const { ownerTimeZone } = await import('../packages/shared/dist/index.js');
+  new WeeklyReport({ repos: r, now: () => Date.now() + 2000 }).create(
+    r.projects.get(music.id),
+    localDay(now, ownerTimeZone(null)),
+  );
 }
 
 // Runs with a transcript point at it, as ingestion would have done (transcript search backfill and retention, VM-9).

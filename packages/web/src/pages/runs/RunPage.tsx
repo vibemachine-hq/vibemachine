@@ -14,6 +14,7 @@ import { ChevronLeft, ChevronRight, Lock, MessageSquare, SquareTerminal } from '
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
+import { Markdown } from '../../transcript/markdown.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
 import {
@@ -285,6 +286,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <div data-fit-column className="flex min-w-0 flex-col gap-2">
             {wide ? null : banner}
             <PromptRow run={run} />
+            <SummaryRow run={run} />
             <RunTranscript
               key={run.id}
               runId={run.id}
@@ -626,6 +628,31 @@ function RunStatus({ run, down, readOnly }: { run: Run; down: Node | null; readO
 }
 
 /** The run's prompt as the first transcript row: builder blocks and hash (the text itself is not stored). */
+/**
+ * The run's summary (VM-1925): `vibem summary` or the one VibeMachine generated, kept on the run for dev, test, merge,
+ * research and design runs (`GET /runs/:id`). Collapsed to its first line; nothing while the run has none.
+ */
+export function SummaryRow({ run }: { run: Pick<Run, 'summary'> }) {
+  const text = run.summary?.trim();
+  if (!text) return null;
+  const first = text
+    .split('\n')
+    .map((l) => l.replace(/^#+\s*|^_|_$/g, '').trim())
+    .find(Boolean);
+  return (
+    <details className="group rounded-md border border-bd bg-s1 text-[12px]">
+      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 max-md:min-h-11">
+        <span className="text-tx3 transition-transform group-open:rotate-90" aria-hidden="true">
+          ▸
+        </span>
+        <span className="font-semibold">Summary:</span>
+        <span className="min-w-0 flex-1 truncate text-tx2">{first}</span>
+      </summary>
+      <Markdown text={text} className="border-t border-bd px-3 py-2 text-[13px]" />
+    </details>
+  );
+}
+
 function PromptRow({ run }: { run: Run }) {
   const s = run.stamps;
   if (!s || (!s.prompt_hash && s.prompt_blocks.length === 0)) return null;

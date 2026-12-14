@@ -3,6 +3,7 @@ import {
   NEXT_NOTES_MAX,
   routes,
   TASK_FILTERS,
+  type JsonObject,
   type Run,
   type Task,
   type TaskAction,
@@ -23,6 +24,7 @@ import { kindOfType, projectConfigOf, runSideRules, sideKindRules, sideRoutes } 
 import { checkVerificationReported } from '../tasks/verification-gate.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
+import { reviewChecks, shellCommands, type TranscriptReader } from '../tasks/path-checks.js';
 import { approvedDesigns } from '../tasks/design-review.js';
 import { actorOf } from './actor.js';
 import { decodeCursor, defaultLimit, encodeCursor, pageList } from './list.js';
@@ -82,6 +84,8 @@ export function registerTaskRoutes(
     merges?: Pick<MergeService, 'integrateTask'> & Partial<Pick<MergeService, 'settleGate'>>;
     /** How long a review waits for its per-task merge (default 2 min) before answering 503 `merge_pending`. */
     integrateWaitMs?: number;
+    /** A run's raw transcript pages (VM-1745: which required commands the run's log shows). */
+    transcripts?: TranscriptReader;
   },
   service: TaskService,
   inbox?: Pick<InboxService, 'recordAssumption'>,
@@ -247,9 +251,29 @@ export function registerTaskRoutes(
       return { ...answer, task, started: true };
     });
   });
-  registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
-    withLane(service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true })),
-  );
+  registerRoute(api, routes.createTask, deps, (call) => {
+    const { params, body, principal } = call;
+    const { start, ...input } = body;
+    const projectId = project(params.id).id;
+    if (!start) return withLane(service.create(projectId, input, who(principal), undefined, { checkDuplicates: true }));
+    // File and claim in one step (VM-1940): the task is created and started for this run in one transaction, with the
+    // checks of a start (review queue, deadline, finish request, mode), so no other run is handed it in between.
+    if (principal?.grant?.kind !== 'run') {
+      throw new HttpError(400, 'bad_request', 'start is for runs: they file a task and start it for themselves', {
+        field: 'start',
+      });
+    }
+    return withLane(
+      service.claimAtomically(() => {
+        const created = service.create(projectId, input, who(principal), undefined, { checkDuplicates: true });
+        return act(
+          'start',
+          { ...call, params: { id: created.id }, body: {} } as unknown as RouteCall<ActionRoute>,
+          created,
+        );
+      }),
+    );
+  });
   registerRoute(api, routes.createRequest, deps, ({ params, body, principal }) =>
     service.request(project(params.id).id, body, who(principal)),
   );
@@ -384,7 +408,17 @@ export function registerTaskRoutes(
     }
     // The merge record bumped the task's version: review the current one.
     const reviewed = review({ ...call, expectVersion: <T>(t: T) => t }, service.load(task.id));
-    return { ...reviewed, integration };
+    // Checks by touched path (VM-1745): what the merged paths require and what the run's log does not show.
+    const read = deps.transcripts;
+    const checks = reviewChecks(
+      {
+        global: deps.repos.config?.get()?.data as JsonObject | undefined,
+        project: deps.repos.projects.get(task.project_id)?.config_overrides as JsonObject | undefined,
+      },
+      service.load(task.id),
+      () => (read ? shellCommands(read, run.id) : []),
+    );
+    return { ...reviewed, integration, ...(checks ? { required_checks: checks } : {}) };
   });
   /**
    * The pre-merge gate's result on a gate hold task (task VM-1704): the owner, or a test run of the project. A

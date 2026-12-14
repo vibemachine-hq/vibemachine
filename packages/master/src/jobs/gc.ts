@@ -11,7 +11,7 @@ export const EVENTS_GC_BATCH = 2000;
  * `gc` job (SPEC §17.20): removes expired idempotency keys and entity history older than the configured retention
  * (`history.retention_days`, SPEC §17.18; null = keep all), expired artifacts (task 155) and transcripts past
  * `transcripts.keep_per_mode` (task VM-7), activity log entries older than `activity.retention_days` (VM-1505, in
- * batches of `EVENTS_GC_BATCH` with a yield between them, so API writes interleave) and node resource history past its retention (task VM-310), the master's own memory history (task VM-723) and the database statistics history (task VM-1135) too. More collectors join as their data appears.
+ * batches of `EVENTS_GC_BATCH` with a yield between them, so API writes interleave) and node resource history past its retention (task VM-310), the master's own memory history (task VM-723), the database statistics history (task VM-1135) and memory retention (task VM-1926) too. More collectors join as their data appears.
  */
 export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config' | 'events'>,
@@ -28,6 +28,11 @@ export function gcRunner(
   dbStats?: { gc(): Record<string, number> },
   /** Activity log rows per delete statement (tests). */
   eventsBatch = EVENTS_GC_BATCH,
+  /**
+   * Memory retention (task VM-1926): controller summaries past the newest N go stale, retired entries past
+   * `memory.retired_delete_days` are deleted (per project settings).
+   */
+  memory?: () => { retired: number; deleted: number },
 ): JobRunner {
   return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
@@ -125,6 +130,15 @@ export function gcRunner(
           .join(', ')}`,
       );
     }
+    let memoryResult: { retired: number; deleted: number } | undefined;
+    if (memory) {
+      signal.throwIfAborted();
+      progress(99, 'memory retention');
+      memoryResult = memory();
+      log(
+        `memory: controller summaries retired ${memoryResult.retired}, retired entries deleted ${memoryResult.deleted}`,
+      );
+    }
     progress(100, 'done');
     return {
       idempotency_keys_purged: purged,
@@ -135,6 +149,7 @@ export function gcRunner(
       ...(nodeHistoryResult ? { node_history_purged: nodeHistoryResult } : {}),
       ...(masterHistoryResult ? { master_history_purged: masterHistoryResult } : {}),
       ...(dbStatsResult ? { db_stats_purged: dbStatsResult } : {}),
+      ...(memoryResult ? { memory: memoryResult } : {}),
     };
   };
 }

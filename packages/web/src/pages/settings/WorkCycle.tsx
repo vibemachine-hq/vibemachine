@@ -57,7 +57,7 @@ export function ParallelismNote({ lanesHref, clusterCap }: { lanesHref?: string;
       {lanesHref ? (
         <>
           Lanes are optional:{' '}
-          <Link className="text-blue hover:underline" to={lanesHref}>
+          <Link className="whitespace-nowrap text-blue hover:underline" to={lanesHref}>
             Board › Lanes
           </Link>{' '}
           fixes owned paths or an order for a part of the work.{' '}
@@ -65,8 +65,8 @@ export function ParallelismNote({ lanesHref, clusterCap }: { lanesHref?: string;
       ) : (
         'Lanes (optional, per project on Board › Lanes) fix owned paths or an order. '
       )}
-      Cluster cap:{' '}
-      <Link className="text-blue hover:underline" to="/settings?setting=cluster.max_parallel_runs">
+      Cluster cap: {/* One line each: a link wrapped over two lines has no 44 px hit area on phones (VM-1900). */}
+      <Link className="whitespace-nowrap text-blue hover:underline" to="/settings?setting=cluster.max_parallel_runs">
         {typeof clusterCap === 'number' ? `${clusterCap} runs at once` : 'runs at once'}
       </Link>{' '}
       across all projects.

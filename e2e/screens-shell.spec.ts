@@ -1490,14 +1490,14 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
         await page.goto(`${base()}/history?entity=config`);
         await settle(page);
         // The newest version turned the switch off; reverting to the one before would turn it on.
-        await expect(page.getByLabel('Changes')).toContainText('controllers.allow_approvals');
+        await expect(page.getByLabel('Changes')).toContainText('permissions_presets.allow_approvals');
         await page.getByRole('button', { name: /^Revert to v\d+$/ }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
         await expect(page.getByText(/danger switches are turned on only with the owner password/)).toBeVisible();
         await expect(page.getByText(/a revert may only turn them off/)).toBeVisible();
         // The dialog closes so the reason is readable, and the raw key keeps its case (VM-656).
         await expect(page.getByRole('dialog')).toHaveCount(0);
-        await expect(page.getByText(/Controllers\.allow_approvals/)).toHaveCount(0);
+        await expect(page.getByText(/Permissions_presets\.allow_approvals/)).toHaveCount(0);
         const state = (await (await page.request.get(`${base()}/api/v1/config/danger`)).json()) as {
           active: { switch: string }[];
         };
@@ -1759,6 +1759,9 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
           await t.reload();
           await settle(t);
           const initial = t.locator('nav[aria-label="Main"] [data-pinned-rail]').first();
+          // At 768 px high the rail's nav list scrolls (VM-1943: the footer's Expert mode row pushed the pins below
+          // its fold): a touch at an off-screen initial's box lands on the footer, so bring it into view as a user would.
+          await initial.scrollIntoViewIfNeeded();
           const ib = (await initial.boundingBox())!;
           const ip = [{ x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 }];
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: ip });
@@ -1809,8 +1812,79 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
         await page.setViewportSize(DESKTOP);
       }
     });
+
+    await step(
+      page,
+      'simple and expert mode: the switch hides the expert concepts at 1280 and 390 px, links still work (VM-1779)',
+      async () => {
+        const main = () => page.getByRole('navigation', { name: 'Main' });
+        await page.goto(`${base()}/`);
+        await settle(page);
+        await expect(main().getByRole('link', { name: 'Pipelines', exact: true })).toBeVisible();
+        const saved = page.waitForResponse(
+          (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
+        );
+        await main().getByRole('switch', { name: 'Expert mode' }).click();
+        expect((await saved).ok()).toBe(true);
+        await expect(main().getByRole('switch', { name: 'Expert mode' })).toHaveAttribute('aria-checked', 'false');
+        for (const hidden of ['Pipelines', 'Nodes', 'Integrations', 'Inbox', 'Activity · Jobs · History']) {
+          await expect(main().getByRole('link', { name: hidden, exact: true })).toHaveCount(0);
+        }
+        await expect(main().getByRole('link', { name: 'Usage', exact: true })).toBeVisible();
+        await check(page, w, info, 'simple-dashboard-1280');
+
+        // A project: Controller, Board, Runs, Settings; no Lanes view; Run now has no mode menu.
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        const tabs = page.getByRole('navigation', { name: 'Project sections' });
+        await expect(tabs.getByRole('link', { name: /^Board/ })).toBeVisible();
+        await expect(tabs.getByRole('link', { name: /^Workbench/ })).toHaveCount(0);
+        await expect(tabs.getByRole('link', { name: /^Automation/ })).toHaveCount(0);
+        await expect(page.getByRole('radiogroup', { name: 'View' }).getByRole('radio', { name: 'Lanes' })).toHaveCount(
+          0,
+        );
+        await expect(page.locator('#main button[aria-haspopup="menu"]', { hasText: 'Run now' })).toHaveCount(0);
+        await check(page, w, info, 'simple-board-1280');
+
+        // Settings: the short section list and the Basic keys only.
+        await page.goto(`${base()}/settings`);
+        await settle(page);
+        const sections = page.getByRole('navigation', { name: 'Settings sections' });
+        await expect(sections.getByRole('button', { name: 'Security' })).toBeVisible();
+        await expect(sections.getByRole('button', { name: 'Skills' })).toHaveCount(0);
+        await expect(page.getByTestId('settings-simple-note')).toBeVisible();
+        await expect(page.getByRole('radiogroup', { name: 'Settings shown' })).toHaveCount(0);
+
+        // Direct links to hidden pages still work.
+        await page.goto(`${base()}/pipelines`);
+        await settle(page);
+        await expect(page).toHaveTitle(/Pipelines/);
+        await page.goto(`${base()}/projects/shop/memory`);
+        await settle(page);
+        await expect(tabs.getByRole('link', { name: /^Memory/ })).toHaveAttribute('aria-current', 'page');
+
+        // Phones: More lists the simple entries and carries the switch; the mode is stored, so a reload keeps it.
+        await page.setViewportSize(PHONE);
+        try {
+          await page.goto(`${base()}/more`);
+          await settle(page);
+          await expect(page.locator('#main').getByRole('link', { name: 'Usage' })).toBeVisible();
+          await expect(page.locator('#main').getByRole('link', { name: 'Pipelines' })).toHaveCount(0);
+          await check(page, w, info, 'simple-more-390');
+          await page.locator('#main').getByRole('switch', { name: 'Expert mode' }).click();
+          await expect(page.locator('#main').getByRole('link', { name: 'Pipelines' })).toBeVisible();
+        } finally {
+          await page.setViewportSize(DESKTOP);
+        }
+        await page.reload();
+        await settle(page);
+        await expect(main().getByRole('link', { name: 'Pipelines', exact: true })).toBeVisible();
+        expect((await api<{ ui_mode: string }>(page, '/preferences')).ui_mode).toBe('expert');
+      },
+    );
   } finally {
     await setPins(page, before.pinned_projects);
+    await page.request.patch(`${base()}/api/v1/preferences`, { data: { ui_mode: 'expert' } });
   }
   expect(w.problems).toEqual([]);
 });

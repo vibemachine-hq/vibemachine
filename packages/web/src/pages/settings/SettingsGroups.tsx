@@ -13,6 +13,7 @@
  * one is UTC), the timezone row offers this browser's zone, and the first time staged while none is set fills it in.
  */
 import {
+  isRunAccessKey,
   SCHEDULE_TIME_KEYS,
   SETTING_GROUPS,
   SETTING_SUBGROUPS,
@@ -31,6 +32,10 @@ import { holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { settingHome } from '../../ui/settingHomes.js';
+import { useSimple } from '../../ui/uiMode.js';
+import { RunAccessLadder } from './RunAccessLadder.js';
+import { useStorageUseHints } from './StorageUse.js';
 import { runLengthHint } from './WorkCycle.js';
 
 /** Keys edited in their own settings section, with where. */
@@ -172,6 +177,8 @@ export function groupRows(
     const m = metaOf(r.path);
     // A dedicated section's key shows here only when a subgroup lists it (VM-1646).
     if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
+    // Integration roles and issue intake are edited on the Integrations page (VM-1757).
+    if (settingHome(r.path)) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
     if (advanced || m?.basic || g === COLLAPSED_GROUP) slot.shown.push(r);
@@ -221,17 +228,30 @@ export function SettingsGroups({
   const target = params.get('setting');
   // A key no setting has (a stale link from History/Activity, a renamed key) gets a note and leaves Basic/Advanced
   // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
+  // A per-mode group's default (`network.default.allow`, VM-1923) is a setting too: the folded row the page shows.
+  const targetMeta = target ? settingMeta(target) : undefined;
+  // A key edited on the Integrations page (VM-1757): a note links there instead of a row.
+  const targetHome = target ? settingHome(target) : null;
   const unknownTarget =
     !!target &&
     rows.length > 0 &&
+    !targetMeta &&
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
   // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
-  const targetCollapsed = !!target && !unknownTarget && groupOfKey(target) === COLLAPSED_GROUP;
+  const targetCollapsed =
+    !!target && !unknownTarget && !targetHome && (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
   const targetHidden =
-    !!target && !unknownTarget && !targetCollapsed && !settingsIndex().some((e) => e.path === target && e.meta.basic);
+    !!target &&
+    !unknownTarget &&
+    !targetHome &&
+    !targetCollapsed &&
+    !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
   const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
+  // Simple mode (VM-1779): the Basic keys only, no Basic/Advanced switch and no Advanced section; a link that opens
+  // Advanced (`?advanced=1`, a hidden key) or a key of the Advanced section still shows it.
+  const simple = useSimple() && !advanced && !targetCollapsed;
   useEffect(() => {
     if (targetCollapsed) setCollapsedOpen(true);
   }, [targetCollapsed, target]);
@@ -259,14 +279,24 @@ export function SettingsGroups({
       { replace: true },
     );
   };
-  const groups = groupRows(replaced.length ? rows.filter((r) => !replaced.includes(r.path)) : rows, advanced);
+  // Run access (VM-1755): its keys are edited by the ladder at the top of the Safety group, not as rows there.
+  const ladder = rows.some((r) => isRunAccessKey(r.path));
+  const groups = groupRows(
+    rows.filter((r) => !replaced.includes(r.path) && !(ladder && isRunAccessKey(r.path))),
+    advanced,
+  );
   // The counts are of the Basic/Advanced view; the collapsed section says its own.
   const viewGroups = groups.filter((g) => g.group !== COLLAPSED_GROUP);
   const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
   const total = viewGroups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
+  // What each Storage and retention row holds now (VM-1737): master-wide, so on the global settings only.
+  const retentionOf = metaLookup();
+  const storageHints = useStorageUseHints(
+    layer === 'global' && rows.some((r) => retentionOf(r.path)?.group === 'retention'),
+  );
   // Each run length says what it means for the end of a run (VM-1646), next to the hints the page passes.
-  const allHints: Record<string, ReactNode> = { ...hints };
+  const allHints: Record<string, ReactNode> = { ...storageHints, ...hints };
   for (const r of rows) {
     if (!/^modes\.[^.]+\.max_run_minutes$/.test(r.path) || allHints[r.path]) continue;
     const line = runLengthHint(valueOf(r.path));
@@ -330,22 +360,43 @@ export function SettingsGroups({
   const metaByPath = metaLookup();
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-3">
-        <Segmented
-          label="Settings shown"
-          value={advanced ? 'advanced' : 'basic'}
-          options={['basic', 'advanced'] as const}
-          labels={{ basic: 'Basic', advanced: 'Advanced' }}
-          onChange={(v) => setAdvanced(v === 'advanced')}
-        />
-        <span className="text-[12px] text-tx3">
-          {advanced
-            ? layer === 'project'
-              ? `All ${total} settings. A value set here wins over the platform value.`
-              : `All ${total} settings. Global values apply to every project unless it overrides them.`
-            : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
-        </span>
-      </div>
+      {simple ? (
+        <p className="text-[12px] text-tx3" data-testid="settings-simple-note">
+          {`The ${shown} settings most owners change. Expert mode shows every setting.`}
+        </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Segmented
+            label="Settings shown"
+            value={advanced ? 'advanced' : 'basic'}
+            options={['basic', 'advanced'] as const}
+            labels={{ basic: 'Basic', advanced: 'Advanced' }}
+            onChange={(v) => setAdvanced(v === 'advanced')}
+          />
+          <span className="text-[12px] text-tx3">
+            {advanced
+              ? layer === 'project'
+                ? `All ${total} settings. A value set here wins over the platform value.`
+                : `All ${total} settings. Global values apply to every project unless it overrides them.`
+              : `The ${shown} settings most owners change; ${total - shown} more under Advanced.`}
+          </span>
+        </div>
+      )}
+      {targetHome ? (
+        <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
+          {`${targetMeta?.label ?? target} is edited `}
+          {layer === 'project' ? (
+            <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
+              in this project's Integrations section
+            </Link>
+          ) : (
+            <Link className="text-blue hover:underline" to={targetHome.global}>
+              on the Integrations page
+            </Link>
+          )}
+          .
+        </p>
+      ) : null}
       {unknownTarget ? (
         <div
           role="status"
@@ -377,12 +428,30 @@ export function SettingsGroups({
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
         const presets = GROUP_PRESETS[group];
         const extra = extras[group];
+        const lead =
+          group === 'safety' && ladder ? (
+            <RunAccessLadder
+              rows={rows}
+              editing={editing}
+              layer={layer}
+              details={table}
+              open={!!target && isRunAccessKey(target)}
+            />
+          ) : null;
         const links = DEDICATED.filter(
           (d, i, all) =>
             all.findIndex((x) => x.section === d.section) === i &&
             settingsIndex().some((e) => e.meta.group === group && under(e.path, d.prefix)),
         );
-        if (list.length === 0 && hidden === 0 && !extra) return null;
+        if (list.length === 0 && hidden === 0 && !extra && !lead) return null;
+        if (simple && group === COLLAPSED_GROUP) return null;
+        if (simple && list.length === 0 && !extra) {
+          return lead ? (
+            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              {lead}
+            </section>
+          ) : null;
+        }
         if (group === COLLAPSED_GROUP) {
           return (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
@@ -418,7 +487,7 @@ export function SettingsGroups({
           );
         }
         if (list.length === 0 && !extra) {
-          return (
+          const more = (
             <button
               key={group}
               type="button"
@@ -434,14 +503,23 @@ export function SettingsGroups({
               <span className="text-[12px] text-blue">Show</span>
             </button>
           );
+          return lead ? (
+            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              {lead}
+              {more}
+            </section>
+          ) : (
+            more
+          );
         }
         return (
           <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+            {lead}
             <Card>
               <CardHeader
                 title={<GlossaryText>{info.title}</GlossaryText>}
                 right={
-                  !advanced && hidden ? (
+                  !advanced && !simple && hidden ? (
                     <button
                       type="button"
                       className="text-[12px] text-blue hover:underline"
@@ -561,7 +639,8 @@ function Subgroups({
           className="min-w-0 border-b border-bd last:border-b-0"
         >
           {p.title ? (
-            <div className="bg-s1 px-4 pt-2.5 pb-1.5">
+            // Phones: room under the note, so the first row's label does not cover its links' hit areas (VM-1900).
+            <div className="bg-s1 px-4 pt-2.5 pb-1.5 max-md:pb-3">
               <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">
                 <GlossaryText>{p.title}</GlossaryText>
               </h3>

@@ -31,7 +31,7 @@ const doc = {
   data: { schedule: { timezone: 'Europe/Lisbon' } },
   version: 4,
   updated_at: now,
-  effective: { controllers: { allow_approvals: true, allow_approvals_until: null } },
+  effective: { permissions_presets: { allow_approvals: '2099-01-01T00:00:00Z' } },
   explain: [
     {
       path: 'schedule.timezone',
@@ -59,6 +59,11 @@ const doc = {
     // Records are explained per entry (VM-1866).
     { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
     { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
+    // A per-mode group, shown folded as `network.default.*` (VM-1682/VM-1923).
+    ...['dev', 'test', 'merge'].flatMap((m) => [
+      { path: `network.${m}.policy`, value: 'allowlist', source: 'default', overridden: [] },
+      { path: `network.${m}.allow`, value: ['registry.npmjs.org'], source: 'default', overridden: [] },
+    ]),
   ],
 } as unknown as ConfigDocument;
 const secrets = [
@@ -451,6 +456,16 @@ describe('global settings (task 326)', () => {
     expect(render('/settings')).not.toContain('data-subgroup="task_types"');
   });
 
+  it('a deep link to a folded per-mode default opens its row; an unknown key gets the note (VM-1923)', () => {
+    for (const key of ['network.default.allow', 'network.default.policy', 'network.dev.allow']) {
+      const html = render(`/settings?setting=${key}`);
+      expect(html).not.toContain('There is no setting');
+      expect(html).toContain(`data-setting="${key}"`);
+    }
+    expect(render('/settings?setting=network.default.nope')).toContain('There is no setting');
+    expect(render('/settings?setting=no_such.key')).toContain('There is no setting');
+  });
+
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {
     const html = render('/settings/secrets');
     expect(html).toContain('CLAUDE_SETUP_TOKEN');
@@ -704,7 +719,7 @@ describe('global settings (task 326)', () => {
   it('danger zone: global switches with their state', () => {
     const html = render('/settings?section=security');
     expect(html).toContain('Danger zone (all projects)');
-    expect(html).toContain('on until turned off');
+    expect(html).toContain('Its permissions expire');
     expect(html).toMatch(/role="switch" aria-checked="true"/);
     expect(html).toContain('Turn off after');
   });

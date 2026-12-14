@@ -55,8 +55,9 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
 - About 2 GB of free memory for the master and one run, more for parallel runs; 15 GB of free disk for the two images
   (`df -h /`).
 - Building from source (`install.sh --from-source` or `docker compose build`) needs about 3 GB of free memory: the
-  master's TypeScript build alone peaks near 1.7 GB. With less than 6 GB `install.sh --from-source` builds one package
-  at a time with a fixed Node heap (`VIBEM_BUILD_CONCURRENCY=1`, `VIBEM_BUILD_NODE_OPTIONS=--max-old-space-size=1792`;
+  master's type-checked TypeScript build alone peaks near 1.9 GB. With less than 6 GB `install.sh --from-source` builds
+  one package at a time with a fixed Node heap and without the type check (`VIBEM_BUILD_CONCURRENCY=1`,
+  `VIBEM_BUILD_NODE_OPTIONS=--max-old-space-size=1792`, `VIBEM_BUILD_NOCHECK=1`: the emit alone needs about 0.75 GB;
   set them yourself for `docker compose build`); a build the kernel kills for memory says so. Below 3 GB install the
   published images or add swap.
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
@@ -78,7 +79,7 @@ ones (and pulls the run image runs start on):
 
 ```sh
 mkdir -p vibemachine && cd vibemachine
-VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, nightly, X.Y.Z-nightly.YYYYMMDD or sha-<short>
+VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, nightly, X.Y.Z-nightly.YYYYMMDD[.N] or sha-<short>
 for f in docker-compose.yml docker-compose.release.yml; do
   curl -fsSLO "https://raw.githubusercontent.com/vibemachine-hq/vibemachine/$VIBEM_TAG/$f"
 done
@@ -229,6 +230,23 @@ Outside them the owner password is required as always. If you set `VIBEM_TRUSTED
 proxy's address. Nodes and run containers may keep using `VIBEM_PORT` (nodes speak the master's internal TLS there),
 and app previews stay on the master's port. `scripts/proxy-it.sh` checks this setup in throwaway containers.
 
+### The app on a phone
+
+Over HTTPS the browser offers to install VibeMachine as an app (Settings › About shows the state). The installed app
+gets push notifications and appears in the phone's share sheet (task VM-1780): share a screenshot, text or a link from
+any app to **VibeMachine**, pick a project, and send it as a **task draft** (a backlog task: the title from the text, the
+images attached) or as a **message to the project's controller** with the images attached.
+
+| Platform | Install | Share to VibeMachine |
+| --- | --- | --- |
+| Android: Chrome (other Chromium browsers may differ) | Install app | Yes: text, links and images (up to 10 per share) |
+| Desktop Chrome / Edge | Install app | Where the OS has a share sheet for apps (ChromeOS, Windows); not macOS or Linux |
+| iOS / iPadOS (Safari, Add to Home Screen) | Yes | No: iOS does not support Web Share Target. A Shortcut can open `https://<master>/share?text=<text>&url=<link>` (text and links, no files); attach screenshots in the sheet with the photo button |
+| Firefox | Android: Add to Home Screen | No |
+
+A share needs the installed app to have been opened once (its service worker takes the share); a share that reaches
+the master before that says so and asks to share again. Shared content waits in the app for a day.
+
 ## Environment variables
 
 Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that
@@ -271,7 +289,7 @@ standalone install updates as root, a Docker one as a user who may run `docker`)
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --update
-curl -fsSL …/install.sh | sudo sh -s -- --update --version v0.5.2        # a given release (or X.Y.Z-nightly.YYYYMMDD)
+curl -fsSL …/install.sh | sudo sh -s -- --update --version v0.5.2        # a given release (or X.Y.Z-nightly.YYYYMMDD[.N])
 curl -fsSL …/install.sh | sudo sh -s -- --update --channel prerelease    # the newest nightly or release candidate too
 ```
 

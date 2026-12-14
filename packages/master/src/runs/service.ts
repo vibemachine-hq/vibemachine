@@ -235,10 +235,21 @@ export interface RunServiceOptions {
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /**
+   * Limit pacing (VM-1809, model policy input): why the project's runs are paced near an account window's limit
+   * (`limits.pacing` on), else null.
+   */
+  pacing?: (project: Project) => string | null;
+  /**
    * Writes the refresh summary of a controller session before it is ended for a fresh one (task 78,
    * RunSummaries.refresh). Errors are logged; the refresh goes on.
    */
   controllerRefreshSummary?: (run: Run, reason: string) => void;
+  /**
+   * The resume block of a lost controller or chat session (task VM-1771, `resumeBlock()`): the old session's context
+   * the fresh one starts with, before the replayed message. Errors are logged; the fresh session then starts with a
+   * short note only.
+   */
+  resumeBlock?: (run: Run, cause: string, pending: string) => string | null;
   /** Called after a run ended (outside the transaction; task 54: summaries and handoffs). Errors are logged. */
   afterEnd?: (run: Run) => void;
   /** The run's system log (task VM-54): queued, placement, dispatch and end steps. */
@@ -354,6 +365,8 @@ const RESUMABLE_REFUSAL = /take no live input|went idle/;
 
 /** The node refuses a start of a run it is already running (`run.start` of an active run). */
 export const ALREADY_ACTIVE = /is already active on this node/;
+/** The provider's answer to a resume of a conversation it no longer has (Claude Code; task VM-252, VM-1771). */
+const NO_CONVERSATION = /No conversation found/i;
 
 /**
  * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules and
@@ -611,7 +624,7 @@ export class RunService {
     opts: {
       /** Scheduler starts respect each node's `capacity.max_runs` (SPEC §7); manual starts do not (task 48). */
       nodeCaps?: boolean;
-      /** A controller under `controllers.allow_all` (task VM-290): may start anyway (`force`) like the owner. */
+      /** A controller under the `allow_all` preset (task VM-290): may start anyway (`force`) like the owner. */
       trusted?: boolean;
       /**
        * An interactive controller/chat session (task 360) instead of a work run: dev config (resources, network; the
@@ -626,6 +639,11 @@ export class RunService {
         meta?: JsonObject;
         /** A chat's provider/model/effort the owner chose (task 80); the model policy fills the rest. */
         profile?: { provider: Provider; model?: string | undefined; effort?: Effort | undefined };
+        /**
+         * Sent to the session before the opening message but not shown as the owner's (task VM-1771: the resume block
+         * of a lost session).
+         */
+        preamble?: string;
       };
       /** The scheduler's lane for this dev run (null = the main stream); wins over `body.lane`. */
       lane?: Lane | null;
@@ -866,6 +884,7 @@ export class RunService {
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
         profile: runProfile,
         budgetPct: this.opts.budgetPct?.(project, config) ?? null,
+        pacing: this.opts.pacing?.(project) ?? null,
         ...(this.opts.limitFallback
           ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
           : {}),
@@ -1137,9 +1156,11 @@ export class RunService {
     if (this.dispatcher) {
       this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'started', detail: `to node ${node.name}` });
       try {
+        const sent =
+          message && interactive?.preamble ? `${interactive.preamble.trimEnd()}\n\n---\n\n${message}` : message;
         await this.dispatcher.start(
           run,
-          message ? { message, ...(prepared.node.length ? { attachments: prepared.node } : {}) } : {},
+          sent ? { message: sent, ...(prepared.node.length ? { attachments: prepared.node } : {}) } : {},
         );
         const ended = ENDED_RUN_STATUSES.has(this.opts.repos.runs.get(run.id)?.status ?? 'queued');
         this.opts.runLog?.record(
@@ -2556,13 +2577,15 @@ export class RunService {
    * of the provider (a fresh session) instead. Held messages go in first, together with this one, oldest first.
    * `text: null` only delivers what is held. `item_id`: the inbox item the message is about (gets the notes). `meta`:
    * extra data of its `run.input` event when it goes in alone (the chat request it answers, VM-1150).
+   * `skip_if_limited` (VM-1939): a message that is only worth it now — when the controller is limited it is dropped
+   * instead of held (`skipped`), and nothing held goes in with it.
    */
   async controllerSend(
     project: Project,
     text: string | null,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { item_id?: string | null; meta?: JsonObject } = {},
+    opts: { item_id?: string | null; meta?: JsonObject; skip_if_limited?: boolean } = {},
   ): Promise<ControllerDelivery> {
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
@@ -2588,6 +2611,7 @@ export class RunService {
     // Another usable account of the mode's pool (the runs' account choice, VM-645/VM-1418): a fresh session there now,
     // whatever the session's state (asleep, idle or mid-turn); only with none the messages wait for the reset.
     if (limit && current && (await this.moveController(project, current, limit, text ?? 'held messages'))) limit = null;
+    if (limit && opts.skip_if_limited) return { run: current, queued: null, skipped: limit };
     const held = store.list(project.id);
     if (limit) return this.holdForLimit(project, fresh, limit, current, false);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
@@ -2604,6 +2628,10 @@ export class RunService {
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) throw err;
+      if (opts.skip_if_limited) {
+        // The held messages stay held; only this one is dropped.
+        return { run: current, queued: null, skipped: refused };
+      }
       return this.holdForLimit(project, fresh, refused, current, false);
     }
     if (held.length) this.pendingDelivered(project, held, run);
@@ -3314,11 +3342,16 @@ export class RunService {
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
     this.opts.repos.runs.setStopRequest(run.id, null);
-    const lost = this.resumeLost.delete(run.id);
-    const pending = this.resumedWith.get(run.id);
+    // The resume found no conversation: the adapter's `resume_not_found` event, or only the failed exit's reason (an
+    // answer on stderr the adapter never saw as an event; task VM-1771).
+    const lost =
+      this.resumeLost.delete(run.id) || (status === 'failed' && !!run.session_ref && NO_CONVERSATION.test(reason));
+    const remembered = this.resumedWith.get(run.id);
     this.resumedWith.delete(run.id);
-    if (lost && pending && status === 'failed' && (run.mode === 'controller' || run.mode === 'chat') && !run.takeover) {
-      return this.continueLost(run, pending, actor);
+    if (lost && status === 'failed' && (run.mode === 'controller' || run.mode === 'chat') && !run.takeover) {
+      // What it was resumed with; after a master restart the in-memory record is gone, the activity log still has it.
+      const pending = remembered ?? this.unansweredInput(run);
+      if (pending) return this.continueLost(run, pending, actor);
     }
     // A work run killed for its memory limit starts again with more (task VM-322): decided before its tasks are
     // released, so a retried run's tasks keep their attempts.
@@ -3488,6 +3521,25 @@ export class RunService {
     return out;
   }
 
+  /**
+   * The owner's messages a session was resumed with and never answered, from the activity log (task VM-1771): the
+   * `run.input` events since it last went to sleep (`run.idle`). Only asked when the resume found no conversation, so
+   * no turn of that process answered them. Null when there are none.
+   */
+  private unansweredInput(run: Run): { text: string; actor: string; attachments: MessageAttachment[] } | null {
+    const events = this.opts.repos.events;
+    if (!events) return null;
+    const slept = events.list({ run_id: run.id, types: ['run.idle'], limit: 1 })[0]?.ts;
+    if (!slept) return null;
+    const inputs = events
+      .list({ run_id: run.id, types: ['run.input'], since: slept, limit: 50, order: 'asc' })
+      .filter((e) => e.type === 'run.input' && typeof (e.data as { text?: unknown }).text === 'string');
+    if (!inputs.length) return null;
+    const texts = inputs.map((e) => (e.data as { text: string }).text).filter((t) => t.trim());
+    if (!texts.length) return null;
+    return { text: joinQueued(texts), actor: inputs.at(-1)!.actor, attachments: [] };
+  }
+
   private continueLost(
     run: Run,
     pending: { text: string; actor: string; attachments: MessageAttachment[] },
@@ -3508,6 +3560,17 @@ export class RunService {
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
       };
     }
+    // The old session's context for the fresh one (task VM-1771): read before its refresh summary supersedes the
+    // summary the session wrote itself.
+    let preamble: string | null = null;
+    try {
+      preamble = this.opts.resumeBlock?.(run, cause.chat, pending.text) ?? null;
+    } catch (err) {
+      this.opts.log?.('resume block failed', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     if (run.mode === 'controller') {
       try {
         this.opts.controllerRefreshSummary?.(run, why);
@@ -3525,12 +3588,18 @@ export class RunService {
       if (run.node_id) void this.dispatcher?.stop(run, ended.reason ?? why).catch(() => false);
     }
     const project = this.projectOf(run);
-    // A chat has no refresh summary: the fresh chat is told what happened.
-    const message =
+    // Without a resume block a chat (which has no refresh summary) is still told what happened.
+    preamble ??=
       run.mode === 'chat'
         ? `[VibeMachine] The previous chat session (run ${run.id}) could not be resumed: ${cause.chat}. ` +
-          `This is a fresh session without its context; ask the owner for anything you need.\n\n${pending.text}`
-        : pending.text;
+          'This is a fresh session without its context; ask the owner for anything you need.'
+        : null;
+    const message = pending.text;
+    // The opening message is the owner's as sent; the chat marks it as resumed (`resumed_from`).
+    const resumed = {
+      ...(preamble ? { preamble } : {}),
+      meta: { resumed_from: run.id, resume_reason: why } as JsonObject,
+    };
     const publish = (summary: string, data: Record<string, unknown>) =>
       this.opts.events?.publish({
         type: 'run.resume_lost',
@@ -3544,7 +3613,7 @@ export class RunService {
     const start =
       run.mode === 'controller'
         ? this.start(project, {}, pending.actor, {
-            interactive: { mode: 'controller', message, attachments: pending.attachments },
+            interactive: { mode: 'controller', message, attachments: pending.attachments, ...resumed },
           })
         : this.start(project, {}, pending.actor, {
             interactive: {
@@ -3552,6 +3621,7 @@ export class RunService {
               message,
               attachments: pending.attachments,
               profile: { provider: run.provider, model: run.model, effort: run.effort as Effort },
+              ...resumed,
             },
           });
     void start.then(

@@ -116,12 +116,8 @@ describe('DoctorService', () => {
     await svc.run('daily');
     t.advance(HEALTH_REOPEN_COOLDOWN_MS);
     t.statuses.disk = 'fail';
-    await svc.run('daily'); // after a quiet cool-down: a new episode
-    expect(rows()).toEqual([
-      'Self-test: disk failed (2×): resolved',
-      'Self-test: disk failed: open',
-      'Self-test: tls failed: open',
-    ]);
+    await svc.run('daily'); // after a quiet cool-down: the same item again (one live status per cause, VM-1760)
+    expect(rows()).toEqual(['Self-test: disk failed (3×): open', 'Self-test: tls failed: open']);
   });
 
   it('keeps the last report in <data dir>/doctor.json (0600) across restarts; episodes survive the restart', async () => {

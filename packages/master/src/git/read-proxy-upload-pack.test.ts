@@ -1,7 +1,10 @@
 // A fetch's pack through the git read proxy when the upstream cuts its answer short (VM-1716): the proxy retries while
 // nothing went to the client, and a cut after the answer started streaming ends the client's answer instead of leaving
 // it waiting for bytes that never come.
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { freeTestPort } from '../../test/ports.js';
@@ -47,7 +50,7 @@ async function startUpstream(
 
 async function startProxy(
   target: URL,
-  limits: { maxBytes: number; maxMs: number; idleMs?: number },
+  limits: { maxBytes: number; maxMs: number; idleMs?: number; spoolDir?: string; memoryBytes?: number },
   log: string[],
   slot?: GitProxySlot,
 ): Promise<number> {
@@ -249,6 +252,70 @@ describe('git read proxy: an upstream that stalls mid-pack (VM-1716)', () => {
     const end = Date.now() + 5000;
     while (views.length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
     expect(views[0]).toMatch(/^proxy view \(client gone\): upstream 1\.0 MiB read, .* client 1\.0 MiB written, /);
+  });
+});
+
+/** Waits (up to 2 s) until `dir` is empty: a spool file goes once its stream closed. */
+async function gone(dir: string): Promise<void> {
+  const end = Date.now() + 2000;
+  while (readdirSync(dir).length > 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 10));
+  expect(readdirSync(dir)).toEqual([]);
+}
+
+/** POSTs a fetch request and resolves with the whole answer body. */
+function fetchBody(port: number): Promise<{ status?: number; body: Buffer }> {
+  return new Promise((resolve, reject) => {
+    const req = httpRequest(
+      { agent: false, host: '127.0.0.1', port, path: '/repo.git/git-upload-pack', method: 'POST' },
+      (res) => {
+        const parts: Buffer[] = [];
+        res.on('data', (c: Buffer) => parts.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(parts) }));
+        res.on('error', reject);
+      },
+    );
+    req.on('error', reject);
+    req.end('0000');
+  });
+}
+
+describe('git read proxy: fetch packs are not held whole in memory (VM-1917)', () => {
+  // Patterned, so a byte out of order would show.
+  const BIG = Buffer.from(Array.from({ length: 12 << 20 }, (_, i) => (i * 13 + (i >> 12)) & 255));
+
+  it('a pack over the memory budget waits in a spool file, arrives byte for byte and the file goes', async () => {
+    const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
+    const up = await startUpstream(() => false, BIG);
+    const log: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000, spoolDir, memoryBytes: 1 << 20 }, log);
+    const got = await fetchBody(port);
+    expect(got.status).toBe(200);
+    expect(got.body.equals(BIG)).toBe(true);
+    expect(log).toEqual(['status 200']);
+    expect(existsSync(spoolDir)).toBe(true); // it was used
+    await gone(spoolDir);
+  });
+
+  it('a cut try drops its spool file; the retry sends the whole pack once', async () => {
+    const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
+    const up = await startUpstream((n) => n === 1, BIG);
+    const log: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000, spoolDir, memoryBytes: 256 << 10 }, log);
+    const got = await fetchBody(port);
+    expect(got.body.equals(BIG)).toBe(true);
+    expect(up.hits).toHaveLength(2);
+    await gone(spoolDir);
+  });
+
+  it('over the spool limit: the spooled part (memory and file) goes first, then the rest streams in order', async () => {
+    const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
+    const up = await startUpstream(() => false, BIG);
+    const log: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 3 << 20, maxMs: 60_000, spoolDir, memoryBytes: 1 << 20 }, log);
+    const got = await fetchBody(port);
+    expect(got.body.equals(BIG)).toBe(true);
+    expect(log).toEqual(['status 200']);
+    await gone(spoolDir);
   });
 });
 

@@ -31,6 +31,7 @@ export type MemoryUpdate = Partial<
     | 'until'
     | 'until_task_id'
     | 'lane_id'
+    | 'reviewed_at'
   >
 >;
 
@@ -70,6 +71,7 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
           until: input.until ?? null,
           until_task_id: input.until_task_id ?? null,
           lane_id: input.lane_id ?? null,
+          reviewed_at: null,
         })
         .returning()
         .get();
@@ -102,12 +104,19 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
      * Full-text search in a project (FTS5, migration 0011): ids with their bm25 rank, best first (title weighs most,
      * then tags, then body). `match` is an FTS5 query; build it with {@link ftsQuery}.
      */
-    search(projectId: string, match: string): { id: string; rank: number }[] {
+    search(
+      projectId: string,
+      match: string,
+      only?: { kind: MemoryKind; current: true; limit: number },
+    ): { id: string; rank: number }[] {
+      // `only` (VM-1765): current entries of one kind, the best `limit`.
+      const narrow = only ? sql` AND m.kind = ${only.kind} AND m.superseded_by IS NULL AND m.stale_at IS NULL` : sql``;
+      const limit = only ? sql` LIMIT ${only.limit}` : sql``;
       return db.all<{ id: string; rank: number }>(sql`
         SELECT m.id AS id, bm25(memories_fts, 0.0, 10.0, 1.0, 5.0) AS rank
         FROM memories_fts JOIN memories m ON m.id = memories_fts.id
-        WHERE memories_fts MATCH ${match} AND m.project_id = ${projectId}
-        ORDER BY rank, m.id`);
+        WHERE memories_fts MATCH ${match} AND m.project_id = ${projectId}${narrow}
+        ORDER BY rank, m.id${limit}`);
     },
 
     update(id: string, patch: MemoryUpdate): Memory | undefined {

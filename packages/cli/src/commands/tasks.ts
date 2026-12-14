@@ -176,7 +176,11 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['priority', t.priority],
     ['size', t.size ?? 'M'],
     ['mode', t.mode],
-    ['source', t.source],
+    // VM-1770: an owner request a controller filed names who relayed it.
+    [
+      'source',
+      t.source === 'owner' && t.created_by.startsWith('controller:') ? `owner (relayed by ${t.created_by})` : t.source,
+    ],
     [
       'untrusted',
       t.untrusted
@@ -570,10 +574,40 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
     },
   });
   if (last) {
-    const t: Task = last;
+    const t: Task & { required_checks?: RequiredChecksAnswer } = last;
     ctx.print(t, () => [taskLine(t)]);
+    for (const l of requiredChecksLines(t.required_checks)) ctx.io.err(l);
   }
   return code;
+}
+
+/** `required_checks` of a review answer (VM-1745). */
+export interface RequiredChecksAnswer {
+  commands: string[];
+  e2e: string[];
+  missing: string[];
+}
+
+/**
+ * The review's checks by touched path (VM-1745) for stderr: a warning per required command the run log does not show,
+ * and the e2e specs to name for the test run. Nothing when the map names nothing for the task.
+ */
+export function requiredChecksLines(rc: RequiredChecksAnswer | undefined): string[] {
+  if (!rc) return [];
+  const out: string[] = [];
+  if (rc.missing.length) {
+    out.push(
+      `warning: checks by touched path (verification.paths) — your run log shows no run of: ${rc.missing
+        .map((c) => `\`${c}\``)
+        .join(', ')}. Run them and name them in the handoff (the log can lag a few seconds).`,
+    );
+  } else if (rc.commands.length) {
+    out.push(`checks by touched path: ran ${rc.commands.map((c) => `\`${c}\``).join(', ')}`);
+  }
+  if (rc.e2e.length) {
+    out.push(`checks by touched path: the test run runs e2e ${rc.e2e.join(', ')} — name them in the handoff`);
+  }
+  return out;
 }
 
 /** `vibem handoff|assume <key> <text>` */
@@ -805,13 +839,26 @@ export const taskCommands: Command[] = [
       project: projectOpt,
       ...taskFieldOptions,
       backlog: { type: 'boolean', description: 'create in backlog instead of ready' },
+      start: {
+        type: 'boolean',
+        description:
+          'runs: file it and start it for this run in one step (work you do yourself; no other run gets it, VM-1940)',
+      },
       'allow-duplicate': {
         type: 'boolean',
         description: 'create it although open tasks look like it (owner/controllers; runs are always refused)',
       },
+      'not-duplicate': {
+        type: 'boolean',
+        description:
+          'a bug/test task about a different failure than the similar open, in-review or recently done tasks it was shown (similar_tasks)',
+      },
       attach: taskAttachOpt,
     },
     async run(ctx) {
+      if (ctx.flag('start') && ctx.flag('backlog')) {
+        throw new UsageError('--start files the task in progress for this run; drop --backlog', ctx.command);
+      }
       const project = ctx.project();
       const profileEdit = runProfileEdit(ctx, 'model');
       const profile = profileEdit ? applyRunProfileEdit(null, profileEdit) : null;
@@ -821,7 +868,9 @@ export const taskCommands: Command[] = [
         ...withoutNull(await taskFields(ctx, () => Promise.resolve(project)), 'verification'),
         ...(profile ? { run_profile: profile } : {}),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
+        ...(ctx.flag('start') ? { start: true } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
+        ...(ctx.flag('not-duplicate') ? { not_duplicate: true } : {}),
       };
       // Files are read before the task exists: a missing file creates nothing (task VM-149).
       const files = ctx.strs('attach');

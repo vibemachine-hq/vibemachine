@@ -1,7 +1,7 @@
 // Node auto-update, part A (task VM-438): the target build per channel and whether the node runs it.
 import type { Node } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { autoUpdateState, type MasterBuild } from './auto-update.js';
+import { autoUpdateState, type MasterBuild, sameVersion } from './auto-update.js';
 
 const C1 = '1111111111111111111111111111111111111111';
 const C2 = '2222222222222222222222222222222222222222';
@@ -82,6 +82,9 @@ describe('autoUpdateState (VM-438)', () => {
       update_available: true,
       reason: 'runs 0.4.0 (22222222); 0.4.0-nightly.20261211 (11111111) is available',
     });
+    // A later pre-release of the day (VM-1949): its version without the suffix is the node's.
+    expect(sameVersion('0.4.0', '0.4.0-nightly.20261211.2')).toBe(true);
+    expect(sameVersion('0.4.0', '0.4.1-nightly.20261211.2')).toBe(false);
   });
 
   it('up to date on the target build; an unknown build or an offline node', () => {

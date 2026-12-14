@@ -122,6 +122,11 @@ export interface SchedulerOptions {
   /** Why a project's runs are held for missing secrets (task VM-1517), else null. */
   secretsHold?: (project: Project) => string | null;
   /**
+   * Limit pacing (VM-1809): why the project's dev runs are paced — every account they may use is forecast to run out
+   * before its window resets (`AccountService.pacing`) — else null. With `limits.pacing` on, one dev run at a time.
+   */
+  pacing?: (project: Project) => string | null;
+  /**
    * Whether merges of the project's ended runs are still in flight: a test session beside dev
    * (`workflow.mode` parallel, tasks VM-183, VM-1608) waits for them, so it starts on a `merge_to` that holds every run ended
    * before it; so does a merge run (task VM-195), whose task the in-flight merge may settle.
@@ -407,6 +412,16 @@ export class Scheduler {
           if (this.opts.lanes && !this.opts.lanes.hasDevWork(project.id, null)) starts = [];
         }
         starts = [...starts, ...this.profileStarts(project, config, mode, lanes, running, starts)];
+      }
+      // Limit pacing (VM-1809): near an account window's limit only one dev run at a time.
+      if (config.limits.pacing && this.opts.pacing && starts.some((st) => (st.body.mode ?? mode) === 'dev')) {
+        const paced = this.opts.pacing(project);
+        if (paced) {
+          let room = Math.max(0, 1 - running.filter((r) => r.mode === 'dev').length);
+          const before = starts.length;
+          starts = starts.filter((st) => (st.body.mode ?? mode) !== 'dev' || room-- > 0);
+          if (starts.length < before) this.refuse(result, project, `${paced}: one dev run at a time`);
+        }
       }
       if (starts.length === 0) continue;
       if (this.opts.deviceTask) {

@@ -54,7 +54,13 @@ describe('groupRows', () => {
         .find((g) => g.group === 'cadence')!
         .shown.map((r) => r.path)
         .sort(),
-    ).toEqual(['cycle.max_hours', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.mode']);
+    ).toEqual([
+      'cycle.max_hours',
+      'verification.level',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+      'workflow.mode',
+    ]);
   });
 });
 
@@ -75,6 +81,25 @@ describe('Advanced section (VM-1731)', () => {
       expect(elsewhere.filter((p) => INTERNAL.test(p))).toEqual([]);
     }
     for (const p of internal) expect(groupOfKey(p)).toBe(COLLAPSED_GROUP);
+  });
+
+  it('leaves out the integration roles and issue intake; the scans are under Safety (VM-1757)', () => {
+    const groups = groupRows(rows, true);
+    const all = groups.flatMap((g) => g.shown.map((r) => r.path));
+    expect(all.filter((p) => /^integrations\.(roles|issue_intake)\./.test(p))).toEqual([]);
+    expect(all).toContain('integrations.poll_seconds');
+    const safety = groups.find((g) => g.group === 'safety')!.shown.map((r) => r.path);
+    expect(safety).toEqual(
+      expect.arrayContaining([
+        'security.secret_scan',
+        'security.secret_scan_allow',
+        'security.vuln_scan',
+        'security.vuln_severity',
+        'security.vuln_report',
+      ]),
+    );
+    const advanced = groups.find((g) => g.group === COLLAPSED_GROUP)!.shown.map((r) => r.path);
+    expect(advanced.filter((p) => p.startsWith('security.'))).toEqual([]);
   });
 
   it('places record leaves and unknown keys', () => {
@@ -125,46 +150,50 @@ describe('Work cycle section (VM-1646)', () => {
   it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order, `first` leads)', () => {
     expect(parts.map((p) => p.title)).toEqual([
       'Cycle',
-      'Tests',
-      'Dev',
+      'Verification',
       'Parallelism',
-      'Time',
+      'Run limits',
       'Review and merge',
       'Stalls and housekeeping',
     ]);
-    // VM-1724: the direct/parallel switch, its two numbers, then the direct mode's longest dev phase.
-    expect(of('cycle')).toEqual([
-      'workflow.mode',
-      'workflow.max_dev_runs',
-      'workflow.max_merge_test_runs',
-      'cycle.max_hours',
-    ]);
+    // VM-1724: the direct/parallel switch and its two numbers (the dev phase's limit is under Run limits, VM-1739).
+    expect(of('cycle')).toEqual(['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs']);
+    // VM-1756: the verification level, then the keys it stands for (shown as its exceptions).
     expect(of('tests')).toEqual([
-      'require_test_verification',
-      'prompt_builder.test.verification',
-      'prompt_builder.test.may_write_tests',
-      'prompt_builder.test.focus',
-    ]);
-    expect(of('dev')).toEqual([
+      'verification.level',
+      // VM-1745: the checks by touched path, always shown (project data, not a level exception).
+      'verification.paths',
       'prompt_builder.dev.verification',
       'prompt_builder.dev.ui_checks',
+      'prompt_builder.test.verification',
+      'prompt_builder.test.may_write_tests',
       'prompt_builder.dev.subagents',
-    ]);
-    expect(of('parallelism')).toEqual(['task_types.design.concurrency']);
-    expect(of('time')).toContain('modes.dev.max_run_minutes');
-    // Run lengths and the "Finish and stop" limit (VM-1713) per mode.
-    expect(of('time')).toContain('modes.dev.finish_timeout_minutes');
-    expect(of('time').every((p) => /^modes\.\w+\.(max_run_minutes|finish_timeout_minutes)$/.test(p))).toBe(true);
-    expect(of('review').sort()).toEqual([
-      // The pre-merge gate (VM-1696).
+      'prompt_builder.test.focus',
+      'require_test_verification',
       'merge.pre_gate.commands',
+      'merge.pre_gate.shared_paths',
       'merge.pre_gate.max_packages',
       'merge.pre_gate.max_tasks',
-      'merge.pre_gate.shared_paths',
+    ]);
+    expect(of('parallelism')).toEqual(['task_types.design.concurrency']);
+    // VM-1739: every time limit in one block: run lengths, the finish limit (one value once folded), the dev phase,
+    // the fair share slice and the stuck-in-review alert.
+    expect(of('run_limits')).toEqual([
+      'modes.dev.max_run_minutes',
+      'modes.test.max_run_minutes',
+      'modes.merge.max_run_minutes',
+      'modes.dev.finish_timeout_minutes',
+      'modes.test.finish_timeout_minutes',
+      'modes.merge.finish_timeout_minutes',
+      'cycle.max_hours',
+      'cluster.slice_hours',
+      'review.stale_after_hours',
+    ]);
+    expect(of('review').sort()).toEqual([
+      // The pre-merge gate (VM-1696) moved under the verification level (VM-1756).
       'prompt_builder.merge.ask_owner',
       'prompt_builder.merge.max_tasks',
       'review.complete_parent_on',
-      'review.stale_after_hours',
     ]);
   });
 
@@ -231,6 +260,8 @@ describe('Schedule block (VM-1736)', () => {
     'notifications.urgent_bypass_quiet',
     'inbox.pause_in_quiet_hours',
     'notifications.digest',
+    'notifications.weekly_report.day',
+    'notifications.weekly_report.time',
   ];
   const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
 
@@ -256,6 +287,7 @@ describe('Schedule block (VM-1736)', () => {
   it('every time field is a Schedule time; an unset timezone reads UTC', () => {
     expect([...OWNER_TIME_KEYS].sort()).toEqual([
       'notifications.digest',
+      'notifications.weekly_report.time',
       'schedule.quiet_hours',
       'schedule.work_windows',
     ]);

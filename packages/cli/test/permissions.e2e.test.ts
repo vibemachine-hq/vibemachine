@@ -2,6 +2,7 @@
 // explain output, presets replacing a role's document, and a controller refused.
 import type { PermissionsView } from '@vibem/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { syncPresetKeys } from '../../master/src/auth/presets.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -35,24 +36,29 @@ describe('vibem permissions (VM-897)', () => {
     const after = await vibem(['permissions', 'show', '--role', 'dev']);
     expect(after.out).toMatch(/^ {2}tasks\.cancel {2}allow {2}global tasks\.cancel$/m);
     expect(after.out).toMatch(/^ {2}git\.push_own {2}deny {2}project git\.\*$/m);
+    // One table role × capability with each cell's source (VM-1927).
+    const table = await vibem(['permissions', 'show', '--table']);
+    expect(table.code, table.err).toBe(0);
+    expect(table.out).toMatch(/^capability +dev +test +parallel_test .* global_controller$/m);
+    expect(table.out).toMatch(/^tasks\.cancel +allowg +deny +/m);
+    expect(table.out).toMatch(/^git\.push_own +denyp +allow +/m);
+    expect(table.out).toMatch(/^ {2}dev {2}git\.push_own {2}deny {2}project git\.\*$/m);
     const diff = await vibem(['permissions', 'diff']);
     expect(diff.out).toMatch(/^dev {2}Dev runs {2}\(5 changed\)$/m);
     expect(diff.out).toMatch(/^ {2}git\.fetch {2}allow -> deny {2}project git\.\*$/m);
     expect(diff.out).not.toContain('test  Test runs');
 
     // A dangerous grant warns and needs --yes (VM-900); --for lets it expire.
-    const danger = await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'allow']);
+    const danger = await vibem(['permissions', 'set', 'chat', 'nodes.host_exec', 'allow']);
     expect(danger.code).toBe(2);
     expect(danger.err).toMatch(/^warning: this grants dangerous capabilities/);
     expect(danger.err).toContain('add --yes');
-    const granted = await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'allow', '--yes', '--for', '2h']);
+    const granted = await vibem(['permissions', 'set', 'chat', 'nodes.host_exec', 'allow', '--yes', '--for', '2h']);
     expect(granted.code, granted.err).toBe(0);
-    expect(granted.out).toMatch(/^chat secrets\.read_value = allow until \d{4}-\d\d-\d\dT.* \(project config v\d+\)$/m);
+    expect(granted.out).toMatch(/^chat nodes\.host_exec = allow until \d{4}-\d\d-\d\dT.* \(project config v\d+\)$/m);
     const timed = await vibem(['permissions', 'show', '--role', 'chat']);
-    expect(timed.out).toMatch(
-      /^ {2}secrets\.read_value {2}allow {2}project secrets\.read_value {2}until \S+ {2}DANGER$/m,
-    );
-    expect((await vibem(['permissions', 'set', 'chat', 'secrets.read_value', 'default'])).code).toBe(0);
+    expect(timed.out).toMatch(/^ {2}nodes\.host_exec {2}allow {2}project nodes\.host_exec {2}until \S+ {2}DANGER$/m);
+    expect((await vibem(['permissions', 'set', 'chat', 'nodes.host_exec', 'default'])).code).toBe(0);
     expect((await vibem(['permissions', 'set', 'chat', 'tasks.cancel', 'allow', '--for', 'soon'])).code).toBe(2);
 
     // Presets replace the role's document of the layer.
@@ -63,7 +69,12 @@ describe('vibem permissions (VM-897)', () => {
     const json = await vibem(['permissions', 'show', '--role', 'dev', '--json']);
     const view = JSON.parse(json.out) as PermissionsView;
     expect(
-      view.roles[0]!.entries.every((e) => e.value === 'allow' && (e.source === 'project') === (e.key === '*')),
+      // Owner-only capabilities (VM-1928) keep their shipped value.
+      view.roles[0]!.entries.every((e) =>
+        e.owner_only
+          ? e.source === 'default' && e.value === e.default
+          : e.value === 'allow' && (e.source === 'project') === (e.key === '*'),
+      ),
     ).toBe(true);
     expect((await vibem(['permissions', 'preset', 'dev', 'no-git-push'])).code).toBe(0);
     const noPush = await vibem(['permissions', 'show', '--role', 'dev']);
@@ -73,6 +84,26 @@ describe('vibem permissions (VM-897)', () => {
     expect((await vibem(['permissions', 'preset', 'dev', 'default'])).code).toBe(0);
     expect((await vibem(['permissions', 'preset', 'dev', 'default', '--global'])).code).toBe(0);
     expect((await vibem(['permissions', 'diff'])).out).toContain('every role has the shipped defaults');
+  });
+
+  it('show and --table name the danger preset behind a controller value, with its expiry (VM-1927/1928)', async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const before = m.db.repos.config.get()?.data ?? {};
+    const on = { ...before, permissions_presets: { allow_approvals: until } };
+    m.db.repos.config.put(syncPresetKeys(before as never, on as never, 'global', Date.now()) as never);
+    try {
+      const shown = await vibem(['permissions', 'show', '--role', 'global_controller']);
+      expect(shown.out).toContain(
+        `  inbox.approve  allow  global inbox.approve  until ${until}  set by allow_approvals (global)  DANGER`,
+      );
+      const table = await vibem(['permissions', 'show', '--table']);
+      expect(table.out).toMatch(/^inbox\.approve +deny +.* allow!~ +allow!~$/m);
+      expect(table.out).toContain(
+        `  global_controller  inbox.approve  allow  global inbox.approve  until ${until}  set by allow_approvals (global)`,
+      );
+    } finally {
+      m.db.repos.config.put(before as never);
+    }
   });
 
   it('usage errors and a controller refused', async () => {
@@ -103,8 +134,9 @@ describe('vibem permissions (VM-897)', () => {
     const at = '2026-12-06T09:00:00.000Z';
     m.db.repos.runs.update(run.id, {
       stamps: {
+        // A run recorded as research before VM-1839: its stamp names the old role, which reads as dev (VM-1890).
         permissions: {
-          role: 'research',
+          role: 'research' as never,
           at,
           global: null,
           project: { memory: { write: 'deny' } },

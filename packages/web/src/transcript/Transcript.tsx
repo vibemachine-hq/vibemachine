@@ -1017,38 +1017,18 @@ function BlockRow({
           <span className="font-mono text-[12px] break-words whitespace-pre-wrap">{block.message}</span>
         </Notice>
       );
-    case 'owner':
-      // An ordinary chat message is the owner's bubble; steer notes and other actions keep the SteerEvent look (VM-368).
-      // An answer to a chat request is a compact answer row, never its raw delivery text (VM-1150).
-      if (block.answer) return <ChatAnswerRow block={block} answer={block.answer} />;
-      if (ownerBlockStyle(block) === 'bubble') return <OwnerBubble block={block} />;
+    case 'owner': {
+      // The opening message of a session that continues a lost one (task VM-1771): marked above the message.
+      if (!block.resumedFrom) return <OwnerRow block={block} />;
       return (
-        <div
-          className={`rounded-md border border-l-[3px] border-ac px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}
-          style={{ background: 'color-mix(in srgb, var(--ac) 8%, transparent)' }}
-        >
-          <p className="font-mono text-[11px] text-ac">
-            {block.by === 'system'
-              ? `system · ${block.action.replace(/_/g, ' ')} · `
-              : `owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
-            <time dateTime={block.at} title={messageFullTime(block.at)}>
-              {messageTime(block.at)}
-            </time>
-            {/* A message the agent never got (task VM-173). */}
-            {block.dropped ? (
-              <span className="ml-1.5 rounded-sm bg-s3 px-1 font-sans text-[11px] text-tx2">
-                not delivered · {block.dropped}
-              </span>
-            ) : null}
-          </p>
-          {block.text ? (
-            <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">
-              <TaskKeyText text={block.text} />
-            </p>
-          ) : null}
-          {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
+        <div className="flex flex-col gap-2">
+          <CentredDivider label={RESUMED_NOTE} at={block.at}>
+            <span className="text-tx2">{RESUMED_NOTE}</span>
+          </CentredDivider>
+          <OwnerRow block={block} />
         </div>
       );
+    }
     case 'session':
       return (
         <p className="px-1 font-mono text-[11px] text-tx3" title={`${block.sessionId} · ${fullTime(block.at)}`}>
@@ -1189,9 +1169,47 @@ function SupersededAnswer({
   );
 }
 
+/** An owner block: a bubble, a chat request's answer row or a steer note. */
+function OwnerRow({ block }: { block: OwnerBlock }) {
+  // An ordinary chat message is the owner's bubble; steer notes and other actions keep the SteerEvent look (VM-368).
+  // An answer to a chat request is a compact answer row, never its raw delivery text (VM-1150).
+  if (block.answer) return <ChatAnswerRow block={block} answer={block.answer} />;
+  if (ownerBlockStyle(block) === 'bubble') return <OwnerBubble block={block} />;
+  return (
+    <div
+      className={`rounded-md border border-l-[3px] border-ac px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}
+      style={{ background: 'color-mix(in srgb, var(--ac) 8%, transparent)' }}
+    >
+      <p className="font-mono text-[11px] text-ac">
+        {block.by === 'system'
+          ? `system · ${block.action.replace(/_/g, ' ')} · `
+          : `owner · ${block.action}${block.by && block.by !== 'owner' ? ` · ${block.by}` : ''} · `}
+        <time dateTime={block.at} title={messageFullTime(block.at)}>
+          {messageTime(block.at)}
+        </time>
+        {/* A message the agent never got (task VM-173). */}
+        {block.dropped ? (
+          <span className="ml-1.5 rounded-sm bg-s3 px-1 font-sans text-[11px] text-tx2">
+            not delivered · {block.dropped}
+          </span>
+        ) : null}
+      </p>
+      {block.text ? (
+        <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap">
+          <TaskKeyText text={block.text} />
+        </p>
+      ) : null}
+      {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
+    </div>
+  );
+}
+
 /** A resume that found no conversation (task VM-252): what happened to the message instead of an error. */
 export const RESUME_LOST_NOTE =
   'The previous session could not be resumed (the provider no longer has it) — the message continued in a new session';
+
+/** The opening message of a session that continues a lost one (task VM-1771). */
+export const RESUMED_NOTE = 'Resumed after a lost session — this session started from a summary of the previous one';
 
 /** `in 20 min`, `in 1h05`, `in 45s` from the scheduled delay. */
 export function wakeDelay(seconds: number): string {

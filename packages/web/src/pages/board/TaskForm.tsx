@@ -20,6 +20,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
+import { useSimple } from '../../ui/uiMode.js';
 import { Button, Segmented } from '../controls.js';
 import {
   boardKey,
@@ -150,6 +151,11 @@ export function TaskFormDialog({
   const title = useRef<HTMLInputElement>(null);
   const labels = useRef<HTMLInputElement>(null);
   const maxAttempts = useRef<HTMLInputElement>(null);
+  // Simple mode (VM-1779, onboarding audit VM-1749): title, description, acceptance and priority; "More fields" opens
+  // the rest (type, size, milestone, mode, labels, verification, paths, dependencies, attempts, run profile).
+  const simple = useSimple();
+  const [more, setMore] = useState(false);
+  const full = !simple || more || (!!invalid && invalid.field !== 'title');
   useEffect(() => title.current?.focus(), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -263,175 +269,211 @@ export function TaskFormDialog({
               className={textarea}
             />
           </Row>
-          <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
-            <Row label="Type" htmlFor={f('type')}>
-              <select
-                id={f('type')}
-                value={form.type}
-                onChange={(e) => set('type', e.target.value as TaskForm['type'])}
-                className={input}
-              >
-                {TASK_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>
-            </Row>
-            <Row label="Priority" htmlFor={f('prio')}>
-              <select
-                id={f('prio')}
-                value={form.priority}
-                onChange={(e) => set('priority', Number(e.target.value))}
-                className={input}
-              >
-                {[0, 1, 2, 3].map((p) => (
-                  <option key={p} value={p}>
-                    {`P${p}${p === 0 ? ' urgent' : ''}`}
-                  </option>
-                ))}
-              </select>
-            </Row>
-            <Row label="Size" htmlFor={f('size')}>
-              <select
-                id={f('size')}
-                value={form.size}
-                onChange={(e) => set('size', e.target.value as TaskForm['size'])}
-                className={input}
-                title="S runs on the cheaper model, L with more effort (model policy)"
-              >
-                {(['S', 'M', 'L'] as const).map((z) => (
-                  <option key={z} value={z}>
-                    {z === 'S' ? 'S small' : z === 'M' ? 'M medium' : 'L large'}
-                  </option>
-                ))}
-              </select>
-            </Row>
-            <Row label="Milestone" htmlFor={f('ms')}>
-              <select
-                id={f('ms')}
-                value={form.milestone_id}
-                onChange={(e) => set('milestone_id', e.target.value)}
-                className={input}
-              >
-                <option value="">None</option>
-                {milestones.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {`${m.key} ${m.title}`}
-                  </option>
-                ))}
-              </select>
-            </Row>
-          </div>
-          <TaskRouteNote
-            type={form.type}
-            text={[form.title, form.description, form.acceptance].join('\n')}
-            modes={modes}
-          />
-          <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-tx2">Mode</span>
-            <Segmented
-              label="Mode"
-              value={form.mode}
-              options={TASK_MODES}
-              onChange={(m) => set('mode', m as TaskForm['mode'])}
-            />
-          </div>
-          <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
-            <input
-              id={f('labels')}
-              ref={labels}
-              value={form.labels}
-              onChange={(e) => set('labels', e.target.value)}
-              placeholder="ui, api"
-              className={bad(!!errorOf('labels'))}
-              {...invalidProps('labels')}
-            />
-          </Row>
-          <Row
-            label="Verification"
-            htmlFor={f('verification')}
-            hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
-          >
-            <textarea
-              id={f('verification')}
-              value={form.verification}
-              onChange={(e) => set('verification', e.target.value)}
-              rows={3}
-              placeholder="run scripts/cluster-it.sh"
-              className={`${textarea} resize-y`}
-            />
-          </Row>
-          <Row
-            label="Paths"
-            htmlFor={f('paths')}
-            hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
-          >
-            <textarea
-              id={f('paths')}
-              value={form.paths}
-              onChange={(e) => set('paths', e.target.value)}
-              rows={2}
-              placeholder="src/**, docs/*.md"
-              className={`${textarea} resize-y font-mono`}
-            />
-          </Row>
-          <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
-            <Row label="Depends on" htmlFor={f('deps')} hint="Task keys, e.g. SH-3, SH-7 (any project).">
-              <input
-                id={f('deps')}
-                value={form.depends_on}
-                onChange={(e) => set('depends_on', e.target.value)}
-                className={`${input} font-mono`}
-              />
-            </Row>
-            <Row label="Parent" htmlFor={f('parent')} hint="Task key in this project.">
-              <input
-                id={f('parent')}
-                value={form.parent}
-                onChange={(e) => set('parent', e.target.value)}
-                className={`${input} font-mono`}
-              />
-            </Row>
-          </div>
-          <div className="grid grid-cols-2 items-end gap-3 max-md:grid-cols-1">
-            <label className="flex min-h-9 items-center gap-2 text-[13px] max-md:min-h-11">
-              <input
-                type="checkbox"
-                checked={form.owner_review}
-                onChange={(e) => set('owner_review', e.target.checked)}
-                className="size-4 accent-[var(--ac)]"
-              />
-              Owner review before done
-            </label>
-            <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
-              <input
-                id={f('max')}
-                ref={maxAttempts}
-                type="number"
-                min={1}
-                value={form.max_attempts}
-                onChange={(e) => set('max_attempts', Number(e.target.value))}
-                className={bad(!!errorOf('max_attempts'))}
-                {...invalidProps('max_attempts')}
-              />
-            </Row>
-          </div>
-          <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
-            <span className="text-[12px] font-semibold text-tx2">Run profile</span>
-            <RunProfileFields value={form.run_profile} onChange={(v) => set('run_profile', v)} accounts={accounts} />
-          </div>
-          {!base.task ? (
-            <div className="flex flex-col gap-1">
-              <span className="text-[12px] text-tx2">Start in</span>
-              <Segmented
-                label="Start in"
-                value={form.status}
-                options={['ready', 'backlog'] as const}
-                onChange={(s) => set('status', s)}
-              />
+          {full ? null : (
+            <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
+              <Row label="Priority" htmlFor={f('prio')}>
+                <select
+                  id={f('prio')}
+                  value={form.priority}
+                  onChange={(e) => set('priority', Number(e.target.value))}
+                  className={input}
+                >
+                  {[0, 1, 2, 3].map((p) => (
+                    <option key={p} value={p}>
+                      {`P${p}${p === 0 ? ' urgent' : ''}`}
+                    </option>
+                  ))}
+                </select>
+              </Row>
             </div>
-          ) : null}
+          )}
+          {full ? (
+            <>
+              <div className="grid grid-cols-3 gap-3 max-md:grid-cols-2">
+                <Row label="Type" htmlFor={f('type')}>
+                  <select
+                    id={f('type')}
+                    value={form.type}
+                    onChange={(e) => set('type', e.target.value as TaskForm['type'])}
+                    className={input}
+                  >
+                    {TASK_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+                <Row label="Priority" htmlFor={f('prio')}>
+                  <select
+                    id={f('prio')}
+                    value={form.priority}
+                    onChange={(e) => set('priority', Number(e.target.value))}
+                    className={input}
+                  >
+                    {[0, 1, 2, 3].map((p) => (
+                      <option key={p} value={p}>
+                        {`P${p}${p === 0 ? ' urgent' : ''}`}
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+                <Row label="Size" htmlFor={f('size')}>
+                  <select
+                    id={f('size')}
+                    value={form.size}
+                    onChange={(e) => set('size', e.target.value as TaskForm['size'])}
+                    className={input}
+                    title="S runs on the cheaper model, L with more effort (model policy)"
+                  >
+                    {(['S', 'M', 'L'] as const).map((z) => (
+                      <option key={z} value={z}>
+                        {z === 'S' ? 'S small' : z === 'M' ? 'M medium' : 'L large'}
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+                <Row label="Milestone" htmlFor={f('ms')}>
+                  <select
+                    id={f('ms')}
+                    value={form.milestone_id}
+                    onChange={(e) => set('milestone_id', e.target.value)}
+                    className={input}
+                  >
+                    <option value="">None</option>
+                    {milestones.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {`${m.key} ${m.title}`}
+                      </option>
+                    ))}
+                  </select>
+                </Row>
+              </div>
+              <TaskRouteNote
+                type={form.type}
+                text={[form.title, form.description, form.acceptance].join('\n')}
+                modes={modes}
+              />
+              <div className="flex flex-col gap-1">
+                <span className="text-[12px] text-tx2">Mode</span>
+                <Segmented
+                  label="Mode"
+                  value={form.mode}
+                  options={TASK_MODES}
+                  onChange={(m) => set('mode', m as TaskForm['mode'])}
+                />
+              </div>
+              <Row label="Labels" htmlFor={f('labels')} hint="Comma-separated." error={errorOf('labels')}>
+                <input
+                  id={f('labels')}
+                  ref={labels}
+                  value={form.labels}
+                  onChange={(e) => set('labels', e.target.value)}
+                  placeholder="ui, api"
+                  className={bad(!!errorOf('labels'))}
+                  {...invalidProps('labels')}
+                />
+              </Row>
+              <Row
+                label="Verification"
+                htmlFor={f('verification')}
+                hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
+              >
+                <textarea
+                  id={f('verification')}
+                  value={form.verification}
+                  onChange={(e) => set('verification', e.target.value)}
+                  rows={3}
+                  placeholder="run scripts/cluster-it.sh"
+                  className={`${textarea} resize-y`}
+                />
+              </Row>
+              <Row
+                label="Paths"
+                htmlFor={f('paths')}
+                hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
+              >
+                <textarea
+                  id={f('paths')}
+                  value={form.paths}
+                  onChange={(e) => set('paths', e.target.value)}
+                  rows={2}
+                  placeholder="src/**, docs/*.md"
+                  className={`${textarea} resize-y font-mono`}
+                />
+              </Row>
+              <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+                <Row label="Depends on" htmlFor={f('deps')} hint="Task keys, e.g. SH-3, SH-7 (any project).">
+                  <input
+                    id={f('deps')}
+                    value={form.depends_on}
+                    onChange={(e) => set('depends_on', e.target.value)}
+                    className={`${input} font-mono`}
+                  />
+                </Row>
+                <Row label="Parent" htmlFor={f('parent')} hint="Task key in this project.">
+                  <input
+                    id={f('parent')}
+                    value={form.parent}
+                    onChange={(e) => set('parent', e.target.value)}
+                    className={`${input} font-mono`}
+                  />
+                </Row>
+              </div>
+              <div className="grid grid-cols-2 items-end gap-3 max-md:grid-cols-1">
+                <label className="flex min-h-9 items-center gap-2 text-[13px] max-md:min-h-11">
+                  <input
+                    type="checkbox"
+                    checked={form.owner_review}
+                    onChange={(e) => set('owner_review', e.target.checked)}
+                    className="size-4 accent-[var(--ac)]"
+                  />
+                  Owner review before done
+                </label>
+                <Row label="Max attempts" htmlFor={f('max')} error={errorOf('max_attempts')}>
+                  <input
+                    id={f('max')}
+                    ref={maxAttempts}
+                    type="number"
+                    min={1}
+                    value={form.max_attempts}
+                    onChange={(e) => set('max_attempts', Number(e.target.value))}
+                    className={bad(!!errorOf('max_attempts'))}
+                    {...invalidProps('max_attempts')}
+                  />
+                </Row>
+              </div>
+              <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
+                <span className="text-[12px] font-semibold text-tx2">Run profile</span>
+                <RunProfileFields
+                  value={form.run_profile}
+                  onChange={(v) => set('run_profile', v)}
+                  accounts={accounts}
+                />
+              </div>
+              {!base.task ? (
+                <div className="flex flex-col gap-1">
+                  <span className="text-[12px] text-tx2">Start in</span>
+                  <Segmented
+                    label="Start in"
+                    value={form.status}
+                    options={['ready', 'backlog'] as const}
+                    onChange={(s) => set('status', s)}
+                  />
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <div>
+              <button
+                type="button"
+                onClick={() => setMore(true)}
+                className="inline-flex min-h-9 items-center text-[13px] text-blue hover:underline max-md:min-h-11"
+              >
+                More fields
+              </button>
+            </div>
+          )}
           {duplicates ? (
             <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
               <p className="text-yellow">This looks like an open task. Create it anyway?</p>

@@ -113,7 +113,9 @@ describe('owner-only calls become owner_action cards in sessions (VM-1419)', () 
     const res = await vibem(['secret', 'set', 'GH_TOKEN'], env, { stdin: 'not-a-real-value\n' });
     expect(res.code).toBe(1);
     const err = res.err.join('\n');
-    expect(err).toMatch(/forbidden: this endpoint is not available to run tokens \(owner only\)/);
+    expect(err).toMatch(
+      /forbidden: this endpoint is not available to run tokens \(owner only; needs permission [a-z_.]+\)/,
+    );
     expect(err).toMatch(/call: POST \/secrets \(putSecret\)/);
     expect(err).toMatch(/a chat request cannot carry it \(.*secret values.*\); the owner uses Settings › Secrets/);
     expect(err).not.toContain('not-a-real-value');
@@ -142,7 +144,9 @@ describe('owner-only calls become owner_action cards in sessions (VM-1419)', () 
     const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
     const res = await vibem(['project', 'new', 'Nope'], env);
     expect(res.code).toBe(1);
-    expect(res.err.join('\n')).toMatch(/forbidden: this endpoint is not available to run tokens \(owner only\)/);
+    expect(res.err.join('\n')).toMatch(
+      /forbidden: this endpoint is not available to run tokens \(owner only; needs permission [a-z_.]+\)/,
+    );
     expect(m.db.repos.chatRequests.listByRun(run.id)).toEqual([]);
   });
 

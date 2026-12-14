@@ -173,6 +173,40 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
   });
 });
 
+describe('one finish timeout (VM-1739)', () => {
+  it('a finish limit set the same for every mode becomes one value with a notice; run lengths and exceptions stay', () => {
+    const db = memoryDb();
+    const all = { finish_timeout_minutes: 45 };
+    db.repos.config.put({ modes: { dev: { ...all, max_run_minutes: 90 }, test: all, merge: all } } as never);
+    const project = db.repos.projects.create({ name: 'Mixed', slug: 'mixed' } as never);
+    db.repos.projects.update(project.id, {
+      config_overrides: { modes: { dev: { finish_timeout_minutes: 20 }, test: { finish_timeout_minutes: 60 } } },
+    });
+    const before = resolveConfig({ global: db.repos.config.get()!.data as never }).config;
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+    const swept = sweepConfigLayers(deps);
+    expect(swept).toHaveLength(1);
+    const [global] = swept;
+    expect(global!.layer).toBe('global');
+    expect(global!.changes.map((c) => [c.key, c.use])).toEqual([
+      ['modes.*.finish_timeout_minutes', 'modes.default.finish_timeout_minutes'],
+    ]);
+    expect(global!.changes[0]!.note).toBe(
+      '`modes.*.finish_timeout_minutes` set 45 for every mode → `modes.default.finish_timeout_minutes` (one value; ' +
+        'modes listed later are exceptions, VM-1739)',
+    );
+    const data = db.repos.config.get()!.data;
+    expect(data).toEqual({ modes: { default: { finish_timeout_minutes: 45 }, dev: { max_run_minutes: 90 } } });
+    expect(resolveConfig({ global: data as never }).config).toEqual(before);
+    expect(db.repos.inbox.get(global!.notice_id)?.type).toBe('notice');
+    // The project's differing values are its exceptions: left as they are.
+    expect(db.repos.projects.get(project.id)!.config_overrides).toEqual({
+      modes: { dev: { finish_timeout_minutes: 20 }, test: { finish_timeout_minutes: 60 } },
+    });
+    expect(sweepConfigLayers(deps)).toEqual([]);
+  });
+});
+
 describe('one network policy and one allow list (VM-1738)', () => {
   const lists = {
     dev: ['registry.npmjs.org', 'github.com', 'pypi.org'],
@@ -290,6 +324,31 @@ describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
     expect(notice!.context).toContain('`cycle.size` 30 dropped: the cycle size is gone: `workflow.mode` decides');
     expect(sweep()).toEqual([]);
     db.close();
+  });
+
+  it('VM-1890: stored research/design permission roles go with a notice naming the dev role; dev keeps its own', () => {
+    const db = memoryDb();
+    db.repos.config.put({
+      permissions: { dev: { memory: { write: 'deny' } }, research: { inbox: { read_project: 'deny' } } },
+      permissions_until: { research: { 'inbox.read_project': '2026-12-20T00:00:00Z' } },
+    } as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.projects.update(shop.id, { config_overrides: { permissions: { design: { '*': 'allow' } } } } as never);
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+
+    const swept = sweepConfigLayers(deps);
+    expect(swept.map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([
+      ['global', ['permissions.research', 'permissions_until.research']],
+      ['project', ['permissions.design']],
+    ]);
+    expect(db.repos.config.get()!.data).toEqual({ permissions: { dev: { memory: { write: 'deny' } } } });
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({});
+    const project = db.repos.inbox.list({ type: 'notice' }).find((n) => n.project_id === shop.id)!;
+    expect(project.context).toContain(
+      '- `permissions.design` {"*":"allow"} dropped: design tasks run as dev runs and use the dev role ' +
+        '(`permissions.dev`, Settings › Permissions); set what they need there (VM-1890)',
+    );
+    expect(sweepConfigLayers(deps)).toEqual([]);
   });
 
   it('VM-1728: the global account order becomes account priorities; mode lists and a project order go with a note', () => {

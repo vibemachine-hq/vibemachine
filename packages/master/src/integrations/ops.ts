@@ -439,11 +439,14 @@ export class IntegrationOpsService {
 
   /**
    * Whether `projectId` may use the integration (§17.44.6): enabled, allowed for it, and named by one of its roles —
-   * or its current git provider (a migrated git integration) until the git code reads the roles.
+   * an AI integration (no role, VM-1757) — or its current git provider (a migrated git integration) until the git code
+   * reads the roles.
    */
   usable(row: IntegrationRow, projectId: string): boolean {
     if (!row.enabled) return false;
     if (row.allowed_projects.length > 0 && !row.allowed_projects.includes(projectId)) return false;
+    // AI integrations have no role (VM-1757): every enabled one allowed for the project serves its runs.
+    if (row.kinds.includes('ai')) return true;
     const roles = this.deps.integrations.roles(projectId).roles;
     if (roles.some((r) => r.effective.some((e) => e.id === row.id))) return true;
     const git = this.deps.projectGitName?.(projectId);

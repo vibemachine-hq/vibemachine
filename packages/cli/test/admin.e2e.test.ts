@@ -260,7 +260,7 @@ describe('vibem config', () => {
     const get = await vibem(['config', 'get', '-p', 'conf-proj']);
     expect(get.out).toEqual(['models.dev.claude.effort = "high"', 'schedule.work_windows = ["09:00-18:00"]']);
     const eff = await vibem(['config', 'get', 'budget', '-p', 'conf-proj', '--effective']);
-    expect(eff.out).toEqual(['budget.daily_usd = 5', 'budget.per_run_usd = null']);
+    expect(eff.out).toEqual(['budget.daily_usd = 5', 'budget.per_run_usd = null', 'budget.task_cost_outlier = 3']);
     const explain = await vibem(['config', 'get', 'models.dev.claude.effort', '-p', 'conf-proj', '--explain']);
     expect(explain.out).toEqual(['models.dev.claude.effort  "high"  project  (overrides default="medium")']);
     const bad = await vibem(['config', 'set', 'models.dev.claude.effort', 'loud', '-p', 'conf-proj']);
@@ -350,12 +350,18 @@ describe('vibem config danger (task 319)', () => {
       stdin: 'cli-owner-pw\n',
     });
     expect(on.code).toBe(0);
-    expect(on.out[0]).toMatch(/^DANGER\s+allow_approvals\s+global\s+until turned off$/);
+    // A preset is always time-boxed (VM-1928): --until-off is its longest window, 7 days.
+    expect(on.out[0]).toMatch(/^DANGER\s+allow_approvals\s+global\s+until \S+/);
     expect(on.out.at(-1)).toMatch(/^Dangerous: /);
     expect((await vibem(['config', 'danger'])).out).toHaveLength(1);
+    // VM-1929: stored as the preset's marker, its expiry, no longer as controllers.allow_approvals.
+    const data = m.db.repos.config.get()!.data as { controllers?: object; permissions_presets?: object };
+    expect(data.permissions_presets).toEqual({ allow_approvals: expect.any(String) });
+    expect(data.controllers).toBeUndefined();
     expect((await vibem(['config', 'danger', 'off', 'allow_approvals', '--global'])).out).toEqual([
       'no danger switch is on',
     ]);
+    expect((m.db.repos.config.get()!.data as { permissions_presets?: object }).permissions_presets).toBeUndefined();
   });
 });
 

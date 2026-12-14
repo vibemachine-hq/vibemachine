@@ -70,7 +70,7 @@ describe('lanes gate (decision 57)', () => {
     const raise = await call('PATCH', '/projects/demo/config', { workflow: { max_dev_runs: 2 } });
     expect(raise.status).toBe(403);
     // allow_security_changes does not open workflow.* to controllers.
-    mdb.repos.config.put({ controllers: { allow_security_changes: true } });
+    mdb.repos.config.put({ permissions_presets: { allow_security_changes: '2099-01-01T00:00:00.000Z' } });
     expect((await call('PATCH', '/projects/demo/config', { workflow: { max_dev_runs: 3 } })).status).toBe(403);
     await allowLanes(2);
     const opened = await call('POST', L, body);

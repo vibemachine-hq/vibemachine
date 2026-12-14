@@ -6,26 +6,42 @@
 import type {
   GitProvider,
   Memory,
+  MemoryCreated,
   MemoryExportResult,
   MemoryCreate,
   MemoryListQuery,
   MemoryPatch,
+  MemoryPruneRequest,
+  MemoryPruneResult,
   MemorySource,
   Project,
   ProjectState,
+  SimilarDecision,
 } from '@vibem/shared';
-import { STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
+import { MEMORY_PRUNE_LISTED, SIMILAR_DECISIONS_MAX, STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { ftsQuery } from '../db/repositories/memory.js';
+import { ftsQuery, ftsTerms } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor } from '../tasks/index.js';
 import { renderMemoryExport } from './export.js';
-import { sweepStaleMemory } from './stale.js';
+import { deleteEntries, isControllerSummary, pruneCandidates, retireControllerSummaries } from './retention.js';
+import {
+  conditionTaskKeys,
+  factReviewDays,
+  REVIEW_WINDOW_DAYS,
+  reviewDueAt,
+  sweepStaleMemory,
+  UNCONFIRMED_REASON,
+} from './stale.js';
 
 export interface MemoryServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks' | 'repos' | 'lanes'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'memory' | 'tasks' | 'repos' | 'lanes'> &
+      // The project's `memory.fact_review_days` (VM-1764); without them facts never age.
+      Partial<Pick<Repositories, 'config' | 'projects'>>;
+  };
   /** Clock for stale marks and expiries (VM-1595); `Date.now` when omitted. */
   now?: () => number;
   events?: EventBus;
@@ -79,11 +95,53 @@ export class MemoryService {
 
   /** Marks the project's entries whose subject is over as stale (VM-1595, {@link sweepStaleMemory}). */
   sweep(projectId: string, actor = 'system'): Memory[] {
-    return sweepStaleMemory(
-      { repos: this.repos, now: () => this.now(), ...(this.opts.events ? { events: this.opts.events } : {}) },
-      projectId,
-      actor,
-    );
+    return [
+      ...sweepStaleMemory(this.retentionDeps(), projectId, actor),
+      // VM-1926: only the newest `memory.controller_summaries` controller summaries stay current.
+      ...retireControllerSummaries(this.retentionDeps(), projectId, undefined, actor),
+    ];
+  }
+
+  private retentionDeps() {
+    return { repos: this.repos, now: () => this.now(), ...(this.opts.events ? { events: this.opts.events } : {}) };
+  }
+
+  /**
+   * One-shot cleanup (VM-1926, `POST /projects/:id/memory/prune`): the entries of one kind, optionally only older ones
+   * and only retired ones (never the current project state); a dry run lists them, otherwise they are deleted in one
+   * transaction with one `memory.pruned` event.
+   */
+  prune(project: Project, req: MemoryPruneRequest, who: TaskActor): MemoryPruneResult {
+    const dryRun = req.dry_run !== false;
+    const sel = {
+      kind: req.kind,
+      ...(req.older_than_days !== undefined ? { older_than_days: req.older_than_days } : {}),
+      ...(req.stale ? { stale: true } : {}),
+    };
+    const run = () => {
+      const doomed = pruneCandidates(this.retentionDeps(), project.id, sel);
+      if (!dryRun) {
+        const why = [
+          `prune of ${req.kind.replace(/_/g, ' ')} entries`,
+          ...(req.stale ? ['retired only'] : []),
+          ...(req.older_than_days !== undefined ? [`older than ${req.older_than_days} days`] : []),
+        ].join(', ');
+        deleteEntries(this.retentionDeps(), project.id, doomed, who.actor, why);
+      }
+      return doomed;
+    };
+    const doomed = dryRun ? run() : this.opts.db.transaction(run);
+    return {
+      dry_run: dryRun,
+      count: doomed.length,
+      items: doomed.slice(0, MEMORY_PRUNE_LISTED).map((m) => ({
+        id: m.id,
+        kind: m.kind,
+        title: m.title,
+        created_at: m.created_at,
+        retired: m.superseded_by !== null || m.stale_at !== null,
+      })),
+    };
   }
 
   /**
@@ -93,9 +151,11 @@ export class MemoryService {
    */
   list(
     project: Project,
-    query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired'>,
+    query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired' | 'review'>,
   ): RankedMemory[] {
     this.sweep(project.id);
+    // The review queue keeps its order (soonest due first): the position is its rank.
+    if (query.review) return this.dueForReview(project.id).map((memory, i) => ({ memory, rank: i }));
     const all = this.repos.memory.list(project.id, {
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.tag ? { tag: normTag(query.tag) } : {}),
@@ -114,7 +174,37 @@ export class MemoryService {
       .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || a.memory.id.localeCompare(b.memory.id));
   }
 
-  create(project: Project, input: MemoryCreate, who: TaskActor): Memory {
+  /**
+   * Current decisions of the project most like a draft (VM-1765), best first, at most {@link SIMILAR_DECISIONS_MAX}:
+   * any of the draft's meaningful words (title and the start of the body) in their title, tags or body, ranked by
+   * bm25 (the title weighs most). Superseded and stale decisions and `exclude` are left out.
+   */
+  similarDecisions(
+    projectId: string,
+    draft: { title: string; body?: string },
+    exclude: readonly string[] = [],
+  ): SimilarDecision[] {
+    const terms = ftsTerms(`${draft.title}\n${(draft.body ?? '').slice(0, 2000)}`);
+    if (terms.length === 0) return [];
+    const ranked = this.repos.memory.search(projectId, terms.join(' OR '), {
+      kind: 'decision',
+      current: true,
+      limit: SIMILAR_DECISIONS_MAX + exclude.length,
+    });
+    const skip = new Set(exclude);
+    const out: SimilarDecision[] = [];
+    for (const { id } of ranked) {
+      const m = skip.has(id) ? undefined : this.repos.memory.get(id);
+      if (m) out.push({ id: m.id, title: m.title, source: m.source, created_at: m.created_at });
+    }
+    return out.slice(0, SIMILAR_DECISIONS_MAX);
+  }
+
+  /**
+   * Adds an entry; `supersedes` (one id or a list) marks those entries superseded by it. A decision's answer carries
+   * `similar` (VM-1765): the current decisions most like it that it did not supersede, to offer superseding them.
+   */
+  create(project: Project, input: MemoryCreate, who: TaskActor): MemoryCreated {
     if (input.kind === 'state') {
       // Same rules as PUT /state: runs read the state, it never exceeds the cap (it goes into every prompt).
       if (who.kind === 'run') throw new HttpError(403, 'forbidden', 'runs cannot replace the project state');
@@ -122,10 +212,18 @@ export class MemoryService {
     }
     const source = sourceFor(who, input.source);
     const task_ids = this.taskIds(project.id, input.task_ids ?? []);
-    const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
+    const replaced = [
+      ...new Set(
+        input.supersedes === undefined ? [] : Array.isArray(input.supersedes) ? input.supersedes : [input.supersedes],
+      ),
+    ].map((id) => this.supersedable(project.id, id));
     const lane_id = input.lane !== undefined ? this.laneId(project.id, input.lane) : null;
     const expiry =
-      input.until !== undefined ? this.expiry(project.id, input.until) : { until: null, until_task_id: null };
+      input.until !== undefined
+        ? this.expiry(project.id, input.until)
+        : input.kind === 'fact' && !input.keep
+          ? this.conditionExpiry(project.id, `${input.title}\n${input.body ?? ''}`)
+          : { until: null, until_task_id: null };
     return this.atomic(() => {
       // The project state is one document: a new state entry supersedes the current one.
       const previous =
@@ -142,7 +240,7 @@ export class MemoryService {
         lane_id,
         ...expiry,
       });
-      for (const p of [...previous, ...(old ? [old] : [])]) {
+      for (const p of [...previous, ...replaced]) {
         if (p.id !== created.id && p.superseded_by === null)
           this.repos.memory.update(p.id, { superseded_by: created.id });
       }
@@ -153,7 +251,12 @@ export class MemoryService {
         `${created.kind.replace(/_/g, ' ')}: ${created.title}`,
         created,
       );
-      return created;
+      // VM-1926: a new controller summary retires the ones past the newest N.
+      if (isControllerSummary(created))
+        retireControllerSummaries(this.retentionDeps(), project.id, undefined, who.actor);
+      if (created.kind !== 'decision') return created;
+      const similar = this.similarDecisions(project.id, created, [created.id, ...replaced.map((r) => r.id)]);
+      return { ...created, similar };
     });
   }
 
@@ -215,6 +318,81 @@ export class MemoryService {
       });
       return updated;
     });
+  }
+
+  /**
+   * Marks entries as replaced by `memory` after it was added (VM-1938: the similar decisions a new one was offered;
+   * the same right as `supersedes` on create, so runs may). Each must be an entry of the same project other than
+   * `memory` and not superseded yet, and `memory` itself current: all or none are marked.
+   */
+  supersede(memory: Memory, ids: readonly string[], who: TaskActor): Memory[] {
+    if (memory.superseded_by !== null) {
+      throw HttpError.conflict('a superseded entry cannot supersede others: use the entry that replaced it');
+    }
+    const olds = [...new Set(ids)].map((id) => {
+      if (id === memory.id) {
+        throw new HttpError(400, 'validation_failed', 'an entry cannot supersede itself', { field: 'ids' });
+      }
+      return this.supersedable(memory.project_id, id, 'ids');
+    });
+    return this.atomic(() =>
+      olds.map((old) => {
+        const updated = this.repos.memory.update(old.id, { superseded_by: memory.id }) ?? old;
+        this.publish('memory.updated', updated, who.actor, `${updated.title} superseded by ${memory.title}`, {
+          memory: updated,
+          fields: ['superseded_by'],
+        });
+        return updated;
+      }),
+    );
+  }
+
+  /**
+   * A run, controller or the owner confirms the entry is still true (VM-1764): its review clock restarts, and a fact
+   * that went stale for want of review is current again. Superseded entries and other stale ones stay as they are.
+   */
+  confirm(memory: Memory, who: TaskActor): Memory {
+    if (memory.superseded_by !== null) {
+      throw HttpError.conflict('a superseded entry cannot be confirmed: confirm the entry that replaced it');
+    }
+    if (memory.stale_at !== null && !memory.stale_reason?.startsWith(UNCONFIRMED_REASON)) {
+      throw HttpError.conflict(
+        `the entry is stale (${memory.stale_reason ?? 'by hand'}): make it current with vibem memory set --current`,
+      );
+    }
+    const values = {
+      reviewed_at: new Date(this.now()).toISOString(),
+      ...(memory.stale_at !== null ? { stale_at: null, stale_reason: null } : {}),
+    };
+    return this.atomic(() => {
+      const updated = this.repos.memory.update(memory.id, values) ?? memory;
+      this.publish('memory.updated', updated, who.actor, `${updated.title} confirmed`, {
+        memory: updated,
+        fields: Object.keys(values),
+      });
+      return updated;
+    });
+  }
+
+  /**
+   * Facts of the project that go stale within {@link REVIEW_WINDOW_DAYS} days unless confirmed (VM-1764), the soonest
+   * first; empty while `memory.fact_review_days` is off.
+   */
+  dueForReview(projectId: string): Memory[] {
+    return this.reviewQueue(projectId).map((e) => e.memory);
+  }
+
+  /** {@link dueForReview} with when each goes stale unless confirmed. */
+  reviewQueue(projectId: string): { memory: Memory; due_at: string }[] {
+    const days = factReviewDays(this.repos, projectId);
+    if (days === null) return [];
+    const horizon = this.now() + REVIEW_WINDOW_DAYS * 86_400_000;
+    return this.repos.memory
+      .list(projectId, { kind: 'fact', current_only: true })
+      .map((memory) => ({ memory, due: reviewDueAt(memory, days) }))
+      .filter((e): e is { memory: Memory; due: number } => e.due !== null && e.due <= horizon)
+      .sort((a, b) => a.due - b.due || a.memory.id.localeCompare(b.memory.id))
+      .map((e) => ({ memory: e.memory, due_at: new Date(e.due).toISOString() }));
   }
 
   delete(memory: Memory, who: TaskActor): void {
@@ -294,6 +472,21 @@ export class MemoryService {
     return lane.id;
   }
 
+  /**
+   * A fact naming the task that ends its truth ("until VM-237 is deployed", "before VM-109's fix", "once VM-225 is on
+   * prod"; VM-1764) expires with the first such task of the project that is still open. A task already done or
+   * cancelled is skipped: the fact was written after it, so the review clock judges it instead.
+   */
+  private conditionExpiry(projectId: string, text: string): { until: null; until_task_id: string | null } {
+    for (const key of conditionTaskKeys(text)) {
+      const t = this.repos.tasks.resolve(key);
+      if (t && t.project_id === projectId && t.status !== 'done' && t.status !== 'cancelled') {
+        return { until: null, until_task_id: t.id };
+      }
+    }
+    return { until: null, until_task_id: null };
+  }
+
   /** `until`: a date (end of that day, UTC), a timestamp or a task of the project (VM-1595). */
   private expiry(projectId: string, raw: string): { until: string | null; until_task_id: string | null } {
     const v = raw.trim();
@@ -328,12 +521,10 @@ export class MemoryService {
     return [...new Set(ids)];
   }
 
-  private supersedable(projectId: string, id: string): Memory {
+  private supersedable(projectId: string, id: string, field = 'supersedes'): Memory {
     const old = this.repos.memory.get(id);
     if (!old || old.project_id !== projectId) {
-      throw new HttpError(400, 'validation_failed', 'supersedes must be an entry of the same project', {
-        field: 'supersedes',
-      });
+      throw new HttpError(400, 'validation_failed', `${field} must name entries of the same project`, { field });
     }
     if (old.superseded_by !== null) {
       throw new HttpError(409, 'invalid_transition', 'that entry is already superseded', {

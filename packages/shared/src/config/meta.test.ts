@@ -122,7 +122,10 @@ describe('setting metadata (task 546)', () => {
   });
 
   it('marks the danger switches and weakened isolation as dangerous, security keys at least careful', () => {
-    for (const sw of DANGER_SWITCHES) expect(settingMeta(`controllers.${sw}`)?.risk).toBe('dangerous');
+    for (const sw of DANGER_SWITCHES) {
+      const key = sw === 'danger_mode' ? `controllers.${sw}` : `permissions_presets.${sw}`;
+      expect(settingMeta(key)?.risk, key).toBe('dangerous');
+    }
     for (const p of [
       'run_as.dev',
       'runtime.test',

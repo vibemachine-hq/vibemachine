@@ -36,7 +36,13 @@ export type BulkItem = Pick<
   Partial<Pick<InboxItem, 'recommended_option'>>;
 
 /** Types *Acknowledge* takes: information that needs no decision (design VM-928: assumptions, info, health, digests). */
-export const ACKNOWLEDGE_TYPES = ['assumption', 'health', 'digest', 'update'] as const satisfies readonly InboxType[];
+export const ACKNOWLEDGE_TYPES = [
+  'assumption',
+  'health',
+  'digest',
+  'report',
+  'update',
+] as const satisfies readonly InboxType[];
 /** Types *Accept recommended* takes. */
 export const ACCEPT_TYPES = ['question', 'decision', 'assumption'] as const satisfies readonly InboxType[];
 
@@ -61,7 +67,7 @@ export function bulkStep(item: BulkItem, action: InboxBulkAction, reason?: strin
       if (item.status !== 'open') return skip('already answered by its default');
       if (item.type === 'health') return { outcome: 'apply', how: 'acknowledge', option: null };
       if (item.type === 'assumption') return { outcome: 'apply', how: 'answer', option: 'ok' };
-      if (item.type === 'digest') {
+      if (item.type === 'digest' || item.type === 'report') {
         return { outcome: 'apply', how: 'answer', option: bulkRecommended(item) ?? item.options[0]?.key ?? null };
       }
       if (item.type === 'update') return { outcome: 'apply', how: 'resolve', option: null };

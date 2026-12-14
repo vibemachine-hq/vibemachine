@@ -1,6 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
+import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { HttpError } from '../errors.js';
 import type { Repositories } from '../db/index.js';
 import { enqueueMirrorPush, knownHostView, type DeployKeys, type KnownHosts } from '../git/index.js';
@@ -21,7 +21,8 @@ export function registerRepoRoutes(
   inline?: InlineSecrets,
 ): void {
   // Mirrors are push targets outside the provider and a repo's credential/remote decide where the node sends a vault
-  // secret or a push token: only the owner sets them (tasks 335, 337), or a controller under allow_all (VM-290).
+  // secret or a push token: only the owner sets them (tasks 335, 337), or a controller `repos.edit` is explicitly
+  // allowed to (VM-917; the allow_all preset, VM-290/VM-1928).
   // Clearing a credential stays open to controllers.
   const ownerOnly = (
     body: { mirrors?: unknown; credential?: unknown; remote?: string },
@@ -30,7 +31,7 @@ export function registerRepoRoutes(
   ) => {
     const restricted = body.mirrors !== undefined || Boolean(body.credential) || (update && body.remote !== undefined);
     // `repos.edit` explicitly allowed opens them too, its deny closes them (VM-917).
-    if (!restricted || ownerOrAllowAll(request, update ? 'repo updated' : 'repo added', 'repos.edit')) return;
+    if (!restricted || ownerOrPermitted(request, update ? 'repo updated' : 'repo added', 'repos.edit')) return;
     if (body.mirrors !== undefined) throw new HttpError(403, 'forbidden', 'only the owner changes mirror remotes');
     if (body.credential)
       throw new HttpError(403, 'forbidden', 'only the owner binds a vault secret as repo credential');
@@ -55,8 +56,12 @@ export function registerRepoRoutes(
     ownerOnly(body, request, false);
     const p = project(params.id);
     const actor = actorOf(principal);
-    // A provider remote is the owner's, or a controller's under allow_all (VM-290; audited below when it matters).
-    const trusted = controllerUnderAllowAll(request) && Boolean(body.remote) && ownerOrAllowAll(request, 'repo added');
+    // A provider remote is the owner's, or a controller's `repos.edit` explicitly allows (the allow_all preset, VM-290;
+    // audited when it matters).
+    const trusted =
+      controllerPermitted(request, 'repos.edit', p.id) &&
+      Boolean(body.remote) &&
+      ownerOrPermitted(request, 'repo added', 'repos.edit', p.id);
     return service.create(p, resolveRepoSecrets(body, { inline, project: p.slug, actor }), actor, trusted);
   });
   registerRoute(api, routes.getRepo, deps, ({ params }) => service.load(project(params.id), params.repo));
@@ -65,7 +70,7 @@ export function registerRepoRoutes(
     const p = project(params.id);
     const current = expectVersion(service.load(p, params.repo));
     const actor = actorOf(principal);
-    const trusted = controllerUnderAllowAll(request);
+    const trusted = controllerPermitted(request, 'repos.edit', p.id);
     return service.update(
       p,
       current,

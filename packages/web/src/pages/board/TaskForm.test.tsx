@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { PREFERENCES_KEY } from '../../ui/pins.js';
 import { TaskFormDialog, TaskRouteNote } from './TaskForm.js';
 
 const modes = {
@@ -42,5 +43,37 @@ describe('new task paths placeholder (VM-1860)', () => {
     );
     expect(html).toContain('placeholder="src/**, docs/*.md"');
     expect(html).not.toContain('packages/web/src/pages/**');
+  });
+});
+
+describe('new task in simple mode (VM-1779)', () => {
+  const html = (ui_mode: 'simple' | 'expert') => {
+    const client = new QueryClient();
+    client.setQueryData(PREFERENCES_KEY, { pinned_projects: [], ui_mode, version: 1, updated_at: null });
+    return renderToString(
+      <QueryClientProvider client={client}>
+        <TaskFormDialog
+          project={{ id: 'P1', slug: 'shop' } as Project}
+          task={null}
+          all={[]}
+          milestones={[]}
+          onClose={() => undefined}
+          onSaved={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+  };
+
+  it('asks for title, description, acceptance and priority; More fields opens the rest', () => {
+    const simple = html('simple');
+    for (const label of ['Title', 'Description', 'Acceptance', 'Priority', 'More fields'])
+      expect(simple).toContain(label);
+    for (const label of ['Paths', 'Depends on', 'Parent', 'Owner review before done', 'Run profile', 'Max attempts']) {
+      expect(simple).not.toContain(label);
+    }
+    const expert = html('expert');
+    expect(expert).toContain('Paths');
+    expect(expert).toContain('Run profile');
+    expect(expert).not.toContain('More fields');
   });
 });

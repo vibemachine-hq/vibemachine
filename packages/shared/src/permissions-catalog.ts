@@ -8,14 +8,15 @@
  * even under a danger switch). Enforcement by the API is VM-898; `ask` approval cards VM-899. Zod-free
  * (`@vibem/shared/light`, the CLI); the schemas are in `permissions.ts`.
  */
-/** Who a permission applies to: every run type and both controllers (SPEC §12). */
+/**
+ * Who a permission applies to: every run type and both controllers (SPEC §12). Research and design tasks run as dev runs
+ * (VM-1839/1840): they use the dev role, and runs recorded in those modes before do too (VM-1890).
+ */
 export const PERMISSION_ROLES = [
   'dev',
   'test',
   'parallel_test',
   'merge',
-  'research',
-  'design',
   'chat',
   'workshop_chat',
   'project_controller',
@@ -31,8 +32,6 @@ export const ROLE_LABELS: Record<PermissionRole, string> = {
   test: 'Test runs',
   parallel_test: 'Parallel test runs',
   merge: 'Merge runs',
-  research: 'Research runs',
-  design: 'Design runs',
   chat: 'Chats',
   workshop_chat: 'Workshop chats',
   project_controller: 'Project controller',
@@ -49,6 +48,12 @@ export interface Capability {
   label: string;
   /** Granting it lets an agent act as the owner would (VM-900: warning, audit, expiry). */
   danger: boolean;
+  /**
+   * Owner-only (VM-1928): no config layer and no preset changes its shipped value — the never-list of the danger
+   * presets (sign-in, tokens, secrets, accounts, the owner's shells, browsers, devices and conversation, provisioning,
+   * the danger switches). Absent = a layer's value decides.
+   */
+  ownerOnly?: true;
   /** Only reads: the `read-only` preset keeps it. */
   read: boolean;
   /** Shipped value per role. */
@@ -72,6 +77,8 @@ type Spec = {
   roles?: Partial<Record<PermissionRole, PermissionValue>>;
   /** See {@link Capability.unenforced}. */
   unenforced?: string;
+  /** See {@link Capability.ownerOnly}. */
+  ownerOnly?: true;
 };
 
 const A = 'allow' as const;
@@ -89,6 +96,8 @@ const gc = (label: string, extra: Partial<Spec> = {}): Spec => ({
   roles: { global_controller: A },
   ...extra,
 });
+/** Owner-only for good (VM-1928): no role by default and no layer or preset opens it. */
+const never = (label: string, extra: Partial<Spec> = {}): Spec => ({ ...owner(label, extra), ownerOnly: true });
 const TEST_ROLES = { test: A, parallel_test: A } as const;
 
 /**
@@ -99,8 +108,10 @@ const TEST_ROLES = { test: A, parallel_test: A } as const;
 const CATALOG: Record<string, Record<string, Spec>> = {
   tasks: {
     read: all('Read tasks of the project', { read: true }),
-    // VM-880: research and design runs file any type, as backlog unless one of their tasks has allow_tasks.
-    create: all('File tasks (research and design runs: other types as backlog unless the task allows ready ones)'),
+    // VM-880: dev runs of research and design tasks file any type, as backlog unless one of their tasks has allow_tasks.
+    create: all(
+      'File tasks (runs on research or design tasks: other types as backlog unless the task allows ready ones)',
+    ),
     // VM-880: runs too, create ops only (their update, delete and action ops are refused).
     create_bulk: all('File many tasks in one call (runs: create ops only)'),
     // Every role since VM-879: notes are append-only, signed and audited and destroy nothing (SPEC §12.1).
@@ -113,8 +124,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     depends_on: all('Change task dependencies (runs: related tasks)'),
     handoff: all("Write task handoffs (runs: replace their own, append to another's)"),
     revert_own: all('Undo its own last write on a task'),
-    // Merge runs: merge tasks; research/design runs: their mode's task types (VM-885; its own tasks always).
-    start: all("Start a ready task (merge, research and design runs: their mode's tasks)", {
+    // Merge runs: merge tasks; dev runs on research/design tasks: tasks of that type (VM-885; its own tasks always).
+    start: all('Start a ready task (merge runs: merge tasks; dev runs on research or design tasks: that type)', {
       roles: { test: D, parallel_test: D },
     }),
     // Every role since VM-885: a run gives back a task it holds (in progress → ready, note required).
@@ -129,6 +140,14 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     set_status: ctl('Set any task status (reopen, unready, status)'),
     allow_tasks: ctl('Let side runs on a task file ready follow-ups (allow_tasks)'),
     history_revert: ctl('Revert task history'),
+    // VM-1928: owner-only calls the allow_all preset opens.
+    lookup: owner('Preview tasks of every project by key (task-key links)'),
+    gate_report: owner('Report the pre-merge gate result of a gate hold task', {
+      runs: A,
+      controllers: D,
+      danger: false,
+    }),
+    quarantine: owner('Quarantine a flaky test of the project'),
   },
   memory: {
     read: all('Search and read project memory', { read: true }),
@@ -138,16 +157,20 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   inbox: {
     read_own: all('Read own inbox items and those of its tasks', { read: true }),
-    // VM-883: research, design and chat runs see the project inbox (secret answers stay owner-only).
+    // VM-883: chat runs see the project inbox (secret answers stay owner-only); research/design runs did until they
+    // became dev runs (VM-1890).
     read_project: ctl('Read every inbox item of the project', {
       read: true,
-      roles: { research: A, design: A, chat: A, workshop_chat: A },
+      roles: { chat: A, workshop_chat: A },
     }),
     create: all('Ask the owner (questions, notes)'),
     answer: ctl('Answer, discuss and resolve inbox items'),
     acknowledge: gc('Acknowledge inbox items'),
+    acknowledge_many: gc('Acknowledge many health items at once'),
     approve: owner('Answer approval items of gated actions'),
-    secret_answer: owner('Read secret answers of inbox items'),
+    secret_answer: never('Read secret answers of inbox items'),
+    triage: owner('Mute health checks and take owner checks'),
+    needs_me: owner("Read the owner's 'Needs me' queue and the Controller's pending requests"),
   },
   controller: {
     request: all('Send requests to the controller'),
@@ -167,15 +190,13 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
-    // VM-883: every role; the scope is the service's (dev, test and merge runs: related runs, sharing a task they hold;
-    // research, design and chat: the project). An explicit allow widens it to the project, a deny closes it.
-    read: all('List and read other runs, their logs and transcripts (dev, test, merge runs: related runs)', {
-      read: true,
-    }),
-    inspect: ctl('Run monitor, inputs, stats, scheduler state and jobs', { read: true }),
+    // VM-883, VM-1773: every role reads every run of its project (dev, test and merge runs too); a deny closes it.
+    read: all('List and read other runs of the project, their logs and transcripts, and its jobs', { read: true }),
+    inspect: ctl('Run monitor, inputs, stats and scheduler state', { read: true }),
     start: ctl('Start runs of the project'),
     stop: ctl('Stop runs of the project'),
     steer: ctl('Steer running sessions'),
+    chat_requests: owner("Answer, retry and log in for sessions' chat requests; read pending ones"),
   },
   activity: {
     // VM-883: every role, confined to its project (runs: inbox and run hits only where they may read them).
@@ -212,10 +233,13 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   repos: {
     read: ctl('Read the project repos, files, deploy key and git account through the API', { read: true }),
     edit: ctl('Add, change, sync and remove project repos'),
+    admin: owner('Push credentials, deploy key, git account, webhooks and the git provider of the project'),
+    known_hosts: owner('Read, accept and remove known SSH hosts; test git remotes'),
   },
   nodes: {
-    read: all('Read nodes and their state', { read: true }),
-    inspect: gc('Read node logs, history, inventory, devices and tools', { read: true }),
+    // VM-1942: the resource history (CPU, memory, heap, temperature) is node state: every role reads it.
+    read: all('Read nodes, their state and resource history', { read: true }),
+    inspect: gc('Read node logs, inventory, devices and tools', { read: true }),
     containers_own: all('Manage containers it started (Docker in runs)'),
     test_machines: all('Create and use throwaway test machines of its run', { controllers: D }),
     // VM-884: every role; the scope is the service's (runs: what their run or an ended run of the project built through
@@ -224,7 +248,12 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     images_rm: all('Remove images on nodes (runs: those its run or an ended run of the project built)'),
     volumes_rm: all('Remove volumes on nodes (runs: those its run or an ended run of the project created)'),
     exec: gc('Run commands in node containers', { danger: true }),
-    manage: gc('Cordon, drain, update and clean nodes; images, registry, join tokens', { danger: true }),
+    manage: gc('Cordon, drain, update and clean nodes; images and registry', { danger: true }),
+    // VM-1928: the global controller's standing scope (the value goes to an owner-only inbox item); never anyone else.
+    join: gc('Create node join and provisioning tokens (the value goes to the owner)', {
+      danger: true,
+      ownerOnly: true,
+    }),
     host_exec: owner('Run commands on a node host'),
     update: owner('Change node runtime switches and update nodes'),
   },
@@ -237,17 +266,20 @@ const CATALOG: Record<string, Record<string, Spec>> = {
       danger: true,
     }),
     prompts: ctl('Change prompts that agents may not edit'),
+    write_workflow: owner('Change workflow settings (workflow.*: parallel runs, review, tests)'),
+    transfer: owner('Export and import all settings'),
   },
   accounts: {
-    read: gc('Read provider accounts', { read: true }),
+    read: gc('Read provider accounts', { read: true, ownerOnly: true }),
     use: all('Use provider accounts for its session', {
       unenforced: 'the node mounts the session’s account at start; there is no API call to refuse',
     }),
-    edit: owner('Add, change or remove provider accounts'),
+    edit: never('Add, change, log in or remove provider accounts and their credentials on nodes'),
   },
   integrations: {
     read: ctl('Read git providers and integrations', { read: true }),
     edit: gc('Change git providers and MCP servers (credentials stay the owner’s)', { danger: true }),
+    create: owner('Add git providers and integrations (with their credentials)'),
     // Agent access (VM-821, SPEC §17.44.6): ops run on the master with the integration's credential, scoped to the
     // project's own resources; reads for everyone, writes (comments, …) for controllers until the owner opens them.
     ops_read: all('Call read ops of the project’s integrations (list PRs, show issues, CI status)', { read: true }),
@@ -283,15 +315,18 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     use: all('Use secrets by name (env, MCP, config)', {
       unenforced: 'project secrets become the session’s env and MCP config at start; there is no API call to refuse',
     }),
-    read_value: owner('Read secret values', { unenforced: 'no API returns a secret value, not even to the owner' }),
-    write: owner('Create, change or delete secrets'),
+    read_value: never('Read secret values', { unenforced: 'no API returns a secret value, not even to the owner' }),
+    write: never('Create, change, delete, export or import secrets'),
   },
   tokens: {
-    manage: owner('Create and revoke API tokens'),
+    manage: never('Create and revoke API tokens'),
   },
   safety: {
-    danger_switches: owner('Turn danger switches on'),
+    danger_switches: never('Turn danger switches on'),
     gates_edit: owner('Change gates and gate hooks'),
+    approval_channels: owner('Change where approvals are answered (notifications.approvals, the UI URL in links)'),
+    // VM-1928: allow_all and allow_approvals together (task VM-290).
+    skip_confirmations: owner('Make destructive calls without the owner’s confirmation'),
     gate_approve: owner('Approve gated actions (deploy, publish, spend)', {
       unenforced: 'gated actions are approved by answering their approval item, decided by inbox.approve',
     }),
@@ -303,11 +338,27 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     manage: ctl('Pause, resume, complete, archive or prune the project; pause points'),
     // VM-1423: only a workshop (or an archived project) the caller created itself; the owner confirms each one.
     delete_own: gc('Move a workshop it created itself to the trash (the owner confirms)'),
+    promote: gc('Promote a workshop to a product'),
+    export: owner('Export the project or save it as a template'),
+    trash: owner('Restore or purge the project from the trash'),
+    admin: owner('Import projects; create and delete templates'),
   },
   system: {
     read: gc('Read the doctor, master history and preview settings', { read: true }),
     db_stats: ctl('Read database statistics: sizes, growth, unbounded tables (no SQL)', { read: true }),
     manage: gc('Run the doctor and its fixes, GC, updates and machine inspections', { danger: true }),
+    backups: owner('Take, list, download and delete backups'),
+    admin: owner('Master storage use, query stats reset, diagnoses and the tool list migration'),
+  },
+  // The owner's own session (VM-1928): owner-only for good, no layer or preset opens them.
+  owner: {
+    sessions: never('Sign-in sessions and the owner password'),
+    terminals: never('Owner shells (terminals)'),
+    browsers: never('Owner browser sessions'),
+    devices: never("The owner's devices and notification channel tests"),
+    preferences: never("The owner's preferences"),
+    conversation: never('Speak as the owner: take over, steer or talk to sessions and controllers as the owner'),
+    provisioning: never('Provision new machines (root on them, probes, how they join)'),
   },
 };
 
@@ -329,6 +380,7 @@ export const CAPABILITIES: readonly Capability[] = Object.entries(CATALOG).flatM
     read: spec.read ?? false,
     defaults: defaultsOf(spec),
     ...(spec.unenforced ? { unenforced: spec.unenforced } : {}),
+    ...(spec.ownerOnly ? { ownerOnly: true as const } : {}),
   })),
 );
 export const CAPABILITY_GROUPS: readonly string[] = Object.keys(CATALOG);
@@ -476,7 +528,8 @@ export function resolvePermission(layers: PermissionLayers, role: PermissionRole
   const cap = BY_ID.get(id);
   if (!cap) throw new Error(`unknown capability ${id}`);
   const now = layers.now ?? Date.now();
-  for (const source of ['project', 'global'] as const) {
+  // Owner-only capabilities (VM-1928): the shipped value is final, whatever a layer says.
+  for (const source of cap.ownerOnly ? [] : (['project', 'global'] as const)) {
     const until = layers.until?.[source]?.[role];
     const hit = inLayer(activeRoleDoc(layers[source]?.[role], until, now), cap);
     if (hit) {
@@ -583,9 +636,11 @@ export function permissionRoleOf(input: {
   switch (input.mode) {
     case 'dev':
     case 'merge':
+      return input.mode;
+    // Runs recorded in these modes before VM-1839: research and design are dev work (VM-1890).
     case 'research':
     case 'design':
-      return input.mode;
+      return 'dev';
     case 'test':
       return input.parallelTest ? 'parallel_test' : 'test';
     case 'chat':

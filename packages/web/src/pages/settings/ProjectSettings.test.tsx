@@ -30,7 +30,7 @@ const doc = {
   data: { models: { dev: { claude: { model: 'claude-sonnet-5-5' } } } },
   version: 3,
   updated_at: new Date().toISOString(),
-  effective: { controllers: { allow_approvals: false, allow_approvals_until: null } },
+  effective: { permissions_presets: { allow_approvals: null } },
   explain: [
     {
       path: 'models.dev.claude.model',

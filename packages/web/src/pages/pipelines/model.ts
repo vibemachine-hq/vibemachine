@@ -576,9 +576,9 @@ export function viewOf(sub: string): PipelinesView {
   return { kind: 'pipeline', name, tab: tab === 'runs' ? 'runs' : 'editor' };
 }
 
-/** zod's "Invalid input: expected string, received undefined" says a field is missing. */
+/** A missing field: the master's `required (expected string)` (VM-1770), or zod's own "…, received undefined". */
 function readable(message: string): string {
-  return /received undefined$/.test(message) ? 'required' : message;
+  return /received undefined$|^required \(/.test(message) ? 'required' : message;
 }
 
 /**

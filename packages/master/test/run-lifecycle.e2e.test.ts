@@ -999,6 +999,9 @@ describe('interactive sessions (task 360)', () => {
     expect(codex.status).toBe(409);
     expect(JSON.stringify(codex.body)).toMatch(/not_supported/);
     expect(JSON.stringify(codex.body)).toMatch(/Fresh context/);
+    // Ended here, not by the node's stop: a session still running holds that stop for its 5 s drain (VM-1932).
+    expect((await t.call('POST', `/runs/${run.id}/stop`)).status).toBe(200);
+    await until(() => t.db.repos.runs.get(run.id)!.status === 'stopped');
   }, 30_000);
 
   it('a chat answers messages, goes idle, and the next message resumes it in the same run', async () => {

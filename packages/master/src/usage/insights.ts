@@ -17,7 +17,7 @@ import {
   type WasteReason,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
-import type { RunUsageJoined } from '../db/repositories/usage-insights.js';
+import type { RunUsageJoined, TaskRun, TaskTransition } from '../db/repositories/usage-insights.js';
 import { HttpError } from '../errors.js';
 
 type Counters = UsageBreakdown['totals'];
@@ -48,8 +48,21 @@ const SESSIONS = new Set<string>(INTERACTIVE_MODES);
 const FAILED = new Set(['failed', 'stopped', 'lost']);
 /** Statuses of a work run that ended (VM-1681: run ends). */
 const RUN_ENDED = new Set<string>(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
-/** A task sent back from review to these statuses counts as returned. */
-const RETURNED_TO = new Set(['ready', 'in_progress', 'backlog']);
+/** A task sent back from review (or an owner approval) to these statuses may count as returned. */
+const RETURNED_TO = new Set(['ready', 'in_progress', 'backlog', 'blocked']);
+const RETURNED_FROM = new Set(['review', 'verified']);
+/** Event actions that return a task: a rejection or a reopen (VM-1743). */
+const RETURN_ACTIONS = new Set(['reject', 'reopen']);
+
+/**
+ * A return (VM-1743): out of review back to work, by a rejection (an attempt more, or the `reject` event) or a reopen —
+ * not a release of a run that ended before its branch merged (that run is failed or lost already) or a subtask rule.
+ */
+export function isReturn(t: TaskTransition): boolean {
+  if (t.from === null || !RETURNED_FROM.has(t.from) || !RETURNED_TO.has(t.to)) return false;
+  if (t.action) return RETURN_ACTIONS.has(t.action);
+  return typeof t.attempts === 'number' && typeof t.prev_attempts === 'number' && t.attempts > t.prev_attempts;
+}
 
 function add(into: Counters, r: Counters, f = 1): void {
   for (const k of KEYS) into[k] += r[k] * f;
@@ -291,15 +304,16 @@ export class UsageInsights {
         wastedRuns.push({ r, cost, reason });
       } else if (r.mode === 'dev') for (const t of r.task_ids) devTasks.add(t);
     }
-    const returnedRuns = this.returnedRuns([...devTasks]);
-    for (const id of returnedRuns) {
+    // A returned task costs its share of the run (VM-1743): the run's cost split equally among the tasks it took.
+    for (const [id, { share, tasks }] of this.returnedRuns([...devTasks])) {
       const e = runs.get(id);
       if (!e || (e.r.status !== null && FAILED.has(e.r.status))) continue;
+      const cost = e.cost * share;
       returned.runs++;
-      returned.cost_usd += e.cost;
+      returned.cost_usd += cost;
       reasons.get('returned')!.runs++;
-      reasons.get('returned')!.cost_usd += e.cost;
-      wastedRuns.push({ r: e.r, cost: e.cost, reason: 'returned' });
+      reasons.get('returned')!.cost_usd += cost;
+      wastedRuns.push({ r: { ...e.r, task_ids: tasks }, cost, reason: 'returned' });
     }
     // How the ended work runs ended (VM-1681): status × end reason group, "context limit" its own row.
     const ends = new Map<string, UsageEfficiency['ends'][number]>();
@@ -436,23 +450,31 @@ export class UsageInsights {
   }
 
   /**
-   * Dev runs whose task was returned: for each return of a task (review → ready/in_progress/backlog), the last dev run
-   * on it that was created before the return.
+   * Dev runs whose task was returned (VM-1743: rejected or reopened from review, {@link isReturn}): for each return the
+   * last dev run on the task created before it, with the share of that run's cost the returned tasks carry (returned
+   * tasks / tasks the run took) and the returned tasks.
    */
-  private returnedRuns(taskIds: string[]): Set<string> {
+  private returnedRuns(taskIds: string[]): Map<string, { share: number; tasks: string[] }> {
     const ins = this.opts.repos.usageInsights;
-    const returns = ins.taskTransitions({ taskIds }).filter((t) => t.from === 'review' && RETURNED_TO.has(t.to));
-    if (returns.length === 0) return new Set();
-    const byTask = new Map<string, { run_id: string; created_at: string }[]>();
+    const out = new Map<string, { share: number; tasks: string[] }>();
+    const returns = ins.taskTransitions({ taskIds }).filter(isReturn);
+    if (returns.length === 0) return out;
+    const byTask = new Map<string, TaskRun[]>();
     for (const tr of ins.taskRuns([...new Set(returns.map((r) => r.task_id))])) {
       if (tr.mode !== 'dev') continue;
       byTask.set(tr.task_id, [...(byTask.get(tr.task_id) ?? []), tr]);
     }
-    const out = new Set<string>();
+    const counted = new Set<string>();
     for (const ret of returns) {
       const before = (byTask.get(ret.task_id) ?? []).filter((r) => r.created_at < ret.at);
       const last = before.sort((a, b) => a.created_at.localeCompare(b.created_at)).at(-1);
-      if (last) out.add(last.run_id);
+      // The same run's task returned twice counts once.
+      if (!last || counted.has(`${last.run_id} ${ret.task_id}`)) continue;
+      counted.add(`${last.run_id} ${ret.task_id}`);
+      const e = out.get(last.run_id) ?? { share: 0, tasks: [] };
+      e.share += 1 / Math.max(1, last.tasks);
+      e.tasks.push(ret.task_id);
+      out.set(last.run_id, e);
     }
     return out;
   }

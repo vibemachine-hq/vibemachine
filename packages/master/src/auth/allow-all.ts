@@ -1,23 +1,21 @@
 /**
- * `controllers.allow_all` for API routes and owner-only actions (task VM-290, part B of VM-264; SPEC §10 "Danger
- * switches"). While the switch is on (and before its `allow_all_until`) for a controller — in its project's effective
- * config for a project controller, in the global config for the global controller — the controller passes owner-only
- * route scopes and the inline owner checks that are opened (`ownerOrAllowAll`). A project controller stays confined to
- * its project: it gets owner-only routes only for calls that target its own project.
+ * Danger switches at the API (task VM-290; VM-1928 SPEC §10 "Danger switches"). `allow_approvals`,
+ * `allow_security_changes` and `allow_all` are permission presets (`presets.ts`): turned on, they write `allow` keys
+ * with an expiry into `permissions.<controller role>`, and only those permissions open anything — the route guard
+ * (an explicit allow opens a route past its scope), the inline owner checks below and the config and inbox services.
+ * This class audits calls a preset opened (`controller.allow_all`) and tells clients whether a preset is on (`active`:
+ * the tool list, `whoami`), which opens nothing by itself.
  *
- * Never opened (`ALLOW_ALL_NEVER_TAGS`, `ALLOW_ALL_NEVER_OPS`): the danger switches themselves, sign-in/sessions,
- * API tokens, secret values, provider accounts and their credentials, owner shells and browsers, the owner's devices
- * and notification channels, provisioning (root on new machines, join tokens) and the owner's own conversation with
- * sessions (taking over a run, talking to a controller as the owner). Runs, nodes and join tokens never get it.
- * Destructive calls keep the confirmation flow unless `allow_approvals` is on too.
+ * Never opened, by any preset or layer: owner-only capabilities (`Capability.ownerOnly`) — the danger switches,
+ * sign-in/sessions, API tokens, secret values, provider accounts, owner shells and browsers, the owner's devices and
+ * preferences, provisioning and the owner's own conversation with sessions. Runs, nodes and join tokens never get it.
  *
- * Danger mode (task VM-472): while `controllers.danger_mode` is on, the global controller passes owner-only routes like
- * the owner, with a much shorter never-list (`dangerModeOpens`: sign-in/sessions, API tokens, secret values, the danger
- * switches). Every call it makes in that window — each write, and each owner-only read — is audited as
- * `controller.danger` with `danger: true`.
+ * Danger mode (task VM-472; trimmed by VM-1929): while `controllers.danger_mode` is on, the global controller passes
+ * owner-only routes like the owner, with a much shorter never-list (`dangerModeOpens`: sign-in/sessions, API tokens,
+ * secret values, the danger switches). Every call it makes in that window — each write, and each owner-only read — is
+ * audited as `controller.danger` with `danger: true`.
  */
 import {
-  allowAllOpens,
   dangerActive,
   dangerModeOpens,
   resolveConfig,
@@ -58,7 +56,10 @@ export class AllowAll {
     this.now = opts.now ?? Date.now;
   }
 
-  /** Whether `sw` is on for this grant: only controllers; a project controller's project config, else global. */
+  /**
+   * Whether `sw` is on for this grant (its marker; opens nothing by itself — the preset's permissions do): only
+   * controllers; a project controller's project config, else global. For tool lists and `whoami`.
+   */
   active(grant: Grant | null | undefined, sw: DangerSwitch = 'allow_all'): boolean {
     if (grant?.kind !== 'controller') return false;
     const config = this.config(grant.project);
@@ -76,20 +77,11 @@ export class AllowAll {
   }
 
   /**
-   * Whether a controller may make this owner-only call under `allow_all`: the switch is on, the route is not on the
-   * never-list and — for a project controller — the call targets its own project. Under danger mode the global
-   * controller passes every owner-only route but danger mode's own never-list.
+   * Whether danger mode lets the global controller make this owner-only call: every owner-only route but danger
+   * mode's own never-list. The presets open routes through permissions instead (VM-1928).
    */
-  opens(
-    grant: Grant | null | undefined,
-    route: Pick<RouteDef, 'operationId' | 'tags'>,
-    target: () => { kind: string; id?: string },
-  ): boolean {
-    if (this.dangerMode(grant)) return dangerModeOpens(route);
-    if (grant?.kind !== 'controller' || !allowAllOpens(route) || !this.active(grant)) return false;
-    if (grant.project === null) return true;
-    const t = target();
-    return t.kind === 'project' && t.id === grant.project;
+  opens(grant: Grant | null | undefined, route: Pick<RouteDef, 'operationId' | 'tags'>): boolean {
+    return this.dangerMode(grant) && dangerModeOpens(route);
   }
 
   /**
@@ -153,39 +145,61 @@ export class AllowAll {
 
 const audited = new WeakSet<object>();
 
+type PermittedRequest = {
+  principal: { grant: Grant } | null;
+  server: { allowAll?: AllowAll | undefined; permissions?: PermissionService | undefined };
+};
+
 /**
- * Inline owner checks opened by `allow_all` (task VM-290): true for the owner, and for a controller while the switch
- * is on for it (audited once per request with `what`). Project confinement was checked by the route guard already.
+ * Inline owner checks inside handlers (task VM-290, VM-917, VM-1928): true for the owner; for a run or controller when
+ * a config layer explicitly allows `capability` (a danger preset's key included — such a call is audited once per
+ * request as `controller.allow_all` with `what`); its deny closes it (403 `permission_denied`), an unapproved `ask`
+ * asks the owner (409). Under danger mode the global controller passes too (audited as `controller.danger`).
  */
-export function ownerOrAllowAll(
-  request: {
-    principal: { grant: Grant } | null;
-    server: { allowAll?: AllowAll | undefined; permissions?: PermissionService | undefined };
-  },
+export function ownerOrPermitted(
+  request: PermittedRequest,
   what: string,
-  /**
-   * The check's catalog capability (task VM-917): a config layer's explicit allow opens it for a run or controller,
-   * its deny closes it (403 `permission_denied`, also under `allow_all`); nothing explicit keeps the rule above.
-   */
-  capability?: string,
+  capability: string,
   targetProject?: string | null,
 ): boolean {
   const grant = request.principal?.grant;
   if (grant?.kind === 'owner') return true;
-  if (capability && explicitPermission(request, capability, targetProject) === true) return true;
-  if (!controllerUnderAllowAll(request)) return false;
-  if (grant && !audited.has(request)) {
+  if (!grant) return false;
+  if (explicitPermission(request, capability, targetProject) === true) {
+    if (grant.kind === 'controller' && !audited.has(request) && presetBehind(request, capability, targetProject)) {
+      audited.add(request);
+      request.server.allowAll?.audit(grant, what);
+    }
+    return true;
+  }
+  if (!request.server.allowAll?.dangerMode(grant)) return false;
+  if (!audited.has(request)) {
     audited.add(request);
-    request.server.allowAll?.audit(grant, what);
+    request.server.allowAll.audit(grant, what);
   }
   return true;
 }
 
-/** Whether the caller is a controller with `allow_all` on (no audit; for passing `trusted` down to services). */
-export function controllerUnderAllowAll(request: {
-  principal: { grant: Grant } | null;
-  server: { allowAll?: AllowAll | undefined };
-}): boolean {
+/**
+ * Whether the caller is a controller a layer (or a danger preset) explicitly allows `capability`, or the global
+ * controller under danger mode (no audit, no refusal; for passing `trusted` down to services).
+ */
+export function controllerPermitted(
+  request: PermittedRequest,
+  capability: string,
+  targetProject?: string | null,
+): boolean {
   const grant = request.principal?.grant;
-  return grant?.kind === 'controller' && (request.server.allowAll?.active(grant) ?? false);
+  if (grant?.kind !== 'controller') return false;
+  if (request.server.allowAll?.dangerMode(grant)) return true;
+  const p = request.server.permissions;
+  return p?.override(p.subjectOf(grant), capability, targetProject)?.allowed === true;
+}
+
+/** Whether the explicit allow of `capability` for the caller is a danger preset's key (VM-1928: audited). */
+function presetBehind(request: PermittedRequest, capability: string, targetProject?: string | null): boolean {
+  const p = request.server.permissions;
+  const subject = p?.subjectOf(request.principal?.grant);
+  if (!p || !subject) return false;
+  return p.presetOf(subject, p.resolve(subject, capability, targetProject), targetProject) !== null;
 }

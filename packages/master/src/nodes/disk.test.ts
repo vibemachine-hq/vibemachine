@@ -144,7 +144,7 @@ describe('node disk monitor (task 132)', () => {
     t.tick(DISK_GC_COOLDOWN_MS);
     await t.beat({ disk_usage: t.usage(9800) });
     expect(items()).toHaveLength(1);
-    // Back below 90 % ends the episode; back within the cool-down reopens it (VM-1619), after it a new item.
+    // Back below 90 % ends the episode; back again reopens the same item (VM-1619; after the cool-down too, VM-1760).
     await t.beat({ disk_usage: t.usage(5000) });
     expect(items()[0]).toMatchObject({ status: 'resolved' });
     expect(items()[0]?.context).toMatch(/Recovered after .*: pi is below its disk threshold again\./);
@@ -155,8 +155,8 @@ describe('node disk monitor (task 132)', () => {
     await t.beat({ disk_usage: t.usage(5000) });
     t.tick(HEALTH_REOPEN_COOLDOWN_MS);
     await t.beat({ disk_usage: t.usage(9800) });
-    expect(items()).toHaveLength(2);
-    expect(items().filter((i) => i.status === 'open')).toHaveLength(1);
+    expect(items()).toHaveLength(1);
+    expect(items()[0]).toMatchObject({ status: 'open', title: expect.stringMatching(/\(3×\)$/) });
   });
 });
 

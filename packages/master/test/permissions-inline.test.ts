@@ -2,6 +2,7 @@
 // allow_all-opened checks inside handlers resolve their catalog capability — an explicit allow opens them for a run or
 // controller, an explicit deny closes them (403 permission_denied, also under allow_all), no explicit value keeps
 // today's rule (the shipped defaults).
+import { syncPresetKeys } from '../src/auth/presets.js';
 import type { PermissionRole, PermissionRoleDoc, Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -63,18 +64,16 @@ const denied = (res: Res, capability: string) => {
 };
 
 describe('inline owner checks follow permissions.<role> (VM-917)', () => {
-  it('accounts.edit: an account’s credential and on/off switch', async () => {
+  it('accounts.edit is owner-only: no layer opens an account’s credential or on/off switch (VM-1928)', async () => {
     const acc = mdb.repos.accounts.create({ provider: 'claude', name: 'main', kind: 'subscription' });
     const off = () => call('PATCH', `/accounts/${acc.id}`, gctl, { enabled: false });
     const refused = await off();
     expect(refused.status).toBe(403);
     expect(refused.body.error?.message).toContain('only the owner can change enabled');
     await setPermissions('global_controller', { accounts: { edit: 'allow' } });
-    const opened = await off();
-    expect(opened.status, JSON.stringify(opened.body)).toBe(200);
-    expect(opened.body.enabled).toBe(false);
-    await setPermissions('global_controller', { accounts: { edit: 'deny' } });
-    denied(await call('PATCH', `/accounts/${acc.id}`, gctl, { enabled: true }), 'accounts.edit');
+    expect((await off()).status).toBe(403);
+    await setPermissions('global_controller', { '*': 'allow' });
+    expect((await off()).status).toBe(403);
     // Metadata stays the global controller's (the route itself is scope-only).
     expect((await call('PATCH', `/accounts/${acc.id}`, gctl, { label: 'Main' })).status).not.toBe(403);
   });
@@ -141,7 +140,9 @@ describe('inline owner checks follow permissions.<role> (VM-917)', () => {
 
   it('under allow_all an explicit deny still closes the check', async () => {
     const until = new Date(Date.now() + 3_600_000).toISOString();
-    mdb.repos.config.put({ controllers: { allow_all: true, allow_all_until: until } } as never);
+    // The allow_all preset as POST /config/danger writes it (VM-1928): the marker and its permission keys.
+    const on = { permissions_presets: { allow_all: until } };
+    mdb.repos.config.put(syncPresetKeys({}, on, 'global', Date.now()) as never);
     const add = (name: string) =>
       call('POST', `/projects/${project.id}/repos`, pctl, {
         name,

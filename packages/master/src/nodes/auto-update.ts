@@ -39,9 +39,12 @@ export function runsMasterBuild(
   return sameVersion(node.version, master.version);
 }
 
-/** A node's version (package.json's) is the master's, a nightly master's without its `-nightly.YYYYMMDD` (VM-1616). */
+/**
+ * A node's version (package.json's) is the master's, a nightly master's without its `-nightly.YYYYMMDD[.N]` (VM-1616,
+ * VM-1949).
+ */
 export function sameVersion(nodeVersion: string, masterVersion: string): boolean {
-  return nodeVersion === masterVersion || nodeVersion === masterVersion.replace(/-nightly\.\d{8}$/, '');
+  return nodeVersion === masterVersion || nodeVersion === masterVersion.replace(/-nightly\.\d{8}(?:\.[1-9]\d*)?$/, '');
 }
 
 export interface AutoUpdateInput {

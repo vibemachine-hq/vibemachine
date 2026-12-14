@@ -66,7 +66,7 @@ import { closedDevPhase } from '../tasks/review-gate.js';
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
-import { runTag } from './summary.js';
+import { lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
@@ -297,7 +297,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // The run's permissions are fixed at its start (task VM-900): a later permissions change applies to the next runs.
     const permissions =
       this.opts.repos.runs.get(run.id)?.stamps.permissions ??
-      new PermissionService(this.opts.repos).snapshotFor(run.id, new Date(this.now()).toISOString());
+      new PermissionService(this.opts.repos, this.now).snapshotFor(run.id, new Date(this.now()).toISOString());
     // Only a run still queued starts (task VM-1276): a stop, budget stop or archive while the task files loaded
     // ended it (its tasks released); writing 'starting' over that would bring it back to life on its node.
     const starting = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
@@ -1672,7 +1672,7 @@ export class NodeRunDispatcher implements RunDispatcher {
    * the snapshot the start stamps right after this), a controller's live (its token is not stamped).
    */
   private permissionsText(run: Run, project: Project): string | null {
-    const service = new PermissionService(this.opts.repos);
+    const service = new PermissionService(this.opts.repos, this.now);
     if (run.mode === 'controller') {
       const role = project.internal ? 'global_controller' : 'project_controller';
       const layers = liveLayers(this.opts.repos, project.internal ? null : project.id);
@@ -1820,6 +1820,15 @@ export class NodeRunDispatcher implements RunDispatcher {
           : [];
     const assembled = assembleContext({
       run: { id: run.id, mode: run.mode },
+      // Checks by touched path (VM-1745): a test run gets the ones of its queue's merged paths.
+      ...(run.mode === 'test'
+        ? {
+            pathChecks: resolveConfig({
+              global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+              project: project.config_overrides as ConfigOverrides,
+            }).config.verification.paths,
+          }
+        : {}),
       // The run starts right after this: its deadline is now + the mode's limit (task VM-84).
       ...(limits
         ? {
@@ -1864,9 +1873,11 @@ export class NodeRunDispatcher implements RunDispatcher {
       memory,
       lastSummary: step
         ? null
-        : (memory.find(
-            (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
-          ) ?? null),
+        : summaryOnRun(run)
+          ? lastRunSummary(repos, run)
+          : (memory.find(
+              (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
+            ) ?? null),
       // Workshop chats start with the last few chats' summaries (task 440).
       ...(run.mode === 'chat' && project.kind === 'workshop'
         ? {

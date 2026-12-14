@@ -592,6 +592,12 @@ export const runs = sqliteTable(
      * on idle and end. Internal: the runs repository keeps it out of the API shape.
      */
     stop_requested: text('stop_requested'),
+    /**
+     * The summary of a dev/test/merge/research/design run (`vibem summary` or the one VibeMachine generates after it,
+     * VM-1925): kept on the run, not in memory. Internal: only `GET /runs/:id` carries it. Controller and chat
+     * summaries stay memory `run_summary`.
+     */
+    summary: text('summary'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),
@@ -738,6 +744,8 @@ export const memories = sqliteTable(
     until: text('until'),
     until_task_id: text('until_task_id'),
     lane_id: text('lane_id'),
+    /** VM-1764: last confirmed still true; the review clock of facts starts here (or at `created_at`). */
+    reviewed_at: text('reviewed_at'),
   },
   (t) => [index('memories_project_kind_idx').on(t.project_id, t.kind)],
 );

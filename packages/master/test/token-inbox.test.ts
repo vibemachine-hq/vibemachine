@@ -166,7 +166,7 @@ describe('tokens of the global controller go to the owner’s inbox (task VM-437
     const until = new Date(Date.now() + 3600_000).toISOString();
     const project = db.repos.projects.list()[0]!;
     db.repos.projects.update(project.id, {
-      config_overrides: { controllers: { allow_all: true, allow_all_until: until } },
+      config_overrides: { permissions_presets: { allow_all: until } },
     });
     expect((await call('POST', '/nodes/tokens', projectCtl, {})).status).toBe(403);
     const res = await call('POST', '/nodes/tokens', global, {});

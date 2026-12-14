@@ -1,6 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import { ownerOrAllowAll } from '../auth/allow-all.js';
+import { ownerOrPermitted } from '../auth/allow-all.js';
 import type { Principal } from '../auth/routes.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { ScheduleCaller, ScheduleService } from '../schedules/service.js';
@@ -17,7 +17,7 @@ function creatorOf(request: FastifyRequest, body: { project?: string | undefined
   const caller = callerOf(request.principal);
   const global = body.project === undefined && caller.project === null && caller.actor !== 'owner';
   // `schedules.edit` explicitly allowed opens it too, its deny closes it (VM-917).
-  return global && ownerOrAllowAll(request, 'global schedule added', 'schedules.edit')
+  return global && ownerOrPermitted(request, 'global schedule added', 'schedules.edit')
     ? { ...caller, trusted: true }
     : caller;
 }

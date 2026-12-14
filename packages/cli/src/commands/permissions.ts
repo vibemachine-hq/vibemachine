@@ -96,6 +96,22 @@ function shownProject(ctx: Context): string | undefined {
   return ctx.str('project') ?? ctx.settings.project ?? undefined;
 }
 
+type ViewEntry = PermissionsView['roles'][number]['entries'][number];
+
+/** Where an entry's value comes from: the shipped default or a layer's key (VM-897). */
+function fromText(e: ViewEntry): string {
+  return e.source === 'default' ? 'default' : `${e.source} ${e.key}`;
+}
+
+/** The danger preset that set it (VM-1928: `set by allow_all (global) until <t>`), or danger mode opening it. */
+function widenedText(e: ViewEntry): string {
+  const w = e.widened_by;
+  if (!w) return '';
+  // A preset's expiry is the entry's own (shown beside it).
+  const until = w.until && w.until !== e.until ? ` until ${w.until}` : '';
+  return `${w.switch === 'danger_mode' ? 'opened' : 'set'} by ${w.switch} (${w.layer})${until}`;
+}
+
 function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
   const out: string[] = [];
   for (const r of view.roles) {
@@ -103,14 +119,14 @@ function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
     if (onlyChanged && entries.length === 0) continue;
     out.push(`${r.role}  ${r.label}${r.changed ? `  (${r.changed} changed)` : ''}`);
     for (const e of entries) {
-      const from = e.source === 'default' ? 'default' : `${e.source} ${e.key}`;
       out.push(
         `  ${line(
           e.capability,
           onlyChanged ? `${e.default} -> ${e.value}` : e.value,
-          from,
+          fromText(e),
           e.until ? `until ${e.until}` : '',
-          e.danger && e.value !== 'deny' ? 'DANGER' : '',
+          widenedText(e),
+          e.danger && (e.value !== 'deny' || e.widened_by) ? 'DANGER' : '',
         )}`,
       );
     }
@@ -119,7 +135,59 @@ function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
   return out;
 }
 
-async function show(ctx: Context, onlyChanged: boolean): Promise<void> {
+/** A cell's source mark in the table: default none, global `g`, project `p`, a danger switch `!`; `~` = expires. */
+function cellText(e: ViewEntry): string {
+  const value = e.widened_by ? 'allow' : e.value;
+  const mark = e.widened_by ? '!' : e.source === 'global' ? 'g' : e.source === 'project' ? 'p' : '';
+  const expires = (e.widened_by ? e.widened_by.until : e.until) ? '~' : '';
+  return `${value}${mark}${expires}`;
+}
+
+/**
+ * `--table` (VM-1927): one table role × capability — a row per capability, a column per role, each cell the value
+ * with its source mark — then every cell not from the shipped default with its source and expiry.
+ */
+function tableLines(view: PermissionsView, onlyChanged: boolean): string[] {
+  const roles = view.roles;
+  const byRole = roles.map((r) => new Map(r.entries.map((e) => [e.capability, e])));
+  const caps = CAPABILITIES.filter((c) =>
+    byRole.some((m) => {
+      const e = m.get(c.id);
+      return !!e && (!onlyChanged || e.value !== e.default || !!e.widened_by);
+    }),
+  );
+  if (caps.length === 0) return [onlyChanged ? 'every role has the shipped defaults' : 'no roles'];
+  const rows = [
+    ['capability', ...roles.map((r) => r.role)],
+    ...caps.map((c) => [c.id, ...byRole.map((m) => (m.get(c.id) ? cellText(m.get(c.id)!) : '-'))]),
+  ];
+  const widths = rows[0]!.map((_, i) => Math.max(...rows.map((row) => row[i]!.length)));
+  const out = rows.map((row) =>
+    row
+      .map((cell, i) => cell.padEnd(widths[i]!))
+      .join('  ')
+      .trimEnd(),
+  );
+  out.push(
+    '',
+    'source: none = shipped default, g = global layer, p = project layer, ! = set by a danger preset (or opened by danger mode);',
+  );
+  out.push('~ = expires. Sources other than the default:');
+  const notes: string[] = [];
+  for (const r of roles) {
+    for (const e of r.entries) {
+      if (e.source === 'default' && !e.widened_by) continue;
+      if (!caps.some((c) => c.id === e.capability)) continue;
+      notes.push(
+        `  ${line(r.role, e.capability, e.value, e.source === 'default' ? '' : fromText(e), e.until ? `until ${e.until}` : '', widenedText(e))}`,
+      );
+    }
+  }
+  out.push(...(notes.length ? notes : ['  none']));
+  return out;
+}
+
+async function show(ctx: Context, onlyChanged: boolean, table = false): Promise<void> {
   const r = role(ctx, ctx.str('role'));
   const run = ctx.str('run');
   const project = run ? undefined : shownProject(ctx);
@@ -135,7 +203,7 @@ async function show(ctx: Context, onlyChanged: boolean): Promise<void> {
   const head = run
     ? `permissions of run ${run} (${view.fixed_at ? `fixed at its start, ${view.fixed_at}` : 'live: no snapshot'})`
     : `permissions (${where} layer over the shipped defaults)`;
-  ctx.print(view, () => [head, ...viewLines(view, onlyChanged)]);
+  ctx.print(view, () => [head, ...(table ? tableLines(view, onlyChanged) : viewLines(view, onlyChanged))]);
 }
 
 async function patchLayer(ctx: Context, patch: Record<string, unknown>, ifVersion?: number) {
@@ -150,15 +218,20 @@ async function patchLayer(ctx: Context, patch: Record<string, unknown>, ifVersio
 export const permissionCommands: Command[] = [
   {
     path: ['permissions', 'show'],
-    summary: 'effective permissions per run type and controller: value and the layer that decided it',
+    summary:
+      'effective permissions per run type and controller: value, the layer that decided it and a danger switch that opens it',
     options: {
       ...scope,
       role: roleOpt,
       run: { type: 'string', value: '<id>', description: 'a run’s permissions, as fixed at its start' },
       changed: { type: 'boolean', description: 'only what differs from the defaults' },
+      table: {
+        type: 'boolean',
+        description: 'one table role x capability, with each value’s source and expiry (danger switches too)',
+      },
     },
     async run(ctx) {
-      await show(ctx, ctx.flag('changed'));
+      await show(ctx, ctx.flag('changed'), ctx.flag('table'));
     },
   },
   {

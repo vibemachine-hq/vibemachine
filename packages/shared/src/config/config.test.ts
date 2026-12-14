@@ -74,8 +74,8 @@ describe('defaults', () => {
     expect(c.limits.on_limit).toBe('wait');
     expect(c.limits).not.toHaveProperty('fallback');
     expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
-    expect(Object.keys(c.limits).sort()).toEqual(['on_limit', 'wait']);
-    expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
+    expect(Object.keys(c.limits).sort()).toEqual(['on_limit', 'pacing', 'wait']);
+    expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null, task_cost_outlier: 3 });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({
       // null = node per-run max (VM-130); pids 4096 with a 1024 request (VM-758: a full gate peaked at 940)
@@ -144,6 +144,7 @@ describe('defaults', () => {
       approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
       digest: '08:30',
       digest_inbox: true,
+      weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'off' },
       ui_url: null,
       watchdog: { enabled: true, after_minutes: 3 },
       routes: {

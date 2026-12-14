@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { imageRelease, tagCommit } from './image-release.mjs';
+import { imageRelease, sameDayTag, tagCommit, tagCommits } from './image-release.mjs';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'image-release.mjs');
@@ -65,24 +65,37 @@ describe('image release metadata (VM-61)', () => {
     expect(same.tags).toEqual(['sha-01234567', 'main', 'nightly', '0.5.0-nightly.20261205']);
   });
 
-  it("a second main push on one day leaves that day's nightly tag alone: no dated tag, no pre-release (VM-1588)", () => {
-    const other = 'e'.repeat(40);
-    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now, nightlyTagCommit: other });
-    expect(r).toMatchObject({
-      tags: ['sha-01234567', 'main', 'nightly'],
+  it('a later main push of the day gets X.Y.Z-nightly.YYYYMMDD.N; existing tags never move (VM-1588, VM-1949)', () => {
+    const day = '0.5.1-nightly.20261205';
+    const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(40));
+    const second = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now, dayTags: { [day]: a } });
+    expect(second).toMatchObject({
+      tags: ['sha-01234567', 'main', 'nightly', `${day}.1`],
       push: true,
       retag: false,
-      nightly: '',
-      version: '0.5.1-nightly.20261205',
-      ident: '0.5.1-nightly.20261205+01234567',
+      nightly: `${day}.1`,
+      version: `${day}.1`,
+      ident: `${day}.1+01234567`,
     });
-    expect(r.notice).toBe(
-      '0.5.1-nightly.20261205 is already tagged on eeeeeeee: 01234567 is published as sha-01234567, main and nightly, without a pre-release',
-    );
-    // A re-run of the commit that owns the tag publishes as usual.
-    const again = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now, nightlyTagCommit: SHA });
-    expect(again).toMatchObject({ nightly: '0.5.1-nightly.20261205', notice: '' });
-    expect(again.tags).toContain('0.5.1-nightly.20261205');
+    expect(second.notice).toBe(`01234567 is a later pre-release of the day: ${day}.1 (taken: ${day} on aaaaaaaa)`);
+    // The third: one above the highest taken.
+    const third = imageRelease({
+      ref: 'refs/heads/main',
+      sha: SHA,
+      version: '0.5.1',
+      now,
+      dayTags: { [day]: a, [`${day}.1`]: b },
+    });
+    expect(third.nightly).toBe(`${day}.2`);
+    expect(third.tags).toEqual(['sha-01234567', 'main', 'nightly', `${day}.2`]);
+    // A re-run of a commit that owns one of the day's tags publishes that tag again, without a notice for the first.
+    const again = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now, dayTags: { [day]: SHA } });
+    expect(again).toMatchObject({ nightly: day, notice: '' });
+    expect(sameDayTag(day, { [day]: a, [`${day}.1`]: SHA, [`${day}.2`]: c }, SHA)).toBe(`${day}.1`);
+    // Gaps and other days' or malformed tags: one above the highest of this day.
+    expect(sameDayTag(day, { [day]: a, [`${day}.9`]: b }, SHA)).toBe(`${day}.10`);
+    expect(sameDayTag(day, { [`${day}.1.2`]: a, [`${day}x`]: b, '0.5.1-nightly.20261204': c }, SHA)).toBe(day);
+    expect(sameDayTag(day, {}, SHA)).toBe(day);
   });
 
   it('tagCommit reads git ls-remote output, the peeled commit of an annotated tag first', () => {
@@ -91,6 +104,10 @@ describe('image release metadata (VM-61)', () => {
     expect(tagCommit(`${SHA}\trefs/tags/v0.5.0\n`, 'v0.5.0')).toBe(SHA);
     expect(tagCommit(`${SHA}\trefs/tags/v0.5.0-rc.1\n`, 'v0.5.0')).toBe('');
     expect(tagCommit('', 'v0.5.0')).toBe('');
+    expect(tagCommits(`${annotated}${'e'.repeat(40)}\trefs/tags/0.5.1-nightly.20261205.1\n`)).toEqual({
+      'v0.5.0': SHA,
+      '0.5.1-nightly.20261205.1': 'e'.repeat(40),
+    });
   });
 
   it('--release-tags-from looks the version tag up in a remote (VM-1474)', () => {
@@ -123,13 +140,17 @@ describe('image release metadata (VM-61)', () => {
       // The released commit itself keeps its version; an older one (develop's bump not on main) the next patch.
       expect(run(second)).toMatch(new RegExp(`^nightly=${core}-nightly\\.\\d{8}$`, 'm'));
       if (!version.includes('-')) expect(run(first)).not.toMatch(new RegExp(`^nightly=${core}-nightly`, 'm'));
-      // Today's nightly tag on another commit (VM-1588): no pre-release; on this commit (a re-run): as usual.
+      // Today's nightly tag on another commit (VM-1588, VM-1949): the next .N; on this commit (a re-run): as usual.
       const day = /^nightly=(.+)$/m.exec(run(first))?.[1];
       expect(day).toMatch(/-nightly\.\d{8}$/);
       git('tag', day, second);
       const taken = run(first);
-      expect(taken).toMatch(/^nightly=$/m);
-      expect(taken).toContain(`::notice::${day} is already tagged on ${second.slice(0, 8)}`);
+      expect(taken).toContain(`nightly=${day}.1\n`);
+      expect(taken).toContain(`::notice::${first.slice(0, 8)} is a later pre-release of the day: ${day}.1`);
+      git('tag', '-a', '-m', 'n', `${day}.1`, second);
+      expect(run(first)).toContain(`nightly=${day}.2\n`);
+      git('tag', `${day}.2`, first);
+      expect(run(first)).toContain(`nightly=${day}.2\n`);
       git('tag', '-f', day, first);
       expect(run(first)).toContain(`nightly=${day}\n`);
     } finally {

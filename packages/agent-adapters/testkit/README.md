@@ -129,8 +129,9 @@ same with an empty file), `loop-test` (runs the sample project's `test.sh` and v
 `loop-test-batch` (task 532: a dev run working through every ready task, a test run verifying the whole review queue),
 `loop-dev-shared` (changes `src/shared.txt`, for a merge conflict), `loop-merge` (merges the conflicting run branch
 named by the merge task, keeps both sides, `task review`), `loop-runaway` (files tasks in a loop until the run guard
-stops it). The scenario suite `packages/master/test/scenarios.e2e.test.ts` runs them against a real master and node
-(sessions as local processes, `test/scenarios/world.ts`).
+stops it). The scenario suites `packages/master/test/scenarios*.e2e.test.ts` (`scenarios.e2e`, `scenarios-limits.e2e`,
+`scenarios-batching.e2e`, …) run them against a real master and node (sessions as local processes,
+`test/scenarios/world.ts`).
 
 Conformance tests: `test/testkit.test.ts` (each fixture type and failure injection is parsed by the real adapters the
 same way as the fixtures).

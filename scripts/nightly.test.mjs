@@ -10,8 +10,10 @@ import {
   gateState,
   isFallback,
   NIGHTLY_CRON,
+  NIGHTLY_VERSION,
   nightlyVersion,
   nightStart,
+  sameDayNightly,
 } from './nightly.mjs';
 
 const B = 'b'.repeat(40);
@@ -28,6 +30,15 @@ describe('nightly version', () => {
     expect(nightlyVersion('0.5.0', date, { released: true })).toBe('0.5.1-nightly.20261209');
     expect(nightlyVersion('0.6.0-rc.1', date, { released: true })).toBe('0.6.0-nightly.20261209');
     expect(() => nightlyVersion('next', date)).toThrow(/not X.Y.Z/);
+  });
+
+  it('a later pre-release of the same day is X.Y.Z-nightly.YYYYMMDD.N (VM-1949)', () => {
+    expect(sameDayNightly('0.5.2-nightly.20261214', 0)).toBe('0.5.2-nightly.20261214');
+    expect(sameDayNightly('0.5.2-nightly.20261214', 1)).toBe('0.5.2-nightly.20261214.1');
+    for (const v of ['0.5.2-nightly.20261214', '0.5.2-nightly.20261214.1', '0.5.2-nightly.20261214.12'])
+      expect(NIGHTLY_VERSION.test(v), v).toBe(true);
+    for (const v of ['0.5.2-nightly.20261214.0', '0.5.2-nightly.20261214.01', '0.5.2-nightly.2026121', 'nightly'])
+      expect(NIGHTLY_VERSION.test(v), v).toBe(false);
   });
 });
 

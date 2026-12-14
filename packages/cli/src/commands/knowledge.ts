@@ -1,5 +1,13 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import type { Memory, Prompt, PromptVersion, RuleMode, SearchHit } from '@vibem/shared';
+import type {
+  Memory,
+  MemoryPruneResult,
+  Prompt,
+  PromptVersion,
+  RuleMode,
+  SearchHit,
+  SimilarDecision,
+} from '@vibem/shared';
 import { RULE_MODES, RULES_PROMPT, ruleModeOf, rulesPromptName } from '@vibem/shared/light';
 import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
@@ -18,6 +26,18 @@ const memoryLine = (m: Memory) =>
     m.stale_at && `stale: ${oneLine(m.stale_reason ?? 'stale', 80)}`,
     m.created_at,
   );
+/**
+ * The current decisions most like a new one (VM-1765) and how to mark them superseded by it: the CLI cannot ask, so it
+ * names the command.
+ */
+export function similarLines(id: string, similar: readonly SimilarDecision[]): string[] {
+  if (similar.length === 0) return [];
+  return [
+    `similar current decisions — does the new one supersede any? vibem memory supersede ${id} <id>…`,
+    ...similar.map((s) => `  ${line(s.id, oneLine(s.title, 80), s.source, s.created_at)}`),
+  ];
+}
+
 /** Repeatable, comma-separable list option (`--tag a --tag b,c`). */
 function listOf(ctx: Context, name: string): string[] {
   return ctx
@@ -164,6 +184,7 @@ function memoryDetail(m: Memory): string[] {
     ...(m.until ? [`until: ${m.until}`] : []),
     ...(m.until_task_id ? [`until task: ${m.until_task_id}`] : []),
     ...(m.keep ? ['keep: never goes stale by itself'] : []),
+    ...(m.reviewed_at ? [`confirmed: ${m.reviewed_at}`] : []),
     ...(m.body ? ['', ...clean(m.body).split('\n')] : []),
   ];
 }
@@ -180,7 +201,12 @@ export const knowledgeCommands: Command[] = [
       body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'body (markdown)' },
       tag: { type: 'string', multiple: true, value: '<tag>', description: 'tag (repeatable)' },
       task: { type: 'string', short: 't', multiple: true, value: '<KEY>', description: 'linked task (repeatable)' },
-      supersedes: { type: 'string', value: '<id>', description: 'the entry this one replaces' },
+      supersedes: {
+        type: 'string',
+        multiple: true,
+        value: '<id>',
+        description: 'an entry this one replaces (repeatable; a decision answers with similar ones, VM-1765)',
+      },
       lane: {
         type: 'string',
         value: '<lane>',
@@ -200,6 +226,7 @@ export const knowledgeCommands: Command[] = [
       const body = await textArg(ctx, ctx.str('body'));
       const tags = listOf(ctx, 'tag');
       const tasks = listOf(ctx, 'task');
+      const supersedes = listOf(ctx, 'supersedes');
       const m = await ctx.call('createMemory', {
         params: { id: ctx.project() },
         body: {
@@ -208,14 +235,90 @@ export const knowledgeCommands: Command[] = [
           ...(body !== undefined ? { body } : {}),
           ...(tags.length > 0 ? { tags } : {}),
           ...(tasks.length > 0 ? { task_ids: tasks } : {}),
-          ...(ctx.str('supersedes') ? { supersedes: ctx.str('supersedes') } : {}),
+          ...(supersedes.length === 1 ? { supersedes: supersedes[0] } : supersedes.length > 1 ? { supersedes } : {}),
           ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
           ...(ctx.str('until') ? { until: ctx.str('until') } : {}),
           ...(ctx.flag('keep') ? { keep: true } : {}),
           ...(ctx.str('source') ? { source: ctx.str('source') as Memory['source'] } : {}),
         },
       });
-      ctx.print(m, () => [`added ${memoryLine(m)}`]);
+      ctx.print(m, () => [`added ${memoryLine(m)}`, ...similarLines(m.id, m.similar ?? [])]);
+    },
+  },
+  {
+    path: ['memory', 'similar'],
+    summary: 'current decisions most like a draft decision, to supersede (VM-1765), best first',
+    args: [{ name: 'title', required: true }],
+    options: {
+      project: projectOpt,
+      body: { type: 'string', short: 'b', value: '<text|-|@file>', description: 'draft body' },
+    },
+    async run(ctx) {
+      const body = await textArg(ctx, ctx.str('body'));
+      const res = await ctx.call('similarMemory', {
+        params: { id: ctx.project() },
+        query: { title: ctx.arg('title') as string, ...(body !== undefined ? { body: body.slice(0, 4000) } : {}) },
+      });
+      ctx.print(res, () =>
+        res.items.length === 0
+          ? ['no similar current decision']
+          : res.items.map((s) => line(s.id, oneLine(s.title, 80), s.source, s.created_at)),
+      );
+    },
+  },
+  {
+    path: ['memory', 'prune'],
+    summary:
+      'delete memory entries of one kind (older than N days, only retired ones): lists them first; --dry-run stops ' +
+      'there; a controller asks the owner once (VM-1926)',
+    write: true,
+    options: {
+      project: projectOpt,
+      kind: { type: 'string', short: 'k', value: '<kind>', description: 'decision|fact|run_summary|state|note' },
+      'older-than': { type: 'string', value: '<days>', description: 'only entries written more than <days> days ago' },
+      stale: { type: 'boolean', description: 'only retired entries (superseded or stale)' },
+      'dry-run': { type: 'boolean', description: 'list what would be deleted, delete nothing' },
+    },
+    async run(ctx) {
+      const kind = ctx.str('kind');
+      if (!kind) throw new UsageError('missing --kind', ctx.command);
+      const olderThan = ctx.int('older-than', { min: 1, max: 3650 });
+      const id = ctx.project();
+      const body = {
+        kind: kind as Memory['kind'],
+        ...(olderThan !== undefined ? { older_than_days: olderThan } : {}),
+        ...(ctx.flag('stale') ? { stale: true } : {}),
+      };
+      const preview = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: true } });
+      const listing = (r: MemoryPruneResult) => [
+        ...r.items.map((i) => line(i.id, i.kind, oneLine(i.title, 80), i.retired && 'retired', i.created_at)),
+        ...(r.count > r.items.length ? [`… and ${r.count - r.items.length} more`] : []),
+      ];
+      if (ctx.flag('dry-run') || preview.count === 0) {
+        ctx.print(preview, () => [
+          ...listing(preview),
+          preview.count === 0 ? 'nothing to delete' : `would delete ${preview.count} (dry run)`,
+        ]);
+        return;
+      }
+      ctx.io.err(`deleting ${preview.count} ${preview.count === 1 ? 'entry' : 'entries'}:`);
+      for (const l of listing(preview)) ctx.io.err(l);
+      const done = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: false } });
+      ctx.print(done, () => [`deleted ${done.count}`]);
+    },
+  },
+  {
+    path: ['memory', 'supersede'],
+    summary: 'mark older entries as replaced by a newer one, e.g. the similar decisions memory add named (VM-1938)',
+    args: [
+      { name: 'new', required: true },
+      { name: 'old', required: true, rest: true },
+    ],
+    async run(ctx) {
+      const raw = ctx.args['old'];
+      const ids = (Array.isArray(raw) ? raw : raw ? [raw] : []).flatMap((v) => v.split(',')).filter(Boolean);
+      const res = await ctx.call('supersedeMemory', { params: { id: ctx.arg('new') as string }, body: { ids } });
+      ctx.print(res, () => res.items.map(memoryLine));
     },
   },
   {
@@ -286,6 +389,31 @@ export const knowledgeCommands: Command[] = [
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const m = await ctx.call('updateMemory', { params: { id: ctx.arg('id') as string }, body });
       ctx.print(m, () => [memoryLine(m)]);
+    },
+  },
+  {
+    path: ['memory', 'review'],
+    summary: 'facts due for review: they go stale within 7 days unless confirmed (VM-1764), soonest first',
+    list: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const id = ctx.project();
+      await ctx.list(
+        (query) => ctx.call('listMemory', { params: { id }, query: query as never }),
+        (m: Memory) => line(m.id, oneLine(m.title, 100), m.reviewed_at ? `confirmed ${m.reviewed_at}` : m.created_at),
+        { review: true },
+      );
+    },
+  },
+  {
+    path: ['memory', 'confirm'],
+    summary:
+      'confirm an entry is still true: restarts its review clock; a fact stale for want of review is current again',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const m = await ctx.call('confirmMemory', { params: { id: ctx.arg('id') as string } });
+      ctx.print(m, () => [`confirmed ${memoryLine(m)}`]);
     },
   },
   {

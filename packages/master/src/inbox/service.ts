@@ -97,7 +97,7 @@ export interface InboxServiceOptions {
   takeWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
   /**
    * Why a controller may not answer this approval right now, or null (task VM-842: the global controller answers no
-   * approval during a turn a Telegram message started, whatever `controllers.allow_approvals` says).
+   * approval during a turn a Telegram message started, whatever the `allow_approvals` preset says).
    */
   approvalHold?: (item: InboxItem, who: TaskActor) => string | null;
 }
@@ -183,7 +183,7 @@ export class InboxService {
 
   constructor(private readonly opts: InboxServiceOptions) {
     this.now = opts.now ?? Date.now;
-    this.permissions = new PermissionService(opts.db.repos);
+    this.permissions = new PermissionService(opts.db.repos, this.now);
   }
 
   /** `permissions.<role>` (task VM-898). */
@@ -191,7 +191,7 @@ export class InboxService {
 
   /**
    * Whether a grant sees every item of its project (`inbox.read_project`): a config layer's explicit value, else the
-   * shipped default: controllers and the owner all; research, design and chat runs too (VM-883); dev, test and merge
+   * shipped default: controllers and the owner all; chat runs too (VM-883; research and design runs until VM-1890); dev, test and merge
    * runs their own items and task-linked ones.
    */
   seesProject(grant: Grant | null, projectId: string | null): boolean {
@@ -873,7 +873,8 @@ export class InboxService {
     const text = input.text?.trim() ? input.text : null;
     // Approvals of gated actions (package_install, deploy, …) are the owner's (SPEC §5 gates, task 306): a controller
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
-    // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
+    // The owner's danger preset `allow_approvals` (decision 51, VM-1928: an explicit `inbox.approve` until it reverts)
+    // lets controllers answer them too.
     // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
     // A design review (VM-218) is the controller's too with `task_types.design.approval: controller`.
     // `inbox.approve` (VM-898): a config layer's explicit value decides for the other gates; confirmations never open.
@@ -887,8 +888,8 @@ export class InboxService {
           item.project_id,
           () =>
             who.kind === 'controller' &&
-            (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
-              (isDesignReview(item) && this.config(item.project_id).task_types.design.approval === 'controller')),
+            isDesignReview(item) &&
+            this.config(item.project_id).task_types.design.approval === 'controller',
         ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
@@ -958,6 +959,19 @@ export class InboxService {
               thread: [...item.thread, { by: AUTO_ACTOR, text: 'Resolved by itself after 24 hours.', at }],
             }) ?? item;
           this.publish('inbox.resolved', updated, AUTO_ACTOR, `${item.title} (resolved after 24 hours)`);
+          count++;
+          return;
+        }
+        // A weekly project report (task VM-1778) is information too: after 7 days it is read.
+        if (item && item.status === 'open' && item.type === 'report') {
+          const at = this.iso();
+          const updated =
+            this.repos.inbox.update(item.id, {
+              status: 'resolved',
+              answer: { option: item.default_option, text: null, by: AUTO_ACTOR, at },
+              thread: [...item.thread, { by: AUTO_ACTOR, text: 'Resolved by itself after 7 days.', at }],
+            }) ?? item;
+          this.publish('inbox.resolved', updated, AUTO_ACTOR, `${item.title} (resolved after 7 days)`);
           count++;
           return;
         }

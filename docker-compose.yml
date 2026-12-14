@@ -20,6 +20,8 @@ x-vibem-image: &vibem-image
       # machines; images/vibemachine/Dockerfile's defaults otherwise.
       VIBEM_BUILD_CONCURRENCY: ${VIBEM_BUILD_CONCURRENCY:-2}
       VIBEM_BUILD_NODE_OPTIONS: ${VIBEM_BUILD_NODE_OPTIONS:-}
+      # 1 = emit without the type check (VM-1933): install.sh --from-source on small machines.
+      VIBEM_BUILD_NOCHECK: ${VIBEM_BUILD_NOCHECK:-}
   init: false # tini is the entrypoint
   restart: unless-stopped
 

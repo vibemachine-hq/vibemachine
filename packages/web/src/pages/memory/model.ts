@@ -40,6 +40,8 @@ export interface MemoryFilter {
   superseded: boolean;
   /** Also list stale entries (VM-1595). */
   stale: boolean;
+  /** Only the facts due for review, soonest first (VM-1764, `?review=1`); the other filters are set aside. */
+  review: boolean;
 }
 
 const inChipOrder = (kinds: Iterable<string>): MemoryKindKey[] => {
@@ -58,6 +60,7 @@ export function parseMemoryFilter(params: URLSearchParams): MemoryFilter {
     q,
     superseded: params.get('superseded') === '1',
     stale: params.get('stale') === '1',
+    review: params.get('review') === '1',
   };
 }
 
@@ -94,6 +97,7 @@ export function kindsOfSelect(value: string): string | null {
  * history) are listed only when State is the one kind chosen.
  */
 export function listedKinds(f: MemoryFilter): MemoryKindKey[] {
+  if (f.review) return ['fact'];
   if (f.kinds.length === 1 && f.kinds[0] === 'state') return ['state'];
   return f.kinds.filter((k) => k !== 'state');
 }
@@ -106,6 +110,7 @@ export function hiddenKinds(f: MemoryFilter): MemoryKindKey[] {
 export const MEMORY_PAGE = 50;
 
 export function memoryListQuery(f: MemoryFilter, cursor?: string): Record<string, unknown> {
+  if (f.review) return { limit: MEMORY_PAGE, review: true, ...(cursor ? { cursor } : {}) };
   return {
     limit: MEMORY_PAGE,
     ...(listedKinds(f).length ? { filter: { kind: listedKinds(f).join(',') } } : {}),
@@ -117,7 +122,7 @@ export function memoryListQuery(f: MemoryFilter, cursor?: string): Record<string
 }
 
 export const memoryListKey = (projectId: string, f: MemoryFilter) =>
-  ['memory', 'list', projectId, listedKinds(f).join(','), f.q.trim(), f.superseded, f.stale] as const;
+  ['memory', 'list', projectId, listedKinds(f).join(','), f.q.trim(), f.superseded, f.stale, f.review] as const;
 export const projectStateKey = (projectId: string) => ['memory', 'state', projectId] as const;
 
 /** `a, B ,b` → `['a', 'b']` (the master lower-cases and de-duplicates too). */

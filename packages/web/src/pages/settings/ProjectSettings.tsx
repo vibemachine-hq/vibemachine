@@ -42,6 +42,7 @@ import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { ProjectTools } from '../tools/ProjectTools.js';
 import { RegistrySettings } from './RegistrySettings.js';
 import { COMMIT_IDENTITY_KEYS, CommitIdentityCard } from './CommitIdentityCard.js';
+import { IssueIntakeCard } from '../integrations/IssueIntake.js';
 import { ProjectIntegrationRoles } from '../integrations/ProjectRoles.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
@@ -88,6 +89,9 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'permissions', label: 'Permissions' },
   { key: 'danger', label: 'Danger zone' },
 ];
+
+/** The project sections simple mode lists (VM-1779); the others still open by link and in expert mode. */
+const SIMPLE_SECTIONS: readonly SectionKey[] = ['general', 'repos', 'secrets', 'danger'];
 
 export function useProjectConfig(projectId: string) {
   return useQuery({
@@ -178,6 +182,7 @@ export function ProjectSettings({ project }: { project: Project }) {
             value={section}
             onChange={go}
             history={historyHref}
+            simpleKeys={SIMPLE_SECTIONS}
             items={NAV.map((n) => ({
               ...n,
               badge: counts.get(n.key) ? (
@@ -208,7 +213,10 @@ export function ProjectSettings({ project }: { project: Project }) {
               doc.error ? (
                 <Note tone="red">{errorMessage(doc.error)}</Note>
               ) : (
-                <ProjectIntegrationRoles project={project} doc={doc.data} rows={rows} editing={editing} />
+                <>
+                  <ProjectIntegrationRoles project={project} doc={doc.data} rows={rows} editing={editing} />
+                  <IssueIntakeCard rows={rows} editing={editing} layer="project" />
+                </>
               )
             ) : section === 'mcp' ? (
               <ProjectMcp project={project} doc={doc.data} />

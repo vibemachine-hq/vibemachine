@@ -41,6 +41,7 @@ import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
 import { nodeHello } from './hello.js';
+import { startHeapSiteWatch } from './heap-sites.js';
 import { installCrashRecorder, installFatalReports, markCleanExit, notePreviousExit } from './restart-cause.js';
 import { JoinError, joinMaster, pinMasterCa } from './join.js';
 import { MetricsCollector, realProbe } from './metrics.js';
@@ -360,6 +361,10 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     const uninstallCrashRecorder = io.recordCrashes ? installCrashRecorder(processDir, log) : () => undefined;
     // A fatal runtime error (V8 out of heap) leaves a diagnostic report for the next start (task VM-602).
     if (io.recordCrashes) installFatalReports(processDir, io.env);
+    // The report names no retainer: the live heap by allocation site is written near the limit instead (VM-1917).
+    const stopHeapSites = io.recordCrashes
+      ? startHeapSiteWatch({ dir: processDir, log, env: io.env })
+      : () => undefined;
     const watchdog = new MasterWatchdog({
       dir: dataDir.path('watchdog'),
       master: cfg.master,
@@ -569,6 +574,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       await health.stop();
       await removeNode(caps.runs, remover, plan, wipe, log);
       uninstallCrashRecorder();
+      stopHeapSites();
       markCleanExit(processDir);
       return 0;
     }
@@ -581,6 +587,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
     await closeTerminals(caps.terminals, (msg) => io.err(msg));
     await caps.runs.drain();
     uninstallCrashRecorder();
+    stopHeapSites();
     markCleanExit(processDir);
     return code;
   }

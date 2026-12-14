@@ -71,6 +71,16 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
   });
 
+  it('drops old danger switch keys a patch or import still names (VM-1929: they are presets)', () => {
+    const r = migrateConfigLayer({ controllers: { allow_all: null, allow_all_until: null, danger_repos: ['shop'] } });
+    expect(r.doc).toEqual({ controllers: { danger_repos: ['shop'] } });
+    expect(r.changes.map((c) => [c.key, c.use])).toEqual([
+      ['controllers.allow_all', 'permissions_presets.allow_all'],
+      ['controllers.allow_all_until', 'permissions_presets.allow_all'],
+    ]);
+    expect(validateConfigOverrides({ controllers: { allow_approvals: false } }).ok).toBe(true);
+  });
+
   it('keeps a layer without retired keys as it is (same object), objects stored empty included', () => {
     const layer = { failures: {}, modes: { dev: { max_run_minutes: 60 } } };
     const r = migrateConfigLayer(layer);
@@ -301,6 +311,35 @@ describe('migrateConfigLayer (VM-1601)', () => {
     const prebuild = migrateConfigLayer({ registry: { prebuild_node_images: false } });
     expect(prebuild.doc).toEqual({});
     expect(prebuild.changes.map((c) => c.key)).toEqual(['registry.prebuild_node_images']);
+  });
+
+  it('drops the ai role with a note: runs never read it (VM-1757)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      integrations: { roles: { ai: ['claude-main'], notify: ['ops'] } },
+    });
+    expect(doc).toEqual({ integrations: { roles: { notify: ['ops'] } } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ key: 'integrations.roles.ai', use: null });
+    expect(changes[0]!.note).toContain("each AI account's allowed projects");
+    expect(validateConfigOverrides({ integrations: { roles: { ai: [] } } })).toEqual({ ok: true, value: {} });
+  });
+
+  it('drops the research and design permission roles with a note each (an empty one silently): dev role (VM-1890)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      permissions: { dev: { git: { push_own: 'deny' } }, research: { inbox: { read_project: 'deny' } }, design: {} },
+      permissions_until: { research: { 'inbox.read_project': '2026-12-20T00:00:00Z' } },
+    });
+    expect(doc).toEqual({ permissions: { dev: { git: { push_own: 'deny' } } } });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['permissions.research', 'permissions.dev'],
+      ['permissions_until.research', 'permissions_until.dev'],
+    ]);
+    expect(changes[0]!.note).toBe(
+      '`permissions.research` {"inbox":{"read_project":"deny"}} dropped: research tasks run as dev runs and use the dev ' +
+        'role (`permissions.dev`, Settings › Permissions); set what they need there (VM-1890)',
+    );
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+    expect(validateConfigOverrides({ permissions: { research: { '*': 'allow' } } })).toEqual({ ok: true, value: {} });
   });
 
   it('every layer reads a stored layer with retired keys (global, project, mode, task)', () => {
@@ -895,6 +934,6 @@ describe('account choice from account priority only (VM-1728)', () => {
     // A patch is migrated before it is validated: the keys never reach the stored config.
     expect(validateConfigOverrides({ limits: { account_strategy: 'order' } }).ok).toBe(true);
     const { config } = resolveConfig({ global: { limits: { account_order: ['x'], on_limit: 'ask' } } as never });
-    expect(config.limits).toEqual({ on_limit: 'ask', wait: DEFAULT_CONFIG.limits.wait });
+    expect(config.limits).toEqual({ on_limit: 'ask', wait: DEFAULT_CONFIG.limits.wait, pacing: true });
   });
 });

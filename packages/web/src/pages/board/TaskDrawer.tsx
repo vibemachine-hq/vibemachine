@@ -37,6 +37,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
+import { CostMark, outlierText, useTaskCosts, useTaskCostIndex } from './TaskCost.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
@@ -655,6 +656,7 @@ export function DrawerBody({
   const flags = taskFlags(task).filter((f) => f.label !== task.status);
   const closed = task.status === 'done' || task.status === 'verified';
   const taskRuns = useTaskRuns(task.id);
+  const cost = useTaskCostIndex(project.id).get(task.id);
   const laneOf = useContext(LaneContext);
   const lane = laneOf.get(task.id);
   const lanesOn = laneOf.size > 0;
@@ -755,6 +757,9 @@ export function DrawerBody({
           </DrawerField>
           <DrawerField label="Attempts">
             <span className="font-mono">{`${task.attempts} / ${task.max_attempts}`}</span>
+          </DrawerField>
+          <DrawerField label="Cost">
+            <TaskCostField task={task} project={project} />
           </DrawerField>
           {parent || task.parent_id ? (
             <DrawerField label="Parent">
@@ -984,6 +989,11 @@ export function DrawerBody({
             {lane || lanesOn ? <LaneBadge lane={lane ?? null} /> : null}
             <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
             <span className="font-mono text-[11px] text-tx3">{`${task.attempts}/${task.max_attempts} attempts`}</span>
+            {cost && cost.cost_usd > 0 ? (
+              <span className="text-[11px] text-tx3">
+                <CostMark cost={cost} />
+              </span>
+            ) : null}
             <ModePill mode={task.mode} />
             {flags.map((f) => (
               <Pill key={f.label} tone={f.tone}>
@@ -1211,6 +1221,24 @@ function InboxLinks({ task }: { task: Task }) {
  * The task's run profile (VM-1913): account, model and effort of its dev runs; without one its lane's applies (shown as
  * "from lane"). Edited in the run profile dialog; Clear there removes it.
  */
+/** The task's cost so far (VM-1748): its share of its work runs, and why it is marked when it costs an outlier. */
+function TaskCostField({ task, project }: { task: Task; project: Project }) {
+  const q = useTaskCosts(project.id);
+  const cost = q.data?.items.find((c) => c.task_id === task.id);
+  if (q.isPending) return <span className="text-tx3">…</span>;
+  if (!cost || cost.cost_usd <= 0) return <span className="text-tx3">no run cost yet</span>;
+  const why = outlierText(cost, q.data);
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5" data-testid="task-cost-field">
+      <span className="text-[12px]">
+        <CostMark cost={cost} />
+        <span className="text-tx3">{` · ${cost.runs.toString()} work run${cost.runs === 1 ? '' : 's'}`}</span>
+      </span>
+      {why ? <span className="text-[12px] leading-[17px] break-words text-red">{why}</span> : null}
+    </span>
+  );
+}
+
 function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefined }) {
   const client = useQueryClient();
   const [editing, setEditing] = useState(false);

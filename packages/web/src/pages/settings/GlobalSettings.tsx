@@ -138,6 +138,19 @@ export function useGlobalSettingsEditing() {
 /** History & undo of the global config. */
 const GLOBAL_HISTORY_HREF = '/activity/history?entity=config';
 
+/**
+ * The sections simple mode lists (VM-1779): the expert ones (permissions, tools, automations, skills, prompts, rules,
+ * templates, preview DNS, API tokens, diagnostics) still open by link and in expert mode.
+ */
+export const SIMPLE_SECTIONS: readonly SectionKey[] = [
+  'general',
+  'security',
+  'notifications',
+  'secrets',
+  'updates',
+  'about',
+];
+
 /** Sections whose content is built from the config document (they wait for it). */
 const NEEDS_CONFIG: readonly SectionKey[] = ['general', 'tools', 'notifications', 'preview', 'updates'];
 
@@ -220,6 +233,7 @@ export function GlobalSettings() {
             onChange={go}
             history={GLOBAL_HISTORY_HREF}
             phoneSelect
+            simpleKeys={SIMPLE_SECTIONS}
             items={SETTINGS_NAV.map((n) => ({
               ...n,
               ...(n.key === 'general' && overrides ? { badgeText: overrideCount(overrides) } : {}),

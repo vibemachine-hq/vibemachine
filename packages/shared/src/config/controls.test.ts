@@ -6,6 +6,9 @@ import {
   MODEL_CATALOG,
   MODEL_SUGGESTIONS,
   PROVIDER_EFFORTS,
+  RETIRED_MODELS,
+  retiredModel,
+  retiredModelNotices,
   searchModels,
   settingNullable,
   settingSchema,
@@ -58,7 +61,12 @@ describe('model catalog (task 560)', () => {
     expect(searchModels('son').map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
     expect(searchModels('son', 'claude').map((m) => m.id)).toEqual(['claude-sonnet-5-5']);
     expect(searchModels('claude cheap').map((m) => m.id)).toEqual(['claude-haiku-5-5']);
-    expect(searchModels('', 'codex').map((m) => m.id)).toEqual(['gpt-6-luna', 'gpt-5.5']);
+    expect(searchModels('', 'codex').map((m) => m.id)).toEqual([
+      'gpt-6.3-astra',
+      'gpt-6.2-sol',
+      'gpt-6.1-terra',
+      'gpt-6-luna',
+    ]);
     expect(searchModels('opus', 'codex')).toEqual([]);
   });
 
@@ -67,5 +75,46 @@ describe('model catalog (task 560)', () => {
     expect(findModel('claude-haiku-5-5', 'claude')?.name).toBe('Claude Haiku 5.5');
     expect(findModel('claude-haiku-5-5', 'codex')).toBeUndefined();
     expect(findModel('my-finetune')).toBeUndefined();
+  });
+});
+
+describe('current and retired models (VM-1725)', () => {
+  it('offers exactly the current models of both providers', () => {
+    expect([...MODEL_SUGGESTIONS.claude].sort()).toEqual(
+      ['claude-fable-5-2', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5'].sort(),
+    );
+    expect(MODEL_SUGGESTIONS.codex).toEqual(['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna']);
+  });
+
+  it('keeps retired models out of the catalog and points each at a current model of its provider', () => {
+    const ids = new Set(MODEL_CATALOG.map((m) => m.id));
+    expect(new Set(RETIRED_MODELS.map((m) => m.id)).size).toBe(RETIRED_MODELS.length);
+    for (const r of RETIRED_MODELS) {
+      expect(ids.has(r.id), r.id).toBe(false);
+      expect(findModel(r.use, r.provider)?.id, r.id).toBe(r.use);
+    }
+  });
+
+  it('every default of the model table is a current model', () => {
+    for (const e of settingsIndex().filter((x) => /^models\.[a-z]+\.(claude|codex)\.model$/.test(x.path))) {
+      expect(findModel(String(e.default)), e.path).toBeDefined();
+      expect(retiredModel(String(e.default)), e.path).toBeUndefined();
+    }
+  });
+
+  it('names every place a config names a retired model', () => {
+    expect(retiredModel(' GPT-5.5 ')?.use).toBe('gpt-6.2-sol');
+    expect(retiredModel('gpt-6-luna')).toBeUndefined();
+    expect(
+      retiredModelNotices({
+        models: { dev: { claude: { model: 'claude-opus-4-1' }, codex: { model: 'gpt-6-luna' } } },
+        model_policy: { rules: [{ set: { model: 'gpt-5.4-mini' } }] },
+        prompt: 'gpt-5.5 is mentioned in a sentence',
+      }),
+    ).toEqual([
+      'models.dev.claude.model: claude-opus-4-1 is retired (retired 2026-08-05) — use claude-opus-5-5',
+      'model_policy.rules[0].set.model: gpt-5.4-mini is retired (retired from Codex 2026-08-31) — use gpt-6-luna',
+    ]);
+    expect(retiredModelNotices({})).toEqual([]);
   });
 });

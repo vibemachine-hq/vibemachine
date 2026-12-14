@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Publishes a GitHub Release for a vX.Y.Z tag (task VM-1335, .github/workflows/release.yml, docs/RELEASING.md) or
-# a nightly pre-release X.Y.Z-nightly.YYYYMMDD (task VM-1476, the prerelease job of .github/workflows/images.yml).
+# a nightly pre-release X.Y.Z-nightly.YYYYMMDD[.N] (task VM-1476, .N: VM-1949, the prerelease job of .github/workflows/images.yml).
 #   TAG=<tag> [DRY_RUN=1] [VIBEM_RELEASE_IMAGES_DONE=1] scripts/github-release.sh <dir>
 # <dir> holds `node scripts/release.mjs assets --tag $TAG --out <dir>`: notes.md and assets/*.
 # 1. Waits for the Images workflow (images.yml) of the tag's push to finish: the release links images that must exist
@@ -21,8 +21,8 @@ WORKFLOW="${VIBEM_RELEASE_IMAGES_WORKFLOW:-images.yml}"
 WAIT_MIN="${VIBEM_RELEASE_WAIT_MIN:-120}"
 POLL_S="${VIBEM_RELEASE_POLL_S:-30}"
 
-[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}$ ]] ||
-  { echo "github-release: $TAG is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD" >&2; exit 1; }
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}(\.[1-9][0-9]*)?$ ]] ||
+  { echo "github-release: $TAG is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD[.N]" >&2; exit 1; }
 [ -s "$dir/notes.md" ] || { echo "github-release: $dir/notes.md is missing" >&2; exit 1; }
 for f in install.sh docker-compose.yml docker-compose.release.yml SHA256SUMS; do
   [ -s "$dir/assets/$f" ] || { echo "github-release: $dir/assets/$f is missing" >&2; exit 1; }

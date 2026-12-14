@@ -12,8 +12,10 @@ import {
   DEFAULT_CONFIG,
   RULES_PROMPT,
   rulesPromptName,
+  pathChecksLines,
   TEST_RUN_MAX_TASKS,
   type Config,
+  type PathCheckRule,
 } from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
@@ -162,6 +164,28 @@ export interface HarnessInput {
   testRole?: 'gate' | 'tasks' | null;
   /** The pass's gate session, named to a `tasks` session (task VM-657). */
   gateRunId?: string | null;
+  /** The project's checks by touched path (`verification.paths`, task VM-1745): dev runs get the map. */
+  pathChecks?: readonly PathCheckRule[];
+}
+
+/**
+ * Checks by touched path for dev runs (task VM-1745): the map, and that the commands of what the change touches run
+ * before review — `vibem task review` names the ones the run log does not show. Test runs get the checks of their
+ * queue's merged paths in the run context instead.
+ */
+function pathChecksBlock(rules: readonly PathCheckRule[]): HarnessBlock {
+  return {
+    id: 'path_checks',
+    text: [
+      '## Checks by touched path',
+      'This project names checks by the paths a change touches. Before `vibem task review`, run the commands of every',
+      'rule your change touches (`git diff --name-only <merge_to>...HEAD`), one at a time in the foreground, and list',
+      'them in the handoff with the e2e specs the test run should cover; the review answer names a required command',
+      'your run log does not show.',
+      ...pathChecksLines(rules),
+    ].join('\n'),
+    options: ['verification.paths'],
+  };
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -173,6 +197,13 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
   merged like every other run's (a conflict becomes a merge task).
 - A failure in code that changed after this run started may come from a newer merge: check \`git log\` before you
   reject a task for it.`;
+
+/**
+ * Red tests filed twice (task VM-1898): parallel runs see the same failing test and each filed a bug while the first
+ * fix was still in review. Dev step 5 and test step 4 say to search first.
+ */
+const RED_TEST_LINE = `A red test: \`vibem search <test file or name>\` first; one whose fix is open, in review or done is
+   no new bug: note that task (\`vibem task note\`), else file it with \`--not-duplicate\`.`;
 
 /** The block of a test run in a project with a pre-merge gate (task VM-1706, SPEC §6.5). */
 export const PRE_GATE_BLOCK = `## Pre-merge gates come first
@@ -279,12 +310,14 @@ ${step3}
    commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
 ${OWNER_CHECK}
 5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
+   Work you do yourself: \`vibem task add … --start\`; one filed without it is for other runs.
    Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
    parent then waits for them and completes on its own — do not send it to review. A question to investigate, not code:
    \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
+   ${RED_TEST_LINE}
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }
@@ -349,6 +382,7 @@ ${step2}
 ${OWNER_CHECK}
 4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
    holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
+   ${RED_TEST_LINE}
 ${step5}
 ${step6}`;
   return { id: 'test.steps', text, options };
@@ -428,6 +462,8 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       options: [`prompt_builder.${own}.forbid`],
     });
   }
+  // Also under an owner-edited mode prompt: the map is project data, not wording (VM-1745).
+  if (mode === 'dev' && input.pathChecks?.length) out.push(pathChecksBlock(input.pathChecks));
   if (mode === 'dev' && o.dev.subagents !== null) {
     out.push({
       id: 'subagents',

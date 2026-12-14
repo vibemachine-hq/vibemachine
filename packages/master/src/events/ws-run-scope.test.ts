@@ -1,8 +1,7 @@
-// Backend bug hunt (VM-1223), security: a dev run token subscribed to the events WebSocket (`GET /api/v1/events`)
-// receives the live transcript (`run.event`) of every run of its project, including runs it is not related to. The
-// direct reads refuse exactly that: `GET /runs/:id/transcript` of an unrelated run is 403 `run_not_related`
-// (SPEC §12 rights table, `runs.read`: "related runs" for dev/test/merge, VM-883). The WebSocket only confines to the
-// project (events/ws.ts subscriptionFor), so the per-role read rules are bypassed.
+// Backend bug hunt (VM-1223), security: a run token subscribed to the events WebSocket (`GET /api/v1/events`) must not
+// receive the live transcript (`run.event`) of a run the direct reads refuse it. Since VM-1773 every run reads the runs
+// of its project; a config layer's deny of `runs.read` closes them (`GET /runs/:id/transcript` 403), and the stream
+// follows (events/ws.ts runReadFilter).
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { WebSocket } from 'ws';
@@ -49,6 +48,7 @@ beforeEach(async () => {
   const dev = mk(mine.id);
   otherRunId = mk(theirs.id).id;
   devSecret = tokens.create({ scope: `run:${dev.id}` }).secret;
+  r.projects.update(project.id, { config_overrides: { permissions: { dev: { runs: { read: 'deny' } } } } } as never);
 });
 afterEach(async () => {
   await app.close();
@@ -56,13 +56,13 @@ afterEach(async () => {
 });
 
 describe('events WebSocket follows the run read rules', () => {
-  it('an unrelated run transcript is refused by GET and must not stream over /events either', async () => {
+  it('a run transcript refused by GET (runs.read denied) must not stream over /events either', async () => {
     const direct = await app.inject({
       method: 'GET',
       url: `/api/v1/runs/${otherRunId}/transcript`,
       headers: { authorization: `Bearer ${devSecret}` },
     });
-    expect(direct.statusCode).toBe(403); // the direct read: run_not_related
+    expect(direct.statusCode).toBe(403); // the direct read: permission_denied
 
     const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
     const received: string[] = [];

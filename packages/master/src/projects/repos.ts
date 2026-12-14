@@ -146,7 +146,7 @@ export class RepoService {
     return repo;
   }
 
-  /** `trusted`: a controller under `controllers.allow_all` adds it like the owner (task VM-290). */
+  /** `trusted`: a controller under the `allow_all` preset adds it like the owner (task VM-290). */
   async create(project: Project, input: RepoCreateInput, actor: string, trusted = false): Promise<Repo> {
     const role = input.role ?? 'code';
     const existing = this.repos.list(project.id);

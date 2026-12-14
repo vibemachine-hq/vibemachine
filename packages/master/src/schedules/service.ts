@@ -74,7 +74,7 @@ export interface ScheduleCaller {
   actor: string;
   /** Project a controller token is confined to; null = owner or global controller. */
   project: string | null;
-  /** A controller under `controllers.allow_all` (task VM-290): may add global schedules like the owner. */
+  /** A controller under the `allow_all` preset (task VM-290): may add global schedules like the owner. */
   trusted?: boolean;
 }
 

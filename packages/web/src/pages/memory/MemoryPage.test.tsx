@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { memoryListKey, parseMemoryFilter, projectStateKey } from './model.js';
-import { tagText } from './MemoryPage.js';
+import { SimilarDecisions, supersededKey, tagText } from './MemoryPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const now = new Date().toISOString();
@@ -40,12 +40,13 @@ const entries = [
   },
 ] as unknown as Memory[];
 
-function render(path: string) {
+function render(path: string, items: Memory[] = entries, seed: (c: QueryClient) => void = () => {}) {
   const c = new QueryClient();
+  seed(c);
   c.setQueryData(projectKey('shop'), project);
   const search = new URLSearchParams(path.split('?')[1] ?? '');
   c.setQueryData(memoryListKey(P, parseMemoryFilter(search)), {
-    pages: [{ items: entries, next_cursor: null }],
+    pages: [{ items, next_cursor: null }],
     pageParams: [undefined],
   });
   c.setQueryData(projectStateKey(P), { body: 'Checkout **done**; next: VAT.', updated_at: now });
@@ -59,6 +60,47 @@ function render(path: string) {
     </QueryClientProvider>,
   );
 }
+
+const fact = (over: Partial<Memory>) =>
+  ({
+    ...entries[0],
+    id: 'F1',
+    kind: 'fact',
+    title: 'Prod runs v0.5.1',
+    keep: false,
+    until: null,
+    until_task_id: null,
+    stale_at: null,
+    stale_reason: null,
+    reviewed_at: null,
+    ...over,
+  }) as Memory;
+
+describe('fact review (VM-1764)', () => {
+  it('a fact on the review clock offers Confirm and Keep; kept or expiring facts do not', () => {
+    const html = render('/projects/shop/memory?entry=F1', [fact({})]);
+    expect(html).toMatch(/Confirm<\/button>/);
+    expect(html).toContain('>Keep</button>');
+    expect(html).toContain('Mark stale');
+    for (const over of [{ keep: true }, { until: now }, { kind: 'decision' as const }]) {
+      expect(render('/projects/shop/memory?entry=F1', [fact(over)])).not.toMatch(/Confirm<\/button>/);
+    }
+  });
+
+  it('an aged-out fact is confirmed back instead of made current; the review filter explains itself', () => {
+    const aged = fact({ stale_at: now, stale_reason: 'not confirmed for 30 days', reviewed_at: now });
+    const html = render('/projects/shop/memory?entry=F1&stale=1', [aged]);
+    expect(html).toMatch(/Confirm<\/button>/);
+    expect(html).not.toContain('>Keep</button>');
+    expect(html).not.toContain('Make current');
+    expect(html).toContain('Confirmed');
+    const review = render('/projects/shop/memory?review=1', []);
+    expect(review).toContain('Due for review');
+    expect(review).toContain('data-testid="memory-review-hint"');
+    expect(review).toContain('No facts are due for review.');
+    expect(review).not.toContain('Project state');
+  });
+});
 
 describe('memory tab (task 69)', () => {
   it('lists entries with kind pills, the pinned state and superseded ones greyed', () => {
@@ -117,5 +159,30 @@ describe('memory tags (VM-428)', () => {
     expect(tagText('run:01m8xw8wgpwthcb1vy413x1spf')).toBe('#run 413x1spf');
     expect(tagText('controller')).toBe('#controller');
     expect(tagText('run:short')).toBe('#run:short');
+  });
+});
+
+describe('similar decisions (VM-1765)', () => {
+  it('a new decision offers the similar current decisions as Supersedes checkboxes, ticked ones checked', () => {
+    const items = [
+      { id: 'D1', title: 'Test runs exclusive: threshold 15', source: 'owner' as const, created_at: now },
+      { id: 'D2', title: 'Тесты каждые 2 часа', source: 'controller' as const, created_at: now },
+    ];
+    const html = renderToString(<SimilarDecisions items={items} chosen={new Set(['D2'])} onToggle={() => {}} />);
+    expect(html).toContain('Similar current decisions');
+    expect(html).toContain('aria-label="Supersedes Test runs exclusive: threshold 15"');
+    expect(html).toContain('by controller');
+    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(html.match(/checked=""/g)).toHaveLength(1);
+  });
+
+  it('the decision page lists what it superseded', () => {
+    const html = render('/projects/shop/memory?entry=M1', entries, (c) =>
+      c.setQueryData(supersededKey('M1'), [entries[1]]),
+    );
+    expect(html).toContain('data-testid="memory-supersedes"');
+    expect(html).toMatch(/Supersedes<\/span>/);
+    expect(html).toContain('line-through">Use Postgres</span>');
+    expect(render('/projects/shop/memory?entry=M1')).not.toContain('data-testid="memory-supersedes"');
   });
 });

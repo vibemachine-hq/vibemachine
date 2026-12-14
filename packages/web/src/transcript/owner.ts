@@ -98,6 +98,7 @@ export function ownerBlocks(
       ...(id ? { inputId: id } : {}),
       ...(sent.edited ? { edited: true } : {}),
       ...(f.supersededBy ? { supersededBy: f.supersededBy } : {}),
+      ...(typeof e.data.resumed_from === 'string' ? { resumedFrom: e.data.resumed_from } : {}),
       ...(answer ? { answer } : {}),
       ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),

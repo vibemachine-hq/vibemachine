@@ -13,7 +13,7 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
     if (!p) throw HttpError.notFound('project not found');
     return p;
   };
-  /** A config layer's explicit `config.write_security` / `safety.gates_edit` for the caller (task VM-898). */
+  /** A config layer's explicit value of a config-key capability for the caller (task VM-898, VM-1928). */
   const explicit = (principal: { grant?: Grant } | null, cap: string, projectId: string | null) => {
     const p = api.permissions;
     const hit = p?.override(p.subjectOf(principal?.grant), cap, projectId);
@@ -23,10 +23,21 @@ export function registerConfigRoutes(api: FastifyInstance, deps: RegisterDeps, c
   const writer = (principal: { grant?: Grant } | null, projectId: string | null = null) => {
     const security = explicit(principal, 'config.write_security', projectId);
     const gates = explicit(principal, 'safety.gates_edit', projectId);
+    // VM-1928: approval channels and workflow keys (the danger presets write these too).
+    const channels = explicit(principal, 'safety.approval_channels', projectId);
+    const workflow = explicit(principal, 'config.write_workflow', projectId);
+    const p = api.permissions;
+    const subject = p?.subjectOf(principal?.grant) ?? null;
     return {
       owner: principal?.grant?.kind === 'owner',
       ...(security !== undefined ? { security } : {}),
       ...(gates !== undefined ? { gates } : {}),
+      ...(channels !== undefined ? { channels } : {}),
+      ...(workflow !== undefined ? { workflow } : {}),
+      // Which danger preset opened a key, for the audit summary (`controller under <switch>`).
+      ...(p && subject
+        ? { presetOf: (cap: string) => p.presetOf(subject, p.resolve(subject, cap, projectId), projectId) }
+        : {}),
     };
   };
   // The global controller has standing rights on the global layer (task VM-346); project layers keep the rules.

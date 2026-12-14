@@ -44,18 +44,26 @@ function mkRun(extra: Partial<Run> = {}): Run {
 const as = (run: Run): TaskActor => ({ kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: 'dev' });
 
 describe('RunSummaries (task 54)', () => {
-  it('stores the run’s own summary as run_summary memory; a rewrite supersedes it', () => {
+  it('a worker run keeps its own summary on the run, not in memory; a rewrite replaces it (VM-1925)', () => {
     const task = mdb.repos.tasks.create({ project_id: projectId, title: 'T' } as never);
     const run = mkRun({ task_ids: [task.id], started_at: at, status: 'running' });
     const first = summaries.write(run, '## Added paging\nAll list endpoints page.', as(run));
-    expect(first).toMatchObject({
-      kind: 'run_summary',
-      source: 'agent',
-      tags: [runTag(run.id), 'dev'],
-      task_ids: [task.id],
-    });
+    expect(first).toMatchObject({ id: run.id, on: 'run', tags: [runTag(run.id), 'dev'] });
     expect(first.title).toMatch(/^dev run \w{6}: Added paging$/);
-    const second = summaries.write(run, 'Paging done; cursor docs open.', as(run));
+    summaries.write(run, 'Paging done; cursor docs open.', as(run));
+    expect(summaries.find(run)?.body).toBe('Paging done; cursor docs open.');
+    expect(mdb.repos.runs.summary(run.id)).toBe('Paging done; cursor docs open.');
+    expect(mdb.repos.memory.list(projectId, { kind: 'run_summary' })).toEqual([]);
+    // Lists leave it out; the run's own read carries it (GET /runs/:id).
+    expect(mdb.repos.runs.get(run.id)).not.toHaveProperty('summary');
+  });
+
+  it('a controller session keeps run_summary memory; a rewrite supersedes it', () => {
+    const run = mkRun({ mode: 'controller', started_at: at, status: 'running' });
+    const first = summaries.write(run, '## Planned lanes', as(run));
+    expect(first).toMatchObject({ on: 'memory', tags: [runTag(run.id), 'controller'] });
+    expect(mdb.repos.memory.get(first.id)).toMatchObject({ kind: 'run_summary', source: 'agent' });
+    const second = summaries.write(run, 'Lanes planned.', as(run));
     expect(summaries.find(run)?.id).toBe(second.id);
     expect(mdb.repos.memory.get(first.id)?.superseded_by).toBe(second.id);
   });
@@ -88,8 +96,10 @@ describe('RunSummaries (task 54)', () => {
     expect(mdb.repos.tasks.get(started.id)?.handoff).toContain('Hit the usage limit while testing.');
     expect(mdb.repos.tasks.get(handed.id)?.handoff).toBe('Half done: parser left.');
     expect(mdb.repos.tasks.get(reviewed.id)?.handoff).toBeNull();
-    expect(res.summary).toMatchObject({ kind: 'run_summary', source: 'system' });
+    expect(res.summary).toMatchObject({ id: run.id, on: 'run' });
     expect(res.summary!.tags).toEqual([runTag(run.id), 'dev', 'generated']);
+    expect(mdb.repos.runs.summary(run.id)).toBe(res.summary!.body);
+    expect(mdb.repos.memory.list(projectId, { kind: 'run_summary' })).toEqual([]);
     expect(res.summary!.body).toContain('Outcome: limited — usage limit.');
     expect(res.summary!.body).toContain('Commits: 1 (workspace).');
     expect(res.summary!.body).toContain('Working on the parser.\n\nHit the usage limit while testing.');
@@ -149,7 +159,8 @@ describe('workshop chat summaries (task 440)', () => {
     say(chat, 'Clean up the TCL TV');
     say(chat, 'Also disable the launcher ads');
     const { summary } = summaries.afterRun(chat);
-    expect(summary).toMatchObject({ kind: 'run_summary', source: 'system' });
+    expect(summary).toMatchObject({ on: 'memory' });
+    expect(mdb.repos.memory.get(summary!.id)).toMatchObject({ kind: 'run_summary', source: 'system' });
     expect(summary!.tags).toEqual([runTag(chat.id), 'chat', 'workshop', 'generated']);
     expect(summary!.title).toMatch(/^chat \w{6}: Clean up the TCL TV$/);
     expect(summary!.body).toBe(
@@ -189,7 +200,7 @@ describe('runs record the tasks they take (task 301)', () => {
     expect(mdb.repos.runs.get(run.id)?.task_ids).toEqual([task.id]);
     mdb.repos.runs.update(run.id, { status: 'succeeded' } as never);
     const { summary } = summaries.afterRun(mdb.repos.runs.get(run.id) as Run);
-    expect(summary).toMatchObject({ source: 'system', task_ids: [task.id] });
+    expect(summary).toMatchObject({ on: 'run', id: run.id });
     expect(summary!.body).toContain('Tasks: P-1.');
   });
 
@@ -267,10 +278,8 @@ describe('controller sessions that end without a refresh (task VM-87)', () => {
         { seq: 1, at, line: '{}', events: [{ kind: 'result', ok: true, summary: 'Release planned: VM-1, VM-2.' }] },
       ];
       const { summary } = summaries.afterRun(run);
-      expect(summary).toMatchObject({
-        kind: 'run_summary',
-        title: expect.stringContaining(`ended (${status}: ${reason})`),
-      });
+      expect(summary).toMatchObject({ on: 'memory', title: expect.stringContaining(`ended (${status}: ${reason})`) });
+      expect(mdb.repos.memory.get(summary!.id)?.kind).toBe('run_summary');
       expect(summary!.tags).toEqual([runTag(run.id), 'controller', 'ended', 'generated']);
       expect(summary!.body).toContain(`ended (${status}: ${reason})`);
       expect(summary!.body).toContain('Plan the release for Friday');

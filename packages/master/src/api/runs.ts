@@ -16,9 +16,9 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
-import { UsageInsights, type UsageService } from '../usage/index.js';
+import { UsageInsights, type TaskCostService, type UsageService } from '../usage/index.js';
 import { NodeUsageReporter } from '../usage/nodes.js';
-import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
+import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/index.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
@@ -27,7 +27,7 @@ import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { runLogText, type RunLogService } from '../runs/run-log.js';
-import { assertReadsRun, auditTranscriptRead, inRunScope, runReadScope } from '../runs/read-scope.js';
+import { assertReadsRun, auditTranscriptRead } from '../runs/read-scope.js';
 import { pauseState } from '../projects/pause-points.js';
 import { projectMemoryStats } from '../runs/memory-stats.js';
 import { projectCycleStats } from '../runs/cycle-stats.js';
@@ -141,12 +141,8 @@ export function registerRunRoutes(
       return runs.verdict(run, body);
     });
     registerRoute(api, routes.listRuns, deps, ({ query, principal }) => {
-      // Run tokens (VM-883): research, design and chat runs list every run of their project; dev, test and merge
-      // runs their own run and related runs (sharing a task they hold).
-      const scope = runReadScope(deps.repos, api.permissions, principal?.grant);
-      const items = runs
-        .list(query, principal ? projectRestriction(principal.grant) : null)
-        .filter((r) => inRunScope(scope, r));
+      // Run tokens list every run of their project (VM-883, VM-1773; the guard decides `runs.read`).
+      const items = runs.list(query, principal ? projectRestriction(principal.grant) : null);
       return pageList(items, query, principal, {
         filters: filtersOf(routes.listRuns),
         sort: (r) => [r.created_at, r.id],
@@ -202,14 +198,16 @@ export function registerRunRoutes(
       return projectCycles(deps.repos as never, project.id);
     });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
-      // A run token reads its own run and the runs its role may read (VM-883: related runs for dev/test/merge, the
-      // project for research/design/chat; a config layer's `runs.read` widens or closes it, VM-898).
-      assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
-      return runs.load(params.id);
+      // A run token reads its own run and every run of its project (VM-883, VM-1773; a config layer's deny of
+      // `runs.read` closes the others, VM-898).
+      assertReadsRun(api.permissions, principal?.grant, params.id);
+      const run = runs.load(params.id);
+      // A worker run's summary lives on the run (VM-1925); only this read carries it.
+      return { ...run, summary: deps.repos.runs.summary(run.id) };
     });
     registerRoute(api, routes.getRunGit, deps, ({ params, principal }) => {
       // Like GET /runs/:id (VM-883).
-      assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
+      assertReadsRun(api.permissions, principal?.grant, params.id);
       return runs.gitStatus(runs.load(params.id));
     });
     registerRoute(api, routes.startRun, deps, ({ params, body, principal, request }) => {
@@ -220,7 +218,7 @@ export function registerRunRoutes(
         body.force === true &&
         principal?.grant.kind === 'controller' &&
         // `runs.start` explicitly allowed opens it too, its deny closes it (VM-917).
-        ownerOrAllowAll(request, 'run started anyway (force)', 'runs.start', project.id);
+        ownerOrPermitted(request, 'run started anyway (force)', 'runs.start', project.id);
       return runs.start(project, body, actorOf(principal), trusted ? { trusted } : {});
     });
     // What a start with this body would do (task VM-499: the task drawer's Start run confirm); same rules as the start.
@@ -228,7 +226,10 @@ export function registerRunRoutes(
       const project = deps.repos.projects.resolve(params.id);
       if (!project) throw HttpError.notFound('project not found');
       // Nothing starts, so no audit: the start itself audits a forced start.
-      const trusted = body.force === true && principal?.grant.kind === 'controller' && controllerUnderAllowAll(request);
+      const trusted =
+        body.force === true &&
+        principal?.grant.kind === 'controller' &&
+        controllerPermitted(request, 'runs.start', project.id);
       // A refusal the start answers with 409 is an expected state of the confirm (VM-1256, VM-616): 200 with it.
       return runs.preview(project, body, actorOf(principal), trusted ? { trusted } : {}).catch((err: unknown) => {
         if (err instanceof HttpError && err.statusCode === 409) {
@@ -373,9 +374,22 @@ export function registerRunRoutes(
     if (!guards) throw new HttpError(409, 'conflict', 'guards are not enabled');
     return guards.raise(params.id, body.key, body.to, body.reason.trim());
   });
+  registerRoute(api, routes.decideRunGuard, deps, ({ params, body, principal }) => {
+    // The run's controller or the owner decides a guard hold (VM-1763); a controller only in its own project.
+    const guards = api.guards;
+    if (!guards) throw new HttpError(409, 'conflict', 'guards are not enabled');
+    const grant = principal?.grant;
+    const run = deps.repos.runs.get(params.id);
+    if (!run) throw HttpError.notFound('run not found');
+    if (grant?.kind === 'controller' && grant.project !== null && grant.project !== run.project_id) {
+      throw new HttpError(403, 'forbidden', 'a project controller decides only the runs of its project');
+    }
+    const who = grant?.kind === 'owner' ? 'owner' : 'controller';
+    return guards.decide(run.id, body, actorOf(principal), who);
+  });
   registerRoute(api, routes.getRunActivity, deps, ({ params, principal }) => {
     // Like GET /runs/:id (VM-240, VM-883).
-    assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
+    assertReadsRun(api.permissions, principal?.grant, params.id);
     const run = deps.repos.runs.get(params.id);
     if (!run) throw HttpError.notFound('run not found');
     return { run_id: run.id, status: run.status, ...transcripts.activity(run.id) };
@@ -386,14 +400,14 @@ export function registerRunRoutes(
   });
   // Every run reads its own system log; other runs by `runs.read` (VM-883).
   registerRoute(api, routes.getRunLog, deps, ({ params, query, principal }) => {
-    assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
+    assertReadsRun(api.permissions, principal?.grant, params.id);
     if (!deps.repos.runs.get(params.id)) throw HttpError.notFound('run not found');
     const items = runLog?.list(params.id) ?? [];
     return { run_id: params.id, items, ...(query.format === 'text' ? { text: runLogText(items) } : {}) };
   });
   // Like the log; a read by another run is audited once per reader/run pair (VM-883).
   registerRoute(api, routes.getRunTranscript, deps, ({ params, query, principal }) => {
-    assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
+    assertReadsRun(api.permissions, principal?.grant, params.id);
     const page = transcripts.read(params.id, {
       ...(query.format ? { format: query.format } : {}),
       ...(query.after_seq !== undefined ? { afterSeq: query.after_seq } : {}),
@@ -412,6 +426,7 @@ export function registerUsageRoutes(
   usage: UsageService,
   accountHistory?: Pick<AccountHistory, 'report'>,
   now?: () => number,
+  taskCosts?: Pick<TaskCostService, 'costs'>,
 ): void {
   // A project token (controller:<project>, run) reads its own project only, also without `?project=` (VM-1283);
   // the route guard already refuses another project named in the query.
@@ -433,4 +448,11 @@ export function registerUsageRoutes(
   registerRoute(api, routes.getUsageEfficiency, deps, ({ query, principal }) =>
     insights.efficiency(confined(query, principal)),
   );
+  // Task cost and outliers for the board (VM-1748).
+  if (taskCosts)
+    registerRoute(api, routes.getTaskCosts, deps, ({ params }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      return taskCosts.costs(project);
+    });
 }

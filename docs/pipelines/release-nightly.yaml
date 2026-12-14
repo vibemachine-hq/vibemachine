@@ -5,8 +5,8 @@
 # 50 goes into main, a fast-forward where possible, never forced) and waits for the Images run of main's new head
 # (images.yml: the images, then the git tag X.Y.Z-nightly.YYYYMMDD and the GitHub pre-release). It ends with that
 # tag (the `images` step's output `tags` and its log), or fails at the step whose CI run did not end green, with that
-# run's URL. A second promotion on a day that has its pre-release already gets images but no new tag (images.yml never
-# moves one): the step then logs that the commit has no tag. No deploy step (owner): prod is updated by hand.
+# run's URL. A second promotion on a day that has its pre-release already gets the next X.Y.Z-nightly.YYYYMMDD.N
+# (VM-1949: images.yml never moves a tag). No deploy step (owner): prod is updated by hand.
 # Runs on the master through the project's repo host (the GitHub App needs Actions: Read and write and may bypass
 # main's protection, as for nightly-promote). No approval, as nightly-promote: whoever starts it by hand decided.
 #

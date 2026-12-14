@@ -105,4 +105,15 @@ export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: str
     }
     return send(join(base, 'index.html'), reply, 'no-cache');
   });
+  // The PWA share target (task VM-1780) POSTs to /share; the service worker takes it. One that reaches the master (no
+  // worker controls the page yet) is not kept: the body is drained unread and the app's sheet says to share again.
+  void app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser('*', (_request, payload, done) => {
+      payload.on('error', () => undefined);
+      payload.on('end', () => done(null, undefined));
+      payload.resume();
+    });
+    scope.post('/share', async (_request, reply) => reply.redirect('/share?failed=no-worker', 303));
+  });
 }

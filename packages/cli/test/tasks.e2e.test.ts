@@ -848,3 +848,31 @@ describe('vibem next --start: the atomic take (VM-1895)', () => {
     expect((await vibem(['next', '--start', '--mode', 'dev'], { env })).code).toBe(2);
   });
 });
+
+describe('vibem task add: a red test already in work (VM-1898)', () => {
+  it('lists the similar task in review and files the bug only with --not-duplicate', async () => {
+    const p = await project('Red Test Proj');
+    const env = { VIBEM_PROJECT: 'red-test-proj' };
+    const fix = keyOf(
+      (
+        await vibem(['task', 'add', 'Fix inbox swipe', '-d', 'screens-inbox.spec.ts times out', '--type', 'bug'], {
+          env,
+        })
+      ).out,
+    );
+    const t = m.db.repos.tasks.list(p.id).find((x) => x.key === fix)!;
+    m.db.repos.tasks.update(t.id, { status: 'review' } as never);
+    const run = { ...env, VIBEM_TOKEN: runToken(p) };
+    const argv = ['task', 'add', 'Gate red on develop', '-d', 'e2e/screens-inbox.spec.ts fails', '--type', 'bug'];
+    const refused = await vibem(argv, { env: run });
+    expect(refused.code).toBe(1);
+    const err = refused.err.join('\n');
+    expect(err).toContain('similar_tasks');
+    expect(err).toContain(`${fix} (review; same test file screens-inbox.spec.ts): Fix inbox swipe`);
+    expect(err).toContain(`vibem task note ${fix}`);
+    expect(err).toContain('--not-duplicate');
+    const filed = await vibem([...argv, '--not-duplicate'], { env: run });
+    expect(filed.code, filed.err.join('\n')).toBe(0);
+    expect(m.db.repos.tasks.list(p.id)).toHaveLength(2);
+  });
+});

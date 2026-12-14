@@ -12,5 +12,7 @@ export * from './full-access.js';
 export * from './reference.js';
 export * from './mode-defaults.js';
 export * from './merge-gate.js';
+export * from './path-checks.js';
 export * from './workflow.js';
 export * from './network-fold.js';
+export * from './run-access.js';

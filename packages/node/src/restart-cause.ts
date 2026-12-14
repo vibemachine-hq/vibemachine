@@ -18,6 +18,7 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NodePreviousExit } from '@vibem/shared';
+import { newestHeapSites, sitesText } from './heap-sites.js';
 
 const MARKER = 'running.json';
 const CRASH = 'crash.json';
@@ -117,6 +118,16 @@ export function reportSummary(r: DiagnosticReport): string {
   return `${event}${parts.length ? ` (${parts.join('; ')})` : ''}`;
 }
 
+/**
+ * The live heap by allocation site the previous process wrote last (VM-1917, heap-sites.ts): the report itself has no
+ * JS stack on a fatal OOM, so this is what names the retainer. Empty without one.
+ */
+function heapSitesNote(dir: string, since: number): string {
+  const sites = newestHeapSites(dir, since);
+  if (!sites || sites.sites.length === 0) return '';
+  return `; live heap by allocation site at ${sites.heap_live_mb} MB (${sites.at}): ${sitesText(sites.sites, 3)}`;
+}
+
 /** Turns on Node's diagnostic report for fatal errors into `dir` (task VM-602); `VIBEM_NODE_REPORTS=0` opts out. */
 export function installFatalReports(dir: string, env: Readonly<Record<string, string | undefined>>): boolean {
   if (env.VIBEM_NODE_REPORTS === '0') return false;
@@ -169,10 +180,11 @@ export function fatalReport(dir: string, since: number): { at: string | null; de
       const at = r.header?.dumpEventTime;
       found = {
         at: typeof at === 'string' && !Number.isNaN(Date.parse(at)) ? new Date(Date.parse(at)).toISOString() : null,
-        detail: `the previous node process died of a fatal error: ${reportSummary(r)} — report ${f.path}`.slice(
-          0,
-          1000,
-        ),
+        detail:
+          `the previous node process died of a fatal error: ${reportSummary(r)}${heapSitesNote(dir, since)} — report ${f.path}`.slice(
+            0,
+            1000,
+          ),
         path: f.path,
       };
     }

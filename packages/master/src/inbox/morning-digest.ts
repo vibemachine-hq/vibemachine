@@ -429,7 +429,8 @@ export class MorningDigest {
     let newItems = 0;
     const health: DigestLine[] = [];
     for (const item of repos.inbox.list({})) {
-      if (item.type === 'digest') continue;
+      // Digests and weekly reports (task VM-1778) are summaries themselves, not news.
+      if (item.type === 'digest' || item.type === 'report') continue;
       const slug = slugOf(item.project_id);
       const line = { text: `${slug ? `${slug} · ` : ''}${item.title}`, url: `/inbox?item=${item.id}` };
       if (inPeriod(item.created_at)) {

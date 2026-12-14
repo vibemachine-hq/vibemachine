@@ -63,6 +63,10 @@ describe('controller slash commands (task VM-80)', () => {
       /from the next controller session; this one keeps claude-opus-5-5/,
     );
     expect(settingCommand('model', 'gpt-6-luna', { run, chat: false })).toMatchObject({ kind: 'error' });
+    // A retired model is refused with its replacement (VM-1725).
+    expect(settingCommand('model', 'claude-opus-4-1', { run, chat: false }).body[0]).toMatch(
+      /is retired .* use claude-opus-5-5/,
+    );
     expect(settingCommand('effort', 'ultra', { run, chat: false })).toMatchObject({ kind: 'error' });
     expect(settingCommand('effort', 'low', { run, chat: false })).toMatchObject({ kind: 'set', value: 'low' });
     expect(settingCommand('effort', 'default', { run, chat: false })).toMatchObject({ kind: 'set', value: null });

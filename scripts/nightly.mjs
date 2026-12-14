@@ -10,7 +10,8 @@
 //      the version {@link nightlyVersion} gives, tags the commit `X.Y.Z-nightly.YYYYMMDD` and publishes it as a GitHub
 //      pre-release with its notes (VM-1476/VM-1477).
 //
-// Version: `<X.Y.Z>-nightly.YYYYMMDD` (UTC date), X.Y.Z = package.json's version (VM-1479: the release pipeline moves
+// Version: `<X.Y.Z>-nightly.YYYYMMDD` (UTC date; a later main push of the same day `….YYYYMMDD.N`, N = 1, 2, …,
+// VM-1949), X.Y.Z = package.json's version (VM-1479: the release pipeline moves
 // develop to the next patch right after tagging, so between releases it is the version the next release gets:
 // 0.5.1 → 0.5.1-nightly.20261209, newer than v0.5.0 and older than v0.5.1), or the core of a release candidate's version
 // during an rc phase (0.6.0-rc.1 → 0.6.0-nightly.…, which sorts below that core's rc tags). The images get the tags `main`, `nightly`, the version and `sha-<short>`; the build stamp
@@ -27,6 +28,19 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * A nightly version or tag (VM-1949): `X.Y.Z-nightly.YYYYMMDD` for the first pre-release of a day, `….YYYYMMDD.N`
+ * (N = 1, 2, …) for later ones that day. Semver orders them by date, then N: 20261214 < 20261214.1 < 20261215.
+ */
+export const NIGHTLY_VERSION = /^\d+\.\d+\.\d+-nightly\.\d{8}(?:\.[1-9]\d*)?$/;
+
+/**
+ * The pre-release version of the `n`th main push of a day (VM-1949): `day` (`X.Y.Z-nightly.YYYYMMDD`) for the first
+ * (n = 0), `day.n` for later ones.
+ * @param {string} day @param {number} n
+ */
+export const sameDayNightly = (day, n) => (n > 0 ? `${day}.${n}` : day);
 
 /** The image tag of the newest nightly (a git tag of that name moved with it until VM-1476). */
 export const NIGHTLY_TAG = 'nightly';

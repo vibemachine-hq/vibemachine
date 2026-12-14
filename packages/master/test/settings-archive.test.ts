@@ -166,7 +166,7 @@ describe('master settings export / import (VM-1543)', () => {
   });
 
   it('never carries danger switches and is owner only', async () => {
-    src.db.repos.config.put({ controllers: { allow_all: true, allow_all_until: '2099-01-01T00:00:00Z' } } as never);
+    src.db.repos.config.put({ permissions_presets: { allow_all: '2099-01-01T00:00:00Z' } } as never);
     const archive = (await src.call<SettingsArchive>('GET', '/settings/export')).body;
     expect(JSON.stringify(archive.config)).not.toContain('allow_all');
     const tokens = new TokenService({ repos: src.db.repos });

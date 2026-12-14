@@ -47,7 +47,15 @@ import {
   DUPLICATE_NOTICE_REOPEN,
   isDuplicateNotice,
 } from './duplicate-notice.js';
-import { DEFAULT_DUPLICATE_SETTINGS, findDuplicates, repeatedCreate, type DuplicateSettings } from './duplicates.js';
+import {
+  DEFAULT_DUPLICATE_SETTINGS,
+  findDuplicates,
+  findRedTestDuplicates,
+  RED_TEST_TYPES,
+  redTestLines,
+  repeatedCreate,
+  type DuplicateSettings,
+} from './duplicates.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -162,6 +170,11 @@ export interface TaskServiceOptions {
    * null when none. A merge run that finds no ready merge task gets it in the reason of its `next`.
    */
   pausedLanes?: (projectId: string) => string | null;
+  /**
+   * Limit pacing (VM-1809): why the project's dev runs are paced (every account they may use is forecast to run out
+   * before its window resets, `limits.pacing` on), else null. Dev runs then take no L task until the reset.
+   */
+  pacingHold?: (projectId: string) => string | null;
   /** Called after a task's status changed or it was deleted (lanes close when their task set is finished, task 474). */
   taskSettled?: (projectId: string, actor: string) => void;
   /**
@@ -363,7 +376,7 @@ export class TaskService {
   private get permissions(): PermissionService | undefined {
     const { config } = this.repos;
     if (!config) return undefined;
-    return (this.permissionService ??= new PermissionService({ ...this.repos, config }));
+    return (this.permissionService ??= new PermissionService({ ...this.repos, config }, () => this.now()));
   }
 
   /**
@@ -624,13 +637,16 @@ export class TaskService {
     const unmerged = mode === 'test' ? unmergedNow() : null;
     // A design waiting for its review item (VM-218) is the reviewer's, not a test run's.
     const designReview = mode === 'test' ? awaitingDesignReview(repos, projectId) : null;
+    // A task the run was given is its own whatever its kind (VM-1773): a research run holding a chore takes it. Only
+    // merge work stays apart: merge tasks go to merge runs, never dev work to them.
+    const ownRouted = (t: Task) => mode === 'test' || (mode === 'merge') === (t.type === 'merge');
     for (const id of run?.task_ids ?? []) {
       const t = repos.tasks.get(id);
       if (
         t &&
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
-        routed(t) &&
+        ownRouted(t) &&
         !unmerged?.has(t.id) &&
         !designReview?.has(t.id) &&
         depsDone(t) &&
@@ -727,8 +743,13 @@ export class TaskService {
         ? key !== null && !wantProfile.except.has(key)
         : key === wantProfile;
     };
+    // Limit pacing (VM-1809): near an account window's limit an L task waits for the reset (asked once per select).
+    let pacedBy: string | null | undefined;
+    const pacing = () => (pacedBy === undefined ? (pacedBy = this.opts.pacingHold?.(projectId) ?? null) : pacedBy);
+    const pacedOut = (t: Task) => mode === 'dev' && t.size === 'L' && pacing() !== null;
     // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
     const actionable = (t: Task) =>
+      !pacedOut(t) &&
       profileOk(t) &&
       (!testScope || testScope(t)) &&
       !filedLater(t) &&
@@ -745,6 +766,7 @@ export class TaskService {
       (!parallel || parallel(t) === null);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
+      if (pacedOut(t)) return `${t.key} (size L) waits for the window's reset: ${pacing()}`;
       if (!profileOk(t)) {
         const key = profileOf(t);
         return key === null
@@ -1164,7 +1186,10 @@ export class TaskService {
     }
     const candidates = findDuplicates(tasks, input.title, input.description, settings.threshold);
     const first = candidates[0];
-    if (!first) return undefined;
+    if (!first) {
+      this.redTestGate(tasks, input, who);
+      return undefined;
+    }
     const how = first.exact ? 'the same title' : `similarity ${first.score}`;
     if (who.kind === 'run') {
       throw new HttpError(409, 'duplicate_task', `duplicate of ${first.key} (${how}): ${first.title}`, {
@@ -1178,6 +1203,30 @@ export class TaskService {
       'possible_duplicate',
       `possible duplicate of ${candidates.map((c) => c.key).join(', ')} (${how} as ${first.key}: ${first.title}); ` +
         'repeat with allow_duplicate (--allow-duplicate) to create it anyway',
+      { candidates },
+    );
+  }
+
+  /**
+   * A red test filed twice (task VM-1898): a bug or test task from a run or controller that names the same test as an
+   * open, in-review or recently done task (or reads much like another bug/test task) is refused with `similar_tasks`
+   * listing them, unless the caller says `not_duplicate` (controllers: `allow_duplicate` too). The owner is not asked.
+   */
+  private redTestGate(tasks: readonly Task[], input: ParsedCreate, who: TaskActor): void {
+    if (who.kind === 'owner' || input.not_duplicate) return;
+    if (who.kind === 'controller' && input.allow_duplicate) return;
+    if (!RED_TEST_TYPES.has(input.type ?? 'feature')) return;
+    const candidates = findRedTestDuplicates(tasks, input.title, input.description, this.now());
+    if (candidates.length === 0) return;
+    throw new HttpError(
+      409,
+      'similar_tasks',
+      [
+        `similar to ${candidates.map((c) => c.key).join(', ')} — a red test whose fix is in review or done is not a new bug:`,
+        ...redTestLines(candidates).map((l) => `  ${l}`),
+        `Add what you saw to the existing task (vibem task note ${candidates[0]!.key} "<what failed, where>"), or repeat ` +
+          'with --not-duplicate (not_duplicate) if it is a different failure.',
+      ].join('\n'),
       { candidates },
     );
   }
@@ -1273,7 +1322,10 @@ export class TaskService {
         created_by: who.actor,
       });
     });
-    this.publish('task.created', task, who, `${task.key} created: ${task.title}`);
+    // VM-1770: an owner request a controller relayed says who relayed it (the actor stays the controller).
+    const relayed =
+      task.source === 'owner' && who.kind === 'controller' ? ` (owner request relayed by ${who.actor})` : '';
+    this.publish('task.created', task, who, `${task.key} created${relayed}: ${task.title}`);
     // A subtask of a parent in review takes the parent out of review (task VM-247).
     if (task.parent_id) this.reopenParent(task.parent_id, task);
     // A design filed for a task (VM-523): the asking task waits for it, so its implementation follows the design.
@@ -2090,14 +2142,15 @@ export class TaskService {
   /**
    * Exclusive claims (tasks VM-333, VM-1772): a run may not work on a task another active run holds — start, review,
    * release or a handoff of a ready/in-progress task held by another work run (dev, merge, research, design), verify or
-   * reject of a task in review another test run holds. The run's own tasks (in its `task_ids`) and tasks it filed
-   * itself are exempt. A run that lost a race (the task already moved on in another run's hands) hears who took it
+   * reject of a task in review another test run holds. The run's own tasks (in its `task_ids`) are exempt. A task the
+   * run filed itself is not (VM-1940): while nobody else holds it the run may start, hand off and review it (VM-881),
+   * but once another live run holds it the filer gets the same 409 as any other run. A run that lost a race (the task already moved on in another run's hands) hears who took it
    * instead of a bare transition error. 409 `taken_by_run` with the holder.
    */
   checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
-    if (!run || run.task_ids.includes(task.id) || task.created_by === `run:${run.id}`) return;
+    if (!run || run.task_ids.includes(task.id)) return;
     const testAction = action === 'verify' || action === 'reject';
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
     if (!testAction && !workAction) return;

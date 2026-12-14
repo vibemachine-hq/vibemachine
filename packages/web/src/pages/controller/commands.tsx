@@ -3,7 +3,16 @@
  * their handlers (`/status` text, `/model` and `/effort` arguments), and the system lines that show their results in
  * the chat — local to the page, never messages to the agent.
  */
-import { findModel, MODEL_SUGGESTIONS, PROVIDER_EFFORTS, type Account, type Node, type Run } from '@vibem/shared';
+import {
+  findModel,
+  MODEL_SUGGESTIONS,
+  PROVIDER_EFFORTS,
+  retiredModel,
+  retiredModelNotice,
+  type Account,
+  type Node,
+  type Run,
+} from '@vibem/shared';
 import { api } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import type { SlashCommand } from '../../ui/slash.js';
@@ -125,6 +134,9 @@ export function settingCommand(
         body: [`Unknown effort "${value}"${provider ? ` for ${provider}` : ''}. Choices: ${choices.join(', ')}.`],
       };
     }
+  } else if (retiredModel(value)) {
+    // A retired model (VM-1725) would fail the next session.
+    return { kind: 'error', body: [`${retiredModelNotice(retiredModel(value)!)}. Choices: ${choices.join(', ')}.`] };
   } else if (provider) {
     const other = findModel(value);
     if (other && other.provider !== provider) {

@@ -4717,6 +4717,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failure a new episode with its own item and push. Hysteresis before an item opens stays per check (agent memory:
   3 min, VM-686). Chosen over a new column: the episode count lives in a hidden context marker like the limit and
   budget markers.
+- **2026-12-14 — One live health status per cause, notified on opening and escalation only (task VM-1760, owner
+  2026-12-13).** vibe-machine had 91 health items, mostly the same few causes again. The 6 h cool-down of VM-1619 no
+  longer starts a new item: a cause keeps its item for good (counter, latest facts, first seen = `created_at`, last
+  seen in the episode marker) and resolves itself when the cause is gone. Notifications: an opening (a new item, or a
+  reopen after the cool-down) and an escalation (higher urgency) announce it again with `inbox.created`, the event
+  the push already uses; repeats and quick reopens only update the UI. Items the owner answered ("Got it") or closed
+  by hand still raise a new item, so acknowledging keeps its meaning. No new column or table: the marker parser moved
+  to `@vibem/shared` so the Dashboard's status strip reads the same facts.
 
 - **2026-12-11 — No repeat "Updates available" for a node update known to fail (task VM-1620, VM-1594).** The Updates
   item for "node agent 0.5.0 (master 0.5.1)" came back three times in a day after the owner closed it, while the
@@ -5463,3 +5471,178 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   one list, the union, instead of being dropped: the hosts the owner collected are kept for the day the policy becomes
   allowlist. Lists that decide a run's egress are never merged, so no run's network changes. The settings pages mark an
   allow list inactive (policy full or none for every mode it applies to, staged edits included).
+- 2026-12-14 (task VM-1917): **run output is pulled line by line, and the node names its heap's allocation sites.**
+  The steamdeck node died of a heap OOM (old space 604 MB, large objects 129 MB) with 5 active runs while two more
+  cloned their workspace. The clone's pack never passes through the node process (the clone container's git talks to
+  the master's read proxy), and Node's fatal-OOM report has no JS stack, so the report could not name the retainer.
+  Measured instead: the runtimes read a run's output with `readline`'s async iterator, which queues up to 1024 lines of
+  any size before it pauses the stream; with 200 KB provider lines and a consumer stalled for 2 s that was a 572 MB
+  heap peak against 39 MB for a reader that pulls one chunk per line (`streamLines`, Docker and host runtimes). So
+  that the next OOM names its retainer, the node keeps V8's sampling heap profiler running (one stack walk per 512 KiB
+  allocated) and writes the live heap by allocation site at 50/65/80 % of the heap limit; the next start's crash
+  detail names the top sites. A heap snapshot near the limit stays dropped (VM-602: it needs a multiple of the heap).
+  The master's read proxy keeps only 4 MiB of a spooled fetch pack in memory and the rest in a temp file (VM-1716's
+  retry unchanged).
+- 2026-12-14 (task VM-1809): **limit pacing paces a project only when every account its dev runs may use is tight.**
+  A window is tight when its forecast at the current pace runs out before its reset; the outlook's `queue_fits` is not
+  used, since a long ready queue never fits one window and would pace every busy project all the time. One account
+  with room (or an API key) lifts the pacing, because `choose` then places the runs there. Paced: one dev run at a time
+  per project, L tasks held for dev runs, and S dev tasks, merge and test runs take the cheapest of the provider's
+  dev/test/merge cells by model price (unknown prices, e.g. Codex models, never switch; the provider never changes).
+  `limits.pacing` (on by default, per project) turns it off.
+- 2026-12-14 (task VM-1925, part 1 of VM-1762): **worker run summaries live on the run, not in memory.** On
+  2026-12-13 87 % of the project's memory entries were run summaries (about 50 a day), so a memory search for a topic
+  returned summaries instead of the decision. A dev/test/merge/research/design run's summary is now a `runs.summary`
+  column, read only by `GET /runs/:id` (lists stay small), shown on the run page and by `vibem run show`; the prompt's
+  "Last <mode> run summary" reads the runs. Controller and chat summaries stay memory, because the next session is
+  built from them. The existing worker summaries moved by a one-time data migration with a notice; their memory
+  entries were deleted (the text is kept on the run). The memory export's changelog therefore no longer lists worker
+  runs. Retention of the remaining memory is VM-1926.
+- 2026-12-14 (task VM-1756, owner 2026-12-13): **one verification level instead of ten verification settings.**
+  `verification.level` (`quick | standard | thorough`, `standard` = the old defaults) presets dev and test
+  verification, dev browser checks and whether test runs write tests; the other verification keys (subagents, focus
+  areas, the test-run requirement, the pre-merge gate) are project-specific and only ever exceptions. A key set at or
+  below the level's layer wins over the level, one set above it does not, so a project that picks `thorough` gets it
+  even where the global layer set a key. Stored global and project layers move once (a data migration, not a
+  read-time mapping: the keys stay valid exceptions) to their nearest level with one notice, and every project keeps
+  its effective values (keys the levels would change are pinned as project exceptions).
+- 2026-12-14 (task VM-1928, part 2 of VM-1754, owner 2026-12-13): **danger switches are time-boxed permission
+  presets; owner-only capabilities no layer opens.** `allow_approvals`, `allow_security_changes` and `allow_all` write
+  `allow` keys with a `permissions_until` of the switch's expiry into `permissions.<controller role>` of their layer
+  (global: both controllers; project: that project's controller), and only permissions decide: route guard, inline
+  owner checks, config and inbox services. The owner password, the banner, `vibem config danger on|off` and the audit
+  (`controller.allow_all`, `data.under_switch`) stay. `controllers.<switch>`/`_until` remain as the preset's marker:
+  its keys are found by layer, value `allow` and an expiry equal to the marker's, so no new config key was needed and
+  the owner's own keys (also an existing deny) are never overwritten or removed. Hence presets are always timed:
+  "until turned off" became the longest window, 7 days. Every owner-only route `allow_all` opened got a capability (new
+  ones where none fitted) so the preset grants exactly what the switch opened: proved route by route in the scope
+  matrix against the old rule. A project controller's preset holds only capabilities whose owner-only routes all name
+  a project in the path, which keeps project confinement in the route guard; two routes that named the project only
+  in the query or body (none a controller needs) are no longer opened, and a project-layer switch no longer opens
+  that project's security keys to the global controller. The never-list became catalog `ownerOnly` capabilities that
+  keep their shipped value whatever a layer says (`*: allow` included): an owner's explicit grant of tokens, secrets,
+  accounts, the owner's session, provisioning or the switches stored before stops counting, as the owner asked
+  ("owner-only stays owner-only"). Danger mode keeps its own path until VM-1929.
+- 2026-12-14 (task VM-1929, part 3 of VM-1754, owner 2026-12-13): **the danger switches leave `controllers.*`;
+  danger mode becomes the global controller's `allow_all` preset.** A preset's marker is `permissions_presets.<switch>`
+  = its expiry, next to `permissions` / `permissions_until` (one family for rights), replacing the six keys
+  `controllers.allow_approvals|allow_security_changes|allow_all` (+ `_until`). A marker is still needed: a preset's
+  keys cannot be told from the owner's own without one (the owner's existing values are skipped when a preset
+  writes), and the banner, `vibem config danger` and the rights table name the preset. Stored switches move once in
+  the startup config sweep, one notice per changed layer naming each switch (`config.migrated`): a timed one keeps
+  its time, an untimed one gets the 7-day window (presets always end, VM-1928), an expired one is dropped with the keys
+  VM-1928 wrote for it. A patch or imported layer still naming an old key has it dropped with a deprecation note
+  rather than refused, so older clients turning a switch off do no harm. Danger mode keeps its switch, window and
+  host node (and its separate keys: `danger_repos`, `danger_companion_*`, `danger_host_rules`,
+  `danger_changelog_path`); its window's implied `allow_all` is now written as that preset's keys for the global
+  controller only, ending at `danger_mode_until` (the later end wins when the owner's own `allow_all` preset is on),
+  so the config service's separate danger-mode path is gone. Danger mode's owner-level route grant (VM-472) is not a
+  permission capability set and stays its own rule. `vibem config danger on|off` and `POST /config/danger` keep their
+  shape.
+- 2026-12-14 (VM-1779): **simple / expert interface mode** is an owner preference (`ui_mode` in `GET|PATCH
+  /preferences`, SPEC §17.39), not a config key: it changes what the UI shows, never what the platform does, and every
+  device of the owner shows the same. A new install starts simple; installs from before keep expert through the data
+  migration `VM-1779-ui-mode` (an install with a project of its own and no stored choice), so nothing disappears for
+  an existing owner. Hidden pages are not blocked: links, Ctrl K and `?advanced=1` still open them, and a hidden tab,
+  board view or settings section stays listed while it is the open one. The switch sits next to the theme (sidebar
+  footer, phone ⋮ menu, More) — there is no separate profile page. A master without the field means expert.
+- 2026-12-14 (VM-1739, owner 2026-12-13, plan 01M9QTSKPQF564SDM6Y9Q358YV): **run time limits in one block; one
+  finish timeout.** Settings › Work cycle gets a Run limits block (it replaces the Time block) with every time limit
+  of runs and the cycle: `modes.<mode>.max_run_minutes`, the "Finish and stop" limit, `cycle.max_hours` (from the
+  Cycle block, VM-1723/1724), `cluster.slice_hours` (from Resources) and `review.stale_after_hours` (from Review and
+  merge). The config paths stay as they are — only the UI grouping moves. The finish limit becomes one value through
+  the per-mode `default` of Settings v2 (VM-1664): `modes` is a per-mode group limited to `finish_timeout_minutes`
+  (`keys`), so `modes.default.finish_timeout_minutes` stands for every mode a layer does not name and the settings
+  page shows one row plus exceptions; the run lengths stay per mode (their defaults differ on purpose) and are never
+  folded or compacted. The effective config keeps the flat `modes.<mode>.finish_timeout_minutes`, so readers are
+  unchanged. Migration: the startup config sweep compacts a layer that sets the same finish limit for every mode into
+  the default, with a line in that layer's notice; differing values stay as exceptions.
+- 2026-12-14 (VM-1770, owner 2026-12-13, plan 01M9QWVAB74TDS1DMEKH4WKP96): **MCP write calls a model can fix in one
+  more call.** The failed `create_task` / `create_memory` / `bulk_tasks` calls were made without the tool's schema
+  (Claude Code defers MCP tools behind tool search, which shows descriptions only), so the eight write tools models
+  use most carry a minimal example call in their description — the one place the 160-character description cap is
+  passed; it costs the lean controller set ≈ 120 tokens (budget 4.5k → 4.7k). Every `validation_failed` names the
+  exact path and what is expected there (required with its type, union types, enum values, the allowed keys of an
+  unknown one — also for bodies that would only drop it, once the call failed anyway); body schemas stay as strict
+  or lenient as they were. Controllers already file relayed owner requests with `source: owner` (VM-344; the refusals
+  were before it); the task's creation event now says `owner request relayed by <controller>` and `vibem task show`
+  prints `source: owner (relayed by …)`, while the actor stays the controller.
+- 2026-12-14 (VM-1917, second pass): **the node's steady heap climb was the repo map's outline cache.** The node keeps
+  one `RepoMapProvider` for its lifetime, caching each commit's outline (file → top-level symbols) for 32 commits. A
+  symbol came from `split('\n')` and a regex capture, which V8 keeps as a view into the file's whole text (substrings of
+  13 characters or more), so every cached commit pinned the source of every outlined file — ≈ 15 MB of this repo's
+  TypeScript (more as two-byte strings), files over 128 KiB in large-object space. Each run on a new HEAD (develop moves
+  with every merge) added one: the climb with active runs, flat while idle, matching the 2026-12-14 OOMs (old 604 MB,
+  large object 129 MB). The outline now holds copies (`ownString`) of the symbols, paths and commit, and keeps the last
+  8 commits. A unit test (`context-heap.test.ts`) measures it: 12 commits of 20 × 200 KB files retained 50 MB before,
+  under 5 MB now. The earlier fixes (pull-based output lines, the spooled git proxy, heap-site reports) stay.
+
+- **2026-12-14 — Node history follows `nodes.read`; a scope refusal names the capability (task VM-1942, owner request
+  2026-12-14).** `GET /nodes/:id/history` (`vibem node history`) was `nodes.inspect` with scope `O CG`, so the project
+  controller answering a node-leak request (VM-1917) got "owner only" although its role has `nodes.read`, and dev runs
+  diagnosing it could not read it either. The history holds only CPU, load, memory, disk, temperature and the agent's
+  RSS/heap — node state like `GET /nodes/:id`, no secrets or env — so it moves to `nodes.read` (every role by default,
+  scope `O C R`); the chat dataset `node_history` follows the same capability (account limits stay the owner's).
+  Node logs, inventory, devices and tools stay `nodes.inspect` (global controller): logs and inventory name other
+  projects' objects. A refusal by a route's scope now says which capability the role lacks
+  (`… (owner only; needs permission nodes.inspect)`, `details.capability`); an explicit deny answers 403
+  `permission_denied` as before. Partly revises the VM-815 entry above (history was listed with `nodes.inspect`).
+- **2026-12-14 — Every run reads the runs and jobs of its project; a run's given tasks are its own whatever their
+  type; runs attach files to the tasks they filed (task VM-1773, owner request 2026-12-13, plan
+  01M9QWVAB74TDS1DMEKH4WKP96).** Owner decision; it revises the VM-883 rule (Q3) that dev, test and merge runs read
+  only related runs: nine dev runs could not read the log of the failed run they were debugging. `runs.read` now opens
+  every run of the run's project for every role — list, show, transcript, system log, activity, the event stream —
+  and the project's jobs with their logs (`GET /jobs`, `/jobs/:id`, `/jobs/:id/logs` move from `runs.inspect` to
+  `runs.read`, scope `O C R`; global jobs stay the owner's and the global controller's). Other projects stay 403, an
+  explicit deny still closes other runs and jobs, transcripts and logs are redacted on write as for controllers, and a
+  transcript read by another run is still audited (`run.read`). A task in a run's `task_ids` is the run's own whatever
+  its type: `vibem next` offers it (it filtered own tasks by the run's kind, so a research run given a chore never saw
+  it, never started it, and its review failed with "cannot review a task that is ready"); start already passed.
+  `POST /tasks/:id/attachments` (`vibem task attach`) accepts a run token for its run's tasks and the tasks the run
+  filed (`created_by: run:<id>`), so a research run attaches screenshots to the bugs it filed.
+- **2026-12-14 — Integration roles and issue intake leave the settings groups; the `ai` role is dropped; the scans move
+  to Safety (task VM-1757, owner request 2026-12-13, plan 01M9QW370NAVRZRD0N71HAPJ2Y).** The global value of each
+  integration role is "Used for" on the card of an integration of its kind (repo host of new projects, registry for
+  project images, issue source, notification channel, default deploy target); a project's own choice stays in its
+  Settings › Integrations. The issue intake rules sit on the Trackers tab (platform) and in the project's Integrations
+  section. `security.secret_scan*` and `security.vuln_*` move from Advanced to Safety and isolation. Keys and API are
+  unchanged except `integrations.roles.ai`: no code read it when a run got its account (the account priority and each
+  account's allowed projects decide), so it showed `[]` while Claude and Codex served every run. It is removed from the
+  schema; the config sweep drops a stored value with a notice, and an AI integration is usable by a project's runs
+  (ops, MCP for agents) when it is enabled and allowed for the project — what the empty role meant before (VM-1255).
+- **2026-12-14 — The `research` and `design` permission roles are dropped; research and design work uses the dev role
+  (task VM-1890, follow-up of VM-1840).** Research and design tasks run as dev runs since VM-1839/1840, so no new run
+  had either role; only runs recorded in those modes before still resolved them. Kept as type-specific rights they
+  would have been the only per-task-type exception in permissions, and the owner's VM-1840 answer dropped every other
+  per-mode copy (network, MCP, skills, accounts, …) instead of adding type exceptions. So `PERMISSION_ROLES` loses
+  both, a run recorded as research/design and its permission stamp read as `dev`, and the config sweep drops a stored
+  `permissions.research|design` / `permissions_until.research|design` with a notice pointing at `permissions.dev`
+  (an empty document goes silently). One right changes: `inbox.read_project` (VM-883) was open to research and design
+  runs; dev runs of those tasks see their own and task-linked inbox items like other dev runs (an owner who wants more
+  sets `permissions.dev`). Their task rules stay by kind (VM-880 filing as backlog, VM-885 starts of their type, path
+  guard, harness). Integration `run_modes` had already lost research/design in VM-1904.
+- **2026-12-14 — A guard hit pauses the run and asks its controller instead of stopping it (task VM-1763, owner
+  request 2026-12-13, plan 01M9QW71RGHG8K842HC4YFED4R).** Seven runs were stopped or cut short by guards. Now a
+  running run's first hit of a guard (`api_calls` or a creating guard it cannot raise itself) pauses it:
+  `stamps.guard_hold`, calls of that kind (`api_calls`: every call) answer 429 `guard_exceeded` with `paused: true`, the
+  run is told to go on with work that needs none of them, and the project controller decides with `vibem guard decide
+  <run> raise <n>|end -m "<why>"` (`POST /runs/:id/guards/decide`, right `runs.stop`): raise once up to twice the
+  limit (four times under `guards.level: loose`), or end cleanly through the soft stop (handoff, push). Owner-only
+  holds — `guards.level: strict`, controller/chat sessions, or no controller to ask — go to the owner as one health card
+  with Raise (twice the limit) / End; the owner may raise up to ten times on the API. Unanswered within 15 min
+  (`GUARD_HOLD_MS`, a constant rather than a key: the settings page stays as small as VM-1758 wants) the run ends
+  cleanly, never by a hard kill. The card (`guard-hold:<run>`) shows the outcome. A decided guard hit again falls back
+  to the earlier rules (`api_calls` soft stop, creating calls refused); `stop_after_refusals` is unchanged.
+- **2026-12-14 — Same-day pre-releases get `X.Y.Z-nightly.YYYYMMDD.N` (task VM-1949, owner request 2026-12-14).**
+  Since VM-1588 a second main push on one day got only `sha-<short>`, `main` and `nightly`: no dated tag, no
+  pre-release, so masters saw no update and install.sh could not pick it. Now the first main push of a day keeps
+  `X.Y.Z-nightly.YYYYMMDD` and later ones get `….YYYYMMDD.1`, `.2`, … (one above the highest of the day on GitHub;
+  `scripts/image-release.mjs`), each with its image tags, git tag, build stamp and GitHub pre-release. Existing tags
+  stay immutable; a re-run of a commit republishes its own tag of the day. Semver puts `.N` after the day's first and
+  before the next day's (numeric N), so the update check, install.sh (`ver_gt` now compares pre-release parts like
+  semver), `vibem self-update` and the 14-nightlies retention (each `.N` counts) need no other rule.
+- **2026-12-14 — Refusals during a guard hold count towards `stop_after_refusals` (task VM-1951).** After VM-1763 a
+  creating-guard hit paused the run and the paused refusals no longer counted, so the opt-in loop stop never fired (a
+  scripted session that ignores the pause kept calling until it ended by itself). Refused creating calls during the hold
+  now count like any refused creating call; the one that completes the loop settles the hold (`end` by `system`) and
+  stops the run. `api_calls` holds are unchanged (an `api_calls` hit trips only once the guard was decided).

@@ -1,6 +1,6 @@
 import { filtersOf, projectCreatorActor, routes, type Project, type ProjectAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
+import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { ownerOnlyDetails } from '../auth/owner-only-call.js';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
@@ -50,7 +50,7 @@ export function registerProjectRoutes(
     const trusted =
       principal?.grant?.kind !== 'owner' &&
       restricted &&
-      ownerOrAllowAll(request, 'project created', 'projects.create');
+      ownerOrPermitted(request, 'project created', 'projects.create');
     if (principal?.grant?.kind !== 'owner' && !trusted) {
       for (const r of body.repos ?? []) {
         if (r.credential)
@@ -122,8 +122,9 @@ export function registerProjectRoutes(
         // project; checked before the owner is asked to confirm. Anything else is owner-only, like the scope's 403.
         validate: ({ params, request }) => {
           const grant = request.principal?.grant;
-          if (!grant || grant.kind === 'owner' || controllerUnderAllowAll(request)) return;
+          if (!grant || grant.kind === 'owner') return;
           const project = load(params.id);
+          if (controllerPermitted(request, 'projects.delete_own', project.id)) return;
           const own = projectCreatorActor(project.created_by) === actorOf(request.principal);
           const disposable = project.kind === 'workshop' || project.status === 'archived';
           if (own && disposable) return;

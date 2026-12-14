@@ -294,14 +294,14 @@ one project.
   as a copy at `/tmp/vibem-repo-setup.sh`, once per node, project, hash and run user kind (`<project>.repo-user|root.sha256`:
   a root run runs a version again that only a user run ran). System steps of non-root projects go into the project
   config `host_root_setup` (shell text, ≤ 20 000 chars, default none): owner-only without exception — controllers and
-  runs get 403 even with `controllers.allow_security_changes` on —, never a repo file; the master sends it with host
+  runs get 403 even with the `allow_security_changes` preset on —, never a repo file; the master sends it with host
   runs (`run.start.host_root_setup {script, sha256}`) and the node runs it as root (`0:0`) in `/`, without the run's
   mounts, secrets or files, once per node and hash for all projects (`<data>/runtime/host-setup/root/<sha256>.ok`).
   Each execution is reported with the run's `tools` step (`run.step.root_setup {sha256, ok, exit_code}`) and audited
   by the master as event `run.root_setup`. Order before the session: root setup, `host_setup`, the repo script; the
   first failure fails the run (`host root setup script failed (exit N): …`, `.vibemachine/setup.sh failed (exit N): …`).
 - **Full machine access** (decision 67, task VM-36): owner-only project config `full_access` (default false; never
-  writable by controllers or runs, not even under `controllers.allow_all`) and node setting `runtime.allow_full_access`
+  writable by controllers or runs, not even under the `allow_all` preset) and node setting `runtime.allow_full_access`
   (default false, owner-only: a controller's `PATCH /nodes/:id` touching it → 403). A full-access project's runs are
   placed only on nodes that allow it (others: `full machine access not allowed (node setting
   runtime.allow_full_access)`; none → 409), and a node that stopped allowing it between queueing and dispatch makes the
@@ -440,7 +440,13 @@ one project.
   image passes `--report-exclude-env`), and a report written since the marker makes it a `crash` with the event, the
   heap used of its limit, the biggest heap spaces, RSS and the report's path; every report is stripped of its
   environment and made 0600, the newest three are kept. No heap snapshots: one needs about ten times the used heap,
-  which in a 512 MB node container turned the V8 abort into a cgroup OOM kill with an empty snapshot. The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
+  which in a 512 MB node container turned the V8 abort into a cgroup OOM kill with an empty snapshot. The report has no
+  JS stack on a fatal OOM, so it never names the retainer (VM-1917): the node runs V8's sampling heap profiler for its
+  whole life (one sample per 512 KiB allocated, dropped when its object is collected) and, when the live heap crosses
+  50, 65 or 80 % of the heap limit (each once until it falls 15 points below), logs the live heap by allocation site
+  (innermost frame ← first frame of the node's own code) and writes `heap-sites.<time>.json` (top 30, newest three
+  kept); a fatal report's `crash` detail then names the top three sites of the last file (`VIBEM_NODE_HEAP_SITES=0`
+  turns it off). The node logs it and sends it once, in the process's first hello (`previous_exit {cause, at, detail}`);
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
   whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
@@ -695,7 +701,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.
   **Proxy load (task VM-857).** Fetch requests and answers are piped both ways with backpressure (never a whole pack in
   memory; pushes alone are held, as above). *Amended by VM-1716:* a fetch's pack answer (`POST …/git-upload-pack`) is
-  first read from the upstream at full speed into memory, at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
+  first read from the upstream at full speed into a spool (the first 4 MiB in memory, the rest in a 0600 temp file
+  under `<data>/tmp/git-proxy`, cleared at start and removed after each answer: VM-1917, concurrent clones held whole
+  packs in memory), at most `VIBEM_GIT_PROXY_SPOOL_MB` (96 MiB) and 60 s, and
   sent again up to 3 times when the upstream cuts it short; a bigger or slower pack streams as before from that point.
   A cut of a streamed answer ends the client's answer at once (git fails instead of waiting); `VIBEM_GIT_PROXY_SPOOL_MB=0`
   streams every pack. The tries and the spooling together end 60 s after the first try. A fetch's upstream that sends
@@ -749,6 +757,13 @@ naming the existing key; a run repeating the same title within 10 minutes (`DUPL
 The owner and controllers get 409 `possible_duplicate` with the candidates and confirm with `allow_duplicate`
 (`--allow-duplicate`, the task form's "Create anyway"). Bulk create ops are checked against each other too. Internal
 creates (merge tasks, retrospectives, automations, webhooks) skip the check. `duplicates.enabled: false` turns it off.
+**Red tests filed twice (VM-1898):** a `bug` or `test` task from a run or controller is also compared with open tasks,
+tasks in `review`/`verified` and tasks done in the last 72 h (their fix may not be on the merge branch yet) by the tests
+it names — test file names (`x.test.ts`, `x.spec.ts`, without directories) and quoted test titles — and, without a
+shared test, by a title similarity of 0.6 to another bug/test task. Candidates refuse the create with 409
+`similar_tasks` listing them (status and the shared test); the caller notes the existing task (`vibem task note`) or
+repeats with `not_duplicate: true` (`--not-duplicate`) for a different failure. The owner is never asked. The dev and
+test run prompts say to search first: a red test whose fix is open, in review or done is no new bug.
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
 inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.
@@ -988,6 +1003,27 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   happened = no item (open items alone are not news). Low urgency, not blocking, option `read` (the default); it
   resolves itself after 24 h (`auto_resolve_at`; resolved, not expired) and a new digest resolves the previous unread
   one. `notifications.digest_inbox: false` turns it off (only the push digest of task 87 remains).
+- **Weekly report per project** (task VM-1778): once a week each active project (status `active`, not internal, not
+  in the trash, not dormant) gets one inbox item of type `report` in plain language, built by code from its tasks,
+  milestones, artifacts, usage, memory and inbox (no provider usage): **Done** — tasks finished in the 7 days before,
+  grouped by milestone in milestone order with its progress (finished milestones marked), tasks without one last;
+  **Next** — the next open milestone with its progress, tasks in progress, in review, then ready by priority; **Stuck**
+  — blocked tasks with why (the open blocked item or question on them, else the first handoff line), waiting tasks with
+  what they wait on, tasks their run profile holds back (`run_wait`), and how many of the project's items wait for the
+  owner; **Spend** — the project's provider cost of the week against the week before with the change in percent
+  (tokens when the usage has no price); **Decisions** — memory decisions added in the week; **Screenshots** — the UI
+  shots (task VM-1777 names, the test run's or the dev run's after shot, desktop first, one per task and screen, at
+  most 8) of the done tasks as artifact links the inbox shows as thumbnails. Due at `notifications.weekly_report.day`
+  and `.time` (owner timezone); inside the quiet hours it waits until they end; a master down at that minute catches up
+  later the same day; one per project and report day (`dedup_key` `report:<project id>:<YYYY-MM-DD>`). A project with
+  nothing done, decided, spent or stuck gets none. Low urgency, option `read` (the default); resolves itself after 7
+  days and the project's next report resolves the previous unread one. A calm push deep-links to it on the channels of
+  the `digest` route. `notifications.weekly_report.enabled: false` turns it off; in a project layer for that project
+  only (day and time are read from the global layer). `notifications.weekly_report.summary: controller` (task VM-1939,
+  default `off`; a project layer may set it) also sends the report into the project controller's session (through
+  its delivery; skipped, not held, while the controller is at its usage limit: `controllerSend` `skip_if_limited`,
+  messages held already stay held) with the ask to add two or three plain sentences to the item with
+  `vibem inbox say <id>`; one controller turn per project and week, nothing when off.
 - **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
   /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
   that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,
@@ -1562,8 +1598,10 @@ login; the account is usable only on the nodes in `nodes[]`). Implemented in tas
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
-controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id` (`system`
-= written by VibeMachine, e.g. a generated run summary; task 301).
+controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id,
+reviewed_at` (`system`
+= written by VibeMachine, e.g. a generated run summary; task 301). `run_summary` entries are the summaries of
+controller sessions and chats only: dev, test, merge, research and design runs keep theirs on the run (VM-1925, below).
 - `decision` = ADR (what, why, alternatives, who).
 - **Current, superseded, stale** (task VM-1595). Run prompts (relevant memory, the controller's "Recent decisions")
   and default lists hold only *current* entries. *Superseded* = replaced by a newer entry (`superseded_by`). *Stale* =
@@ -1578,6 +1616,37 @@ controller|system), created_at, superseded_by, stale_at, stale_reason, keep, unt
   (`stale: false`, which also sets `keep` so it stays current); runs cannot. Durable decisions linked to the task that
   made them are written with `keep` (`vibem memory add --keep`); one-off ones carry an expiry (`--until 2026-12-31`,
   `--until VM-12`).
+- **New decisions offer to supersede similar ones** (task VM-1765). Adding a decision answers with up to 5 *current*
+  decisions most like it (`similar`: any of its meaningful words in their title, tags or body, bm25-ranked, the title
+  weighing most; the ones it superseded left out), so contradicting decisions do not stay current side by side. The CLI
+  prints them with the command that retires them (`vibem memory supersede <new> <old>…`, `POST
+  /memory/:id/supersede`: the same right as `supersedes`, so runs may; VM-1938); the MCP
+  `create_memory` answer carries them; the web's new-decision dialog lists them as **Supersedes** checkboxes while
+  the draft is typed (`GET …/memory/similar`, `vibem memory similar "<title>"`). `supersedes` takes one id or a list
+  (`--supersedes` repeatable); the entry page lists what an entry superseded (`filter[superseded_by]`).
+- **Facts expire unless kept** (task VM-1764). A fact names the end of its truth in its text ("until VM-237 is
+  deployed", "before VM-109's proxy fix", "once VM-225 is on prod", also "till"): on add without `until` or `keep`,
+  the first such task of the project that is still open becomes its `until_task_id`, so it goes stale when that task is
+  done (the platform cannot see every deploy; a task already done is skipped and the review clock below judges the
+  fact). Every other fact without `keep` or an expiry is on a *review clock*: it goes stale (`not confirmed for N
+  days`) `memory.fact_review_days` (default 30; empty = never) after it was written or last confirmed
+  (`reviewed_at`). A run, a controller or the owner confirms it with `POST /memory/:id/confirm` (`vibem memory confirm
+  <id>`, the Memory page's Confirm): the clock restarts, and a fact that aged out is current again. `vibem memory
+  review` (`?review=1`, the Memory page's "Due for review" filter) lists the facts that go stale within 7 days, soonest
+  first; once a week each project with such facts gets one notice (`dedup_key` `memory-review:<project id>`) listing
+  them with the ways to keep (`confirm`, `set --keep`) or retire (`set --stale`) each. Facts that existed before
+  VM-1764 start their clock at the upgrade.
+- **Retention** (task VM-1926). Only the newest `memory.controller_summaries` (default 10) controller session
+  summaries of a project (`run_summary` tagged `controller`) stay current; older ones go stale (`older than the newest
+  N controller summaries`) when a new one is written, memory is listed or the daily `gc` job runs. Retired entries
+  (superseded or stale) are deleted `memory.retired_delete_days` (default 90; empty = keep) after they were retired
+  (stale: `stale_at`; superseded: when the entry that replaced it was written) by the daily `gc` job; an entry left
+  behind that was superseded by a deleted one is marked stale (`its newer entry was deleted`) so it does not turn
+  current again. `vibem memory prune --kind <k> [--older-than <days>] [--stale] [--dry-run]` (`POST
+  /projects/:id/memory/prune`, owner and controllers) is the one-shot cleanup: it lists what it selects first
+  (dry run by default in the API), never the current project state; a controller's real delete asks the owner once
+  (`confirmation_required`, then the master runs it on approval). Each deletion is one `memory.pruned` event per
+  project (counts by kind, the first 200 ids and titles) in the activity log.
 - Lanes write no memory (VM-1595): a lane's justification lives on the lane and in its `lane.opened` /
   `lane.updated` events, its close reason in `lane.closed`.
 - `state` = one compact "project state" document, regenerated by the controller every N runs or on demand.
@@ -1602,7 +1671,8 @@ retention is config `history.retention_days` (default: tasks 90 days, everything
 it never removes an entity's newest record, its current version, which revert and undo by actor restore (VM-1289).
 
 ```yaml
-modes:
+modes:   # Settings › Work cycle › Run limits (VM-1739) with cycle.max_hours, cluster.slice_hours, review.stale_after_hours
+  default: { finish_timeout_minutes: 30 }   # "Finish and stop" ceiling: one value; a mode's own value is an exception (VM-1739)
   dev:   { max_run_minutes: 120 }
   test:  { max_run_minutes: 60 }
   merge: { max_run_minutes: 30 }
@@ -1642,9 +1712,10 @@ sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/ch
 limits:
   on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
+  pacing: true                   # near a window's limit: one dev run, L tasks wait, cheapest cell for S/merge/test (VM-1809)
   # which account a run gets is the account's priority, then headroom (§9, VM-1728); account_order, account_strategy,
   # accounts.<mode> and reserved_accounts migrate away with a notice
-budget: { daily_usd: null, per_run_usd: null }
+budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_cost_outlier: × the size's median, null = off (VM-1748)
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
@@ -1657,7 +1728,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
-# Per-mode groups (run_as, runtime, network, placement, guards.run; per item kind
+# Per-mode groups (run_as, runtime, network, placement, guards.run, modes for finish_timeout_minutes only; per item kind
 # inbox.auto_resolve_minutes without assumption, VM-1685) take a
 # `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
 # not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
@@ -1679,7 +1750,8 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { publish: { webhook: https://ci.lan/hooks/publish, secret: PUBLISH_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
+controllers: { danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger mode and its workspace (decision 51, VM-471; VM-1929): owner-only, danger_mode on only via POST /config/danger with the owner password, always timed (at most 24 h), audited, red UI banner while on; while on it is the global controller's allow_all preset for its window (§10); danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
+permissions_presets: { allow_approvals: null, allow_security_changes: null, allow_all: null }   # danger presets that are on in this layer: switch → expiry (VM-1928/VM-1929, §10 "Danger switches are permission presets"): set only via POST /config/danger with the owner password (default 60 min, at most 7 days), auto-revert, audited, red UI banner while on; on, the preset writes allow keys with permissions_until into permissions.<controller role> of the layer and this marker names them (no check reads it); allow_all also opens workflow.* and owner-only routes/actions except the owner-only capabilities (VM-290; never controllers.*, host_root_setup); config changes a preset allowed are audited `(controller under <switch>)`, `data.under_switch`; the old controllers.allow_* keys are migrated at start with a notice (VM-1929)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -1689,7 +1761,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { urgent_bypass_quiet: true, approvals: { webpush: true, ntfy: true, telegram: true, slack: true }, digest: "08:30", digest_inbox: true, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693; routes = the notification table, a channel is on where a row names it, VM-1734)
+notifications: { urgent_bypass_quiet: true, approvals: { webpush: true, ntfy: true, telegram: true, slack: true }, digest: "08:30", digest_inbox: true, weekly_report: { enabled: true, day: mon, time: "09:00", summary: off }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693; routes = the notification table, a channel is on where a row names it, VM-1734)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -1729,7 +1801,10 @@ a list became empty or a setting was cleared gets one low-urgency `health` item
 **Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
 agents, cadence — titled "Work cycle", VM-1646 —, limits, safety, resources, tools, schedule, notifications, interface,
 retention, advanced), an optional subgroup (`SETTING_SUBGROUPS`; the Work cycle section's Cycle, Tests, Dev,
-Parallelism, Time, Review and merge, Stalls and housekeeping, proposal VM-1592 §7 — prompt builder keys with a
+Parallelism, Time, Review and merge, Stalls and housekeeping, proposal VM-1592 §7; the retention group, titled
+"Storage and retention" (VM-1737), in Retention — activity log, entity history, transcripts, deleted projects,
+workshops, each row with what it holds now from the owner-only `GET /system/storage/use`, global settings only —,
+Backups and Updates — prompt builder keys with a
 subgroup show there as well as in Prompt builder), Basic vs Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,
 select, slider, duration, chips, model, secret, json, …) live in `packages/shared/src/config/meta.ts`
 (`SETTINGS_META`, keyed by path patterns where `*` matches one segment; `settingMeta(path)`, `settingsIndex()`).
@@ -1741,7 +1816,10 @@ dangerous are `risk: dangerous` (security-gated keys at least `careful`), and th
 SettingField.tsx`) driven by that metadata: switch; ≤ 4 options segmented, more a dropdown; slider + number with unit;
 duration (amount + min/hours/days + quick picks); time and time-window pickers (a list of windows for
 `schedule.work_windows`); cron with a human preview; chip editors (fixed options as toggle chips); vault secret picker
-with inline create; provider, model (suggestions per provider, any id may be typed), effort (the levels the key's
+with inline create; provider, model (suggestions per provider, any id may be typed; the suggestions are exactly the
+providers' current models, `MODEL_CATALOG`, and the models they retired are `RETIRED_MODELS`, both in
+`packages/shared/src/config/controls.ts` (VM-1725): a field, a controller `/model` or a saved config layer (the patch
+answer's `warnings`, `<path>: <id> is retired (…) — use <model>`) that names a retired model gets a notice), effort (the levels the key's
 provider accepts), account (ordered list), node, project and timezone pickers; records/rule lists show a summary and
 open as JSON only behind "Edit as JSON". A nullable key whose control cannot be empty gets an on/off switch (off =
 `null`, shown with its `nullLabel`). Values are checked inline against the key's zod schema (`validateSetting`,
@@ -1759,6 +1837,22 @@ Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
+
+**Run access ladder (task VM-1755, owner plan 2026-12-13).** Settings › General › Safety and isolation (global and
+project) leads with one "Run access" control: **container** (default) → **+ Docker in runs** → **+ test machines** →
+**host access** → **full access**, one line per step saying what runs can then do. The ladder is a view over today's
+keys, not a key of its own (`packages/shared/src/config/run-access.ts`): a step is a fixed set of values of
+`docker_in_run.enabled`, `test_machines.enabled`, `runtime.<dev|test|merge>` and `full_access` (each step keeps the
+ones before it on; host access sets every mode's runtime to `host`; full access adds `full_access`), picking one
+stages those values for the page's Save bar, and a layer's step is the highest one its keys reach, values off the
+ladder named as exceptions ("test and merge runs in containers"). The other run-access keys (`run_as.<mode>`,
+`docker_in_run.mem_limit_mb`, `host_setup`, `host_root_setup`, per-mode runtimes) are its details, the usual setting
+rows under a disclosure (a `?setting=` link to one opens it); they leave the group's generic rows. Steps that turn an
+owner-only key on (test machines, full access) ask first; every node-gated step names the node setting it needs
+(`runtime.docker_in_run`, `runtime.allow_test_machines`, `runtime.allowed_runtimes` with host,
+`runtime.allow_full_access`) and how many nodes have it. Who may write each key is unchanged (config service: test
+machines, full access and the host root setup script stay the owner's). No stored value changes, so nothing is
+migrated (assumption recorded on VM-1755).
 
 **Retired settings (task VM-1601, workflow v2, owner 2026-12-11; proposal VM-1592 §4.4, §6).** Gone:
 `alternation.test_every_runs`, `alternation.review_gate` (the cycle gate is always on, §6.2) and
@@ -2385,6 +2479,44 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   - Test runs get `## e2e specs the dev handoffs name — run them besides the full suites` in their context: every
     `*.spec.*` / `*.cy.*` file named in the whole handoff of the run's task and its review queue, with the naming
     tasks (`handoffSpecs`, `packages/master/src/runs/context.ts`).
+- **Verification level** (task VM-1756, owner 2026-12-13, settings round 3). `verification.level`
+  (`quick | standard | thorough`, default `standard`) is the one baseline for how strictly work is checked; the path
+  map (VM-1745) adds checks by touched path and a task's `verification` field (VM-1746) adds the task's own. Its preset
+  (`VERIFICATION_PRESETS`, `packages/shared/src/config/schema.ts`) sets four keys:
+
+  | Key | `quick` | `standard` | `thorough` |
+  |---|---|---|---|
+  | `prompt_builder.dev.verification` | `minimal` | `targeted` | `full` |
+  | `prompt_builder.dev.ui_checks` | `off` | `changed_pages` | `changed_pages` |
+  | `prompt_builder.test.verification` | `queue` | `full` | `full` |
+  | `prompt_builder.test.may_write_tests` | false | true | true |
+
+  `standard` equals the built-in defaults. The verification keys (`VERIFICATION_KEYS`: those four plus
+  `prompt_builder.dev.subagents`, `prompt_builder.test.focus`, `require_test_verification` and
+  `merge.pre_gate.*`, which keep their defaults at every level) are the level's exceptions: a key a layer at or below
+  the level's layer sets wins (`resolveConfig`); one set only above it (the global layer under a project's level)
+  follows the level and reads as a default. Settings › Work cycle shows the level first in its Verification block and
+  of the keys only those a layer sets, a pending edit or a deep link; "Show all verification settings" lists every
+  one. Migration: once, as the data migration `VM-1756-verification-level` (not at every read like retired keys —
+  the keys stay valid, and an exception set later stays one; `verificationLevelOfLayer`), a stored global or project
+  layer that sets preset keys but no level gets the level that needs the fewest exceptions, counting a key it does not
+  set as its `standard` value (a tie keeps `standard`, and nothing changes); keys equal to the preset go into the
+  level, the others stay as exceptions, and a key the layer did not set but the level would change is set to its old
+  value — e.g. a layer with `prompt_builder.dev.verification: full` becomes `verification.level: thorough`. A project
+  whose effective preset keys would still change (a global level over its keys, or its level over the global's) gets
+  them pinned as its exceptions; one notice lists every change. Project templates set `verification.level: standard`.
+
+- **Checks by touched path** (task VM-1745, owner 2026-12-13; tasks came back because the dev run tested only the
+  files it changed while the change broke a wider suite). `verification.paths` (project or global, default empty) is a
+  list of `{paths: [globs], commands: [unit commands], e2e: [specs]}`; paths match like `merge.pre_gate.shared_paths`
+  (a file, a directory ending in `/`, `*` within a folder, `**` across folders). Dev runs get the map as a prompt block
+  ("Checks by touched path", also under an owner-edited dev prompt): run the commands of every rule the branch diff
+  touches before `vibem task review` and list them in the handoff. `POST /tasks/:id/review` with `integrate` answers
+  `required_checks {commands, e2e, missing}` for the paths the task's merges recorded; `missing` = required commands no
+  shell command of the run's transcript contains (Claude `Bash`, Codex command executions; the transcript can lag a
+  few seconds), and `vibem task review` prints them as a warning — nothing is refused. Test runs get a context block
+  with, per task they verify, the commands and e2e specs its merged paths need. Settings › Work cycle shows the map
+  (JSON) under the verification level; it adds to the level and a task's own `verification` field (VM-1746).
 
 #### 6.3.2 Rules (task VM-1735, owner request 2026-12-13)
 What runs are told besides the built-in prompt lives in one place per layer: **Settings › Rules** (global, every
@@ -2542,6 +2674,14 @@ dev|test|merge] [--global]`.
   (the hold end is the time the oldest spend leaves the window). Answering `continue` allows runs for 24 h; dismissing
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
+- **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
+  (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
+  of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and
+  attempts per task with a cost, and the project's median cost of done tasks per size (S/M/L). A task costs an
+  **outlier** when its cost passes `budget.task_cost_outlier` (default 3, null = off) × the median of its size; a size
+  needs at least 5 done tasks with a cost for a median. Board cards and the task page show cost and attempts and mark
+  outliers. After every work run ends its tasks are checked: an outlier task gets one low-urgency `notice` for the
+  owner (dedup key `task-cost:<task id>`, never a second one for the task, even after the first was answered).
 - **Failure diagnosis** (task VM-1022, owner 2026-12-06; config `failures.auto_diagnose` `act` (default) | `notify` |
   `off`; at most 6 per hour, `DIAGNOSES_PER_HOUR`, a setting until VM-1601; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
   the owner to find in the morning digest. These count: a run that ended `failed` or `lost` (not `stopped`, `limited`
@@ -2999,8 +3139,17 @@ event's `data.placement`.
   projects whose dev runs may use the account, each at its expected cost by size: the median of the project's last dev
   runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
   `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
-  without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
-  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  without a capacity estimate or a reported utilization. **Limit pacing (VM-1809, `limits.pacing`, on by default, per
+  project):** a subscription window is *tight* when its forecast at the current pace (the Usage page's `forecast`)
+  runs out before its reset. While every account the project's dev runs may use (its dev provider's, enabled, not
+  invalid, serving dev runs; one at its limit is the limit policy's and not counted) is tight — an API-key account or
+  one window with room lifts it — (1) the scheduler starts one dev run at a time for the project (refusal `limit
+  pacing: <account> 5h window runs out about <time>, before its reset at <time>: one dev run at a time`), (2) dev runs
+  take no L task until the reset (`tasks/next` explains `<key> (size L) waits for the window's reset: limit pacing:
+  …`; a run's own task is not taken away) and (3) merge and test runs and dev runs of an S task take the cheapest
+  model (by price) among the provider's `models.dev|test|merge` cells when it is cheaper than the rules' choice; a
+  lane model, run profile or task `model_override` still wins and the provider never changes (that is the limit
+  fallback's). The run's `model_reason` says `limit pacing: …: the cheapest cell models.<row>.<provider>`. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
   window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
   one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
   (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the
@@ -3084,31 +3233,69 @@ event's `data.placement`.
   controller transcript carries it; only the owner reads it (`GET /inbox/:id/secret`, the inbox's "Show the line"),
   and it is deleted when the item closes (answered, resolved or expired). Project controllers and runs get 403, also
   under `allow_all` (both routes and the secret read stay on the never-list).
-- **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
-  owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
-  the global config for the global controller — the controller also passes owner-only API routes and the opened inline
-  owner checks, as the owner would. A project controller stays confined: owner-only routes only for calls that target
-  its own project. Opened inline checks: repo add/update with a provider remote, a credential or mirrors (the repo
-  gets provider access like the owner's), project create with a git provider or repo credentials/mirrors, global
-  schedules (global controller), starting a run anyway (`force`). **Never**, even with the switch on (shared
-  `ALLOW_ALL_NEVER_TAGS`/`ALLOW_ALL_NEVER_OPS`): routes tagged `auth`, `tokens`, `secrets`, `accounts`, `terminals`,
-  `browsers`, `push`, `preferences`; the danger switches (`setDangerSwitch`, `controllers.*`), `host_root_setup` and
-  the node's full-access settings (decision 67); wiping node accounts; provisioning and join tokens (root on new
-  machines); the owner's conversation with sessions (take over/release, controller and chat messages, `inputRun`,
-  editing others' queued inputs); pasting secret values; anything that writes as the owner (task/memory `source`
-  stays `controller`, inbox answers stay the controller's). Destructive calls keep the 409 `confirmation_required`
-  flow unless `controllers.allow_approvals` is on too. Run, node and join tokens never get it. Every call or action the
-  switch allowed is audited as event `controller.allow_all` (`summary` ends `(controller under allow_all)`,
-  `data.switch`, `data.operation`, `data.target_project`), config changes as `config.changed` with `data.under_switch`.
-  Under the switch the vibem MCP `tools/list` (HTTP endpoint) of a controller also lists the opened tools; the stdio
-  server lists by token scope only (calls still go through the API). Routes outside the registry (WebSocket, git
-  smart-HTTP proxy, `/metrics`) are not opened. Tests: `packages/master/test/allow-all-routes.test.ts`.
+- **Danger switches are permission presets** (task VM-1928, part 2 of VM-1754; decision 51, VM-264/VM-290 kept as
+  rules): `allow_approvals`, `allow_security_changes` and `allow_all` are named, time-boxed presets over
+  `permissions.<role>` (§12 "Permissions"). Turning one on (owner password, `POST /config/danger`, `vibem config
+  danger on <switch>`, Settings › Danger zone; default 60 min, at most 7 days — "until turned off" is that longest
+  window, a preset always reverts) writes, in the same layer and the same audited write, `allow` keys with a
+  `permissions_until` of the switch's expiry: on the global layer for `project_controller` and `global_controller`, on
+  a project layer for that project's controller only. Turning it off, an owner patch clearing
+  `permissions_presets.<switch>` and the 30 s sweep at its expiry remove them (an expired key stops counting at once
+  anyway). `permissions_presets.<switch>` (its expiry; VM-1929 moved it out of `controllers.*`) is the preset's marker
+  (banner, `GET /config/danger`, Settings › Danger zone with the expiry, the rights table's source) and names its keys:
+  same layer, `allow`, expiry equal to the marker. Only `POST /config/danger` sets it (a patch or revert may only clear
+  it); like `permissions*` it is a strict owner key. A capability the layer already sets for the role (exact
+  key, group wildcard or `*`) is left as the owner set it; two presets granting one capability keep it until the later
+  expiry. Enforcement reads only permissions — the route guard (an explicit allow opens a route past its scope), the
+  inline owner checks, the config service and the inbox service; no check reads the switches. What each grants:
+  `allow_approvals` → `inbox.approve`, `safety.gate_approve`; `allow_security_changes` → `config.write_security`,
+  `safety.gates_edit`, `safety.approval_channels`; `allow_all` → those three, `config.write_workflow` (`workflow.*`),
+  the inline checks it opened (`repos.edit`: repo credentials, mirrors and remotes; `runs.start`: start anyway with
+  `force`; `projects.delete_own`: deleting a project it did not create; global controller also `schedules.edit`:
+  global schedules, `projects.create`: projects with a git provider or repo credentials) and the capability of every
+  owner-only route off the never-list (`allowAllOpens`; every such route has one: `repos.admin`, `repos.known_hosts`,
+  `integrations.create`, `runs.chat_requests`, `inbox.triage`, `inbox.needs_me`, `tasks.lookup`, `tasks.gate_report`,
+  `tasks.quarantine`, `projects.export`/`trash`/`admin`/`promote`, `system.backups`/`admin`, `config.transfer`, …); a
+  project controller gets only capabilities whose owner-only routes all name a project object in their path, so the
+  route guard keeps it in its own project. `allow_all` and `allow_approvals` on together add
+  `safety.skip_confirmations` (destructive calls without the 409 `confirmation_required`, until the earlier expiry);
+  otherwise destructive calls keep the confirmation flow. **Never**, by any preset or layer: the owner-only
+  capabilities (catalog `ownerOnly`, §12) — sign-in, sessions and the password (`owner.sessions`), API tokens
+  (`tokens.manage`), secret values and the vault (`secrets.*`, `inbox.secret_answer`), provider accounts (`accounts.*`,
+  wiping node accounts), owner shells and browsers (`owner.terminals`, `owner.browsers`), the owner's devices,
+  notification tests and preferences (`owner.devices`, `owner.preferences`), provisioning (`owner.provisioning`,
+  `nodes.join`), the owner's conversation with sessions (`owner.conversation`) and the danger switches
+  (`safety.danger_switches`, `controllers.*`, `permissions_presets`); also `host_root_setup`, full access and `permissions*` (strict owner
+  keys), pasting secret values, writing as the owner. Run, node and join tokens never get a preset. Every owner-only
+  call or action a preset's key let through is audited as `controller.allow_all` (`summary` ends `(controller under
+  allow_all)`, `data.switch`, `data.operation`, `data.target_project`), config changes as `config.changed` with
+  `data.under_switch` naming the preset. The vibem MCP `tools/list` of a controller lists the opened tools while
+  `allow_all` is on; the API decides each call. Routes outside the registry (WebSocket, git smart-HTTP proxy,
+  `/metrics`) are not opened. Differences from the switches before VM-1928: a project layer's switch no longer lets
+  the global controller write that project's security keys (the global preset does); a project controller no longer
+  gets an owner-only route that names its project only in `?project=` or the body (none it needs). Tests:
+  `packages/master/src/auth/presets.test.ts`, `packages/master/test/scope-matrix.test.ts` ("allow_all preset × route":
+  the preset opens exactly the routes the switch opened; "never-list × a layer allowing everything"),
+  `packages/master/test/allow-all-routes.test.ts`, `packages/master/test/danger.test.ts`.
+  **Migration** (task VM-1929, part 3 of VM-1754): the startup config sweep (`sweepConfigLayers`,
+  `packages/master/src/config/danger-migration.ts`) turns a stored layer's `controllers.allow_approvals` /
+  `allow_security_changes` / `allow_all` (+ `_until`) into the preset — global and every project layer —, removes the
+  old keys and adds one line per switch to that layer's migration notice (one low-urgency notice per changed layer,
+  `config.migrated`): on until a time → the preset until that time; on "until turned off" → the preset for its longest
+  window (7 days from the migration); expired → removed with the keys VM-1928 wrote for it; stored off → removed. A
+  patch or imported layer that still names an old key has it dropped (`deprecated`, `migrateConfigLayer`). Tests:
+  `packages/master/test/danger-migration.test.ts`.
 - **Danger mode** (`controllers.danger_mode`, owner request 2026-12-02, epic VM-457; the switch is task VM-471): the
   global controller acts as the owner on a host. Owner only (`POST /config/danger` with the password, `vibem danger
   on --for 2h [--node <node>] < password` / `off`, Settings › Danger zone), global layer only, always timed — default
   2 h, at most 24 h, never "until turned off" — with its host node (`controllers.danger_mode_node`, null = the master's
-  host); a plain config patch never turns it on or picks the node. While on it implies `allow_all` for the global
-  controller (not for project controllers), for the same window. The shell's red banner names the host and the time
+  host); a plain config patch never turns it on or picks the node. While on it is the `allow_all` preset of the global
+  controller (not of project controllers) for its window (VM-1929): the global layer's `permissions.global_controller`
+  gets the preset's `allow` keys until `danger_mode_until` (the later end wins when the owner's own `allow_all` preset
+  is on too), and turning it off or its expiry removes them; the rights table names `danger_mode` as their source.
+  `controllers.*` keeps only what is really separate: the switch with its window and host node (`danger_mode`,
+  `danger_mode_until`, `danger_mode_node`), its checkouts (`danger_repos`, `danger_companion_*`) and its Host admin
+  block (`danger_host_rules`, `danger_changelog_path`). The shell's red banner names the host and the time
   left with **Stop now**, and the global controller chat shows the same strip. Events `danger.started {until, node}` and
   `danger.ended {reason: off|expired}` (the 30 s sweep) beside `config.changed`. Owner-equivalent grant (task VM-472):
   while on, the global controller passes owner-only routes like the owner — only sign-in/sessions (`auth`), API tokens
@@ -3202,6 +3389,15 @@ event's `data.placement`.
   `run.resume_lost {continued_in | error}`). The chat shows a note ("could not be resumed … continued in a new
   session") instead of a failed turn. Taken-over work runs only fail. Root cause seen on 2026-12-01: a node restart
   removes idle sessions' kept dirs, where sessions without a node login keep the CLI conversation (VM-288).
+  **Resume block** (task VM-1771): the fresh session does not start blank. Before the replayed message it gets a block
+  built by the master from the lost session (no model call): the session's own last summary, its last 10 owner and
+  assistant messages (`run.input` events and each turn's answer from the transcript tail; the replayed message is not
+  quoted twice), its chat requests still waiting for the owner, and the follow-ups it set that have not fired
+  (`follow_up` chat requests and `vibem followup` tasks). The same applies to a sleeping session that wakes elsewhere
+  (VM-959). A `No conversation found` only in the failed exit's reason (no adapter event) counts as a lost
+  conversation too, and after a master restart (no in-memory resume record) the replayed message is the session's
+  `run.input` events since its last `run.idle`. The fresh session's opening `run.input` carries the owner's text as
+  sent with `resumed_from: <lost run id>` and `resume_reason`; the chat shows "Resumed after a lost session" above it.
 - **Compact** (task VM-79): compacts a controller or chat session **in place** — Claude's `/compact [what to keep]`
   sent as input (`POST /runs/:id/compact`, `/projects/:id/controller/compact`, `/controller/compact`; CLI
   `vibem run compact`, `vibem controller compact`; MCP tools from the same routes, a controller may compact its own
@@ -3414,8 +3610,8 @@ event's `data.placement`.
   `project`; another one is 403), the global controller's any or all; a node must exist (resolved to its id). Nobody
   answers one: the master stores it `answered` (`{shown: true}`, summary `shown: <dataset>|<n> rows`) at once and
   delivers nothing. `GET /chat-requests/:id/data` returns what the card shows (`ChatData {columns, rows, x, series,
-  type, generated_at, note}`); node history and account limits are read back by the owner only (and the global
-  controller), a project session reads its own tables. The chat renders a table sortable by any column (numbers by
+  type, generated_at, note}`); account limits are read back by the owner only (and the global controller), node
+  history by every session whose role has `nodes.read` (VM-1942), a project session reads its own tables. The chat renders a table sortable by any column (numbers by
   value, empty values last, the first 50 rows then Show all, scrolling sideways on a phone) or a chart with a
   tooltip of the values under the pointer or finger, a legend for several series, the theme's colours in light and
   dark (accounts in their own), and a Chart/Table switch; a dataset card refreshes every minute.
@@ -3618,7 +3814,7 @@ routing stays in Settings.
   characters) when the turn ends. Approvals the global controller creates (confirmations of destructive calls, gated
   approvals) are answered in VibeMachine only while the chat is on — no buttons, a pressed or forged button and a reply
   are refused — and while a turn started from Telegram runs (until its result, at most 30 minutes) the global
-  controller cannot answer any approval itself, even with `controllers.allow_approvals` on. So a stolen Telegram
+  controller cannot answer any approval itself, even with the `allow_approvals` preset on. So a stolen Telegram
   session can talk to the controller but never grant what it asks for. Messages and button presses from other chats
   are ignored and recorded as activity `telegram.ignored {kind: message|button, chat_id}`.
   *Approvals from notifications (decision 66, task 488; one flag per column since VM-1734):*
@@ -3768,7 +3964,7 @@ routing stays in Settings.
 - Moving the vault (task VM-1481): the owner exports every vault secret (values, project scopes by id and slug) into
   one file encrypted with a key scrypt derives from a passphrase (AES-256-GCM, the readable header as additional
   data) and imports it on another master (`POST /secrets/export|import`, `vibem secret export|import`, Settings ›
-  Secrets). Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal; runs and
+  Secrets). Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal (owner-only capabilities, VM-1928); runs and
   controllers get 403. Both are audited (`secret.exported`, `secret.imported`: names only). The file is not an
   artifact and is never shown in a chat; the master keeps neither the passphrase nor the file.
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
@@ -3805,8 +4001,11 @@ routing stays in Settings.
   trust boundary.
 
 - **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
-  setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
-  `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
+  setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `chat`, `workshop_chat`, `project_controller`,
+  `global_controller`. Research and design tasks run as dev runs (VM-1839/1840) and use the `dev` role, like runs
+  recorded in those modes before (their permission stamps read as `dev`); the `research` and `design` roles went
+  (VM-1890): a stored `permissions.research|design` or `permissions_until.research|design` is dropped by the config
+  migration with a notice naming `permissions.dev`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
   activity, lanes, milestones, artifacts, git, repos, nodes, config, accounts, integrations,
   automations, schedules, skills, tools, secrets, tokens, safety, projects, system) are listed
   with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
@@ -3839,7 +4038,7 @@ routing stays in Settings.
   `tasks.priority`, `tasks.depends_on`; the other run-locked fields stay owner/controller-only), the inbox
   (`inbox.read_project` widens a run's view to every item of its project, `inbox.approve` lets a role answer gated
   approvals — confirmations of destructive calls and blocked mirror pushes stay the owner's), other runs
-  (`runs.read`: related runs for dev/test/merge, the project for research/design/chat, VM-883), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
+  (`runs.read`: every run of the project, VM-883, VM-1773), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
   volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
@@ -3849,9 +4048,10 @@ routing stays in Settings.
   or automation and an automation's inline secret value (`secrets.write`), a node's owner-only runtime switches
   (`nodes.update`), root commands on a node (`nodes.host_exec`: deny refuses them even to the global controller, allow
   opens them to a role let onto the route by `nodes.exec`; the owner still confirms each controller call), and the
-  `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
-  project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
-  explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
+  checks the `allow_all` preset opens — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields
+  of a new project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`),
+  deleting a project it did not create (`projects.delete_own`); an explicit deny of the layer stays (the preset never
+  overwrites the owner's own value). Capabilities that no API check can decide carry the reason in the
   catalog (`unenforced`, shown in Settings › Permissions): `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
   `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
   `safety.gate_approve` (decided by `inbox.approve`).
@@ -3872,7 +4072,23 @@ routing stays in Settings.
   project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
   value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
   grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
-  no git push) replace a role's document of the layer. Phones show one role at a time. Every run's prompt carries a
+  no git push) replace a role's document of the layer. Phones show one role at a time.
+  **Rights table with sources** (task VM-1927, part 1 of VM-1754; VM-1928): `GET /permissions` names per controller
+  entry the danger preset whose key decides it as `widened_by {switch, layer, until}` (the entry itself is `allow`
+  from that layer with the preset's expiry, §10 "Danger switches are permission presets"; `switch: danger_mode` for the
+  keys of danger mode's `allow_all` preset, VM-1929), and danger mode (global controller only) where its owner-level
+  route grant opens a shipped default that is not `allow`; runs never get one. Owner-only capabilities carry `owner_only: true`. Settings › Permissions › Sources and `vibem permissions show
+  --table` show one table role × capability where each cell is the value in effect, its source (shipped default,
+  global or project layer with key, set by a preset) and its expiry; the matrix marks a preset's cell (⚡) and
+  disables owner-only cells.
+  **Owner-only capabilities** (task VM-1928): catalog entries with `ownerOnly` keep their shipped value whatever a
+  layer says (`*: allow` included) — the never-list of the presets (§10): `owner.sessions`, `owner.terminals`,
+  `owner.browsers`, `owner.devices`, `owner.preferences`, `owner.conversation`, `owner.provisioning`, `tokens.manage`,
+  `secrets.write`, `secrets.read_value`, `inbox.secret_answer`, `accounts.edit`, `accounts.read` and `nodes.join` (the
+  last two the global controller's standing scope, nobody else's), `safety.danger_switches`. Explicit grants of them
+  stored before VM-1928 stop counting. Database maintenance routes (`database`) stay unmapped: owner, and the global
+  controller in danger mode. `nodes.exec` stays grantable by a layer (the global controller's standing scope; no
+  preset grants it). Every run's prompt carries a
   generated "Your permissions" section (task VM-902) right after the harness (stable part, run context section
   `permissions`): what its role may do, must ask for (with the 409 confirmation repeat) and may not do (runs file a
   controller request for a missing right, controllers tell the owner; VM-924), grouped by
@@ -3886,7 +4102,9 @@ The contract for what every run type and both controllers may do (owner request 
 (`packages/shared/src/permissions-catalog.ts`, VM-864): a cell is the value of the capability id in the first column
 for that role. Today's cells are asserted by `packages/master/test/rights.e2e.test.ts` (in the gate): one token per
 role minted as the dispatcher mints it (`run:<id>`, `controller:<project>`, `controller:global`), one call per row for
-nine roles (dev, test, parallel test, merge, research, design, chat, project and global controller). Each VM-803 task
+nine roles (dev, test, parallel test, merge, research, design, chat, project and global controller; research and design
+are runs recorded in those modes before VM-1839: since VM-1890 they have the dev role's rights plus their kind's task
+rules, as dev runs of research and design tasks have). Each VM-803 task
 below that changes a right changes the catalog default, its row(s) in that test and the cell here in the same commit
 (`a → b` becomes `b`).
 
@@ -3912,7 +4130,7 @@ start says so (CLI `rights:` line, the New chat dialog); for global reads ask th
 | `tasks.depends_on` | related | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a run may make its own task wait, not change someone else's plan. |
 | `tasks.handoff` (replace) | own (or empty); appends a signed section to anyone else's | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a test run overwrote a dev handoff (Run request #45). |
 | `tasks.revert_own` (undo its own last write on a task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (any) | ✓ (any) | VM-886 (done): the run could have undone its own mistake (`vibem task revert`). |
-| `tasks.start` | proj | ✗ | merge tasks | its types | its types | proj | ✓ | ✓ | VM-885 (done): a merge, research or design run must not claim dev work (`modes.<mode>.task_types`; a task in its `task_ids` always; others 403 with `details {mode, types}`; an explicit `allow` lifts it). |
+| `tasks.start` | proj | ✗ | merge tasks | its types | its types | proj | ✓ | ✓ | VM-885 (done): a merge, research or design run must not claim dev work (`modes.<mode>.task_types`; a task in its `task_ids` always; others 403 with `details {mode, types}`; an explicit `allow` lifts it). VM-1773: a task the run was given (in its `task_ids`) is its own whatever its type — `vibem next` offers it, start and review go through (a research run given a chore). |
 | `tasks.review` (review / block own) | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (a task the dev run filed counts as its own for the review gate, VM-881) |
 | `tasks.verify` (verify / done / reject) | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 | `tasks.release` (own `in_progress` → `ready`, with a note) | own | own | own | own | own | own | ✓ (any) | ✓ (any) | VM-885 (done): before, only the run's end released its tasks (VM-128). `vibem task release <KEY> -m <why>`: the note is appended to the handoff, the task leaves `run.task_ids`, event `task.released`; another's task 403. Released by the owner or a controller, holders are steered off it as on a status patch. |
@@ -3934,9 +4152,9 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
 | `runs.read_own` (its run, transcript and system log) | run + log | same | same | same | same | same | proj | all | VM-883 (done): a run debugging its own setup step could not read its own log. |
-| `runs.read` (list; show, transcript, log of other runs) | related runs | related runs | related runs | proj | proj | proj | proj | all | VM-883 (done, Q3): **related runs** = runs whose `task_ids` share a task the run holds (the dev run a test verifies, the branch a merge run merges, an earlier attempt); others 403 `details.reason: run_not_related`. The list shows only what the run may read. An explicit `allow` widens it to the project, a `deny` closes other runs (the own run stays readable). Transcripts are redacted on write; reads by another run are audited (`run.read`). |
+| `runs.read` (list; show, transcript, log of other runs; jobs of the project) | proj | proj | proj | proj | proj | proj | proj | all | VM-1773 (done): every run reads every run of its project — show, transcript, system log, and the project's jobs and their logs (`GET /jobs`, `/jobs/:id`, `/jobs/:id/logs`; global jobs stay owner and global controller) — so a dev run debugging a failure reads the failed run's log. Until then (VM-883, Q3) dev, test and merge runs read only **related runs** (sharing a task they held). Other projects stay 403. A `deny` closes other runs and jobs (the own run stays readable). Transcripts and logs are redacted on write, as controllers read them; reads by another run are audited (`run.read`). |
 | `activity.search`, `activity.read` (`GET /search`, `GET /activity`) | proj | proj | proj | proj | proj | proj | ✓ | ✓ | VM-883 (done): read-only; the chat MCP allowlist promises search (VM-801 F-P3). Search drops what a direct read would refuse: inbox hits need `inbox.read_project`, run hits a project-wide `runs.read`. |
-| `runs.inspect` (monitor, inputs, stats, scheduler state, jobs), `activity.history` (entity history, usage, memory stats) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | VM-883 split them from `runs.read` and `activity.read` so that the reads above open nothing else. |
+| `runs.inspect` (monitor, inputs, stats, scheduler state), `activity.history` (entity history, usage, memory stats) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | VM-883 split them from `runs.read` and `activity.read` so that the reads above open nothing else. |
 | scheduler `next` | own mode | own mode | own mode | own mode | own mode | own mode | any | any | — |
 | `runs.start` / `runs.stop` / `runs.steer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | The scheduler's and controllers' job. |
 | `lanes.read` / `lanes.edit` | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✓ | ✓ / ✓ | Subtasks join their lane automatically (VM-505). |
@@ -3948,18 +4166,19 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | `memory.read` / `memory.write` (search, add) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `memory.state` / `memory.edit` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 | `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
-| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | proj | proj | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified. Secret answers stay owner-only (`GET /inbox/:id/secret`). |
+| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | same | same | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified; VM-1890: research and design work runs as dev runs with the dev role (own + task-linked). Secret answers stay owner-only (`GET /inbox/:id/secret`). |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
 | `notice.create` (non-blocking, nobody answers) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-882 (done): heads-ups are not requests (§4.5 "Notices"). |
 | `followup.create` (when merged / deployed / answered) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-887 (done): "do X after Y" without a controller turn (§4.3 "Follow-ups"). |
 | `controller.request` | ✓ (→ with a cause) | same | same | same | same | same | — | — | VM-888: every request names its cause. |
-| `artifacts.create` (own run) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `artifacts.create` (own run; task attachments: its tasks and the tasks it filed, VM-1773) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 
 **Nodes, git, config**
 
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
-| `nodes.read` (list, show) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (project controllers since VM-815) |
+| `nodes.read` (list, show, resource history) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (project controllers since VM-815; history since VM-1942) |
+| `nodes.inspect` (logs, inventory, devices, tools) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |
 | `nodes.containers_own` (logs, stop, rm) | own | own | own | own | own | own | proj | all | — |
 | `nodes.images_rm` / `nodes.volumes_rm` | own + ended runs of proj | same | same | same | same | own | proj (volumes confirmed by the owner) | all (same) | VM-884 (Q4): runs remove what their run or an ended run of the project built through its Docker proxy (`vibem.kind=test_stack`), never a running run's; the run's end removes what it built unless labelled `vibem.keep=true`. |
 | `nodes.exec` (node user) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |
@@ -4083,7 +4302,7 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   `tools/list` shows only the tools the caller's token may call (task 352): owner, project controller, global
   controller or run, by the route scopes (HTTP: the request's principal; stdio: `GET /auth/me` once, at the first
   list — a failed lookup lists everything and the API still refuses); hidden tools answer "unknown tool". Node and
-  join tokens get 403 on the HTTP endpoint. Under `controllers.allow_all` or danger mode a controller's list also has
+  join tokens get 403 on the HTTP endpoint. Under the `allow_all` preset or danger mode a controller's list also has
   the owner-only tools the switch opens, on both transports (task VM-812: stdio reads `opens {allow_all, danger_mode}`
   from `GET /auth/me`; the list is fixed for the session, so a switch turned on later shows after a restart).
   Server instructions (`MCP_INSTRUCTIONS`, ≤ 4096 characters, task VM-812) follow the primary interface: the `vibem`
@@ -4158,6 +4377,15 @@ requests are never touched; navigations are network-first with the cached app sh
 then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files
 stale-while-revalidate. "Install app" appears in the sidebar footer / phone More page while the browser offers it;
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
+**Share target (task VM-1780):** the manifest's `share_target` (POST `/share`, multipart: `title`, `text`, `url`,
+`files` of `image/*`) puts the installed app into the OS share sheet (Android Chrome and other Chromium browsers; iOS
+has no Web Share Target). The service worker takes the POST, keeps the share in the `vibem-share` cache (at most 10
+files, pruned after a day) and redirects to `/share?id=<id>`; a POST it did not take reaches the master, which drains
+it unread and redirects to `/share?failed=no-worker`. The share sheet picks a project (the last one preselected) and
+sends a **task draft** (`POST /projects/:id/tasks` with `status: backlog`, the title from the shared title or the first
+text line, the text and link as the description, then the images through `POST /tasks/:id/attachments`) or a
+**controller message** (`POST /projects/:id/controller` with the images as attachments); the share is dropped once
+sent. `GET /share?title=&text=&url=` fills the sheet without files (iOS Shortcuts). Supported platforms: docs/INSTALL.md.
 **Self-update after a deploy (task VM-343, always on, no setting):** every web build has a build id (compiled into the
 bundle, written to `build-id.json` and stamped into `sw.js`, so each build is a new service worker that activates at
 once with skipWaiting + clients.claim and a fresh shell cache). The master names the id of the UI it serves in
@@ -4444,8 +4672,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   minute buckets, backfilled from the runs' totals at their start hour). `GET /usage/breakdown` groups a period by
   project, mode, lane, milestone, task, account, model or run (a run on several tasks or milestones is split equally),
   most expensive first, with unattended work and controller/chat sessions apart; `GET /usage/efficiency` reports
-  **wasted** spend (period cost of runs that ended failed, stopped or lost, plus the last dev run on a task before the
-  task was sent back from review to ready, in progress or backlog), the **cost per finished task** (tasks that reached
+  **wasted** spend (period cost of runs that ended failed, stopped or lost, plus, for each task returned from review —
+  rejected or reopened out of `review`/`verified`, not released because its run ended before the merge — that task's
+  share of the last dev run on it before the return: the run's cost divided by the tasks it took, VM-1743), the **cost per finished task** (tasks that reached
   done in the period: the all-time cost of every non-session run on them, split equally per run's tasks; mean, median,
   per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
   table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
@@ -4477,7 +4706,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes
-  buckets past their retention; a deleted node drops its history. `GET /nodes/:id/history` serves them; the node's
+  buckets past their retention; a deleted node drops its history. `GET /nodes/:id/history` serves them to every
+  role with `nodes.read` (VM-1942: project controllers and runs too, like the node itself); the node's
   Resources tab charts CPU, memory and disk for 1 h / 24 h / 7 d / 30 d. Task VM-687: the buckets also keep the node
   agent's own memory from the heartbeat's `agent_memory` — average/highest RSS, V8 heap in use (average/highest) and
   the heap limit, cgroup working set (`used_mb`, average/highest), file cache (`file_mb`) and the cgroup limit, plus
@@ -4520,7 +4750,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - Usage-limit text detection must not match the agent's own summary text.
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
 - Every run ends with a summary (`vibem summary`) and handoffs on the tasks it leaves unfinished; when it does not,
-  the master writes both from the run's transcript tail after the run, without a model call (task 54). The
+  the master writes both from the run's transcript tail after the run, without a model call (task 54). **Where it is
+  kept (VM-1925, VM-1762):** a dev, test, merge, research or design run's summary is stored on the run (`runs.summary`;
+  a rewrite replaces it): `GET /runs/:id` carries it (run lists leave it out), the run page shows it above the
+  transcript, `vibem run show` prints it, and the next run of the mode gets the newest earlier one of the project as
+  "Last <mode> run summary" (pipeline agent steps' runs excluded). Controller sessions and chats keep memory
+  `run_summary` (the next session starts from it). A data migration (`VM-1925-run-summaries`) moved the worker runs'
+  summaries from memory onto their runs, deleted those entries and left one notice. The
   automatic handoff (task VM-170) has the end reason, the run branch per repo, the run's commits that name the task
   (SHA + subject; else the run's last 10), the files changed (the node's `run.exit` changed paths, else the files the
   transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:
@@ -5097,7 +5333,8 @@ providers run **on the node** right after checkout (before the agent touched the
 `context {terms, repo_map_tokens, code_search_tokens}` — terms from the task (`taskTerms`: backticked/code-looking
 identifiers first, then frequent title/acceptance words, ≤ 8) — and the node (`packages/node/src/context.ts`) appends
 `## Repository map` (tracked files of every repo, test files last, top-level symbols of TS/JS, Python, Go, Rust,
-Java/Kotlin/C#/Swift files; files matching the terms first; outline cached per commit) and `## Code search` (`git
+Java/Kotlin/C#/Swift files; files matching the terms first; outline cached per commit, the last 8 commits, holding copies of the symbols and
+paths only — never views into the files' text, VM-1917) and `## Code search` (`git
 grep -i -F` for the terms; files matching most distinct terms first, ≤ 3 hits each; build output, lock files and
 untracked files skipped) to the prompt, each within its budget (0 = off). **`git grep` replaces ripgrep**: always
 present, respects `.gitignore`, and no extra tool goes into any image (decision 45). The node reports the tokens used in
@@ -5133,7 +5370,9 @@ goes on; the `hint` says to raise once with `raise_run_guard` where the mode all
 report/handoff. The owner gets one low-urgency `notice` per run and guard (`dedup_key guard-limit:<run>:<guard>`,
 "Research run X reached its tasks_created limit 36; N further calls refused"), updated in place with every refusal; no
 health item. `guards.stop_after_refusals` (default null = never) stops a run whose creating calls were refused that many
-times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`. The run harness says: on
+times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`; calls refused while the run is
+paused at that guard (guard holds, below) count too, and the refusal that completes the loop stops the run instead of
+pausing it (VM-1951; the hold is then settled as `end` by `system`). The run harness says: on
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
@@ -5163,11 +5402,27 @@ line in the run log). While it is set, `task next` and `task start` of a task th
 (`delivered: false`) and learns it from that 409. The run then ends normally: a succeeded end says `finished on
 request`, its branch merges as usual, its tasks still `in_progress` go back to `ready` (VM-128) and a split parent
 stays as it is. The run keeps its slot until it ended, so the scheduler starts no follow-up for it before. A ceiling:
-past `modes.<mode>.finish_timeout_minutes` (default 30) the master falls back to the soft stop (kind `finish`, "not
+past `modes.<mode>.finish_timeout_minutes` (default 30; one value `modes.default.finish_timeout_minutes`, per mode only
+as an exception, VM-1739) the master falls back to the soft stop (kind `finish`, "not
 finished after N min", said in the run log). `{cancel_finish: true}` (`--cancel-finish`, the run page's Cancel)
 removes the stamp and steers "carry on"; Stop and Kill escalate at any time. **Drain** with it: `POST
 /nodes/:id/drain?finish=1` (`vibem node drain <node> --finish`) drains the node (no new runs) and asks each running
 task run on it to finish and stop, so a node update or restart waits for the current tasks rather than cutting them.
+**Guard holds (VM-1763, owner request 2026-12-13):** before the rules above, a running run's first hit of a
+guard (`api_calls`, or a creating guard the run cannot raise itself) **pauses** it instead: `stamps.guard_hold {guard,
+limit, count, max, who, at, until}`, event `run.guard_paused`, and calls of that kind (`api_calls`: every call) answer
+`429 guard_exceeded` with `details.paused: true`, `until` and a hint; other calls go on. The run is told (steer) to go
+on with work that needs none of them. Its project controller gets a message and decides with `POST
+/runs/:id/guards/decide {decision: raise|end, to?, reason}` (`vibem guard decide <run> raise <n>|end -m "<why>"`,
+right `runs.stop`, its own project only): **raise** once, above the limit and at most `max` (twice the limit, four
+times under `guards.level: loose`); **end** = a clean end through the soft stop above (handoff, push). **Owner-only**
+holds — `guards.level: strict`, a controller or chat session, or no controller that can take the message — go to the
+owner: the hold's health card (`dedup_key guard-hold:<run>`, low urgency for the controller's, normal for the owner's)
+offers Raise (twice the limit) and End; on the API the owner may raise up to ten times the limit. Unanswered within
+15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
+hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
+(title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
+decision"). A guard decided once is not held again: a second hit follows the rules above.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
@@ -5788,8 +6043,9 @@ All tests of VibeMachine itself run **without provider subscriptions or API keys
 - **Scenario library** used by integration and e2e tests and milestone acceptance (M2, M3, M5): happy dev session,
   test session verifying/rejecting tasks, stall, limit → wait/fallback, auth invalid → inbox, merge conflict → merge
   run, guard exceeded, steer message, takeover, controller chat that creates tasks/config via vibem-mcp.
-  Task 218: the loop part is `packages/master/test/scenarios.e2e.test.ts` (in the gate, ~20 s, no Docker): a real
-  master on a test port with its in-process node running sessions as **local processes** (`ProcessRuntime` in
+  Task 218: the loop part is `packages/master/test/scenarios.e2e.test.ts` with `scenarios-limits.e2e.test.ts` and
+  `scenarios-batching.e2e.test.ts` (in the gate, ~20–30 s each, split for the per-file budget, VM-1932; no Docker):
+  a real master on a test port with its in-process node running sessions as **local processes** (`ProcessRuntime` in
   `packages/master/test/scenarios/`: mount targets mapped to their host sources) with the mock CLIs and a freshly
   bundled `vibem`, the sample project's remote a bare repo served over smart HTTP, and a git provider that really
   merges in it; the scheduler is driven pass by pass. Scenarios (`testkit/scenarios/loop-*.yaml`): happy dev → test
@@ -6340,7 +6596,7 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   line (every project tab) shows the streams that are not running, `vibem run scheduler` one line per stream. A lane
   stream refused for a node's run limit (`capacity.max_runs`, `max_runs_per_mode`) counts as owner-fixable: after
   the stuck delay it raises the "runs cannot start" inbox item (task VM-117).
-  `parallel.*` stays owner-only even with `controllers.allow_security_changes` on; only `controllers.allow_all` (owner,
+  `parallel.*` stays owner-only even with the `allow_security_changes` preset on; only the `allow_all` preset (owner,
   time-limited, VM-264) opens it to controllers. Workshops have no lanes.
 - **Ordered lanes** (owner 2026-12-06, task VM-863): a lane may be `ordered` — its explicit task list (`task_ids`) is
   then the order its dev runs take the tasks in, instead of priority and age; depends_on chains are no longer needed to
@@ -6415,7 +6671,7 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   running", "test waits: dev run … running (a test session runs alone)".
 - Parallel test sessions (task VM-333, owner 2026-12-01; `workflow.max_merge_test_runs`, config global/project,
   integer 1–8, **default 2** since VM-1723, 1 = one session at a time as above; owner-only like `workflow.max_dev_runs`, controllers only
-  under `controllers.allow_all`): when a test is due, the scheduler starts up to `test_sessions` test sessions of
+  under the `allow_all` preset): when a test is due, the scheduler starts up to `test_sessions` test sessions of
   the project, each one counting toward `cluster.max_parallel_runs`, node `max_runs`, resource fit and account limits
   like any run (placement picks a node per session). A session beyond the first starts only while at least
   **2 unclaimed review tasks per session** wait (`target = min(test_sessions, ⌊unclaimed / 2⌋)`, counting the
@@ -6430,7 +6686,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
   review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
-  verify answers the task as it is. Claims last while the holding
+  verify answers the task as it is. A task the run filed itself is no exception once another live run holds it
+  (VM-1940: the filer gets the same 409); work a run files for itself it starts in the same step (`vibem task add
+  --start`, `start: true` on create: created and started in one transaction). Claims last while the holding
   run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
   as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
   block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch
@@ -6656,14 +6914,20 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   `placement:<project id>:<mode>`, work waiting for a node (VM-948) `placement-wait:<project id>:<mode>[:<lane id>]`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
-  **Flapping and repeats** (task VM-1619, VM-1594): a key that fails again less than 6 h
-  (`HEALTH_REOPEN_COOLDOWN_MS`) after its item recovered reopens that item instead of raising a new one: the latest
-  facts replace its context with a line "Came back N× in <duration> (first <time>); last recovered <duration> ago", the
-  title gets the counter (`… (3×)`), the UI hears `inbox.updated` and nobody is notified again ("Recovered after"
-  then counts from the reopen). The count and times live in a hidden marker (`<!-- vibem-episode … -->`). Only a
-  failure after a quiet cool-down raises (and notifies) a new item. This makes a flapping check (the agent memory
-  check: 95 items in three days) and repeated usage-limit waits (`limit-wait:<provider>`, one per 5 h window) one item
-  per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
+  **One live status per cause** (tasks VM-1619, VM-1594; VM-1760): a key that fails again reopens its last item
+  instead of raising a new one, however long it was quiet: the latest facts replace its context with a line "Came back
+  N× since <first seen>; one item for this cause", the title gets the counter (`… (3×)`), and "Recovered after" then
+  counts from the reopen. A reopen less than 6 h (`HEALTH_REOPEN_COOLDOWN_MS`) after the recovery only updates the UI
+  (`inbox.updated`); a later one is announced like an opening (`inbox.created`, which pushes). While the item is open, a
+  repeat of its check writes the latest facts and a last-seen time quietly (`inbox.updated`; the same facts at most
+  every 10 min, `HEALTH_SEEN_EVERY_MS`), and a higher urgency is an **escalation**: the item's urgency rises and it is
+  announced once more (`inbox.created`); a lower one never lowers it. So a cause notifies on opening and on
+  escalation only. Count, current start, recovery and last seen live in a hidden marker (`<!-- vibem-episode <count>
+  <since> <resolved|-> [<last seen>] -->`, `healthEpisode` in `@vibem/shared`); first seen is the item's `created_at`.
+  One-shot reports, items the owner closed by hand or answered ("Got it", mutes) raise a new item as before. The
+  Dashboard shows a **status strip** of the open causes between the KPI row and the cards (`HealthStrip`: one line per
+  cause, most urgent first, with project, how long it lasts, "N× since <date>" and "seen <ago>"; hidden when none is
+  open), each line opening its inbox item.
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
@@ -6786,7 +7050,7 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
 
 ### 17.39 Owner preferences and pinned projects (task 539)
 Small UI preferences of the owner are stored on the master, so every device (desktop, phone, another browser) shows the
-same. Today one preference exists: **pinned projects**.
+same: **pinned projects** and the **interface mode** (simple / expert, VM-1779).
 - **Store**: table `preferences` (one JSON row, versioned) behind `GET|PATCH /preferences` (owner only, API.md
   "Global"); every change publishes `preferences.changed`, so open UIs on other devices refetch. Per-device view state
   (sidebar rail, theme, board density, recently opened projects) stays in the browser's localStorage.
@@ -6805,6 +7069,20 @@ same. Today one preference exists: **pinned projects**.
   a mouse or pen or Alt+↑/↓ (task VM-40; on touch a long press opens the menu with Unpin and Move up/down, the rail has
   no pin button). CLI: `vibem project pins`, `vibem project pin <project> [--at <n>]` (a pinned project moves),
   `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
+- **Interface mode** (VM-1779, owner request 2026-12-13): `ui_mode` `simple` | `expert`. Simple mode hides the expert
+  concepts and shows projects, the board, the controller chat, Needs me and usage: the navigation lists Needs me,
+  Controller, Dashboard, Projects, Usage and Settings (Inbox, Nodes, Integrations, Pipelines and Activity · Jobs ·
+  History are expert entries, also on the phone's More page); product projects show Controller, Board, Runs and
+  Settings (Workbench, Memory, Automation are expert tabs); the Board has no Lanes view or lanes strip; Run now starts
+  auto without the mode menu or Choose task, node…; the new-task form asks for title, description, acceptance and
+  priority with "More fields" for the rest; Settings lists General, Security, Notifications, Secrets, Updates & backups
+  and About (project settings: General, Repos & Git, Secrets, Danger zone), only the Basic keys, no Basic/Advanced
+  switch, Advanced section or History & undo link. Expert mode shows everything. Hidden pages still open by link (a
+  hidden tab, view or section stays listed while it is open; `?advanced=1` and `?setting=` links show the full view),
+  and Ctrl K still finds them. The switch ("Expert mode", a switch) sits next to the theme in the sidebar footer, the
+  phone's ⋮ menu and More. A new install starts simple; the data migration `VM-1779-ui-mode` stores `expert` for an
+  install from before it (one with a project of its own) whose owner never chose. A master without the field (older
+  builds) is shown in expert mode; the browser remembers the last mode it saw so a reload does not flash the other.
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Since Settings v2 (VM-1695) the registry is the project role `registry` (`integrations.roles.registry`, global default
@@ -6930,7 +7208,7 @@ of VM-136 (root on joined nodes).
 
 - **API**: `POST /nodes/:id/exec {command, as: node|host (default node), timeout_s (1–600, default 60), memory_mb
   (16–4096, default 512), cwd?, wait?}` → 202 `JobAccepted` of a `node.exec` job (API.md "Nodes"). Scopes O + CG:
-  project controllers and run tokens get 403, also under `controllers.allow_all` (never-list). The job starts at once
+  project controllers and run tokens get 403, also under the `allow_all` preset (never-list). The job starts at once
   (no queue, no slot of the master's job concurrency, at most 4 running per node → 409 `busy`) and is never repeated
   on its own: a master shutdown or restart fails it. `wait: true` answers when it ended. Cancel: `POST
   /jobs/:id/cancel` (the node ends the command).
@@ -7009,7 +7287,7 @@ So the **node agent** creates and owns such machines; the run only asks for one 
 only privileged containers a run can obtain.
 
 - **Opt-ins (both, owner-only)**: the node setting `runtime.allow_test_machines` (default off) and the project config
-  `test_machines.enabled` (default off). A controller's change of either → 403, also under `controllers.allow_all`,
+  `test_machines.enabled` (default off). A controller's change of either → 403, also under the `allow_all` preset,
   `allow_security_changes` or danger mode (`test_machines` is a strict owner path like `full_access`; the node setting
   is in `OWNER_ONLY_NODE_SETTINGS`). While either is off, create and exec answer 403 `test_machines_not_allowed`
   (the message names the switch); list and remove keep working.
@@ -7502,8 +7780,14 @@ like `notifications.*`: a controller that could re-point a role could route code
 | `registry` | registry | name or null (= none); default `builtin` | the retired `registry.*` (§17.40; moved by VM-1695) |
 | `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
 | `notify` | notify | list of names | the rows of the notification table `notifications.routes` (§11, VM-1734) |
-| `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; the account priority keeps the order (§9) |
 | `deploy` | deploy | name or null | the deploy integration offered to new pipeline steps (§17.45.2); environments are gone (VM-991) |
+- AI integrations have no role (VM-1757): the former `ai` role was never read when a run got its account — the
+  account priority and each account's allowed projects decide (§9). The config sweep drops a stored
+  `integrations.roles.ai` with a notice; every enabled AI integration allowed for a project serves its runs.
+- Where they are edited (VM-1757): the global value of each role is "Used for" on the card of an integration of its
+  kind (Integrations page; a single role moves to the checked integration, unchecking leaves it unset); a project's own
+  choice is in its Settings › Integrations. The issue intake (`integrations.issue_intake.*`) is on the Trackers tab and
+  in the project's Integrations section. Neither is a row of the settings groups any more.
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
@@ -8182,7 +8466,7 @@ command does it. Nodes keep their own update path (§17.12, the node page's Upda
 global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
 registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
 version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
-release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
+release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD[.N]` of develop, so never older than the newest
 release (a nightly with a GitHub pre-release, VM-1476: its notes, the changes since the previous pre-release,
 VM-1477; a nightly whose pre-release has no notes: its commit = its own git tag `X.Y.Z-nightly.YYYYMMDD`, its notes =
 the commit subjects since the running build; the
@@ -8196,8 +8480,9 @@ its newest `Nightly gate` is green (fast-forward where possible); a release only
 patch of package.json's version (an rc phase: the rc's core) and the date, tagged `main`, `nightly`, the version and
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
 pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
-immutable, VM-1588: a second main push of the day publishes only `sha-<short>`, `main` and `nightly`, no dated tag and
-no pre-release; nightlies older than the newest 14 are deleted with their tags,
+immutable, VM-1588: a later main push of the same day is the next `X.Y.Z-nightly.YYYYMMDD.N`, N = 1, 2, …, with its
+own image tags, git tag and pre-release, VM-1949; semver orders it after the day's first and before the next day's;
+nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the

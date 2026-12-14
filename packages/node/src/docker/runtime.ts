@@ -9,7 +9,6 @@
 import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { createInterface } from 'node:readline';
 import { PassThrough, type Readable } from 'node:stream';
 import type {
   Runtime,
@@ -24,6 +23,7 @@ import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared/node
 import { EGRESS_PROXY_SCRIPT } from '../egress/script.js';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
 import { captureCloneSnapshot, dockerSnapshotSource, type CloneSnapshotOptions } from '../clone-snapshot.js';
+import { streamLines } from '../lines.js';
 
 /** The label keys the runtime enforces (the full contract is `VIBEM_LABELS`, SPEC §17.28). */
 export const RUN_LABELS = VIBEM_LABELS;
@@ -692,8 +692,8 @@ export class DockerRuntime implements Runtime {
     return {
       id,
       async *output() {
-        const rl = createInterface({ input: lines, crlfDelay: Infinity });
-        for await (const line of rl) yield line;
+        // Pulled line by line (VM-1917): readline's iterator queued up to 1024 lines of any size.
+        yield* streamLines(lines);
       },
       wait: () => done,
       // As the container's user (the run's), with its environment (task 439). stderr is folded in by the caller.

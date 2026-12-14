@@ -74,25 +74,36 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await expect(bulk).toHaveValue('allow');
   await expect(bulk.locator('option[value="inherit"]')).toHaveText('inherit (deny)');
 
-  // A dangerous grant asks first; granted with an expiry.
-  await page.getByLabel('Filter capabilities').fill('secret');
-  const secret = page.getByLabel('Dev runs: secrets.read_value');
-  await secret.selectOption('allow');
+  // A dangerous grant asks first; granted with an expiry. (secrets.read_value is owner-only since VM-1928: its cell is
+  // read-only, so the grant uses another dangerous capability a layer may open.)
+  await page.getByLabel('Filter capabilities').fill('host_exec');
+  const hostExec = page.getByLabel('Dev runs: nodes.host_exec', { exact: true });
+  await hostExec.selectOption('allow');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Grant dangerous capabilities?' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByText('secrets.read_value (deny → allow)')).toBeVisible();
+  await expect(dialog.getByText('nodes.host_exec (deny → allow)')).toBeVisible();
   await shot(page, info, 'permissions-danger-dialog');
   await dialog.getByRole('button', { name: 'Grant' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(secret).toHaveValue('allow');
+  await expect(hostExec).toHaveValue('allow');
   await page.getByLabel('Filter capabilities').fill('');
 
   // The diff from the shipped defaults.
   await page.getByRole('radio', { name: 'Changed from default' }).click();
-  await expect(page.getByText('global · secrets.read_value').first()).toBeVisible();
+  await expect(page.getByText('global · nodes.host_exec').first()).toBeVisible();
   await expect(page.getByText(/until /).first()).toBeVisible();
   await shot(page, info, 'permissions-changed');
+
+  // The rights table (VM-1927): value, source and expiry per role × capability.
+  await page.getByRole('radio', { name: 'Sources' }).click();
+  const source = page.locator('[data-cell="dev nodes.host_exec"]');
+  await expect(source).toContainText('allow');
+  await expect(source).toContainText('global');
+  await expect(source).toContainText('⏱');
+  await expect(page.locator('[data-cell="dev tasks.cancel"]')).toContainText('global');
+  await source.scrollIntoViewIfNeeded();
+  await shot(page, info, 'permissions-sources');
   await page.getByRole('radio', { name: 'Matrix' }).click();
 
   // A preset: Merge runs without git push.

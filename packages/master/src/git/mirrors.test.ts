@@ -835,7 +835,7 @@ describe('pre-push scan of mirror pushes (task VM-869)', () => {
     expect(items[0]!.context).toContain('- **denied-path** in `core.4242`, commit `cccccccccccc`: core.[0-9]*');
     expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
     // Controllers cannot answer it, even with approvals opened to them.
-    mdb.repos.config.put({ controllers: { allow_approvals: { on: true, until: null } } } as never);
+    mdb.repos.config.put({ permissions_presets: { allow_approvals: '2099-01-01T00:00:00.000Z' } } as never);
     expect(() => answer('allow_once', 'controller:p')).toThrow(/only the owner/);
   });
 
