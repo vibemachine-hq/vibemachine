@@ -16,12 +16,13 @@ const at = (iso: string) => Date.parse(iso);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 describe('owner time (task 176, SPEC §17.24)', () => {
-  it('validates timezones and falls back to the host zone', () => {
+  it('validates timezones and falls back to UTC (VM-1736)', () => {
     expect(isValidTimeZone('Europe/Lisbon')).toBe(true);
     expect(isValidTimeZone('UTC')).toBe(true);
     expect(isValidTimeZone('Mars/Olympus')).toBe(false);
     expect(ownerTimeZone('Asia/Tokyo')).toBe('Asia/Tokyo');
-    expect(ownerTimeZone(null)).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(ownerTimeZone(null)).toBe('UTC');
+    expect(ownerTimeZone('Mars/Olympus')).toBe('UTC');
     expect(validateConfigOverrides({ schedule: { timezone: 'Europe/Kyiv' } }).ok).toBe(true);
     const bad = validateConfigOverrides({ schedule: { timezone: 'Nowhere/Land' } });
     expect(bad.ok).toBe(false);

@@ -1,5 +1,5 @@
 /**
- * Owner-time helpers (SPEC §17.24): the owner timezone (`schedule.timezone`, null = the master host's zone) drives
+ * Owner-time helpers (SPEC §17.24): the owner timezone (`schedule.timezone`, null = UTC, VM-1736) drives
  * work windows, quiet hours, digests and inbox auto-resolve clocks. Ranges are `HH:MM-HH:MM` in the owner's local
  * time; a range whose end is before its start wraps past midnight (`23:00-08:00`).
  */
@@ -28,14 +28,12 @@ export function isValidTimeZone(tz: string): boolean {
   }
 }
 
-/** The timezone of the master host (container: `TZ`, default UTC). */
-export function hostTimeZone(): string {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-}
-
-/** The owner's timezone: the configured one, else the host's. */
+/**
+ * The owner's timezone: the configured one, else UTC (VM-1736: the UI states an unset zone as UTC, so the master does
+ * not depend on its host's `TZ`; the first save of a time in the Schedule block fills in the browser's zone).
+ */
 export function ownerTimeZone(configured: string | null | undefined): string {
-  return configured && isValidTimeZone(configured) ? configured : hostTimeZone();
+  return configured && isValidTimeZone(configured) ? configured : 'UTC';
 }
 
 /** Minutes since local midnight (0–1439) of `ts` in `timeZone`. */

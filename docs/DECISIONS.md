@@ -5318,6 +5318,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   by the node (at most twice per run) instead of failing the run. The four runs that failed this way (2026-12-08/10)
   all predate VM-1501's fix of the exit timer that killed working sessions; the resume is the safety net for any other
   cause (an external kill, a CLI abort), since the conversation is intact and the work would otherwise be lost.
+- **2026-12-14 — One Schedule block; an unset timezone is UTC (task VM-1736, owner request 2026-12-13, plan
+  01M9QTSKPQF564SDM6Y9Q358YV).** The timezone, work windows, quiet hours, the urgent bypass, the auto-resolve pause and
+  the morning digest time sat in three places (General's Schedule and Notifications groups, Notifications › Other
+  notification keys). They are now one "Times of day" subgroup leading the Schedule group (global and project
+  settings), the timezone first; the Notifications page no longer lists them. Each time says its zone. Choices: a
+  null `schedule.timezone` now means UTC on the master too (it was the master host's zone): the UI states it as UTC,
+  and a native install with a host `TZ` would otherwise apply times in a zone the UI never names. The browser's zone
+  is offered as a button and staged by itself with the first time set while none is set or staged (the owner sees it
+  in the pending changes before saving); nothing is changed without a save.
 - 2026-12-14 (VM-1903): the "MCP for agents" run modes of an integration are the session modes (dev, test, merge,
   controller, chat). Research and design tasks run as dev runs since VM-1839/1840, so a toggle on only for `research`
   would never reach a session: reads and writes map `research`/`design` to `dev` (`mcpSessionModes`) and the data

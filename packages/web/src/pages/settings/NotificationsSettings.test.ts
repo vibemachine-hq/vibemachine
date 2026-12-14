@@ -1,4 +1,4 @@
-import { DEFAULT_CONFIG, NOTIFY_EVENTS, type Integration } from '@vibem/shared';
+import { DEFAULT_CONFIG, NOTIFY_EVENTS, SCHEDULE_TIME_KEYS, type Integration } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   BUILTIN_CHANNELS,
@@ -46,17 +46,16 @@ describe('built-in channels (VM-1693)', () => {
 });
 
 describe('other notification keys (VM-360)', () => {
-  it('lists only what no card edits: quiet-hours bypass, digest and the watchdog', () => {
+  it('lists only what no card and no Schedule block edits: the digest inbox item and the watchdog (VM-1736)', () => {
     const leaves = (o: object, at: string): string[] =>
       Object.entries(o).flatMap(([k, v]) =>
         v && typeof v === 'object' && !Array.isArray(v) ? leaves(v as object, `${at}.${k}`) : [`${at}.${k}`],
       );
     const all = leaves(DEFAULT_CONFIG.notifications, 'notifications');
-    const covered = (p: string) => NOTIFICATION_CARD_KEYS.some((k) => p === k || p.startsWith(`${k}.`));
+    const covered = (p: string) =>
+      [...NOTIFICATION_CARD_KEYS, ...SCHEDULE_TIME_KEYS].some((k) => p === k || p.startsWith(`${k}.`));
     expect(all.filter((p) => !covered(p)).sort()).toEqual([
-      'notifications.digest',
       'notifications.digest_inbox',
-      'notifications.urgent_bypass_quiet',
       'notifications.watchdog.after_minutes',
       'notifications.watchdog.enabled',
     ]);

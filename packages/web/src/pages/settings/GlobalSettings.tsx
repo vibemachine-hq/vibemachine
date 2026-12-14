@@ -7,11 +7,11 @@
  *
  * Git (providers, remote test, SSH host keys), Registry and MCP moved to Integrations (task VM-1038, SPEC §17.44.7):
  * their old URLs (`/settings/git`, `?section=registry`, …) redirect to the tab; Notifications keeps routing, quiet hours
- * and digest, its channels moved to Integrations › Notifications.
+ * and digest moved to General's Schedule block (VM-1736), its channels to Integrations › Notifications.
  */
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useQuery } from '@tanstack/react-query';
-import type { ConfigDocument } from '@vibem/shared';
+import { SCHEDULE_TIME_KEYS, type ConfigDocument } from '@vibem/shared';
 import { Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -272,7 +272,7 @@ export function GlobalSettings() {
                   editing={editing}
                   keyName="notifications"
                   title="Other notification keys"
-                  exclude={NOTIFICATION_CARD_KEYS}
+                  exclude={[...NOTIFICATION_CARD_KEYS, ...SCHEDULE_TIME_KEYS]}
                 />
               </>
             ) : section === 'automations' ? (
