@@ -49,7 +49,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   },
   { words: ['chat'], load: async () => (await import('./chat-requests.js')).chatRequestCommands },
   {
-    words: ['memory', 'state', 'prompt', 'search', 'task'],
+    words: ['memory', 'state', 'prompt', 'rules', 'search', 'task'],
     load: async () => (await import('./knowledge.js')).knowledgeCommands,
   },
   {

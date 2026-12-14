@@ -366,6 +366,7 @@ describe('global settings (task 326)', () => {
       'Automations',
       'Skills',
       'Prompt builder',
+      'Rules',
       'Templates',
       'Notifications',
       'Preview DNS',

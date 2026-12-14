@@ -95,7 +95,9 @@ describe('project templates', () => {
     expect(files.get('.vibemachine/rules.md')).toContain('# Py App — agent rules');
     const cfg = await config('py-app');
     expect(cfg.prompt_builder.dev.verification).toBe('targeted');
-    expect(cfg.prompt_builder.dev.extra).toMatch(/uv run pytest/);
+    // The template's run instructions are the project's dev rules (VM-1735).
+    expect(db.repos.prompts.getByName(res.body.id, 'rules.dev')?.body).toMatch(/uv run pytest/);
+    expect(cfg.prompt_builder.dev).not.toHaveProperty('extra');
     expect(db.repos.milestones.list(res.body.id).map((m) => m.title)).toEqual(['Skeleton', 'First feature']);
     const events = db.repos.events.list({ project_id: res.body.id, limit: 50 });
     expect(events.find((e) => e.type === 'project.template_applied')?.data).toMatchObject({
@@ -226,13 +228,16 @@ describe('project templates', () => {
       title: 'Tiny',
       bundle: {
         files: [{ path: 'NOTES.md', content: '# Notes\n' }],
-        config: { prompt_builder: { dev: { subagents: 1 } } },
+        // A template saved before VM-1735 keeps run instructions in its config: they become the project's rules.
+        config: { prompt_builder: { dev: { subagents: 1, extra: 'Old dev rule.' } } },
         milestones: [{ title: 'One' }],
       },
     });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     expect(created.body.bundle.milestones).toEqual([{ title: 'One', acceptance: [] }]);
     const p = await call<Project>('POST', '/projects', { name: 'Tiny One', template: 'tiny' });
+    expect(db.repos.prompts.getByName(p.body.id, 'rules.dev')?.body).toBe('Old dev rule.');
+    expect((await config('tiny-one')).prompt_builder.dev).toMatchObject({ subagents: 1 });
     expect(workspaceFiles(p.body).get('NOTES.md')).toBe('# Notes\n');
     expect(workspaceFiles(p.body).get('.vibemachine/rules.md')).toContain('Tiny One');
 

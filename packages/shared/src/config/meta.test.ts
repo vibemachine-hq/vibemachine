@@ -197,8 +197,7 @@ describe('setting metadata (task 546)', () => {
       'low',
     ]);
     expect(matchSettingPattern('modes.*.effort', 'modes.dev.model')).toBeNull();
-    expect(settingPattern('prompt_builder.extra')).toBe('prompt_builder.extra');
-    expect(settingPattern('prompt_builder.dev.extra')).toBe('prompt_builder.*.extra');
+    expect(settingPattern('prompt_builder.dev.forbid')).toBe('prompt_builder.*.forbid');
     expect(settingPattern('guards.controller.api_calls')).toBe('guards.controller.api_calls');
     const m = settingMeta('modes.test.model')!;
     expect(m.label).toBe('Model (test runs)');

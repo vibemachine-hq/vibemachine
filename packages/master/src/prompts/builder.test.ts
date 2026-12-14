@@ -85,7 +85,6 @@ describe('renderHarness (task 142)', () => {
         { forbid: ['docker', 'real_provider_calls'] },
         /## Not allowed in this run\nDo not:\n- start Docker containers\n- call real AI provider/,
       ],
-      ['dev', { extra: 'Prefer small commits.' }, /## Additional instructions \(dev runs\)\nPrefer small commits\./],
       ['test', { verification: 'queue' }, /1\. Check only the tasks you verify, no full suites/],
       ['test', { may_write_tests: false }, /5\. Do not change tests or product code/],
       ['test', { focus: ['checkout', 'login'] }, /## Focus\nExplore especially:\n- checkout\n- login/],
@@ -159,7 +158,7 @@ describe('renderHarness (task 142)', () => {
   it('blocks name the options that shaped them; an edited mode prompt keeps the added blocks', () => {
     const r = renderHarness('dev', {
       options: opts('dev', { verification: 'full', forbid: ['sudo'] }),
-      extra: { global: 'Global rule.', project: 'Project rule.' },
+      rules: { global: { common: 'Global rule.' }, project: { common: 'Project rule.', mode: 'Dev rule.' } },
     });
     expect(r.blocks.map((b) => [b.id, b.options])).toEqual([
       ['title', []],
@@ -167,9 +166,12 @@ describe('renderHarness (task 142)', () => {
       ['dev.steps', ['prompt_builder.dev.verification']],
       ['ui_checks', []],
       ['forbid', ['prompt_builder.dev.forbid']],
-      ['extra.global', ['prompt_builder.extra']],
-      ['extra.project', ['prompt_builder.extra']],
+      ['rules.global', []],
+      ['rules.project', []],
+      ['rules.dev.project', []],
     ]);
+    expect(r.blocks.at(-1)).toMatchObject({ rule: { name: 'rules.dev', scope: 'project' } });
+    expect(r.text).toContain('## Additional instructions (dev runs)\nDev rule.');
     expect(r.text.indexOf('(global)')).toBeLessThan(r.text.indexOf('(project)'));
     const custom = renderHarness('dev', { options: opts('dev', { forbid: ['sudo'] }), custom: '# My own harness' });
     expect(custom.text).toBe(
@@ -192,20 +194,25 @@ describe('effectiveHarness (task 142)', () => {
       base: null,
       project_id: project.id,
     });
-    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { subagents: 2 } } } as never);
+    mdb.repos.config.put({ prompt_builder: { dev: { subagents: 2 } } } as never);
+    mdb.repos.prompts.put({ project_id: null, name: 'rules', body: 'Global rule.', author: 'owner' } as never);
+    mdb.repos.prompts.put({ project_id: project.id, name: 'rules', body: 'Old rule.', author: 'owner' } as never);
+    mdb.repos.prompts.put({ project_id: project.id, name: 'rules', body: 'Project rule.', author: 'owner' } as never);
     const p = mdb.repos.projects.update(project.id, {
-      config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { verification: 'full' } } },
+      config_overrides: { prompt_builder: { dev: { verification: 'full' } } },
     } as never)!;
     const h = effectiveHarness(mdb.repos, p, 'dev');
     expect(h.text).toContain('## Additional instructions (global)\nGlobal rule.');
     expect(h.text).toContain('## Additional instructions (project)\nProject rule.');
-    // Each additional-instructions block names its own layer (task 314).
-    expect(h.blocks.find((b) => b.id === 'extra.global')?.sources).toEqual([
-      { path: 'prompt_builder.extra', source: 'global' },
-    ]);
-    expect(h.blocks.find((b) => b.id === 'extra.project')?.sources).toEqual([
-      { path: 'prompt_builder.extra', source: 'project' },
-    ]);
+    // Each rules block names its prompt, layer and version (VM-1735).
+    expect(h.blocks.find((b) => b.id === 'rules.global')).toMatchObject({
+      sources: [{ path: 'prompts/rules', source: 'global' }],
+      rule: { name: 'rules', scope: 'global', version: 1 },
+    });
+    expect(h.blocks.find((b) => b.id === 'rules.project')).toMatchObject({
+      sources: [{ path: 'prompts/rules', source: 'project' }],
+      rule: { name: 'rules', scope: 'project', version: 2 },
+    });
     expect(h.blocks.find((b) => b.id === 'dev.steps')?.sources).toEqual([
       { path: 'prompt_builder.dev.verification', source: 'project' },
     ]);
@@ -318,14 +325,15 @@ describe('effectiveHarness (task 142)', () => {
 
   it('a draft replaces the edited layer only; block texts make up the harness (task 143)', () => {
     const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
-    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.' } } as never);
+    mdb.repos.config.put({ prompt_builder: { dev: { subagents: 2 } } } as never);
+    mdb.repos.prompts.put({ project_id: null, name: 'rules', body: 'Global rule.', author: 'owner' } as never);
     const saved = effectiveHarness(mdb.repos, project, 'dev');
     expect(`${saved.blocks.map((b) => b.text).join('\n\n')}\n`).toBe(saved.text);
     const draft = effectiveHarness(mdb.repos, project, 'dev', {
-      prompt_builder: { extra: 'Draft rule.', dev: { verification: 'full' } },
+      prompt_builder: { dev: { verification: 'full' } },
     });
     expect(draft.text).toContain('Global rule.');
-    expect(draft.text).toContain('Draft rule.');
+    expect(draft.text).toContain('## Subagents');
     expect(draft.text).not.toBe(saved.text);
     expect(draft.blocks.find((b) => b.id === 'dev.steps')?.sources).toContainEqual({
       path: 'prompt_builder.dev.verification',
@@ -334,7 +342,10 @@ describe('effectiveHarness (task 142)', () => {
     // Nothing was saved.
     expect(effectiveHarness(mdb.repos, project, 'dev').text).toBe(saved.text);
     // A global draft drops the saved global layer's builder.
-    expect(effectiveHarness(mdb.repos, null, 'dev', { prompt_builder: null }).text).not.toContain('Global rule.');
+    const globalDraft = effectiveHarness(mdb.repos, null, 'dev', { prompt_builder: null }).text;
+    expect(globalDraft).not.toContain('## Subagents');
+    // Rules are not part of the builder draft.
+    expect(globalDraft).toContain('Global rule.');
     // Invalid drafts throw the config validation error (the route answers 400).
     expect(() =>
       effectiveHarness(mdb.repos, project, 'dev', { prompt_builder: { dev: { verification: 'sometimes' } } }),

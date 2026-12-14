@@ -40,17 +40,17 @@ describe('harness draft preview routes (task 143)', () => {
   it('previews a project draft without saving; invalid drafts are 400 with the field', async () => {
     const ok = await post('/projects/shop/harness/preview', {
       mode: 'test',
-      prompt_builder: { test: { may_write_tests: false }, extra: 'Draft rule.' },
+      prompt_builder: { test: { may_write_tests: false } },
     });
     expect(ok.status).toBe(200);
-    expect(String(ok.body.text)).toContain('Draft rule.');
+    expect(String(ok.body.text)).toContain('5. Do not change tests or product code');
     expect((ok.body.blocks as { text: string }[]).every((b) => typeof b.text === 'string')).toBe(true);
     const saved = await app.inject({
       method: 'GET',
       url: '/api/v1/projects/shop/harness?mode=test',
       headers: { authorization: `Bearer ${owner}` },
     });
-    expect(saved.json().text).not.toContain('Draft rule.');
+    expect(saved.json().text).not.toContain('5. Do not change tests or product code');
 
     const bad = await post('/projects/shop/harness/preview', {
       mode: 'dev',

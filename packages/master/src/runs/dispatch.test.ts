@@ -313,8 +313,10 @@ describe('NodeRunDispatcher', () => {
 
   it('the prompt carries the prompt-builder harness of the project (task 142)', async () => {
     mdb.repos.projects.update(project.id, {
-      config_overrides: { prompt_builder: { extra: 'Use pnpm.', dev: { forbid: ['docker'] } } },
+      config_overrides: { prompt_builder: { dev: { forbid: ['docker'] } } },
     } as never);
+    // The project's rules (VM-1735).
+    mdb.repos.prompts.put({ project_id: project.id, name: 'rules', body: 'Use pnpm.', author: 'owner' } as never);
     await dispatcher.start(mkRun());
     const prompt = sent[0]!.run.prompt;
     expect(prompt).toMatch(/^# Development run\n/);
