@@ -22,6 +22,7 @@ import { InboxItem } from './inbox.js';
 import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
 import { LaneGlob } from './lane.js';
 import { named } from './registry.js';
+import { RunProfile } from './run-profile.js';
 import { TASK_ACTIONS } from './task-actions.js';
 
 /** SPEC §4.3 */
@@ -193,6 +194,11 @@ export const Task = named(
     mode: TaskMode,
     requirements: TaskRequirements,
     model_override: ModelOverride,
+    /**
+     * Which account, model and effort run the task's dev runs (VM-1910); null = none set (its lane's applies, see
+     * `effectiveRunProfile`). Honoured from VM-1911.
+     */
+    run_profile: RunProfile.nullable(),
     owner_review: z.boolean(),
     attempts: z.int().min(0),
     max_attempts: z.int().min(1),
@@ -310,6 +316,8 @@ export const TaskCreate = named(
     mode: TaskMode.optional(),
     requirements: TaskRequirements.optional(),
     model_override: ModelOverride.optional(),
+    /** Account, model and effort for the task's dev runs (VM-1910); null or an empty profile = none. */
+    run_profile: RunProfile.nullable().optional(),
     owner_review: z.boolean().optional(),
     max_attempts: z.int().min(1).optional(),
     /** Repo-relative globs the task will change (VM-1643): `packages/web/src/pages/**`, `docs/SPEC.md`. */
@@ -369,6 +377,8 @@ export const TaskPatch = named(
       mode: TaskMode,
       requirements: TaskRequirements,
       model_override: ModelOverride,
+      /** Replaces the task's run profile (VM-1910); null (or an empty profile) clears it. */
+      run_profile: RunProfile.nullable(),
       owner_review: z.boolean(),
       max_attempts: z.int().min(1),
       /** Replaces the task's paths (VM-1643); [] clears them. */

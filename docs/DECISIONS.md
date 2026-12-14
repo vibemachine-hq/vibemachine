@@ -5402,3 +5402,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   order per project); the fallback readiness warning treats each provider with serviceable accounts as falling back
   to the other; the controller's next-session chip shows the claude cell before a session exists (the provider of an
   account is not in the config document). Terminals take the dev provider from the same account order.
+- 2026-12-14 (VM-1910): run profiles of tasks and lanes (part of VM-1782). `run_profile` `{account?, model?, effort?,
+  allow_fallback}` is one nullable JSON column on `tasks` and `lanes` (migration 0143), stored normalized: unset fields
+  dropped, `allow_fallback` explicit, and a profile that sets nothing (no account, model or effort, `allow_fallback`
+  not true) stored as null. Bodies replace the whole profile (`null` clears); the CLI edits it field by field by
+  reading the stored one first (`none` clears a field, all cleared → null). Inheritance is whole-profile: a task that
+  sets anything replaces its lane's profile entirely (`effectiveRunProfile` in shared), so a task naming only an effort
+  does not pick up the lane's account. Validation on write in the master (`tasks/run-profile.ts`): unknown account
+  name, unknown `provider:<p>`, a model `modelProvider` places at the other provider than the account's, an effort not
+  in `PROVIDER_EFFORTS` of the account's provider (without an account: of the model's evident provider) → 400
+  `validation_failed` with `details[{path: body.run_profile.<field>}]`; unknown model names pass, as elsewhere. It is
+  run-locked like `model_override` (a run neither sets it on create nor changes it: 403), because it decides which
+  account's limits a task spends. Lanes already had `--model` (the lane's preferred model), so the lane CLI names the
+  profile's model flag `--run-model`; tasks use `--model`. History: tasks revert it like other fields; lanes record it
+  in `lane.updated` `fields`. The per-mode `model_override` stays. Runs do not honour the profile yet (VM-1911/1912).

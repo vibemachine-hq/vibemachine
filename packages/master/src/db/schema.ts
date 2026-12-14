@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  RunProfile,
   TaskMerge,
   TaskPreGate,
   MasterBuildRef,
@@ -299,6 +300,8 @@ export const lanes = sqliteTable(
     owned_paths: json<string[]>('owned_paths').notNull(),
     model: text('model'),
     node: text('node'),
+    /** Account, model and effort for the lane's tasks (VM-1910); null = none. */
+    run_profile: json<RunProfile>('run_profile'),
     justification: text('justification').notNull(),
     decision_id: text('decision_id'),
     paused: json<{ reason: string; task_id: string | null; at: string }>('paused'),
@@ -348,6 +351,8 @@ export const tasks = sqliteTable(
     mode: text('mode').$type<TaskMode>().notNull(),
     requirements: json<TaskRequirements>('requirements').notNull(),
     model_override: json<ModelOverride>('model_override').notNull(),
+    /** Account, model and effort for the task's dev runs (VM-1910); null = none (the lane's applies). */
+    run_profile: json<RunProfile>('run_profile'),
     owner_review: bool('owner_review').notNull().default(false),
     attempts: integer('attempts').notNull().default(0),
     max_attempts: integer('max_attempts').notNull(),

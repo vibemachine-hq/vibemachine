@@ -104,6 +104,7 @@ const task = {
   mode: 'dev',
   requirements: { labels: { arch: 'arm64' }, devices: ['esp32'] },
   model_override: { test: 'claude-sonnet-5-5' },
+  run_profile: { account: 'provider:claude', effort: 'high', allow_fallback: false },
   owner_review: false,
   attempts: 0,
   max_attempts: 3,

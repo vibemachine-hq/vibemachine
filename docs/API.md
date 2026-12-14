@@ -415,9 +415,9 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
   runs). Run-created tasks get `source: agent` (test runs: `test`) whatever the body says; the owner and controllers
   may set `source: owner` (controllers when they relay an owner request, task VM-344), runs never (400). Runs may not
-  change `owner_review`, `max_attempts`, `mode`, `model_override`, `requirements`, `status`, `source`, `untrusted` or
-  `attempts` of an existing task (403); on create they may not set `max_attempts` above the default 3 or a
-  `model_override`.
+  change `owner_review`, `max_attempts`, `mode`, `model_override`, `run_profile`, `requirements`, `status`, `source`,
+  `untrusted` or `attempts` of an existing task (403); on create they may not set `max_attempts` above the default 3, a
+  `model_override` or a `run_profile` (403 `a run cannot set run_profile`).
 - Untrusted tasks (task VM-844, SPEC §17.13): `Task.untrusted`, `external_url`, `trust_approved_by`; create takes
   `untrusted` and `external_url` (a run's or the system's untrusted task is created in `backlog`; the owner's or a
   controller's ready one is approved by them). Moving an unapproved untrusted task to ready/in_progress/review/verified
@@ -462,6 +462,25 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   and backticks aside) or all its anchors named (backticked parts and words with a slash, an inner dot, a digit or a
   leading `-`/`--`) — else 409 `verification_unreported` `{task, missing[]}`. The owner, controllers and other run
   modes are not gated.
+- `run_profile` (VM-1910, part of VM-1782; `RunProfile | null` on `Task` and `Lane`, optional on `TaskCreate`,
+  `TaskPatch`, `LaneCreate`, `LanePatch`): `{account?, model?, effort?, allow_fallback}` — which account, model and
+  effort run the task's (the lane's tasks') dev runs. `account` is an account name or `provider:claude` /
+  `provider:codex` (any account of that provider); `model` a model id; `effort` one of the config efforts;
+  `allow_fallback` (default `false`) lets a limited or unusable chosen account fall back to another one. A body
+  replaces the whole profile; `null` or a profile setting nothing (no account, model or effort, `allow_fallback` not
+  `true`) clears it, and it reads `null`. Stored without unset fields. Checked on write, 400 `validation_failed` with
+  `details[{path, message}]`: an unknown account name (`body.run_profile.account`: `no account named <name>`), an
+  unknown provider after `provider:` (same path), a model that evidently belongs to the other provider than the
+  account's (`body.run_profile.model`: `gpt-5.5 is a Codex model; claude-max runs Claude`; unknown model names are taken
+  as they are), an effort the provider does not take (`body.run_profile.effort`: `Claude does not accept effort ultra
+  (one of low, medium, high, xhigh, max)`; without an account the model's evident provider decides). Owner and
+  controllers only (runs 403, see above); in the task history and `task.updated` `fields` like other fields. Which
+  profile applies (shared `effectiveRunProfile(task, lane)`): the task's when it sets anything, else its lane's, else
+  none — whole-profile inheritance, never field by field. Runs honour it from VM-1911; the per-mode `model_override`
+  stays. CLI: `vibem task add|set --account <name|provider:p> --model <m> --effort <e>
+  [--allow-fallback|--no-allow-fallback]`, `vibem lane open|set --account … --run-model <m> --effort …` (a lane's
+  `--model` stays its preferred model); `none` clears one field (all cleared → `null`); `task show` / `lane show`
+  print a `run profile` line. MCP `create_task` / `update_task` / `open_lane` / `update_lane` take it in `body`.
 - `POST /tasks/bulk` (≤ 1000 ops): ops run in order and independently (`results[i].ok`, `error.code`); a create op
   may carry `ref` (alias, e.g. an external id) that other ops in the request use as `id`, `depends_on` or
   `parent_id`; dependencies on aliases created later are applied after all ops — if they fail, the created task is
@@ -480,9 +499,9 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/lanes (open first; `filter[status]`) → `LaneView` (lane + `tasks` (the lane's tasks and their subtasks, recursively, VM-505) + `progress` + `idle_reason?`: an open, unpaused lane whose run would find no task now says why, the `tasks/next` reason; `stuck?`: a paused lane whose merge task no active run holds and that is in review/blocked/waiting/backlog says why, e.g. "its run was lost (VM-628 in review)", VM-632) | O C R | `vibem lane ls` (state `paused (stuck)`), `vibem lane show` (`paused: <reason> (stuck: …)`) |
-| POST | /projects/:id/lanes `{name, tasks?, filter?: {milestone?, labels?}, owned_paths, model?, node?, ordered?, order_policy?: stop\|skip, wait_for_merge?, justification}` | O C | `vibem lane open "<name>" --task K … \| --milestone M1 \| --label L --path 'glob' … --why "…"` |
+| POST | /projects/:id/lanes `{name, tasks?, filter?: {milestone?, labels?}, owned_paths, model?, node?, run_profile?, ordered?, order_policy?: stop\|skip, wait_for_merge?, justification}` | O C | `vibem lane open "<name>" --task K … \| --milestone M1 \| --label L --path 'glob' … --why "…"` |
 | GET | /projects/:id/lanes/:lane (`:lane` = key `A` or ULID) | O C R | `vibem lane show <lane>` |
-| PATCH | /projects/:id/lanes/:lane `{name?, tasks?, filter?\|null, owned_paths?, model?\|null, node?\|null, ordered?, order_policy?, wait_for_merge?, add_tasks?: {tasks, before?\|after?}, remove_tasks?, move?: {task, before\|after}}` (open lanes; same checks; `tasks` may repeat done/cancelled tasks the lane already holds, VM-505; a finished task new to the lane — in `tasks`, `add_tasks` or the create's `tasks` — is skipped and listed in the answer's `skipped: [{task, status}]` instead of failing the call, VM-810) | O C | `vibem lane set <lane> [--add-task K …] [--remove-task K …] …` (prints `skipped K: already done …` per skipped task) |
+| PATCH | /projects/:id/lanes/:lane `{name?, tasks?, filter?\|null, owned_paths?, model?\|null, node?\|null, run_profile?\|null, ordered?, order_policy?, wait_for_merge?, add_tasks?: {tasks, before?\|after?}, remove_tasks?, move?: {task, before\|after}}` (open lanes; same checks; `tasks` may repeat done/cancelled tasks the lane already holds, VM-505; a finished task new to the lane — in `tasks`, `add_tasks` or the create's `tasks` — is skipped and listed in the answer's `skipped: [{task, status}]` instead of failing the call, VM-810) | O C | `vibem lane set <lane> [--add-task K …] [--remove-task K …] …` (prints `skipped K: already done …` per skipped task) |
 | POST | /projects/:id/lanes/:lane/close `{reason?}` | O C | `vibem lane close <lane> [-m reason]` |
 
 - Ordered lanes (VM-863, SPEC §17.35): `Lane.ordered`, `order_policy` (`stop` default \| `skip`), `wait_for_merge`;
@@ -493,6 +512,10 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   `remove_tasks`, `move`; a position outside the list or both `before` and `after` → 400. CLI: `vibem lane open …
   --ordered [--policy stop|skip] [--wait-for-merge]`, `vibem lane set <lane> --ordered|--unordered --policy …
   --wait-for-merge|--no-wait-for-merge --add-task K [--before|--after K] --remove-task K --move K --before|--after K`.
+- Run profile (VM-1910): `Lane.run_profile` `{account?, model?, effort?, allow_fallback}` \| null for the lane's
+  tasks, set on open and PATCH (`null` clears), validated like a task's (see the task `run_profile` above); a task's
+  own profile replaces it entirely. Separate from the lane's preferred `model`. CLI: `--account`, `--run-model`,
+  `--effort`, `--allow-fallback|--no-allow-fallback` (`none` clears a field).
 - Opening needs `workflow.max_dev_runs` > 1 (owner-only config; was `parallel.dev_runs`, VM-1723, before that `parallel.max_lanes`, VM-1642; `details.dev_runs` names it), at most that many open lanes. 409 with `details.reason`: `lanes_disabled`,
   `lane_limit` (both with `details.dev_runs`), `lane_overlap` (`details.tasks` or `details.paths`), `lane_dependency`, `lane_closed`, `workshop`.
 - Runs: `POST /projects/:id/runs {lane}` starts a dev run in an open lane (409 `lane_closed` / `lane_mode`); runs

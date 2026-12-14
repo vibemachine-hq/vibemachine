@@ -11,6 +11,8 @@ export interface LaneInput {
   owned_paths: string[];
   model?: string | null;
   node?: string | null;
+  /** Account, model and effort for the lane's tasks (VM-1910); null = none. */
+  run_profile?: Lane['run_profile'];
   ordered?: boolean;
   order_policy?: Lane['order_policy'];
   wait_for_merge?: boolean;
@@ -30,6 +32,7 @@ export type LaneUpdate = Partial<
     | 'owned_paths'
     | 'model'
     | 'node'
+    | 'run_profile'
     | 'decision_id'
     | 'justification'
     | 'paused'
@@ -85,6 +88,7 @@ export function laneRepository({ db, newId, now }: RepoContext) {
             owned_paths: input.owned_paths,
             model: input.model ?? null,
             node: input.node ?? null,
+            run_profile: input.run_profile ?? null,
             justification: input.justification,
             decision_id: null,
             paused: null,

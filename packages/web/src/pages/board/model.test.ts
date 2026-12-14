@@ -82,6 +82,7 @@ function task(over: Partial<Task> = {}): Task {
     mode: 'any',
     requirements: {},
     model_override: {},
+    run_profile: null,
     owner_review: false,
     attempts: 0,
     max_attempts: 3,

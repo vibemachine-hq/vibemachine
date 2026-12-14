@@ -119,6 +119,48 @@ describe('vibem-mcp task edits by controllers (task VM-344)', () => {
   });
 });
 
+describe('vibem-mcp task run profiles (VM-1910)', () => {
+  it('create_task and update_task take run_profile; validation errors name the path', async () => {
+    mdb.repos.accounts.create({ name: 'claude-max', provider: 'claude', kind: 'subscription' } as never);
+    const tools = (await rpc('tools/list', undefined, ctlShop)).body.result.tools as {
+      name: string;
+      inputSchema: any;
+    }[];
+    const create = tools.find((t) => t.name === 'create_task')!;
+    expect(JSON.stringify(create.inputSchema)).toContain('run_profile');
+    const created = await call(
+      'create_task',
+      { id: 'shop', body: { title: 'Profiled', run_profile: { account: 'claude-max', effort: 'high' } } },
+      ctlShop,
+    );
+    expect(created.body.result.isError, JSON.stringify(created.body)).toBeUndefined();
+    const task = created.body.result.structuredContent;
+    expect(task.run_profile).toEqual({ account: 'claude-max', effort: 'high', allow_fallback: false });
+    const updated = await call(
+      'update_task',
+      { id: task.key, body: { run_profile: { account: 'provider:codex', allow_fallback: true } } },
+      ctlShop,
+    );
+    expect(updated.body.result.structuredContent.run_profile).toEqual({
+      account: 'provider:codex',
+      allow_fallback: true,
+    });
+    const cleared = await call('update_task', { id: task.key, body: { run_profile: null } }, ctlShop);
+    expect(cleared.body.result.structuredContent.run_profile).toBeNull();
+    const bad = await call(
+      'update_task',
+      { id: task.key, body: { run_profile: { account: 'claude-max', model: 'gpt-5.5' } } },
+      ctlShop,
+    );
+    expect(bad.body.result.isError).toBe(true);
+    expect(bad.body.result.content[0].text).toMatch(
+      /^400 validation_failed: .* — body\.run_profile\.model: gpt-5\.5 is a Codex model; claude-max runs Claude/,
+    );
+    const unknown = await call('update_task', { id: task.key, body: { run_profile: { account: 'nobody' } } }, ctlShop);
+    expect(unknown.body.result.content[0].text).toMatch(/body\.run_profile\.account: no account named nobody/);
+  });
+});
+
 describe('vibem-mcp tools/list by scope (task 352)', () => {
   it('owner sees owner-only tools, a controller does not; node tokens are refused', async () => {
     const listOf = async (bearer: string) =>

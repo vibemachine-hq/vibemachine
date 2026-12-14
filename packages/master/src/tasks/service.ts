@@ -16,6 +16,8 @@ import {
   type JsonObject,
   type Run,
   type RunMode,
+  type RunProfile,
+  runProfileSet,
   type ScheduledMode,
   type Task,
   type WaitOwnerBody,
@@ -48,6 +50,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { checkRunProfile } from './run-profile.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
 import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
@@ -111,7 +114,16 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
   Partial<
     Pick<
       Repositories,
-      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events' | 'lanes'
+      | 'history'
+      | 'pausePoints'
+      | 'config'
+      | 'devices'
+      | 'nodes'
+      | 'artifacts'
+      | 'taskNotes'
+      | 'events'
+      | 'lanes'
+      | 'accounts'
     >
   >;
 
@@ -319,6 +331,8 @@ const RUN_LOCKED_FIELDS = [
   'max_attempts',
   'mode',
   'model_override',
+  // Which account and model run a task (VM-1910) costs the owner's limits: never a run's choice.
+  'run_profile',
   'requirements',
   // A run files a task with it (VM-225) but never widens an existing task's permissions.
   'allow_tasks',
@@ -1126,6 +1140,12 @@ export class TaskService {
     return this.opts.now?.() ?? this.opts.db.clock?.() ?? Date.now();
   }
 
+  /** A run profile to store (VM-1910): normalized, null when empty; 400 on an unknown account or a provider mismatch. */
+  private checkRunProfile(input: TaskCreate['run_profile']): RunProfile | null {
+    const accounts = this.repos.accounts;
+    return checkRunProfile(input, { getByName: (name) => accounts?.getByName(name) });
+  }
+
   private doCreate(
     projectId: string,
     input: ParsedCreate,
@@ -1154,7 +1174,11 @@ export class TaskService {
       if (input.model_override !== undefined && Object.keys(input.model_override).length > 0) {
         throw new HttpError(403, 'forbidden', 'a run cannot set model_override', { field: 'model_override' });
       }
+      if (runProfileSet(input.run_profile)) {
+        throw new HttpError(403, 'forbidden', 'a run cannot set run_profile', { field: 'run_profile' });
+      }
     }
+    const run_profile = this.checkRunProfile(input.run_profile);
     let status = followup ? 'backlog' : (this.sideRunGate(projectId, input, who) ?? input.status);
     // Untrusted external content (VM-844): a run may mark a task untrusted, never clear the mark. Created ready by the
     // owner or a controller, it is approved by them; anyone else's lands in the backlog until someone approves it.
@@ -1195,6 +1219,7 @@ export class TaskService {
         ...(input.mode ? { mode: input.mode } : {}),
         ...(input.requirements ? { requirements: input.requirements } : {}),
         ...(input.model_override ? { model_override: input.model_override } : {}),
+        ...(run_profile ? { run_profile } : {}),
         ...(input.owner_review !== undefined ? { owner_review: input.owner_review } : {}),
         ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
         ...(input.paths?.length ? { paths: normTaskPaths(input.paths) } : {}),
@@ -1732,6 +1757,7 @@ export class TaskService {
         if (patch[k] !== undefined) (values as Record<string, unknown>)[k] = patch[k];
       }
       if (patch.model_override !== undefined) values.model_override = patch.model_override;
+      if (patch.run_profile !== undefined) values.run_profile = this.checkRunProfile(patch.run_profile);
       if (patch.owner_review !== undefined) values.owner_review = patch.owner_review;
       if (patch.max_attempts !== undefined) values.max_attempts = patch.max_attempts;
       if (patch.source !== undefined) values.source = patch.source;

@@ -29,6 +29,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { sweepStaleMemory } from '../memory/stale.js';
+import { checkRunProfile } from '../tasks/run-profile.js';
 
 /**
  * Dev task scope of a stream (task 475): a lane's tasks (`only`) or, for the main stream, the tasks of every open lane
@@ -42,7 +43,8 @@ export interface LaneScope {
 
 export interface LaneServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'> & Partial<Pick<Repositories, 'runs'>>;
+    repos: Pick<Repositories, 'lanes' | 'tasks' | 'milestones' | 'memory'> &
+      Partial<Pick<Repositories, 'runs' | 'accounts'>>;
   };
   events?: EventBus;
   /** The project's effective config (`workflow.max_dev_runs`, VM-1723). */
@@ -95,6 +97,12 @@ export class LaneService {
     return this.opts.events
       ? this.opts.events.atomic(() => this.opts.db.transaction(fn))
       : this.opts.db.transaction(fn);
+  }
+
+  /** A run profile to store (VM-1910): normalized, null when empty; 400 on an unknown account or a provider mismatch. */
+  private checkRunProfile(input: LaneCreate['run_profile']): Lane['run_profile'] {
+    const accounts = this.repos.accounts;
+    return checkRunProfile(input, { getByName: (name) => accounts?.getByName(name) });
   }
 
   private publish(type: string, lane: Lane, actor: string, summary: string, data: Record<string, unknown>): void {
@@ -478,11 +486,13 @@ export class LaneService {
         owned_paths: [...new Set(input.owned_paths.map((p) => p.trim()))],
       };
       this.checkIndependent(candidate);
+      const run_profile = this.checkRunProfile(input.run_profile);
       const lane = this.repos.lanes.create({
         ...candidate,
         name: input.name,
         model: input.model ?? null,
         node: input.node ?? null,
+        run_profile,
         ordered: input.ordered ?? false,
         order_policy: input.order_policy ?? 'stop',
         wait_for_merge: input.wait_for_merge ?? false,
@@ -527,6 +537,7 @@ export class LaneService {
         ...(patch.owned_paths !== undefined ? { owned_paths: next.owned_paths } : {}),
         ...(patch.model !== undefined ? { model: patch.model } : {}),
         ...(patch.node !== undefined ? { node: patch.node } : {}),
+        ...(patch.run_profile !== undefined ? { run_profile: this.checkRunProfile(patch.run_profile) } : {}),
         ...(patch.ordered !== undefined && patch.ordered !== lane.ordered ? { ordered: patch.ordered } : {}),
         ...(patch.order_policy !== undefined && patch.order_policy !== lane.order_policy
           ? { order_policy: patch.order_policy }

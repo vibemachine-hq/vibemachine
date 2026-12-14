@@ -3,6 +3,7 @@ import {
   type MergedTask,
   mergedTaskOf,
   type ModelOverride,
+  type RunProfile,
   type Task,
   type TaskMode,
   type TaskRequirements,
@@ -42,6 +43,8 @@ export interface TaskInput {
   mode?: TaskMode;
   requirements?: TaskRequirements;
   model_override?: ModelOverride;
+  /** Account, model and effort for its dev runs (VM-1910); null = none. */
+  run_profile?: RunProfile | null;
   owner_review?: boolean;
   max_attempts?: number;
   /** Repo-relative globs the task will change (VM-1643). */
@@ -146,6 +149,7 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             mode: input.mode ?? 'any',
             requirements: input.requirements ?? {},
             model_override: input.model_override ?? {},
+            run_profile: input.run_profile ?? null,
             owner_review: input.owner_review ?? false,
             attempts: 0,
             max_attempts: input.max_attempts ?? DEFAULT_MAX_ATTEMPTS,

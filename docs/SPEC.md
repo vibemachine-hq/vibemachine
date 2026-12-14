@@ -733,7 +733,8 @@ parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
 parallelism — VM-1643, §17.35), verification (text, optional: extra checks on top of the standard verification,
 VM-1746), mode (dev|test|any), requirements (placement constraints, devices),
-size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
+size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), run_profile (account/model/effort,
+optional — VM-1910, §17.23), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
 **Milestone of a new task (VM-340):** a task created without `milestone_id` inherits one — its parent's, else the
@@ -5287,6 +5288,17 @@ A model that evidently belongs to another provider than the chosen one (Claude n
 by the provider's own cell of the row (VM-1675; the cell's shipped default when the cell itself holds another
 provider's model), with the reason appended — e.g. a `models.dev.codex.model` of `claude-opus-5-5` runs `gpt-6-luna`
 (task 317).
+
+**Run profiles of tasks and lanes (VM-1910, part of VM-1782, owner request 2026-12-13).** A task and a lane carry an
+optional `run_profile` `{account?, model?, effort?, allow_fallback}`: which account runs its dev runs (an account name,
+or `provider:claude` / `provider:codex` for any account of that provider), on which model and effort, and whether a
+limited or unusable chosen account may fall back to another one (`allow_fallback`, default false). A task's profile
+applies when it sets anything, else its lane's, else none (`effectiveRunProfile`): the whole profile is inherited,
+never mixed field by field. It is checked when written (an unknown account, an unknown provider, a model that evidently
+belongs to the other provider than the account's, an effort the provider does not take → 400 `validation_failed` with
+the field's path); only the owner and controllers set it. The per-mode `model_override` stays as it is. VM-1910 adds
+the data and every write path (API, CLI `--account`/`--model`/`--effort`/`--allow-fallback`, lanes `--run-model`, MCP);
+dev runs honour it from VM-1911 (model choice, placement on the account) and VM-1912; the web pickers are VM-1913.
 
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a

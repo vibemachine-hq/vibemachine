@@ -39,6 +39,7 @@ import {
   type Plan,
 } from '../review-sync.js';
 import { drainLines, fixupsOpt } from './admin.js';
+import { applyRunProfileEdit, runProfileEdit, runProfileOptions, runProfileText } from './run-profile.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
 import { readAttachments } from '../attachments.js';
@@ -200,6 +201,8 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['attempts', `${t.attempts} of ${t.max_attempts}`],
     ['requirements', Object.keys(t.requirements ?? {}).length ? t.requirements : undefined],
     ['model override', Object.keys(t.model_override ?? {}).length ? t.model_override : undefined],
+    // VM-1910: who runs its dev runs (else its lane's profile, else the model table).
+    ['run profile', runProfileText(t.run_profile)],
     ['version', t.version],
     ['created', `${t.created_at} by ${t.created_by}`],
     ['started', t.started_at],
@@ -348,6 +351,8 @@ const taskFieldOptions: Record<string, OptionSpec> = {
     value: '<source>',
     description: 'owner|controller|agent|test|project:<id>|external:<kind> (owner/controllers; runs keep theirs)',
   },
+  // VM-1910: --account, --model, --effort, --allow-fallback/--no-allow-fallback.
+  ...runProfileOptions('model', 'its dev runs'),
 };
 
 /** Body fields from the shared task options (only the given ones). */
@@ -808,10 +813,13 @@ export const taskCommands: Command[] = [
     },
     async run(ctx) {
       const project = ctx.project();
+      const profileEdit = runProfileEdit(ctx, 'model');
+      const profile = profileEdit ? applyRunProfileEdit(null, profileEdit) : null;
       const body = {
         title: ctx.arg('title') as string,
         // `--verify none` clears on set; a new task simply has none.
         ...withoutNull(await taskFields(ctx, () => Promise.resolve(project)), 'verification'),
+        ...(profile ? { run_profile: profile } : {}),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
       };
@@ -921,6 +929,12 @@ export const taskCommands: Command[] = [
       }
       const attempts = intOpt(ctx, 'attempts', 0);
       if (attempts !== undefined) body.attempts = attempts;
+      // The profile is replaced as a whole (VM-1910): the given flags edit the stored one.
+      const profileEdit = runProfileEdit(ctx, 'model');
+      if (profileEdit) {
+        const current = await ctx.call('getTask', { params: { id: key } });
+        body.run_profile = applyRunProfileEdit(current.run_profile, profileEdit);
+      }
       if (Object.keys(body).length === 0) {
         throw new UsageError(
           reason ? '-m needs a change to go with (a field or --status)' : 'nothing to change',
