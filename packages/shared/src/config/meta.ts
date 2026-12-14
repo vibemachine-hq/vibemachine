@@ -24,6 +24,7 @@ import {
   TEST_VERIFICATION,
   VERIFICATION_KEYS,
   VERIFICATION_LEVELS,
+  WEEKDAYS,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -135,6 +136,8 @@ export const SCHEDULE_TIME_KEYS = [
   'notifications.urgent_bypass_quiet',
   'inbox.pause_in_quiet_hours',
   'notifications.digest',
+  'notifications.weekly_report.day',
+  'notifications.weekly_report.time',
 ] as const;
 
 /**
@@ -1643,6 +1646,36 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'when quiet hours end',
       subgroup: 'times',
     },
+    'notifications.weekly_report.day': {
+      label: 'Weekly report day',
+      description:
+        'The day each active project gets its weekly report: what got done by milestone, what is next, what is ' +
+        'stuck, spend against the week before and the decisions taken.',
+      control: sel(WEEKDAYS, {
+        mon: 'Monday',
+        tue: 'Tuesday',
+        wed: 'Wednesday',
+        thu: 'Thursday',
+        fri: 'Friday',
+        sat: 'Saturday',
+        sun: 'Sunday',
+      }),
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.enabled', 'notifications.weekly_report.time'],
+      subgroup: 'times',
+    },
+    'notifications.weekly_report.time': {
+      label: 'Weekly report time',
+      description:
+        'Time of the weekly report on its day. Inside the quiet hours it waits until they end; a master that was ' +
+        'down then sends it later the same day.',
+      control: { kind: 'time' },
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.enabled', 'notifications.weekly_report.day'],
+      subgroup: 'times',
+    },
     'inbox.auto_resolve_minutes.*.*': {
       label: 'Auto-resolve {1} ({2})',
       description:
@@ -1735,6 +1768,18 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       related: ['notifications.digest', 'schedule.quiet_hours'],
+    },
+    'notifications.weekly_report.enabled': {
+      label: 'Weekly report',
+      description:
+        'On = once a week every active project gets one inbox item and a notification (the morning digest route) ' +
+        'with what got done by milestone and its screenshots, what is next, what is stuck and why, spend against ' +
+        'the week before and the decisions taken. Built from tasks, usage and memory without any provider usage. ' +
+        "Off in a project's settings = no report for that project.",
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.day', 'notifications.weekly_report.time'],
     },
     'notifications.ui_url': {
       label: 'VibeMachine address',

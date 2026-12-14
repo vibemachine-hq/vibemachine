@@ -387,6 +387,7 @@ import {
 } from './nodes/index.js';
 import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
+import { WeeklyReport } from './inbox/weekly-report.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
 import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
@@ -5181,6 +5182,14 @@ export async function buildApp({
             now,
             announce: (item) => push.announceDigest(item),
           });
+          // The weekly report per project (task VM-1778): one `report` item per active project at
+          // `notifications.weekly_report`, pushed on the digest route.
+          const weekly = new WeeklyReport({
+            repos: db.repos,
+            events: bus,
+            now,
+            announce: (item) => push.announceReport(item),
+          });
           let digestTimer: NodeJS.Timeout | undefined;
           const telegramLoop = new AbortController();
           app.addHook('onReady', async () => {
@@ -5188,6 +5197,7 @@ export async function buildApp({
             slack.run(telegramLoop.signal, (err) => app.log.warn({ err }, 'slack socket failed'));
             digestTimer = setInterval(() => {
               morning.tick();
+              weekly.tick();
               void push.tick().catch((err: unknown) => app.log.warn({ err }, 'push digest failed'));
             }, 60_000);
             digestTimer.unref();

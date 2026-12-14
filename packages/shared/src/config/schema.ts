@@ -81,6 +81,9 @@ export const TOOL_POLICIES = ['auto', 'notify', 'manual'] as const;
 export const SECRET_SCAN_MODES = ['off', 'warn', 'block'] as const;
 /** Periodic dependency vulnerability scan (task VM-1134). */
 export const VULN_SCAN_MODES = ['off', 'weekly', 'daily'] as const;
+/** Days of the week as config values (`notifications.weekly_report.day`, task VM-1778), Monday first. */
+export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
 /** Severities, lowest first; the threshold reports itself and everything above. */
 export const VULN_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 export type VulnSeverity = (typeof VULN_SEVERITIES)[number];
@@ -922,6 +925,17 @@ function build() {
       digest: z.string().regex(HHMM, 'expected HH:MM').nullable(),
       /** The morning digest as an inbox item (task VM-200): an overnight summary built by code; off = push only. */
       digest_inbox: z.boolean(),
+      /**
+       * The weekly report per project (task VM-1778): once a week at `day` and `time` (owner timezone; held until the
+       * quiet hours end) each active project gets one `report` inbox item — done by milestone (with the UI
+       * screenshots), next, stuck and why, spend vs the week before, decisions — built by code, and a push on the
+       * `digest` route. A project layer turns it off for one project (`enabled: false`).
+       */
+      weekly_report: obj({
+        enabled: z.boolean(),
+        day: z.enum(WEEKDAYS),
+        time: z.string().regex(HHMM, 'expected HH:MM'),
+      }),
       // The channels' own settings (telegram, ntfy, discord, slack, matrix, smtp, webhook) live on their integration
       // rows since Settings v2 (VM-1693); the stored keys are dropped with a notice (`migrateConfigLayer`).
       /**
@@ -1683,6 +1697,7 @@ export const DEFAULT_CONFIG: Config = {
     approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
     digest: '08:30',
     digest_inbox: true,
+    weekly_report: { enabled: true, day: 'mon', time: '09:00' },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {

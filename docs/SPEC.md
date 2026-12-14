@@ -1003,6 +1003,23 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   happened = no item (open items alone are not news). Low urgency, not blocking, option `read` (the default); it
   resolves itself after 24 h (`auto_resolve_at`; resolved, not expired) and a new digest resolves the previous unread
   one. `notifications.digest_inbox: false` turns it off (only the push digest of task 87 remains).
+- **Weekly report per project** (task VM-1778): once a week each active project (status `active`, not internal, not
+  in the trash, not dormant) gets one inbox item of type `report` in plain language, built by code from its tasks,
+  milestones, artifacts, usage, memory and inbox (no provider usage): **Done** — tasks finished in the 7 days before,
+  grouped by milestone in milestone order with its progress (finished milestones marked), tasks without one last;
+  **Next** — the next open milestone with its progress, tasks in progress, in review, then ready by priority; **Stuck**
+  — blocked tasks with why (the open blocked item or question on them, else the first handoff line), waiting tasks with
+  what they wait on, tasks their run profile holds back (`run_wait`), and how many of the project's items wait for the
+  owner; **Spend** — the project's provider cost of the week against the week before with the change in percent
+  (tokens when the usage has no price); **Decisions** — memory decisions added in the week; **Screenshots** — the UI
+  shots (task VM-1777 names, the test run's or the dev run's after shot, desktop first, one per task and screen, at
+  most 8) of the done tasks as artifact links the inbox shows as thumbnails. Due at `notifications.weekly_report.day`
+  and `.time` (owner timezone); inside the quiet hours it waits until they end; a master down at that minute catches up
+  later the same day; one per project and report day (`dedup_key` `report:<project id>:<YYYY-MM-DD>`). A project with
+  nothing done, decided, spent or stuck gets none. Low urgency, option `read` (the default); resolves itself after 7
+  days and the project's next report resolves the previous unread one. A calm push deep-links to it on the channels of
+  the `digest` route. `notifications.weekly_report.enabled: false` turns it off; in a project layer for that project
+  only (day and time are read from the global layer).
 - **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
   /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
   that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,
@@ -1739,7 +1756,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { urgent_bypass_quiet: true, approvals: { webpush: true, ntfy: true, telegram: true, slack: true }, digest: "08:30", digest_inbox: true, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693; routes = the notification table, a channel is on where a row names it, VM-1734)
+notifications: { urgent_bypass_quiet: true, approvals: { webpush: true, ntfy: true, telegram: true, slack: true }, digest: "08:30", digest_inbox: true, weekly_report: { enabled: true, day: mon, time: "09:00" }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693; routes = the notification table, a channel is on where a row names it, VM-1734)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)

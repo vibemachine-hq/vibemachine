@@ -238,6 +238,8 @@ describe('Schedule block (VM-1736)', () => {
     'notifications.urgent_bypass_quiet',
     'inbox.pause_in_quiet_hours',
     'notifications.digest',
+    'notifications.weekly_report.day',
+    'notifications.weekly_report.time',
   ];
   const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
 
@@ -263,6 +265,7 @@ describe('Schedule block (VM-1736)', () => {
   it('every time field is a Schedule time; an unset timezone reads UTC', () => {
     expect([...OWNER_TIME_KEYS].sort()).toEqual([
       'notifications.digest',
+      'notifications.weekly_report.time',
       'schedule.quiet_hours',
       'schedule.work_windows',
     ]);

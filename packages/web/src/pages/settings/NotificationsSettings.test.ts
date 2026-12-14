@@ -58,6 +58,7 @@ describe('other notification keys (VM-360)', () => {
       'notifications.digest_inbox',
       'notifications.watchdog.after_minutes',
       'notifications.watchdog.enabled',
+      'notifications.weekly_report.enabled',
     ]);
   });
 });

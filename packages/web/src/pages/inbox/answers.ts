@@ -58,7 +58,7 @@ export function recommendedOf(item: Pick<InboxItem, 'options' | 'default_option'
 }
 
 /** Item types whose cards keep their own actions (Got it, Update all, node options, Mark read in the bundle). */
-const OWN_ACTIONS = new Set<InboxItem['type']>(['health', 'node', 'digest', 'update']);
+const OWN_ACTIONS = new Set<InboxItem['type']>(['health', 'node', 'digest', 'report', 'update']);
 
 /** The answer controls of an open card in the list. */
 export function cardControls(item: ControlsItem): CardControls {

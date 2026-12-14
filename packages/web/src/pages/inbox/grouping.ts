@@ -25,6 +25,7 @@ export const FYI_TYPES = [
   'node',
   'update',
   'digest',
+  'report',
   'notice',
 ] as const satisfies readonly InboxType[];
 
@@ -229,7 +230,7 @@ export function fyiAck(item: Pick<InboxItem, 'type' | 'status' | 'options'>): Fy
   const has = (k: string) => item.options.some((o) => o.key === k);
   // Agent decisions are confirmed, notices (VM-882) read: both with `ok`.
   if ((item.type === 'assumption' || item.type === 'notice') && has('ok')) return { kind: 'answer', option: 'ok' };
-  if (item.type === 'digest' && has('read')) return { kind: 'answer', option: 'read' };
+  if ((item.type === 'digest' || item.type === 'report') && has('read')) return { kind: 'answer', option: 'read' };
   if (item.type === 'health') return { kind: 'acknowledge' };
   return { kind: 'resolve' };
 }

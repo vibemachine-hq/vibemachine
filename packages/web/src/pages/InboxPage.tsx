@@ -27,6 +27,7 @@ import {
 import {
   BellOff,
   BellRing,
+  CalendarRange,
   Check,
   CircleArrowUp,
   HeartPulse,
@@ -42,6 +43,7 @@ import {
   X,
 } from 'lucide-react';
 import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { ReportBody } from './inbox/ReportBody.js';
 import { SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -128,6 +130,7 @@ export const INBOX_TYPE_CHIPS = [
   'node',
   'update',
   'digest',
+  'report',
   'notice',
 ] as const satisfies readonly InboxType[];
 
@@ -184,6 +187,7 @@ export function typeTone(type: InboxType): Tone {
     case 'decision':
     case 'update':
     case 'digest':
+    case 'report':
     case 'notice':
       return 'blue';
     case 'proposal':
@@ -210,6 +214,8 @@ export function typeLabel(type: InboxType): string {
   if (type === 'update') return 'updates';
   // The morning digest item (task VM-200).
   if (type === 'digest') return 'morning digest';
+  // The weekly project report (task VM-1778).
+  if (type === 'report') return 'weekly report';
   return type.replace(/_/g, ' ');
 }
 
@@ -1060,6 +1066,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                 <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
               ) : null}
               {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
+              {t === 'report' ? (
+                <CalendarRange size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
+              ) : null}
               <span className="whitespace-nowrap">
                 {t === 'owner_task' ? <GlossaryTerm term="owner check">Owner checks</GlossaryTerm> : typeChipLabel(t)}
               </span>
@@ -1680,6 +1689,8 @@ export function typeChipLabel(t: InboxType): string {
       return 'Updates';
     case 'digest':
       return 'Digest';
+    case 'report':
+      return 'Reports';
     default:
       return `${t[0]!.toUpperCase()}${t.slice(1)}s`;
   }
@@ -1734,6 +1745,7 @@ function Pills({ item, project }: { item: InboxItem; project?: string }) {
         {item.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
         {item.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
         {item.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
+        {item.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
         {typeLabel(item.type)}
       </Pill>
       {item.urgency === 'urgent' ? <Pill tone="red">urgent</Pill> : null}
@@ -2455,6 +2467,11 @@ function DetailCard({
           <div className="max-h-[420px] overflow-y-auto rounded-md bg-s2 p-3 text-[13px] leading-[1.45] break-words max-md:max-h-none max-md:text-[14px]">
             <Markdown text={item.context} breaks />
           </div>
+        </Section>
+      ) : item.type === 'report' ? (
+        // The weekly project report (task VM-1778): markdown built by code, the week's UI screenshots as thumbnails.
+        <Section label="Report">
+          <ReportBody context={item.context} />
         </Section>
       ) : item.type === 'digest' ? (
         // The morning digest (task VM-200) is markdown built by code: sections, lists and links into the app.

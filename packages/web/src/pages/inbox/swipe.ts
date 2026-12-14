@@ -42,7 +42,7 @@ const OPEN: SwipeAction = { kind: 'open', label: 'Open' };
 export function swipeActions(item: SwipeItem): SwipeActions {
   if (item.status !== 'open') return { right: null, left: null };
   if (item.type === 'health') return { right: { kind: 'acknowledge', label: 'Got it' }, left: null };
-  if (item.type === 'digest') {
+  if (item.type === 'digest' || item.type === 'report') {
     const read = item.options.find((o) => o.key === 'read');
     return { right: read ? { kind: 'answer', option: 'read', label: read.label } : OPEN, left: null };
   }

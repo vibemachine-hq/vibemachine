@@ -962,6 +962,19 @@ export class InboxService {
           count++;
           return;
         }
+        // A weekly project report (task VM-1778) is information too: after 7 days it is read.
+        if (item && item.status === 'open' && item.type === 'report') {
+          const at = this.iso();
+          const updated =
+            this.repos.inbox.update(item.id, {
+              status: 'resolved',
+              answer: { option: item.default_option, text: null, by: AUTO_ACTOR, at },
+              thread: [...item.thread, { by: AUTO_ACTOR, text: 'Resolved by itself after 7 days.', at }],
+            }) ?? item;
+          this.publish('inbox.resolved', updated, AUTO_ACTOR, `${item.title} (resolved after 7 days)`);
+          count++;
+          return;
+        }
         // A notice (task VM-882) is information: after its days it is read, nothing to review.
         if (item && item.status === 'open' && item.type === 'notice') {
           const at = this.iso();

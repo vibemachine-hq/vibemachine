@@ -454,6 +454,11 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "digest": true,
     "digest_inbox": true,
+    "weekly_report": {
+      "enabled": true,
+      "day": true,
+      "time": true
+    },
     "ui_url": true,
     "watchdog": {
       "enabled": true,

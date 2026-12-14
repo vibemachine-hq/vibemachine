@@ -46,6 +46,12 @@ export const INBOX_TYPES = [
    */
   'digest',
   /**
+   * The weekly report of a project (task VM-1778): built by code once a week at `notifications.weekly_report` from the
+   * project's tasks, milestones, usage and memory; low urgency, one option `read` (the default), resolves itself after
+   * 7 days or when the project's next report arrives.
+   */
+  'report',
+  /**
    * A non-blocking notice (task VM-882): a heads-up or information from a run or controller that nobody has to answer
    * (`vibem notice`). Low urgency, one option `ok`; never sent into a controller session, no push, not a "Needs you"
    * item; resolves itself after `NOTICE_TTL_DAYS`.

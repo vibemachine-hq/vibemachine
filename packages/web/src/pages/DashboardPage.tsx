@@ -10,6 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
 import {
+  CalendarRange,
   ChevronRight,
   CircleArrowUp,
   Cpu,
@@ -544,6 +545,7 @@ function NeedsYou({
                       {i.type === 'health' ? <HeartPulse size={12} aria-hidden="true" /> : null}
                       {i.type === 'update' ? <CircleArrowUp size={12} aria-hidden="true" /> : null}
                       {i.type === 'digest' ? <Newspaper size={12} aria-hidden="true" /> : null}
+                      {i.type === 'report' ? <CalendarRange size={12} aria-hidden="true" /> : null}
                       {i.urgency === 'urgent' ? `urgent ${typeLabel(i.type)}` : typeLabel(i.type)}
                     </Pill>
                     {i.blocking && <Pill tone="ac">blocking</Pill>}
