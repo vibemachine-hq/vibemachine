@@ -127,7 +127,8 @@ export function EarlierSessions({
   return (
     <div className="flex flex-col">
       {more > 0 ? (
-        <div className="flex justify-center px-4 pt-3 max-md:pt-1">
+        // Phones: padding around the pill so its 44 px hit area is not clipped by the scrolling chat (VM-1900).
+        <div className="flex justify-center px-4 pt-3 max-md:py-2.5">
           <button
             type="button"
             onClick={() => setShown((n) => n + 1)}

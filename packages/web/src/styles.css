@@ -126,6 +126,13 @@ body {
     left: min(0px, calc((100% - 44px) / 2));
     right: min(0px, calc((100% - 44px) / 2));
   }
+  /* A control inside another one (a glossary term in a clickable setting label) sits above the outer control's
+     ::after, which is painted after its content and would cover it (VM-1900). */
+  main
+    :is(a[href], button, [role='button'], [role='switch'])
+    :is(a[href], button, [role='button'], [role='switch']):not(.vm-no-hit) {
+    z-index: 1;
+  }
   /* Truncated controls clip their overflow: clip with a margin keeps the ellipsis and lets the hit area out. */
   main :is(a[href], button, [role='button']):is(.truncate, .overflow-hidden):not(.vm-no-hit) {
     overflow: clip;

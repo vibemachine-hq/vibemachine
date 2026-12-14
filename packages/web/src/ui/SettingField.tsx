@@ -1784,7 +1784,11 @@ export function SettingField({
               {source === 'project' ? (
                 <span className="text-blue">overridden here</span>
               ) : inheritHref ? (
-                <Link to={inheritHref(row.path)} className="text-tx3 hover:text-tx hover:underline">
+                // Phones: padded, so the value control under it does not cover its 44 px hit area (VM-1900).
+                <Link
+                  to={inheritHref(row.path)}
+                  className="text-tx3 hover:text-tx hover:underline max-md:inline-block max-md:py-2"
+                >
                   inherited from platform →
                 </Link>
               ) : (

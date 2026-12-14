@@ -186,13 +186,14 @@ export function GeneralSettings({
           </span>
         </p>
       </Card>
+      {/* Links on one line each: a link wrapped over two lines has no 44 px hit area on phones (VM-1900). */}
       <p className="px-1 text-[12px] text-tx3">
         Every change is versioned — see{' '}
-        <Link className="text-blue hover:underline" to="/activity">
+        <Link className="whitespace-nowrap text-blue hover:underline" to="/activity">
           Activity
         </Link>{' '}
         and{' '}
-        <Link className="text-blue hover:underline" to="/activity/history">
+        <Link className="whitespace-nowrap text-blue hover:underline" to="/activity/history">
           History &amp; undo
         </Link>
         .

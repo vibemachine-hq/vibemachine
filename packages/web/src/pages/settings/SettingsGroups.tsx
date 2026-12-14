@@ -599,7 +599,8 @@ function Subgroups({
           className="min-w-0 border-b border-bd last:border-b-0"
         >
           {p.title ? (
-            <div className="bg-s1 px-4 pt-2.5 pb-1.5">
+            // Phones: room under the note, so the first row's label does not cover its links' hit areas (VM-1900).
+            <div className="bg-s1 px-4 pt-2.5 pb-1.5 max-md:pb-3">
               <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">
                 <GlossaryText>{p.title}</GlossaryText>
               </h3>
