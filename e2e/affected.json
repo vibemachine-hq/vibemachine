@@ -31,7 +31,9 @@
         "packages/web/public/sw.js",
         "packages/web/public/manifest.webmanifest",
         "packages/web/public/icons/",
-        "packages/web/src/lib/pwa.ts"
+        "packages/web/src/lib/pwa.ts",
+        "packages/web/src/lib/share.ts",
+        "packages/web/src/pages/SharePage.tsx"
       ],
       "grep": "PWA"
     },

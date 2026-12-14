@@ -25,6 +25,7 @@ import { AttachButtons, AttachmentTray, useComposerAttachments } from '../ui/Att
 import { Note } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { taskHref } from '../ui/TaskRef.js';
+import { duplicateCandidates } from './board/model.js';
 import { AREA, Button, INPUT, Segmented } from './controls.js';
 
 type Target = 'task' | 'controller';
@@ -71,12 +72,25 @@ export function SharePage() {
       {gone ? (
         <Note>This share was already sent or is older than a day. Start from the text below or share again.</Note>
       ) : null}
-      {shared ? <ShareForm shared={shared} shareId={isShareId(id) ? id : null} /> : <Note>Reading the share…</Note>}
+      {shared ? (
+        <ShareForm shared={shared} shareId={isShareId(id) ? id : null} explained={gone || !!failed} />
+      ) : (
+        <Note>Reading the share…</Note>
+      )}
     </div>
   );
 }
 
-function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string | null }) {
+function ShareForm({
+  shared,
+  shareId,
+  explained,
+}: {
+  shared: SharedContent;
+  shareId: string | null;
+  /** A notice above says why the sheet is empty already. */
+  explained: boolean;
+}) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const uid = useId();
@@ -114,7 +128,7 @@ function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string
   // A draft whose files failed to attach: a retry attaches them to it instead of creating another task.
   const created = useRef<{ project: string; task: Task } | null>(null);
   const send = useMutation({
-    mutationFn: async (p: Project): Promise<string> => {
+    mutationFn: async ({ p, allowDuplicate = false }: { p: Project; allowDuplicate?: boolean }): Promise<string> => {
       const attachments = att.payload();
       if (target === 'task') {
         const task =
@@ -122,7 +136,12 @@ function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string
             ? created.current.task
             : ((await api.ops.createTask({
                 params: { id: p.id },
-                body: { title: title.trim(), ...(text.trim() ? { description: text.trim() } : {}), status: 'backlog' },
+                body: {
+                  title: title.trim(),
+                  ...(text.trim() ? { description: text.trim() } : {}),
+                  status: 'backlog',
+                  ...(allowDuplicate ? { allow_duplicate: true } : {}),
+                },
               })) as Task);
         created.current = { project: p.id, task };
         if (attachments.length) {
@@ -144,7 +163,7 @@ function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string
       })) as Run;
       return `/projects/${encodeURIComponent(p.slug)}/controller`;
     },
-    onSuccess: (to, p) => void finish(p, to),
+    onSuccess: (to, { p }) => void finish(p, to),
   });
 
   const problem =
@@ -159,9 +178,11 @@ function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string
           ? null
           : 'A message needs text or a file.');
   const busy = send.isPending || att.busy;
+  // Open tasks with the same title (a screenshot shared twice): listed, "Create anyway" repeats with allow_duplicate.
+  const duplicates = target === 'task' ? duplicateCandidates(send.error) : null;
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (project && !problem && !busy) send.mutate(project);
+    if (project && !problem && !busy) send.mutate({ p: project });
   };
   const discard = async () => {
     if (shareId) await dropShare(shareId);
@@ -173,7 +194,9 @@ function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-4 max-md:p-3">
-      {isEmptyShare(shared) ? <Note>Nothing was shared: write the text yourself or attach files.</Note> : null}
+      {isEmptyShare(shared) && !explained ? (
+        <Note>Nothing was shared: write the text yourself or attach files.</Note>
+      ) : null}
       <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${uid}-project`}>
         <span className="text-tx2">Project</span>
         <select
@@ -234,7 +257,30 @@ function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string
           ? 'The task is created in the backlog of the project: review it there and move it to ready.'
           : "The message goes to the project's controller chat, with the files attached."}
       </p>
-      {send.error ? (
+      {duplicates && project ? (
+        <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
+          <p className="text-yellow">This looks like an open task. Create the draft anyway?</p>
+          <ul className="flex flex-col gap-1">
+            {duplicates.map((c) => (
+              <li key={c.key} className="flex min-w-0 gap-2">
+                <a
+                  href={taskHref({ project_slug: project.slug, key: c.key })}
+                  className="shrink-0 font-mono text-blue hover:underline"
+                >
+                  {c.key}
+                </a>
+                <span className="min-w-0 break-words">{c.title}</span>
+                <span className="shrink-0 text-tx3">{c.status}</span>
+              </li>
+            ))}
+          </ul>
+          <div>
+            <Button onClick={() => send.mutate({ p: project, allowDuplicate: true })} disabled={busy}>
+              Create anyway
+            </Button>
+          </div>
+        </div>
+      ) : send.error ? (
         <p role="alert" className="text-[13px] text-red">
           {errorMessage(send.error)}
         </p>
