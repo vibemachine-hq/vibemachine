@@ -5370,7 +5370,9 @@ goes on; the `hint` says to raise once with `raise_run_guard` where the mode all
 report/handoff. The owner gets one low-urgency `notice` per run and guard (`dedup_key guard-limit:<run>:<guard>`,
 "Research run X reached its tasks_created limit 36; N further calls refused"), updated in place with every refusal; no
 health item. `guards.stop_after_refusals` (default null = never) stops a run whose creating calls were refused that many
-times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`. The run harness says: on
+times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`; calls refused while the run is
+paused at that guard (guard holds, below) count too, and the refusal that completes the loop stops the run instead of
+pausing it (VM-1951; the hold is then settled as `end` by `system`). The run harness says: on
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
@@ -5420,9 +5422,7 @@ offers Raise (twice the limit) and End; on the API the owner may raise up to ten
 15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
 hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
 (title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
-decision"). A guard decided once is not held again: a second hit follows the rules above. Creating calls refused while paused count
-towards `guards.stop_after_refusals` like any refused creating call (VM-1951): a session that keeps calling during the
-hold is still stopped as a loop when the owner opted into it.
+decision"). A guard decided once is not held again: a second hit follows the rules above.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP

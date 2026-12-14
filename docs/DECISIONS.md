@@ -5644,5 +5644,5 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-12-14 — Refusals during a guard hold count towards `stop_after_refusals` (task VM-1951).** After VM-1763 a
   creating-guard hit paused the run and the paused refusals no longer counted, so the opt-in loop stop never fired (a
   scripted session that ignores the pause kept calling until it ended by itself). Refused creating calls during the hold
-  now count like any refused creating call; `api_calls` holds are unchanged (an `api_calls` hit trips only once the
-  guard was decided).
+  now count like any refused creating call; the one that completes the loop settles the hold (`end` by `system`) and
+  stops the run. `api_calls` holds are unchanged (an `api_calls` hit trips only once the guard was decided).

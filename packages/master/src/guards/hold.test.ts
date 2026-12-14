@@ -192,6 +192,52 @@ describe('guard holds (VM-1763)', () => {
     }
   });
 
+  it('refused calls while paused count toward guards.stop_after_refusals: the loop stops the run (VM-1951)', async () => {
+    const s = setup({ guards: { run: { dev: { api_calls: 100, tasks_created: 2 } }, stop_after_refusals: 3 } });
+    try {
+      expect(s.call('createTask')).toBeNull();
+      expect(s.call('createTask')).toBeNull();
+      expect(s.call('createTask')?.details).toMatchObject({ paused: true }); // refused 1: the pause
+      expect(s.call()).toBeNull(); // plain calls neither refuse nor break the streak
+      expect(s.call('createTask')?.details).toMatchObject({ paused: true }); // refused 2
+      const err = s.call('createTask'); // refused 3: the loop
+      expect(err?.details).toMatchObject({ guard: 'tasks_created', stopped: true, refused: 3 });
+      await s.flush();
+      expect(s.stops).toEqual([
+        {
+          run: s.run.id,
+          why: '3 refused calls in a row past the tasks_created guard (limit 2, guards.stop_after_refusals)',
+        },
+      ]);
+      // The hold is settled (no timeout later) and its card shows the outcome.
+      expect(s.stamps().guard_hold).toBeUndefined();
+      expect(s.stamps().guard_decisions).toEqual([
+        expect.objectContaining({ guard: 'tasks_created', decision: 'end', by: 'system' }),
+      ]);
+      expect(s.card()).toMatchObject({ status: 'resolved' });
+      expect(s.card().title).toContain('3 refused calls in a row');
+    } finally {
+      s.close();
+    }
+  });
+
+  it('a refusal that completes the loop stops the run instead of pausing it (VM-1951)', async () => {
+    const s = setup({ guards: { run: { dev: { api_calls: 100, tasks_created: 2 } }, stop_after_refusals: 1 } });
+    try {
+      expect(s.call('createTask')).toBeNull();
+      expect(s.call('createTask')).toBeNull();
+      expect(s.call('createTask')?.details).toMatchObject({ stopped: true, refused: 1 });
+      await s.flush();
+      expect(s.stops.map((x) => x.why)).toEqual([
+        '1 refused calls in a row past the tasks_created guard (limit 2, guards.stop_after_refusals)',
+      ]);
+      expect(s.stamps().guard_hold).toBeUndefined();
+      expect(s.asked).toEqual([]);
+    } finally {
+      s.close();
+    }
+  });
+
   it('owner-only under guards.level strict: the controller gets 403, the owner decides on the card', async () => {
     const s = setup({ guards: { level: 'strict' } });
     try {

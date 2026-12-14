@@ -260,7 +260,7 @@ describe('vibem config', () => {
     const get = await vibem(['config', 'get', '-p', 'conf-proj']);
     expect(get.out).toEqual(['models.dev.claude.effort = "high"', 'schedule.work_windows = ["09:00-18:00"]']);
     const eff = await vibem(['config', 'get', 'budget', '-p', 'conf-proj', '--effective']);
-    expect(eff.out).toEqual(['budget.daily_usd = 5', 'budget.per_run_usd = null']);
+    expect(eff.out).toEqual(['budget.daily_usd = 5', 'budget.per_run_usd = null', 'budget.task_cost_outlier = 3']);
     const explain = await vibem(['config', 'get', 'models.dev.claude.effort', '-p', 'conf-proj', '--explain']);
     expect(explain.out).toEqual(['models.dev.claude.effort  "high"  project  (overrides default="medium")']);
     const bad = await vibem(['config', 'set', 'models.dev.claude.effort', 'loud', '-p', 'conf-proj']);

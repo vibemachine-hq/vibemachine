@@ -10,7 +10,8 @@
  *   (`api_calls`: every call) refused with `paused: true` — and asks its controller (owner-only guards: the owner, one
  *   health card) to raise the limit once, bounded by `guards.level`, or to end the run cleanly (a soft stop: handoff and
  *   push). Unanswered within {@link GUARD_HOLD_MS} it ends cleanly; the health card shows the outcome. A second hit of a
- *   decided guard falls back to the rules above.
+ *   decided guard falls back to the rules above. Creating calls refused while paused count toward
+ *   `guards.stop_after_refusals`; the refusal that completes that loop stops the run instead (VM-1951).
  * Counters are in memory: a master restart gives running runs a fresh allowance (acceptable; runs are bounded by
  * `max_run_minutes` too).
  */
@@ -313,16 +314,41 @@ export class GuardService {
       // Paused at a guard (VM-1763): calls of that kind wait for the decision.
       if (held.guard !== 'api_calls') {
         c.counts.api_calls += 1;
-        this.refusalLoop(run, held.guard, held.limit, c, guards);
+        // A creating call refused while paused still counts toward the refusal loop (VM-1951, VM-1309).
+        if (this.refusedInLoop(held.guard, c, guards)) {
+          this.settle(
+            run,
+            held,
+            'end',
+            null,
+            'system',
+            `${c.streak} refused calls in a row (guards.stop_after_refusals)`,
+            {
+              stop: false,
+            },
+          );
+          c.tripped = true;
+          this.trip(runId, projectId, held.guard, held.limit, c, c.streak);
+          throw this.loopError(held.guard, held.limit, c);
+        }
       }
       throw this.pausedError(held);
     }
     const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);
-    if (over && this.canPause(run, over, guards, c)) {
-      if (over !== 'api_calls') c.counts.api_calls += 1;
-      const hold = this.pause(run, over, limits[over], c, guards);
-      if (over !== 'api_calls') this.refusalLoop(run, over, limits[over], c, guards);
-      throw this.pausedError(hold);
+    // A refusal that completes a loop of `guards.stop_after_refusals` stops the run rather than pausing it (VM-1951).
+    const loopNow =
+      over !== undefined &&
+      over !== 'api_calls' &&
+      guards.stop_after_refusals !== null &&
+      c.streak + 1 >= guards.stop_after_refusals;
+    if (over && !loopNow && this.canPause(run, over, guards, c)) {
+      if (over !== 'api_calls') {
+        c.counts.api_calls += 1;
+        // The call that pauses the run is the first refused one of a possible loop (VM-1951).
+        c.refused[over] = (c.refused[over] ?? 0) + 1;
+        c.streak += 1;
+      }
+      throw this.pausedError(this.pause(run, over, limits[over], c, guards));
     }
     if (over === 'api_calls') {
       // A real runaway: the first excess stops the run.
@@ -377,22 +403,22 @@ export class GuardService {
   }
 
   /**
-   * A creating call refused while the run is paused at that guard (VM-1951): it counts towards
-   * `guards.stop_after_refusals` like any refused creating call, so a session that keeps calling during the hold (one
-   * that takes no live input, never reads the pause) is still stopped as a loop. Throws the stop's 429.
+   * Counts a creating call refused while the run is paused at that guard (VM-1951): true when it completes a loop of
+   * `guards.stop_after_refusals` refused calls in a row (off by default), the rule that stops a looping session.
    */
-  private refusalLoop(run: Run, guard: CreatingGuard, limit: number, c: RunCounters, guards: GuardConfig): void {
+  private refusedInLoop(guard: CreatingGuard, c: RunCounters, guards: GuardConfig): boolean {
     c.refused[guard] = (c.refused[guard] ?? 0) + 1;
     c.streak += 1;
-    const stopAfter = guards.stop_after_refusals;
-    if (stopAfter === null || c.streak < stopAfter || c.tripped) return;
-    c.tripped = true;
-    this.trip(run.id, run.project_id, guard, limit, c, c.streak);
-    throw new HttpError(
+    return !c.tripped && guards.stop_after_refusals !== null && c.streak >= guards.stop_after_refusals;
+  }
+
+  /** The 429 of the refused call that stopped a run as a loop (VM-1309). */
+  private loopError(guard: GuardKind, limit: number, c: RunCounters): HttpError {
+    return new HttpError(
       429,
       'guard_exceeded',
       `run guard ${guard} exceeded (limit ${limit}); ${c.streak} refused calls in a row stopped the run`,
-      { guard, limit, count: c.counts[guard], refused: c.refused[guard], stopped: true },
+      { guard, limit, count: c.counts[guard], refused: c.refused[guard as CreatingGuard] ?? 0, stopped: true },
     );
   }
 
@@ -685,6 +711,7 @@ export class GuardService {
     to: number | null,
     actor: string,
     reason: string,
+    { stop = true }: { stop?: boolean } = {},
   ): void {
     const at = new Date(this.now()).toISOString();
     const entry: GuardDecision = { guard: hold.guard, decision, from: hold.limit, to, by: actor, reason, at };
@@ -722,6 +749,8 @@ export class GuardService {
       )?.catch(() => undefined);
       return;
     }
+    // `stop: false`: the caller stops the run itself (a refusal loop while paused, VM-1951).
+    if (!stop) return;
     const c = this.runs.get(run.id);
     if (c) c.tripped = true;
     const why = `${hold.guard} guard (limit ${hold.limit}): ${outcome}`;
