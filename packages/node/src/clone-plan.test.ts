@@ -377,7 +377,8 @@ describe('clone step stalls and concurrency (VM-1560)', () => {
       const t0 = Date.now();
       const res = await cloneStep(
         { version: 1, branch: BRANCH, repos: [repo('shop-code', { role: 'workspace', dir: ws })] },
-        { ...gitEnv(gitconfig), VIBEM_CLONE_STALL_S: '2' },
+        // No snapshot grace (VIBEM_CLONE_SNAPSHOT_S, default 5 s): nothing here takes one; the next test covers it.
+        { ...gitEnv(gitconfig), VIBEM_CLONE_STALL_S: '2', VIBEM_CLONE_SNAPSHOT_S: '0' },
       );
       const ms = Date.now() - t0;
       expect(res.code).toBe(CLONE_FAILED_EXIT);

@@ -6013,8 +6013,9 @@ All tests of VibeMachine itself run **without provider subscriptions or API keys
 - **Scenario library** used by integration and e2e tests and milestone acceptance (M2, M3, M5): happy dev session,
   test session verifying/rejecting tasks, stall, limit → wait/fallback, auth invalid → inbox, merge conflict → merge
   run, guard exceeded, steer message, takeover, controller chat that creates tasks/config via vibem-mcp.
-  Task 218: the loop part is `packages/master/test/scenarios.e2e.test.ts` (in the gate, ~20 s, no Docker): a real
-  master on a test port with its in-process node running sessions as **local processes** (`ProcessRuntime` in
+  Task 218: the loop part is `packages/master/test/scenarios.e2e.test.ts` with `scenarios-limits.e2e.test.ts` and
+  `scenarios-batching.e2e.test.ts` (in the gate, ~20–30 s each, split for the per-file budget, VM-1932; no Docker):
+  a real master on a test port with its in-process node running sessions as **local processes** (`ProcessRuntime` in
   `packages/master/test/scenarios/`: mount targets mapped to their host sources) with the mock CLIs and a freshly
   bundled `vibem`, the sample project's remote a bare repo served over smart HTTP, and a git provider that really
   merges in it; the scheduler is driven pass by pass. Scenarios (`testkit/scenarios/loop-*.yaml`): happy dev → test
