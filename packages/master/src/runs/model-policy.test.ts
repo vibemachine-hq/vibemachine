@@ -392,6 +392,55 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
     expect(c.provider).toBe('codex');
     expect(c.waiting).toBeUndefined();
   });
+
+  it("an effort the provider's CLI does not accept moves the run to the provider that does, or it waits (VM-1965)", () => {
+    const ultra = profile({ effort: 'ultra' });
+    const moved = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: ultra,
+      usable: usableOn(['claude', 'codex']),
+    });
+    expect(moved).toMatchObject({ provider: 'codex', model: DEFAULT_CONFIG.models.dev.codex.model, effort: 'ultra' });
+    expect(moved.waiting).toBeUndefined();
+    expect(moved.reason).toMatch(
+      /^task VM-12 run profile: effort ultra; Claude does not accept effort ultra .*: codex, models\.dev\.codex$/,
+    );
+    const waits = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: ultra,
+      usable: usableOn(['claude']),
+    });
+    expect(waits.waiting).toBe(
+      'task VM-12 run profile asks for effort ultra: Claude does not accept effort ultra (one of low, medium, high, ' +
+        'xhigh, max) and no Codex account can take the run',
+    );
+    // A pinned Claude provider is not switched: the run waits with the reason.
+    const pinned = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: profile({ account: 'provider:claude', effort: 'ultra' }, { provider: 'claude' }),
+      usable: usableOn(['claude', 'codex']),
+    });
+    expect(pinned).toMatchObject({
+      provider: 'claude',
+      waiting: expect.stringMatching(/^task VM-12 run profile asks for effort ultra: Claude does not accept/),
+    });
+    // An effort both accept stays where it is.
+    expect(
+      choose({
+        mode: 'dev',
+        config: DEFAULT_CONFIG,
+        task: task(),
+        profile: profile({ effort: 'max' }),
+        usable: usableOn(['claude', 'codex']),
+      }),
+    ).toMatchObject({ provider: 'claude', effort: 'max' });
+  });
 });
 
 describe('limit pacing takes the cheapest cell (VM-1809)', () => {
