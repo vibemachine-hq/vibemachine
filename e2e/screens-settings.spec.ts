@@ -1536,29 +1536,6 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     await page.setViewportSize({ width: 1280, height: 860 });
   });
 
-  await step(page, 'settings: verification level — three levels, exceptions, details (VM-1756)', async () => {
-    const w = watch(page);
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
-      await page.goto(`${base()}/settings`);
-      await settle(page);
-      const level = page.getByRole('radiogroup', { name: 'Verification level' });
-      await expect(level.getByRole('radio')).toHaveCount(3);
-      await expect(level.locator('[data-level="standard"]')).toHaveAttribute('aria-checked', 'true');
-      // The keys it covers left the group's rows: one editor per key.
-      await expect(page.locator('[data-setting="prompt_builder.dev.verification"]')).toHaveCount(0);
-      await level.locator('[data-level="quick"]').click();
-      await expect(level.locator('[data-level="quick"]')).toHaveAttribute('aria-checked', 'true');
-      await expect(page.getByText('1 unsaved change')).toBeVisible();
-      await page.getByRole('button', { name: /^Show the settings:/ }).click();
-      await expect(page.locator('[data-setting="prompt_builder.dev.verification"]')).toHaveCount(1);
-      await check(page, w, info, `vm1756-verification-level-${width}`);
-      await page.getByRole('button', { name: 'Discard' }).click();
-      await expect(level.locator('[data-level="standard"]')).toHaveAttribute('aria-checked', 'true');
-    }
-    await page.setViewportSize({ width: 1280, height: 860 });
-  });
-
   await step(page, 'settings: guard level and the run guards as exceptions only (VM-1684, VM-1729)', async () => {
     const w = watch(page);
     await page.goto(`${base()}/settings?setting=guards.level`);
@@ -1590,11 +1567,9 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.goto(`${base()}/projects/shop/settings?advanced=1`);
       await settle(page);
       const section = page.getByRole('region', { name: 'Work cycle' });
-      for (const title of ['Cycle', 'Parallelism', 'Time', 'Review and merge']) {
+      for (const title of ['Cycle', 'Tests', 'Dev', 'Parallelism', 'Time', 'Review and merge']) {
         await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible();
       }
-      // VM-1756: the Tests and Dev keys moved under the verification level card.
-      await expect(section.getByRole('radiogroup', { name: 'Verification level' })).toBeVisible();
       await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
       await expect(section.locator('[data-setting="workflow.max_dev_runs"]')).toHaveCount(1);
       await expect(section.locator('[data-setting="modes.dev.max_run_minutes"]')).toContainText(

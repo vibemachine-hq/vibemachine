@@ -8,15 +8,12 @@
  * stored as its `default` (`compactModeCopies`; the effective config is unchanged). VM-1738: the `network` group keeps
  * one policy and one allow list in `network.default`, per-mode values only where they differ; allow lists that do
  * nothing (policy full or none wherever they reach) become one list (`foldNetworkLayer`), so every run keeps its network.
- * VM-1756: a layer that sets verification keys but no level gets the nearest `verification.level` plus exceptions
- * (`foldVerificationLayer`), every effective value unchanged.
  */
 import {
   allowListActive,
   compactModeCopies,
   expandModeDefaults,
   foldNetworkLayer,
-  foldVerificationLayer,
   migrateConfigLayer,
   resolveConfig,
   type WorkMode,
@@ -218,25 +215,13 @@ function sweepLayer(
   const compact = compactModeCopies(skills.doc);
   // One network policy and one allow list (VM-1738): per-mode values only where they differ.
   const network = foldNetworkLayer(compact.doc, { inactive: networkInactive(deps, project, compact.doc) });
-  // One verification level (VM-1756): a layer setting verification keys gets the nearest level plus exceptions.
-  const verification = foldVerificationLayer(network.doc, (d) => {
-    try {
-      return resolveConfig({
-        global: (project ? (deps.repos.config.get()?.data ?? {}) : d) as ConfigOverrides,
-        ...(project ? { project: d as ConfigOverrides } : {}),
-      }).config;
-    } catch {
-      return null; // A layer that does not resolve stays as it is.
-    }
-  });
-  const doc = verification.doc;
+  const doc = network.doc;
   const changes = [
     ...ordered.changes,
     ...migrated.changes,
     ...skills.changes,
     ...compact.compacted.map((path) => compactionChange(path, skills.doc)),
     ...network.changes,
-    ...verification.changes,
   ];
   if (changes.length === 0) return null;
   return deps.transaction(() => {

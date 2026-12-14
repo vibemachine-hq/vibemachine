@@ -14,7 +14,6 @@
  */
 import {
   isRunAccessKey,
-  isVerificationKey,
   SCHEDULE_TIME_KEYS,
   SETTING_GROUPS,
   SETTING_SUBGROUPS,
@@ -34,7 +33,6 @@ import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
-import { VerificationLevelCard } from './VerificationLevel.js';
 import { runLengthHint } from './WorkCycle.js';
 
 /** Keys edited in their own settings section, with where. */
@@ -61,6 +59,7 @@ export const CADENCE_PRESETS: readonly Preset[] = [
     hint: 'direct mode: a dev phase of at most 4 h',
     values: {
       'cycle.max_hours': 4,
+      require_test_verification: true,
     },
   },
   {
@@ -69,6 +68,7 @@ export const CADENCE_PRESETS: readonly Preset[] = [
     hint: 'direct mode: dev phases of at most 2 h — faster feedback, more test passes',
     values: {
       'cycle.max_hours': 2,
+      require_test_verification: true,
     },
   },
   {
@@ -77,6 +77,7 @@ export const CADENCE_PRESETS: readonly Preset[] = [
     hint: 'direct mode: dev phases of up to 12 h — fewer, fuller test passes',
     values: {
       'cycle.max_hours': 12,
+      require_test_verification: true,
     },
   },
 ];
@@ -268,12 +269,8 @@ export function SettingsGroups({
   };
   // Run access (VM-1755): its keys are edited by the ladder at the top of the Safety group, not as rows there.
   const ladder = rows.some((r) => isRunAccessKey(r.path));
-  // The verification level (VM-1756): its keys are edited by the level card at the top of the Work cycle group.
-  const level = rows.some((r) => r.path === 'verification.level');
   const groups = groupRows(
-    rows.filter(
-      (r) => !replaced.includes(r.path) && !(ladder && isRunAccessKey(r.path)) && !(level && isVerificationKey(r.path)),
-    ),
+    rows.filter((r) => !replaced.includes(r.path) && !(ladder && isRunAccessKey(r.path))),
     advanced,
   );
   // The counts are of the Basic/Advanced view; the collapsed section says its own.
@@ -401,14 +398,6 @@ export function SettingsGroups({
               layer={layer}
               details={table}
               open={!!target && isRunAccessKey(target)}
-            />
-          ) : group === 'cadence' && level ? (
-            <VerificationLevelCard
-              rows={rows}
-              editing={editing}
-              layer={layer}
-              details={table}
-              open={!!target && isVerificationKey(target)}
             />
           ) : null;
         const links = DEDICATED.filter(

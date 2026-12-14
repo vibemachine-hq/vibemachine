@@ -1650,7 +1650,6 @@ context_limits:   # per session kind (VM-1679): tokens, or a share of the contex
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
 cycle: { max_hours: 4 }   # the longest dev phase of workflow.mode direct (§6.2, VM-1785; `size` retired by VM-1786)
 require_test_verification: true
-verification: { level: standard }   # quick | standard | thorough: one preset of the verification keys (VM-1756)
 merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } }   # pre-merge gate (§6.5, VM-1696): no commands = off
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
@@ -1796,35 +1795,6 @@ owner-only key on (test machines, full access) ask first; every node-gated step 
 `runtime.allow_full_access`) and how many nodes have it. Who may write each key is unchanged (config service: test
 machines, full access and the host root setup script stay the owner's). No stored value changes, so nothing is
 migrated (assumption recorded on VM-1755).
-
-**Verification level (task VM-1756, owner plan 2026-12-13).** `verification.level` (`quick | standard | thorough`,
-default `standard`) sets how strictly work is checked through one preset of the verification keys
-(`VERIFICATION_PRESETS`, `packages/shared/src/config/verification.ts`):
-
-| key | quick | standard (built-in) | thorough |
-|---|---|---|---|
-| `prompt_builder.dev.verification` | minimal | targeted | full |
-| `prompt_builder.dev.ui_checks` | off | changed_pages | changed_pages |
-| `prompt_builder.test.verification` | queue | full | full |
-| `prompt_builder.test.may_write_tests` | false | true | true |
-| `require_test_verification` | true | true | true |
-| `merge.pre_gate.max_packages` | null | null | 3 |
-| `merge.pre_gate.max_tasks` | null | null | 5 |
-
-Like `guards.level`, the effective config gives every preset key **no layer sets** the level's value (its provenance
-stays `default`); a value any layer sets wins and is an **exception** of the level. A project may pick its own level.
-`prompt_builder.dev.subagents`, `prompt_builder.test.focus`, `merge.pre_gate.shared_paths` and
-`merge.pre_gate.commands` are project content, not strictness: no level sets them (the pre-merge gate stays off without
-commands, also under thorough). The level is the baseline; the path map (VM-1745) adds checks by touched path and a
-task's own `verification` field (VM-1746) adds checks for that task. Settings › Work cycle (global and project) leads
-with a "Verification level" card: the three levels with one line each, the exceptions with their value, the level's
-value and where they are set (this page's can be cleared at once), and the covered keys as the usual setting rows under
-a "Details" disclosure (a `?setting=` link to one opens it); they leave the group's generic rows. Migration: the
-startup config sweep (below) gives a stored layer that sets preset keys but no level the **nearest level** — the one
-that keeps every effective value with the fewest exceptions, when that is fewer than its inherited level needs: the
-keys the level now gives go, the others stay as exceptions, and a key the new level would change is written with its
-current value. Each change is a line of the layer's notice (`` `prompt_builder.dev.verification` minimal dropped: the
-level Quick sets it ``). Global first, then each project against it; a patch is taken as written.
 
 **Retired settings (task VM-1601, workflow v2, owner 2026-12-11; proposal VM-1592 §4.4, §6).** Gone:
 `alternation.test_every_runs`, `alternation.review_gate` (the cycle gate is always on, §6.2) and

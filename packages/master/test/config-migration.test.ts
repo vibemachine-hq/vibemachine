@@ -2,7 +2,7 @@
 // as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
 // keys are applied as their mapping and answer `deprecated`.
 import { readFileSync } from 'node:fs';
-import { pinsOfKind, resolveConfig, runNetworkPolicy, verificationValues, type ConfigDocument } from '@vibem/shared';
+import { pinsOfKind, resolveConfig, runNetworkPolicy, type ConfigDocument } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -141,57 +141,6 @@ describe('sweepConfigLayers (VM-1601)', () => {
       '- `prompt_builder.dev.full_gate` never merged into `prompt_builder.dev.verification` targeted',
     );
     expect(notice!.context).toContain('when_review equals every_session');
-    db.close();
-  });
-});
-
-describe('one verification level (VM-1756)', () => {
-  it('layers get the nearest level plus exceptions with a notice; every project checks as before; once', () => {
-    const db = memoryDb();
-    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
-    db.repos.config.put({
-      prompt_builder: { dev: { verification: 'minimal', ui_checks: 'off' }, test: { verification: 'queue' } },
-    } as never);
-    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
-    db.repos.projects.update(shop.id, {
-      config_overrides: {
-        prompt_builder: { dev: { verification: 'full', ui_checks: 'changed_pages' }, test: { verification: 'full' } },
-        merge: { pre_gate: { max_packages: 3, max_tasks: 5, commands: ['pnpm test'] } },
-      },
-    } as never);
-    const plain = db.repos.projects.create({ slug: 'plain', name: 'Plain' });
-    const effective = () =>
-      [shop, plain].map((p) =>
-        verificationValues(
-          resolveConfig({
-            global: db.repos.config.get()!.data as never,
-            project: db.repos.projects.get(p.id)!.config_overrides as never,
-          }).config,
-        ),
-      );
-    const before = effective();
-
-    const swept = sweepConfigLayers(deps);
-    expect(swept.map((l) => [l.layer, l.changes[0]!.key, l.changes[0]!.value])).toEqual([
-      ['global', 'verification.level', 'quick'],
-      ['project', 'verification.level', 'thorough'],
-    ]);
-    // The global layer keeps quick's one difference (test runs may write tests) as an exception.
-    expect(db.repos.config.get()!.data).toEqual({
-      verification: { level: 'quick' },
-      prompt_builder: { test: { may_write_tests: true } },
-    });
-    expect(db.repos.projects.get(shop.id)!.config_overrides).toMatchObject({
-      verification: { level: 'thorough' },
-      merge: { pre_gate: { commands: ['pnpm test'] } },
-    });
-    expect(effective()).toEqual(before);
-    const notice = db.repos.inbox.list({ type: 'notice' }).find((n) => n.project_id === null)!;
-    expect(notice.context).toContain('closest to the level Quick');
-    expect(notice.context).toContain(
-      '- `prompt_builder.test.may_write_tests` true written as an exception of the level Quick, so it keeps its value',
-    );
-    expect(sweepConfigLayers(deps)).toEqual([]);
     db.close();
   });
 });
