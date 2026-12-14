@@ -5292,3 +5292,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   verify repeated by the holder answer the task as it is, and a repeated review with `integrate` merges what the first
   one did not (VM-1721's "review before the first push"), so "review again" works as the message says. `vibem next`
   does not start a dev task in the same call: the refusal at `start` now says who took it and to take another task.
+- **2026-12-14 — Rules in one place instead of `prompt_builder.*.extra` (task VM-1735, owner request 2026-12-13, plan
+  01M9QTSKPQF564SDM6Y9Q358YV).** Run instructions lived in four places (prompts, config additional instructions per
+  layer and mode, `.vibemachine/rules.md`, the repo's AGENTS.md/CLAUDE.md). Now a layer's instructions are its rules:
+  the prompts `rules` and `rules.<dev|test|merge>` of the prompt store, edited on Settings › Rules and Project ›
+  Settings › Rules or with `vibem rules`, versioned and revertible; the config keys are gone and a data migration moved
+  every stored text with one owner notice (SPEC §6.3.2). Choices: rules reuse the prompt store under reserved names
+  instead of a new table — versions, diffs, revert, templates, exports and the run guard `prompt_edits` come with it;
+  layers add up (global, then project) rather than the project replacing the global text, as the global and project
+  additional instructions did; the blocks keep the old headings (`## Additional instructions (…)`) so a migrated
+  project's prompt is byte for byte what it was (prompt hashes unchanged); research and design read the dev rules
+  like the dev builder options (VM-1840); clearing writes an empty version instead of deleting, so the history stays.
+  `.vibemachine/rules.md` stays the repository's own source of the CLAUDE.md/AGENTS.md each checkout gets — versioned
+  with the code and read by the provider CLIs — and is not generated from the Rules page or the other way round; the
+  Rules page says so.

@@ -269,9 +269,9 @@ description: Read and change VibeMachine settings for a project - config layers 
 - Model/effort per mode: \`model_policy.*\`; check \`vibem run mode\` and the effective \`model_policy\` first.
 - Gates (deploy, publish, ...): \`gates.*\`; schedule/work windows: \`schedule.*\`.
 - Prompts: \`vibem prompt preview -m dev --blocks\` shows the harness blocks, their tokens and the options that
-  shaped them; adjust with \`prompt_builder.<mode>.*\` (forbidden actions, subagents, test focus, extra
-  instructions). Replacing a whole mode prompt (\`vibem prompt edit\`) drops future default improvements - prefer
-  options and additional instructions.
+  shaped them; adjust with \`prompt_builder.<mode>.*\` (forbidden actions, subagents, test focus). Run instructions
+  in plain words are rules: \`vibem rules set [--mode dev|test|merge] -f -\` (versioned; \`vibem rules show\`).
+  Replacing a whole mode prompt (\`vibem prompt edit\`) drops future default improvements - prefer options and rules.
 - MCP servers per mode: \`vibem mcp ls --mode dev\`; \`mcp.<mode>\` lists the servers. Every server costs context
   tokens in every session (\`vibem mcp check\` measures them): enable only what the mode uses.
 - Skills per mode: \`vibem skill ls -p <slug>\` (modes and token cost), \`vibem skill enable <name> --mode dev,test\`,

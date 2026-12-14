@@ -2303,21 +2303,22 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   every N sessions | only when tasks in review), e2e/browser checks (always | daily | never), exploratory testing
   focus areas, may write tests (yes/no), bug filing rules (priority mapping), hardware tests, load-test caution.
   For **merge**: strategy preferences, when to ask the owner.
-- **Free-text blocks**: "Additional instructions" per layer (global/project/mode/task), inserted at fixed positions.
+- **Free-text blocks**: the rules of each layer (global, project; common and per mode), inserted at fixed positions
+  (§6.3.2; until VM-1735 the config `prompt_builder.*.extra`).
 - **Preview**: the assembled prompt with block provenance and token count; versions + diff + revert (prompts table).
 - Agent-editable blocks (e.g. merge rules) keep working as in §6.5.
 - Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
 - Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
-  history and provenance like every key): `extra` (all modes), `dev {verification minimal|targeted|full (default
-  targeted), ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[],
-  extra}`, `test {max_tasks (review tasks per run, default 10), verification queue|full (default full),
-  may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
-  product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
+  history and provenance like every key): `dev {verification minimal|targeted|full (default
+  targeted), ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[]}`,
+  `test {max_tasks (review tasks per run, default 10), verification queue|full (default full),
+  may_write_tests, focus[], forbid[]}`, `merge {ask_owner
+  product_decisions|always|never, forbid[]}` (the free-text `extra` keys became the rules of §6.3.2, VM-1735); `forbid` takes system_packages, sudo, add_dependencies,
   ci_config, docs_spec, db_migrations, network, docker, hardware, real_provider_calls. The block library is
   `packages/master/src/prompts/builder.ts`; the default options render task 44's harness byte for byte. A mode
   prompt edited in the prompt store (hash not a known default) replaces the built-in blocks, the adding blocks (not
-  allowed, subagents, focus, additional instructions global → project → mode) are still appended. The task layer is
+  allowed, subagents, focus, rules global → project → mode) are still appended. The task layer is
   the task's own description in the run context (§6.3). Preview: `GET /projects/:id/harness?mode=` / `GET
   /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources, plus
   the generated permissions section of the mode's role (`permissions {role, text, tokens}`, task VM-922: live, from
@@ -2362,6 +2363,32 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   - Test runs get `## e2e specs the dev handoffs name — run them besides the full suites` in their context: every
     `*.spec.*` / `*.cy.*` file named in the whole handoff of the run's task and its review queue, with the naming
     tasks (`handoffSpecs`, `packages/master/src/runs/context.ts`).
+
+#### 6.3.2 Rules (task VM-1735, owner request 2026-12-13)
+What runs are told besides the built-in prompt lives in one place per layer: **Settings › Rules** (global, every
+project) and **Project › Settings › Rules** (one project), and `vibem rules show|set|clear|history|revert [--mode
+dev|test|merge] [--global]`.
+- **Storage**: rules are prompts of the prompt store (§4.11) with reserved names: `rules` (every run) and
+  `rules.dev`, `rules.test`, `rules.merge` (runs of that mode; research and design runs read the dev rules, like
+  the dev builder options). So they are versioned with diff and author, revertible, and part of project templates
+  and exports like every prompt; the prompt routes serve them (`PUT /projects/:id/prompts/rules.test`, …). A text is
+  at most 8000 characters; clearing it is an empty version (history kept), not a delete.
+- **Layers add up**: unlike a mode prompt, a project's rules do not replace the global ones. The harness appends,
+  after the builder's option blocks: global `rules`, project `rules`, global `rules.<mode>`, project
+  `rules.<mode>`, each a block `## Additional instructions (<global|project|<mode> runs>)` (both mode layers set:
+  `(<mode> runs, global)` / `(<mode> runs, project)`). Empty texts add no block.
+- **Preview**: each rule block of `GET …/harness` has `sources [{path: prompts/<name>, source: global|project}]`
+  and `rule {name, scope, version}`; the Prompt builder's preview names the prompt, layer and version and links to
+  the Rules page.
+- **Migration**: the config keys `prompt_builder.extra` and `prompt_builder.<mode>.extra` are gone. The data
+  migration `VM-1735-rules` moves every stored layer's texts (global config, each project's overrides) into that
+  layer's rules prompts (author `system:config-migration`), removes the keys and leaves the owner one notice; runs get
+  the same text, because the blocks keep the order and headings of the former additional instructions. A layer that
+  later brings the keys back (an old settings import, a project's config file) has them dropped by the config sweep
+  with the text in the note; a project template saved before turns them into the new project's rules.
+- **`.vibemachine/rules.md`** stays the repository's own file: versioned with the code, it is what the node writes
+  into each run's checkout as `CLAUDE.md` and `AGENTS.md` (the provider CLIs read those). The Rules page is
+  VibeMachine's, per layer and mode, in the run prompt. Neither is generated from the other; the Rules page says so.
 
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
