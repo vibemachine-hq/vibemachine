@@ -138,6 +138,8 @@ describe('controller settings coverage (task 147)', () => {
         'moveProjectGitProvider',
         'nodeDiskGc',
         'patchMcp',
+        // A real delete (dry_run false) only (VM-1926).
+        'pruneMemory',
         'pruneNode',
         'pruneProject',
         'removeVolume',
