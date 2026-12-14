@@ -1096,7 +1096,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
       const w = watch(page);
       await page.goto(`${base()}/settings?section=security`);
       await settle(page);
-      const row = page.getByRole('listitem').filter({ hasText: 'controllers.allow_all' });
+      const row = page.getByRole('listitem').filter({ hasText: 'permissions_presets.allow_all' });
       await expect(row).toContainText('Controllers may do everything');
       await expect(row).toContainText('never these switches or the host root setup');
       await row.getByRole('switch', { name: 'Controllers may do everything' }).click();
@@ -1114,7 +1114,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
       }
       await page.reload();
       await settle(page);
-      await expect(page.getByRole('listitem').filter({ hasText: 'controllers.allow_all' })).not.toContainText(
+      await expect(page.getByRole('listitem').filter({ hasText: 'permissions_presets.allow_all' })).not.toContainText(
         'min left',
       );
       expect(w.problems).toEqual([]);
@@ -1136,7 +1136,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         const card = page.locator('section').filter({ hasText: 'Danger zone (this project)' });
         await expect(card).toContainText('1 on globally');
         await expect(card).not.toContainText('1 switch on');
-        const row = card.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+        const row = card.getByRole('listitem').filter({ hasText: 'permissions_presets.allow_approvals' });
         await expect(row).toContainText(/on globally · (1 h 00|59) min left/);
         await expect(row.getByTestId('danger-inherited')).toContainText('On for all projects');
         await expect(row.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeDisabled();
@@ -1148,7 +1148,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         await row.getByRole('link', { name: 'Settings › Security' }).click();
         await expect(page).toHaveURL(/\/settings\?section=security/);
         await settle(page);
-        const global = page.getByRole('listitem').filter({ hasText: 'controllers.allow_approvals' });
+        const global = page.getByRole('listitem').filter({ hasText: 'permissions_presets.allow_approvals' });
         await expect(global).toContainText(/on · (1 h 00|59) min left/);
         await expect(global.getByRole('switch', { name: 'Controllers may approve gated actions' })).toBeEnabled();
       } finally {

@@ -1490,14 +1490,14 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
         await page.goto(`${base()}/history?entity=config`);
         await settle(page);
         // The newest version turned the switch off; reverting to the one before would turn it on.
-        await expect(page.getByLabel('Changes')).toContainText('controllers.allow_approvals');
+        await expect(page.getByLabel('Changes')).toContainText('permissions_presets.allow_approvals');
         await page.getByRole('button', { name: /^Revert to v\d+$/ }).click();
         await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
         await expect(page.getByText(/danger switches are turned on only with the owner password/)).toBeVisible();
         await expect(page.getByText(/a revert may only turn them off/)).toBeVisible();
         // The dialog closes so the reason is readable, and the raw key keeps its case (VM-656).
         await expect(page.getByRole('dialog')).toHaveCount(0);
-        await expect(page.getByText(/Controllers\.allow_approvals/)).toHaveCount(0);
+        await expect(page.getByText(/Permissions_presets\.allow_approvals/)).toHaveCount(0);
         const state = (await (await page.request.get(`${base()}/api/v1/config/danger`)).json()) as {
           active: { switch: string }[];
         };
