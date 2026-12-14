@@ -280,6 +280,96 @@ describe('one task per CI run (VM-1897)', () => {
     expect(open()).toHaveLength(1);
   });
 
+  describe('a run folds only when the older task covers all its failures (VM-1963)', () => {
+    const NEW_LOG = LOG.replaceAll('screens-chat', 'screens-new');
+    const SUMMARY_LOG = '2026-12-10T06:23:00.0000000Z ##[error]Process completed with exit code 1.\n';
+    let older: { id: string; key: string };
+    beforeEach(() => {
+      older = tasks.create(
+        repo.project_id,
+        { title: 'Chat red', description: 'e2e/screens-chat.spec.ts:24 times out' },
+        { kind: 'owner', actor: 'owner' },
+      );
+      git.ciLogs.set('3001', LOG);
+      git.ciLogs.set('3002', NEW_LOG);
+      git.ciLogs.set('3003', SUMMARY_LOG);
+    });
+    const report = (name: string, id: string) =>
+      fileCiFailure(deps(), repo, fail(name, job(RUN, id)), 'external:github');
+    const get = (id: string) => mdb.repos.tasks.get(id)!;
+
+    it('a new failure first, then a sibling job the older task covers: the run keeps its task', async () => {
+      const first = report('Nightly e2e (phone)', '3002');
+      expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
+      expect(report('Nightly e2e (desktop)', '3001').action).toBe('task_noted');
+      expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
+      const run = get(first.task.id);
+      expect(run.status).toBe('ready');
+      expect(run.handoff).toContain('Failing tests: `e2e/screens-new.spec.ts:24`');
+      expect(run.handoff).toContain('Failing tests: `e2e/screens-chat.spec.ts:24`');
+      expect(get(older.id).handoff ?? '').not.toContain(RUN);
+    });
+
+    it('the covered job first, then a new failure: the folded run task is reopened for it', async () => {
+      const first = report('Nightly e2e (desktop)', '3001');
+      expect(await Promise.all(pending.splice(0))).toEqual(['folded']);
+      expect(get(first.task.id).status).toBe('cancelled');
+      // The next job of the run finds the older task (it names the run now).
+      expect(report('Nightly e2e (phone)', '3002')).toMatchObject({ action: 'task_noted', task: { id: older.id } });
+      expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
+      const run = get(first.task.id);
+      expect(run.status).toBe('ready');
+      expect(run.handoff).toContain(`## Reopened: job 3002 of run ${RUN} has failures ${older.key} does not name`);
+      expect(run.handoff).toContain('`e2e/screens-new.spec.ts:24`');
+      expect(get(older.id).handoff).toContain(`${first.task.key} was reopened for them`);
+      expect(get(older.id).handoff).not.toContain('screens-new');
+      // Later jobs of the run go to its own task again.
+      git.ciLogs.set('3004', LOG);
+      expect(report('Nightly e2e (tablet)', '3004').task.id).toBe(first.task.id);
+      expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
+      expect(get(first.task.id).status).toBe('ready');
+    });
+
+    it('both jobs noted before either log is read: the order the reads finish in does not matter', async () => {
+      // The new failure's log read hangs until the covered job's read has folded the task.
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      const real = git.ciJobLog.bind(git);
+      git.ciJobLog = async (remote, id) => {
+        if (id === '3002') await held;
+        return real(remote, id);
+      };
+      const first = report('Nightly e2e (phone)', '3002');
+      expect(report('Nightly e2e (desktop)', '3001').action).toBe('task_noted');
+      const [newRead, chatRead] = pending.splice(0);
+      expect(await chatRead).toBe('folded');
+      expect(get(first.task.id).status).toBe('cancelled');
+      release();
+      expect(await newRead).toBe('attached');
+      const run = get(first.task.id);
+      expect(run.status).toBe('ready');
+      expect(run.handoff).toContain('`e2e/screens-new.spec.ts:24`');
+    });
+
+    it('a job without failing tests (the summary job) neither keeps nor reopens a folded run', async () => {
+      const first = report('Nightly e2e (desktop)', '3001');
+      await settle();
+      expect(report('Nightly gate', '3003').task.id).toBe(older.id);
+      expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
+      expect(get(first.task.id).status).toBe('cancelled');
+      expect(get(older.id).handoff).toContain(ciLogHeading('3003'));
+      // Summary first, then the covered job: still folded.
+      git.ciLogs.set('4001', SUMMARY_LOG);
+      git.ciLogs.set('4002', LOG);
+      const other = fileCiFailure(deps(), repo, fail('Nightly gate', job('48500000002', '4001')), 'x');
+      await settle();
+      fileCiFailure(deps(), repo, fail('Nightly e2e (desktop)', job('48500000002', '4002')), 'x');
+      expect(await Promise.all(pending.splice(0))).toEqual(['folded']);
+      expect(get(other.task.id).status).toBe('cancelled');
+      expect(open().map((t) => t.id)).toEqual([older.id]);
+    });
+  });
+
   it('failingTests reads failure annotations, Playwright failed lists and vitest FAIL lines', () => {
     expect(
       failingTests(
