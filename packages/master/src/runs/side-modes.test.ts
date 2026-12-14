@@ -107,6 +107,39 @@ describe('research and design task routing (VM-112, VM-1839)', () => {
     expect(svc.next(projectId, 'research', { runId: run('research').id }).task?.id).toBe(r.id);
     expect(svc.next(projectId, 'dev', { runId: run('dev').id }).task?.id).toBe(r.id);
   });
+
+  it('a research run starts and hands off a chore task it was given, whatever its type (VM-1773)', () => {
+    const svc = new TaskService({ db });
+    const r = task('Compare queues', 'research');
+    db.repos.tasks.update(r.id, { status: 'done' });
+    const c = task('Tidy the findings folder', 'chore');
+    const run = (mode: Run['mode'], taskIds: string[]) =>
+      db.repos.runs.create({
+        project_id: projectId,
+        mode,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+        task_ids: taskIds,
+      } as never) as Run;
+    const actor = (x: Run) => ({ kind: 'run' as const, actor: `run:${x.id}`, runId: x.id, mode: x.mode as 'dev' });
+    // A dev run of research work holding the chore: `vibem next` offers it, start and review go through.
+    const researching = run('dev', [r.id, c.id]);
+    expect(svc.next(projectId, 'dev', { runId: researching.id }).task?.id).toBe(c.id);
+    expect(svc.act(svc.load(c.id), 'start', actor(researching)).status).toBe('in_progress');
+    svc.handoff(svc.load(c.id), 'folder tidied', actor(researching));
+    expect(svc.act(svc.load(c.id), 'review', actor(researching)).status).toBe('review');
+    // A research run of the recorded mode likewise.
+    const c2 = task('Rename the screenshots', 'chore');
+    const legacy = run('research', [c2.id]);
+    expect(svc.next(projectId, 'research', { runId: legacy.id }).task?.id).toBe(c2.id);
+    expect(svc.act(svc.load(c2.id), 'start', actor(legacy)).status).toBe('in_progress');
+    expect(svc.act(svc.load(c2.id), 'review', actor(legacy)).status).toBe('review');
+    // A chore it was not given stays refused.
+    const other = task('Unrelated chore', 'chore');
+    expect(() => svc.act(svc.load(other.id), 'start', actor(run('dev', [r.id])))).toThrow(/starts only research/);
+  });
 });
 
 describe('pipeline research steps (VM-1905)', () => {

@@ -75,14 +75,16 @@ export async function registerArtifactRoutes(
       order: 'desc',
     });
   });
-  // Task attachments (task VM-147). Controllers are confined to their project by the guard; run tokens to their tasks.
+  // Task attachments (task VM-147). Controllers are confined to their project by the guard; run tokens to their tasks
+  // and the tasks they filed.
   const taskOf = (ref: string, grant: { kind: string; run?: string } | undefined) => {
     const task = deps.repos.tasks.resolve(ref);
     if (!task) throw HttpError.notFound('task not found');
     if (grant?.kind === 'run') {
       const run = deps.repos.runs.get(grant.run!);
-      if (!run?.task_ids.includes(task.id)) {
-        throw new HttpError(403, 'forbidden', "run tokens may only attach files to their run's tasks");
+      // Its tasks and the tasks it filed (VM-1773: a research run's screenshots on the bugs it filed).
+      if (!run?.task_ids.includes(task.id) && task.created_by !== `run:${grant.run}`) {
+        throw new HttpError(403, 'forbidden', "run tokens attach files only to their run's tasks and tasks they filed");
       }
     }
     return task;

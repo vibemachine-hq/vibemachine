@@ -637,13 +637,16 @@ export class TaskService {
     const unmerged = mode === 'test' ? unmergedNow() : null;
     // A design waiting for its review item (VM-218) is the reviewer's, not a test run's.
     const designReview = mode === 'test' ? awaitingDesignReview(repos, projectId) : null;
+    // A task the run was given is its own whatever its kind (VM-1773): a research run holding a chore takes it. Only
+    // merge work stays apart: merge tasks go to merge runs, never dev work to them.
+    const ownRouted = (t: Task) => mode === 'test' || (mode === 'merge') === (t.type === 'merge');
     for (const id of run?.task_ids ?? []) {
       const t = repos.tasks.get(id);
       if (
         t &&
         t.project_id === projectId &&
         ownStatuses.includes(t.status) &&
-        routed(t) &&
+        ownRouted(t) &&
         !unmerged?.has(t.id) &&
         !designReview?.has(t.id) &&
         depsDone(t) &&

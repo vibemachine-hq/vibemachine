@@ -4027,7 +4027,7 @@ routing stays in Settings.
   `tasks.priority`, `tasks.depends_on`; the other run-locked fields stay owner/controller-only), the inbox
   (`inbox.read_project` widens a run's view to every item of its project, `inbox.approve` lets a role answer gated
   approvals — confirmations of destructive calls and blocked mirror pushes stay the owner's), other runs
-  (`runs.read`: related runs for dev/test/merge, the project for research/design/chat, VM-883), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
+  (`runs.read`: every run of the project, VM-883, VM-1773), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
   volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
@@ -4117,7 +4117,7 @@ start says so (CLI `rights:` line, the New chat dialog); for global reads ask th
 | `tasks.depends_on` | related | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a run may make its own task wait, not change someone else's plan. |
 | `tasks.handoff` (replace) | own (or empty); appends a signed section to anyone else's | same | same | same | same | same | ✓ | ✓ | VM-886 (done): a test run overwrote a dev handoff (Run request #45). |
 | `tasks.revert_own` (undo its own last write on a task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ (any) | ✓ (any) | VM-886 (done): the run could have undone its own mistake (`vibem task revert`). |
-| `tasks.start` | proj | ✗ | merge tasks | its types | its types | proj | ✓ | ✓ | VM-885 (done): a merge, research or design run must not claim dev work (`modes.<mode>.task_types`; a task in its `task_ids` always; others 403 with `details {mode, types}`; an explicit `allow` lifts it). |
+| `tasks.start` | proj | ✗ | merge tasks | its types | its types | proj | ✓ | ✓ | VM-885 (done): a merge, research or design run must not claim dev work (`modes.<mode>.task_types`; a task in its `task_ids` always; others 403 with `details {mode, types}`; an explicit `allow` lifts it). VM-1773: a task the run was given (in its `task_ids`) is its own whatever its type — `vibem next` offers it, start and review go through (a research run given a chore). |
 | `tasks.review` (review / block own) | ✓ | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (a task the dev run filed counts as its own for the review gate, VM-881) |
 | `tasks.verify` (verify / done / reject) | ✗ | ✓ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 | `tasks.release` (own `in_progress` → `ready`, with a note) | own | own | own | own | own | own | ✓ (any) | ✓ (any) | VM-885 (done): before, only the run's end released its tasks (VM-128). `vibem task release <KEY> -m <why>`: the note is appended to the handoff, the task leaves `run.task_ids`, event `task.released`; another's task 403. Released by the owner or a controller, holders are steered off it as on a status patch. |
@@ -4139,9 +4139,9 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
 | `runs.read_own` (its run, transcript and system log) | run + log | same | same | same | same | same | proj | all | VM-883 (done): a run debugging its own setup step could not read its own log. |
-| `runs.read` (list; show, transcript, log of other runs) | related runs | related runs | related runs | proj | proj | proj | proj | all | VM-883 (done, Q3): **related runs** = runs whose `task_ids` share a task the run holds (the dev run a test verifies, the branch a merge run merges, an earlier attempt); others 403 `details.reason: run_not_related`. The list shows only what the run may read. An explicit `allow` widens it to the project, a `deny` closes other runs (the own run stays readable). Transcripts are redacted on write; reads by another run are audited (`run.read`). |
+| `runs.read` (list; show, transcript, log of other runs; jobs of the project) | proj | proj | proj | proj | proj | proj | proj | all | VM-1773 (done): every run reads every run of its project — show, transcript, system log, and the project's jobs and their logs (`GET /jobs`, `/jobs/:id`, `/jobs/:id/logs`; global jobs stay owner and global controller) — so a dev run debugging a failure reads the failed run's log. Until then (VM-883, Q3) dev, test and merge runs read only **related runs** (sharing a task they held). Other projects stay 403. A `deny` closes other runs and jobs (the own run stays readable). Transcripts and logs are redacted on write, as controllers read them; reads by another run are audited (`run.read`). |
 | `activity.search`, `activity.read` (`GET /search`, `GET /activity`) | proj | proj | proj | proj | proj | proj | ✓ | ✓ | VM-883 (done): read-only; the chat MCP allowlist promises search (VM-801 F-P3). Search drops what a direct read would refuse: inbox hits need `inbox.read_project`, run hits a project-wide `runs.read`. |
-| `runs.inspect` (monitor, inputs, stats, scheduler state, jobs), `activity.history` (entity history, usage, memory stats) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | VM-883 split them from `runs.read` and `activity.read` so that the reads above open nothing else. |
+| `runs.inspect` (monitor, inputs, stats, scheduler state), `activity.history` (entity history, usage, memory stats) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | VM-883 split them from `runs.read` and `activity.read` so that the reads above open nothing else. |
 | scheduler `next` | own mode | own mode | own mode | own mode | own mode | own mode | any | any | — |
 | `runs.start` / `runs.stop` / `runs.steer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | The scheduler's and controllers' job. |
 | `lanes.read` / `lanes.edit` | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✓ | ✓ / ✓ | Subtasks join their lane automatically (VM-505). |
@@ -4158,7 +4158,7 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | `notice.create` (non-blocking, nobody answers) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-882 (done): heads-ups are not requests (§4.5 "Notices"). |
 | `followup.create` (when merged / deployed / answered) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-887 (done): "do X after Y" without a controller turn (§4.3 "Follow-ups"). |
 | `controller.request` | ✓ (→ with a cause) | same | same | same | same | same | — | — | VM-888: every request names its cause. |
-| `artifacts.create` (own run) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
+| `artifacts.create` (own run; task attachments: its tasks and the tasks it filed, VM-1773) / `artifacts.read` (proj) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 
 **Nodes, git, config**
 

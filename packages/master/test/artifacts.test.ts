@@ -342,12 +342,19 @@ describe('task attachments (task VM-147)', () => {
     expect((await get(`/artifacts/${id}/content`)).body).not.toContain(key);
   });
 
-  it('run tokens attach only to their run’s tasks; controllers only in their project, where they replace one', async () => {
+  it('run tokens attach only to their run’s tasks and the tasks they filed; controllers only in their project, where they replace one', async () => {
     const t = fixture();
     const file = [{ name: 'note.txt', data: b64('hi') }];
     const runToken = tokens.create({ scope: `run:${t.run.id}` }).secret;
     expect((await attach(t.task.id, file, runToken)).statusCode).toBe(201);
     expect((await attach(t.extra.id, file, runToken)).statusCode).toBe(403);
+    // VM-1773: a task the run filed is its own to attach to (a research run's screenshots on its findings).
+    const filed = db.repos.tasks.create({
+      project_id: t.project.id,
+      title: 'Cut-off label',
+      created_by: `run:${t.run.id}`,
+    } as never);
+    expect((await attach(filed.id, file, runToken)).statusCode).toBe(201);
     const ownCtl = tokens.create({ scope: `controller:${t.project.id}` }).secret;
     const otherCtl = tokens.create({ scope: `controller:${t.other.id}` }).secret;
     const made = await attach(t.extra.id, file, ownCtl);

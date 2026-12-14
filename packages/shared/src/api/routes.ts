@@ -2546,9 +2546,7 @@ const coreRoutes = defineRoutes({
   listRuns: {
     method: 'GET',
     path: '/runs',
-    summary:
-      'List runs (run tokens, VM-883: research, design and chat runs the whole project; dev, test and merge runs ' +
-      'their own and related runs, sharing a task they hold)',
+    summary: 'List runs (run tokens: every run of their project, VM-883, VM-1773)',
     tags: ['runs'],
     scopes: [O, C, R],
     query: RunListQuery,
@@ -4056,9 +4054,9 @@ const coreRoutes = defineRoutes({
   listJobs: {
     method: 'GET',
     path: '/jobs',
-    summary: 'List jobs, newest first (project controllers: their project only)',
+    summary: 'List jobs, newest first (project controllers and run tokens: their project only, VM-1773)',
     tags: ['jobs'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     query: JobListQuery,
     response: listOf(Job),
   },
@@ -4078,7 +4076,7 @@ const coreRoutes = defineRoutes({
     path: '/jobs/:id',
     summary: 'Show a job',
     tags: ['jobs'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: IdParams,
     response: Job,
   },
@@ -4087,7 +4085,7 @@ const coreRoutes = defineRoutes({
     path: '/jobs/:id/logs',
     summary: 'Log lines of a job, oldest first',
     tags: ['jobs'],
-    scopes: [O, C],
+    scopes: [O, C, R],
     params: IdParams,
     query: JobLogQuery,
     response: listOf(JobLogLine),

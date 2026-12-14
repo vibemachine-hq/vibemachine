@@ -72,7 +72,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getRun: 'runs.read_own',
   getRunGit: 'runs.read_own',
   getRunActivity: 'runs.read_own',
-  // VM-883: own log and transcript by read_own; other runs' by `runs.read`, checked in the handler (read-scope.ts).
+  // VM-883: own log and transcript by read_own; other runs' of the project by `runs.read`, checked in the handler
+  // (read-scope.ts, VM-1773).
   getRunLog: 'runs.read_own',
   getRunTranscript: 'runs.read_own',
   listRuns: 'runs.read',
@@ -82,9 +83,10 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getSchedulerStatus: 'runs.inspect',
   getNextMode: 'runs.inspect',
   getProjectContainers: 'runs.inspect',
-  listJobs: 'runs.inspect',
-  getJob: 'runs.inspect',
-  listJobLogs: 'runs.inspect',
+  // VM-1773: jobs of the project are read like runs (run tokens too; logs are redacted on write).
+  listJobs: 'runs.read',
+  getJob: 'runs.read',
+  listJobLogs: 'runs.read',
   startRun: 'runs.start',
   previewRun: 'runs.start',
   stopRun: 'runs.stop',

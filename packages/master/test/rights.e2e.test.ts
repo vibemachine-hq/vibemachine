@@ -76,6 +76,9 @@ interface Fixture {
 }
 const fx = {} as Record<Role, Fixture>;
 let foreignRun = '';
+/** VM-1773: a job of each fixture project and a global one. */
+let projectJob: Record<string, string> = {};
+let globalJob = '';
 let approvalItem = '';
 const foreignInbox = {} as Record<string, string>;
 /** row → role → cell, for the Markdown output. */
@@ -138,6 +141,15 @@ beforeAll(async () => {
     await ownerCall('PATCH', `/projects/${p.id}/config`, { cycle: { size: 100 } });
   }
   foreignRun = devRun(other).id;
+  const job = (projectId: string | null) =>
+    db.repos.jobs!.create({
+      kind: projectId ? 'repo_sync' : 'gc',
+      scope: projectId ? 'project' : 'global',
+      project_id: projectId,
+      created_by: 'owner',
+    } as never).id;
+  projectJob = { [project.id]: job(project.id), [par.id]: job(par.id) };
+  globalJob = job(null);
   const targets = { [project.id]: devRun(project).id, [par.id]: devRun(par).id };
   // Tokens as a session gets them: the dispatcher's own sessionEnv.
   const dispatcher = new NodeRunDispatcher({
@@ -278,8 +290,6 @@ const ALL_OK = '       ok   ok   ok   ok   ok   ok   ok   ok   ok';
 const CTL_ONLY = '     403  403  403  403  403  403  403  ok   ok';
 const RUNS_ONLY = '    ok   ok   ok   ok   ok   ok   ok   403  403';
 const GC_ONLY = '      403  403  403  403  403  403  403  403  ok';
-/** VM-883: research, design and chat runs read the whole project (runs, inbox); dev, test and merge runs do not. */
-const PROJECT_READERS = '403 403  403  403  ok   ok   ok   ok   ok';
 
 describe('rights matrix of run types and controllers (today; VM-803 tasks flip their rows)', () => {
   it('tasks', async () => {
@@ -500,35 +510,28 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         expect: '403 403 403 403 403 403 403 ok ok',
         call: (f) => ['POST', `/projects/${pid(f)}/runs/preview`, { mode: 'dev' }],
       },
-      // VM-883: every role lists runs (dev, test and merge runs see their own and related runs, the list test below).
+      // VM-883, VM-1773: every role lists and reads every run of its project (show, transcript, system log).
       { row: 'runs.read: list runs', expect: ALL_OK, call: (f) => ['GET', `/runs?project=${pid(f)}`] },
       { row: 'runs.read_own: show own run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.run}`] },
       { row: 'runs.read_own: system log of own run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.run}/log`] },
       { row: 'runs.read_own: own transcript', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.run}/transcript`] },
-      // VM-883: related runs (sharing a task the run holds) for every role …
       { row: 'runs.read: a related run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.related}`] },
-      {
-        row: 'runs.read: transcript of a related run',
-        expect: ALL_OK,
-        call: (f) => ['GET', `/runs/${f.related}/transcript`],
-      },
-      { row: 'runs.read: system log of a related run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.related}/log`] },
-      // … any run of the project for research, design and chat.
-      {
-        row: 'runs.read: another run of the project',
-        expect: PROJECT_READERS,
-        call: (f) => ['GET', `/runs/${f.target}`],
-      },
+      { row: 'runs.read: another run of the project', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.target}`] },
       {
         row: 'runs.read: transcript of another run',
-        expect: PROJECT_READERS,
+        expect: ALL_OK,
         call: (f) => ['GET', `/runs/${f.target}/transcript`],
       },
+      { row: 'runs.read: system log of another run', expect: ALL_OK, call: (f) => ['GET', `/runs/${f.target}/log`] },
+      // VM-1773: jobs of the project like runs; global jobs stay the owner's and the global controller's.
+      { row: 'runs.read: jobs of the project', expect: ALL_OK, call: (f) => ['GET', `/jobs?project=${pid(f)}`] },
+      { row: 'runs.read: a job of the project', expect: ALL_OK, call: (f) => ['GET', `/jobs/${projectJob[pid(f)]}`] },
       {
-        row: 'runs.read: system log of another run',
-        expect: PROJECT_READERS,
-        call: (f) => ['GET', `/runs/${f.target}/log`],
+        row: 'runs.read: log of a job of the project',
+        expect: ALL_OK,
+        call: (f) => ['GET', `/jobs/${projectJob[pid(f)]}/logs`],
       },
+      { row: 'projects.read_other: a global job', expect: GC_ONLY, call: () => ['GET', `/jobs/${globalJob}`] },
       {
         row: 'projects.read_other: transcript of a run of another project',
         expect: GC_ONLY,
@@ -805,18 +808,19 @@ describe('owner-only actions stay refused for every run type and both controller
 });
 
 // VM-883 (VM-803 T-reads): what the reads return, beyond the status codes of the matrix.
-describe('run reads: related runs, project runs and inbox, search and audit', () => {
+describe('run reads: project runs and inbox, search and audit', () => {
   const ids = (body: unknown) => (body as { items: { id: string }[] }).items.map((i) => i.id);
 
-  it('dev, test and merge runs list their own and related runs; research, design and chat the project', async () => {
+  it('every run lists the runs of its project, never another project’s (VM-1773)', async () => {
     for (const r of RUN_ROLES) {
       const f = fx[r];
       const listed = ids((await inject(tok[r], 'GET', `/runs?project=${f.project.id}&limit=500`)).body);
       expect(listed, r).toContain(f.run);
       expect(listed, r).toContain(f.related);
-      if (['research', 'design', 'chat'].includes(r)) expect(listed, r).toContain(f.target);
-      else expect(listed, r).not.toContain(f.target);
+      expect(listed, r).toContain(f.target);
       expect(listed, r).not.toContain(foreignRun);
+      const own = ids((await inject(tok[r], 'GET', '/runs?limit=500')).body);
+      expect(own, r).not.toContain(foreignRun);
     }
   });
 
@@ -841,8 +845,8 @@ describe('run reads: related runs, project runs and inbox, search and audit', ()
     // The owner's inbox item "Owner note": research sees it, dev has no inbox results at all.
     expect((await counts('research')).inbox).toBeGreaterThan(0);
     expect((await counts('dev')).inbox).toBeUndefined();
-    expect((await counts('dev')).run).toBeUndefined();
-    expect(Object.keys(await counts('dev')).sort()).toEqual(['memory', 'task']);
+    // VM-1773: run hits for every run, as it reads every run of the project.
+    expect(Object.keys(await counts('dev')).sort()).toEqual(['memory', 'run', 'task']);
     // Without ?project= a run token searches its own project.
     const r = await inject(tok.dev, 'GET', '/search?q=Owner');
     expect(r.status).toBe(200);
@@ -873,7 +877,7 @@ describe('run reads: related runs, project runs and inbox, search and audit', ()
     expect(audit(fx.pctl.run, fx.pctl.target)).toHaveLength(0);
   });
 
-  it('an explicit deny of runs.read closes other runs but keeps the own log; an explicit allow opens the project', async () => {
+  it('an explicit deny of runs.read closes other runs and jobs but keeps the own log', async () => {
     // Runs resolve the layers live when they carry no permissions stamp (these fixtures have none).
     await ownerCall('PATCH', `/projects/${project.id}/config`, {
       permissions: { research: { runs: { read: 'deny' } } },
@@ -885,9 +889,12 @@ describe('run reads: related runs, project runs and inbox, search and audit', ()
     } finally {
       await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { research: null } });
     }
-    await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { dev: { runs: { read: 'allow' } } } });
+    await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { dev: { runs: { read: 'deny' } } } });
     try {
-      expect((await inject(tok.dev, 'GET', `/runs/${fx.dev.target}/log`)).status).toBe(200);
+      expect((await inject(tok.dev, 'GET', `/runs/${fx.dev.target}/log`)).status).toBe(403);
+      expect((await inject(tok.dev, 'GET', `/runs/${fx.dev.target}/transcript`)).status).toBe(403);
+      expect((await inject(tok.dev, 'GET', `/jobs/${projectJob[project.id]}/logs`)).status).toBe(403);
+      expect((await inject(tok.dev, 'GET', `/runs/${fx.dev.run}/log`)).status).toBe(200);
     } finally {
       await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { dev: null } });
     }

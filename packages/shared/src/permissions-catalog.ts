@@ -188,12 +188,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
-    // VM-883: every role; the scope is the service's (dev, test and merge runs: related runs, sharing a task they hold;
-    // research, design and chat: the project). An explicit allow widens it to the project, a deny closes it.
-    read: all('List and read other runs, their logs and transcripts (dev, test, merge runs: related runs)', {
-      read: true,
-    }),
-    inspect: ctl('Run monitor, inputs, stats, scheduler state and jobs', { read: true }),
+    // VM-883, VM-1773: every role reads every run of its project (dev, test and merge runs too); a deny closes it.
+    read: all('List and read other runs of the project, their logs and transcripts, and its jobs', { read: true }),
+    inspect: ctl('Run monitor, inputs, stats and scheduler state', { read: true }),
     start: ctl('Start runs of the project'),
     stop: ctl('Stop runs of the project'),
     steer: ctl('Steer running sessions'),

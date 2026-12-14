@@ -5587,3 +5587,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   projects' objects. A refusal by a route's scope now says which capability the role lacks
   (`… (owner only; needs permission nodes.inspect)`, `details.capability`); an explicit deny answers 403
   `permission_denied` as before. Partly revises the VM-815 entry above (history was listed with `nodes.inspect`).
+- **2026-12-14 — Every run reads the runs and jobs of its project; a run's given tasks are its own whatever their
+  type; runs attach files to the tasks they filed (task VM-1773, owner request 2026-12-13, plan
+  01M9QWVAB74TDS1DMEKH4WKP96).** Owner decision; it revises the VM-883 rule (Q3) that dev, test and merge runs read
+  only related runs: nine dev runs could not read the log of the failed run they were debugging. `runs.read` now opens
+  every run of the run's project for every role — list, show, transcript, system log, activity, the event stream —
+  and the project's jobs with their logs (`GET /jobs`, `/jobs/:id`, `/jobs/:id/logs` move from `runs.inspect` to
+  `runs.read`, scope `O C R`; global jobs stay the owner's and the global controller's). Other projects stay 403, an
+  explicit deny still closes other runs and jobs, transcripts and logs are redacted on write as for controllers, and a
+  transcript read by another run is still audited (`run.read`). A task in a run's `task_ids` is the run's own whatever
+  its type: `vibem next` offers it (it filtered own tasks by the run's kind, so a research run given a chore never saw
+  it, never started it, and its review failed with "cannot review a task that is ready"); start already passed.
+  `POST /tasks/:id/attachments` (`vibem task attach`) accepts a run token for its run's tasks and the tasks the run
+  filed (`created_by: run:<id>`), so a research run attaches screenshots to the bugs it filed.

@@ -194,10 +194,10 @@ describe('WebSocket /events', () => {
     expect(forbidden.statusCode).toBe(403);
   });
 
-  it('streams run transcripts and logs to a run token only for runs it may read (VM-1284)', async () => {
+  it('streams run transcripts and logs to a run token only for runs it may read (VM-1284, VM-1773)', async () => {
     const p = project('alpha');
     const task = (title: string) => mdb.repos.tasks.create({ project_id: p.id, title, created_by: 'owner' } as never);
-    const [mine, theirs, later] = [task('mine'), task('theirs'), task('later')];
+    const [mine, theirs] = [task('mine'), task('theirs')];
     const run = (mode: 'dev' | 'test' | 'research', taskIds: string[]) =>
       mdb.repos.runs.create({
         project_id: p.id,
@@ -230,38 +230,20 @@ describe('WebSocket /events', () => {
         .map((e) => `${e.type}:${(e.data as { run_id: string }).run_id}`);
     };
     const both = (...ids: string[]) => ids.flatMap((id) => [`run.event:${id}`, `run.log:${id}`]);
+    const all = both(dev.id, related.id, unrelated.id);
 
+    // Owner, controllers and every run of the project read the whole project (VM-1773: dev runs too).
     const devSecret = tokens.create({ scope: `run:${dev.id}` }).secret;
-    expect(await runsSeen(devSecret)).toEqual(both(dev.id, related.id));
-    // Owner, controllers and research runs read the whole project.
-    expect(await runsSeen(owner())).toEqual(both(dev.id, related.id, unrelated.id));
-    expect(await runsSeen(tokens.create({ scope: 'controller:alpha' }).secret)).toEqual(
-      both(dev.id, related.id, unrelated.id),
-    );
-    expect(await runsSeen(tokens.create({ scope: `run:${research.id}` }).secret)).toEqual(
-      both(dev.id, related.id, unrelated.id),
-    );
-    // A task the dev run takes while subscribed relates the runs holding it.
-    const c = await connect('?topics=run.event', devSecret);
-    mdb.repos.runs.update(dev.id, { task_ids: [mine.id, later.id] });
-    const another = run('test', [later.id]);
-    bus.publish({
-      type: 'run.event',
-      actor: 'node:n',
-      project_id: p.id,
-      run_id: unrelated.id,
-      data: { run_id: unrelated.id },
-    });
-    bus.publish({
-      type: 'run.event',
-      actor: 'node:n',
-      project_id: p.id,
-      run_id: another.id,
-      data: { run_id: another.id },
-    });
-    const got = await c.until(1);
-    await new Promise((r) => setTimeout(r, 50));
-    expect(got.map((e) => (e.data as { run_id: string }).run_id)).toEqual([another.id]);
+    expect(await runsSeen(devSecret)).toEqual(all);
+    expect(await runsSeen(owner())).toEqual(all);
+    expect(await runsSeen(tokens.create({ scope: 'controller:alpha' }).secret)).toEqual(all);
+    expect(await runsSeen(tokens.create({ scope: `run:${research.id}` }).secret)).toEqual(all);
+    // An explicit deny of runs.read leaves a run only its own transcript and log, as the direct reads do.
+    mdb.repos.projects.update(p.id, {
+      config_overrides: { permissions: { dev: { runs: { read: 'deny' } } } },
+    } as never);
+    expect(await runsSeen(devSecret)).toEqual(both(dev.id));
+    expect(await runsSeen(tokens.create({ scope: `run:${research.id}` }).secret)).toEqual(all);
   });
 
   it('rejects anonymous, node and malformed subscriptions before the upgrade', async () => {

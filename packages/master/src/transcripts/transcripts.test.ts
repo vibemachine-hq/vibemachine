@@ -279,7 +279,7 @@ describe('FileTranscriptStore', () => {
 });
 
 describe('GET /runs/:id/transcript', () => {
-  it('is served to the owner, the project controller and the run itself, not to other projects, unrelated runs or nodes', async () => {
+  it('is served to the owner, the project controller and runs of the project, not to other projects or nodes', async () => {
     const { node, project, run } = fixture();
     const otherProject = db.repos.projects.create({ slug: 'other', name: 'Other' });
     const tokens = new TokenService({ repos: db.repos });
@@ -306,16 +306,12 @@ describe('GET /runs/:id/transcript', () => {
       ]);
       expect((await get(tokens.create({ scope: `controller:${project.id}` }).secret)).statusCode).toBe(200);
       expect((await get(tokens.create({ scope: `controller:${otherProject.id}` }).secret)).statusCode).toBe(403);
-      // VM-883: the run reads its own transcript; an unrelated dev run of the project does not.
+      // VM-883, VM-1773: the run reads its own transcript, any dev run of the project too; another project's not.
       expect((await get(tokens.create({ scope: `run:${run.id}` }).secret)).statusCode).toBe(200);
-      const sibling = db.repos.runs.create({
-        project_id: project.id,
-        mode: 'dev',
-        provider: 'claude',
-        model: 'm',
-        effort: 'low',
-      });
-      expect((await get(tokens.create({ scope: `run:${sibling.id}` }).secret)).statusCode).toBe(403);
+      const devRunOf = (projectId: string) =>
+        db.repos.runs.create({ project_id: projectId, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+      expect((await get(tokens.create({ scope: `run:${devRunOf(project.id).id}` }).secret)).statusCode).toBe(200);
+      expect((await get(tokens.create({ scope: `run:${devRunOf(otherProject.id).id}` }).secret)).statusCode).toBe(403);
       const missing = await app.inject({
         method: 'GET',
         url: '/api/v1/runs/01JZZZZZZZZZZZZZZZZZZZZZZZ/transcript',
@@ -464,14 +460,24 @@ describe('TranscriptService.activity: background tasks and wake-ups (task VM-240
     });
   });
 
-  it('GET /runs/:id/activity: owner and the run itself; another run token is refused', async () => {
+  it("GET /runs/:id/activity: owner and runs of the project; another project's run token is refused", async () => {
     const app = await buildApp({ env: loadEnv({ VIBEM_DATA_DIR: tmp }), logger: pino({ level: 'silent' }), db });
     try {
       const { node, run } = fixture();
       const owner = new TokenService({ repos: db.repos }).create({ scope: 'owner' }).secret;
       const own = new TokenService({ repos: db.repos }).create({ scope: `run:${run.id}` }).secret;
-      const other = db.repos.runs.create({
+      // VM-1773: a run of the same project reads it; one of another project does not.
+      const elsewhere = db.repos.projects.create({ slug: 'elsewhere', name: 'Elsewhere' });
+      const sibling = db.repos.runs.create({
         project_id: run.project_id,
+        mode: 'dev',
+        node_id: node.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      });
+      const other = db.repos.runs.create({
+        project_id: elsewhere.id,
         mode: 'dev',
         node_id: node.id,
         provider: 'claude',
@@ -489,6 +495,8 @@ describe('TranscriptService.activity: background tasks and wake-ups (task VM-240
       expect(res.statusCode).toBe(200);
       expect(res.json()).toMatchObject({ run_id: run.id, background: [], wake: null, waiting: false });
       expect((await get(own)).statusCode).toBe(200);
+      const tok = new TokenService({ repos: db.repos }).create({ scope: `run:${sibling.id}` }).secret;
+      expect((await get(tok)).statusCode).toBe(200);
       expect((await get(foreign)).statusCode).toBe(403);
     } finally {
       await app.close();

@@ -42,7 +42,7 @@ describe('capability catalog', () => {
     for (const role of PERMISSION_ROLES) {
       for (const id of ['tasks.create', 'tasks.create_bulk']) expect(d(role, id), `${role} ${id}`).toBe('allow');
     }
-    // VM-883: every role reads runs (dev/test/merge: related runs, scoped by the service), searches its project and
+    // VM-883, VM-1773: every role reads every run of its project (and its jobs), searches its project and
     // reads its activity; research, design and chat runs read the project inbox.
     for (const role of PERMISSION_ROLES) {
       for (const id of ['runs.read', 'runs.read_own', 'activity.search', 'activity.read']) {

@@ -6,7 +6,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { PermissionService } from '../auth/permissions.js';
 import type { Grant } from '../auth/tokens.js';
-import { inRunScope, runReadScope } from '../runs/read-scope.js';
+import { readsOtherRuns } from '../runs/read-scope.js';
 import { matches, REPLAY_LIMIT, type EventBus, type EventFilter } from './bus.js';
 
 /** Close codes (4000–4999 are application-defined). */
@@ -27,7 +27,7 @@ const KNOWN_TOPICS = new Set<string>([...EVENT_TYPES, ...EVENT_TYPES.map((t) => 
 export interface EventsWsOptions {
   bus: EventBus;
   repos: Pick<Repositories, 'projects' | 'runs'>;
-  /** `runs.read` overrides (VM-898); without it run tokens read only related runs, like the REST reads. */
+  /** `runs.read` overrides (VM-898); without it run tokens read every run of their project, like the REST reads. */
   permissions?: PermissionService | undefined;
   pingIntervalMs?: number;
 }
@@ -44,31 +44,17 @@ const RUN_CONTENT_EVENTS: ReadonlySet<string> = new Set(['run.event', 'run.log']
 
 /**
  * The run read rule of `GET /runs/:id/transcript` and `/log` (VM-883, `assertReadsRun`) for a run token's event
- * stream (VM-1284): dev, test and merge runs see only their own and related runs' transcripts; an explicit `deny` or an
- * unapproved `ask` of `runs.read` leaves only their own run. The reader's tasks are read per event: a dev run takes
- * further tasks while it is subscribed. Owner and controller streams stay project-wide.
+ * stream (VM-1284): a run token reads every run of its project (VM-1773); an explicit `deny` or an unapproved `ask` of
+ * `runs.read` leaves only its own run. Owner and controller streams stay project-wide.
  */
 function runReadFilter(
-  repos: EventsWsOptions['repos'],
   permissions: PermissionService | undefined,
   grant: Grant,
 ): ((runId: string) => boolean) | undefined {
   if (grant.kind !== 'run') return undefined;
+  if (readsOtherRuns(permissions, grant)) return undefined;
   const self = grant.run;
-  let related = true;
-  try {
-    if (runReadScope(repos, permissions, grant).kind === 'all') return undefined;
-  } catch {
-    related = false;
-  }
-  return (runId) => {
-    if (runId === self) return true;
-    if (!related) return false;
-    const target = repos.runs.get(runId);
-    if (!target) return false;
-    const reader = repos.runs.get(self);
-    return inRunScope({ kind: 'related', runId: self, taskIds: new Set(reader?.task_ids ?? []) }, target);
-  };
+  return (runId) => runId === self;
 }
 
 function allowed(event: EventEnvelope, sub: Subscription): boolean {
@@ -125,7 +111,7 @@ function subscriptionFor(
   return {
     filter: { ...(topics.length ? { topics } : {}), ...(projects ? { projects } : {}) },
     sinceSeq: since === undefined ? undefined : Number(since),
-    readsRun: runReadFilter(repos, permissions, grant),
+    readsRun: runReadFilter(permissions, grant),
   };
 }
 
