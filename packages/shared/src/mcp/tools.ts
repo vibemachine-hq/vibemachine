@@ -95,9 +95,26 @@ function confirmNote(description: string): string {
   return `${description.length > room ? `${description.slice(0, room - 1)}…` : description}${CONFIRM_NOTE}`;
 }
 
+/**
+ * Drops the safe-integer bounds zod puts on every `.int()` (`maximum: 9007199254740991`): they say nothing a model
+ * needs and cost context in every session (task VM-1892).
+ */
+function dropSafeIntBounds(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) dropSafeIntBounds(item);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const o = node as Record<string, unknown>;
+  if (o.maximum === Number.MAX_SAFE_INTEGER) delete o.maximum;
+  if (o.minimum === Number.MIN_SAFE_INTEGER) delete o.minimum;
+  for (const v of Object.values(o)) dropSafeIntBounds(v);
+}
+
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const out = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   delete out.$schema;
+  dropSafeIntBounds(out);
   return out;
 }
 
