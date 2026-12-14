@@ -22,7 +22,8 @@ interface StoredShare {
   files?: { name?: unknown; type?: unknown }[];
 }
 
-const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+/** Trimmed, with CRLF line breaks (form posts send them) as LF. */
+const str = (v: unknown) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : '');
 
 /** A share id as the worker makes it (`<base36 time>-<random>`); anything else is not looked up. */
 export function isShareId(id: string | null): id is string {

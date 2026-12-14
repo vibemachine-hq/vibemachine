@@ -57,6 +57,10 @@ describe('share target (VM-1780)', () => {
     const q = shareFromQuery(new URLSearchParams('text=hi&url=https%3A%2F%2Fe.com'));
     expect(q).toEqual({ title: '', text: 'hi', url: 'https://e.com', files: [] });
     expect(isEmptyShare(q)).toBe(false);
+    // A form post sends CRLF line breaks (VM-1947): the title is the first line, the text keeps LF.
+    const crlf = shareFromQuery(new URLSearchParams({ text: 'Total overlaps\r\nSeen on the phone.' }));
+    expect(crlf.text).toBe('Total overlaps\nSeen on the phone.');
+    expect(taskTitleOf(crlf)).toBe('Total overlaps');
     expect(isEmptyShare(share({}))).toBe(true);
     expect(isShareId('lq2x3k-ab12cd34')).toBe(true);
     expect(isShareId('../x')).toBe(false);
