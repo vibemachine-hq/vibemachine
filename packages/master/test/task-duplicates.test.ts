@@ -158,3 +158,45 @@ describe('owner and controllers: a warning with candidates, allow_duplicate proc
     expect(r.body.results[2]?.error?.code).toBe('possible_duplicate');
   });
 });
+
+describe('red tests filed twice: similar_tasks (VM-1898)', () => {
+  const red = {
+    title: 'Gate red on develop',
+    description: 'e2e/screens-inbox.spec.ts fails at the swipe step',
+    type: 'bug',
+  };
+
+  it('a run filing a bug naming the same test as a task in review gets 409 similar_tasks; not_duplicate files it', async () => {
+    const fix = await add({
+      title: 'Fix the inbox swipe test',
+      description: 'screens-inbox.spec.ts times out',
+      type: 'bug',
+    });
+    mdb.repos.tasks.update(fix.id, { status: 'review' } as never);
+    const dev = runToken();
+    const r = await create(red, dev);
+    expect(r.status).toBe(409);
+    expect(r.body.error.code).toBe('similar_tasks');
+    expect(r.body.error.message).toContain(`${fix.key} (review; same test file screens-inbox.spec.ts)`);
+    expect(r.body.error.message).toContain(`vibem task note ${fix.key}`);
+    expect(r.body.error.details?.candidates?.map((c) => c.key)).toEqual([fix.key]);
+    await add({ ...red, not_duplicate: true }, dev);
+  });
+
+  it('a done task counts for 72 h; a feature task, the owner and an unrelated test pass', async () => {
+    const fix = await add({ title: 'Fix the inbox swipe test', description: 'screens-inbox.spec.ts', type: 'bug' });
+    mdb.repos.tasks.update(fix.id, {
+      status: 'done',
+      done_at: new Date(Date.now() - 10 * 3600_000).toISOString(),
+    } as never);
+    expect((await create(red, runToken())).body.error.code).toBe('similar_tasks');
+    // A controller is asked as well.
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await create(red, ctl)).body.error.code).toBe('similar_tasks');
+    const feature = await add({ ...red, type: 'feature' }, runToken());
+    const byOwner = await add({ ...red, title: 'Inbox swipe red' });
+    for (const t of [feature, byOwner]) mdb.repos.tasks.update(t.id, { status: 'cancelled' } as never);
+    mdb.repos.tasks.update(fix.id, { done_at: new Date(Date.now() - 80 * 3600_000).toISOString() } as never);
+    await add(red, runToken());
+  });
+});

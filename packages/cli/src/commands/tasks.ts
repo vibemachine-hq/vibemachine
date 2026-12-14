@@ -809,6 +809,11 @@ export const taskCommands: Command[] = [
         type: 'boolean',
         description: 'create it although open tasks look like it (owner/controllers; runs are always refused)',
       },
+      'not-duplicate': {
+        type: 'boolean',
+        description:
+          'a bug/test task about a different failure than the similar open, in-review or recently done tasks it was shown (similar_tasks)',
+      },
       attach: taskAttachOpt,
     },
     async run(ctx) {
@@ -822,6 +827,7 @@ export const taskCommands: Command[] = [
         ...(profile ? { run_profile: profile } : {}),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
+        ...(ctx.flag('not-duplicate') ? { not_duplicate: true } : {}),
       };
       // Files are read before the task exists: a missing file creates nothing (task VM-149).
       const files = ctx.strs('attach');

@@ -757,6 +757,13 @@ naming the existing key; a run repeating the same title within 10 minutes (`DUPL
 The owner and controllers get 409 `possible_duplicate` with the candidates and confirm with `allow_duplicate`
 (`--allow-duplicate`, the task form's "Create anyway"). Bulk create ops are checked against each other too. Internal
 creates (merge tasks, retrospectives, automations, webhooks) skip the check. `duplicates.enabled: false` turns it off.
+**Red tests filed twice (VM-1898):** a `bug` or `test` task from a run or controller is also compared with open tasks,
+tasks in `review`/`verified` and tasks done in the last 72 h (their fix may not be on the merge branch yet) by the tests
+it names — test file names (`x.test.ts`, `x.spec.ts`, without directories) and quoted test titles — and, without a
+shared test, by a title similarity of 0.6 to another bug/test task. Candidates refuse the create with 409
+`similar_tasks` listing them (status and the shared test); the caller notes the existing task (`vibem task note`) or
+repeats with `not_duplicate: true` (`--not-duplicate`) for a different failure. The owner is never asked. The dev and
+test run prompts say to search first: a red test whose fix is open, in review or done is no new bug.
 **Statuses**: `backlog` (idea, not actionable) → `ready` → `in_progress` → `review` (dev claims done) →
 `verified` (test passed, only when `owner_review`) → `done`. Side states: `blocked` (needs owner; always has an open
 inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `cancelled`.

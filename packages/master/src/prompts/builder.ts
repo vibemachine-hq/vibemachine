@@ -174,6 +174,13 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
 - A failure in code that changed after this run started may come from a newer merge: check \`git log\` before you
   reject a task for it.`;
 
+/**
+ * Red tests filed twice (task VM-1898): parallel runs see the same failing test and each filed a bug while the first
+ * fix was still in review. Dev step 5 and test step 4 say to search first.
+ */
+const RED_TEST_LINE = `A red test: \`vibem search <test file or name>\` first; one whose fix is open, in review or done is
+   no new bug: note that task (\`vibem task note\`), else file it with \`--not-duplicate\`.`;
+
 /** The block of a test run in a project with a pre-merge gate (task VM-1706, SPEC §6.5). */
 export const PRE_GATE_BLOCK = `## Pre-merge gates come first
 Branches that touch what \`merge.pre_gate\` covers are held before they merge; their review tasks wait for you.
@@ -285,6 +292,7 @@ ${OWNER_CHECK}
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
+   ${RED_TEST_LINE}
 ${step6}`;
   return { id: 'dev.steps', text, options };
 }
@@ -349,6 +357,7 @@ ${step2}
 ${OWNER_CHECK}
 4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
    holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
+   ${RED_TEST_LINE}
 ${step5}
 ${step6}`;
   return { id: 'test.steps', text, options };
