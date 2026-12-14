@@ -17,13 +17,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   isTestNode,
   NODE_RUN_MODES,
-  SCHEDULED_MODES,
+  WORK_MODES,
   type Node,
   type Project,
   type Run,
   type RunPreview,
   type RunPreviewRefused,
-  type ScheduledMode,
+  type WorkMode,
   type Task,
 } from '@vibem/shared';
 import { Play } from 'lucide-react';
@@ -92,33 +92,38 @@ export function heldIndex(runs: readonly Run[] | undefined): Map<string, Run> {
   return out;
 }
 
-/** The modes a run is started in by hand (VM-956): auto (the master chooses) and every scheduled mode. */
+/**
+ * The modes a run is started in by hand (VM-956): auto (the master chooses) and the work modes. Research and design
+ * are task types of dev runs (VM-1727/VM-1841): a dev run on such a task follows the task type's rules.
+ */
 export const START_MODES = [
   { mode: '', label: 'Auto', hint: 'merge → due test → dev' },
   { mode: 'dev', label: 'Dev', hint: 'work on the next task' },
   { mode: 'test', label: 'Test', hint: 'verify tasks in review' },
   { mode: 'merge', label: 'Merge', hint: 'resolve a merge task' },
-  { mode: 'research', label: 'Research', hint: 'investigate a research task' },
-  { mode: 'design', label: 'Design', hint: 'mockups for a design task' },
-] as const satisfies readonly { mode: ScheduledMode | ''; label: string; hint: string }[];
+] as const satisfies readonly { mode: WorkMode | ''; label: string; hint: string }[];
 export type StartMode = (typeof START_MODES)[number]['mode'];
 
-/** The mode a run on this task gets by default (the master's `taskMode`, VM-956: preselected in the dialog). */
-export function taskStartMode(task: Pick<Task, 'type' | 'status'>): ScheduledMode {
+/**
+ * The mode a run on this task gets by default (the master's `taskMode`, VM-956: preselected in the dialog); research
+ * and design tasks are dev work (VM-1839).
+ */
+export function taskStartMode(task: Pick<Task, 'type' | 'status'>): WorkMode {
   if (task.type === 'merge') return 'merge';
   if (task.status === 'review') return 'test';
-  if (task.type === 'research' || task.type === 'design') return task.type;
   return 'dev';
 }
 
-/** Tasks a run in this mode can take now (VM-956 task picker): design tasks for design, review tasks for test, … */
+/**
+ * Tasks a run in this mode can take now (VM-956 task picker): review tasks for test, merge tasks for merge, every other
+ * ready task for dev (research and design tasks too, VM-1839).
+ */
 export function tasksForMode(tasks: readonly Task[], mode: StartMode): Task[] {
-  const special = new Set<Task['type']>(['merge', 'research', 'design']);
   const fits = (t: Task) => {
     if (mode === '') return t.status === 'ready' || t.status === 'review';
     if (mode === 'test') return t.status === 'review';
     if (t.status !== 'ready') return false;
-    return mode === 'dev' ? !special.has(t.type) : t.type === mode;
+    return mode === 'merge' ? t.type === 'merge' : t.type !== 'merge';
   };
   return tasks
     .filter(fits)
@@ -127,7 +132,7 @@ export function tasksForMode(tasks: readonly Task[], mode: StartMode): Task[] {
 
 /** What a start asks for (VM-956): an explicit mode (none = auto / the task's), a task, a node (none = auto), force. */
 export interface StartChoice {
-  mode?: ScheduledMode | '' | undefined;
+  mode?: WorkMode | '' | undefined;
   task?: string | undefined;
   node?: string | undefined;
   force?: boolean | undefined;
@@ -171,8 +176,9 @@ function useReadyNodes() {
 export function nodeModes(n: Pick<Node, 'settings' | 'effective_settings'>): string[] {
   const v = n.effective_settings?.['runtime.allowed_modes'] ?? n.settings?.['runtime.allowed_modes'];
   const modes = Array.isArray(v) ? v.filter((m): m is string => typeof m === 'string') : [...NODE_RUN_MODES];
-  // Only the modes a start can ask for; controller/chat/terminal are not started from here.
-  return modes.filter((m) => (SCHEDULED_MODES as readonly string[]).includes(m));
+  // Only the modes a start can ask for; controller/chat/terminal are not started from here, research/design are
+  // task types of dev runs (VM-1841).
+  return modes.filter((m) => (WORK_MODES as readonly string[]).includes(m));
 }
 
 /** Memory for runs (requests against allocatable, what placement checks) and the host's RAM in use. */

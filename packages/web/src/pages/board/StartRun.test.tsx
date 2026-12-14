@@ -156,8 +156,8 @@ describe('Start run on a task (task VM-499)', () => {
   it('starts with POST /projects/:id/runs {task}: node only when chosen, force only for Start anyway', async () => {
     expect(startRunBody({ task: 'SH-1', node: '' })).toEqual({ task: 'SH-1' });
     expect(startRunBody({ task: 'SH-1', node: 'N1', force: true })).toEqual({ task: 'SH-1', node: 'N1', force: true });
-    // VM-956: the mode, like `vibem run start --mode design --task SH-1`; auto ('') sends none.
-    expect(startRunBody({ mode: 'design', task: 'SH-1' })).toEqual({ mode: 'design', task: 'SH-1' });
+    // VM-956: the mode, like `vibem run start --mode test --task SH-1`; auto ('') sends none.
+    expect(startRunBody({ mode: 'test', task: 'SH-1' })).toEqual({ mode: 'test', task: 'SH-1' });
     expect(startRunBody({ mode: '', force: false })).toEqual({});
     const spy = vi.spyOn(api.ops, 'startRun').mockResolvedValue(run({ status: 'queued' }) as never);
     const r = await startRun(project, { task: 'SH-1', node: '' });
@@ -245,16 +245,17 @@ describe('Start run on a task (task VM-499)', () => {
     expect(show(null, true)).toBe('');
   });
 
-  it('Run now offers every mode; on a task the mode comes from its type (VM-956)', () => {
-    expect(START_MODES.map((m) => m.mode)).toEqual(['', 'dev', 'test', 'merge', 'research', 'design']);
+  it('Run now offers auto and the work modes; on a task the mode comes from its type (VM-956, VM-1841)', () => {
+    expect(START_MODES.map((m) => m.mode)).toEqual(['', 'dev', 'test', 'merge']);
     expect(taskStartMode(task(1))).toBe('dev');
-    expect(taskStartMode(task(1, { type: 'design' }))).toBe('design');
-    expect(taskStartMode(task(1, { type: 'research' }))).toBe('research');
+    // Research and design tasks are dev work (VM-1839, VM-1841).
+    expect(taskStartMode(task(1, { type: 'design' }))).toBe('dev');
+    expect(taskStartMode(task(1, { type: 'research' }))).toBe('dev');
     expect(taskStartMode(task(1, { type: 'merge' }))).toBe('merge');
     expect(taskStartMode(task(1, { type: 'design', status: 'review' }))).toBe('test');
   });
 
-  it('the task picker lists the tasks of the chosen mode (VM-956)', () => {
+  it('the task picker lists the tasks of the chosen mode; dev takes research and design tasks (VM-956, VM-1841)', () => {
     const all = [
       task(1),
       task(2, { type: 'design' }),
@@ -265,11 +266,9 @@ describe('Start run on a task (task VM-499)', () => {
       task(7, { type: 'design', priority: 0 }),
     ];
     const keys = (m: Parameters<typeof tasksForMode>[1]) => tasksForMode(all, m).map((t) => t.key);
-    expect(keys('design')).toEqual(['SH-7', 'SH-2']);
-    expect(keys('research')).toEqual(['SH-3']);
     expect(keys('test')).toEqual(['SH-4']);
     expect(keys('merge')).toEqual(['SH-5']);
-    expect(keys('dev')).toEqual(['SH-1']);
+    expect(keys('dev')).toEqual(['SH-7', 'SH-1', 'SH-2', 'SH-3']);
     expect(keys('')).toEqual(['SH-7', 'SH-1', 'SH-2', 'SH-3', 'SH-4', 'SH-5']);
   });
 
@@ -283,11 +282,13 @@ describe('Start run on a task (task VM-499)', () => {
       runs_resources: { requested: { memory_mb: 4096 } },
     } as never;
     expect(nodeModes(n)).toEqual(['dev', 'test', 'merge']);
-    expect(nodeOption(n, 'design')).toBe('steamdeck · 8.0 GB free of 12 GB · design not allowed');
+    expect(nodeOption(n, 'merge')).toBe('steamdeck · 8.0 GB free of 12 GB');
     expect(nodeOption(n, 'dev')).toBe('steamdeck · 8.0 GB free of 12 GB');
-    // Older masters: no settings = every mode, no resources = no memory part.
-    expect(nodeModes({} as never)).toEqual(['dev', 'test', 'merge', 'research', 'design']);
-    expect(nodeOption({ name: 'pi' } as never, 'design')).toBe('pi');
+    const devOnly = { ...(n as object), effective_settings: { 'runtime.allowed_modes': ['dev'] } } as never;
+    expect(nodeOption(devOnly, 'test')).toBe('steamdeck · 8.0 GB free of 12 GB · test not allowed');
+    // Older masters: no settings = every mode a start can ask for, no resources = no memory part.
+    expect(nodeModes({} as never)).toEqual(['dev', 'test', 'merge']);
+    expect(nodeOption({ name: 'pi' } as never, 'merge')).toBe('pi');
   });
 
   it('the header dialog: mode select, task picker for the mode, nodes with modes and memory, owner overcommit (VM-956)', () => {
@@ -304,21 +305,23 @@ describe('Start run on a task (task VM-499)', () => {
       },
     ];
     const seed = (c: QueryClient) => {
-      c.setQueryData(boardKey(P), [task(1), task(2, { type: 'design', title: 'Inbox mockups' })]);
+      c.setQueryData(boardKey(P), [
+        task(1),
+        task(2, { type: 'design', title: 'Inbox mockups' }),
+        task(3, { status: 'review', title: 'Check the login' }),
+      ]);
       c.setQueryData(['nodes', 'start-run'], nodes);
     };
-    const html = render(
-      <StartRunDialog project={project} mode="design" onClose={() => {}} onStarted={() => {}} />,
-      seed,
-    );
+    const html = render(<StartRunDialog project={project} mode="test" onClose={() => {}} onStarted={() => {}} />, seed);
     expect(html).toContain('Start a run');
-    for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design'])
-      expect(html).toContain(`>${label}</option>`);
-    expect(html).toMatch(/<option value="design" selected="">Design<\/option>/);
-    expect(html).toContain('SH-2 · Inbox mockups');
+    for (const label of ['Auto', 'Dev', 'Test', 'Merge']) expect(html).toContain(`>${label}</option>`);
+    // Research and design are task types of dev runs (VM-1841): no mode of the select.
+    for (const label of ['Research', 'Design']) expect(html).not.toContain(`>${label}</option>`);
+    expect(html).toMatch(/<option value="test" selected="">Test<\/option>/);
+    expect(html).toContain('SH-3 · Check the login');
     expect(html).not.toContain('SH-1 · Task 1');
-    expect(html).toContain('steamdeck · 6.0 GB free of 8.0 GB · design not allowed');
-    expect(html).toContain('design not allowed · modes: dev, test');
+    expect(html).not.toContain('SH-2 · Inbox mockups');
+    expect(html).toContain('steamdeck · 6.0 GB free of 8.0 GB');
     expect(html).toContain('RAM 12 GB / 16 GB used');
     expect(html).toContain('data-testid="start-run-force"');
     expect(html).toContain('(overcommit)');
@@ -335,10 +338,11 @@ describe('Start run on a task (task VM-499)', () => {
     expect(notOwner).not.toContain('start-run-force');
   });
 
-  it('on a task the mode is preselected from it (VM-956)', () => {
+  it('on a task the mode is preselected from it; a design task is dev work (VM-956, VM-1841)', () => {
     const t = task(5, { type: 'design' });
     const html = render(<StartRunDialog project={project} task={t} onClose={() => {}} onStarted={() => {}} />);
-    expect(html).toMatch(/<option value="design" selected="">Design \(from the task\)<\/option>/);
+    expect(html).toMatch(/<option value="dev" selected="">Dev \(from the task\)<\/option>/);
+    expect(html).not.toContain('>Design');
     expect(html).not.toContain('id="start-run-task"');
   });
 });

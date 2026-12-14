@@ -56,7 +56,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'agents',
     title: 'How agents work',
-    description: 'Providers, models and effort per mode, run length, model policy and what the prompts ask for.',
+    description:
+      'Providers, models and effort per mode, model policy, context limits and the rules of research and design tasks.',
   },
   {
     id: 'cadence',
@@ -135,8 +136,31 @@ export const SCHEDULE_TIME_KEYS = [
  * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
  */
 export const SETTING_SUBGROUPS: Partial<
-  Record<SettingGroup, readonly { id: string; title: string; first?: readonly string[] }[]>
+  Record<SettingGroup, readonly { id: string; title: string; first?: readonly string[]; note?: string }[]>
 > = {
+  // VM-1841: the agents section in blocks; research and design are task types of dev runs with a block of their own.
+  agents: [
+    { id: 'models', title: 'Models' },
+    { id: 'policy', title: 'Model policy' },
+    { id: 'context', title: 'Context limits' },
+    {
+      id: 'task_types',
+      title: 'Task types',
+      // By type: research's rules, then design's.
+      first: [
+        'task_types.research.write_paths',
+        'task_types.research.max_tasks',
+        'task_types.design.write_paths',
+        'task_types.design.max_tasks',
+        'task_types.design.approval',
+        'task_types.design.variants',
+      ],
+      note:
+        'Research and design tasks are dev work: a dev run takes them with the dev model (a model policy rule may ' +
+        'pick another) and these rules on top. Their runaway guards are under Safety and isolation, parallel ' +
+        'design variant runs under Work cycle.',
+    },
+  ],
   cadence: [
     // VM-1724: the direct/parallel switch and its two numbers lead the section, then the direct mode's dev phase.
     {
@@ -356,6 +380,7 @@ function guardEntries(): Record<string, Entry> {
 export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   ...group('agents', {
     'modes.*.provider': {
+      subgroup: 'models',
       label: 'Provider ({1} runs)',
       description:
         'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model below must belong to this ' +
@@ -364,6 +389,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['modes.{1}.model', 'limits.fallback.{1}'],
     },
     'modes.*.model': {
+      subgroup: 'models',
       label: 'Model ({1} runs)',
       description:
         'The model {1} runs use, e.g. claude-opus-5-5 for hard work or claude-sonnet-5-5 to save limits. The model ' +
@@ -374,6 +400,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['modes.{1}.effort', 'model_policy.rules'],
     },
     'modes.*.effort': {
+      subgroup: 'models',
       label: 'Effort ({1} runs)',
       description:
         'How hard the model thinks in {1} runs. Higher effort is slower and uses more of your limits but handles ' +
@@ -383,6 +410,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['modes.{1}.model'],
     },
     'task_types.*.max_tasks': {
+      subgroup: 'task_types',
       label: '{1} tasks per run',
       description:
         'How many {1} tasks one dev run may take before it finishes; the next run takes the rest. A dev run that ' +
@@ -390,6 +418,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: num(1, 50),
     },
     'task_types.*.write_paths': {
+      subgroup: 'task_types',
       label: 'Paths a run may change for {1} tasks',
       description:
         'Path globs (repo-relative, ** for any depth) a dev run working on {1} tasks may write. A run that changed ' +
@@ -398,6 +427,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'docs/proposals/**',
     },
     'task_types.design.approval': {
+      subgroup: 'task_types',
       label: 'Design approval',
       description:
         'Who approves a finished design before its implementation starts. owner = you, from the inbox item with the ' +
@@ -407,6 +437,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['task_types.design.variants'],
     },
     'task_types.design.variants': {
+      subgroup: 'task_types',
       label: 'Design variants',
       description:
         'Draw each design several times — e.g. once by Claude and once by Codex — and pick the best one from a single ' +
@@ -418,6 +449,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['task_types.design.approval', 'task_types.design.concurrency', 'limits.accounts.*'],
     },
     'controller.provider': {
+      subgroup: 'models',
       label: 'Controller provider',
       description:
         'Which agent CLI runs the project controller (the planning session you chat with that manages tasks and ' +
@@ -425,6 +457,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'provider' },
     },
     'controller.model': {
+      subgroup: 'models',
       label: 'Controller model',
       description:
         'The model of the project controller. It plans the roadmap, triages the inbox and answers you, so a strong ' +
@@ -434,6 +467,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: 'claude-opus-5-5',
     },
     'controller.effort': {
+      subgroup: 'models',
       label: 'Controller effort',
       description:
         'How hard the controller model thinks. Higher effort gives more careful plans but slower answers and more ' +
@@ -442,6 +476,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
     },
     'context_limits.*.warn': {
+      subgroup: 'context',
       label: 'Context warning ({1})',
       description:
         'When a {1} session\'s context is getting long: in tokens, or in % of the model\'s context window ("40%"). ' +
@@ -453,6 +488,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['context_limits.*.critical'],
     },
     'context_limits.*.critical': {
+      subgroup: 'context',
       label: 'Context critical ({1})',
       description:
         'Past this a {1} session is wrapped up now: a work run gets a soft stop (a few minutes to hand over, not a ' +
@@ -464,6 +500,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['context_limits.*.warn'],
     },
     'model_policy.rules': {
+      subgroup: 'policy',
       label: 'Model policy rules',
       description:
         'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
@@ -475,6 +512,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['model_policy.providers', 'budget.daily_usd'],
     },
     'model_policy.providers': {
+      subgroup: 'policy',
       label: 'Provider profiles',
       description:
         'Model and effort used when a run switches to another provider, through a fallback or a policy rule that ' +
@@ -484,6 +522,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     // The settings list shows the record per key (task VM-100: the model with the provider's searchable picker).
     'model_policy.providers.*.model': {
+      subgroup: 'policy',
       label: 'Model when switching to {p1}',
       description:
         'The model a run uses when the policy or a usage-limit fallback switches it to {p1} without naming a model.',
@@ -491,6 +530,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['limits.fallback.*', 'model_policy.rules'],
     },
     'model_policy.providers.*.effort': {
+      subgroup: 'policy',
       label: 'Effort when switching to {p1}',
       description: 'The effort of a run switched to {p1} by the policy or a usage-limit fallback.',
       control: { kind: 'effort' },

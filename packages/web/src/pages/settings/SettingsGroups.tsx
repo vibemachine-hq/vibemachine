@@ -499,12 +499,17 @@ export function SettingsGroups({
  * other rows follow in schema order.
  */
 export function splitBySubgroup<R extends { path: string }>(
-  subgroups: readonly { id: string; title: string; first?: readonly string[] }[],
+  subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[],
   list: readonly R[],
   subgroupOf: (path: string) => string | undefined,
-): { id: string | null; title: string | null; rows: R[] }[] {
+): { id: string | null; title: string | null; note?: string; rows: R[] }[] {
   const known = new Set(subgroups.map((g) => g.id));
-  const parts = subgroups.map((g) => ({ id: g.id as string | null, title: g.title as string | null, rows: [] as R[] }));
+  const parts = subgroups.map((g) => ({
+    id: g.id as string | null,
+    title: g.title as string | null,
+    ...(g.note ? { note: g.note } : {}),
+    rows: [] as R[],
+  }));
   const rest: R[] = [];
   for (const r of list) {
     const id = subgroupOf(r.path);
@@ -533,7 +538,7 @@ function Subgroups({
   notes,
   table,
 }: {
-  subgroups: readonly { id: string; title: string; first?: readonly string[] }[];
+  subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[];
   list: ConfigRow[];
   subgroupOf: (path: string) => string | undefined;
   notes: Readonly<Record<string, ReactNode>>;
@@ -552,7 +557,11 @@ function Subgroups({
               <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">
                 <GlossaryText>{p.title}</GlossaryText>
               </h3>
-              {p.id && notes[p.id] ? <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3">{notes[p.id]}</p> : null}
+              {p.id && (notes[p.id] ?? p.note) ? (
+                <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3" data-testid={`subgroup-note-${p.id}`}>
+                  {notes[p.id] ?? <GlossaryText>{p.note!}</GlossaryText>}
+                </p>
+              ) : null}
             </div>
           ) : null}
           {table(p.rows)}

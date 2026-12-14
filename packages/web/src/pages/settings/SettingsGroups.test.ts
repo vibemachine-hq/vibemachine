@@ -83,6 +83,30 @@ describe('Advanced section (VM-1731)', () => {
   });
 });
 
+describe('How agents work: the Task types block (VM-1841)', () => {
+  const agents = groupRows(rows, true).find((g) => g.group === 'agents')!;
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const parts = splitBySubgroup(SETTING_SUBGROUPS.agents!, agents.shown, (p) => meta.get(p)?.subgroup);
+  const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
+
+  it('splits the section into models, model policy, context limits and task types; every key has its block', () => {
+    expect(parts.map((p) => p.title)).toEqual(['Models', 'Model policy', 'Context limits', 'Task types']);
+    expect(of('task_types')).toEqual([
+      'task_types.research.write_paths',
+      'task_types.research.max_tasks',
+      'task_types.design.write_paths',
+      'task_types.design.max_tasks',
+      'task_types.design.approval',
+      'task_types.design.variants',
+    ]);
+    expect(parts.find((p) => p.id === 'task_types')!.note).toMatch(/^Research and design tasks are dev work/);
+    // Research and design have no mode rows of their own.
+    expect(of('models').filter((p) => /\.(research|design)\./.test(p))).toEqual([]);
+    expect(of('models')).toContain('modes.dev.model');
+    expect(of('models')).toContain('controller.model');
+  });
+});
+
 describe('Work cycle section (VM-1646)', () => {
   const cycle = groupRows(rows, true).find((g) => g.group === 'cadence')!;
   const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));

@@ -105,8 +105,9 @@ async function laneKeys(ctx: Context, project: string): Promise<Map<string, stri
 type RefKeys = Map<string, string>;
 
 /**
- * Which mode takes the task's type in its project (VM-1596/VM-1617), and for a side mode the hint when its text asks
- * for code changes: `mode: research → research run: writes only …`. Read from the effective project config; never
+ * Which mode takes the task's type in its project (VM-1596/VM-1617), and for research/design tasks the hint when its
+ * text asks for code changes: `mode: research → dev run (research rules): writes only …`. Read from the effective
+ * project config; never
  * fails the command (no line when it cannot be read).
  */
 async function routeLines(

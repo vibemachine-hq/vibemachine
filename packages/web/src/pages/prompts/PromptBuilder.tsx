@@ -21,6 +21,7 @@ import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import {
+  BUILDER_LABELS,
   BUILDER_MODES,
   blockLayer,
   builderVersions,
@@ -150,11 +151,14 @@ export function PromptBuilder({
   };
   const savedBlocks = new Map((base.data?.blocks ?? []).map((b) => [b.id, b.text]));
   const rulesHref = project ? `/projects/${project.slug}/settings?section=rules` : '/settings/rules';
+  /** The Task types block of the settings (VM-1841): research and design rules live there. */
+  const taskTypesHref = (m: BuilderMode) =>
+    `${project ? `/projects/${project.slug}/settings` : '/settings'}?setting=${encodeURIComponent(`task_types.${m}.write_paths`)}`;
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Segmented label="Mode" value={mode} options={BUILDER_MODES} onChange={setMode} />
+        <Segmented label="Mode" value={mode} options={BUILDER_MODES} labels={BUILDER_LABELS} onChange={setMode} />
         <span className="flex flex-wrap items-center gap-1.5 text-[11px] text-tx3" aria-label="Provenance legend">
           <ProvenanceBadge source="default" />
           <ProvenanceBadge source="global" />
@@ -167,7 +171,11 @@ export function PromptBuilder({
           {hasOwnOptions(mode) ? null : (
             <Card>
               <p className="px-4 py-3 text-[13px] text-tx2" data-testid="dev-options-note">
-                {`${mode} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are task type settings (task_types.${mode}).`}
+                {`${mode} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are `}
+                <Link className="text-ac hover:underline" to={taskTypesHref(mode)}>
+                  Task types
+                </Link>
+                {' settings.'}
               </p>
             </Card>
           )}

@@ -26,7 +26,7 @@ import { useRunActivity, WaitingChip } from '../../ui/activity.js';
 import { useNodeList } from '../NodesPage.js';
 import {
   activeTestSessions,
-  LIST_MODES,
+  listModeOptions,
   oomRetries,
   parseRunFilter,
   runDuration,
@@ -202,7 +202,7 @@ export function RunsPage({ project }: { project: Project }) {
             </button>
           ))}
           <p className={SHEET_LABEL}>Mode</p>
-          {([null, ...LIST_MODES] as const).map((m) => (
+          {[null, ...listModeOptions(filter.mode)].map((m) => (
             <button
               key={m ?? 'all'}
               type="button"
@@ -233,7 +233,7 @@ export function RunsPage({ project }: { project: Project }) {
           className={select}
         >
           <option value="">All modes</option>
-          {LIST_MODES.map((m) => (
+          {listModeOptions(filter.mode).map((m) => (
             <option key={m} value={m}>
               {m}
             </option>

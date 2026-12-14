@@ -17,6 +17,14 @@ import {
  */
 export type BuilderMode = ScheduledMode;
 export const BUILDER_MODES: readonly BuilderMode[] = SCHEDULED_MODES;
+/** The research and design harnesses are task types of dev runs (VM-1841), not modes: named as such. */
+export const BUILDER_LABELS: Readonly<Record<BuilderMode, string>> = {
+  dev: 'dev',
+  test: 'test',
+  merge: 'merge',
+  research: 'research tasks',
+  design: 'design tasks',
+};
 
 export const FORBIDDABLE = [
   ['system_packages', 'Install system packages'],

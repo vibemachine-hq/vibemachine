@@ -42,6 +42,14 @@ const doc = {
     { path: 'schedule.quiet_hours', value: '23:00-08:00', source: 'default', overridden: [] },
     { path: 'notifications.digest', value: '08:30', source: 'default', overridden: [] },
     { path: 'modes.dev.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
+    // Research and design are task types of dev runs (VM-1840/VM-1841): their rules under task_types.
+    {
+      path: 'task_types.research.write_paths',
+      value: ['docs/proposals/**', 'docs/research/**'],
+      source: 'default',
+      overridden: [],
+    },
+    { path: 'task_types.design.approval', value: 'controller', source: 'global', overridden: [] },
     { path: 'cycle.size', value: 10, source: 'default', overridden: [] },
     { path: 'cycle.max_hours', value: 4, source: 'default', overridden: [] },
     { path: 'require_test_verification', value: true, source: 'default', overridden: [] },
@@ -420,6 +428,25 @@ describe('global settings (task 326)', () => {
     const adv = render('/settings?advanced=1');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
+  });
+
+  it('How agents work: models, then a Task types block for research and design, no research/design modes (VM-1841)', () => {
+    const html = render('/settings?advanced=1');
+    expect(html).toContain('data-subgroup="models"');
+    const at = html.indexOf('data-subgroup="task_types"');
+    expect(at).toBeGreaterThan(html.indexOf('data-subgroup="models"'));
+    const block = html.slice(at, html.indexOf('data-subgroup=', at + 1));
+    expect(block).toContain('>Task types<');
+    expect(block).toContain('data-testid="subgroup-note-task_types"');
+    expect(block).toContain('Research and design tasks are dev work');
+    expect(block).toContain('data-setting="task_types.research.write_paths"');
+    expect(block).toContain('docs/proposals/**');
+    expect(block).toContain('data-setting="task_types.design.approval"');
+    expect(block).not.toContain('data-setting="modes.dev.model"');
+    // No run mode of their own: no research/design rows anywhere in the settings.
+    expect(html).not.toMatch(/data-setting="(?!task_types\.)[a-z_]+\.(research|design)\./);
+    // Basic leaves the block out (none of its keys is basic).
+    expect(render('/settings')).not.toContain('data-subgroup="task_types"');
   });
 
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {

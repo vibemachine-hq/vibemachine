@@ -73,7 +73,19 @@ export async function messageOf(
   const attachments = files.length ? await readAttachments(ctx.io, files) : [];
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
-const MODES = ['dev', 'test', 'merge', 'research', 'design'];
+const MODES = ['dev', 'test', 'merge'];
+/**
+ * `--mode research|design` (VM-1841): research and design are task types of dev runs (VM-1727), not run modes. The
+ * refusal says what to type instead.
+ */
+export function sideModeHint(mode: string): string | null {
+  if (mode !== 'research' && mode !== 'design') return null;
+  return (
+    `${mode} is a task type, not a run mode: ${mode} tasks run in dev runs, which follow the task type's rules ` +
+    `(task_types.${mode}). Start one with \`vibem run start --task <KEY>\` (the task's type decides) or ` +
+    '`--mode dev`.'
+  );
+}
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 /** Local `HH:MM` of an ISO time. */
@@ -296,7 +308,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
       mode: {
         type: 'string',
-        value: '<dev|test|merge|research|design>',
+        value: '<dev|test|merge>',
         description: 'force this mode once (default: merge → due test → dev, SPEC §6.2)',
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
@@ -307,12 +319,12 @@ export const runCommands: Command[] = [
     async run(ctx) {
       const mode = ctx.str('mode');
       if (mode !== undefined && !MODES.includes(mode)) {
-        throw new UsageError('--mode must be dev, test, merge, research or design', ctx.command);
+        throw new UsageError(sideModeHint(mode) ?? '--mode must be dev, test or merge', ctx.command);
       }
       const r = await ctx.call('startRun', {
         params: { id: ctx.project() },
         body: {
-          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' | 'design' } : {}),
+          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
           ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
@@ -393,7 +405,7 @@ export const runCommands: Command[] = [
         type: 'string',
         multiple: true,
         value: '<mode,…>',
-        description: 'dev, test, merge, research, design, controller, chat (a,b)',
+        description: 'dev, test, merge, controller, chat (a,b; older runs also research, design)',
       },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
@@ -451,7 +463,11 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'only runs with this status' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, design, controller, chat' },
+      mode: {
+        type: 'string',
+        value: '<mode>',
+        description: 'dev, test, merge, controller, chat (older runs also research, design)',
+      },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {

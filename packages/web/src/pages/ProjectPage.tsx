@@ -158,7 +158,7 @@ export function taskPageRef(rest: string): string | null {
   return head === 'tasks' && ref ? decodeURIComponent(ref) : null;
 }
 
-/** Run now ▾ items (VM-956: every mode, research and design too). */
+/** Run now ▾ items (VM-956): auto and the work modes (research and design are task types of dev runs, VM-1841). */
 export const RUN_MODES = START_MODES;
 
 // Moved to ui/projects (VM-707: the shell reads the same query); re-exported for the pages and tests that import it.

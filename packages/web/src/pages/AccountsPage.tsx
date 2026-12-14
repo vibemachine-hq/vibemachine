@@ -65,8 +65,6 @@ const ROLE_LABEL: Record<string, string> = {
   dev: 'dev',
   test: 'test',
   merge: 'merge',
-  research: 'research',
-  design: 'design',
   controller: 'controller',
   global_controller: 'Controller',
   chat: 'chat',

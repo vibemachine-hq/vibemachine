@@ -241,11 +241,11 @@ describe('AccountsPage (task 71)', () => {
 
   it('roles (VM-503): the modes listing an account as chips, reserved marked', () => {
     const limits = {
-      accounts: { design: ['claude-main'], controller: ['claude-main'], global_controller: ['claude-main'], dev: [] },
+      accounts: { test: ['claude-main'], controller: ['claude-main'], global_controller: ['claude-main'], dev: [] },
       reserved_accounts: ['claude-main'],
     };
     expect(accountRoles(limits, 'claude-main')).toEqual({
-      modes: ['design', 'controller', 'global_controller'],
+      modes: ['test', 'controller', 'global_controller'],
       reserved: true,
     });
     expect(accountRoles(limits, 'codex-main')).toEqual({ modes: [], reserved: false });
@@ -265,7 +265,7 @@ describe('AccountsPage (task 71)', () => {
     expect(html).not.toContain('aria-label="Roles of codex-main"');
     expect(html).toContain('>reserved<');
     expect(html).toContain('>Controller<');
-    expect(html).toContain('title="Reserved: only design, controller, Controller runs use it"');
+    expect(html).toContain('title="Reserved: only test, controller, Controller runs use it"');
   });
 
   it('a switched-off account: its switch is off, a disabled chip, the row dimmed; others on (VM-739)', () => {
