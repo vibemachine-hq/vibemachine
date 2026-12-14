@@ -669,7 +669,7 @@ export class Scheduler {
   }
 
   /** Design variants of the project that cannot start (VM-770), e.g. "design: no node allows dev runs". */
-  private sideBlocked(project: Project, config: Config): string[] {
+  private sideBlocked(project: Project): string[] {
     if (!this.opts.designVariants?.(project, true).length) return [];
     const why = this.modeBlocked(project, 'design');
     return why ? [`ready design variants cannot start: ${why}`] : [];
@@ -800,9 +800,7 @@ export class Scheduler {
       const choice = this.opts.selectMode(project, config);
       if (choice.mode === null) {
         // Not "no work" when work waits on a mode no node can run (VM-770).
-        const blocked = [this.blockedText(project), ...this.sideBlocked(project, config)].filter(
-          (b): b is string => !!b,
-        );
+        const blocked = [this.blockedText(project), ...this.sideBlocked(project)].filter((b): b is string => !!b);
         if (blocked.length) entry('waiting', blocked.join('; '));
         else entry('idle', choice.reason);
         this.addStreams(projects[projects.length - 1]!, project, config, choice, [], full);
