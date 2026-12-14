@@ -93,6 +93,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   previewRun: 'runs.start',
   stopRun: 'runs.stop',
   controlRun: 'runs.stop',
+  // VM-1763: deciding a run paused at a guard (raise once or end it cleanly) is a stop-level right.
+  decideRunGuard: 'runs.stop',
   cancelJob: 'runs.stop',
   retryJob: 'runs.stop',
   steerRun: 'runs.steer',

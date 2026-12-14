@@ -430,8 +430,8 @@ function guardEntries(): Record<string, Entry> {
         `Runaway guard: the most ${what} a single {1} run may make. Past it further such requests are refused, ` +
         'so a looping or prompt-injected agent cannot flood the project.' +
         (key === 'api_calls'
-          ? ' The first call past it stops the run.'
-          : ' The run itself goes on (you get a low-urgency notice).'),
+          ? ' The first call past it pauses the run until its Controller raises the limit once or ends it cleanly.'
+          : ' The run itself goes on; the first refusal asks its Controller to raise the limit once.'),
       control: num(1),
     };
     out[`task_types.*.guards.${key}`] = {

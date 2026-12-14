@@ -5621,3 +5621,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   runs; dev runs of those tasks see their own and task-linked inbox items like other dev runs (an owner who wants more
   sets `permissions.dev`). Their task rules stay by kind (VM-880 filing as backlog, VM-885 starts of their type, path
   guard, harness). Integration `run_modes` had already lost research/design in VM-1904.
+- **2026-12-14 — A guard hit pauses the run and asks its controller instead of stopping it (task VM-1763, owner
+  request 2026-12-13, plan 01M9QW71RGHG8K842HC4YFED4R).** Seven runs were stopped or cut short by guards. Now a
+  running run's first hit of a guard (`api_calls` or a creating guard it cannot raise itself) pauses it:
+  `stamps.guard_hold`, calls of that kind (`api_calls`: every call) answer 429 `guard_exceeded` with `paused: true`, the
+  run is told to go on with work that needs none of them, and the project controller decides with `vibem guard decide
+  <run> raise <n>|end -m "<why>"` (`POST /runs/:id/guards/decide`, right `runs.stop`): raise once up to twice the
+  limit (four times under `guards.level: loose`), or end cleanly through the soft stop (handoff, push). Owner-only
+  holds — `guards.level: strict`, controller/chat sessions, or no controller to ask — go to the owner as one health card
+  with Raise (twice the limit) / End; the owner may raise up to ten times on the API. Unanswered within 15 min
+  (`GUARD_HOLD_MS`, a constant rather than a key: the settings page stays as small as VM-1758 wants) the run ends
+  cleanly, never by a hard kill. The card (`guard-hold:<run>`) shows the outcome. A decided guard hit again falls back
+  to the earlier rules (`api_calls` soft stop, creating calls refused); `stop_after_refusals` is unchanged.

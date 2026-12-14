@@ -324,6 +324,8 @@ import {
   RunControlAction,
   RunPushResult,
   RunGitStatus,
+  GuardDecideBody,
+  GuardDecideResult,
   GuardRaiseBody,
   GuardRaiseResult,
   RunActivityView,
@@ -3270,6 +3272,20 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     body: GuardRaiseBody,
     response: GuardRaiseResult,
+  },
+  decideRunGuard: {
+    method: 'POST',
+    path: '/runs/:id/guards/decide',
+    summary:
+      'Decide a run paused at a guard (VM-1763, SPEC §17.19): `raise` its limit once to `to` (above the limit, at most ' +
+      '`stamps.guard_hold.max`, bounded by `guards.level`) or `end` it cleanly (a soft stop: it commits, hands off and ' +
+      'pushes). The project controller or the owner; an owner-only hold (a controller session, `guards.level: strict`) ' +
+      'only the owner (403). No pending hold, or `to` out of range → 409',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    body: GuardDecideBody,
+    response: GuardDecideResult,
   },
   pushRun: {
     method: 'POST',

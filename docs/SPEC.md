@@ -5406,6 +5406,21 @@ finished after N min", said in the run log). `{cancel_finish: true}` (`--cancel-
 removes the stamp and steers "carry on"; Stop and Kill escalate at any time. **Drain** with it: `POST
 /nodes/:id/drain?finish=1` (`vibem node drain <node> --finish`) drains the node (no new runs) and asks each running
 task run on it to finish and stop, so a node update or restart waits for the current tasks rather than cutting them.
+**Guard holds (VM-1763, owner request 2026-12-13):** before the rules above, a running run's first hit of a
+guard (`api_calls`, or a creating guard the run cannot raise itself) **pauses** it instead: `stamps.guard_hold {guard,
+limit, count, max, who, at, until}`, event `run.guard_paused`, and calls of that kind (`api_calls`: every call) answer
+`429 guard_exceeded` with `details.paused: true`, `until` and a hint; other calls go on. The run is told (steer) to go
+on with work that needs none of them. Its project controller gets a message and decides with `POST
+/runs/:id/guards/decide {decision: raise|end, to?, reason}` (`vibem guard decide <run> raise <n>|end -m "<why>"`,
+right `runs.stop`, its own project only): **raise** once, above the limit and at most `max` (twice the limit, four
+times under `guards.level: loose`); **end** = a clean end through the soft stop above (handoff, push). **Owner-only**
+holds — `guards.level: strict`, a controller or chat session, or no controller that can take the message — go to the
+owner: the hold's health card (`dedup_key guard-hold:<run>`, low urgency for the controller's, normal for the owner's)
+offers Raise (twice the limit) and End; on the API the owner may raise up to ten times the limit. Unanswered within
+15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
+hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
+(title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
+decision"). A guard decided once is not held again: a second hit follows the rules above.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP

@@ -119,6 +119,15 @@ export const FINISH_TIMEOUT_DEFAULT_MINUTES = 30;
 /** The end reason of a run that finished its task and ended after "Finish and stop" (VM-1713). */
 export const FINISHED_ON_REQUEST_REASON = 'finished on request';
 
+/** Run guards (SPEC §17.19): API calls and the creating guards. */
+export const GUARD_KIND_NAMES = [
+  'api_calls',
+  'tasks_created',
+  'inbox_items',
+  'prompt_edits',
+  'memory_entries',
+] as const;
+
 export const RunStamps = named(
   'RunStamps',
   z.object({
@@ -198,6 +207,38 @@ export const RunStamps = named(
      */
     guard_raise: z
       .object({ key: z.literal('tasks_created'), from: z.int(), to: z.int(), reason: z.string(), at: z.string() })
+      .optional(),
+    /**
+     * A guard hit that paused the run (VM-1763, SPEC §17.19): further calls of that kind (`api_calls`: every call) are
+     * refused while `who` (the project's controller, or the owner for owner-only guards) decides to raise the limit
+     * once or end the run cleanly; unanswered past `until` the run ends cleanly (a soft stop). Absent when none is
+     * pending.
+     */
+    guard_hold: z
+      .object({
+        guard: z.enum(GUARD_KIND_NAMES),
+        limit: z.int(),
+        count: z.int(),
+        /** The highest limit the decider may raise it to (bounded by `guards.level`). */
+        max: z.int(),
+        who: z.enum(['controller', 'owner']),
+        at: z.string(),
+        until: z.string(),
+      })
+      .optional(),
+    /** What became of the run's guard holds (VM-1763): raised (`to`), ended, or ended because nobody answered. */
+    guard_decisions: z
+      .array(
+        z.object({
+          guard: z.enum(GUARD_KIND_NAMES),
+          decision: z.enum(['raise', 'end', 'timeout']),
+          from: z.int(),
+          to: z.int().nullable(),
+          by: z.string(),
+          reason: z.string(),
+          at: z.string(),
+        }),
+      )
       .optional(),
     /**
      * A soft stop (VM-1656, SPEC §17.19): a stop that is not the owner's was steered into the session ("stop now:
@@ -1632,6 +1673,33 @@ export const RunMonitor = named(
   }),
 );
 export type RunMonitor = z.infer<typeof RunMonitor>;
+
+/**
+ * `POST /runs/:id/guards/decide` (VM-1763): the controller (or the owner) decides a run paused at a guard — raise the
+ * limit once to `to`, or end the run cleanly (it commits, hands off and pushes).
+ */
+export const GuardDecideBody = named(
+  'GuardDecideBody',
+  z.object({
+    decision: z.enum(['raise', 'end']),
+    to: z.int().min(1).max(10_000_000).optional(),
+    reason: z.string().trim().min(3).max(500),
+  }),
+);
+export type GuardDecideBody = z.input<typeof GuardDecideBody>;
+
+export const GuardDecideResult = named(
+  'GuardDecideResult',
+  z.object({
+    run_id: z.string(),
+    guard: z.enum(GUARD_KIND_NAMES),
+    decision: z.enum(['raise', 'end']),
+    from: z.int(),
+    to: z.int().nullable(),
+  }),
+  'A decision on a run paused at a guard (VM-1763)',
+);
+export type GuardDecideResult = z.infer<typeof GuardDecideResult>;
 
 /** `POST /runs/:id/guards/raise` (VM-445): a run raises its own `tasks_created` limit once. */
 export const GuardRaiseBody = named(

@@ -262,6 +262,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   rerunRunInput: { operationId: 'rerunRunInput', method: 'POST', path: '/runs/:id/inputs/:input_id/rerun', body: true },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },
   raiseRunGuard: { operationId: 'raiseRunGuard', method: 'POST', path: '/runs/:id/guards/raise', body: true },
+  decideRunGuard: { operationId: 'decideRunGuard', method: 'POST', path: '/runs/:id/guards/decide', body: true },
   pushRun: { operationId: 'pushRun', method: 'POST', path: '/runs/:id/push', body: false },
   writeRunSummary: { operationId: 'writeRunSummary', method: 'POST', path: '/runs/:id/summary', body: true },
   writeRunVerdict: { operationId: 'writeRunVerdict', method: 'POST', path: '/runs/:id/verdict', body: true },

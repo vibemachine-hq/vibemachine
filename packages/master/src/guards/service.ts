@@ -6,6 +6,11 @@
  *   stops the run (reason `guard`) and files a health item with the counts and the last requests. Over a creating
  *   guard only that call is refused and the run goes on (VM-1309): one low-urgency notice per run and guard counts the
  *   refused calls; `guards.stop_after_refusals` refused creating calls in a row (off by default) stop it as a loop.
+ * - holds (VM-1763): a running run's first hit of a guard pauses it instead — `stamps.guard_hold`, calls of that kind
+ *   (`api_calls`: every call) refused with `paused: true` — and asks its controller (owner-only guards: the owner, one
+ *   health card) to raise the limit once, bounded by `guards.level`, or to end the run cleanly (a soft stop: handoff and
+ *   push). Unanswered within {@link GUARD_HOLD_MS} it ends cleanly; the health card shows the outcome. A second hit of a
+ *   decided guard falls back to the rules above.
  * Counters are in memory: a master restart gives running runs a fresh allowance (acceptable; runs are bounded by
  * `max_run_minutes` too).
  */
@@ -14,6 +19,8 @@ import {
   NOTICE_TTL_DAYS,
   resolveConfig,
   type Config,
+  type GuardDecideBody,
+  type GuardDecideResult,
   type GuardRaiseResult,
   type JsonObject,
   type Run,
@@ -55,6 +62,29 @@ const SAMPLES = 10;
  * the run summary. Creating calls stay refused.
  */
 export const WIND_DOWN_CALLS = 30;
+
+/** How long a run paused at a guard waits for its decision before it ends cleanly (VM-1763). */
+export const GUARD_HOLD_MS = 15 * 60_000;
+
+/** `dedup_key` of the health card of a run paused at a guard (VM-1763). */
+export const guardHoldKey = (runId: string) => `guard-hold:${runId}`;
+
+/** Options of that card: the owner decides there too. */
+export const GUARD_HOLD_OPTIONS = { raise: 'raise', end: 'end' } as const;
+
+type GuardHold = NonNullable<Run['stamps']['guard_hold']>;
+type GuardDecision = NonNullable<Run['stamps']['guard_decisions']>[number];
+
+/**
+ * The highest limit a hold may be raised to (VM-1763): the controller twice the limit (`guards.level: loose` four
+ * times), the owner ten times; under `strict` only the owner decides.
+ */
+export function guardRaiseMax(limit: number, level: Config['guards']['level'], who: 'controller' | 'owner'): number {
+  const factor = who === 'owner' ? 10 : level === 'loose' ? 4 : 2;
+  return limit * factor;
+}
+
+const hhmm = (iso: string) => `${iso.slice(11, 16)} UTC`;
 
 interface RunCounters {
   counts: Record<GuardKind, number>;
@@ -98,6 +128,10 @@ export class GuardService {
   private readonly now: () => number;
   /** Soft-stops a tripped run (VM-1656; the run service is created after this one). Without it a trip ends the run. */
   private stopper: ((run: Run, why: string) => Promise<unknown>) | undefined;
+  /** Sends a message to the run's project controller (VM-1763); without it holds go to the owner. */
+  private asker: ((run: Run, text: string, itemId: string) => Promise<unknown>) | undefined;
+  /** Steers a message into the run's session (VM-1763). */
+  private notifier: ((run: Run, text: string) => Promise<unknown>) | undefined;
 
   constructor(private readonly opts: GuardServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -106,6 +140,15 @@ export class GuardService {
   /** Wires the soft stop of a tripped run (VM-1656). */
   setStopper(stopper: (run: Run, why: string) => Promise<unknown>): void {
     this.stopper = stopper;
+  }
+
+  /** Wires the controller question and the session messages of guard holds (VM-1763). */
+  setHoldHooks(hooks: {
+    ask?: (run: Run, text: string, itemId: string) => Promise<unknown>;
+    tell?: (run: Run, text: string) => Promise<unknown>;
+  }): void {
+    this.asker = hooks.ask;
+    this.notifier = hooks.tell;
   }
 
   /**
@@ -265,7 +308,17 @@ export class GuardService {
         { guard: 'api_calls', limit: limits.api_calls, count: c.counts.api_calls, stopped: true },
       );
     }
+    const held = run.stamps?.guard_hold;
+    if (held && (held.guard === 'api_calls' || (add[held.guard] ?? 0) > 0)) {
+      // Paused at a guard (VM-1763): calls of that kind wait for the decision.
+      if (held.guard !== 'api_calls') c.counts.api_calls += 1;
+      throw this.pausedError(held);
+    }
     const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);
+    if (over && this.canPause(run, over, guards, c)) {
+      if (over !== 'api_calls') c.counts.api_calls += 1;
+      throw this.pausedError(this.pause(run, over, limits[over], c, guards));
+    }
     if (over === 'api_calls') {
       // A real runaway: the first excess stops the run.
       if (!c.tripped) {
@@ -401,7 +454,327 @@ export class GuardService {
     const base =
       run.mode === 'controller' || run.mode === 'chat' ? guards.controller : this.rulesOf(run, guards).limits;
     const raise = run.stamps?.guard_raise;
-    return raise ? { ...base, [raise.key]: raise.to } : base;
+    const out: Record<GuardKind, number> = raise ? { ...base, [raise.key]: raise.to } : { ...base };
+    // Raises its controller or the owner decided at a guard hold (VM-1763).
+    for (const d of run.stamps?.guard_decisions ?? []) if (d.decision === 'raise' && d.to !== null) out[d.guard] = d.to;
+    return out;
+  }
+
+  /**
+   * Whether a guard hit pauses the run (VM-1763): a running session on a node, not winding down or paused already,
+   * whose guard was not decided before; a creating guard the run may raise itself keeps its hint (VM-445).
+   */
+  private canPause(run: Run, guard: GuardKind, guards: GuardConfig, c: RunCounters): boolean {
+    if (!this.stopper || c.tripped) return false;
+    if (run.status !== 'running' || !run.node_id) return false;
+    if (run.stamps?.soft_stop || run.stamps?.guard_hold) return false;
+    if ((run.stamps?.guard_decisions ?? []).some((d) => d.guard === guard)) return false;
+    if (guard === 'tasks_created' && run.mode !== 'controller' && run.mode !== 'chat') {
+      const max = this.rulesOf(run, guards).limits.self_raise_max;
+      if (max !== null && !run.stamps?.guard_raise) return false;
+    }
+    return true;
+  }
+
+  /** The 429 of a call refused while the run is paused at a guard (VM-1763). */
+  private pausedError(hold: GuardHold): HttpError {
+    const decider = hold.who === 'owner' ? 'the owner' : 'your controller';
+    const what = hold.guard === 'api_calls' ? 'every API call' : `${hold.guard} calls`;
+    return new HttpError(
+      429,
+      'guard_exceeded',
+      `run paused at its ${hold.guard} guard (limit ${hold.limit}): ${what} wait until ${decider} raises the limit or ` +
+        `ends the run (by ${hhmm(hold.until)}, else it ends cleanly)`,
+      {
+        guard: hold.guard,
+        limit: hold.limit,
+        count: hold.count,
+        stopped: false,
+        paused: true,
+        until: hold.until,
+        hint:
+          hold.guard === 'api_calls'
+            ? 'Go on with work that needs no vibem calls (code, tests, commits); the decision arrives as a message.'
+            : `Make no more ${hold.guard} calls; go on with your work, the decision arrives as a message.`,
+      },
+    );
+  }
+
+  /**
+   * Pauses the run at a guard (VM-1763): the hold stamp, a `run.guard_paused` event, the health card (with Raise / End
+   * for the owner), the controller's question and a message to the session. Owner-only: a controller or chat session,
+   * `guards.level: strict`, or no controller to ask.
+   */
+  private pause(run: Run, guard: GuardKind, limit: number, c: RunCounters, guards: GuardConfig): GuardHold {
+    const ownerOnly = run.mode === 'controller' || run.mode === 'chat' || guards.level === 'strict' || !this.asker;
+    const who = ownerOnly ? 'owner' : 'controller';
+    const now = this.now();
+    const hold: GuardHold = {
+      guard,
+      limit,
+      count: c.counts[guard],
+      max: guardRaiseMax(limit, guards.level, who),
+      who,
+      at: new Date(now).toISOString(),
+      until: new Date(now + GUARD_HOLD_MS).toISOString(),
+    };
+    const counts = GUARD_KINDS.map((k) => `${k}: ${c.counts[k]}`).join(', ');
+    const twice = Math.min(hold.max, limit * 2);
+    const decide = (n: number | string) =>
+      `\`vibem guard decide ${run.id} raise ${n} -m "<why>"\` (at most ${hold.max}) or ` +
+      `\`vibem guard decide ${run.id} end -m "<why>"\``;
+    let itemId = '';
+    const work = () => {
+      this.opts.repos.runs.update(run.id, { stamps: { guard_hold: hold } });
+      this.opts.events?.publish({
+        type: 'run.guard_paused',
+        project_id: run.project_id,
+        actor: 'system',
+        summary: `${run.mode} run paused at its ${guard} guard (limit ${limit}); ${who === 'owner' ? 'the owner' : 'its controller'} decides`,
+        run_id: run.id,
+        data: hold as unknown as JsonObject,
+      });
+      const { item } = new HealthItems({
+        repos: this.opts.repos,
+        events: this.opts.events,
+        now: () => this.now(),
+      }).raise({
+        key: guardHoldKey(run.id),
+        project_id: run.project_id,
+        run_id: run.id,
+        urgency: who === 'owner' ? 'normal' : 'low',
+        title: `Run paused at its ${guard} guard (limit ${limit}): ${who === 'owner' ? 'raise or end?' : 'its Controller decides'}`,
+        context:
+          `Run ${run.id} (${run.mode}) reached its ${guard} guard (limit ${limit}) and is paused: further ` +
+          `${guard === 'api_calls' ? 'API calls' : `${guard} calls`} are refused until ` +
+          `${who === 'owner' ? 'you decide' : 'the project Controller decides (you may decide here too)'}. ` +
+          `Raise = the limit goes to ${twice} once (any other number up to ${hold.max}: ${decide('<n>')}); ` +
+          `End = the run commits, writes its handoff and pushes. Unanswered by ${hhmm(hold.until)} it ends cleanly.` +
+          `\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
+        oneShot: true,
+        options: [
+          {
+            key: GUARD_HOLD_OPTIONS.raise,
+            label: `Raise to ${twice}`,
+            description: `The ${guard} limit goes to ${twice} once.`,
+          },
+          {
+            key: GUARD_HOLD_OPTIONS.end,
+            label: 'End the run',
+            description: 'It commits, writes its handoff and pushes.',
+          },
+        ],
+      });
+      itemId = item.id;
+    };
+    const tx = this.opts.transaction;
+    const atomic = () => (tx ? tx(work) : work());
+    if (this.opts.events) this.opts.events.atomic(atomic);
+    else atomic();
+    const task = run.task_ids.length ? ` (tasks ${run.task_ids.join(', ')})` : '';
+    if (who === 'controller' && this.asker) {
+      const text =
+        `[guard hold] ${run.mode} run ${run.id}${task} reached its ${guard} guard (limit ${limit}) and is paused. ` +
+        `Decide by ${hhmm(hold.until)}: raise the limit once if the run is doing useful work at that rate, else end it ` +
+        `cleanly — ${decide('<n>')}. Unanswered it ends cleanly. Counts: ${counts}. Last requests:\n${c.samples.join('\n')}`;
+      void this.asker(run, text, itemId).catch((err: unknown) => this.askFailed(run.id, err));
+    }
+    void this.notifier?.(
+      run,
+      `Your ${guard} guard (limit ${limit}) is reached: the run is paused for ${guard === 'api_calls' ? 'every vibem call' : `${guard} calls`} ` +
+        `until ${who === 'owner' ? 'the owner' : 'your controller'} raises the limit or ends the run (by ${hhmm(hold.until)}). ` +
+        `Go on with work that needs none of them; commit what you have.`,
+    )?.catch(() => undefined);
+    return hold;
+  }
+
+  /** The controller could not take a hold's question (VM-1763): it goes to the owner. */
+  private askFailed(runId: string, err: unknown): void {
+    const run = this.opts.repos.runs.get(runId);
+    const hold = run?.stamps?.guard_hold;
+    if (!run || !hold || hold.who === 'owner') return;
+    const why = err instanceof Error ? err.message : String(err);
+    const guards = this.config(run.project_id);
+    const owner: GuardHold = { ...hold, who: 'owner', max: guardRaiseMax(hold.limit, guards.level, 'owner') };
+    this.opts.repos.runs.update(run.id, { stamps: { guard_hold: owner } });
+    const item = this.opts.repos.inbox.byDedupKey(guardHoldKey(run.id));
+    if (item && item.status === 'open') {
+      const updated =
+        this.opts.repos.inbox.update(item.id, {
+          urgency: 'normal',
+          title: item.title.replace('its Controller decides', 'raise or end?'),
+          context: `${item.context}\n\nThe Controller could not take it (${why.slice(0, 300)}): you decide.`,
+        }) ?? item;
+      this.opts.events?.publish({
+        type: 'inbox.created',
+        project_id: run.project_id,
+        actor: 'system',
+        summary: updated.title,
+        run_id: run.id,
+        data: updated as unknown as JsonObject,
+      });
+    }
+  }
+
+  /**
+   * Decides a run paused at a guard (VM-1763): `raise` its limit once to `to` (above the limit, at most the hold's
+   * `max`) or `end` it cleanly (a soft stop). The controller of its project or the owner; an owner-only hold only the
+   * owner (403). 409 without a pending hold or with `to` out of range.
+   */
+  decide(
+    runId: string,
+    body: Pick<GuardDecideBody, 'decision' | 'to' | 'reason'>,
+    actor: string,
+    who: 'owner' | 'controller',
+  ): GuardDecideResult {
+    const run = this.opts.repos.runs.get(runId);
+    if (!run) throw HttpError.notFound('run not found');
+    const hold = run.stamps?.guard_hold;
+    if (!hold) throw new HttpError(409, 'conflict', 'the run is not paused at a guard');
+    if (run.status !== 'running' && run.status !== 'starting' && run.status !== 'idle') {
+      throw new HttpError(409, 'conflict', `the run is ${run.status}`);
+    }
+    if (who === 'controller' && hold.who === 'owner') {
+      throw new HttpError(403, 'forbidden', `only the owner decides this hold (${hold.guard}, owner-only)`);
+    }
+    let to: number | null = null;
+    if (body.decision === 'raise') {
+      if (body.to === undefined) throw HttpError.badRequest('raise needs `to`: the new limit');
+      // The owner may go past the controller's bound up to their own.
+      const max = who === 'owner' ? guardRaiseMax(hold.limit, this.config(run.project_id).level, 'owner') : hold.max;
+      if (body.to <= hold.limit) {
+        throw new HttpError(409, 'conflict', `raise above the current limit ${hold.limit}`, { limit: hold.limit });
+      }
+      if (body.to > max) throw new HttpError(409, 'conflict', `at most ${max} (guards.level)`, { max });
+      to = body.to;
+    }
+    this.settle(run, hold, body.decision, to, actor, body.reason.trim());
+    return { run_id: run.id, guard: hold.guard, decision: body.decision, from: hold.limit, to };
+  }
+
+  /** Records a hold's outcome and acts on it: raise → the run goes on; end / timeout → a clean end (VM-1763). */
+  private settle(
+    run: Run,
+    hold: GuardHold,
+    decision: GuardDecision['decision'],
+    to: number | null,
+    actor: string,
+    reason: string,
+  ): void {
+    const at = new Date(this.now()).toISOString();
+    const entry: GuardDecision = { guard: hold.guard, decision, from: hold.limit, to, by: actor, reason, at };
+    const by = actor === 'owner' ? 'the owner' : actor.startsWith('controller:') ? 'the Controller' : actor;
+    const outcome =
+      decision === 'raise'
+        ? `raised ${hold.limit} → ${to} by ${by}: ${reason}`
+        : decision === 'end'
+          ? `ended cleanly by ${by}: ${reason}`
+          : `ended cleanly: ${reason}`;
+    const work = () => {
+      const fresh = this.opts.repos.runs.get(run.id) ?? run;
+      this.opts.repos.runs.update(run.id, {
+        stamps: { guard_decisions: [...(fresh.stamps.guard_decisions ?? []), entry] },
+        unstamp: ['guard_hold'],
+      });
+      this.opts.events?.publish({
+        type: 'run.guard_decided',
+        project_id: run.project_id,
+        actor,
+        summary: `${run.mode} run's ${hold.guard} guard: ${outcome}`,
+        run_id: run.id,
+        data: entry as unknown as JsonObject,
+      });
+      this.holdOutcome(run, hold, outcome);
+    };
+    const tx = this.opts.transaction;
+    const atomic = () => (tx ? tx(work) : work());
+    if (this.opts.events) this.opts.events.atomic(atomic);
+    else atomic();
+    if (decision === 'raise') {
+      void this.notifier?.(
+        run,
+        `Your ${hold.guard} limit was raised ${hold.limit} → ${to} by ${by}: go on (no further raise this run).`,
+      )?.catch(() => undefined);
+      return;
+    }
+    const c = this.runs.get(run.id);
+    if (c) c.tripped = true;
+    const why = `${hold.guard} guard (limit ${hold.limit}): ${outcome}`;
+    const latest = this.opts.repos.runs.get(run.id) ?? run;
+    if (this.stopper) void this.stopper(latest, why).catch(() => undefined);
+  }
+
+  /** The hold's health card shows its outcome (VM-1763) and is resolved, unless the owner answered it already. */
+  private holdOutcome(run: Run, hold: GuardHold, outcome: string): void {
+    const item = this.opts.repos.inbox.byDedupKey(guardHoldKey(run.id));
+    if (!item || item.type !== 'health') return;
+    const title = `Run's ${hold.guard} guard (limit ${hold.limit}): ${outcome}`.slice(0, 200);
+    const context = `${item.context}\n\nOutcome: ${outcome}.`;
+    const open = item.status === 'open';
+    const updated =
+      this.opts.repos.inbox.update(item.id, { title, context, ...(open ? { status: 'resolved' as const } : {}) }) ??
+      item;
+    this.opts.events?.publish({
+      type: open ? 'inbox.resolved' : 'inbox.updated',
+      project_id: run.project_id,
+      actor: 'system',
+      summary: updated.title,
+      run_id: run.id,
+      data: updated as unknown as JsonObject,
+    });
+  }
+
+  /**
+   * The owner answered a hold's health card (VM-1763): Raise = twice the limit (at most the hold's bound), End = a
+   * clean end. A card whose hold is gone (decided, the run ended) changes nothing.
+   */
+  ownerAnswered(item: {
+    dedup_key?: string | null;
+    run_id?: string | null;
+    answer?: { option?: string | null; text?: string | null } | null;
+  }): void {
+    if (!item.dedup_key?.startsWith('guard-hold:') || !item.run_id) return;
+    const option = item.answer?.option;
+    if (option !== GUARD_HOLD_OPTIONS.raise && option !== GUARD_HOLD_OPTIONS.end) return;
+    const run = this.opts.repos.runs.get(item.run_id);
+    const hold = run?.stamps?.guard_hold;
+    if (!run || !hold) return;
+    const reason = item.answer?.text?.trim() || 'answered in the inbox';
+    try {
+      this.decide(
+        run.id,
+        {
+          decision: option,
+          ...(option === 'raise' ? { to: Math.min(hold.max, hold.limit * 2) } : {}),
+          reason: reason.length >= 3 ? reason : 'answered in the inbox',
+        },
+        'owner',
+        'owner',
+      );
+    } catch {
+      // Decided or ended in the meantime.
+    }
+  }
+
+  /** Holds nobody answered within {@link GUARD_HOLD_MS} end cleanly (VM-1763; the master's wake-up tick). */
+  expireHolds(): number {
+    const now = this.now();
+    let n = 0;
+    for (const run of this.opts.repos.runs.list({ status: 'running' })) {
+      const hold = run.stamps?.guard_hold;
+      if (!hold || Date.parse(hold.until) > now) continue;
+      const decider = hold.who === 'owner' ? 'the owner' : 'its Controller';
+      this.settle(
+        run,
+        hold,
+        'timeout',
+        null,
+        'system',
+        `no answer from ${decider} within ${GUARD_HOLD_MS / 60_000} min`,
+      );
+      n++;
+    }
+    return n;
   }
 
   /**
@@ -575,7 +948,15 @@ export class GuardService {
     // A typed envelope carries the run in its payload, an activity envelope the event row (with run_id).
     const data = (event.data ?? {}) as { run?: { id?: string }; run_id?: string | null };
     const runId = data.run?.id ?? data.run_id;
-    if (runId) this.forget(runId);
+    if (!runId) return;
+    this.forget(runId);
+    // A run that ended while paused (VM-1763): its card says so.
+    const run = this.opts.repos.runs.get(runId);
+    const hold = run?.stamps?.guard_hold;
+    if (run && hold) {
+      this.opts.repos.runs.update(run.id, { unstamp: ['guard_hold'] });
+      this.holdOutcome(run, hold, `the run ended (${run.status}) before a decision`);
+    }
   }
 
   /** Runs with counters (tests). */

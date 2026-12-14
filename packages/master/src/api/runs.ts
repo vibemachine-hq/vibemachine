@@ -374,6 +374,19 @@ export function registerRunRoutes(
     if (!guards) throw new HttpError(409, 'conflict', 'guards are not enabled');
     return guards.raise(params.id, body.key, body.to, body.reason.trim());
   });
+  registerRoute(api, routes.decideRunGuard, deps, ({ params, body, principal }) => {
+    // The run's controller or the owner decides a guard hold (VM-1763); a controller only in its own project.
+    const guards = api.guards;
+    if (!guards) throw new HttpError(409, 'conflict', 'guards are not enabled');
+    const grant = principal?.grant;
+    const run = deps.repos.runs.get(params.id);
+    if (!run) throw HttpError.notFound('run not found');
+    if (grant?.kind === 'controller' && grant.project !== null && grant.project !== run.project_id) {
+      throw new HttpError(403, 'forbidden', 'a project controller decides only the runs of its project');
+    }
+    const who = grant?.kind === 'owner' ? 'owner' : 'controller';
+    return guards.decide(run.id, body, actorOf(principal), who);
+  });
   registerRoute(api, routes.getRunActivity, deps, ({ params, principal }) => {
     // Like GET /runs/:id (VM-240, VM-883).
     assertReadsRun(api.permissions, principal?.grant, params.id);

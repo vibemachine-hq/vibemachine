@@ -1015,6 +1015,39 @@ export const runCommands: Command[] = [
       ctx.print(r, () => [`tasks_created limit raised ${r.from} → ${r.to} for this run (once per run)`]);
     },
   },
+  {
+    path: ['guard', 'decide'],
+    summary:
+      'decide a run paused at a guard (controller or owner, VM-1763): raise <n> lifts its limit once (at most the ' +
+      "hold's maximum), end stops it cleanly (it commits, hands off and pushes)",
+    args: [{ name: 'run', required: true }, { name: 'decision', required: true }, { name: 'n' }],
+    options: {
+      message: { type: 'string', short: 'm', value: '<reason>', description: 'why (shown on the run and its card)' },
+    },
+    write: true,
+    async run(ctx) {
+      const id = ctx.arg('run') as string;
+      const decision = ctx.arg('decision');
+      if (decision !== 'raise' && decision !== 'end') throw new UsageError('decision: raise <n> or end', ctx.command);
+      const n = ctx.arg('n');
+      const to = n === undefined ? undefined : Number(n);
+      if (decision === 'raise' && (to === undefined || !Number.isInteger(to) || to < 1)) {
+        throw new UsageError('raise needs the new limit: raise <n>', ctx.command);
+      }
+      if (decision === 'end' && n !== undefined) throw new UsageError('end takes no number', ctx.command);
+      const reason = ctx.str('message')?.trim();
+      if (!reason) throw new UsageError('give the reason: -m "<why>"', ctx.command);
+      const r = await ctx.call('decideRunGuard', {
+        params: { id },
+        body: { decision, ...(to === undefined ? {} : { to }), reason },
+      });
+      ctx.print(r, () => [
+        r.decision === 'raise'
+          ? `${r.guard} limit of run ${r.run_id} raised ${r.from} → ${r.to}`
+          : `run ${r.run_id} ends cleanly (${r.guard} guard, limit ${r.from})`,
+      ]);
+    },
+  },
   // ── Manual control of a running run (SPEC §17.29, task 184) ─────────────
   controlCommand(
     ['run', 'pause'],

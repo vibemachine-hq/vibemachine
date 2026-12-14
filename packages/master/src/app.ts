@@ -2851,6 +2851,27 @@ export async function buildApp({
   // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
   if (guardService && runService)
     guardService.setStopper((run, why) => runService.softStop(run, 'guard', 'system', why));
+  // A guard hit pauses the run and asks its controller (VM-1763); the session hears of it and of the decision.
+  if (guardService && runService && db) {
+    const repos = db.repos;
+    guardService.setHoldHooks({
+      ask: async (run, text, itemId) => {
+        const project = repos.projects.get(run.project_id);
+        if (!project) throw new Error('project not found');
+        const sent = await runService.controllerSend(project, text, 'system', [], { item_id: itemId });
+        if (!sent.run && !sent.queued) throw new Error('no Controller session could take it');
+      },
+      tell: (run, text) => runService.steer(run, text, 'system'),
+    });
+    if (bus) {
+      const guards = guardService;
+      const offHolds = bus.subscribe((event) => {
+        if (event.type !== 'inbox.answered') return;
+        guards.ownerAnswered(event.data as Parameters<typeof guards.ownerAnswered>[0]);
+      });
+      app.addHook('onClose', async () => void offHolds());
+    }
+  }
   // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
   // node, so it runs nowhere, yet it held its project's stream, a max_parallel_runs slot and its tasks for ever. Every
   // queued run in the database now is such a run (this process has created none yet): it ends `lost` (tasks released
@@ -3906,6 +3927,12 @@ export async function buildApp({
         void runService
           ?.expireSleeping()
           .catch((err: unknown) => app.log.warn({ err }, 'expiring sleeping sessions failed'));
+        // Guard holds nobody decided in time end cleanly (VM-1763).
+        try {
+          app.guards?.expireHolds();
+        } catch (err) {
+          app.log.warn({ err }, 'expiring guard holds failed');
+        }
         // Soft stops whose 2 minutes are over end hard (VM-1656).
         void runService
           ?.finishSoftStops()
