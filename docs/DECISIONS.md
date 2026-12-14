@@ -5350,3 +5350,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   notice. Writes still accept the two modes from older clients and archives; the CLI no longer offers them. Defaults:
   Ollama serves chat only (its old research default would otherwise widen to every dev run), other ai providers chat
   and dev.
+- 2026-12-14 (VM-1750): onboarding v2 implements the approved VM-1749 proposal: the setup wizard has five screens
+  (code and password, AI account, first project, first task, ready check) and no longer asks the tool list or the git
+  provider — setup keeps the recommended preinstall list and the installer's provider; `POST /auth/setup` still takes
+  `tools` and `git` for scripted setups, so `setup-git.spec.ts` went with the wizard's git step (the API keeps its
+  master tests). Choices: the ready check is composed in the browser from existing APIs (accounts, nodes, the last
+  self-test, the start's dry run `POST /projects/:id/runs/preview`) instead of a new endpoint; "run image present"
+  has no node report of its own, so a missing image shows through the start's refusal and the tools row. "From a
+  description" creates the project with its description and prefills the first task "Plan <name> and build its first
+  step" — the first dev run plans and files the rest — rather than starting a controller chat run before any account
+  is confirmed. The dashboard checklist hides once the first run reached review (a task in review counts, not only the
+  recorded succeeded run).

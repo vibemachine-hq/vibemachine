@@ -3682,23 +3682,36 @@ routing stays in Settings.
   is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
   setup code** (16 base32 characters, printed as a plain `Setup code: …` line to stderr and as a warning in the master log on every start while no password exists, or
   fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
-  (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
-  new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
-  `GITEA_TOKEN_<host>`, checked before setup with `POST /auth/setup/git-test`, which needs the same setup code) or a
-  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **First-run defaults** (VM-1658): the
-  same step shows, editable, the browser's time zone (→ `schedule.timezone`: quiet hours and the digest) and the address
-  the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
-  on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
-  when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
+  (wrong code → 403, guesses rate limited like logins; task 239). **Setup wizard, onboarding v2** (VM-1750, the approved proposal of VM-1749:
+  install to the first run in about 5 minutes): five screens, every one after the first skippable with a default —
+  1 "Code and password" (the setup code and the owner password on one screen with the **first-run defaults**, VM-1658:
+  the browser's time zone → `schedule.timezone`, the address the wizard was opened at → `notifications.ui_url`, and a
+  one-line scheduler note with an on/off switch → `cluster.scheduler`, which starts at the master's value that
+  `VIBEM_SCHEDULER` seeds and is sent only when changed; one `POST /auth/setup` signs the owner in), 2 "AI account"
+  (the Accounts page's add dialog with its login flows and key paste; only a confirmed login counts, VM-1855), 3 "First
+  project" (from a description — a new project carrying it as its description —, new and empty, or an existing
+  repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key), 4 "First task"
+  (one line, prefilled with the template's sample task, or "Plan <name> and build its first step" with the description
+  for a described project, filed `ready`), 5 "Ready check": AI account signed in, a ready node with its container
+  runtime, git working (the last self-test's `git.*` results; **Check again** runs it), tools (never blocking: the
+  recommended list installs in the background, anything else on first use), the project, the task, and whether a start
+  would be placed now (the start's dry run, `POST /projects/:id/runs/preview` with the task: its refusal is shown as
+  is) — each missing item with a fix (add or finish an account, Open Nodes, Open Diagnostics, Check again, back to the
+  project or task screen) and **Start the first run** (`POST /projects/:id/runs {task}`: at once, not on the next
+  scheduler pass), which ends the wizard on the run page; **Finish later** ends it on the dashboard. Skipping the
+  project skips the task. The wizard asks no tool list and no git provider: setup keeps the master's recommended
+  preinstall list and the provider the installer set (`VIBEM_GIT_PROVIDER`, the built-in server by default); Settings ›
+  Tools and Integrations change them later, notifications are offered after the first run. The setup API still takes
+  `tools` and `git` (task VM-44: built-in, a Gitea checked with `POST /auth/setup/git-test`, or `none`) for scripted
+  setups. The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
   'Setup code:'` (Compose) and `journalctl -u vibemachine-master | grep 'Setup code:'` (native, whose installer prints the
-  machine's address and the code itself). **Guided first run** (VM-1657, owner
-  decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
-  5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
-  existing repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key; a template
-  and its sample task, checked by default). A session flag keeps the wizard open across a reload until it is finished
-  or skipped. The dashboard then shows a checklist (owner only) — AI account → project → task → first run — with a
-  progress line ("3 of 4 done") and **Start the first run** (`POST /projects/:id/runs`) once the first three are done
-  and nothing runs; it hides once the install's first run succeeded. That run is recorded once on the owner row
+  machine's address and the code itself). A reload keeps the code and the defaults (never the password) before setup,
+  and the screen, project and task after it (session storage) until the wizard is finished or skipped. The dashboard
+  then shows a checklist (owner only, VM-1657) that mirrors the five screens — code and password (done) → AI account →
+  first project → first task → ready check and first run — with a progress line ("4 of 5 done"), a fix per open step
+  and, once there is a ready task and nothing runs, the same ready check with **Start the first run**; it hides once
+  the first run reached review (a succeeded work run or a task in review) and for good once the install's first run
+  succeeded. That run is recorded once on the owner row
   (`first_run_id`, `first_run_at`; local, never sent anywhere; the migration records it from the runs table on
   installs that had one), `GET /auth/me` gives the owner `first_run {setup_at, run_id, run_at, seconds}` and
   Settings › About shows "First run: 42 min after setup". **Login is always required** (owner

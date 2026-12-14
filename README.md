@@ -57,7 +57,8 @@ The script is short and commented: read it first if you like
 ([`install.sh`](https://github.com/vibemachine-hq/vibemachine/blob/main/install.sh)). It installs the latest release
 (its checksummed bundle, or its images from GHCR), starts the master on port 3100 and prints its URL and a setup code
 (standalone: also `journalctl -u vibemachine-master | grep 'Setup code:'`). Open the URL, enter the
-setup code, choose the owner password and follow the setup (provider accounts, git hosting, first project).
+setup code, choose the owner password and follow the five-screen setup (AI account, first project, first task, a ready
+check that starts the first run).
 
 - Installing step by step, from source and every environment variable: [`docs/INSTALL.md`](docs/INSTALL.md)
 - More machines as nodes: [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md); without Docker (systemd, release bundle):

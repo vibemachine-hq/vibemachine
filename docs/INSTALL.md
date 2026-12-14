@@ -176,15 +176,20 @@ If your user id is not 1000, hand the data volume to it once: stop the master, r
 
 Open `http://<this machine>:3100` in a browser (a phone on the same network works too) and follow the setup:
 
-1. Enter the setup code and choose the owner password.
-2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
-3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
-   remotes.
-4. Add a provider account: sign in with a Claude or Codex subscription in the browser, or paste an API key (the
-   wizard's step 5; skippable, later in Integrations › AI).
-5. Create the first project: new, or an existing repository URL with its credential, optionally with the template's
-   sample task (the wizard's step 6; skippable, later in Projects › New › Product). The dashboard's checklist then
-   leads to the first run with **Start the first run** — or the scheduler starts runs when tasks are ready.
+1. **Code and password**: enter the setup code and choose the owner password (the time zone and this address are
+   taken from the browser; the scheduler switch is there too). Tools and git hosting are not asked: every node
+   installs the recommended tools in the background (Settings › Tools changes the list), and projects keep their
+   repositories on the built-in git server (or the provider the installer set; Integrations adds GitHub, Gitea and
+   others later).
+2. **AI account**: sign in with a Claude or Codex subscription in the browser, or paste an API key. Skippable: later
+   in Integrations › AI.
+3. **First project**: from a description (say what it should do; the first run plans it), new and empty, or an
+   existing repository URL with its credential. Skippable: later in Projects.
+4. **First task**: one line, prefilled with a sample task. Skippable: later on the project's board.
+5. **Ready check**: lists what the first run still needs — an AI account, a ready node, working git, the project and
+   task, and whether the run can be placed — each with a fix button, and **Start the first run** starts it at once.
+   **Finish later** goes to the dashboard, whose checklist shows the same steps and ready check until the first run
+   reaches review.
 
 The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
 example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout

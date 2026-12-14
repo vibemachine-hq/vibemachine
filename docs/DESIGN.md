@@ -652,13 +652,18 @@ left out) and the sections it has — marks each key "set here" or "inherited", 
 platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctrl K** palette adds up to 4 matching settings to
 "Jump to" (sliders icon), to the open project's value when you are in one, else to the platform's.
 
-- **First-run setup** (`SetupWizard`, `SetupPhone`): centered flow, no app chrome. `SetupStepper` (done = green check,
-  current = accent number) for setup code → owner password → tools to preinstall → git provider. Step 3 (drawn):
-  preset chips (Recommended / Minimal / None / Custom), live size total "≈ 1.3 GB per node", catalog grouped by
-  category with checkbox, name, ★ recommended pill, description, source (npm/nix/mcp) and size; recommended preset
-  pre-checked; Back / Continue. Step 4 (not drawn) = the provider choice with `builtin` pre-selected, Gitea and
-  generic as cards. Phone step 1: progress dashes "1 / 4", the log command that prints the code in a dark mono box,
-  52 px code field (accent border), 50 px Continue pinned at the bottom.
+- **First-run setup** (`SetupWizard`, `SetupPhone`; onboarding v2, VM-1750): centered flow, no app chrome.
+  `SetupStepper` (done = green check, skipped = dashed "–", current = accent number) for five screens: code and
+  password → AI account → first project → first task → ready check. Screen 1 stacks the setup code (52 px field with
+  accent border, the install kind's log command in a dark mono box), the password pair, the Defaults fieldset and a
+  muted line naming what is deferred (tools, git, notifications). Screens 2–4: Skip beside Continue (the primary
+  button names the action: Set up and sign in, Create project, Add task). Screen 3: three source cards (From a
+  description, New project, Existing repository); the description is a textarea. Screen 5 (`ReadyCheck`): a bordered
+  list, one row per check — green check, red ✕ (missing, bold label) or dashed circle (pending) — with a muted detail
+  line and the fix button on the right (below on phones), then **Start the first run** (primary, play icon) with
+  "2 missing" / "Ready"; the footer has Back and Finish later. Phone: progress dashes and "n / 5", 50 px buttons
+  pinned at the bottom. The dashboard checklist reuses the ready check below its five steps without the rows it
+  already lists.
 - **Settings → Security** (`Security`): change-password card (current / new / confirm, rule hint, "other sessions are
   signed out"), active sessions table (device, IP, last activity, expires, Sign out; "this device" pill; CLI tokens
   point to API tokens) with **Sign out all others**; Danger zone (see section above) and the global `DangerBanner`.
