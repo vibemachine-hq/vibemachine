@@ -74,7 +74,9 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'safety',
     title: 'Safety and isolation',
-    description: 'Network access, container user and runtime, Docker in runs, approvals, gates and runaway guards.',
+    description:
+      'Run access (one ladder: container, Docker in runs, test machines, host, full access), network access, ' +
+      'approvals, gates and runaway guards.',
   },
   {
     id: 'resources',

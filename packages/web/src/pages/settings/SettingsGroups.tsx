@@ -13,6 +13,7 @@
  * one is UTC), the timezone row offers this browser's zone, and the first time staged while none is set fills it in.
  */
 import {
+  isRunAccessKey,
   SCHEDULE_TIME_KEYS,
   SETTING_GROUPS,
   SETTING_SUBGROUPS,
@@ -31,6 +32,7 @@ import { holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { RunAccessLadder } from './RunAccessLadder.js';
 import { runLengthHint } from './WorkCycle.js';
 
 /** Keys edited in their own settings section, with where. */
@@ -265,7 +267,12 @@ export function SettingsGroups({
       { replace: true },
     );
   };
-  const groups = groupRows(replaced.length ? rows.filter((r) => !replaced.includes(r.path)) : rows, advanced);
+  // Run access (VM-1755): its keys are edited by the ladder at the top of the Safety group, not as rows there.
+  const ladder = rows.some((r) => isRunAccessKey(r.path));
+  const groups = groupRows(
+    rows.filter((r) => !replaced.includes(r.path) && !(ladder && isRunAccessKey(r.path))),
+    advanced,
+  );
   // The counts are of the Basic/Advanced view; the collapsed section says its own.
   const viewGroups = groups.filter((g) => g.group !== COLLAPSED_GROUP);
   const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
@@ -383,12 +390,22 @@ export function SettingsGroups({
         const info = SETTING_GROUPS.find((g) => g.id === group)!;
         const presets = GROUP_PRESETS[group];
         const extra = extras[group];
+        const lead =
+          group === 'safety' && ladder ? (
+            <RunAccessLadder
+              rows={rows}
+              editing={editing}
+              layer={layer}
+              details={table}
+              open={!!target && isRunAccessKey(target)}
+            />
+          ) : null;
         const links = DEDICATED.filter(
           (d, i, all) =>
             all.findIndex((x) => x.section === d.section) === i &&
             settingsIndex().some((e) => e.meta.group === group && under(e.path, d.prefix)),
         );
-        if (list.length === 0 && hidden === 0 && !extra) return null;
+        if (list.length === 0 && hidden === 0 && !extra && !lead) return null;
         if (group === COLLAPSED_GROUP) {
           return (
             <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
@@ -424,7 +441,7 @@ export function SettingsGroups({
           );
         }
         if (list.length === 0 && !extra) {
-          return (
+          const more = (
             <button
               key={group}
               type="button"
@@ -440,9 +457,18 @@ export function SettingsGroups({
               <span className="text-[12px] text-blue">Show</span>
             </button>
           );
+          return lead ? (
+            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              {lead}
+              {more}
+            </section>
+          ) : (
+            more
+          );
         }
         return (
           <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+            {lead}
             <Card>
               <CardHeader
                 title={<GlossaryText>{info.title}</GlossaryText>}

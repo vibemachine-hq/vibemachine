@@ -1768,6 +1768,22 @@ of all settings plus the settings sections, and jump to the platform or project 
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
 
+**Run access ladder (task VM-1755, owner plan 2026-12-13).** Settings › General › Safety and isolation (global and
+project) leads with one "Run access" control: **container** (default) → **+ Docker in runs** → **+ test machines** →
+**host access** → **full access**, one line per step saying what runs can then do. The ladder is a view over today's
+keys, not a key of its own (`packages/shared/src/config/run-access.ts`): a step is a fixed set of values of
+`docker_in_run.enabled`, `test_machines.enabled`, `runtime.<dev|test|merge>` and `full_access` (each step keeps the
+ones before it on; host access sets every mode's runtime to `host`; full access adds `full_access`), picking one
+stages those values for the page's Save bar, and a layer's step is the highest one its keys reach, values off the
+ladder named as exceptions ("test and merge runs in containers"). The other run-access keys (`run_as.<mode>`,
+`docker_in_run.mem_limit_mb`, `host_setup`, `host_root_setup`, per-mode runtimes) are its details, the usual setting
+rows under a disclosure (a `?setting=` link to one opens it); they leave the group's generic rows. Steps that turn an
+owner-only key on (test machines, full access) ask first; every node-gated step names the node setting it needs
+(`runtime.docker_in_run`, `runtime.allow_test_machines`, `runtime.allowed_runtimes` with host,
+`runtime.allow_full_access`) and how many nodes have it. Who may write each key is unchanged (config service: test
+machines, full access and the host root setup script stay the owner's). No stored value changes, so nothing is
+migrated (assumption recorded on VM-1755).
+
 **Retired settings (task VM-1601, workflow v2, owner 2026-12-11; proposal VM-1592 §4.4, §6).** Gone:
 `alternation.test_every_runs`, `alternation.review_gate` (the cycle gate is always on, §6.2) and
 `schedule.mode_windows.{dev,test,merge}` (use `schedule.work_windows`). Derived from `modes.<m>.max_run_minutes` for
