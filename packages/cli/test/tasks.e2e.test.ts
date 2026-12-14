@@ -809,7 +809,42 @@ describe('vibem task start: a task another run holds (VM-1772, VM-1893)', () => 
     const holder = m.db.repos.runs.list({ project_id: p.id }).find((r) => r.task_ids.length > 0)!;
     const lost = await vibem(['task', 'start', key], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
     expect(lost.code).toBe(4);
-    expect(lost.err[0]).toContain(`error: taken_by_run: ${key} is taken by dev run ${holder.id}`);
-    expect(lost.err.join('\n')).toContain('take another with `vibem next`');
+    // VM-1895: the first line names the holder and says what to do.
+    expect(lost.err[0]).toBe(`${key} is held by run ${holder.id} (dev): take another task`);
+    expect(lost.err[1]).toContain(`error: taken_by_run: ${key} is taken by dev run ${holder.id}`);
+    expect(lost.err.join('\n')).toContain('take another with `vibem next --start`');
+  });
+});
+
+describe('vibem next --start: the atomic take (VM-1895)', () => {
+  it('starts the next task for the run in one call; a second run gets another task, then none', async () => {
+    const p = await project('Take Proj');
+    const env = { VIBEM_PROJECT: 'take-proj' };
+    const keys: string[] = [];
+    for (const title of ['First take', 'Second take']) {
+      const key = keyOf((await vibem(['task', 'add', title], { env })).out);
+      const task = m.db.repos.tasks.list(p.id).find((t) => t.key === key)!;
+      m.db.repos.tasks.update(task.id, { status: 'ready' } as never);
+      keys.push(key);
+    }
+    const a = await vibem(['next', '--start', '--json'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(a.code, a.err.join('\n')).toBe(0);
+    const took = parse<{ task: Task; started: boolean }>(a.out);
+    expect(took.started).toBe(true);
+    expect(took.task.status).toBe('in_progress');
+    const b = await vibem(['next', '--start'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(b.code, b.err.join('\n')).toBe(0);
+    const other = keys.find((k) => k !== took.task.key)!;
+    expect(b.out.join('\n')).toContain(other);
+    expect(b.out.join('\n')).toContain('started: in_progress, yours');
+    const c = await vibem(['next', '--start'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(c.code, c.err.join('\n')).toBe(0);
+    expect(c.out.join('\n')).not.toContain(took.task.key);
+    expect(c.out.join('\n')).not.toContain(other);
+    // Outside a run there is nothing to claim for; --mode is the run's own.
+    const owner = await vibem(['next', '--start'], { env });
+    expect(owner.code).toBe(1);
+    expect(owner.err.join('\n')).toContain('error: forbidden');
+    expect((await vibem(['next', '--start', '--mode', 'dev'], { env })).code).toBe(2);
   });
 });

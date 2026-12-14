@@ -96,6 +96,8 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
   const untrusted = t.untrusted === true;
   const title = untrusted ? '(untrusted external content, quoted below)' : cut(oneLine(t.title), LIMITS.title);
   lines.push(`${t.key} ${title} (${meta.join(' · ')})`);
+  // The atomic take (VM-1895): the task is this run's now, no `vibem task start` needed.
+  if (next.started === true) lines.push('started: in_progress, yours — work on it (no `vibem task start` needed).');
   if (t.attempts > 0) lines.push(`Attempt ${t.attempts + 1} of ${t.max_attempts}.`);
   if (untrusted) {
     lines.push(

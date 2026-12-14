@@ -247,11 +247,13 @@ function devSteps(o: Builder['dev']): HarnessBlock {
   // Dev runs keep going while the work cycle has room (task 532, VM-1606): one session start pays for many tasks.
   const step6 = step(
     6,
-    'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
+    'Then take the next task with `vibem next --start` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
       REVIEW_GATE,
   );
   const text = `## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 ${step3}
 4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the

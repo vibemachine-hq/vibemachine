@@ -622,6 +622,16 @@ export const TaskNextQuery = z.object({
 });
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
+/**
+ * `POST /projects/:id/tasks/next` (VM-1895): a run's atomic take — the task `next` would give it, started (ready →
+ * in_progress) in the same transaction, so two runs asking at once never get the same task.
+ */
+export const TaskTakeBody = z.object({
+  /** Dev selection of this open lane (key or ULID): the run's own lane only. */
+  lane: NonEmptyString.max(64).optional(),
+});
+export type TaskTakeBody = z.input<typeof TaskTakeBody>;
+
 /** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */
 const BulkRef = NonEmptyString.max(64);
 const BulkTaskCreate = TaskCreate.extend({
@@ -756,6 +766,11 @@ export const TaskNext = named(
      * run follows from now on; absent otherwise.
      */
     rules: z.string().optional(),
+    /**
+     * The atomic take (VM-1895, `vibem next --start`): true when this call started the task (ready → in_progress) for
+     * the run; false when the task was already the run's (in progress, or a test run's review task).
+     */
+    started: z.boolean().optional(),
   }),
 );
 /** Notes `GET /projects/:id/tasks/next` carries (VM-879). */
