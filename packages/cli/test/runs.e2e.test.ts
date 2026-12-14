@@ -361,7 +361,7 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(sched.out.join('\n')).not.toMatch(/\n {2}research: /);
   });
 
-  it('vibem summary writes the run summary as memory; only the run itself may (task 54)', async () => {
+  it('vibem summary stores a worker run summary on the run, run show prints it; only the run itself may (task 54, VM-1925)', async () => {
     const project = m.db.repos.projects.create({ slug: 'summ', name: 'Summ' });
     const mk = () =>
       m.db.repos.runs.create({ project_id: project.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
@@ -375,9 +375,9 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     const ok = await as(['summary', 'Paging done; docs open.'], { VIBEM_RUN_ID: run.id });
     expect(ok.code, ok.err.join('\n')).toBe(0);
     expect(ok.out).toEqual([`summary saved for run ${run.id}`]);
-    const [mem] = m.db.repos.memory.list(project.id, { kind: 'run_summary' });
-    expect(mem).toMatchObject({ body: 'Paging done; docs open.', source: 'agent' });
-    expect(mem!.tags).toContain(`run:${run.id.toLowerCase()}`);
+    expect(m.db.repos.runs.summary(run.id)).toBe('Paging done; docs open.');
+    expect(m.db.repos.memory.list(project.id, { kind: 'run_summary' })).toEqual([]);
+    expect((await vibem(['run', 'show', run.id])).out.join('\n')).toContain('Paging done; docs open.');
     expect((await as(['summary', 'x', '--run', other.id], {})).code).toBe(1);
     expect((await as(['summary', 'x'], {})).code).toBe(2);
     expect((await vibem(['summary', 'by the owner', '--run', run.id])).err.join('\n')).toMatch(/forbidden/);
