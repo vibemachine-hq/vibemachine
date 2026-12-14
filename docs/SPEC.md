@@ -4899,7 +4899,16 @@ repeat adds a note; `source` `external:<kind>`); other branches are ignored. Clo
 commit a cancelled or done CI task of that check already names is the same failure again and files nothing (webhook
 action `ignored`); when a run cancelled that task as a duplicate of a task that is still open (its duplicate notice,
 VM-885), later failures of the check are notes on that task (once per commit); a failure at a new commit files as
-before. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+before. One task per workflow run (VM-1897, owner request 2026-12-14): a failure names its run (GitHub Actions: the
+job's `run_id`, the `workflow_run` id, or `/actions/runs/<id>` in its URL; the line says `in run <id>`). An open task
+whose title, description or handoff names that run id — the CI task another job of the run filed (`## Another job of
+the same CI run failed`) or a bug someone filed about the run (`## CI run <id> failed (no task filed: …)`) — gets the
+failure as a note and nothing is filed; the same job reported again (webhook retry, poll, the run's own event) is
+`seen`. A new run whose failing tests an older open task already names is folded once its log is read (VM-1382
+attacher): the failing tests are the failure annotations on test files, Playwright's `N failed` list and vitest's
+`FAIL` lines (`file[:line]`, matched by file name), and when every one appears in an older open task, an untouched
+(backlog/ready) CI task filed for this run is cancelled and its log section noted on the older task (`## The same
+tests failed again in run <id> (…)`). Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 **CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
 (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
 `merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the
@@ -6173,10 +6182,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   `scripts/`, `e2e/`; URLs, host names, absolute and `..` paths and `a/b` word pairs do not), cut to two directory
   levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
   `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`; last, **learned** (VM-1610): the
-  directories (cut the same way; a repo-root file stays a file) that the newest 10 related tasks merged per task
-  changed (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent
-  (or the parent or a subtask itself), else a shared label, else the same milestone; a `dir/**` swallows globs inside
-  it. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
+  files (never their directories, at most 60; VM-1899) that the newest 10 related tasks merged per task changed
+  (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent (or the
+  parent or a subtask itself), else a shared label (a milestone is no relation since VM-1899: its tasks span the
+  repo). When nothing is actionable, the reason lists every skipped P0–P1 task's blocker, then five others. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
   every file more than 30 % of the last 100 tasks merged per task changed (once 10 have merged; e.g. `docs/SPEC.md`),
   so they never cause an overlap — per-task merges resolve them. Two footprints overlap by the lanes' segment-wise
   glob test (below); a task without a footprint overlaps nothing. The filter reads the project's merge records

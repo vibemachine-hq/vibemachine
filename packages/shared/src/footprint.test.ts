@@ -7,6 +7,7 @@ import {
   hotFiles,
   isHotPath,
   learnedGlobs,
+  LEARNED_FILES_MAX,
   type MergedTask,
   mergedTaskOf,
   normTaskPaths,
@@ -182,38 +183,60 @@ describe('learnedGlobs (VM-1610)', () => {
   ];
   const t = (rel: Partial<MergedTask>) => ({ id: 'me', parent_id: null, milestone_id: null, labels: [], ...rel });
 
-  it('takes the directories of the closest relation: parent, then a label, then the milestone', () => {
+  it('takes the files of the closest relation: parent, then a label; a milestone is no relation (VM-1899)', () => {
     const all = { parent_id: 'P', labels: ['workflow-v2'], milestone_id: 'M27' };
     // Siblings and the parent itself; SPEC is hot here.
     expect(learnedGlobs(t(all), pool, { hot: ['docs/SPEC.md'] })).toEqual([
-      'packages/master/src/tasks/**',
-      'packages/web/src/pages/**',
+      'packages/master/src/tasks/service.ts',
+      'packages/web/src/pages/board/Lanes.tsx',
     ]);
     expect(learnedGlobs(t({ labels: ['workflow-v2'], milestone_id: 'M27' }), pool)).toEqual([
       'README.md',
-      'packages/master/src/scheduler/**',
+      'packages/master/src/scheduler/service.ts',
     ]);
-    expect(learnedGlobs(t({ milestone_id: 'M27' }), pool)).toEqual(['packages/cli/src/commands/**']);
+    expect(learnedGlobs(t({ milestone_id: 'M27' }), pool)).toEqual([]);
     expect(learnedGlobs(t({ labels: ['other'] }), pool)).toEqual([]);
     // A parent learns from its subtasks.
-    expect(learnedGlobs({ ...t({}), id: 'P' }, pool, { hot: ['docs/SPEC.md'] })).toEqual(['packages/web/src/pages/**']);
+    expect(learnedGlobs({ ...t({}), id: 'P' }, pool, { hot: ['docs/SPEC.md'] })).toEqual([
+      'packages/web/src/pages/board/Lanes.tsx',
+    ]);
   });
 
-  it('falls through a relation whose tasks changed only hot files; drops globs inside a learned dir/**', () => {
+  it('never learns a directory: no package or pages glob, at most LEARNED_FILES_MAX files', () => {
+    const many = Array.from({ length: 80 }, (_, i) => `packages/web/src/pages/p${String(i).padStart(2, '0')}.tsx`);
+    const globs = learnedGlobs(t({ labels: ['ui'] }), [merged('1', many, { labels: ['ui'] })]);
+    expect(globs).toHaveLength(LEARNED_FILES_MAX);
+    expect(globs.every((g) => !/[*?]/.test(g))).toBe(true);
+  });
+
+  it('a CI-only task is not held by web work in progress (VM-1899)', () => {
+    const p = [
+      merged('1', ['packages/master/src/git/ci-failures.ts'], { labels: ['ci'], milestone_id: 'M30' }),
+      merged('2', ['packages/web/src/pages/usage/UsagePage.tsx'], { labels: ['ui'], milestone_id: 'M30' }),
+    ];
+    const ci = taskFootprint(task('CI failures: one task per workflow run'), {
+      learned: () => learnedGlobs(t({ labels: ['ci', 'dedupe'], milestone_id: 'M30' }), p),
+    });
+    expect(ci).toEqual({ source: 'learned', globs: ['packages/master/src/git/ci-failures.ts'] });
+    const web = taskFootprint(task('Usage page: per-account chart in packages/web/src/pages/usage/'));
+    expect(footprintOverlap(ci, web)).toEqual([]);
+  });
+
+  it('falls through a relation whose tasks changed only hot files', () => {
     const p = [
       merged('1', ['pnpm-lock.yaml', 'docs/CONFIG.md'], { parent_id: 'P' }),
-      merged('2', ['docs/a.md', 'docs/proposals/b.md'], { milestone_id: 'M' }),
+      merged('2', ['docs/a.md', 'docs/proposals/b.md'], { labels: ['docs'] }),
     ];
-    expect(learnedGlobs(t({ parent_id: 'P', milestone_id: 'M' }), p)).toEqual(['docs/**']);
+    expect(learnedGlobs(t({ parent_id: 'P', labels: ['docs'] }), p)).toEqual(['docs/a.md', 'docs/proposals/b.md']);
   });
 
   it('counts only tasks merged before a time, never the task itself', () => {
     const p = [
-      merged('me', ['src/a/x.ts'], { milestone_id: 'M' }),
-      merged('2', ['src/b/y.ts'], { milestone_id: 'M' }, '2026-12-11T00:00:00Z'),
+      merged('me', ['src/a/x.ts'], { labels: ['l'] }),
+      merged('2', ['src/b/y.ts'], { labels: ['l'] }, '2026-12-11T00:00:00Z'),
     ];
-    expect(learnedGlobs(t({ milestone_id: 'M' }), p)).toEqual(['src/b/**']);
-    expect(learnedGlobs(t({ milestone_id: 'M' }), p, { before: '2026-12-10T23:00:00Z' })).toEqual([]);
+    expect(learnedGlobs(t({ labels: ['l'] }), p)).toEqual(['src/b/y.ts']);
+    expect(learnedGlobs(t({ labels: ['l'] }), p, { before: '2026-12-10T23:00:00Z' })).toEqual([]);
   });
 });
 
