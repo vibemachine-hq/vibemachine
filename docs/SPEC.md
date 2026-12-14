@@ -6827,14 +6827,20 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   `placement:<project id>:<mode>`, work waiting for a node (VM-948) `placement-wait:<project id>:<mode>[:<lane id>]`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
-  **Flapping and repeats** (task VM-1619, VM-1594): a key that fails again less than 6 h
-  (`HEALTH_REOPEN_COOLDOWN_MS`) after its item recovered reopens that item instead of raising a new one: the latest
-  facts replace its context with a line "Came back N× in <duration> (first <time>); last recovered <duration> ago", the
-  title gets the counter (`… (3×)`), the UI hears `inbox.updated` and nobody is notified again ("Recovered after"
-  then counts from the reopen). The count and times live in a hidden marker (`<!-- vibem-episode … -->`). Only a
-  failure after a quiet cool-down raises (and notifies) a new item. This makes a flapping check (the agent memory
-  check: 95 items in three days) and repeated usage-limit waits (`limit-wait:<provider>`, one per 5 h window) one item
-  per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
+  **One live status per cause** (tasks VM-1619, VM-1594; VM-1760): a key that fails again reopens its last item
+  instead of raising a new one, however long it was quiet: the latest facts replace its context with a line "Came back
+  N× since <first seen>; one item for this cause", the title gets the counter (`… (3×)`), and "Recovered after" then
+  counts from the reopen. A reopen less than 6 h (`HEALTH_REOPEN_COOLDOWN_MS`) after the recovery only updates the UI
+  (`inbox.updated`); a later one is announced like an opening (`inbox.created`, which pushes). While the item is open, a
+  repeat of its check writes the latest facts and a last-seen time quietly (`inbox.updated`; the same facts at most
+  every 10 min, `HEALTH_SEEN_EVERY_MS`), and a higher urgency is an **escalation**: the item's urgency rises and it is
+  announced once more (`inbox.created`); a lower one never lowers it. So a cause notifies on opening and on
+  escalation only. Count, current start, recovery and last seen live in a hidden marker (`<!-- vibem-episode <count>
+  <since> <resolved|-> [<last seen>] -->`, `healthEpisode` in `@vibem/shared`); first seen is the item's `created_at`.
+  One-shot reports, items the owner closed by hand or answered ("Got it", mutes) raise a new item as before. The
+  Dashboard shows a **status strip** of the open causes between the KPI row and the cards (`HealthStrip`: one line per
+  cause, most urgent first, with project, how long it lasts, "N× since <date>" and "seen <ago>"; hidden when none is
+  open), each line opening its inbox item.
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the

@@ -4717,6 +4717,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failure a new episode with its own item and push. Hysteresis before an item opens stays per check (agent memory:
   3 min, VM-686). Chosen over a new column: the episode count lives in a hidden context marker like the limit and
   budget markers.
+- **2026-12-14 — One live health status per cause, notified on opening and escalation only (task VM-1760, owner
+  2026-12-13).** vibe-machine had 91 health items, mostly the same few causes again. The 6 h cool-down of VM-1619 no
+  longer starts a new item: a cause keeps its item for good (counter, latest facts, first seen = `created_at`, last
+  seen in the episode marker) and resolves itself when the cause is gone. Notifications: an opening (a new item, or a
+  reopen after the cool-down) and an escalation (higher urgency) announce it again with `inbox.created`, the event
+  the push already uses; repeats and quick reopens only update the UI. Items the owner answered ("Got it") or closed
+  by hand still raise a new item, so acknowledging keeps its meaning. No new column or table: the marker parser moved
+  to `@vibem/shared` so the Dashboard's status strip reads the same facts.
 
 - **2026-12-11 — No repeat "Updates available" for a node update known to fail (task VM-1620, VM-1594).** The Updates
   item for "node agent 0.5.0 (master 0.5.1)" came back three times in a day after the owner closed it, while the

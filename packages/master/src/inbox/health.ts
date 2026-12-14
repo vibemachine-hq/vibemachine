@@ -4,14 +4,21 @@
  * <duration>". One open item per `dedup_key` (the episode), kept in the database so restarts neither duplicate nor
  * forget it. Sessions may raise or enrich items through the same helper (same key → no duplicate).
  *
- * Flapping (task VM-1619): a key that fails again less than {@link HEALTH_REOPEN_COOLDOWN_MS} after its item recovered
- * reopens that item instead of raising a new one — one item per check and episode, with a counter ("3× in 2 h") and
- * the latest facts, and no second notification. Only after a quiet cool-down does a failure raise (and notify) anew.
+ * One live status per cause (task VM-1760, after VM-1619's flapping rule): a key that fails again reopens its last
+ * item instead of raising a new one — one item per check for good, with a counter ("(3×)"), the latest facts, first
+ * seen (`created_at`) and last seen (the episode marker, {@link healthEpisode}). It notifies only when it opens: a
+ * reopen less than {@link HEALTH_REOPEN_COOLDOWN_MS} after the recovery is quiet, a later one is announced like a new
+ * item. While open, a repeat of the check refreshes the facts and last-seen time quietly; a higher urgency is an
+ * escalation and notifies once.
  */
 import {
   HEALTH_ACK_OPTION,
+  HEALTH_EPISODE_MARKER,
   HEALTH_ONE_SHOT_DAYS,
+  healthEpisode,
   isTestNode,
+  URGENCIES,
+  withHealthEpisode,
   type InboxItem,
   type JsonObject,
   type Urgency,
@@ -54,36 +61,27 @@ export interface HealthRaise {
 }
 
 /**
- * How long after its recovery a key's item is reopened instead of raising a new one (task VM-1619): the agent-memory
- * check flapped 88 times in three days and usage-limit waits come back with every reset (5 h windows).
+ * A reopen this soon after the recovery is quiet (task VM-1619: the agent-memory check flapped 88 times in three days,
+ * usage-limit waits come back with every 5 h reset); a later one notifies like an opening (VM-1760).
  */
 export const HEALTH_REOPEN_COOLDOWN_MS = 6 * 3_600_000;
 
-/** Episode bookkeeping in the item's context (hidden like every marker, `hideMarkers`). */
-const EPISODE = /\n*<!-- vibem-episode (\d+) ([0-9TZ:.-]+) ([0-9TZ:.-]+|-) -->/;
+/** How often a repeat of an open item's check, with the same facts, updates its last-seen time (VM-1760). */
+export const HEALTH_SEEN_EVERY_MS = 10 * 60_000;
 
-interface Episode {
-  /** How often the condition occurred in this item (1 = once). */
-  count: number;
-  /** When the current occurrence started (created_at for the first). */
-  since: string;
-  /** When it last recovered; null while open. */
-  resolved: string | null;
-}
-
-function readEpisode(item: InboxItem): Episode {
-  const m = EPISODE.exec(item.context);
-  if (!m) return { count: 1, since: item.created_at, resolved: null };
-  return { count: Number(m[1]), since: m[2]!, resolved: m[3] === '-' ? null : m[3]! };
-}
-
-function withEpisode(context: string, e: Episode): string {
-  const marker = `<!-- vibem-episode ${e.count} ${e.since} ${e.resolved ?? '-'} -->`;
-  return `${context.replace(EPISODE, '').slice(0, 65_536 - marker.length - 2)}\n\n${marker}`;
-}
+const EPISODE = HEALTH_EPISODE_MARKER;
+const readEpisode = healthEpisode;
+const withEpisode = withHealthEpisode;
 
 /** The title without the counter a reopen added (`… (3×)`). */
 const baseTitle = (title: string) => title.replace(/ \(\d+×\)$/, '');
+
+/** The facts of an item that came back: the check's text and one stable line on its history. */
+function factsOf(context: string, count: number, firstSeen: string): string {
+  return count > 1 ? `${context}\n\nCame back ${count}× since ${firstSeen}; one item for this cause.` : context;
+}
+
+const rank = (u: Urgency) => URGENCIES.indexOf(u);
 
 export interface HealthItemsOptions {
   repos: Pick<Repositories, 'inbox'>;
@@ -128,9 +126,15 @@ export class HealthItems {
    * Opens the episode's item, or returns the one already open (no duplicate, no new notification). While the owner
    * muted the key's check (task VM-145) nothing is raised: the muted item comes back with `muted: true`.
    */
-  raise(input: HealthRaise): { item: InboxItem; created: boolean; muted?: boolean; reopened?: boolean } {
+  raise(input: HealthRaise): {
+    item: InboxItem;
+    created: boolean;
+    muted?: boolean;
+    reopened?: boolean;
+    escalated?: boolean;
+  } {
     const existing = this.open(input.key);
-    if (existing) return { item: existing, created: false };
+    if (existing) return this.repeat(existing, input);
     const muted = this.muted(input.key);
     if (muted) return { item: muted, created: false, muted: true };
     const reopened = this.reopen(input);
@@ -167,35 +171,72 @@ export class HealthItems {
   }
 
   /**
-   * The key's item that recovered less than {@link HEALTH_REOPEN_COOLDOWN_MS} ago, open again (task VM-1619): the
-   * latest facts replace the context, the title gets the counter, the UI hears `inbox.updated` — nobody is notified.
+   * The check failed again while its item is open (VM-1760): the latest facts and the last-seen time are written
+   * quietly (`inbox.updated`; same facts at most every {@link HEALTH_SEEN_EVERY_MS}); a higher urgency escalates the
+   * item and announces it again (`inbox.created`, which notifies).
+   */
+  private repeat(open: InboxItem, input: HealthRaise): { item: InboxItem; created: false; escalated?: boolean } {
+    const e = readEpisode(open);
+    const now = this.now();
+    const escalated = input.urgency !== undefined && rank(input.urgency) > rank(open.urgency);
+    const facts = factsOf(input.context, e.count, open.created_at);
+    const same = open.context.replace(EPISODE, '') === facts;
+    // An item without a last-seen time was last seen when it opened.
+    const fresh = now - Date.parse(e.last_seen ?? e.since) < HEALTH_SEEN_EVERY_MS;
+    if (!escalated && same && fresh) return { item: open, created: false };
+    const item =
+      this.opts.repos.inbox.update(open.id, {
+        context: withEpisode(facts, { ...e, last_seen: new Date(now).toISOString() }),
+        ...(escalated ? { urgency: input.urgency } : {}),
+      }) ?? open;
+    const base = {
+      actor: input.by ?? 'system',
+      ...(item.project_id ? { project_id: item.project_id } : {}),
+      ...(item.node_id ? { node_id: item.node_id } : {}),
+      data: item as unknown as JsonObject,
+    };
+    this.opts.events?.publish({ type: 'inbox.updated', ...base, summary: item.title });
+    if (escalated) {
+      this.opts.events?.publish({ type: 'inbox.created', ...base, summary: `${item.title} (now ${item.urgency})` });
+    }
+    return { item, created: false, ...(escalated ? { escalated: true } : {}) };
+  }
+
+  /**
+   * The key's last item, resolved, open again (tasks VM-1619, VM-1760): the latest facts replace the context, the
+   * title gets the counter. Within {@link HEALTH_REOPEN_COOLDOWN_MS} of its recovery only the UI hears it
+   * (`inbox.updated`); later it is announced like an opening (`inbox.created`, which notifies). One-shot reports and
+   * items the owner dismissed (answered other than by recovery) raise anew.
    */
   private reopen(input: HealthRaise): InboxItem | null {
     const last = this.opts.repos.inbox.byDedupKey(input.key);
-    if (!last || last.type !== 'health' || last.status !== 'resolved' || input.oneShot) return null;
+    if (!last || last.type !== 'health' || last.status !== 'resolved' || input.oneShot || last.answer) return null;
     const e = readEpisode(last);
+    if (!e.resolved) return null;
     const now = this.now();
-    if (!e.resolved || now - Date.parse(e.resolved) >= HEALTH_REOPEN_COOLDOWN_MS) return null;
+    const quiet = now - Date.parse(e.resolved) < HEALTH_REOPEN_COOLDOWN_MS;
     const count = e.count + 1;
     const nowIso = new Date(now).toISOString();
-    const history =
-      `Came back ${count}× in ${durationText(now - Date.parse(last.created_at))} (first ${last.created_at}); ` +
-      `last recovered ${durationText(now - Date.parse(e.resolved))} ago. One item per episode: no new notification.`;
     const item =
       this.opts.repos.inbox.update(last.id, {
         status: 'open',
         title: `${baseTitle(input.title)} (${count}×)`.slice(0, 200),
-        context: withEpisode(`${input.context}\n\n${history}`, { count, since: nowIso, resolved: null }),
+        context: withEpisode(factsOf(input.context, count, last.created_at), {
+          count,
+          since: nowIso,
+          resolved: null,
+          last_seen: nowIso,
+        }),
         urgency: input.urgency ?? last.urgency,
       }) ?? last;
-    this.opts.events?.publish({
-      type: 'inbox.updated',
+    const base = {
       actor: input.by ?? 'system',
       ...(item.project_id ? { project_id: item.project_id } : {}),
       ...(item.node_id ? { node_id: item.node_id } : {}),
-      summary: `${item.title} (back again)`,
       data: item as unknown as JsonObject,
-    });
+    };
+    this.opts.events?.publish({ type: 'inbox.updated', ...base, summary: `${item.title} (back again)` });
+    if (!quiet) this.opts.events?.publish({ type: 'inbox.created', ...base, summary: item.title });
     return item;
   }
 

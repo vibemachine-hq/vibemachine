@@ -1,7 +1,8 @@
 /**
  * Dashboard (task 61, DESIGN §5 `Main` / `DashPhone`): KPI row (runs/slots, open questions, tasks done today, tokens
  * today); left column live run cards and the activity feed; right column "Needs you" (top 3 inbox), node meters and
- * accounts (5 h window). Phones: owner actions first, then runs, nodes, accounts, activity.
+ * accounts (5 h window); between them the status strip of open health causes (VM-1760). Phones: owner actions first,
+ * then runs, nodes, accounts, activity.
  *
  * Live: events invalidate their domain (`runs`, `inbox`, `nodes`, `accounts`, `tasks`, `activity`); node heartbeats
  * and the usage total are also polled, as they change without domain events the UI listens for.
@@ -65,6 +66,7 @@ import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { AddAccountDialog } from './AccountAdd.js';
 import { FirstRunChecklist } from './FirstRunChecklist.js';
+import { HealthStrip } from '../ui/HealthStrip.js';
 
 export { runKpi, sessionsNote } from '../ui/slots.js';
 
@@ -272,6 +274,8 @@ export function DashboardPage() {
           sub={t ? `${usd(t.cost_usd)}${t.unpriced ? ` · ${t.unpriced} unpriced` : ''}` : ' '}
         />
       </div>
+      {/* One line per open health cause (VM-1760); nothing while all is well. */}
+      <HealthStrip items={openItems} projectName={(id) => projects.get(id)?.name} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
           {/* Until the install's first run succeeded (VM-1657). */}
