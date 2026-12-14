@@ -5498,3 +5498,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   even where the global layer set a key. Stored global and project layers move once (a data migration, not a
   read-time mapping: the keys stay valid exceptions) to their nearest level with one notice, and every project keeps
   its effective values (keys the levels would change are pinned as project exceptions).
+- 2026-12-14 (task VM-1928, part 2 of VM-1754, owner 2026-12-13): **danger switches are time-boxed permission
+  presets; owner-only capabilities no layer opens.** `allow_approvals`, `allow_security_changes` and `allow_all` write
+  `allow` keys with a `permissions_until` of the switch's expiry into `permissions.<controller role>` of their layer
+  (global: both controllers; project: that project's controller), and only permissions decide: route guard, inline
+  owner checks, config and inbox services. The owner password, the banner, `vibem config danger on|off` and the audit
+  (`controller.allow_all`, `data.under_switch`) stay. `controllers.<switch>`/`_until` remain as the preset's marker:
+  its keys are found by layer, value `allow` and an expiry equal to the marker's, so no new config key was needed and
+  the owner's own keys (also an existing deny) are never overwritten or removed. Hence presets are always timed:
+  "until turned off" became the longest window, 7 days. Every owner-only route `allow_all` opened got a capability (new
+  ones where none fitted) so the preset grants exactly what the switch opened: proved route by route in the scope
+  matrix against the old rule. A project controller's preset holds only capabilities whose owner-only routes all name
+  a project in the path, which keeps project confinement in the route guard; two routes that named the project only
+  in the query or body (none a controller needs) are no longer opened, and a project-layer switch no longer opens
+  that project's security keys to the global controller. The never-list became catalog `ownerOnly` capabilities that
+  keep their shipped value whatever a layer says (`*: allow` included): an owner's explicit grant of tokens, secrets,
+  accounts, the owner's session, provisioning or the switches stored before stops counting, as the owner asked
+  ("owner-only stays owner-only"). Danger mode keeps its own path until VM-1929.

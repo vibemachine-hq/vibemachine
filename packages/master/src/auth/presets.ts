@@ -250,6 +250,17 @@ export function syncPresetKeys(
 }
 
 /**
+ * Whether a layer has a preset on whose keys were never written (a switch turned on before VM-1928): an active marker
+ * no `permissions_until` key carries the expiry of. The sweep then writes them once.
+ */
+export function presetKeysMissing(doc: unknown, nowMs: number): boolean {
+  const untils = Object.values((doc as LayerDoc | undefined)?.permissions_until ?? {}).flatMap((k) =>
+    Object.values(k ?? {}),
+  );
+  return [...activePresets(doc, nowMs).values()].some((until) => !untils.includes(until));
+}
+
+/**
  * The preset that wrote the key deciding `entry` (VM-1928), given the raw document of the entry's layer: an `allow`
  * whose expiry equals the marker of a preset that grants the capability (the narrowest first); null otherwise.
  */

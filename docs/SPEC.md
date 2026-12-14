@@ -1709,7 +1709,7 @@ vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run],
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { publish: { webhook: https://ci.lan/hooks/publish, secret: PUBLISH_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
-controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
+controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min, at most 7 days), audited, red UI banner while on; allow_approvals/allow_security_changes/allow_all are permission presets: on, they write allow keys with permissions_until into permissions.<controller role> of the layer, the markers here name them and no check reads them (§10, VM-1928); allow_all also opens workflow.* and owner-only routes/actions except the owner-only capabilities (§10, VM-290; never controllers.*, host_root_setup); config changes a preset allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
 attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
@@ -3183,31 +3183,55 @@ event's `data.placement`.
   controller transcript carries it; only the owner reads it (`GET /inbox/:id/secret`, the inbox's "Show the line"),
   and it is deleted when the item closes (answered, resolved or expired). Project controllers and runs get 403, also
   under `allow_all` (both routes and the secret read stay on the never-list).
-- **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
-  owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
-  the global config for the global controller — the controller also passes owner-only API routes and the opened inline
-  owner checks, as the owner would. A project controller stays confined: owner-only routes only for calls that target
-  its own project. Opened inline checks: repo add/update with a provider remote, a credential or mirrors (the repo
-  gets provider access like the owner's), project create with a git provider or repo credentials/mirrors, global
-  schedules (global controller), starting a run anyway (`force`). **Never**, even with the switch on (shared
-  `ALLOW_ALL_NEVER_TAGS`/`ALLOW_ALL_NEVER_OPS`): routes tagged `auth`, `tokens`, `secrets`, `accounts`, `terminals`,
-  `browsers`, `push`, `preferences`; the danger switches (`setDangerSwitch`, `controllers.*`), `host_root_setup` and
-  the node's full-access settings (decision 67); wiping node accounts; provisioning and join tokens (root on new
-  machines); the owner's conversation with sessions (take over/release, controller and chat messages, `inputRun`,
-  editing others' queued inputs); pasting secret values; anything that writes as the owner (task/memory `source`
-  stays `controller`, inbox answers stay the controller's). Destructive calls keep the 409 `confirmation_required`
-  flow unless `controllers.allow_approvals` is on too. Run, node and join tokens never get it. Every call or action the
-  switch allowed is audited as event `controller.allow_all` (`summary` ends `(controller under allow_all)`,
-  `data.switch`, `data.operation`, `data.target_project`), config changes as `config.changed` with `data.under_switch`.
-  Under the switch the vibem MCP `tools/list` (HTTP endpoint) of a controller also lists the opened tools; the stdio
-  server lists by token scope only (calls still go through the API). Routes outside the registry (WebSocket, git
-  smart-HTTP proxy, `/metrics`) are not opened. Tests: `packages/master/test/allow-all-routes.test.ts`.
+- **Danger switches are permission presets** (task VM-1928, part 2 of VM-1754; decision 51, VM-264/VM-290 kept as
+  rules): `allow_approvals`, `allow_security_changes` and `allow_all` are named, time-boxed presets over
+  `permissions.<role>` (§12 "Permissions"). Turning one on (owner password, `POST /config/danger`, `vibem config
+  danger on <switch>`, Settings › Danger zone; default 60 min, at most 7 days — "until turned off" is that longest
+  window, a preset always reverts) writes, in the same layer and the same audited write, `allow` keys with a
+  `permissions_until` of the switch's expiry: on the global layer for `project_controller` and `global_controller`, on
+  a project layer for that project's controller only. Turning it off, an owner patch clearing `controllers.<switch>`
+  and the 30 s sweep at its expiry remove them (an expired key stops counting at once anyway). `controllers.<switch>`
+  and `<switch>_until` stay as the preset's marker (banner, `GET /config/danger`, the rights table's source) and name
+  its keys: same layer, `allow`, expiry equal to the marker's. A capability the layer already sets for the role (exact
+  key, group wildcard or `*`) is left as the owner set it; two presets granting one capability keep it until the later
+  expiry. Enforcement reads only permissions — the route guard (an explicit allow opens a route past its scope), the
+  inline owner checks, the config service and the inbox service; no check reads the switches. What each grants:
+  `allow_approvals` → `inbox.approve`, `safety.gate_approve`; `allow_security_changes` → `config.write_security`,
+  `safety.gates_edit`, `safety.approval_channels`; `allow_all` → those three, `config.write_workflow` (`workflow.*`),
+  the inline checks it opened (`repos.edit`: repo credentials, mirrors and remotes; `runs.start`: start anyway with
+  `force`; `projects.delete_own`: deleting a project it did not create; global controller also `schedules.edit`:
+  global schedules, `projects.create`: projects with a git provider or repo credentials) and the capability of every
+  owner-only route off the never-list (`allowAllOpens`; every such route has one: `repos.admin`, `repos.known_hosts`,
+  `integrations.create`, `runs.chat_requests`, `inbox.triage`, `inbox.needs_me`, `tasks.lookup`, `tasks.gate_report`,
+  `tasks.quarantine`, `projects.export`/`trash`/`admin`/`promote`, `system.backups`/`admin`, `config.transfer`, …); a
+  project controller gets only capabilities whose owner-only routes all name a project object in their path, so the
+  route guard keeps it in its own project. `allow_all` and `allow_approvals` on together add
+  `safety.skip_confirmations` (destructive calls without the 409 `confirmation_required`, until the earlier expiry);
+  otherwise destructive calls keep the confirmation flow. **Never**, by any preset or layer: the owner-only
+  capabilities (catalog `ownerOnly`, §12) — sign-in, sessions and the password (`owner.sessions`), API tokens
+  (`tokens.manage`), secret values and the vault (`secrets.*`, `inbox.secret_answer`), provider accounts (`accounts.*`,
+  wiping node accounts), owner shells and browsers (`owner.terminals`, `owner.browsers`), the owner's devices,
+  notification tests and preferences (`owner.devices`, `owner.preferences`), provisioning (`owner.provisioning`,
+  `nodes.join`), the owner's conversation with sessions (`owner.conversation`) and the danger switches
+  (`safety.danger_switches`, `controllers.*`); also `host_root_setup`, full access and `permissions*` (strict owner
+  keys), pasting secret values, writing as the owner. Run, node and join tokens never get a preset. Every owner-only
+  call or action a preset's key let through is audited as `controller.allow_all` (`summary` ends `(controller under
+  allow_all)`, `data.switch`, `data.operation`, `data.target_project`), config changes as `config.changed` with
+  `data.under_switch` naming the preset. The vibem MCP `tools/list` of a controller lists the opened tools while
+  `allow_all` is on; the API decides each call. Routes outside the registry (WebSocket, git smart-HTTP proxy,
+  `/metrics`) are not opened. Differences from the switches before VM-1928: a project layer's switch no longer lets
+  the global controller write that project's security keys (the global preset does); a project controller no longer
+  gets an owner-only route that names its project only in `?project=` or the body (none it needs). Tests:
+  `packages/master/src/auth/presets.test.ts`, `packages/master/test/scope-matrix.test.ts` ("allow_all preset × route":
+  the preset opens exactly the routes the switch opened; "never-list × a layer allowing everything"),
+  `packages/master/test/allow-all-routes.test.ts`, `packages/master/test/danger.test.ts`.
 - **Danger mode** (`controllers.danger_mode`, owner request 2026-12-02, epic VM-457; the switch is task VM-471): the
   global controller acts as the owner on a host. Owner only (`POST /config/danger` with the password, `vibem danger
   on --for 2h [--node <node>] < password` / `off`, Settings › Danger zone), global layer only, always timed — default
   2 h, at most 24 h, never "until turned off" — with its host node (`controllers.danger_mode_node`, null = the master's
-  host); a plain config patch never turns it on or picks the node. While on it implies `allow_all` for the global
-  controller (not for project controllers), for the same window. The shell's red banner names the host and the time
+  host); a plain config patch never turns it on or picks the node. While on it opens to the global controller what
+  `allow_all` opened (not to project controllers), for the same window, by its own path (not a preset; VM-1929 trims
+  danger mode). The shell's red banner names the host and the time
   left with **Stop now**, and the global controller chat shows the same strip. Events `danger.started {until, node}` and
   `danger.ended {reason: off|expired}` (the 30 s sweep) beside `config.changed`. Owner-equivalent grant (task VM-472):
   while on, the global controller passes owner-only routes like the owner — only sign-in/sessions (`auth`), API tokens
@@ -3867,7 +3891,7 @@ routing stays in Settings.
 - Moving the vault (task VM-1481): the owner exports every vault secret (values, project scopes by id and slug) into
   one file encrypted with a key scrypt derives from a passphrase (AES-256-GCM, the readable header as additional
   data) and imports it on another master (`POST /secrets/export|import`, `vibem secret export|import`, Settings ›
-  Secrets). Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal; runs and
+  Secrets). Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal (owner-only capabilities, VM-1928); runs and
   controllers get 403. Both are audited (`secret.exported`, `secret.imported`: names only). The file is not an
   artifact and is never shown in a chat; the master keeps neither the passphrase nor the file.
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
@@ -3948,9 +3972,10 @@ routing stays in Settings.
   or automation and an automation's inline secret value (`secrets.write`), a node's owner-only runtime switches
   (`nodes.update`), root commands on a node (`nodes.host_exec`: deny refuses them even to the global controller, allow
   opens them to a role let onto the route by `nodes.exec`; the owner still confirms each controller call), and the
-  `allow_all`-opened checks — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields of a new
-  project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`); there an
-  explicit deny closes them under `allow_all` too. Capabilities that no API check can decide carry the reason in the
+  checks the `allow_all` preset opens — repo credentials, mirrors and remote changes (`repos.edit`), restricted fields
+  of a new project (`projects.create`), a forced run start (`runs.start`), a global schedule (`schedules.edit`),
+  deleting a project it did not create (`projects.delete_own`); an explicit deny of the layer stays (the preset never
+  overwrites the owner's own value). Capabilities that no API check can decide carry the reason in the
   catalog (`unenforced`, shown in Settings › Permissions): `git.commit` (local to the checkout), `git.force` (runs do not push themselves until VM-806),
   `accounts.use` and `secrets.use` (given to the session at start), `secrets.read_value` (no API returns a value) and
   `safety.gate_approve` (decided by `inbox.approve`).
@@ -3972,18 +3997,22 @@ routing stays in Settings.
   value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
   grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
   no git push) replace a role's document of the layer. Phones show one role at a time.
-  **Rights table with sources** (task VM-1927, part 1 of VM-1754; view only, enforcement unchanged): besides the
-  layers, the danger switches widen a controller role today. `GET /permissions` names it per entry as `widened_by
-  {switch, layer, until}` when a switch that is on now (and before its `*_until`) opens a capability the entry's
-  shipped default does not allow (an explicit layer value decides before any switch): `allow_approvals` →
-  `inbox.approve`, `safety.gate_approve`; `allow_security_changes` → `config.write_security`, `safety.gates_edit`;
-  `allow_all` → those two plus the capabilities of owner-only routes its never-list lets through (a project
-  controller's: the `/projects/:id` routes of its project); danger mode (global controller only) → the same by
-  danger mode's never-list. The global controller reads the global config, a project controller its project's
-  effective config (`layer` says which one turned the switch on); runs never get one. Settings › Permissions › Sources
-  and `vibem permissions show --table` show one table role × capability where each cell is the value in effect, its
-  source (shipped default, global or project layer with key, or the switch) and its expiry; the matrix marks a cell a
-  switch opens (⚡). Part 2 (VM-1754) moves the switches onto permissions. Every run's prompt carries a
+  **Rights table with sources** (task VM-1927, part 1 of VM-1754; VM-1928): `GET /permissions` names per controller
+  entry the danger preset whose key decides it as `widened_by {switch, layer, until}` (the entry itself is `allow`
+  from that layer with the preset's expiry, §10 "Danger switches are permission presets"), and danger mode (global
+  controller only, its own path until VM-1929) where it opens a shipped default that is not `allow`; runs never get
+  one. Owner-only capabilities carry `owner_only: true`. Settings › Permissions › Sources and `vibem permissions show
+  --table` show one table role × capability where each cell is the value in effect, its source (shipped default,
+  global or project layer with key, set by a preset) and its expiry; the matrix marks a preset's cell (⚡) and
+  disables owner-only cells.
+  **Owner-only capabilities** (task VM-1928): catalog entries with `ownerOnly` keep their shipped value whatever a
+  layer says (`*: allow` included) — the never-list of the presets (§10): `owner.sessions`, `owner.terminals`,
+  `owner.browsers`, `owner.devices`, `owner.preferences`, `owner.conversation`, `owner.provisioning`, `tokens.manage`,
+  `secrets.write`, `secrets.read_value`, `inbox.secret_answer`, `accounts.edit`, `accounts.read` and `nodes.join` (the
+  last two the global controller's standing scope, nobody else's), `safety.danger_switches`. Explicit grants of them
+  stored before VM-1928 stop counting. Database maintenance routes (`database`) stay unmapped: owner, and the global
+  controller in danger mode. `nodes.exec` stays grantable by a layer (the global controller's standing scope; no
+  preset grants it). Every run's prompt carries a
   generated "Your permissions" section (task VM-902) right after the harness (stable part, run context section
   `permissions`): what its role may do, must ask for (with the 409 confirmation repeat) and may not do (runs file a
   controller request for a missing right, controllers tell the owner; VM-924), grouped by

@@ -360,6 +360,24 @@ describe('danger switches (task 319)', () => {
   });
 });
 
+describe('switches on before the presets (VM-1928)', () => {
+  it('the sweep writes the missing preset keys of a switch that is on once', async () => {
+    const until = new Date(nowMs + 60 * 60_000).toISOString();
+    mdb.repos.config.put({ controllers: { allow_approvals: true, allow_approvals_until: until } } as never);
+    const svc = new ConfigService({ db: mdb, now: () => nowMs });
+    svc.revertExpiredDanger();
+    type Layer = {
+      permissions?: { project_controller?: { inbox?: { approve?: string } } };
+      permissions_until?: { global_controller?: Record<string, string> };
+    };
+    const data = (await call<{ data: Layer }>('GET', '/config')).body.data;
+    expect(data.permissions?.project_controller?.inbox?.approve).toBe('allow');
+    expect(data.permissions_until?.global_controller?.['inbox.approve']).toBe(until);
+    const item = await approval();
+    expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, ctl)).status).toBe(200);
+  });
+});
+
 describe('danger mode (task VM-471)', () => {
   it('owner only, global only, timed ≤ 24 h (default 2 h), with its host node; events danger.started/ended', async () => {
     const node = mdb.repos.nodes.create({ name: 'pi5-master', arch: 'arm64' });

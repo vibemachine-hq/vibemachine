@@ -1061,8 +1061,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.allow_approvals': {
       label: 'Controllers may approve gated actions',
       description:
-        'Danger switch: lets controllers answer approvals of gated actions (deploys, publishing, deleting data) ' +
-        'without you. Only turned on with your password and auto-reverts; use it only for a short, supervised session.',
+        'Danger preset: lets controllers answer approvals of gated actions (deploys, publishing, deleting data) ' +
+        'without you, as permissions that expire with it (Permissions shows them). Only turned on with your password ' +
+        'and auto-reverts; use it only for a short, supervised session.',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1070,8 +1071,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.allow_approvals_until': {
       label: 'Controller approvals until',
       description:
-        'When the controller-approvals danger switch turns itself off again. Empty = it stays on until you turn it ' +
-        'off.',
+        'When the controller-approvals danger preset and its permissions turn themselves off again (at most 7 days).',
       control: { kind: 'datetime' },
       risk: 'careful',
       effect: 'immediate',
@@ -1080,8 +1080,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.allow_security_changes': {
       label: 'Controllers may change security settings',
       description:
-        'Danger switch: lets controllers change security keys (network, container user, runtime, gates, ' +
-        'notifications, Docker in runs). Only turned on with your password and auto-reverts.',
+        'Danger preset: lets controllers change security keys (network, container user, runtime, gates, ' +
+        'notifications, Docker in runs), as permissions that expire with it. Only turned on with your password and ' +
+        'auto-reverts.',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1089,7 +1090,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.allow_security_changes_until': {
       label: 'Controller security changes until',
       description:
-        'When the security-changes danger switch turns itself off again. Empty = it stays on until you turn it off.',
+        'When the security-changes danger preset and its permissions turn themselves off again (at most 7 days).',
       control: { kind: 'datetime' },
       risk: 'careful',
       effect: 'immediate',
@@ -1098,9 +1099,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.allow_all': {
       label: 'Controllers may do everything',
       description:
-        'Danger switch: lets controllers change every owner-only setting — parallel lanes and the security keys ' +
-        'included — except the danger switches themselves and the host root setup. Only turned on with your ' +
-        'password and auto-reverts.',
+        'Danger preset: lets controllers change every owner-only setting and make owner-only calls — workflow and ' +
+        'the security keys included — as permissions that expire with it; never the danger switches, the host root ' +
+        'setup, tokens, secrets, accounts or your own session. Only turned on with your password and auto-reverts.',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1108,7 +1109,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.allow_all_until': {
       label: 'Controllers may do everything until',
       description:
-        'When the allow-everything danger switch turns itself off again. Empty = it stays on until you turn it off.',
+        'When the allow-everything danger preset and its permissions turn themselves off again (at most 7 days).',
       control: { kind: 'datetime' },
       risk: 'careful',
       effect: 'immediate',

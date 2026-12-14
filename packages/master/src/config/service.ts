@@ -52,7 +52,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { askApproved } from '../auth/ask-context.js';
 import { AskRequired } from '../auth/permissions.js';
-import { isPresetSwitch, PRESET_MAX_MINUTES, syncPresetKeys } from '../auth/presets.js';
+import { isPresetSwitch, PRESET_MAX_MINUTES, presetKeysMissing, syncPresetKeys } from '../auth/presets.js';
 import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
 import { checkRefs, danglingRefs, type ConfigRef, type DanglingRef } from './refs.js';
 
@@ -1083,7 +1083,31 @@ export class ConfigService {
         count++;
       }
     }
+    this.writeMissingPresetKeys(nowMs);
     return count;
+  }
+
+  /**
+   * A switch that was on before VM-1928 has no preset keys: its permissions are written once, audited as
+   * `permissions.changed` by `system` (the owner turned it on with the password then).
+   */
+  private writeMissingPresetKeys(nowMs: number): void {
+    const fill = (data: JsonObject, layer: 'global' | 'project'): JsonObject | null => {
+      if (!presetKeysMissing(data, nowMs)) return null;
+      const next = syncPresetKeys(data, data, layer, nowMs);
+      if (next === data) return null;
+      return {
+        permissions: replaceDoc(data.permissions, next.permissions),
+        permissions_until: replaceDoc(data.permissions_until, next.permissions_until),
+      };
+    };
+    const confirmed = { confirmDanger: true };
+    const g = fill(this.globalData(), 'global');
+    if (g) this.patchGlobal(g, 'system', undefined, {}, { owner: true }, undefined, confirmed);
+    for (const p of this.repos.projects.list()) {
+      const patch = fill(p.config_overrides, 'project');
+      if (patch) this.patchProject(p, patch, 'system', undefined, {}, { owner: true }, undefined, confirmed);
+    }
   }
 
   /** Validates a layer on its own and as part of the effective config (400 with dotted paths). */
@@ -1157,6 +1181,24 @@ function withNotes(
   deprecated: NonNullable<ConfigDocument['deprecated']>,
 ): ConfigDocument {
   return { ...doc, ...(warnings.length ? { warnings } : {}), ...(deprecated.length ? { deprecated } : {}) };
+}
+
+/** The merge patch that turns a two-level document (`permissions`, `permissions_until`) from `before` into `after`. */
+function replaceDoc(before: unknown, after: unknown): JsonObject {
+  const b = (before ?? {}) as Record<string, Record<string, unknown>>;
+  const a = (after ?? {}) as Record<string, Record<string, unknown>>;
+  const out: JsonObject = {};
+  for (const role of new Set([...Object.keys(b), ...Object.keys(a)])) {
+    if (!(role in a)) {
+      out[role] = null;
+      continue;
+    }
+    const inner: JsonObject = {};
+    for (const k of Object.keys(b[role] ?? {})) if (!(k in a[role]!)) inner[k] = null;
+    Object.assign(inner, structuredClone(a[role]));
+    out[role] = inner;
+  }
+  return out;
 }
 
 function withActor([patch, change]: [JsonObject, DangerChange]) {
