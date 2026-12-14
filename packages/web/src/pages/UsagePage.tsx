@@ -365,7 +365,7 @@ export function UsagePage() {
           aria-label="Project"
           value={project ?? ''}
           onChange={(e) => set('project', e.target.value || null)}
-          className="h-8 w-[240px] max-w-full min-w-0 truncate rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx md:ml-auto"
+          className="h-8 w-[240px] max-w-full min-w-0 truncate rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:ml-auto"
         >
           <option value="">All projects</option>
           {projects.map((p) => (
