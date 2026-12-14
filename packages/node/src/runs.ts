@@ -3108,6 +3108,8 @@ export class RunExecutor {
     let lease: AccountLease | undefined;
     /** Host path of the session's CODEX_HOME (task 540), when the node knows it. */
     let codexHome: string | undefined;
+    /** The Codex rollout poll (VM-1984): stopped when the session ends, also when the run fails on the way. */
+    let rolloutTimer: NodeJS.Timeout | undefined;
     const tally: Tally = {};
     let ws: PreparedWorkspace | undefined;
     let credentials: GitCredentials | undefined;
@@ -3826,6 +3828,7 @@ export class RunExecutor {
         });
         const timer = setInterval(() => void tail.poll(), this.opts.codexRolloutPollMs ?? 30_000);
         timer.unref?.();
+        rolloutTimer = timer;
         rollout = { tail, timer };
       };
       followRollout();
@@ -4089,6 +4092,7 @@ export class RunExecutor {
         : { ...before, outcome: 'failed', reason: message.slice(0, 2000) };
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
+      clearInterval(rolloutTimer);
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
       if (open) done(exit.outcome === 'failed' ? 'failed' : 'warn', { output: exit.reason });
       if (entry.timer) clearTimeout(entry.timer);
