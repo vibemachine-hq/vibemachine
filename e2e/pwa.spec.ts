@@ -4,14 +4,10 @@
  * install. A push message is delivered into the real service worker through DevTools (headless Chromium has no push
  * service): the notification it shows carries the master's payload and deep-links to the inbox item. What stays for
  * the owner's devices: a real push service (FCM / Mozilla / Apple) delivering to a phone and the install itself.
- * Share target (VM-1780): a share is simulated by the POST the browser makes for it (a multipart form submitted to
- * `/share`, which the service worker takes) — the share sheet of the phone's OS stays for the owner's devices.
  */
 import { expect, loadMs, test, type Page } from './fixtures.js';
 
 const base = () => process.env.VIBEM_E2E_BASE!;
-/** A 1×1 PNG (the shared screenshot, VM-1780). */
-const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='; // secret-scan: allow (fake)
 
 async function controlled(page: Page): Promise<void> {
   await page.goto(`${base()}/`);
@@ -163,103 +159,5 @@ test('pwa: install and push', async ({ page, browser }) => {
     ]);
     expect(new URL(page.url()).pathname).toBe('/inbox');
     await expect(page.getByText(item.title).locator('visible=true').first()).toBeVisible();
-  });
-
-  await test.step('PWA: a share (text, link, screenshot) becomes a backlog task draft with the file, or a controller message (VM-1780)', async () => {
-    const ctx = await browser.newContext({ storageState: process.env.VIBEM_E2E_STATE! });
-    try {
-      const p = await ctx.newPage();
-      await controlled(p);
-      const cdp = await ctx.newCDPSession(p);
-      const manifest = (await cdp.send('Page.getAppManifest')) as { parsed?: { share_target?: { action: string } } };
-      // Older Chromium may leave share_target out of `parsed`; the manifest file itself must carry it.
-      const raw = (await (await p.request.get(`${base()}/manifest.webmanifest`)).json()) as {
-        share_target: { action: string; method: string; params: { files: { accept: string[] }[] } };
-      };
-      expect(raw.share_target).toMatchObject({ action: '/share', method: 'POST' });
-      expect(raw.share_target.params.files[0]!.accept).toContain('image/*');
-      if (manifest.parsed?.share_target) expect(manifest.parsed.share_target.action).toContain('/share');
-
-      // What the browser sends for a share: a multipart POST navigation to the action.
-      const share = (text: string) =>
-        p.evaluate(
-          ([text, png]) => {
-            const form = document.createElement('form');
-            form.method = 'POST';
-            form.action = '/share';
-            form.enctype = 'multipart/form-data';
-            const field = (name: string, value: string) => {
-              const input = document.createElement('input');
-              input.name = name;
-              input.value = value;
-              form.append(input);
-            };
-            field('title', '');
-            field('text', text);
-            field('url', 'https://shop.example.com/cart');
-            const files = document.createElement('input');
-            files.type = 'file';
-            files.name = 'files';
-            const dt = new DataTransfer();
-            const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
-            dt.items.add(new File([bytes], 'checkout.png', { type: 'image/png' }));
-            files.files = dt.files;
-            form.append(files);
-            document.body.append(form);
-            form.submit();
-          },
-          [text, PNG] as const,
-        );
-
-      await share('Checkout total is wrong after a coupon\nSteps in the screenshot');
-      await p.waitForURL((u) => u.pathname === '/share' && !!u.searchParams.get('id'));
-      await expect(p.getByRole('heading', { name: 'Share to VibeMachine' })).toBeVisible();
-      await expect(p.getByLabel('Title')).toHaveValue('Checkout total is wrong after a coupon');
-      await expect(p.getByText('1 shared file attached.')).toBeVisible();
-      const shared = p.url();
-      await expect(p.getByText('checkout.png').first()).toBeVisible();
-      await p.getByLabel('Project').selectOption({ label: 'Shop' });
-      await p.getByRole('button', { name: 'Create task draft' }).click();
-      await p.waitForURL((u) => u.pathname === '/projects/shop/board' && !!u.searchParams.get('task'));
-      const key = new URL(p.url()).searchParams.get('task')!;
-      const task = (await (await p.request.get(`${base()}/api/v1/tasks/${key}`)).json()) as {
-        id: string;
-        status: string;
-        title: string;
-        description: string;
-      };
-      expect(task).toMatchObject({ status: 'backlog', title: 'Checkout total is wrong after a coupon' });
-      expect(task.description).toContain('https://shop.example.com/cart');
-      const files = (await (await p.request.get(`${base()}/api/v1/tasks/${task.id}/attachments`)).json()) as {
-        items: { name: string; mime: string }[];
-      };
-      expect(files.items.map((f) => f.mime)).toEqual(['image/png']);
-      expect(files.items[0]!.name).toContain('checkout');
-      // Sent: the share is gone, its page says so.
-      await p.goto(shared);
-      await expect(p.getByRole('heading', { name: 'Nothing to share' })).toBeVisible();
-
-      // The controller message: its request carries the text, the link and the file (answered here — no session).
-      const said: { text: string; attachments?: { name: string }[] }[] = [];
-      await ctx.route(/\/api\/v1\/projects\/[^/]+\/controller$/, async (route) => {
-        if (route.request().method() !== 'POST') return route.fallback();
-        said.push(route.request().postDataJSON() as (typeof said)[number]);
-        await route.fulfill({ json: { id: '01JRUN0000000000000000SHARE', mode: 'controller', status: 'running' } });
-      });
-      await share('Please look at the coupon flow');
-      await p.waitForURL((u) => u.pathname === '/share' && !!u.searchParams.get('id'));
-      await p.getByLabel('Project').selectOption({ label: 'Shop' });
-      await p.getByRole('radio', { name: 'Message to the controller' }).click();
-      await expect(p.getByLabel('Message')).toHaveValue(
-        'Please look at the coupon flow\n\nhttps://shop.example.com/cart',
-      );
-      await p.getByRole('button', { name: 'Send to controller' }).click();
-      await p.waitForURL((u) => u.pathname === '/projects/shop/controller');
-      expect(said).toHaveLength(1);
-      expect(said[0]!.text).toContain('Please look at the coupon flow');
-      expect(said[0]!.attachments?.map((a) => a.name)).toEqual([expect.stringContaining('checkout')]);
-    } finally {
-      await ctx.close();
-    }
   });
 });

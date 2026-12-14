@@ -3,8 +3,6 @@
  * outside `/api/`. Files that exist are sent as they are (hashed `assets/*` cached for a year); every other path gets
  * `index.html` so client-side routes (`/projects/x/board`) load on refresh. The UI needs no auth to load: it asks
  * `/api/v1/auth/me` and shows login or setup. No dependency: a few lines of `fs` instead of a static plugin.
- * `POST /share` (VM-1780) is the PWA's share target: the service worker takes it; one that reaches the master (no
- * service worker running yet) is not read and gets a redirect to the Share page, which says to share again.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
@@ -79,12 +77,6 @@ export function registerWebUi(app: FastifyInstance, root: string, apiPrefix: str
       .type(TYPES[extname(path)] ?? 'application/octet-stream')
       .send(body);
   };
-  // The share target's POST when no service worker caught it: the body (a multipart share) is left unread.
-  void app.register(async (scope) => {
-    scope.removeAllContentTypeParsers();
-    scope.addContentTypeParser('*', (_request, _payload, done) => done(null, undefined));
-    scope.post('/share', async (_request, reply) => reply.code(303).header('location', '/share?missed=1').send());
-  });
   app.get('/*', async (request, reply) => {
     const url = request.url.split('?')[0] ?? '/';
     if (url === apiPrefix || url.startsWith(`${apiPrefix}/`) || url.startsWith('/api/')) {
