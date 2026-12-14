@@ -623,7 +623,8 @@ describe('global settings (task 326)', () => {
   it('API tokens: owner and controller tokens, system tokens hidden', () => {
     const html = render('/settings?section=tokens');
     expect(html).toContain('laptop CLI');
-    expect(html).toContain('controller · shop');
+    expect(html).toContain('Controller of Shop');
+    expect(html).not.toContain('controller · shop');
     expect(html).not.toContain('run-token');
     // Table columns and the header action (task 386); the scope picker lives in the Create token dialog.
     expect(html).toContain('Last used');
