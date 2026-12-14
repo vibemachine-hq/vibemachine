@@ -377,12 +377,11 @@ describe('integrations model (VM-1037)', () => {
       'Add a secret store',
       'Add an MCP server',
     ]);
-    expect(['repo_host', 'registry', 'issue_sources', 'notify', 'ai', 'deploy'].map(roleLabel)).toEqual([
+    expect(['repo_host', 'registry', 'issue_sources', 'notify', 'deploy'].map(roleLabel)).toEqual([
       'Git',
       'Registry',
       'Trackers',
       'Notifications',
-      'AI',
       'Deploy',
     ]);
     expect(roleLabel('some_future_role')).toBe('some future role');

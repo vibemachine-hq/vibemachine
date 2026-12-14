@@ -32,6 +32,7 @@ import { holdInView } from '../../ui/scroll.js';
 import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { settingHome } from '../../ui/settingHomes.js';
 import { useSimple } from '../../ui/uiMode.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
 import { useStorageUseHints } from './StorageUse.js';
@@ -176,6 +177,8 @@ export function groupRows(
     const m = metaOf(r.path);
     // A dedicated section's key shows here only when a subgroup lists it (VM-1646).
     if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
+    // Integration roles and issue intake are edited on the Integrations page (VM-1757).
+    if (settingHome(r.path)) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
     if (advanced || m?.basic || g === COLLAPSED_GROUP) slot.shown.push(r);
@@ -227,6 +230,8 @@ export function SettingsGroups({
   // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
   // A per-mode group's default (`network.default.allow`, VM-1923) is a setting too: the folded row the page shows.
   const targetMeta = target ? settingMeta(target) : undefined;
+  // A key edited on the Integrations page (VM-1757): a note links there instead of a row.
+  const targetHome = target ? settingHome(target) : null;
   const unknownTarget =
     !!target &&
     rows.length > 0 &&
@@ -234,10 +239,12 @@ export function SettingsGroups({
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
   // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
-  const targetCollapsed = !!target && !unknownTarget && (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
+  const targetCollapsed =
+    !!target && !unknownTarget && !targetHome && (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
   const targetHidden =
     !!target &&
     !unknownTarget &&
+    !targetHome &&
     !targetCollapsed &&
     !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
@@ -375,6 +382,21 @@ export function SettingsGroups({
           </span>
         </div>
       )}
+      {targetHome ? (
+        <p role="status" className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-2.5 text-[13px] text-tx2">
+          {`${targetMeta?.label ?? target} is edited `}
+          {layer === 'project' ? (
+            <Link className="text-blue hover:underline" to={sectionHref(targetHome.project)}>
+              in this project's Integrations section
+            </Link>
+          ) : (
+            <Link className="text-blue hover:underline" to={targetHome.global}>
+              on the Integrations page
+            </Link>
+          )}
+          .
+        </p>
+      ) : null}
       {unknownTarget ? (
         <div
           role="status"

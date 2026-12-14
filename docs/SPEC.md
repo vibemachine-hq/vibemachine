@@ -7750,8 +7750,14 @@ like `notifications.*`: a controller that could re-point a role could route code
 | `registry` | registry | name or null (= none); default `builtin` | the retired `registry.*` (§17.40; moved by VM-1695) |
 | `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
 | `notify` | notify | list of names | the rows of the notification table `notifications.routes` (§11, VM-1734) |
-| `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; the account priority keeps the order (§9) |
 | `deploy` | deploy | name or null | the deploy integration offered to new pipeline steps (§17.45.2); environments are gone (VM-991) |
+- AI integrations have no role (VM-1757): the former `ai` role was never read when a run got its account — the
+  account priority and each account's allowed projects decide (§9). The config sweep drops a stored
+  `integrations.roles.ai` with a notice; every enabled AI integration allowed for a project serves its runs.
+- Where they are edited (VM-1757): the global value of each role is "Used for" on the card of an integration of its
+  kind (Integrations page; a single role moves to the checked integration, unchecking leaves it unset); a project's own
+  choice is in its Settings › Integrations. The issue intake (`integrations.issue_intake.*`) is on the Trackers tab and
+  in the project's Integrations section. Neither is a row of the settings groups any more.
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.

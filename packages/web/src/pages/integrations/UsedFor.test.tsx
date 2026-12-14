@@ -1,0 +1,74 @@
+// "Used for" on integration cards (task VM-1757): which global roles a card offers and what a check writes.
+import type { ConfigDocument } from '@vibem/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { renderToString } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { heldBy, holds, nextRoleValue, rolePatch, rolesFor, UsedFor } from './UsedFor.js';
+
+const doc = (roles: Record<string, unknown>): ConfigDocument => ({
+  layer: 'global',
+  project_id: null,
+  data: {},
+  version: 3,
+  updated_at: null,
+  effective: { integrations: { roles } },
+});
+const card = (entry: { name: string; kinds: string[]; enabled: boolean }, roles: Record<string, unknown>) =>
+  renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <UsedFor entry={entry as never} config={doc(roles)} />
+    </QueryClientProvider>,
+  );
+
+describe('UsedFor (VM-1757)', () => {
+  it('offers the roles of the card kinds; ai and secrets have none', () => {
+    expect(rolesFor(['git'])).toEqual(['repo_host']);
+    expect(rolesFor(['git', 'registry', 'tracker'])).toEqual(['repo_host', 'registry', 'issue_sources']);
+    expect(rolesFor(['notify'])).toEqual(['notify']);
+    expect(rolesFor(['deploy'])).toEqual(['deploy']);
+    expect(rolesFor(['ai'])).toEqual([]);
+    expect(rolesFor(['secrets', 'mcp'])).toEqual([]);
+  });
+
+  it('a single role takes the name or is unset; a list role adds or drops it', () => {
+    expect(nextRoleValue('registry', 'builtin', 'harbor', true)).toBe('harbor');
+    expect(nextRoleValue('registry', 'harbor', 'harbor', false)).toBeNull();
+    expect(nextRoleValue('notify', ['webpush'], 'ops', true)).toEqual(['webpush', 'ops']);
+    expect(nextRoleValue('notify', ['webpush', 'ops'], 'ops', false)).toEqual(['webpush']);
+    expect(nextRoleValue('issue_sources', undefined, 'jira', true)).toEqual(['jira']);
+    expect(holds(['a', 'b'], 'b')).toBe(true);
+    expect(holds('a', 'b')).toBe(false);
+    expect(heldBy('registry', 'builtin', 'harbor')).toBe('builtin');
+    expect(heldBy('registry', 'harbor', 'harbor')).toBeNull();
+    expect(heldBy('notify', ['webpush'], 'ops')).toBeNull();
+  });
+
+  it('an unset single role is written as an explicit null, not a reset to the default', () => {
+    expect(rolePatch('registry', null)).toEqual({ integrations: { roles: { registry: { $null: true } } } });
+    expect(rolePatch('notify', ['ops'])).toEqual({ integrations: { roles: { notify: ['ops'] } } });
+  });
+
+  it('renders a checkbox per role, checked where the global role names it', () => {
+    const html = card(
+      { name: 'gitea-lab', kinds: ['git', 'registry'], enabled: true },
+      { repo_host: 'gitea-lab', registry: 'builtin' },
+    );
+    expect(html).toContain('Used for');
+    expect(html).toContain('Repo host of new projects');
+    expect(html).toContain('Registry for project images');
+    expect(html.match(/<input[^>]*checked/g)).toHaveLength(1);
+    expect(html).toContain('Now: builtin; checking this replaces it.');
+  });
+
+  it('a disabled integration cannot take a role, but one it holds can be cleared', () => {
+    const off = card({ name: 'ops', kinds: ['notify'], enabled: false }, { notify: [] });
+    expect(off).toMatch(/<input[^>]*disabled/);
+    expect(off).toContain('Enable it to use it for this.');
+    const held = card({ name: 'ops', kinds: ['notify'], enabled: false }, { notify: ['ops'] });
+    expect(held).not.toMatch(/<input[^>]*disabled/);
+  });
+
+  it('renders nothing for a kind without roles', () => {
+    expect(card({ name: 'claude-max', kinds: ['ai'], enabled: true }, {})).toBe('');
+  });
+});

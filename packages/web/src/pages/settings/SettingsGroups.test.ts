@@ -83,6 +83,25 @@ describe('Advanced section (VM-1731)', () => {
     for (const p of internal) expect(groupOfKey(p)).toBe(COLLAPSED_GROUP);
   });
 
+  it('leaves out the integration roles and issue intake; the scans are under Safety (VM-1757)', () => {
+    const groups = groupRows(rows, true);
+    const all = groups.flatMap((g) => g.shown.map((r) => r.path));
+    expect(all.filter((p) => /^integrations\.(roles|issue_intake)\./.test(p))).toEqual([]);
+    expect(all).toContain('integrations.poll_seconds');
+    const safety = groups.find((g) => g.group === 'safety')!.shown.map((r) => r.path);
+    expect(safety).toEqual(
+      expect.arrayContaining([
+        'security.secret_scan',
+        'security.secret_scan_allow',
+        'security.vuln_scan',
+        'security.vuln_severity',
+        'security.vuln_report',
+      ]),
+    );
+    const advanced = groups.find((g) => g.group === COLLAPSED_GROUP)!.shown.map((r) => r.path);
+    expect(advanced.filter((p) => p.startsWith('security.'))).toEqual([]);
+  });
+
   it('places record leaves and unknown keys', () => {
     expect(groupOfKey('permissions_until.dev')).toBe(COLLAPSED_GROUP);
     expect(groupOfKey('schedule.timezone')).toBe('schedule');

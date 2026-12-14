@@ -1491,6 +1491,52 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
+    'settings: roles and issue intake on the Integrations page, scans under Safety (VM-1757)',
+    async () => {
+      const w = watch(page);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        // Advanced lists no role or intake key; the scans are rows of Safety and isolation.
+        await page.goto(`${base()}/settings?advanced=1`);
+        await settle(page);
+        const advanced = page.getByRole('region', { name: 'Advanced' });
+        await advanced.getByRole('button', { name: /internal tuning/ }).click();
+        for (const key of ['integrations.roles.repo_host', 'integrations.issue_intake.rules', 'security.vuln_scan'])
+          await expect(advanced.locator(`[data-setting="${key}"]`)).toHaveCount(0);
+        await expect(page.locator('[data-setting^="integrations.roles."]')).toHaveCount(0);
+        const safety = page.getByRole('region', { name: 'Safety and isolation' });
+        for (const key of ['security.secret_scan', 'security.vuln_scan', 'security.vuln_report'])
+          await expect(safety.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+        await safety.locator('[data-setting="security.secret_scan"]').scrollIntoViewIfNeeded();
+        await check(page, w, info, `vm1757-safety-scans-${width}`);
+        // An old deep link to a role says where it is edited now.
+        await page.goto(`${base()}/settings?setting=integrations.roles.registry`);
+        await settle(page);
+        await page.getByRole('link', { name: 'on the Integrations page' }).click();
+        await expect(page).toHaveURL(/\/integrations\/registry$/);
+        // The Trackers tab holds the issue intake.
+        await page.goto(`${base()}/integrations/trackers`);
+        await settle(page);
+        const intake = page.getByRole('region', { name: 'Issue intake' });
+        await expect(intake.locator('[data-setting="integrations.issue_intake.rules"]')).toHaveCount(1);
+        await expect(intake.locator('[data-setting="integrations.issue_intake.close_on_done"]')).toHaveCount(1);
+        await intake.scrollIntoViewIfNeeded();
+        await check(page, w, info, `vm1757-issue-intake-${width}`);
+        // A project edits its own intake in its Integrations section.
+        await page.goto(`${base()}/projects/shop/settings?section=integrations`);
+        await settle(page);
+        await expect(
+          page
+            .getByRole('region', { name: 'Issue intake' })
+            .locator('[data-setting="integrations.issue_intake.rules"]'),
+        ).toHaveCount(1);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+    },
+  );
+
+  await step(
+    page,
     'settings: a per-mode group shows its default and only the modes that differ (VM-1682)',
     async () => {
       const w = watch(page);

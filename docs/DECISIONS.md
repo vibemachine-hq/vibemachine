@@ -5600,3 +5600,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   it, never started it, and its review failed with "cannot review a task that is ready"); start already passed.
   `POST /tasks/:id/attachments` (`vibem task attach`) accepts a run token for its run's tasks and the tasks the run
   filed (`created_by: run:<id>`), so a research run attaches screenshots to the bugs it filed.
+- **2026-12-14 — Integration roles and issue intake leave the settings groups; the `ai` role is dropped; the scans move
+  to Safety (task VM-1757, owner request 2026-12-13, plan 01M9QW370NAVRZRD0N71HAPJ2Y).** The global value of each
+  integration role is "Used for" on the card of an integration of its kind (repo host of new projects, registry for
+  project images, issue source, notification channel, default deploy target); a project's own choice stays in its
+  Settings › Integrations. The issue intake rules sit on the Trackers tab (platform) and in the project's Integrations
+  section. `security.secret_scan*` and `security.vuln_*` move from Advanced to Safety and isolation. Keys and API are
+  unchanged except `integrations.roles.ai`: no code read it when a run got its account (the account priority and each
+  account's allowed projects decide), so it showed `[]` while Claude and Codex served every run. It is removed from the
+  schema; the config sweep drops a stored value with a notice, and an AI integration is usable by a project's runs
+  (ops, MCP for agents) when it is enabled and allowed for the project — what the empty role meant before (VM-1255).

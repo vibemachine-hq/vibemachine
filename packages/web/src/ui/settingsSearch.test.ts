@@ -34,6 +34,15 @@ describe('searchSettings', () => {
     expect(platformHref(key)).toBe('/settings?setting=cycle.max_hours');
     expect(projectHref(key, 'shop')).toBe('/projects/shop/settings?setting=cycle.max_hours');
     expect(platformHref({ kind: 'setting', id: 'mcp.dev' })).toBe('/integrations/mcp');
+    // VM-1757: roles and issue intake are edited on the Integrations page and the project's Integrations section.
+    expect(platformHref({ kind: 'setting', id: 'integrations.roles.registry' })).toBe('/integrations/registry');
+    expect(platformHref({ kind: 'setting', id: 'integrations.roles.notify' })).toBe('/integrations/notifications');
+    expect(platformHref({ kind: 'setting', id: 'integrations.issue_intake.rules' })).toBe(
+      '/integrations/trackers#issue-intake',
+    );
+    expect(projectHref({ kind: 'setting', id: 'integrations.issue_intake.rules' }, 'shop')).toBe(
+      '/projects/shop/settings?section=integrations',
+    );
     expect(projectHref({ kind: 'setting', id: 'prompt_builder.dev.max_tasks' }, 'shop')).toBe(
       '/projects/shop/settings?section=prompts',
     );

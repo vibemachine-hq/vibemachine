@@ -7,6 +7,7 @@
  */
 import { GLOBAL_ONLY_SWITCHES, SETTING_GROUPS, settingsIndex } from '@vibem/shared';
 import { displayValue } from './config.js';
+import { settingHome } from './settingHomes.js';
 
 export interface SettingHit {
   kind: 'setting' | 'section';
@@ -160,6 +161,8 @@ export function searchSettings(
 /** Link to a hit on the platform Settings page. */
 export function platformHref(hit: Pick<SettingHit, 'kind' | 'id'>): string {
   if (hit.kind === 'section') return MOVED_SECTIONS[hit.id] ?? `/settings/${hit.id}`;
+  const home = settingHome(hit.id);
+  if (home) return home.global;
   const section = sectionOf(hit.id);
   if (section) return MOVED_SECTIONS[section] ?? `/settings/${section}`;
   return `/settings?setting=${encodeURIComponent(hit.id)}`;
@@ -175,6 +178,8 @@ export function projectHref(hit: Pick<SettingHit, 'kind' | 'id'>, slug: string):
     const s = SETTINGS_SECTIONS.find((x) => x.key === hit.id)?.project;
     return s ? `${base}?section=${s}` : null;
   }
+  const home = settingHome(hit.id);
+  if (home) return `${base}?section=${home.project}`;
   const section = sectionOf(hit.id);
   return section ? `${base}?section=${section}` : `${base}?setting=${encodeURIComponent(hit.id)}`;
 }

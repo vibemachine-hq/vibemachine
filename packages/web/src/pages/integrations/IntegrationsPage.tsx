@@ -37,6 +37,7 @@ import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
 import { PermissionsList } from './PermissionsList.js';
+import { UsedFor } from './UsedFor.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
   addedNotify,
@@ -210,6 +211,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                   projects={projects}
                   usedBy={usedBy(i.id, withRoles)}
                   globalRoles={globalRoles(i.name, roles)}
+                  config={config.data}
                   notifications={effective?.notifications}
                   onEdit={() => setEditing({ entry: i })}
                 />
@@ -218,6 +220,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           </ul>
         </>
       )}
+      {tab.kind === 'tracker' ? <LegacyPanel tab="trackers" /> : null}
       {editing ? (
         <IntegrationDialog
           tab={tab}
@@ -281,6 +284,7 @@ function IntegrationCard({
   projects,
   usedBy: users,
   globalRoles: global,
+  config,
   notifications,
   onEdit,
 }: {
@@ -288,6 +292,8 @@ function IntegrationCard({
   projects: readonly Project[];
   usedBy: ReturnType<typeof usedBy>;
   globalRoles: string[];
+  /** The effective global config: the card's "Used for" roles (VM-1757). */
+  config: ConfigDocument | undefined;
   /** The effective notification routing (VM-1353: what reaches an added notify integration). */
   notifications?: NotifyRouting | undefined;
   onEdit: () => void;
@@ -406,6 +412,16 @@ function IntegrationCard({
             </>
           ) : null}
         </dl>
+        <UsedFor entry={i} config={config} />
+        {i.kinds.includes('tracker') ? (
+          <p className="text-[12px] text-tx3">
+            {'Which of its issues become tasks: '}
+            <a href="#issue-intake" className="text-blue hover:underline">
+              Issue intake
+            </a>
+            {' below this list.'}
+          </p>
+        ) : null}
         <McpForAgents entry={i} />
         <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
         {healthError ? <p className="text-[12px] [overflow-wrap:anywhere] text-red">{sentence(healthError)}</p> : null}
