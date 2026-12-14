@@ -5261,8 +5261,11 @@ by the config sweep with one notice per key: `modes.<m>.model|effort` → the `<
 ran on the dev profile) in the column of the provider the layer names, else the model's provider, else both;
 `controller.model|effort` → the `controller` row; `model_policy.providers.<p>` → the `<p>` cells of the rows whose
 provider is another; `limits.fallback` is dropped (a `none` entry's note says that mode now falls back too). A cell
-the layer sets wins. Settings show the table as `Model (<row>, <provider>)` / `Effort (…)` rows; the dev and controller
-rows are Basic. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
+the layer sets wins. Settings › General (global and project) edit it as one **Models and effort** table (VM-1676): rows = the
+session modes, columns = Claude and Codex, each cell a model and an effort picker, the column a row uses marked
+`in use`; on a phone one card per mode. On the project page a cell the project sets says `overridden here` with Reset;
+on the global page `set here`. Under it a line counts the model rules with a link to them. Search and `?setting=` reach
+a cell as `Model (<row>, <provider>)` / `Effort (…)`. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
 `Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
 (VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
 VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)

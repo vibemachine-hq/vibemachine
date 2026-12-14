@@ -14,6 +14,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackByMode } from './FallbackReadiness.js';
+import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -158,6 +159,8 @@ export function GeneralSettings({
           cycle: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
         }}
         extras={{
+          // The model table (VM-1676) is the one editor of models.* (its rows are left out below).
+          agents: <ModelTable rows={rows} editing={editing} rulesHref="/settings?setting=model_policy.rules" />,
           limits: (
             <>
               {/* A fallback provider that can run on too few nodes (VM-1655). */}
@@ -175,7 +178,7 @@ export function GeneralSettings({
           ),
         }}
         // The Account order card is the one editor of limits.account_order (VM-361).
-        replaced={['limits.account_order']}
+        replaced={['limits.account_order', ...MODEL_TABLE_KEYS]}
       />
       <Card>
         <CardHeader title="Trusted networks" />

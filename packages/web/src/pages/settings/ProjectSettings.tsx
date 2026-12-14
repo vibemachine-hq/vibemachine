@@ -46,6 +46,7 @@ import { ProjectIntegrationRoles } from '../integrations/ProjectRoles.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
 import { DormantPill } from '../workshop/WorkshopSummary.js';
+import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import { ConfigChangesProvider, RecentChangesPanel, useConfigChanges } from '../../ui/ConfigChanges.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
@@ -376,6 +377,18 @@ function General({
               />
             ),
           }}
+          // The model table (VM-1676): cells this project sets are marked, with Reset to inherited.
+          extras={{
+            agents: (
+              <ModelTable
+                rows={rows}
+                editing={editing}
+                layer="project"
+                rulesHref={`${base}?setting=model_policy.rules`}
+              />
+            ),
+          }}
+          replaced={MODEL_TABLE_KEYS}
         />
       ) : null}
     </div>

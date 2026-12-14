@@ -240,7 +240,10 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('How agents work');
     expect(html).toContain('Model (dev, Claude)');
     expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
-    expect(html).toMatch(/line-through[^>]*>claude-opus-5-5/);
+    // The model table (VM-1676) marks the cell this project sets.
+    const cell = html.slice(html.indexOf('data-cell="dev.claude"'), html.indexOf('data-cell="dev.codex"'));
+    expect(cell).toContain('overridden here');
+    expect(cell).toContain('title="Reset to inherited"');
     expect(html).toContain('overridden here');
     expect(html).toContain('title="Reset to inherited"');
     expect(html).toContain('data-control="effort"');
