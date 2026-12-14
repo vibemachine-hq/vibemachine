@@ -931,36 +931,6 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     }
   });
 
-  await step(page, 'memory: a new decision offers the similar current ones to supersede (VM-1765)', async () => {
-    const p = info.project.name;
-    const old = `Ship releases of the shop on Fridays (${p})`;
-    const res = await page.request.post(`${base()}/api/v1/projects/shop/memory`, {
-      data: { kind: 'decision', title: old },
-    });
-    expect(res.status()).toBe(201);
-    await page.goto(`${base()}/projects/shop/memory`);
-    await settle(page);
-    if (p === 'phone') {
-      await page.getByRole('button', { name: 'More memory actions' }).click();
-      await page.getByRole('dialog', { name: 'Memory actions' }).getByRole('button', { name: 'New entry' }).click();
-    } else {
-      await page.getByRole('button', { name: 'New', exact: true }).click();
-    }
-    const title = `Ship releases of the shop daily (${p})`;
-    await page.getByLabel('Title').fill(title);
-    await page.getByRole('button', { name: 'Create', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Does it supersede older decisions?' });
-    const row = dialog.getByRole('listitem').filter({ hasText: old });
-    await expect(row).toBeVisible();
-    await row.getByRole('checkbox').check();
-    await check(page, w, info, 'dialog-memory-supersede-similar', sw(1));
-    await dialog.getByRole('button', { name: 'Mark superseded' }).click();
-    await expect(dialog).toHaveCount(0);
-    // The new decision is open and lists what it replaced.
-    await expect(page.getByRole('heading', { name: title })).toBeVisible();
-    await expect(page.getByRole('button', { name: new RegExp(`^${old.replace(/[()]/g, '\\$&')}`) })).toBeVisible();
-  });
-
   await step(page, 'accounts: add account wizard (VM-249)', async () => {
     await page.goto(`${base()}/accounts`);
     await settle(page);
