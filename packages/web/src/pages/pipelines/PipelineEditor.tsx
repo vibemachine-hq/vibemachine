@@ -1413,7 +1413,14 @@ function TargetFields({
     case 'agent':
       return (
         <>
-          <Row label="Mode">
+          <Row
+            label="Mode"
+            help={
+              t.mode === 'research'
+                ? 'Starts a dev run that follows the research task rules (research write paths and guards).'
+                : 'Starts a test run.'
+            }
+          >
             <Segmented
               label="Agent mode"
               value={String(t.mode ?? 'test') as 'research' | 'test'}

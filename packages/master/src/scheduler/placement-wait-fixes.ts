@@ -4,7 +4,15 @@
  * mode (and lane) on that node now, over its reservations (`force`, VM-177). A fix that worked resolves the item (a
  * still-stuck stream raises a new one after the threshold); one that failed reopens it with the error in its thread.
  */
-import type { InboxItem, JsonObject, Node, Project, Run, RunStart } from '@vibem/shared';
+import {
+  configModeOf,
+  type InboxItem,
+  type JsonObject,
+  type Node,
+  type Project,
+  type Run,
+  type RunStart,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { ALLOW_OPTION, START_OPTION, parsePlacementWaitKey } from './placement-wait.js';
@@ -50,7 +58,8 @@ export class PlacementWaitFixes {
         );
       } else {
         const run = await this.opts.start(project, {
-          mode: parsed.mode as NonNullable<RunStart['mode']>,
+          // A stuck research/design run's item from before VM-1839: that work runs in dev runs now (VM-1905).
+          mode: configModeOf(parsed.mode) as NonNullable<RunStart['mode']>,
           node: node.id,
           force: true,
           ...(parsed.laneId ? { lane: parsed.laneId } : {}),

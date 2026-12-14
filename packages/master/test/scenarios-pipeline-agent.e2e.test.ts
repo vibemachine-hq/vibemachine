@@ -95,7 +95,7 @@ describe('pipeline agent steps (VM-1190, VM-1191)', () => {
       expect(runId).toBeTruthy();
       expect(check.outputs).toMatchObject({ verdict: 'pass' });
       const log = w.db.repos.pipelineRuns.logs(passed.id).check ?? '';
-      expect(log).toContain(`agent test run ${runId} started`);
+      expect(log).toContain(`agent test step: test run ${runId} started`);
       expect(log).toContain('Checked the checkout page.');
       expect(log).toContain('verdict pass: checkout loads on shop:1.4.2');
 

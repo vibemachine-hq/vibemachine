@@ -18,7 +18,12 @@ import {
 import type { Repositories } from '../db/index.js';
 
 /** A run's mode and tasks, what {@link runKind} reads. */
-type KindRun = { mode: string; task_ids: readonly string[] };
+type KindRun = {
+  mode: string;
+  task_ids: readonly string[];
+  /** A pipeline `research` step's dev run (VM-1905) follows the research rules without a task. */
+  pipeline_step?: { kind?: SideMode | undefined } | null | undefined;
+};
 
 export interface SideRoute {
   mode: SideMode;
@@ -53,8 +58,8 @@ export function runKind(
 }
 
 /**
- * The side rules a run works under (VM-1839): a research/design run's mode (recorded before VM-1839), a dev run's
- * side kind, else null.
+ * The side rules a run works under (VM-1839): a research/design run's mode (recorded before VM-1839), a pipeline
+ * research step's kind (VM-1905), a dev run's side kind, else null.
  */
 export function sideRulesOf(
   routes: readonly SideRoute[],
@@ -63,6 +68,7 @@ export function sideRulesOf(
 ): SideMode | null {
   if (isSideMode(run.mode)) return run.mode;
   if (run.mode !== 'dev') return null;
+  if (run.pipeline_step?.kind) return run.pipeline_step.kind;
   const kind = runKind(routes, run, taskType);
   return kind === 'dev' ? null : kind;
 }
@@ -73,7 +79,7 @@ export function runSideRules(
   run: KindRun & { project_id: string },
 ): SideMode | null {
   if (isSideMode(run.mode)) return run.mode;
-  if (run.mode !== 'dev' || run.task_ids.length === 0) return null;
+  if (run.mode !== 'dev' || (run.task_ids.length === 0 && !run.pipeline_step?.kind)) return null;
   return sideRulesOf(sideRoutes(), run, (id) => repos.tasks.get(id)?.type);
 }
 

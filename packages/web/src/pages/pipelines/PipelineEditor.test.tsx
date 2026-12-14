@@ -58,6 +58,12 @@ describe('pipeline editor steps (VM-1192)', () => {
     expect(t).toContain('An agent check starts a run of this project');
     expect(html).toContain('aria-label="Instruction"');
     expect(html).not.toContain('>chat<');
+    expect(t).toContain('Starts a test run.');
+    // Research is a task type of dev runs (VM-1905): a research step's run is a dev run with its rules.
+    const research = text(
+      render({ ...d, steps: [{ ...agent, target: { agent: { ...agent.target.agent!, mode: 'research' } } }] }),
+    );
+    expect(research).toContain('Starts a dev run that follows the research task rules');
     // Choices: the vars not taken yet (URL already is).
     expect(t).toContain('+ TAG');
     expect(t).not.toContain('+ URL');

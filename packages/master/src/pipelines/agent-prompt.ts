@@ -10,9 +10,11 @@ const MAX_INPUT_CHARS = 2000;
 
 export function pipelineStepHarness(step: RunPipelineStep, mode: string): string {
   const inputs = Object.entries(step.inputs);
+  // A research step's dev run (VM-1905) is a research session to the agent.
+  const session = step.kind ?? mode;
   const lines = [
     `You are the \`agent\` step "${step.step}" of pipeline "${step.pipeline}" (pipeline run ${step.pipeline_run_id}), ` +
-      `a ${mode} session. Do only what the instruction below asks: take no tasks (no \`vibem next\`, no ` +
+      `a ${session} session. Do only what the instruction below asks: take no tasks (no \`vibem next\`, no ` +
       '`vibem task …`), file nothing and change nothing it does not ask for.',
     '',
     'When you know the result, give it: `vibem verdict pass -m "<why>"` or `vibem verdict fail -m "<why>"` (one ' +

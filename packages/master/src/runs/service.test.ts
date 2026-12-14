@@ -402,13 +402,17 @@ describe('paused projects (task VM-160, VM-939)', () => {
       ['dev', 'owner'],
       ['test', 'owner'],
       ['merge', 'controller:global'],
-      ['research', 'owner'],
-      ['design', `controller:${project.id}`],
+      ['dev', `controller:${project.id}`],
     ] as const) {
       const run = await svc.start(paused, { mode, force: actor === 'owner' }, actor);
       expect(run, `${mode} by ${actor}`).toMatchObject({ mode });
       expect(run.status, `${mode} by ${actor}: ${run.reason}`).not.toBe('failed');
     }
+    // Research and design are task types of dev runs (VM-1905): a caller naming them as the mode is refused.
+    await expect(svc.start(paused, { mode: 'research' as never }, 'owner')).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringContaining('research is a task type, not a run mode'),
+    });
     expect(automaticStart('owner')).toBe(false);
     expect(automaticStart('run:01RUN')).toBe(false);
     const controller = await svc.controllerSay(paused, 'What is open?', 'owner');
@@ -1194,14 +1198,15 @@ describe('automatic retry after an OOM kill (task VM-322)', () => {
     });
   });
 
-  it('an OOM-killed research run is retried in research mode (VM-1275)', async () => {
+  it('an OOM-killed research run (recorded before VM-1839) is retried as a dev run (VM-1275, VM-1905)', async () => {
     const { pi, task } = setup();
-    const run = await svc.start(project, { mode: 'research', task: task.id }, 'owner');
+    const started = await svc.start(project, { mode: 'dev', task: task.id }, 'owner');
+    const run = mdb.repos.runs.update(started.id, { mode: 'research' } as never)!;
     mdb.repos.tasks.update(task.id, { status: 'in_progress' });
     svc.end(run, 'failed', OOM, 'node');
     await settle();
     const retry = mdb.repos.runs.list({ project_id: project.id }).find((r) => r.id !== run.id);
-    expect(retry).toMatchObject({ status: 'queued', mode: 'research', node_id: pi.id, task_ids: [task.id] });
+    expect(retry).toMatchObject({ status: 'queued', mode: 'dev', node_id: pi.id, task_ids: [task.id] });
     expect(retry?.resources).toMatchObject({ limit_source: 'oom_retry', oom_retry_of: run.id });
     const ended = mdb.repos.events.list({ type: 'run.ended' }).find((e) => e.run_id === run.id);
     expect(ended?.data).toMatchObject({ oom_retry: { retry: true, node: 'pi', old_limit_mb: 4096 } });

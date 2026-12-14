@@ -125,6 +125,7 @@ export class GuardService {
     const mode = run.mode;
     // Sessions count against `guards.controller`; their callers never ask.
     if (mode === 'controller' || mode === 'chat') return 'dev';
+    if (mode === 'dev' && run.pipeline_step?.kind) return run.pipeline_step.kind; // a research step (VM-1905)
     if (mode !== 'dev' || run.task_ids.length === 0 || !this.opts.repos.tasks) return mode;
     let kind = this.kinds.get(run.id);
     if (!kind) {

@@ -1,10 +1,11 @@
 // Research and design work (VM-112, VM-1839): routing of their tasks, the path guard and the harnesses.
-import { DEFAULT_CONFIG, type Run, type TaskType } from '@vibem/shared';
+import { DEFAULT_CONFIG, type Run, type RunPipelineStep, type TaskType } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { TaskService } from '../tasks/index.js';
-import { outsideWritePaths, SIDE_MODE_HARNESS, sideRoutes } from './side-modes.js';
+import { outsideWritePaths, runSideRules, SIDE_MODE_HARNESS, sideRoutes } from './side-modes.js';
+import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 
 let db: MasterDatabase;
 let projectId: string;
@@ -105,6 +106,34 @@ describe('research and design task routing (VM-112, VM-1839)', () => {
     const svc = new TaskService({ db });
     expect(svc.next(projectId, 'research', { runId: run('research').id }).task?.id).toBe(r.id);
     expect(svc.next(projectId, 'dev', { runId: run('dev').id }).task?.id).toBe(r.id);
+  });
+});
+
+describe('pipeline research steps (VM-1905)', () => {
+  const step = {
+    pipeline_run_id: '01M9S5JNQBN1EWVB4D4VA73RE2',
+    pipeline: 'rel',
+    step: 'check',
+    instruction: 'Look.',
+    inputs: {},
+  };
+  it("a research step's dev run follows the research rules without a task; a test step's run its mode's", () => {
+    const repos = db.repos;
+    const run = (mode: string, pipeline_step: RunPipelineStep) => ({
+      mode,
+      task_ids: [],
+      pipeline_step,
+      project_id: projectId,
+    });
+    expect(runSideRules(repos, run('dev', { ...step, kind: 'research' }))).toBe('research');
+    expect(runSideRules(repos, run('dev', step))).toBeNull();
+    expect(runSideRules(repos, run('test', { ...step, kind: 'research' }))).toBeNull();
+    // A research run recorded before keeps its rules.
+    expect(runSideRules(repos, run('research', step))).toBe('research');
+  });
+  it('the harness calls a research step a research session', () => {
+    expect(pipelineStepHarness({ ...step, kind: 'research' }, 'dev')).toContain('a research session');
+    expect(pipelineStepHarness(step, 'test')).toContain('a test session');
   });
 });
 
