@@ -46,7 +46,8 @@ describe('vibem template (VM-777)', () => {
     io.files.set('ws/.vibemachine/rules.md', { content: '# Rules\n', mode: undefined });
     const save = await vibem(['template', 'save', 'py-tool', 'py-house', '--from', 'ws', '-d', 'House style'], io);
     expect(save.code, save.err.join('\n')).toBe(0);
-    expect(save.out[0]).toMatch(/^saved template py-house: 2 files · settings prompt_builder · 2 milestones/);
+    // The built-in's config is the verification level (VM-1756); its run rules are a prompt (VM-1735).
+    expect(save.out[0]).toBe('saved template py-house: 2 files · settings verification · 2 milestones · 1 prompts');
     const json = await vibem(['template', 'show', 'py-house', '--json']);
     expect(JSON.parse(json.out.join('\n')).bundle.files).toEqual([
       { path: '.vibemachine/rules.md', content: '# Rules\n' },
