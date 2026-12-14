@@ -372,6 +372,14 @@ export class TaskService {
       : this.opts.db.transaction(fn);
   }
 
+  /**
+   * Several reads and state changes as one transaction (VM-1895: the atomic take chooses and starts a task in one
+   * step); events reach listeners after the commit.
+   */
+  claimAtomically<T>(fn: () => T): T {
+    return this.atomic(fn);
+  }
+
   /** Maps a request grant to a task actor (run tokens carry their run's mode). */
   actorFor(grant: Grant | null, actor: string): TaskActor {
     if (grant?.kind === 'run') {
@@ -2033,7 +2041,7 @@ export class TaskService {
       'taken_by_run',
       `${task.key} is taken by ${holder.mode} run ${holder.id} (${task.status}); a run does not ${verb} a task another ` +
         `run holds — leave it and take your next task with \`vibem next\` (a finding for it: vibem task note ${task.key})`,
-      { reason: 'taken_by_run', run_id: holder.id, mode: holder.mode, action, status: task.status },
+      { reason: 'taken_by_run', key: task.key, run_id: holder.id, mode: holder.mode, action, status: task.status },
     );
   }
 

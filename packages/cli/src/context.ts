@@ -702,7 +702,13 @@ export function describeError(err: ApiError): string[] {
   }
   // Another run holds the task (VM-1893): leave it, whatever the agent planned to do with it.
   if (err.code === 'taken_by_run') {
-    lines.push('  hint: do not work on this task, hand it over or review it; take another with `vibem next`');
+    const held = (details ?? {}) as { key?: unknown; run_id?: unknown; mode?: unknown; action?: unknown };
+    // A refused start (VM-1895): one line that names the holder and says what to do, first, so `2>&1 | head` shows it.
+    if (held.action === 'start' && typeof held.run_id === 'string') {
+      const key = typeof held.key === 'string' ? held.key : 'the task';
+      lines.unshift(`${key} is held by run ${held.run_id} (${String(held.mode ?? 'run')}): take another task`);
+    }
+    lines.push('  hint: do not work on this task, hand it over or review it; take another with `vibem next --start`');
   }
   if (err.status === 401) lines.push('  hint: set VIBEM_TOKEN or run `vibem login`');
   if (err.status === 0) lines.push('  hint: is the master running? check VIBEM_API or --api');

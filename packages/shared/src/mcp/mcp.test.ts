@@ -123,6 +123,9 @@ describe('vibem-mcp scope filter (task 352)', () => {
     expect(global.has('create_project')).toBe(true);
     expect(ctl.has('create_project')).toBe(false);
     expect(run.has('get_next_task')).toBe(true);
+    // The atomic take (VM-1895) is a run's tool only.
+    expect(run.has('take_next_task')).toBe(true);
+    expect(ctl.has('take_next_task')).toBe(false);
     expect(run.size).toBeLessThan(ctl.size);
     expect(ctl.size).toBeLessThan(owner.size);
     // Combined with a group filter.

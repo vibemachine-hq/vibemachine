@@ -974,14 +974,22 @@ export const taskCommands: Command[] = [
       project: projectOpt,
       mode: { type: 'string', value: '<dev|test|merge>', description: 'mode (default: the run’s mode, else dev)' },
       lane: { type: 'string', value: '<lane>', description: 'what a dev run of this open lane would get (key or id)' },
+      start: {
+        type: 'boolean',
+        description: 'runs: take it — the task is chosen and started in one call, so no other run gets it (VM-1895)',
+      },
     },
     async run(ctx) {
       const mode = oneOf(ctx, 'mode', ['dev', 'test', 'merge'] as const);
       const lane = ctx.str('lane');
-      const next = await ctx.call('getNextTask', {
-        params: { id: ctx.project() },
-        query: { ...(mode ? { mode } : {}), ...(lane ? { lane } : {}) },
-      });
+      const start = ctx.flag('start');
+      if (start && mode) throw new UsageError('--start takes the run’s own mode; drop --mode', ctx.command);
+      const next = start
+        ? await ctx.call('takeNextTask', { params: { id: ctx.project() }, body: lane ? { lane } : {} })
+        : await ctx.call('getNextTask', {
+            params: { id: ctx.project() },
+            query: { ...(mode ? { mode } : {}), ...(lane ? { lane } : {}) },
+          });
       // The task's attached files (task VM-150): named, with the command that saves them into the workspace.
       const files = next.task && !ctx.json ? await taskFileNames(ctx, next.task.id) : [];
       ctx.print(next, () => [
