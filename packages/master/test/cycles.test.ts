@@ -296,6 +296,43 @@ describe('work cycles (VM-1607)', () => {
     expect(mdb.repos.cycles.list(project.id, ['done'])).toEqual([]);
   });
 
+  it('sessions queued together: the first start retires an abandoned pass, the others join the new one (VM-1974)', async () => {
+    for (const both of ['queued', 'running'] as const) {
+      const stale = mdb.repos.cycles.open(project.id, 0);
+      mdb.repos.cycles.update(stale.id, { state: 'testing', test_started_at: mdb.repos.cycles.now() });
+      const t = await create(`Current ${both}`);
+      const dev = startRun('dev');
+      await act(t, 'start', dev.token);
+      await act(t, 'review', dev.token);
+      const current = seq(t);
+      expect(current).not.toBe(stale.seq);
+      // Two test sessions before either start event is handled: the second still queued, or already running too.
+      const at = Date.now();
+      const a = startRun('test', { started_at: new Date(at).toISOString() } as Partial<Run>);
+      const b = startRun('test', {
+        started_at: new Date(at + 5).toISOString(),
+        ...(both === 'queued' ? { status: 'queued' } : {}),
+      } as Partial<Run>);
+      cycleRunEvent(mdb.repos, 'run.started', mdb.repos.runs.get(a.id)!, at);
+      expect(mdb.repos.cycles.get(project.id, stale.seq)).toMatchObject({ state: 'done' });
+      expect(mdb.repos.cycles.get(project.id, current!)).toMatchObject({ state: 'testing' });
+      const second = mdb.repos.runs.update(b.id, { status: 'running' })!;
+      cycleRunEvent(mdb.repos, 'run.started', second, at + 5);
+      // The second joins the pass the first started.
+      expect(mdb.repos.cycles.get(project.id, current!)).toMatchObject({ state: 'testing' });
+      const view = await cycles();
+      expect(view.testing?.seq).toBe(current);
+      expect(view.testing?.tasks.review).toBe(1);
+      expect(view.filling?.tasks.review ?? 0).toBe(0);
+      // Verified, both end: the pass ends with the last one.
+      mdb.repos.tasks.update(t.id, { status: 'done' } as never);
+      for (const r of [a, b]) mdb.repos.runs.update(r.id, { status: 'succeeded' } as never);
+      cycleRunEvent(mdb.repos, 'run.ended', mdb.repos.runs.get(b.id)!, at + 10);
+      expect(mdb.repos.cycles.get(project.id, current!)).toMatchObject({ state: 'done' });
+      mdb.repos.runs.update(dev.id, { status: 'succeeded' } as never);
+    }
+  });
+
   it('projectCycles without the repository reports nothing', () => {
     expect(projectCycles({ tasks: mdb.repos.tasks, projects: mdb.repos.projects }, project.id)).toEqual({
       filling: null,
