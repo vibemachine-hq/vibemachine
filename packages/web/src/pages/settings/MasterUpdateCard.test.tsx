@@ -105,6 +105,22 @@ describe('VibeMachine updates card (VM-1334)', () => {
     expect(html).toContain('showing what the check before found');
   });
 
+  it('a failed check with nothing found before shows the failure only, not "no release found" (VM-1831)', () => {
+    const html = render(
+      status({ error: 'no release source on this master', latest: null, available: false, checked_at: hourAgo }),
+    );
+    expect(html).toContain('The last check failed: <!-- -->no release source on this master');
+    expect(html).toContain('Last check failed 1 h ago, every 6 h');
+    expect(html).not.toContain('No release found');
+    expect(html).not.toContain('Checked 1 h ago');
+    expect(html).not.toContain('showing what the check before found');
+    expect(html).not.toContain('data-testid="master-update-current"');
+    // A check that went through and found nothing still says so.
+    const none = render(status({ latest: null, available: false }));
+    expect(none).toContain('No release found on the stable channel.');
+    expect(none).toContain('Checked 1 h ago, every 6 h');
+  });
+
   it('a configured command (updates.command); without one: where to look', () => {
     const cfg = render(status({ how: { install: null, command: 'deploy.sh --tag v0.5.0', source: 'config' } }));
     expect(cfg).toContain('Install it on the host with:');
