@@ -485,7 +485,11 @@ export function SetupWizard({
             </p>
           ) : null}
         </section>
-        <footer className="sticky bottom-0 flex items-center gap-3 border-t border-bd bg-s1 px-6 py-3 max-md:flex-col-reverse max-md:items-stretch max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
+        {/* The ready step's main action is Start in the content: its footer (Back, Finish later) follows the content
+            instead of sticking over it on a phone, where the stacked buttons covered Start (VM-1918). */}
+        <footer
+          className={`${step === READY_STEP ? '' : 'sticky bottom-0 '}flex items-center gap-3 border-t border-bd bg-s1 px-6 py-3 max-md:flex-col-reverse max-md:items-stretch max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]`}
+        >
           {step > ACCOUNT_STEP ? (
             <button
               type="button"
