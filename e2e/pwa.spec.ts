@@ -214,11 +214,11 @@ test('pwa: install and push', async ({ page, browser }) => {
       await share('Checkout total is wrong after a coupon\nSteps in the screenshot');
       await p.waitForURL((u) => u.pathname === '/share' && !!u.searchParams.get('id'));
       await expect(p.getByRole('heading', { name: 'Share to VibeMachine' })).toBeVisible();
-      await expect(p.getByLabel('Title')).toHaveValue('Checkout total is wrong after a coupon');
+      await expect(p.getByLabel('Title', { exact: true })).toHaveValue('Checkout total is wrong after a coupon');
       await expect(p.getByText('1 shared file attached.')).toBeVisible();
       const shared = p.url();
       await expect(p.getByText('checkout.png').first()).toBeVisible();
-      await p.getByLabel('Project').selectOption({ label: 'Shop' });
+      await p.getByLabel('Project', { exact: true }).selectOption({ label: 'Shop' });
       await p.getByRole('button', { name: 'Create task draft' }).click();
       await p.waitForURL((u) => u.pathname === '/projects/shop/board' && !!u.searchParams.get('task'));
       const key = new URL(p.url()).searchParams.get('task')!;
@@ -248,9 +248,9 @@ test('pwa: install and push', async ({ page, browser }) => {
       });
       await share('Please look at the coupon flow');
       await p.waitForURL((u) => u.pathname === '/share' && !!u.searchParams.get('id'));
-      await p.getByLabel('Project').selectOption({ label: 'Shop' });
+      await p.getByLabel('Project', { exact: true }).selectOption({ label: 'Shop' });
       await p.getByRole('radio', { name: 'Message to the controller' }).click();
-      await expect(p.getByLabel('Message')).toHaveValue(
+      await expect(p.getByLabel('Message', { exact: true })).toHaveValue(
         'Please look at the coupon flow\n\nhttps://shop.example.com/cart',
       );
       await p.getByRole('button', { name: 'Send to controller' }).click();
