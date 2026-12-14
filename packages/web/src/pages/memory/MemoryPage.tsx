@@ -9,7 +9,7 @@
  */
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Memory, MemoryExportResult, Project, ProjectState } from '@vibem/shared';
+import type { Memory, MemoryExportResult, Project, ProjectState, SimilarDecision } from '@vibem/shared';
 import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -560,6 +560,7 @@ function EntryView({
             </button>
           </Note>
         ) : null}
+        <SupersededList memory={m} project={project} />
         {m.body.trim() ? (
           <Markdown text={m.body} className="text-[14px]" />
         ) : (
@@ -732,6 +733,14 @@ function EntryDialog({
   const qc = useQueryClient();
   const [form, setForm] = useState<EntryForm>(formOf(supersedes));
   const set = <K extends keyof EntryForm>(k: K, v: EntryForm[K]) => setForm((f) => ({ ...f, [k]: v }));
+  // VM-1765: a decision is offered the current decisions most like it; the ticked ones are superseded by it.
+  const similar = useSimilarDecisions(project, form.kind === 'decision' ? form : null);
+  const offered = (similar ?? []).filter((d) => d.id !== supersedes?.id);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const replaced = [
+    ...(supersedes ? [supersedes.id] : []),
+    ...offered.filter((d) => chosen.has(d.id)).map((d) => d.id),
+  ];
   const create = useMutation({
     mutationFn: () =>
       api.ops.createMemory({
@@ -741,7 +750,12 @@ function EntryDialog({
           title: form.title.trim(),
           body: form.body,
           tags: parseTags(form.tags),
-          ...(supersedes ? { supersedes: supersedes.id, task_ids: supersedes.task_ids } : {}),
+          ...(supersedes ? { task_ids: supersedes.task_ids } : {}),
+          ...(replaced.length === 1
+            ? { supersedes: replaced[0] }
+            : replaced.length > 1
+              ? { supersedes: replaced }
+              : {}),
         },
       }) as Promise<Memory>,
     onSuccess: (m) => {
@@ -764,10 +778,140 @@ function EntryDialog({
     >
       {supersedes ? <p className="mb-3 text-[12px] text-tx3">The old entry stays as superseded history.</p> : null}
       <FormFields form={form} set={set} withKind={!supersedes} />
+      {form.kind === 'decision' && offered.length > 0 ? (
+        <SimilarDecisions
+          items={offered}
+          chosen={chosen}
+          onToggle={(id, on) =>
+            setChosen((prev) => {
+              const next = new Set(prev);
+              if (on) next.add(id);
+              else next.delete(id);
+              return next;
+            })
+          }
+        />
+      ) : null}
       {create.error ? <p className="mt-2 text-red">{errorMessage(create.error)}</p> : null}
     </Dialog>
   );
 }
+
+/** The current decisions most like a draft (VM-1765), asked once the draft stopped changing for 400 ms. */
+function useSimilarDecisions(
+  project: Project,
+  draft: { title: string; body: string } | null,
+): SimilarDecision[] | null {
+  const text = draft ? { title: draft.title.trim(), body: draft.body.slice(0, 4000) } : null;
+  const [settled, setSettled] = useState(text);
+  const key = JSON.stringify(text);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(text), 400);
+    return () => clearTimeout(t);
+  }, [key]);
+  const q = useQuery({
+    queryKey: ['memory', 'similar', project.id, settled],
+    enabled: Boolean(settled?.title),
+    staleTime: 30_000,
+    queryFn: async () =>
+      (
+        (await api.ops.similarMemory({
+          params: { id: project.id },
+          query: { title: settled!.title, ...(settled!.body.trim() ? { body: settled!.body } : {}) },
+        })) as { items: SimilarDecision[] }
+      ).items,
+  });
+  return settled?.title ? (q.data ?? null) : null;
+}
+
+/** "Supersedes?" checkboxes under a new decision (VM-1765): the similar current decisions, best first. */
+export function SimilarDecisions({
+  items,
+  chosen,
+  onToggle,
+}: {
+  items: readonly SimilarDecision[];
+  chosen: ReadonlySet<string>;
+  onToggle: (id: string, on: boolean) => void;
+}) {
+  return (
+    <fieldset className="mt-3 flex min-w-0 flex-col gap-1.5" data-testid="memory-similar">
+      <legend className="mb-1 text-[12px] text-tx3">
+        Similar current decisions — tick the ones this decision replaces (they stay as superseded history)
+      </legend>
+      {items.map((d) => (
+        <label key={d.id} className="flex min-w-0 cursor-pointer items-start gap-2.5 text-[13px]">
+          <input
+            type="checkbox"
+            aria-label={`Supersedes ${d.title}`}
+            className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
+            checked={chosen.has(d.id)}
+            onChange={(e) => onToggle(d.id, e.target.checked)}
+          />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="break-words">{d.title}</span>
+            <span className="text-[11px] text-tx3" title={fullTime(d.created_at)}>
+              {`by ${d.source} · ${ago(d.created_at)}`}
+            </span>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** The entries this one superseded (VM-1765), oldest first; nothing while it replaced none. */
+function SupersededList({ memory: m, project }: { memory: Memory; project: Project }) {
+  const [, setParams] = useLiveSearchParams();
+  const q = useQuery({
+    queryKey: supersededKey(m.id),
+    queryFn: async () =>
+      (
+        (await api.ops.listMemory({
+          params: { id: project.id },
+          query: {
+            include_superseded: true,
+            include_stale: true,
+            'filter[superseded_by]': m.id,
+            limit: 50,
+          } as never,
+        })) as MemoryPageData
+      ).items,
+  });
+  const items = [...(q.data ?? [])].sort((a, b) => a.created_at.localeCompare(b.created_at));
+  if (items.length === 0) return null;
+  return (
+    <div className="flex flex-col gap-0.5" data-testid="memory-supersedes">
+      <span className="text-[12px] text-tx3">Supersedes</span>
+      {items.map((old) => (
+        <button
+          key={old.id}
+          type="button"
+          className="flex min-w-0 items-center gap-2 text-left text-[13px] hover:underline"
+          onClick={() =>
+            setParams(
+              (p) => {
+                const n = new URLSearchParams(p);
+                n.set('entry', old.id);
+                n.set('superseded', '1');
+                return n;
+              },
+              { replace: false },
+            )
+          }
+        >
+          <span className="min-w-0 truncate text-tx2 line-through">{old.title}</span>
+          <span className="shrink-0 text-[11px] text-tx3" title={fullTime(old.created_at)}>
+            {ago(old.created_at)}
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Query key of the entries a memory entry superseded (VM-1765). */
+export const supersededKey = (id: string) => ['memory', 'supersedes', id] as const;
 
 function StateView({ project }: { project: Project }) {
   const qc = useQueryClient();
