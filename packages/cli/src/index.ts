@@ -1,7 +1,7 @@
 import { ApiError } from '@vibem/shared/light';
 import { deprecationWarnings, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
 import { loadAllCommands, loadCommandsFor } from './commands/registry.js';
-import { Context, describeError, TAKEN_EXIT } from './context.js';
+import { Context, describeError, OwnerApplied, TAKEN_EXIT } from './context.js';
 import type { CliIO } from './io.js';
 import { closest, didYouMean, groupOf, resolveCommand } from './resolve.js';
 import { loadSettings } from './settings.js';
@@ -64,6 +64,10 @@ export async function main(argv: readonly string[], io: CliIO, given?: readonly 
       io.err(`vibem: ${err.message}`);
       io.err(`usage: ${usageOf(err.command ?? command)}`);
       return 2;
+    }
+    if (err instanceof OwnerApplied) {
+      io.err(`vibem: ${err.message}`);
+      return 0;
     }
     if (err instanceof ApiError) {
       for (const l of describeError(err)) io.err(l);
