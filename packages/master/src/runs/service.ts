@@ -62,6 +62,9 @@ import {
   FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
   workCycle,
+  effectiveRunProfile,
+  modelProvider,
+  runProfileProvider,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -74,7 +77,7 @@ import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../task
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
-import { chatModel, chooseModel, variantModel, type ModelChoice } from './model-policy.js';
+import { chatModel, chooseModel, variantModel, type ModelChoice, type ProfileInput } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
 import { requiredMountRefusal } from '../nodes/mounts.js';
@@ -847,6 +850,8 @@ export class RunService {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }
     }
+    // The task's or its lane's run profile (VM-1911): dev runs only, not design variants (they name their own).
+    const runProfile = interactive || opts.variant || mode !== 'dev' ? null : this.profileInput(task, lane);
     const profile =
       chosen ??
       chooseModel({
@@ -858,11 +863,12 @@ export class RunService {
         config,
         task: task ?? null,
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
+        profile: runProfile,
         budgetPct: this.opts.budgetPct?.(project, config) ?? null,
         ...(this.opts.limitFallback
           ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
           : {}),
-        usable: (provider) => {
+        usable: (provider, pin) => {
           try {
             this.place(
               project,
@@ -879,6 +885,8 @@ export class RunService {
               devices,
               gpu,
               opts.variant?.accounts,
+              undefined,
+              pin,
             );
             return true;
           } catch {
@@ -886,6 +894,40 @@ export class RunService {
           }
         },
       });
+    // A pinned account or provider that cannot take the run, without allow_fallback (VM-1911): the task waits.
+    if (profile.waiting) {
+      let why = '';
+      try {
+        this.place(
+          project,
+          profile.provider,
+          body.node,
+          wantedResources,
+          nodeCaps,
+          runtime,
+          placementLabels,
+          windowsTz,
+          force,
+          mode,
+          fullAccess,
+          devices,
+          gpu,
+          undefined,
+          undefined,
+          profile.account,
+        );
+      } catch (err) {
+        why = err instanceof Error ? err.message.replace(/^no node can take the run: /, '') : String(err);
+      }
+      const who = task ? `task ${task.key}` : `lane ${lane?.key ?? ''}`;
+      const message = `${who} waits: ${profile.waiting}${why ? ` (${why})` : ''}`;
+      if (task && !opts.dryRun) this.noteRunWait(task, message);
+      throw new HttpError(409, 'conflict', message, {
+        reason: 'run_profile_wait',
+        ...(task ? { task: task.key } : {}),
+        ...(lane ? { lane: lane.key } : {}),
+      });
+    }
     const { node, account, explain, resources, overcommit, accountReason } = this.place(
       project,
       profile.provider,
@@ -901,6 +943,8 @@ export class RunService {
       devices,
       gpu,
       opts.variant?.accounts,
+      undefined,
+      profile.account,
     );
     // Everything above only checks and computes; a dry run stops before the first side effect (task 543).
     if (opts.dryRun) {
@@ -973,6 +1017,8 @@ export class RunService {
           config_hash: stampHash(config),
           model_reason: profile.reason,
           ...(profile.rule ? { model_rule: profile.rule } : {}),
+          ...(profile.profile ? { model_profile: profile.profile } : {}),
+          ...(profile.account !== undefined ? { account_pin: profile.account } : {}),
           ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
@@ -1001,6 +1047,8 @@ export class RunService {
       });
       return created;
     });
+    // The task's run profile no longer holds it (VM-1911).
+    if (task?.run_wait) this.opts.repos.tasks.update(task.id, { run_wait: null });
     this.opts.runLog?.record(run.id, {
       step: 'queued',
       state: 'info',
@@ -1654,6 +1702,7 @@ export class RunService {
         run.resources?.gpu ?? null,
         undefined,
         failed,
+        run.stamps?.account_pin,
       );
     } catch (err) {
       const why = err instanceof HttpError ? err.message.replace(/^no node can take the run: /, '') : String(err);
@@ -3673,6 +3722,42 @@ export class RunService {
     return this.opts.accounts?.providerFor?.(project.id, mode) ?? 'claude';
   }
 
+  /**
+   * The run profile a dev run of `task` (else of `lane`) follows (VM-1911, `effectiveRunProfile`: the task's own, else
+   * its lane's) with the provider it pins: the named account's provider, `provider:<p>`, else its model's provider.
+   * An account name that no longer exists pins nothing but itself: the run waits for it.
+   */
+  private profileInput(task: Task | undefined, lane: Lane | undefined): ProfileInput | null {
+    const profile = effectiveRunProfile(task ?? null, lane ?? null);
+    if (!profile) return null;
+    const own = !!task && effectiveRunProfile(task, null) !== null;
+    const source = own ? ('task' as const) : ('lane' as const);
+    const key = own ? task!.key : (lane?.key ?? '');
+    const named = profile.account !== undefined ? runProfileProvider(profile.account) : null;
+    const account = profile.account !== undefined && named === null ? profile.account : null;
+    const accountProvider =
+      account !== null ? (this.opts.repos.accounts?.list().find((a) => a.name === account)?.provider ?? null) : null;
+    const provider = named ?? accountProvider ?? (profile.model ? modelProvider(profile.model) : null) ?? null;
+    return { source, key, profile, provider, account };
+  }
+
+  /** Records why the task's run profile keeps it waiting (VM-1911); only a changed reason is written. */
+  private noteRunWait(task: Task, reason: string): void {
+    const current = this.opts.repos.tasks.get(task.id);
+    if (!current || current.run_wait?.reason === reason) return;
+    const updated = this.opts.repos.tasks.update(task.id, {
+      run_wait: { reason: reason.slice(0, 1000), since: current.run_wait?.since ?? new Date(this.now()).toISOString() },
+    });
+    this.opts.events?.publish({
+      type: 'task.updated',
+      actor: 'system',
+      project_id: task.project_id,
+      task_id: task.id,
+      summary: reason.slice(0, 300),
+      data: { task: updated, action: 'run_wait' } as unknown as JsonObject,
+    });
+  }
+
   /** Node and account for a run by the placement engine (SPEC §8, task 91); 409 with the reason per node. */
   private place(
     project: Project,
@@ -3697,6 +3782,8 @@ export class RunService {
     accountNames?: readonly string[],
     /** Nodes left out (VM-1813: a setup retry tries the nodes where its setup did not fail first). */
     avoid?: ReadonlySet<string>,
+    /** A run profile's pinned account (VM-1911): only that account. */
+    accountPin?: string,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -3765,6 +3852,7 @@ export class RunService {
       nodeId: node.id,
       ...(accountMode ? { mode: accountMode } : {}),
       ...(accountNames?.length ? { names: accountNames } : {}),
+      ...(accountPin !== undefined ? { pin: accountPin } : {}),
     });
     // Without the devices repository (tests without devices) a device requirement cannot be met anywhere.
     const deviceRefusal = (node: Node): string | null => {

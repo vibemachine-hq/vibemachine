@@ -1,7 +1,7 @@
 // Model policy (SPEC §17.23, task 175): table-driven rules, override, limit fallback, and the stamped reason.
 import { DEFAULT_CONFIG, type Config, type Provider, type Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { chatModel, chooseModel, variantModel, type ModelPolicyInput } from './model-policy.js';
+import { chatModel, chooseModel, variantModel, type ModelPolicyInput, type ProfileInput } from './model-policy.js';
 
 type T = Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>;
 const task = (t: Partial<T> = {}): T => ({ type: 'feature', labels: [], attempts: 0, model_override: {}, ...t });
@@ -212,5 +212,170 @@ describe('chooseModel (task 175)', () => {
         task: task({ model_override: { dev: 'opus' } }),
       }).model,
     ).toBe('gpt-6');
+  });
+});
+
+describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, pinned accounts', () => {
+  const profile = (
+    p: Partial<ProfileInput['profile']>,
+    opts: Partial<Omit<ProfileInput, 'profile'>> = {},
+  ): ProfileInput => ({
+    source: 'task',
+    key: 'VM-12',
+    provider: null,
+    account: null,
+    ...opts,
+    profile: { allow_fallback: false, ...p },
+  });
+  const usableOn =
+    (providers: Provider[], accounts: string[] = []) =>
+    (p: Provider, account?: string) =>
+      providers.includes(p) && (account === undefined || accounts.includes(account));
+
+  it('the profile sets only the fields it names, over the rule; the rule line stays while one of its changes does', () => {
+    const c = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ size: 'S' }),
+      profile: profile({ effort: 'max' }),
+    });
+    expect(c).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' });
+    expect(c.profile).toBe('task VM-12 run profile: effort max');
+    expect(c.reason).toMatch(/^task VM-12 run profile: effort max; under it: size S: cheaper model/);
+    expect(c.rule).toMatch(/sizes S/);
+    const both = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ size: 'S' }),
+      profile: profile({ model: 'claude-haiku-5-5', effort: 'low' }),
+    });
+    expect(both).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low' });
+    expect(both.rule).toBeUndefined();
+  });
+
+  it('precedence: task profile > task model_override > lane profile > lane model > rules > cell', () => {
+    const lane = profile({ model: 'claude-sonnet-5-5', effort: 'high' }, { source: 'lane', key: 'UI' });
+    // Lane profile over the lane model and the cell.
+    const l = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      laneModel: { model: 'claude-haiku-5-5', lane: 'UI' },
+      profile: lane,
+    });
+    expect(l).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: 'high',
+      profile: 'lane UI run profile: model claude-sonnet-5-5, effort high',
+    });
+    // A task's model_override wins over the lane profile's model; the lane's effort stays.
+    const o = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ model_override: { dev: 'claude-haiku-5-5' } }),
+      profile: lane,
+    });
+    expect(o).toMatchObject({ model: 'claude-haiku-5-5', effort: 'high' });
+    // The task's own profile wins over its model_override.
+    const t = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ model_override: { dev: 'claude-haiku-5-5' } }),
+      profile: profile({ model: 'claude-opus-5-5' }),
+    });
+    expect(t).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
+    expect(t.reason).toMatch(/^task VM-12 run profile: model claude-opus-5-5; under it: task model_override/);
+  });
+
+  it('a pinned account picks its provider and is placed there; a rule does not switch a pinned provider', () => {
+    const rules = withConfig({
+      model_policy: {
+        ...DEFAULT_CONFIG.model_policy,
+        rules: [{ when: {}, set: { provider: 'claude' }, reason: 'claude always' }],
+      },
+    });
+    const c = choose({
+      mode: 'dev',
+      config: rules,
+      task: task(),
+      profile: profile({ account: 'codex-b' }, { provider: 'codex', account: 'codex-b' }),
+      usable: usableOn(['claude', 'codex'], ['codex-b']),
+    });
+    expect(c).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', account: 'codex-b' });
+    expect(c.waiting).toBeUndefined();
+    expect(c.profile).toBe('task VM-12 run profile: account codex-b');
+  });
+
+  it('a limited or invalid pinned account: the run waits, also with limits.on_limit fallback', () => {
+    const fallback = withConfig({ limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' } });
+    const c = choose({
+      mode: 'dev',
+      config: fallback,
+      task: task(),
+      profile: profile({ account: 'claude-b' }, { provider: 'claude', account: 'claude-b' }),
+      // claude-a and codex could take it, claude-b cannot.
+      usable: usableOn(['claude', 'codex'], ['claude-a']),
+    });
+    expect(c).toMatchObject({ provider: 'claude', account: 'claude-b' });
+    expect(c.waiting).toBe(
+      'account claude-b (task VM-12 run profile) cannot take the run and the profile allows no fallback',
+    );
+    // A pinned provider (`provider:codex`) without a usable codex account waits too.
+    const p = choose({
+      mode: 'dev',
+      config: fallback,
+      task: task(),
+      profile: profile({ account: 'provider:codex' }, { provider: 'codex' }),
+      usable: usableOn(['claude']),
+    });
+    expect(p.provider).toBe('codex');
+    expect(p.account).toBeUndefined();
+    expect(p.waiting).toMatch(/^any codex account \(task VM-12 run profile\) cannot take the run/);
+  });
+
+  it('allow_fallback: another account of the provider first, then the other provider', () => {
+    const pin = profile(
+      { account: 'claude-b', effort: 'max', allow_fallback: true },
+      { provider: 'claude', account: 'claude-b' },
+    );
+    const same = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: pin,
+      usable: usableOn(['claude', 'codex'], ['claude-a']),
+    });
+    expect(same).toMatchObject({ provider: 'claude', effort: 'max' });
+    expect(same.account).toBeUndefined();
+    expect(same.waiting).toBeUndefined();
+    expect(same.reason).toMatch(/account claude-b cannot take the run: another claude account \(allow_fallback\)$/);
+    const other = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: pin,
+      usable: usableOn(['codex']),
+    });
+    expect(other).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
+    expect(other.reason).toBe(
+      'account claude-b cannot take the run: fallback to codex, models.dev.codex (task VM-12 run profile allows a fallback)',
+    );
+    // Nothing usable: unchanged, placement refuses with its own reasons.
+    const none = choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task(), profile: pin, usable: usableOn([]) });
+    expect(none).toMatchObject({ provider: 'claude' });
+    expect(none.waiting).toBeUndefined();
+  });
+
+  it('a profile without a pin (effort only) keeps the limit policy of limits.on_limit', () => {
+    const fallback = withConfig({ limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' } });
+    const c = choose({
+      mode: 'dev',
+      config: fallback,
+      task: task(),
+      profile: profile({ effort: 'max' }),
+      usable: usableOn(['codex']),
+    });
+    expect(c.provider).toBe('codex');
+    expect(c.waiting).toBeUndefined();
   });
 });

@@ -1757,7 +1757,11 @@ export class TaskService {
         if (patch[k] !== undefined) (values as Record<string, unknown>)[k] = patch[k];
       }
       if (patch.model_override !== undefined) values.model_override = patch.model_override;
-      if (patch.run_profile !== undefined) values.run_profile = this.checkRunProfile(patch.run_profile);
+      if (patch.run_profile !== undefined) {
+        values.run_profile = this.checkRunProfile(patch.run_profile);
+        // A changed profile no longer holds the task (VM-1911): the next start decides again.
+        values.run_wait = null;
+      }
       if (patch.owner_review !== undefined) values.owner_review = patch.owner_review;
       if (patch.max_attempts !== undefined) values.max_attempts = patch.max_attempts;
       if (patch.source !== undefined) values.source = patch.source;

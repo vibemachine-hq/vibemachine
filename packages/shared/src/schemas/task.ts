@@ -57,6 +57,14 @@ export const TaskSource = named(
 );
 export type TaskSource = z.infer<typeof TaskSource>;
 
+/** What holds a task back from its dev run (VM-1911): its run profile's account or provider cannot take it. */
+export const TaskRunWait = named(
+  'TaskRunWait',
+  z.object({ reason: z.string(), since: Timestamp }),
+  'Why the run profile keeps a task waiting (VM-1911)',
+);
+export type TaskRunWait = z.infer<typeof TaskRunWait>;
+
 /** Priority 0..3, 0 = urgent. */
 export const TaskPriority = z.int().min(0).max(3);
 /**
@@ -199,6 +207,12 @@ export const Task = named(
      * `effectiveRunProfile`). Honoured from VM-1911.
      */
     run_profile: RunProfile.nullable(),
+    /**
+     * Why the task's run profile keeps it from starting (VM-1911): its pinned account or provider cannot take a run
+     * and the profile allows no fallback. Set when a start for it is refused, cleared when a run starts for it or the
+     * profile changes; null (or absent) = nothing holds it.
+     */
+    run_wait: TaskRunWait.nullable().optional(),
     owner_review: z.boolean(),
     attempts: z.int().min(0),
     max_attempts: z.int().min(1),

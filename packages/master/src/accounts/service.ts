@@ -130,6 +130,11 @@ export interface AccountQuery {
    */
   names?: readonly string[];
   /**
+   * A run profile's pinned account (VM-1911): only this account, whatever the mode's list or the reserved accounts
+   * say (the owner chose it for the task or lane); none when it is not an account of the provider. Never widened.
+   */
+  pin?: string;
+  /**
    * Only accounts of this login kind (VM-1677: a kept session moves between node logins, whose CLI state the node
    * copies, or between vault accounts, whose state lives in the kept session dir — never across kinds).
    */
@@ -762,8 +767,9 @@ export class AccountService {
    */
   explain(q: AccountQuery): string {
     const limits = this.limitsFor(q.projectId);
-    const mode = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode);
-    const accounts = narrowed(mode.accounts, q.names);
+    const all = this.list({ provider: q.provider });
+    const mode = modeAccounts(limits, all, q.provider, q.mode);
+    const accounts = q.pin !== undefined ? all.filter((a) => a.name === q.pin) : narrowed(mode.accounts, q.names);
     const variant = accounts !== mode.accounts;
     const listed = mode.listed || variant;
     const state = (a: Account) => {
@@ -783,12 +789,13 @@ export class AccountService {
     };
     const busy = accounts.filter((a) => !this.usable(a, q) || this.roomShort.has(a.id));
     const who = q.mode ? `${q.mode} runs` : 'runs';
+    if (q.pin !== undefined && accounts.length === 0) return `no ${q.provider} account ${q.pin} (the run profile's)`;
     if (accounts.length === 0) {
       const reserved = q.mode && limits.reserved_accounts.length ? ' (the others are reserved for other modes)' : '';
       return `no ${q.provider} account for ${who}${reserved}`;
     }
     const scope = listed
-      ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (${variant ? 'the design variant' : `limits.accounts.${q.mode}`})`
+      ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (${q.pin !== undefined ? 'the run profile' : variant ? 'the design variant' : `limits.accounts.${q.mode}`})`
       : '';
     return `${scope ? `${scope}: ` : ''}${busy.map(state).join(', ')}`.slice(0, 500);
   }
@@ -915,8 +922,9 @@ export class AccountService {
     q: AccountQuery,
   ): { account: Account; reason: string; strategy: AccountStrategy; compared: boolean } | undefined {
     const limits = this.limitsFor(q.projectId);
-    const pool = modeAccounts(limits, this.list({ provider: q.provider }), q.provider, q.mode).accounts;
-    const variant = narrowed(pool, q.names);
+    const all = this.list({ provider: q.provider });
+    const pool = modeAccounts(limits, all, q.provider, q.mode).accounts;
+    const variant = q.pin !== undefined ? all.filter((a) => a.name === q.pin) : narrowed(pool, q.names);
     const usable = this.withRoom(
       variant.filter((a) => this.usable(a, q)),
       q,
@@ -925,11 +933,13 @@ export class AccountService {
     const strategy: AccountStrategy = variant !== pool ? 'order' : limits.account_strategy;
     if (usable.length === 1 || strategy === 'order') {
       const why =
-        variant !== pool
-          ? 'pinned by the design variant'
-          : usable.length === 1
-            ? 'the only usable account'
-            : explainChoice('order', [], null);
+        q.pin !== undefined
+          ? 'pinned by the run profile'
+          : variant !== pool
+            ? 'pinned by the design variant'
+            : usable.length === 1
+              ? 'the only usable account'
+              : explainChoice('order', [], null);
       return { account: usable[0]!, reason: `${usable[0]!.name}: ${why}`, strategy, compared: usable.length > 1 };
     }
     const cost = this.expectedRunCost(q.projectId, q.mode);

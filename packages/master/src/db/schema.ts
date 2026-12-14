@@ -24,6 +24,7 @@ import {
 import type {
   RunProfile,
   TaskMerge,
+  TaskRunWait,
   TaskPreGate,
   MasterBuildRef,
   MasterUpdateSmoke,
@@ -353,6 +354,8 @@ export const tasks = sqliteTable(
     model_override: json<ModelOverride>('model_override').notNull(),
     /** Account, model and effort for the task's dev runs (VM-1910); null = none (the lane's applies). */
     run_profile: json<RunProfile>('run_profile'),
+    /** Why its run profile's account or provider keeps it from starting (VM-1911); null = nothing holds it. */
+    run_wait: json<TaskRunWait>('run_wait'),
     owner_review: bool('owner_review').notNull().default(false),
     attempts: integer('attempts').notNull().default(0),
     max_attempts: integer('max_attempts').notNull(),

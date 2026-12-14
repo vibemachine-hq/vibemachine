@@ -788,6 +788,17 @@ export function DrawerBody({
               )}
             </DrawerField>
           ) : null}
+          {task.run_wait ? (
+            // Its run profile's account or provider cannot take a run and allows no fallback (VM-1911).
+            <DrawerField label="Run waits">
+              <span className="block text-[12px] break-words text-yellow" data-testid="task-run-wait">
+                {task.run_wait.reason}
+              </span>
+              <span className="text-[11px] text-tx3" title={fullTime(task.run_wait.since)}>
+                {`since ${ago(task.run_wait.since)}`}
+              </span>
+            </DrawerField>
+          ) : null}
           {task.pre_gate ? (
             <PreGateField gate={task.pre_gate} hold={all.find((t) => t.key === task.pre_gate?.hold)} onOpen={onOpen} />
           ) : null}
