@@ -1,6 +1,7 @@
 // Run profile flags of `vibem task add|set` and `vibem lane open|set` (VM-1910): which account, model and effort run
 // a task's or a lane's dev runs. Each `none` clears its field; a profile left with nothing set is cleared (null).
-import { normalizeRunProfile, type RunProfile, type RunProfileInput } from '@vibem/shared';
+import type { RunProfile, RunProfileInput } from '@vibem/shared';
+import { normalizeRunProfile } from '@vibem/shared/light';
 import { UsageError, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 
