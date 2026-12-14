@@ -5498,3 +5498,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   even where the global layer set a key. Stored global and project layers move once (a data migration, not a
   read-time mapping: the keys stay valid exceptions) to their nearest level with one notice, and every project keeps
   its effective values (keys the levels would change are pinned as project exceptions).
+- **2026-12-14 — Storage and retention in one settings section (task VM-1737, owner request 2026-12-13).** The
+  settings that bound what the master keeps sat in "History and cleanup" next to the update check and memory facts,
+  with no hint of how much each one holds. The group is now **Storage and retention** with three blocks — History and
+  logs, Backups, Workshops — and only those keys; under the first row of each item a line says what it holds now
+  (`GET /system/storage/usage`, owner only: rows and bytes from the database statistics, cached walks of the
+  transcripts dir, the backups' sizes, counts of deleted projects and workshops; nothing where the master cannot
+  tell). The update check became a group of its own (Updates); `memory.fact_review_days` (how long a fact stays
+  current, no disk) moved to How agents work › Context limits. Keys, values and behaviour are unchanged; Back up now,
+  the backup list and restore stay on Updates & backups.

@@ -4610,6 +4610,15 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   nodes say when they were last seen), the in-process node marked. Licence notices link `LICENSE` and `THIRD_PARTY.md`
   (copied into the web build as `about/LICENSE.txt` and `about/THIRD_PARTY.txt`) and count the bundled production
   packages per licence (`about/licenses.json`, written by the web build from `pnpm licenses list --prod`).
+- **Storage and retention** (task VM-1737): one section of Settings › General holds every setting that bounds what the
+  master keeps — History and logs (`activity.retention_days`, `history.retention_days.*`, `transcripts.keep_per_mode`,
+  `trash.retention_days`), Backups (`backups.*`; Back up now and restore stay on Updates & backups) and Workshops
+  (`workshop.sleep_after_days`, `workshop.archive_after_days`). Under the first row of each item a line says what it
+  holds now, from the owner-only `GET /system/storage/usage`: rows and bytes of `events` / `entity_history` (database
+  statistics; bytes need `dbstat`), the transcripts dir's size (capped walk, cached 10 minutes), the backups and their
+  size, the deleted projects and the workshops (dormant, archived). The update check (`updates.*`,
+  `whats_new.smoke_check`) is a group of its own (Updates), `memory.fact_review_days` is under How agents work ›
+  Context limits. Values and behaviour are unchanged: only where the keys show moved.
 - **Schedules**: cron-like recurring tasks (nightly full test, dependency updates).
 - **External triggers** (task VM-14, §17.13): Gitea webhooks — issues/reviews trigger the provider sync at once, CI failures become tasks or notes.
 - ~~Import from the predecessor supervisor~~ — dropped (decision 55): VibeMachine is a general product; projects are moved by hand

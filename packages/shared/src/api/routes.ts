@@ -390,6 +390,7 @@ import {
   PreviewSettings,
   VersionInfo,
   MasterStorage,
+  StorageUsage,
   GitProxyStats,
   SchedulerStatus,
 } from '../schemas/system.js';
@@ -4085,6 +4086,17 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getStorageUsage: {
+    method: 'GET',
+    path: '/system/storage/usage',
+    summary:
+      'What the retention settings keep now (task VM-1737): per item of Settings › General › Storage and retention ' +
+      '(activity log, entity history, transcripts, deleted projects, backups, workshops) its size on disk where the ' +
+      'master knows it and a count; sizes cached up to 15 minutes; owner only',
+    tags: ['system'],
+    scopes: [O],
+    response: StorageUsage,
   },
   getMasterUpdates: {
     method: 'GET',

@@ -294,3 +294,29 @@ describe('Schedule block (VM-1736)', () => {
     expect(autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), none, null)).toBeNull();
   });
 });
+
+describe('Storage and retention section (VM-1737)', () => {
+  const retention = groupRows(rows, true).find((g) => g.group === 'retention')!;
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const parts = splitBySubgroup(SETTING_SUBGROUPS.retention!, retention.shown, (p) => meta.get(p)?.subgroup);
+  const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
+
+  it('holds every retention, backup and workshop key in its block, and nothing else', () => {
+    expect(parts.map((p) => p.id)).toEqual(['history', 'backups', 'workshops']);
+    const history = of('history');
+    // `first` leads; a pattern ranks every key under it, right after the activity log.
+    expect(history[0]).toBe('activity.retention_days');
+    const entities = history.filter((p) => p.startsWith('history.retention_days.'));
+    expect(entities.length).toBeGreaterThan(0);
+    expect(history.slice(1, 1 + entities.length)).toEqual(entities);
+    expect(history.slice(1 + entities.length)).toEqual(['transcripts.keep_per_mode', 'trash.retention_days']);
+    expect(of('backups').slice(0, 3)).toEqual(['backups.interval_hours', 'backups.keep', 'backups.path']);
+    expect(of('backups')).toEqual(expect.arrayContaining(['backups.transcripts', 'backups.registry', 'backups.parts']));
+    expect(of('workshops')).toEqual(['workshop.sleep_after_days', 'workshop.archive_after_days']);
+    // The update check and memory facts live elsewhere now.
+    const all = retention.shown.map((r) => r.path);
+    expect(all.some((p) => /^(updates|whats_new)\.|^memory\./.test(p))).toBe(false);
+    expect(groupOfKey('updates.check')).toBe('updates');
+    expect(groupOfKey('memory.fact_review_days')).toBe('agents');
+  });
+});
