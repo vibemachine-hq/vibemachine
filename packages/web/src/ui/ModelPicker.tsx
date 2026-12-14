@@ -3,14 +3,9 @@
  * `@vibem/shared`), grouped by provider with short hints, that also takes any other model id or a CLI alias
  * (`opus`). An id that is not in the catalog is kept with a warning — the run checks it when it starts.
  */
-import { findModel, searchModels, type CatalogModel, type Provider } from '@vibem/shared';
+import { PROVIDER_NAMES, findModel, searchModels, type CatalogModel, type Provider } from '@vibem/shared';
 import { Check, ChevronDown } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-
-const PROVIDER_NAMES: Record<Provider, string> = {
-  claude: 'Claude',
-  codex: 'Codex',
-};
 
 type Option = { kind: 'model'; model: CatalogModel } | { kind: 'custom'; id: string };
 

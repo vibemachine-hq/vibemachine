@@ -28,6 +28,7 @@ import {
   type Secret,
   type SettingControl,
   type SettingMeta,
+  PROVIDER_NAMES,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-react';
 import { Fragment, useState, type ReactNode } from 'react';
@@ -1315,7 +1316,7 @@ export function SettingInput({
           onChange={onChange}
           label={label}
           disabled={disabled}
-          labels={{ claude: 'Claude', codex: 'Codex', none: 'none' }}
+          labels={{ ...PROVIDER_NAMES, none: 'none' }}
         />
       );
       break;

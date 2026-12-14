@@ -1,7 +1,16 @@
 // Schema-driven setting controls (task 547): every registry key renders its control, never a raw text field unless
 // the metadata says text; help, reset, provenance and the pure helpers.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DEFAULT_CONFIG, settingNullable, settingsIndex, validateSetting, valueAtPath } from '@vibem/shared';
+import {
+  DEFAULT_CONFIG,
+  PROVIDER_NAMES,
+  providerOptions,
+  settingMeta,
+  settingNullable,
+  settingsIndex,
+  validateSetting,
+  valueAtPath,
+} from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
@@ -80,6 +89,35 @@ describe('SettingInput over the metadata registry', () => {
     expect(at('model_policy.rules')).toContain('Edit as JSON');
     // A nullable number: an explicit on/off in front, "off" shows the null label.
     expect(at('budget.daily_usd', null)).toMatch(/role="switch" aria-checked="false"/);
+  });
+});
+
+describe('provider choice (VM-1832)', () => {
+  it('names every provider as people read it, never by its raw id', () => {
+    const paths = settingsIndex()
+      .map((e) => e.path)
+      .filter((path) => settingMeta(path)?.control.kind === 'provider');
+    expect(paths).toContain('modes.dev.provider');
+    for (const path of paths) {
+      const meta = resolveSetting(path, 'claude');
+      if (meta.control.kind !== 'provider') continue;
+      const html = wrap(
+        <SettingInput
+          path={path}
+          meta={meta}
+          value="claude"
+          onChange={() => undefined}
+          ctx={{ valueOf: () => undefined }}
+        />,
+      );
+      for (const id of providerOptions(meta.control)) {
+        if (id === 'none') continue;
+        const name = (PROVIDER_NAMES as Record<string, string>)[id];
+        expect(name, `${path}: ${id} has a display name`).toBeTruthy();
+        expect(html, path).toContain(`>${name}<`);
+        expect(html, path).not.toContain(`>${id}<`);
+      }
+    }
   });
 });
 

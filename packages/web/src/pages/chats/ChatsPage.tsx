@@ -6,7 +6,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
-import { chatRightsNote } from '@vibem/shared';
+import { PROVIDER_NAMES, chatRightsNote } from '@vibem/shared';
 import { Bot, ChevronLeft, GitBranch, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -578,7 +578,7 @@ function NewChatDialog({
           label="Provider"
           value={provider}
           options={['claude', 'codex'] as const}
-          labels={{ claude: 'Claude', codex: 'Codex' }}
+          labels={PROVIDER_NAMES}
           onChange={setProvider}
         />
         <label className="flex flex-col gap-1">
