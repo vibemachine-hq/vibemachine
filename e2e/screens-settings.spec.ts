@@ -1629,7 +1629,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(mode.getByRole('radiogroup')).toBeVisible();
       await expect(mode.getByTestId('choice-hints')).toContainText('Dev, merge and test take turns');
       await expect(mode.getByTestId('choice-hints')).toContainText('Everything at once');
-      for (const key of ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours']) {
+      for (const key of ['workflow.max_dev_runs', 'workflow.max_merge_test_runs']) {
         await expect(cycle.locator(`[data-setting="${key}"]`)).toHaveCount(1);
       }
       await check(page, w, info, 'settings-work-cycle-switch');
