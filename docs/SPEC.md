@@ -6708,7 +6708,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
-  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
+  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772).
+  A review task that reached review after a session started (and was not merged before) is not in its checkout: the
+  session's `vibem next` does not offer it, and its `verify` answers 409 `conflict` (`details.reason:
+  not_in_checkout`, VM-1962); a later session verifies it. Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
   review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
   verify answers the task as it is. A task the run filed itself is no exception once another live run holds it

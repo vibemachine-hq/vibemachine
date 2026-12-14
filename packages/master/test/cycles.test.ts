@@ -147,13 +147,15 @@ describe('work cycles (VM-1607)', () => {
       await act(t, 'start', dev.token);
       await act(t, 'review', dev.token);
     }
-    const test = startRun('test');
+    // The dev run ended before the test session started: its work is in the session's checkout (VM-1962).
+    mdb.repos.runs.update(dev.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
+    const test = startRun('test', { created_at: new Date(Date.now() + 1000).toISOString() });
     const run = mdb.repos.runs.get(test.id)!;
     cycleRunEvent(mdb.repos, 'run.started', run, Date.now());
     expect((await cycles()).testing).toMatchObject({ seq: 1, state: 'testing', closed_by: 'no_dev_work' });
     // A second session of the same pass shares the testing cycle.
     expect(testPassStarted(mdb.repos, project.id)).toMatchObject({ seq: 1 });
-    await act(a, 'verify', test.token, { note: 'ok' });
+    expect((await act(a, 'verify', test.token, { note: 'ok' })).status).toBe(200);
     // The pass ends with its last test session (the run.ended subscriber).
     await app.runs!.end(mdb.repos.runs.get(test.id)!, 'succeeded', 'finished', 'test');
     expect(mdb.repos.cycles.get(project.id, 1)).toMatchObject({ state: 'done' });
@@ -331,6 +333,35 @@ describe('work cycles (VM-1607)', () => {
       expect(mdb.repos.cycles.get(project.id, current!)).toMatchObject({ state: 'done' });
       mdb.repos.runs.update(dev.id, { status: 'succeeded' } as never);
     }
+  });
+
+  it('a parallel test session cannot verify a review that arrived after its checkout; a later one can (VM-1962)', async () => {
+    mdb.repos.projects.update(project.id, { config_overrides: { workflow: { mode: 'parallel' } } } as never);
+    const early = startRun('test');
+    const t = await create('Later work');
+    expect((await act(t, 'start')).status).toBe(200);
+    expect((await act(t, 'review')).status).toBe(200);
+    const next = await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, early.token);
+    expect(next.body.task).toBeNull();
+    expect(next.body.reason).toContain('next test pass');
+    // Verify is refused the same way: nothing changes.
+    const refused = await call<{ error: { code: string; message: string; details: { reason: string } } }>(
+      'POST',
+      `/tasks/${t.key}/verify`,
+      { note: 'ok' },
+      early.token,
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.details.reason).toBe('not_in_checkout');
+    expect(refused.body.error.message).toContain('waits for the next test pass');
+    expect(mdb.repos.tasks.get(t.id)?.status).toBe('review');
+    // A session started after the review has it in its checkout and verifies it.
+    const later = startRun('test', { created_at: new Date(Date.now() + 1000).toISOString() });
+    const offered = await call<TaskNext>('GET', `/projects/${project.slug}/tasks/next`, undefined, later.token);
+    expect(offered.body.task?.id).toBe(t.id);
+    expect((await act(t, 'verify', later.token, { note: 'ok' })).status).toBe(200);
+    expect(mdb.repos.tasks.get(t.id)?.status).toBe('done');
+    for (const r of [early, later]) mdb.repos.runs.update(r.id, { status: 'succeeded' } as never);
   });
 
   it('projectCycles without the repository reports nothing', () => {

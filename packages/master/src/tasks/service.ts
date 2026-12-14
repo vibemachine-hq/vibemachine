@@ -69,6 +69,7 @@ import {
   claimedByOtherTests,
   runsNamedByMerge,
   supersededMerge,
+  reviewedAfterCheckout,
   testRunScope,
   unmergedDependency,
   unmergedReview,
@@ -2150,7 +2151,9 @@ export class TaskService {
   checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
-    if (!run || run.task_ids.includes(task.id)) return;
+    if (!run) return;
+    if (action === 'verify' && run.mode === 'test') this.checkTestScope(task, run);
+    if (run.task_ids.includes(task.id)) return;
     const testAction = action === 'verify' || action === 'reject';
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
     if (!testAction && !workAction) return;
@@ -2176,6 +2179,22 @@ export class TaskService {
       `${task.key} is taken by ${holder.mode} run ${holder.id} (${task.status}); a run does not ${verb} a task another ` +
         `run holds — leave it and take your next task with \`vibem next\` (a finding for it: vibem task note ${task.key})`,
       { reason: 'taken_by_run', key: task.key, run_id: holder.id, mode: holder.mode, action, status: task.status },
+    );
+  }
+
+  /**
+   * A parallel test session verifies only what its checkout holds (VM-1962): a task that reached review after the
+   * session started ({@link reviewedAfterCheckout}, as `tasks/next` filters it) waits for the next pass. 409 `conflict` (`details.reason: not_in_checkout`). A later session, whose checkout has the work, verifies it.
+   */
+  private checkTestScope(task: Task, run: Run): void {
+    if (!reviewedAfterCheckout(this.repos, run, task)) return;
+    throw new HttpError(
+      409,
+      'conflict',
+      `${task.key} reached review after this test session started: its work is not ` +
+        `in this session's checkout, so it waits for the next test pass — leave it and take your next task with ` +
+        '`vibem next`',
+      { reason: 'not_in_checkout', key: task.key, run_id: run.id },
     );
   }
 
