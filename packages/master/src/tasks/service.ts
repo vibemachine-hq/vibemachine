@@ -1319,7 +1319,10 @@ export class TaskService {
         created_by: who.actor,
       });
     });
-    this.publish('task.created', task, who, `${task.key} created: ${task.title}`);
+    // VM-1770: an owner request a controller relayed says who relayed it (the actor stays the controller).
+    const relayed =
+      task.source === 'owner' && who.kind === 'controller' ? ` (owner request relayed by ${who.actor})` : '';
+    this.publish('task.created', task, who, `${task.key} created${relayed}: ${task.title}`);
     // A subtask of a parent in review takes the parent out of review (task VM-247).
     if (task.parent_id) this.reopenParent(task.parent_id, task);
     // A design filed for a task (VM-523): the asking task waits for it, so its implementation follows the design.

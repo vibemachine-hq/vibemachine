@@ -8,6 +8,7 @@ import {
   type PermissionEntry,
   type RouteDef,
 } from '@vibem/shared';
+import { validationIssues } from './validation-issues.js';
 import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -92,10 +93,8 @@ function parse<S extends z.ZodType>(schema: S | undefined, value: unknown, where
   if (!schema) return undefined;
   const res = schema.safeParse(value ?? (where === 'body' ? {} : value));
   if (!res.success) {
-    const issues = res.error.issues.map((i) => ({
-      path: [where, ...i.path.map(String)].join('.'),
-      message: i.message,
-    }));
+    // VM-1770: the exact path and what is expected there (allowed keys, required fields, union types).
+    const issues = validationIssues(res.error.issues, where, schema, value);
     throw new HttpError(400, 'validation_failed', `invalid request ${where}`, issues);
   }
   return res.data;

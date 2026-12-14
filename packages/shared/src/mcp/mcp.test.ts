@@ -2,8 +2,11 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- JSON-RPC answers are inspected loosely in assertions */
 import { describe, expect, it, vi } from 'vitest';
 import { formatErrorDetails, MCP_INSTRUCTIONS, McpHandler } from './server.js';
+import type { RouteDef } from '../api/route.js';
+import { routes } from '../api/routes.js';
 import {
   allMcpTools,
+  MCP_TOOL_EXAMPLES,
   mcpCallerFromScope,
   mcpTools,
   parseToolFilter,
@@ -25,7 +28,8 @@ describe('vibem-mcp tools (task 144)', () => {
     expect(names.has('put_secret')).toBe(false);
     expect(names.has('upload_artifact')).toBe(false);
     for (const t of tools) {
-      expect(t.description.length).toBeLessThanOrEqual(160);
+      // The summary stays within 160 characters; the write tools' example call (VM-1770) comes on top.
+      expect(t.description.split('. E.g. ')[0]!.length).toBeLessThanOrEqual(160);
       expect(t.inputSchema.type).toBe('object');
     }
     expect(snakeName('getRunMonitor')).toBe('get_run_monitor');
@@ -34,6 +38,24 @@ describe('vibem-mcp tools (task 144)', () => {
     expect(allMcpTools().find((t) => t.name === 'accept_known_host')!.description).toBe(
       'Pin the pending (changed) host key of an SSH host',
     );
+  });
+
+  it('the write tools models guess most carry a minimal example call that the API accepts (VM-1770)', () => {
+    const described = Object.fromEntries(
+      Object.keys(MCP_TOOL_EXAMPLES).map((name) => [name, allMcpTools().find((t) => t.name === name)!.description]),
+    );
+    expect(described).toMatchSnapshot();
+    for (const [name, example] of Object.entries(MCP_TOOL_EXAMPLES)) {
+      const tool = allMcpTools().find((t) => t.name === name)!;
+      const def = routes[tool.operationId] as RouteDef;
+      // Every top-level argument is one the tool takes; the body passes the route's own schema where it has no
+      // placeholder ULIDs (a placeholder only stands for an id).
+      for (const k of Object.keys(example))
+        expect(Object.keys(tool.inputSchema.properties as object), name).toContain(k);
+      const body = JSON.stringify(example.body);
+      if (!body.includes('ULID>')) expect(def.body!.safeParse(example.body).success, name).toBe(true);
+      expect(tool.description.length, name).toBeLessThanOrEqual(360);
+    }
   });
 
   it('input schema: path params required at the top level, query and body objects', () => {

@@ -100,6 +100,13 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   not checked. Trusted-network access is granted only when `Host` is an IP literal, `localhost` or a
   `VIBEM_PUBLIC_HOSTS` name (otherwise the request is anonymous). A session whose expiry slides gets a fresh
   `Set-Cookie: vibem_session` (Max-Age 30 d).
+- A request that does not match its schema → 400 `validation_failed` with `details[] {path, message}` (VM-1770): the
+  exact path (`body.title`, `body.ops.0.op`) and what is expected there — `required (expected string)` for a missing
+  field, `expected string, received number`, `expected string or array` for a union, the allowed values of an enum,
+  and `unknown key "name"; allowed: title, description, …` for a key the schema does not have (named too when the body
+  schema would only drop it, once the call failed anyway). The `vibem-mcp` write tools models get wrong most carry a
+  minimal example call in their description (`create_task`, `update_task`, `bulk_tasks`, `create_memory`,
+  `update_memory`, `create_inbox_item`, `answer_inbox_item`, `add_inbox_message`).
 - Free-text limits (→ 400 `validation_failed`): names (project, token) ≤ 100 chars, titles (task, milestone, inbox,
   memory) ≤ 200, bodies (descriptions, acceptance items, notes, comments, context, handoff, assumptions) ≤ 65 536,
   labels (task labels, requirement label keys/values, device names, inbox option keys, defaults, gates and answer

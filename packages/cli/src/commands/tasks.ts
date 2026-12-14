@@ -176,7 +176,11 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['priority', t.priority],
     ['size', t.size ?? 'M'],
     ['mode', t.mode],
-    ['source', t.source],
+    // VM-1770: an owner request a controller filed names who relayed it.
+    [
+      'source',
+      t.source === 'owner' && t.created_by.startsWith('controller:') ? `owner (relayed by ${t.created_by})` : t.source,
+    ],
     [
       'untrusted',
       t.untrusted

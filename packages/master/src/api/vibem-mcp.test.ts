@@ -102,6 +102,10 @@ describe('vibem-mcp task edits by controllers (task VM-344)', () => {
     const created = await call('create_task', { id: 'shop', body: { title: 'Relayed', source: 'owner' } }, ctlShop);
     const key = created.body.result.structuredContent.key as string;
     expect(created.body.result.structuredContent.source).toBe('owner');
+    // VM-1770: the history says who relayed the owner's request; the actor stays the controller.
+    const [event] = mdb.repos.events.list({ types: ['task.created'] });
+    expect(event).toMatchObject({ actor: `controller:${shopId}` });
+    expect(event!.summary).toBe(`${key} created (owner request relayed by controller:${shopId}): Relayed`);
     const tools = (await rpc('tools/list', undefined, ctlShop)).body.result.tools as any[];
     const update = tools.find((t) => t.name === 'update_task');
     expect(Object.keys(update.inputSchema.properties.body.properties)).toEqual(
@@ -116,6 +120,19 @@ describe('vibem-mcp task edits by controllers (task VM-344)', () => {
       ctlShop,
     );
     expect(moved.body.result.structuredContent).toMatchObject({ status: 'backlog' });
+  });
+});
+
+describe('vibem-mcp write errors and examples (VM-1770)', () => {
+  it('a guessed body gets the exact path, the expected type and the allowed keys; the tool shows an example', async () => {
+    const tools = (await rpc('tools/list', undefined, ctlShop)).body.result.tools as any[];
+    expect(tools.find((t) => t.name === 'create_task').description).toContain('E.g. {"id":"<project>","body":{"title"');
+    const bad = await call('create_task', { id: 'shop', body: { name: 'Fix login' } }, ctlShop);
+    expect(bad.body.result.isError).toBe(true);
+    const text = bad.body.result.content[0].text as string;
+    expect(text).toContain('400 validation_failed');
+    expect(text).toContain('body.title: required (expected string)');
+    expect(text).toMatch(/body: unknown key "name"; allowed: title, description,/);
   });
 });
 

@@ -215,6 +215,28 @@ function openedByDangerMode(caller: McpCaller, tool: McpTool): boolean {
   return caller === 'global_controller' && tool.scopes.includes('owner') && dangerModeOpens(routes[tool.operationId]);
 }
 
+/**
+ * A minimal call of the write tools models get wrong most (VM-1770: create_task, create_memory and bulk_tasks calls
+ * guessed without the schema), appended to their description: Claude Code's tool search shows descriptions, not
+ * schemas, so a model sees the shape before it loads the tool. Kept to the required fields plus one common one.
+ */
+export const MCP_TOOL_EXAMPLES: Readonly<Record<string, Record<string, unknown>>> = {
+  create_task: { id: '<project>', body: { title: 'Fix login', description: '…' } },
+  update_task: { id: 'VM-12', body: { priority: 1 } },
+  bulk_tasks: { body: { ops: [{ op: 'create', project_id: '<project ULID>', task: { title: '…' } }] } },
+  create_memory: { id: '<project>', body: { kind: 'decision', title: '…', body: '…' } },
+  update_memory: { id: '<memory ULID>', body: { body: '…' } },
+  create_inbox_item: { body: { type: 'question', title: '…', options: [{ key: 'a', label: '…' }] } },
+  answer_inbox_item: { id: '<item ULID>', body: { option: 'a' } },
+  add_inbox_message: { id: '<item ULID>', body: { text: '…' } },
+};
+
+/** The description with the tool's example call, if it has one. */
+function withExample(name: string, description: string): string {
+  const example = MCP_TOOL_EXAMPLES[name];
+  return example ? `${description}. E.g. ${JSON.stringify(example)}` : description;
+}
+
 let cache: McpTool[] | undefined;
 
 /** Drops the cached tool list (tests that change `routes` in a reused vitest worker, task VM-1490). */
@@ -243,7 +265,7 @@ export function allMcpTools(): McpTool[] {
     out.push({
       name: snakeName(id),
       // Deprecated routes (task VM-862) say when they go and what replaces them.
-      description: def.deprecated ? deprecatedDescription(def.deprecated, base) : base,
+      description: def.deprecated ? deprecatedDescription(def.deprecated, base) : withExample(snakeName(id), base),
       inputSchema: inputSchema(def),
       operationId: id,
       group,

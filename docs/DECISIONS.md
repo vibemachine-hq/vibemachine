@@ -5557,3 +5557,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   folded or compacted. The effective config keeps the flat `modes.<mode>.finish_timeout_minutes`, so readers are
   unchanged. Migration: the startup config sweep compacts a layer that sets the same finish limit for every mode into
   the default, with a line in that layer's notice; differing values stay as exceptions.
+- 2026-12-14 (VM-1770, owner 2026-12-13, plan 01M9QWVAB74TDS1DMEKH4WKP96): **MCP write calls a model can fix in one
+  more call.** The failed `create_task` / `create_memory` / `bulk_tasks` calls were made without the tool's schema
+  (Claude Code defers MCP tools behind tool search, which shows descriptions only), so the eight write tools models
+  use most carry a minimal example call in their description — the one place the 160-character description cap is
+  passed; it costs the lean controller set ≈ 120 tokens (budget 4.5k → 4.7k). Every `validation_failed` names the
+  exact path and what is expected there (required with its type, union types, enum values, the allowed keys of an
+  unknown one — also for bodies that would only drop it, once the call failed anyway); body schemas stay as strict
+  or lenient as they were. Controllers already file relayed owner requests with `source: owner` (VM-344; the refusals
+  were before it); the task's creation event now says `owner request relayed by <controller>` and `vibem task show`
+  prints `source: owner (relayed by …)`, while the actor stays the controller.

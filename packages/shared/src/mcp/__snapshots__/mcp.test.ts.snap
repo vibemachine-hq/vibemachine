@@ -1,0 +1,14 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`vibem-mcp tools (task 144) > the write tools models guess most carry a minimal example call that the API accepts (VM-1770) 1`] = `
+{
+  "add_inbox_message": "Add a message to the item's thread. E.g. {"id":"<item ULID>","body":{"text":"…"}}",
+  "answer_inbox_item": "Answer with an option and/or text. E.g. {"id":"<item ULID>","body":{"option":"a"}}",
+  "bulk_tasks": "Apply many task operations. E.g. {"body":{"ops":[{"op":"create","project_id":"<project ULID>","task":{"title":"…"}}]}}",
+  "create_inbox_item": "Ask a question (one question per item with its own options. E.g. {"body":{"type":"question","title":"…","options":[{"key":"a","label":"…"}]}}",
+  "create_memory": "Add a memory entry. E.g. {"id":"<project>","body":{"kind":"decision","title":"…","body":"…"}}",
+  "create_task": "Create a task. E.g. {"id":"<project>","body":{"title":"Fix login","description":"…"}}",
+  "update_memory": "Update a memory entry. E.g. {"id":"<memory ULID>","body":{"body":"…"}}",
+  "update_task": "Update task fields. E.g. {"id":"VM-12","body":{"priority":1}}",
+}
+`;
