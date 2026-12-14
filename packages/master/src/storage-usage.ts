@@ -89,7 +89,14 @@ export async function storageUsage(src: StorageUsageSources): Promise<StorageUsa
       note: tableNote,
     },
     { id: 'transcripts', settings: ['transcripts.keep_per_mode'], ...transcripts, noun: 'file' },
-    { id: 'trash', settings: ['trash.retention_days'], bytes: null, count: trashed, noun: 'project', note: null },
+    {
+      id: 'trash',
+      settings: ['trash.retention_days'],
+      bytes: null,
+      count: trashed,
+      noun: 'project',
+      note: 'in the trash',
+    },
     {
       id: 'backups',
       settings: ['backups.interval_hours', 'backups.keep', 'backups.path'],
