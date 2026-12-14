@@ -485,6 +485,27 @@ function modelRow(row: string, basic: boolean): Record<string, Entry> {
   };
 }
 
+/**
+ * A dev task type's row of the model table (VM-1957): `models.research|design.<provider>.model|effort`, what a dev run
+ * of such a task uses in place of the dev row.
+ */
+function typeModelRow(type: 'research' | 'design'): Record<string, Entry> {
+  const row = modelRow(type, false);
+  const why = `A dev run of a ${type} task uses this row instead of the dev row; only a model rule that names ${type} tasks changes its model.`;
+  return {
+    [`models.${type}.*.model`]: {
+      ...row[`models.${type}.*.model`]!,
+      label: `Model (${type} tasks, {p1})`,
+      description: `The model ${type} tasks of dev runs on {p1} use (the model table). ${why}`,
+    },
+    [`models.${type}.*.effort`]: {
+      ...row[`models.${type}.*.effort`]!,
+      label: `Effort (${type} tasks, {p1})`,
+      description: `How hard the model thinks on ${type} tasks of dev runs on {p1}. ${why}`,
+    },
+  };
+}
+
 /** The registry: path pattern → metadata. */
 export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   ...group('agents', {
@@ -492,6 +513,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     // Basic (the page the owner starts from), the rest stays in the full list.
     ...modelRow('*', false),
     ...modelRow('dev', true),
+    ...typeModelRow('research'),
+    ...typeModelRow('design'),
     ...modelRow('controller', true),
     'task_types.*.max_tasks': {
       subgroup: 'task_types',

@@ -359,9 +359,14 @@ function build() {
      * VM-1728; a chat names its own); a model rule or a task's
      * `model_override` adjusts one run; the limit fallback uses the other provider's cell.
      */
-    models: byRunMode(
-      z.strictObject({ claude: modelCell, codex: modelCell } satisfies Record<Provider, typeof modelCell>),
-    ),
+    models: (() => {
+      const row = z.strictObject({ claude: modelCell, codex: modelCell } satisfies Record<Provider, typeof modelCell>);
+      /**
+       * Rows of the dev task types (VM-1957): a dev run of a research or design task takes the `research`/`design`
+       * row instead of `dev` (they replace the built-in "research/design task: stronger model" rules).
+       */
+      return byRunMode(row).extend({ research: row, design: row });
+    })(),
     /** Rules by task type (VM-1840): research and design tasks are dev work with their own paths and guards. */
     task_types: obj({
       research: typeRules,
@@ -389,7 +394,7 @@ function build() {
                 .regex(/^[a-z0-9][a-z0-9-]{0,30}$/)
                 .optional(),
               provider,
-              /** Default: the `models.dev.<provider>` cell (the design task's own model when it is that provider's). */
+              /** Default: the `models.design.<provider>` cell (the design task's own model when it is that provider's). */
               model: z.string().min(1).optional(),
               effort: z.enum(EFFORTS).optional(),
               /** Account names this variant's runs may use (in order); empty = the dev accounts. */
@@ -1456,6 +1461,15 @@ export const DEFAULT_CONFIG: Config = {
       claude: { model: 'claude-opus-5-5', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
+    // Dev task types (VM-1957): the built-in "research/design task: stronger model" rules (Claude only) as rows.
+    research: {
+      claude: { model: 'claude-opus-5-5', effort: 'high' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    design: {
+      claude: { model: 'claude-opus-5-5', effort: 'high' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
   },
   task_types: {
     research: {
@@ -1517,16 +1531,6 @@ export const DEFAULT_CONFIG: Config = {
         when: { modes: ['dev'], min_attempts: 2 },
         set: { effort: 'high' },
         reason: 'attempt 3 or later: more effort',
-      },
-      {
-        when: { modes: ['dev'], types: ['research'], providers: ['claude'] },
-        set: { model: 'claude-opus-5-5', effort: 'high' },
-        reason: 'research task: stronger model',
-      },
-      {
-        when: { modes: ['dev'], types: ['design'], providers: ['claude'] },
-        set: { model: 'claude-opus-5-5', effort: 'high' },
-        reason: 'design task: stronger model',
       },
       {
         when: { modes: ['dev'], labels: ['architecture'] },

@@ -1687,6 +1687,10 @@ models:   # the model table (VM-1675, §17.23): per session mode and provider th
   merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  research:   { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+  design:     { claude: { model: claude-opus-5-5,   effort: high },   codex: { model: gpt-6-luna, effort: medium } }
+# research/design: rows of the dev task types (VM-1957): a dev run of such a task starts from that row, not dev (they
+#   replaced the built-in "research/design task: stronger model" rules; a stored copy of those is dropped with a notice)
 # the run's provider picks the column: the provider of the account the run gets, the first serviceable account by
 #   priority (VM-1906, VM-1728; a chat may name its own); a layer
 #   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
@@ -1722,7 +1726,7 @@ limits:
   # accounts.<mode> and reserved_accounts migrate away with a notice
 budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_cost_outlier: × the size's median, null = off (VM-1748)
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
-  rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
+  rules:                        # default: dev attempts ≥ 2 → effort high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
         set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
 placement:
@@ -1783,7 +1787,8 @@ guards: {                                     # §17.19 runaway guards (per run)
 Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
 Per-mode maps (`modes`, `placement`) have exactly the work modes `dev`, `test`, `merge`; the model table `models` has
-the session modes `dev`, `test`, `merge`, `controller`, `chat`, each with exactly the providers `claude` and `codex`.
+the session modes `dev`, `test`, `merge`, `controller`, `chat` and the dev task types `research`, `design` (VM-1957),
+each with exactly the providers `claude` and `codex`.
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
@@ -5501,7 +5506,10 @@ Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `mode
 providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
 **Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
-(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = the provider of the account the
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`; a dev run of a research or design task
+`research`/`design`, VM-1957 — on those rows only a rule whose `when.types` names the type changes the provider or model,
+any other matching rule only its effort, so "size S → sonnet" does not downgrade a research task; a design variant on
+the other provider takes the `design` row's cell), provider = the provider of the account the
 run gets (VM-1906, §9 "the provider follows the account": the first serviceable account by priority, VM-1728; a chat
 may name its provider, model and effort, the rest from its cell).
 A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be

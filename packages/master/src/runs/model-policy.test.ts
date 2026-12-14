@@ -1,5 +1,5 @@
 // Model policy (SPEC §17.23, task 175): table-driven rules, override, limit fallback, and the stamped reason.
-import { DEFAULT_CONFIG, type Config, type Provider, type Task } from '@vibem/shared';
+import { DEFAULT_CONFIG, resolveConfig, type Config, type Provider, type Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { chatModel, chooseModel, variantModel, type ModelPolicyInput, type ProfileInput } from './model-policy.js';
 
@@ -54,7 +54,21 @@ describe('chooseModel (task 175)', () => {
         reason: /^attempt 3 or later: more effort \(models\.dev\.claude, rule \d+: /i,
       },
     ],
-    ['research → stronger model', { task: task({ type: 'research' }) }, { model: 'claude-opus-5-5', effort: 'high' }],
+    [
+      'research → its row of the model table (VM-1957)',
+      { task: task({ type: 'research' }) },
+      { model: 'claude-opus-5-5', effort: 'high', reason: 'model table (research, claude)' },
+    ],
+    [
+      'design → its row of the model table (VM-1957)',
+      { task: task({ type: 'design' }) },
+      { model: 'claude-opus-5-5', effort: 'high', reason: 'model table (design, claude)' },
+    ],
+    [
+      'research size S: the size rule does not name research, the row stays (VM-1957)',
+      { task: task({ type: 'research', size: 'S' }) },
+      { model: 'claude-opus-5-5', effort: 'high', reason: /^model table \(research, claude\); the model rule "size S/ },
+    ],
     ['architecture label → more effort', { task: task({ labels: ['architecture'] }) }, { effort: 'high' }],
     // VM-1674: no built-in budget rule (it was inert without budget.daily_usd); projects add their own.
     ['budget 85 % spent → unchanged', { task: task(), budgetPct: 85 }, { model: 'claude-opus-5-5' }],
@@ -160,7 +174,7 @@ describe('chooseModel (task 175)', () => {
       model: 'gpt-5.5',
       effort: 'max',
     });
-    // A design variant on another provider takes the dev row's cell of that provider.
+    // A design variant on another provider takes the design row's cell of that provider (VM-1957).
     const own = { provider: 'claude' as const, model: 'claude-opus-5-5', effort: 'high' as const };
     expect(variantModel(config, own, { name: 'b', provider: 'codex' })).toMatchObject({ model: 'gpt-6-luna' });
     expect(variantModel(config, own, { name: 'a', provider: 'claude' })).toMatchObject({ effort: 'high' });
@@ -420,5 +434,81 @@ describe('limit pacing takes the cheapest cell (VM-1809)', () => {
     expect(choose({ mode: 'dev', session: 'controller', config: haikuMerge, pacing: why }).reason).not.toContain(
       'pacing',
     );
+  });
+});
+
+describe('task type rows of the model table (VM-1957)', () => {
+  const research = task({ type: 'research' });
+  const design = task({ type: 'design' });
+
+  it('a research or design row set on the global or the project layer is the model their dev tasks get', () => {
+    const global = resolveConfig({
+      global: { models: { research: { claude: { model: 'claude-sonnet-5-5', effort: 'max' } } } },
+    }).config;
+    expect(choose({ mode: 'dev', config: global, task: research })).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: 'max',
+      reason: 'model table (research, claude)',
+    });
+    // The design row and the dev row keep their values.
+    expect(choose({ mode: 'dev', config: global, task: design })).toMatchObject({ model: 'claude-opus-5-5' });
+    expect(choose({ mode: 'dev', config: global, task: task() })).toMatchObject({ effort: 'medium' });
+
+    const project = resolveConfig({
+      global: { models: { research: { claude: { model: 'claude-sonnet-5-5' } } } },
+      project: {
+        models: {
+          research: { claude: { model: 'claude-haiku-5-5' } },
+          design: { codex: { model: 'gpt-6', effort: 'high' } },
+        },
+      },
+    }).config;
+    expect(choose({ mode: 'dev', config: project, task: research })).toMatchObject({
+      model: 'claude-haiku-5-5',
+      effort: 'high',
+    });
+    expect(choose({ mode: 'dev', provider: 'codex', config: project, task: design })).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-6',
+      effort: 'high',
+      reason: 'model table (design, codex)',
+    });
+    // A design variant on the other provider takes the design row's cell.
+    const own = { provider: 'claude' as const, model: 'claude-opus-5-5', effort: 'high' as const };
+    expect(variantModel(project, own, { name: 'b', provider: 'codex' })).toMatchObject({ model: 'gpt-6' });
+  });
+
+  it('rules: one naming the type still wins; others change only the effort; test runs use the test row', () => {
+    const config = withConfig({
+      models: {
+        ...DEFAULT_CONFIG.models,
+        research: { ...DEFAULT_CONFIG.models.research, claude: { model: 'claude-sonnet-5-5', effort: 'low' } },
+      },
+      model_policy: {
+        rules: [
+          {
+            when: { types: ['research'], labels: ['deep'] },
+            set: { model: 'claude-opus-5-5' },
+            reason: 'deep research',
+          },
+          { when: { min_attempts: 2 }, set: { model: 'claude-haiku-5-5', effort: 'high' }, reason: 'retry' },
+        ],
+      },
+    });
+    expect(choose({ mode: 'dev', config, task: task({ type: 'research', labels: ['deep'] }) })).toMatchObject({
+      model: 'claude-opus-5-5',
+      effort: 'low',
+      reason: /^deep research \(models\.research\.claude, rule 1: /,
+    });
+    expect(choose({ mode: 'dev', config, task: task({ type: 'research', attempts: 2 }) })).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: 'high',
+      rule: 'rule 2: attempts ≥ 2 → effort high',
+    });
+    // A feature keeps the whole rule; a test run of a research task reads the test row.
+    expect(choose({ mode: 'dev', config, task: task({ attempts: 2 }) })).toMatchObject({ model: 'claude-haiku-5-5' });
+    expect(choose({ mode: 'test', config, task: research })).toMatchObject({ reason: 'model table (test, claude)' });
+    // A research run recorded before VM-1839 reads the dev settings, now the research row.
+    expect(choose({ mode: 'research' as never, config, task: research })).toMatchObject({ model: 'claude-sonnet-5-5' });
   });
 });

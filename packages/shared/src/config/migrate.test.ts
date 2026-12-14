@@ -550,7 +550,7 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
       ['model_policy.rules', null],
     ]);
     expect(changes[0]!.note).toBe(
-      'the built-in model rule "chore: cheaper model" dropped: it also caught large chores; size S tasks get the cheaper model (VM-1659) (VM-1660)',
+      'the built-in model rule "chore: cheaper model" dropped: it also caught large chores; size S tasks get the cheaper model (VM-1659, VM-1660)',
     );
     expect(changes[1]!.note).toMatch(/"80 % of the daily budget spent: cheaper model" dropped: inert without/);
     // A rule that only looks alike (another reason or change) is the owner's: kept. Idempotent.
@@ -560,10 +560,26 @@ describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
     expect(migrateConfigLayer(doc).changes).toEqual([]);
   });
 
+  it('drops stored copies of the research and design rules: the model table rows replace them (VM-1957)', () => {
+    const [research, design] = RETIRED_MODEL_RULES.slice(2).map((r) => r.rule);
+    expect(research).toMatchObject({ reason: 'research task: stronger model', when: { types: ['research'] } });
+    const own = { when: { types: ['research'] }, set: { effort: 'max' }, reason: 'my research' };
+    const { doc, changes } = migrateConfigLayer({ model_policy: { rules: [research, own, design] } });
+    expect(doc).toEqual({ model_policy: { rules: [own] } });
+    expect(changes.map((c) => c.note)).toEqual([
+      'the built-in model rule "research task: stronger model" dropped: the model table\'s research row (`models.research`) sets the model of research tasks (VM-1957)',
+      'the built-in model rule "design task: stronger model" dropped: the model table\'s design row (`models.design`) sets the model of design tasks (VM-1957)',
+    ]);
+    // What the rule gave is the row's default.
+    expect(resolveConfig({}).config.models.research.claude).toEqual({ model: 'claude-opus-5-5', effort: 'high' });
+  });
+
   it('the defaults no longer hold them', () => {
     const reasons = resolveConfig({}).config.model_policy.rules.map((r) => r.reason);
     expect(reasons).not.toContain('chore: cheaper model');
     expect(reasons).not.toContain('80 % of the daily budget spent: cheaper model');
+    expect(reasons).not.toContain('research task: stronger model');
+    expect(reasons).not.toContain('design task: stronger model');
     expect(reasons).toContain('size S: cheaper model');
   });
 });

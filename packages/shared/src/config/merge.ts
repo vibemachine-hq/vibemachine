@@ -517,7 +517,7 @@ export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why:
       set: { model: 'claude-sonnet-5-5', effort: 'low' },
       reason: 'chore: cheaper model',
     },
-    why: 'it also caught large chores; size S tasks get the cheaper model (VM-1659)',
+    why: 'it also caught large chores; size S tasks get the cheaper model (VM-1659, VM-1660)',
   },
   {
     rule: {
@@ -525,8 +525,16 @@ export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why:
       set: { model: 'claude-sonnet-5-5', effort: 'low' },
       reason: '80 % of the daily budget spent: cheaper model',
     },
-    why: 'inert without `budget.daily_usd`; add your own `min_budget_pct` rule where a budget is set',
+    why: 'inert without `budget.daily_usd`; add your own `min_budget_pct` rule where a budget is set (VM-1660)',
   },
+  ...(['research', 'design'] as const).map((kind) => ({
+    rule: {
+      when: { modes: ['dev'], types: [kind], providers: ['claude'] },
+      set: { model: 'claude-opus-5-5', effort: 'high' },
+      reason: `${kind} task: stronger model`,
+    },
+    why: `the model table's ${kind} row (\`models.${kind}\`) sets the model of ${kind} tasks (VM-1957)`,
+  })),
 ];
 
 const sameJson = (a: unknown, b: unknown): boolean => {
@@ -539,7 +547,7 @@ const sameJson = (a: unknown, b: unknown): boolean => {
   return a === b;
 };
 
-/** The retired built-in model rules (VM-1660) a layer stored with its rules list, dropped with a note each. */
+/** The retired built-in model rules (VM-1660, VM-1957) a layer stored with its rules list, dropped with a note each. */
 function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
   const policy = out.model_policy;
   if (!isPlainObject(policy) || !Array.isArray(policy.rules)) return out;
@@ -550,7 +558,7 @@ function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerCha
       key: 'model_policy.rules',
       value: rule,
       use: null,
-      note: `the built-in model rule "${String((rule as { reason?: unknown }).reason)}" dropped: ${retired.why} (VM-1660)`,
+      note: `the built-in model rule "${String((rule as { reason?: unknown }).reason)}" dropped: ${retired.why}`,
     });
     return false;
   });

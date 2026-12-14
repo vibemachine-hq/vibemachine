@@ -47,7 +47,14 @@ describe('defaults', () => {
     });
     expect(c.models.test.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
     expect(c.models.merge.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'low' });
-    expect(Object.keys(c.models)).toEqual(['dev', 'test', 'merge', 'controller', 'chat']);
+    expect(Object.keys(c.models)).toEqual(['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design']);
+    // The dev task types (VM-1957): what the retired built-in rules gave Claude, the dev cell for Codex.
+    expect(c.models.research).toEqual({
+      claude: { model: 'claude-opus-5-5', effort: 'high' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    });
+    expect(c.models.design).toEqual(c.models.research);
+    expect(c.model_policy.rules.some((r) => r.when.types?.some((t) => t === 'research' || t === 'design'))).toBe(false);
     // Research and design are task types of dev runs (VM-1840): no mode profile, their rules by type.
     expect(Object.keys(c.modes)).toEqual(['dev', 'test', 'merge']);
     expect(c.task_types.research).toMatchObject({

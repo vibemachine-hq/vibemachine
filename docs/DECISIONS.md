@@ -5656,3 +5656,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   stamp. Projects the master is not built from (no repo has the build commit) keep the old meaning (any pipeline),
   so ordinary projects' deploy follow-ups still fire; `@<pipeline>` is unchanged and `@master` now means the same as
   no `@`.
+- **2026-12-14 — Research and design tasks get rows of the model table (task VM-1957, owner request 2026-12-14).**
+  The owner could not find where the research worker's model is set: since VM-1840 it came from two built-in
+  `model_policy.rules` entries, which the Settings model table does not show. `models` now has the rows `research` and
+  `design` (defaults: Claude opus-5-5 high as the rules had, Codex the dev cell), shown under Dev runs as dev task types
+  with the layer each cell comes from (built-in, global, project); `vibem config get --explain` shows them like any
+  cell. A dev run of such a task starts from its row; the two built-in rules are gone and a layer's stored copy of them
+  is dropped with a notice (`RETIRED_MODEL_RULES`). On those rows a rule that does not name the type in `when.types`
+  changes only the effort, so the built-in "size S → sonnet" rule keeps not downgrading research and design (it was
+  shadowed by the research rule before); a rule naming the type still wins over the row. Design variants on the other
+  provider take the `design` row's cell. Old `modes.research|design` model settings still migrate to a type-naming rule
+  (VM-1840), which keeps applying over the row.
