@@ -211,7 +211,7 @@ test('pwa: install, push and share', async ({ page, browser }) => {
       await expect(p.getByLabel('Title')).toHaveValue(title);
       await expect(p.getByLabel('Details')).toHaveValue(`${title}\nSeen on the phone.\n\nhttps://example.com/checkout`);
       await expect(p.getByTestId('attachment-thumb')).toHaveCount(1);
-      await p.getByLabel('Project').selectOption({ label: 'Shop' });
+      await p.getByRole('combobox', { name: 'Project' }).selectOption({ label: 'Shop' });
       await check(p, w, test.info(), 'share-sheet');
       await p.getByRole('button', { name: 'Create task draft' }).click();
       await p.waitForURL((u) => u.pathname === '/projects/shop/board' && !!u.searchParams.get('task'));
