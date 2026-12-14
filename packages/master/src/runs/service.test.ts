@@ -135,6 +135,86 @@ describe('RunService.start', () => {
     expect(mdb.repos.runLog.list(run.id).map((e) => e.detail)).toContain(`account choice: ${why}`);
   });
 
+  it("a task's run profile pins its account: waits while it is limited, no silent fallback (VM-1911)", async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const a = accounts.create(
+      { provider: 'claude', name: 'claude-a', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const b = accounts.create(
+      { provider: 'claude', name: 'claude-b', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
+    accounts.recordProviderLimits(b.id, [{ name: 'five_hour', utilization: 1, resetsAt }]);
+    const task = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Hard one',
+      run_profile: { account: 'claude-b', effort: 'max', allow_fallback: false },
+    } as never);
+    const refused = await svc.start(project, { task: task.key }, 'owner').catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(HttpError);
+    expect((refused as HttpError).details).toMatchObject({ reason: 'run_profile_wait', task: task.key });
+    expect((refused as HttpError).message).toMatch(
+      new RegExp(`^task ${task.key} waits: account claude-b \\(task ${task.key} run profile\\) cannot take the run`),
+    );
+    expect((refused as HttpError).message).toMatch(/claude-b/);
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+    const waiting = mdb.repos.tasks.get(task.id)!;
+    expect(waiting.run_wait?.reason).toBe((refused as HttpError).message);
+    // A second refusal with the same reason does not rewrite the task.
+    await expect(svc.start(project, { task: task.key }, 'owner')).rejects.toThrow(/waits/);
+    expect(mdb.repos.tasks.get(task.id)!.version).toBe(waiting.version);
+
+    // The limit ends: the run starts on the pinned account with the profile's effort, the wait is cleared.
+    accounts.recordProviderLimits(b.id, [{ name: 'five_hour', utilization: 0.1, resetsAt }]);
+    const run = await svc.start(project, { task: task.key }, 'owner');
+    expect(run).toMatchObject({ account_id: b.id, provider: 'claude', effort: 'max' });
+    expect(run.stamps.model_profile).toBe(`task ${task.key} run profile: account claude-b, effort max`);
+    expect(run.stamps.model_reason).toMatch(
+      new RegExp(`^task ${task.key} run profile: account claude-b, effort max; under it: model table`),
+    );
+    expect(run.stamps.account_reason).toBe('claude-b: pinned by the run profile');
+    expect(mdb.repos.tasks.get(task.id)!.run_wait ?? null).toBeNull();
+    expect(a.id).not.toBe(b.id);
+  });
+
+  it('allow_fallback lets a limited pinned account fall back to another account of its provider (VM-1911)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const a = accounts.create(
+      { provider: 'claude', name: 'claude-a', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const b = accounts.create(
+      { provider: 'claude', name: 'claude-b', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    accounts.recordProviderLimits(b.id, [
+      { name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
+    ]);
+    const task = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Either',
+      run_profile: { account: 'claude-b', allow_fallback: true },
+    } as never);
+    const run = await svc.start(project, { task: task.key }, 'owner');
+    expect(run.account_id).toBe(a.id);
+    expect(run.stamps.model_reason).toMatch(
+      /account claude-b cannot take the run: another claude account \(allow_fallback\)/,
+    );
+    // An unknown account name waits (it cannot take any run).
+    const gone = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'Gone',
+      run_profile: { account: 'claude-old', allow_fallback: false },
+    } as never);
+    await expect(svc.start(project, { task: gone.key }, 'owner')).rejects.toThrow(
+      /waits: account claude-old .*no claude account claude-old/,
+    );
+  });
+
   it('a switched-off account does not stop its active run; force cannot place another run until it is re-enabled (VM-739)', async () => {
     const pi = node('pi');
     connected.add(pi.id);

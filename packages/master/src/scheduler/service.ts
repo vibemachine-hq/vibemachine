@@ -38,6 +38,7 @@ import {
   type SchedulerStatus,
   type SideMode,
   workCycle,
+  runProfileKey,
 } from '@vibem/shared';
 import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
@@ -84,6 +85,16 @@ export interface SchedulerOptions {
    * on a node with its devices; a run started without it never picks it up (it would not get the devices).
    */
   deviceTask?: (project: Project, lane: string | null | undefined, mode?: 'dev' | 'test') => string | null;
+  /**
+   * Run profiles (VM-1912): the next ready dev task of a stream (a lane's ULID, null = the main stream) whose effective
+   * run profile has a key outside `except`, with that key, else null (`tasks/next` with `profile: {except}`). Such a
+   * task gets a dev run of its own (`{task}`), started with its profile; runs never mix profiles.
+   */
+  profileTask?: (
+    project: Project,
+    lane: string | null,
+    except: ReadonlySet<string>,
+  ) => { task: string; profile: string } | null;
   /** Whether any node could take a run now (connected, ready); a pass without one does nothing. */
   hasNodes?: () => boolean;
   /**
@@ -383,6 +394,20 @@ export class Scheduler {
           if (starts.length === 0) this.refuse(result, project, gate);
         }
       }
+      // Run profiles (VM-1912): a ready task whose profile no active dev run has gets a dev run of its own, within the
+      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode.
+      if (
+        this.opts.profileTask &&
+        (mode === 'dev' || concurrent) &&
+        !(choice.phase && running.some((r) => r.mode !== 'dev')) &&
+        !this.cycleGate(project)
+      ) {
+        if (!concurrent && !choice.phase && lanes.length === 0 && !auto && mode === 'dev') {
+          // One stream (legacy single-run loop): a plain start only when plain work is left.
+          if (this.opts.lanes && !this.opts.lanes.hasDevWork(project.id, null)) starts = [];
+        }
+        starts = [...starts, ...this.profileStarts(project, config, mode, lanes, running, starts)];
+      }
       if (starts.length === 0) continue;
       if (this.opts.deviceTask) {
         // One run per hardware task: parallel test sessions of a pass must not all start for the same one.
@@ -446,6 +471,8 @@ export class Scheduler {
           }
           const limit = laneStream && RUN_LIMIT.test(reason);
           this.refuse(result, c.project, reason, limit);
+          // A task waiting for its run profile's account (VM-1911) holds back only itself: the other starts go on.
+          if ((err as { details?: { reason?: unknown } }).details?.reason === 'run_profile_wait') continue;
           this.noteWait(c.project, stream, err, limit);
           // The project's next streams would be refused for the same reason (placement does not depend on the lane):
           // they wait for a node too.
@@ -1224,6 +1251,45 @@ export class Scheduler {
         ? `dev work waits in paused lanes: ${paused.map((l) => `${l.key} (${l.paused!.reason})`).join(', ')}`
         : 'no stream can start its dev work',
     };
+  }
+
+  /**
+   * Dedicated dev runs for run profiles (VM-1912): per stream (the main stream, then unpaused lanes that have no run
+   * and no start this pass — a lane keeps one run at a time), the ready tasks whose effective profile no active or
+   * planned dev run has, one run per profile, within `workflow.max_dev_runs` together with the project's other dev
+   * runs. A lane's own profile is its stream's work (the lane run takes it), not a dedicated run's.
+   */
+  private profileStarts(
+    project: Project,
+    config: Config,
+    mode: string,
+    lanes: readonly Lane[],
+    running: readonly Run[],
+    planned: Candidate['starts'],
+  ): Candidate['starts'] {
+    const devRuns = running.filter((r) => r.mode === 'dev');
+    const plannedDev = planned.filter((st) => (st.body.mode ?? mode) === 'dev');
+    let room = workCycle(config).devRuns - devRuns.length - plannedDev.length;
+    if (room <= 0) return [];
+    const served = new Set(devRuns.map((r) => r.stamps?.run_profile).filter((k): k is string => !!k));
+    const busy = new Set([...devRuns.map((r) => r.lane_id), ...plannedDev.map((st) => st.lane?.id ?? null)]);
+    const out: Candidate['starts'] = [];
+    const streams: (Lane | null)[] = [null, ...lanes.filter((l) => !l.paused && !busy.has(l.id))];
+    for (const lane of streams) {
+      const own = lane ? runProfileKey(lane.run_profile) : null;
+      while (room > 0) {
+        const except = new Set(served);
+        if (own) except.add(own);
+        const found = this.opts.profileTask!(project, lane?.id ?? null, except);
+        if (!found) break;
+        out.push({ body: { mode: 'dev', task: found.task }, ...(lanes.length > 0 ? { lane } : {}) });
+        served.add(found.profile);
+        room -= 1;
+        // A lane keeps one run at a time.
+        if (lane) break;
+      }
+    }
+    return out;
   }
 
   /** {@link SchedulerOptions.cycleFull}: why no new dev run may start now (VM-1873), else null. */

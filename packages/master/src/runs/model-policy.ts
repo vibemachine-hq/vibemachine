@@ -4,9 +4,12 @@
  * `AccountService.providerFor`), its model and effort the model table's cell
  * (`models.<row>.<provider>`, VM-1675; row = the session mode: dev/test/merge, controller or chat), adjusted by the
  * first matching `model_policy.rules` entry (task type, labels, attempts, budget, provider; a rule's `provider` without
- * `model` takes that provider's cell), then the task's `model_override` for the mode (wins over rules), then the limit
- * fallback: when the chosen provider has no usable account and `limits.on_limit` is `fallback`, the run uses the other
- * provider's cell. The reason is stamped on the run (`stamps.model_reason`).
+ * `model` takes that provider's cell), then the lane's model, the lane's run profile, the task's `model_override` for
+ * the mode and the task's run profile (VM-1911: precedence task > lane > rules > cell; each sets only the fields it
+ * names), then the limit fallback: when the chosen provider has no usable account and `limits.on_limit` is
+ * `fallback`, the run uses the other provider's cell. A run profile that pins an account or a provider replaces the
+ * limit fallback: the run waits for it ({@link ModelChoice.waiting}) unless the profile's `allow_fallback` is set. The
+ * reason is stamped on the run (`stamps.model_reason`, the profile in `stamps.model_profile`).
  *
  * A model that evidently belongs to another provider (a rule's or override's model for the wrong CLI) is replaced by
  * the provider's own cell (task 317), so the CLI never gets a model it rejects.
@@ -19,6 +22,7 @@ import {
   type Config,
   type Effort,
   type Provider,
+  type RunProfile,
   type Task,
   type ScheduledMode,
 } from '@vibem/shared';
@@ -37,6 +41,32 @@ export interface ModelChoice {
    * model table's cell, or a lane model, task override or limit fallback replaced the rule's choice).
    */
   rule?: string;
+  /**
+   * The run profile that decided fields of the choice (VM-1911), one line for the run page:
+   * `task VM-12 run profile: account claude-b, effort max`. Absent without a profile.
+   */
+  profile?: string;
+  /** The account the run must be placed on (VM-1911: a run profile's pinned account, while it is usable). */
+  account?: string;
+  /**
+   * Why the run must not start (VM-1911): the run profile pins an account or provider that cannot take the run and
+   * does not allow a fallback. The task waits; the caller refuses the start with this reason.
+   */
+  waiting?: string;
+}
+
+/**
+ * A task's or lane's run profile as the model policy sees it (VM-1911): where it comes from, what it sets, and the
+ * provider it pins — the pinned account's provider, `provider:<p>`, or its model's provider; null when it pins none.
+ */
+export interface ProfileInput {
+  source: 'task' | 'lane';
+  /** The task key or lane key. */
+  key: string;
+  profile: RunProfile;
+  provider: Provider | null;
+  /** The pinned account's name (not `provider:<p>`); null when it pins no single account. */
+  account: string | null;
 }
 
 /** A rule as one line for the run page (VM-1674): `rule <n>: <conditions> → <change>`. */
@@ -71,10 +101,15 @@ export interface ModelPolicyInput {
   task?: (Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>) | null;
   /** The lane's preferred model (SPEC §17.35, task 475): over the rules, under a task's `model_override`. */
   laneModel?: { model: string; lane: string };
+  /** The task's or its lane's run profile for a dev run (VM-1911, from `effectiveRunProfile`). */
+  profile?: ProfileInput | null;
   /** Share of the daily budget spent (0–100); null without a budget. */
   budgetPct?: number | null;
-  /** Whether a provider can take the run now (a usable account where the run can be placed). */
-  usable?: (provider: Provider) => boolean;
+  /**
+   * Whether a provider can take the run now (a usable account where the run can be placed); with `account`, only on
+   * that account (a run profile's pin, VM-1911).
+   */
+  usable?: (provider: Provider, account?: string) => boolean;
   /**
    * Fallback allowed although `limits.on_limit` is not `fallback` (task 50): `wait` past `wait.max_hours` with
    * `then: fallback`, or the owner chose the fallback on a limit inbox item.
@@ -98,7 +133,9 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   // Research and design runs recorded before VM-1839 read the dev settings (VM-1840).
   const mode = configModeOf(i.mode);
   const row: ModelRow = i.session ?? mode;
-  const provider = i.provider;
+  const prof = i.profile ?? null;
+  // A run profile's pinned provider (VM-1911) wins over the account order's.
+  const provider = prof?.provider ?? i.provider;
   const cell = modelCell(i.config, row, provider);
   let c: ModelChoice = {
     provider,
@@ -109,7 +146,8 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   const index = policy.rules.findIndex((r) => matches(r, { ...i, mode }, c.provider));
   const rule = index >= 0 ? policy.rules[index] : undefined;
   if (rule) {
-    if (rule.set.provider && rule.set.provider !== c.provider) {
+    // A pinned provider is not switched by a rule (task > lane > rules); the rule's model then goes through fitModel.
+    if (rule.set.provider && rule.set.provider !== c.provider && !prof?.provider) {
       const p = modelCell(i.config, row, rule.set.provider);
       c = { ...c, provider: rule.set.provider, model: p.model, effort: p.effort };
     }
@@ -123,9 +161,16 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   }
   const { rule: _rule, ...unruled } = c;
   if (i.laneModel) c = { ...unruled, model: i.laneModel.model, reason: `lane ${i.laneModel.lane} model` };
+  if (prof?.source === 'lane') c = withProfile(c, prof);
   const override = i.task?.model_override?.[i.mode];
-  if (override) c = { ...unruled, model: override, reason: `task model_override (${override})` };
+  if (override) {
+    const { rule: _r, ...plain } = c;
+    c = { ...plain, model: override, reason: `task model_override (${override})` };
+  }
+  if (prof?.source === 'task') c = withProfile(c, prof);
   c = fitModel(c, i.config, row);
+  // A pinned account or provider (VM-1911): it runs there, or waits, or falls back only when the profile allows it.
+  if (prof && (prof.account !== null || prof.provider !== null)) return pinned(c, prof, i, row);
   const byPolicy = i.config.limits.on_limit === 'fallback';
   if (i.usable && !i.usable(c.provider) && (byPolicy || i.fallbackAllowed?.(c.provider))) {
     const fallback = otherProvider(c.provider);
@@ -139,6 +184,74 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
       };
     }
   }
+  return c;
+}
+
+/** `task VM-12 run profile` / `lane UI run profile`. */
+const profileName = (p: ProfileInput) => `${p.source} ${p.key} run profile`;
+
+/** The pinned account or provider of a profile as words: `account claude-b` / `any codex account`. */
+const pinText = (p: ProfileInput) => (p.account !== null ? `account ${p.account}` : `any ${p.provider} account`);
+
+/**
+ * The fields a run profile sets over the choice so far (VM-1911): its model and effort. The rule line stays when the
+ * profile leaves one of the rule's changes in effect.
+ */
+function withProfile(c: ModelChoice, p: ProfileInput): ModelChoice {
+  const set = [
+    ...(p.account !== null || p.provider !== null ? [pinText(p)] : []),
+    ...(p.profile.model ? [`model ${p.profile.model}`] : []),
+    ...(p.profile.effort ? [`effort ${p.profile.effort}`] : []),
+    ...(p.profile.allow_fallback ? ['fallback allowed'] : []),
+  ];
+  const line = `${profileName(p)}: ${set.join(', ') || 'nothing set'}`;
+  const sets = !!p.profile.model || !!p.profile.effort;
+  const next: ModelChoice = {
+    ...c,
+    ...(p.profile.model ? { model: p.profile.model } : {}),
+    ...(p.profile.effort ? { effort: p.profile.effort } : {}),
+    profile: line,
+    reason: sets ? `${line}; under it: ${c.reason}` : `${c.reason}; ${line}`,
+  };
+  // Model and effort both from the profile: no rule's change is left in effect.
+  if (p.profile.model && p.profile.effort) delete next.rule;
+  return next;
+}
+
+/**
+ * The end of a choice whose run profile pins an account or a provider (VM-1911): placed there when it can take the
+ * run; else, with `allow_fallback`, another account of the provider, then the other provider's cell; else waiting.
+ */
+function pinned(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: ModelRow): ModelChoice {
+  const account = p.account ?? undefined;
+  const at = account !== undefined ? { account } : {};
+  if (!i.usable || i.usable(c.provider, account)) return { ...c, ...at };
+  if (!p.profile.allow_fallback) {
+    return {
+      ...c,
+      ...at,
+      waiting: `${pinText(p)} (${profileName(p)}) cannot take the run and the profile allows no fallback`,
+    };
+  }
+  if (account !== undefined && i.usable(c.provider)) {
+    return {
+      ...c,
+      reason: `${c.reason}; ${pinText(p)} cannot take the run: another ${c.provider} account (allow_fallback)`,
+    };
+  }
+  const fallback = otherProvider(c.provider);
+  if (fallback && i.usable(fallback)) {
+    const cell = modelCell(i.config, row, fallback);
+    const { rule: _rule, ...rest } = c;
+    return {
+      ...rest,
+      provider: fallback,
+      model: cell.model,
+      effort: cell.effort,
+      reason: `${pinText(p)} cannot take the run: fallback to ${fallback}, models.${row}.${fallback} (${profileName(p)} allows a fallback)`,
+    };
+  }
+  // Nothing can take it: placement refuses with its own reasons, as without a profile.
   return c;
 }
 

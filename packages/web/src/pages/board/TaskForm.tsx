@@ -3,7 +3,7 @@
  * labels, mode, dependencies and parent (task keys), owner review, max attempts; new tasks start ready or in the
  * backlog. Edits send only the changed fields with If-Match on the version the dialog opened at; a conflict says so
  * and offers to reload. Under the type: which run mode takes it (VM-1618) and, for a side mode, a hint when the text
- * asks for code changes (no block).
+ * asks for code changes (no block). The run profile (VM-1913): account, model, effort and fallback of its dev runs.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -18,6 +18,7 @@ import {
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
+import { RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { taskHref } from '../../ui/TaskRef.js';
 import { Button, Segmented } from '../controls.js';
 import {
@@ -137,6 +138,7 @@ export function TaskFormDialog({
 }) {
   const client = useQueryClient();
   const modes = useProjectModes(project.id);
+  const accounts = useProfileAccounts();
   const id = useId();
   const keyOf = (tid: string) => all.find((t) => t.id === tid)?.key;
   const [base, setBase] = useState<{ task: Task | null; form: TaskForm }>(() => ({
@@ -414,6 +416,10 @@ export function TaskFormDialog({
                 {...invalidProps('max_attempts')}
               />
             </Row>
+          </div>
+          <div className="flex min-w-0 flex-col gap-1" data-testid="task-run-profile">
+            <span className="text-[12px] font-semibold text-tx2">Run profile</span>
+            <RunProfileFields value={form.run_profile} onChange={(v) => set('run_profile', v)} accounts={accounts} />
           </div>
           {!base.task ? (
             <div className="flex flex-col gap-1">

@@ -228,6 +228,28 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('aria-label="Hide lane B details"');
   });
 
+  it('a lane with a run profile shows its badge in the details (VM-1913)', () => {
+    const withProfile = lane('B', 'Node', [tasks[2]!], {
+      run_profile: { account: 'work-claude', model: 'claude-opus-5-5', allow_fallback: false },
+    } as Partial<LaneView>);
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/projects/shop/board">
+          <LaneDetails
+            project={project}
+            lane={withProfile}
+            run={undefined}
+            pausedKey={null}
+            onHide={() => {}}
+            onClose={() => {}}
+          />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('work-claude · opus');
+    expect(html).toContain('aria-label="Run profile: account work-claude, model claude-opus-5-5"');
+  });
+
   it('a stuck paused lane says so in its details and strip (VM-632)', () => {
     const merge = task(9, { title: 'Merge lane B' });
     const stuck = lane('B', 'Node', [tasks[2]!], {

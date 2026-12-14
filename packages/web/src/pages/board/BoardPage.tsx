@@ -57,6 +57,8 @@ import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
+import { runProfileSet } from '@vibem/shared';
+import { RunProfileBadge } from '../../ui/RunProfile.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
@@ -1735,6 +1737,8 @@ export function TaskCard({
   onMove?: (to: TaskStatus) => void;
 }) {
   const flags = taskFlags(task);
+  // The task's own run profile (VM-1913); a lane's shows on its header.
+  const profile = runProfileSet(task.run_profile) ? task.run_profile : null;
   const ms = task.milestone_id ? msKey.get(task.milestone_id) : undefined;
   const lane = useContext(LaneContext).get(task.id);
   const files = useContext(AttachmentCounts).get(task.id) ?? 0;
@@ -1822,6 +1826,11 @@ export function TaskCard({
                 <LaneBadge lane={lane} />
               </span>
             ) : null}
+            {profile ? (
+              <span className="flex min-w-0 shrink [&>span]:leading-4">
+                <RunProfileBadge profile={profile} />
+              </span>
+            ) : null}
             {live ? <LiveMark live={live} /> : null}
           </div>
           {wait ? <OwnerWaitNote wait={wait} compact /> : null}
@@ -1873,6 +1882,7 @@ export function TaskCard({
           {!compact ? (
             <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[11px] text-tx3">
               {live ? <LiveMark live={live} /> : null}
+              {profile ? <RunProfileBadge profile={profile} /> : null}
               {lane ? <span data-testid="card-source">{sourceLabel(task.source, projectName)}</span> : null}
               {ms ? <span>{ms}</span> : null}
               {task.mode !== 'any' ? <GlossaryTerm term="run mode">{task.mode}</GlossaryTerm> : null}

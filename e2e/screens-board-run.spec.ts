@@ -2114,6 +2114,60 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
   );
   await step(
     page,
+    'run profile: set account, model and effort in the drawer; card badge; clear (VM-1913)',
+    async () => {
+      const res = await page.request.post(`${base()}/api/v1/projects/shop/tasks`, {
+        data: { title: `Run profile task ${info.project.name}`, allow_duplicate: true },
+      });
+      expect(res.ok(), `create task: ${res.status()}`).toBe(true);
+      const task = (await res.json()) as { id: string; key: string };
+      await page.goto(`${base()}/projects/shop/board?task=${task.key}`);
+      const drawer = page.getByRole('complementary', { name: 'Task details' });
+      await expect(drawer.getByTestId('drawer-run-profile')).toContainText('none');
+      await drawer.getByRole('button', { name: 'Edit the run profile' }).click();
+      const dialog = page.getByRole('dialog', { name: `Run profile of ${task.key}` });
+      await dialog.getByRole('combobox', { name: 'Account' }).selectOption({ label: 'Any Claude account' });
+      // Claude's efforts only: Codex's `ultra` is not offered.
+      await expect(
+        dialog.getByRole('combobox', { name: 'Effort' }).locator('option', { hasText: 'ultra' }),
+      ).toHaveCount(0);
+      await dialog.getByRole('combobox', { name: 'Model' }).fill('claude-opus-5-5');
+      await dialog.getByRole('combobox', { name: 'Effort' }).selectOption('high');
+      await dialog.getByRole('checkbox', { name: /Fall back to another account/ }).check();
+      await check(page, w, info, 'vm1913-run-profile-dialog');
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(drawer.getByTestId('run-profile-badge')).toContainText('Claude · opus · high');
+      const saved = await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`);
+      expect(saved.run_profile).toEqual({
+        account: 'provider:claude',
+        model: 'claude-opus-5-5',
+        effort: 'high',
+        allow_fallback: true,
+      });
+      // The board card carries the badge, on phones too.
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      const card = page.getByRole('article', { name: new RegExp(`^${task.key} `) });
+      await expect(card.getByTestId('run-profile-badge')).toContainText('Claude · opus · high');
+      await check(page, w, info, 'vm1913-card-badge');
+      await page.setViewportSize({ width: 390, height: 844 });
+      await settle(page);
+      await expect(card.getByTestId('run-profile-badge')).toBeVisible();
+      await check(page, w, info, 'vm1913-card-badge-phone');
+      // Clear removes it.
+      await page.setViewportSize({ width: 1280, height: 860 });
+      await page.goto(`${base()}/projects/shop/board?task=${task.key}`);
+      await drawer.getByRole('button', { name: 'Edit the run profile' }).click();
+      await dialog.getByRole('button', { name: 'Clear' }).click();
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(drawer.getByTestId('drawer-run-profile')).toContainText('none');
+      expect((await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`)).run_profile).toBeNull();
+    },
+  );
+  await step(
+    page,
     'pause points: Pause after this in the task and milestone drawers, pending list with Remove (VM-175)',
     async () => {
       // A milestone of its own (the seed has none); a leftover of an aborted earlier run is removed first.

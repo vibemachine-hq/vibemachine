@@ -126,6 +126,11 @@ export interface AccountQuery {
    */
   names?: readonly string[];
   /**
+   * A run profile's pinned account (VM-1911): only this account, whatever the mode's list or the reserved accounts
+   * say (the owner chose it for the task or lane); none when it is not an account of the provider. Never widened.
+   */
+  pin?: string;
+  /**
    * Only accounts of this login kind (VM-1677: a kept session moves between node logins, whose CLI state the node
    * copies, or between vault accounts, whose state lives in the kept session dir — never across kinds).
    */
@@ -561,7 +566,7 @@ export class AccountService {
    */
   explain(q: AccountQuery): string {
     const pool = providerAccounts(this.list({ provider: q.provider }), q.provider);
-    const accounts = narrowed(pool, q.names);
+    const accounts = q.pin !== undefined ? pool.filter((a) => a.name === q.pin) : narrowed(pool, q.names);
     const variant = accounts !== pool;
     const state = (a: Account) => {
       if (a.enabled === false) return `${a.name} disabled`;
@@ -580,8 +585,11 @@ export class AccountService {
     };
     const busy = accounts.filter((a) => !this.usable(a, q) || this.roomShort.has(a.id));
     const who = q.mode ? `${q.mode} runs` : 'runs';
+    if (q.pin !== undefined && accounts.length === 0) return `no ${q.provider} account ${q.pin} (the run profile's)`;
     if (accounts.length === 0) return `no ${q.provider} account for ${who}`;
-    const scope = variant ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (the design variant)` : '';
+    const scope = variant
+      ? `${who} use only ${accounts.map((a) => a.name).join(', ')} (${q.pin !== undefined ? 'the run profile' : 'the design variant'})`
+      : '';
     return `${scope ? `${scope}: ` : ''}${busy.map(state).join(', ')}`.slice(0, 500);
   }
 
@@ -677,7 +685,7 @@ export class AccountService {
    */
   choose(q: AccountQuery): { account: Account; reason: string; compared: boolean } | undefined {
     const pool = providerAccounts(this.list({ provider: q.provider }), q.provider);
-    const variant = narrowed(pool, q.names);
+    const variant = q.pin !== undefined ? pool.filter((a) => a.name === q.pin) : narrowed(pool, q.names);
     const usable = this.withRoom(
       variant.filter((a) => this.usable(a, q)),
       q,
@@ -685,7 +693,8 @@ export class AccountService {
     if (!usable.length) return undefined;
     const first = usable[0]!;
     if (variant !== pool) {
-      return { account: first, reason: `${first.name}: pinned by the design variant`, compared: usable.length > 1 };
+      const by = q.pin !== undefined ? 'the run profile' : 'the design variant';
+      return { account: first, reason: `${first.name}: pinned by ${by}`, compared: usable.length > 1 };
     }
     const top = usable.filter((a) => a.priority === first.priority);
     if (top.length === 1) {

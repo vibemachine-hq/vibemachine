@@ -5281,6 +5281,35 @@ the field's path); only the owner and controllers set it. The per-mode `model_ov
 the data and every write path (API, CLI `--account`/`--model`/`--effort`/`--allow-fallback`, lanes `--run-model`, MCP);
 dev runs honour it from VM-1911 (model choice, placement on the account) and VM-1912; the web pickers are VM-1913.
 
+**How a run profile decides a dev run (VM-1911).** Precedence, highest first: the task's run profile > the task's
+`model_override` for the mode > the lane's run profile > the lane's preferred `model` > the first matching
+`model_policy.rules` entry > the model table's cell. Each layer sets only the fields it names (a profile with only an
+effort keeps the rule's model); a profile's account (or `provider:<p>`, or a model that evidently belongs to one
+provider) pins the run's provider: the cell is that provider's and a rule's `provider` does not switch it. The run
+page's *Why this model* shows the reason (`Run.stamps.model_reason`, e.g. `task VM-12 run profile: account claude-b,
+effort max; under it: size S: cheaper model (…)`), the profile line (`Run.stamps.model_profile`) and the rule
+(`model_rule`) while one of the rule's changes is still in effect. A pinned account restricts placement to that account
+(also when its priority would leave it out: the owner chose it); a pinned
+provider to its accounts. When the pinned account or provider cannot take the run (limited, at its limit, disabled,
+invalid, deleted, not on any usable node), the run does not start and the limit policy's fallback (`limits.on_limit`)
+does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
+`{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
+`allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
+A lane run (no task) refused this way waits like any refused stream (scheduler status).
+
+**Runs never mix run profiles (VM-1912).** A dev run records the profile it was started for: `Run.stamps.run_profile`
+= `runProfileKey` of the effective profile of its task (else its lane), `account=<a> model=<m> effort=<e>`; absent = a
+plain run. `vibem next` (`tasks/next`) gives a dev run only tasks whose effective profile has the same key (a plain run
+only tasks without one), and a run's `task start` of a task of another profile is refused (409
+`run_profile_mismatch`), so one run never works under two profiles. A stream asked for without a run (the scheduler's
+`hasDevWork`) counts its own key's tasks: a lane its lane profile's, the main stream plain ones. The scheduler starts a
+**dedicated dev run** (`{task}`) for the first ready task of each profile no active or planned dev run has — per
+stream: the main stream, then unpaused lanes without a run (a lane keeps one run at a time; a lane's own profile is its
+lane run's work) — within `workflow.max_dev_runs` together with the project's other dev runs, when dev runs may start
+(dev chosen, or `workflow.mode` parallel; never beside a merge/test phase in direct mode, not past the work cycle gate).
+Further tasks of that profile go to that run through `vibem next`. A dedicated start refused for its pinned account
+(409 `run_profile_wait`) holds back only that task: the pass goes on with the project's other starts.
+
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
 Claude dev run of a size S task to `claude-sonnet-5-5` and give a size L dev run effort `high`; the old `small` label

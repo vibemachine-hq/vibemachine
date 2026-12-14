@@ -73,3 +73,14 @@ export function effectiveRunProfile(
   const inherited = lane?.run_profile ?? null;
   return runProfileSet(inherited) ? inherited : null;
 }
+
+/**
+ * What a run is for (VM-1912): the account, model and effort of the profile as one comparable string
+ * (`account=claude-b model= effort=max`), or null when it names none of them (a plain run; `allow_fallback` alone
+ * changes no run). A run takes only tasks whose effective profile has its key (`Run.stamps.run_profile`), so one run
+ * never mixes tasks of different profiles.
+ */
+export function runProfileKey(p: Pick<RunProfile, 'account' | 'model' | 'effort'> | null | undefined): string | null {
+  if (!p || (p.account === undefined && p.model === undefined && p.effort === undefined)) return null;
+  return `account=${p.account ?? ''} model=${p.model ?? ''} effort=${p.effort ?? ''}`;
+}
