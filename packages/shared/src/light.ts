@@ -15,6 +15,7 @@ export * from './api/call-context.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
+export * from './schemas/run-profile-core.js';
 export {
   OWNER_CHECK_VERIFIED_IN,
   OWNER_CHECK_VERIFIED_IN_LABELS,

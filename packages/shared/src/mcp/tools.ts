@@ -9,6 +9,7 @@ import { z } from 'zod';
 import { routes, type OperationId } from '../api/routes.js';
 import type { RouteDef, RouteScope } from '../api/route.js';
 import { parseTokenScope } from '../schemas/token.js';
+import { TASK_REF_PATTERN, ULID_PATTERN } from '../schemas/common.js';
 import { allowAllOpens, dangerModeOpens } from '../config/danger.js';
 
 export interface McpTool {
@@ -111,11 +112,53 @@ function dropSafeIntBounds(node: unknown): void {
   for (const v of Object.values(o)) dropSafeIntBounds(v);
 }
 
+/** Id patterns a model reads better as a word (the API checks the pattern). */
+const PATTERN_WORDS: Record<string, string> = {
+  [ULID_PATTERN.source]: 'ULID',
+  [TASK_REF_PATTERN.source]: 'task key or ULID',
+};
+
+/** Text limits from this size up (`TEXT_LIMITS.long`, 64 KiB) tell a model nothing; the API still enforces them. */
+const MAX_LENGTH_SHOWN = 65_536;
+
+/**
+ * Compacts what zod emits without changing what it accepts for a model (task VM-1919: the lean controller set stays
+ * under its token budget): a nullable `{anyOf: [X, {type: 'null'}]}` becomes X with `type: [t, 'null']` (and `null`
+ * in X's `enum`), long-text `maxLength`s go and the ULID / task-reference patterns become a short description. The API validates every call with the zod schema anyway.
+ */
+function compactSchema(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(compactSchema);
+  if (!node || typeof node !== 'object') return node;
+  const o: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node as Record<string, unknown>)) o[k] = compactSchema(v);
+  if (typeof o.maxLength === 'number' && o.maxLength >= MAX_LENGTH_SHOWN) delete o.maxLength;
+  const word = typeof o.pattern === 'string' ? PATTERN_WORDS[o.pattern] : undefined;
+  if (word) {
+    delete o.pattern;
+    o.description ??= word;
+  }
+  const { anyOf: any, ...rest } = o;
+  if (Array.isArray(any) && any.length === 2) {
+    const isNull = (s: unknown) =>
+      !!s && typeof s === 'object' && Object.keys(s).length === 1 && (s as { type?: unknown }).type === 'null';
+    const other = (isNull(any[1]) ? any[0] : isNull(any[0]) ? any[1] : null) as Record<string, unknown> | null;
+    if (other && typeof other.type === 'string' && !('const' in other) && !Object.keys(rest).some((k) => k in other)) {
+      return {
+        ...rest,
+        ...other,
+        type: [other.type, 'null'],
+        ...(Array.isArray(other.enum) ? { enum: [...(other.enum as unknown[]), null] } : {}),
+      };
+    }
+  }
+  return o;
+}
+
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const out = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   delete out.$schema;
   dropSafeIntBounds(out);
-  return out;
+  return compactSchema(out) as Record<string, unknown>;
 }
 
 function inputSchema(def: RouteDef): Record<string, unknown> {
