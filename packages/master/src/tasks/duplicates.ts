@@ -1,4 +1,5 @@
 import { DUPLICATES_WINDOW_MINUTES, type Task, type TaskStatus } from '@vibem/shared';
+import { handoffFailingTests } from '../git/ci-logs.js';
 
 /**
  * Duplicate detection on task create (task VM-1021): a lexical check of a new task's title and description against
@@ -214,7 +215,8 @@ export interface RedTestCandidate extends DuplicateCandidate {
 
 /**
  * Tasks a new bug/test task about a red test may repeat (VM-1898): open, in review or verified, or done in the last
- * {@link RECENT_DONE_HOURS} hours, naming one of the same tests or with a title similarity of at least
+ * {@link RECENT_DONE_HOURS} hours, naming one of the same tests (a CI task also by the failing tests of the job logs in
+ * its handoff, VM-1968) or with a title similarity of at least
  * {@link RED_TEST_SIMILARITY} to another bug/test task. Shared tests first, then similarity; at most
  * {@link MAX_CANDIDATES}.
  */
@@ -232,7 +234,9 @@ export function findRedTestDuplicates(
   for (const t of tasks) {
     if (t.status === 'cancelled') continue;
     if (t.status === 'done' && !(t.done_at && Date.parse(t.done_at) >= since)) continue;
-    const theirs = testRefs(`${t.title}\n${t.description ?? ''}`);
+    // A CI task names its failing tests in the handoff its job logs were added to (VM-1968).
+    const failing = t.labels.includes('ci') && t.handoff ? handoffFailingTests(t.handoff).join('\n') : '';
+    const theirs = testRefs(`${t.title}\n${t.description ?? ''}\n${failing}`);
     const shared = [...refs].filter((r) => theirs.has(r));
     const other = taskDraft(t);
     const exact = other.normalized === draft.normalized;

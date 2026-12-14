@@ -3,7 +3,7 @@
  * and its highlights — Playwright's summary (failed / flaky tests), the e2e-select and gate summaries, vitest's failed
  * files and the `##[error]` lines — so a run or the controller reads why a CI run failed without the owner pasting it.
  */
-import type { CiJobInfo, CiRunInfo, GitProvider } from './provider.js';
+import type { CheckAnnotation, CiJobInfo, CiRunInfo, GitProvider } from './provider.js';
 
 /** Default and largest tail (lines) a `ci.logs` call and a CI-failure attachment carry. */
 export const CI_TAIL_DEFAULT = 200;
@@ -156,4 +156,68 @@ export async function readCiLogs(
     });
   }
   return { run, jobs: out };
+}
+
+const TEST_FILE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:spec|test|e2e|it)\.[cm]?[jt]sx?)(?::(\d+))?/;
+
+/**
+ * The failing tests a job reports (VM-1897), as `file[:line]`: failure annotations on a test file, the tests in
+ * Playwright's `N failed` list and vitest's `FAIL` lines. Flaky and skipped tests do not count.
+ */
+export function failingTests(annotations: readonly CheckAnnotation[], highlights: readonly string[]): string[] {
+  const out = new Set<string>();
+  const add = (m: RegExpExecArray | null) => {
+    if (m) out.add(m[2] ? `${m[1]}:${m[2]}` : m[1]!);
+  };
+  for (const a of annotations) {
+    if (a.level !== 'failure' && a.level !== 'error') continue;
+    // A test file's annotation is at the failing test; others may name it in the message (Playwright's reporter).
+    add(TEST_FILE.exec(TEST_FILE.test(a.path) ? `${a.path}${a.line ? `:${a.line}` : ''}` : `${a.title} ${a.message}`));
+  }
+  let section: string | null = null;
+  for (const l of highlights) {
+    const head = /^\s+\d+ (failed|flaky|interrupted|did not run|skipped)$/.exec(l);
+    if (head) {
+      section = head[1]!;
+      continue;
+    }
+    if (/^\s+\d+ passed\b/.test(l) || !/^\s/.test(l)) section = null;
+    if (section === 'failed' || /^\s*(FAIL|✘|×)\s/.test(l)) add(TEST_FILE.exec(l));
+  }
+  return [...out].sort();
+}
+
+/** The line of a CI job's section that lists its failing tests (VM-1963). */
+export const FAILING_TESTS = 'Failing tests: ';
+
+/** The failing tests of the job sections a handoff carries (their `Failing tests:` lines). */
+export function carriedTests(handoff: string): string[] {
+  const out = new Set<string>();
+  for (const line of handoff.split('\n')) {
+    if (!line.startsWith(FAILING_TESTS)) continue;
+    for (const m of line.matchAll(/`([^`]+)`/g)) out.add(m[1]!);
+  }
+  return [...out];
+}
+
+/**
+ * The failing tests a CI task's handoff names (VM-1968): its job sections' `Failing tests:` lines, the failure
+ * annotations and the Playwright failed lists and vitest `FAIL` lines of their highlights. Passing, flaky and skipped
+ * tests the log mentions do not count.
+ */
+export function handoffFailingTests(handoff: string): string[] {
+  const lines = handoff.split('\n');
+  const annotations: CheckAnnotation[] = [];
+  for (const l of lines) {
+    const m = /^- (failure|error) (\S+) — (.*)$/.exec(l);
+    if (m)
+      annotations.push({
+        level: m[1]!,
+        path: m[2]!.replace(/:\d+$/, ''),
+        line: Number(/:(\d+)$/.exec(m[2]!)?.[1]) || null,
+        title: '',
+        message: m[3]!,
+      });
+  }
+  return [...new Set([...carriedTests(handoff), ...failingTests(annotations, lines)])].sort();
 }

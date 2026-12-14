@@ -188,6 +188,20 @@ describe('CI log attachment (VM-1382)', () => {
     expect(attached.map((a) => a.task)).toEqual([task.key]);
   });
 
+  it('a bug about a test only the CI log names is a red-test duplicate; not_duplicate still files it (VM-1968)', async () => {
+    const ci = fileCiFailure({ repos: mdb.repos, tasks, events }, repo, failure(), 'x');
+    expect(await Promise.all(pending)).toEqual(['attached']);
+    const draft = { title: 'Chat composer race', description: 'screens-chat.spec.ts:24', type: 'bug' as const };
+    const who = { kind: 'controller', actor: 'controller:shop' } as const;
+    expect(() => tasks.create(repo.project_id, draft, who, undefined, { checkDuplicates: true })).toThrow(
+      expect.objectContaining({ code: 'similar_tasks', message: expect.stringContaining(ci.task.key) }),
+    );
+    const bug = tasks.create(repo.project_id, { ...draft, not_duplicate: true }, who, undefined, {
+      checkDuplicates: true,
+    });
+    expect(bug.id).not.toBe(ci.task.id);
+  });
+
   it('annotationLine', () => {
     expect(annotationLine({ level: 'notice', path: '', line: null, title: 't', message: 'a\n  b' })).toBe(
       'notice — t: a b',
