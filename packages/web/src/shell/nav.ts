@@ -84,6 +84,7 @@ export function badgeText(n: number | undefined): string | null {
 export function titleOf(pathname: string): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
+  if (pathname === '/share') return 'Share';
   if (pathname.startsWith('/history') || pathname.startsWith('/activity/history')) return 'History';
   if (pathname.startsWith('/activity/jobs') || pathname.startsWith('/jobs')) return 'Jobs';
   if (isActive('/activity', pathname)) return 'Activity';

@@ -52,6 +52,31 @@ describe('web UI serving (task 60)', () => {
     expect(unknown.headers['content-type']).toMatch(/json/);
   });
 
+  it('a share POST the service worker did not take is drained and redirected to the sheet (VM-1780)', async () => {
+    const boundary = '----vm1780';
+    const body =
+      `--${boundary}\r\ncontent-disposition: form-data; name="text"\r\n\r\nhello\r\n` +
+      `--${boundary}\r\ncontent-disposition: form-data; name="files"; filename="a.png"\r\ncontent-type: image/png\r\n\r\n` +
+      `${'x'.repeat(4096)}\r\n--${boundary}--\r\n`;
+    const res = await app.inject({
+      method: 'POST',
+      url: '/share',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: body,
+    });
+    expect(res.statusCode).toBe(303);
+    expect(res.headers.location).toBe('/share?failed=no-worker');
+    const plain = await app.inject({
+      method: 'POST',
+      url: '/share',
+      payload: 'x=1',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    });
+    expect(plain.statusCode).toBe(303);
+    // The API keeps its own parsers.
+    expect((await app.inject({ url: '/share' })).headers['content-type']).toMatch(/^text\/html/);
+  });
+
   it('webBuildReader: the build id of build-id.json, re-read when the file changes, null when absent or bad (VM-343)', () => {
     const read = webBuildReader(dir);
     expect(read()).toBeNull();

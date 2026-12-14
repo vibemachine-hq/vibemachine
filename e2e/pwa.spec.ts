@@ -4,8 +4,11 @@
  * install. A push message is delivered into the real service worker through DevTools (headless Chromium has no push
  * service): the notification it shows carries the master's payload and deep-links to the inbox item. What stays for
  * the owner's devices: a real push service (FCM / Mozilla / Apple) delivering to a phone and the install itself.
+ * Share target (task VM-1780): a multipart POST to /share, as Android sends it from another app's share sheet, goes
+ * through the real service worker to the share sheet, which creates a task draft or a controller message with the image.
  */
 import { expect, loadMs, test, type Page } from './fixtures.js';
+import { api, check, watch } from './helpers.js';
 
 const base = () => process.env.VIBEM_E2E_BASE!;
 
@@ -54,7 +57,7 @@ type Shown = {
   };
 };
 
-test('pwa: install and push', async ({ page, browser }) => {
+test('pwa: install, push and share', async ({ page, browser }) => {
   await test.step('PWA: installable on a secure origin — manifest without errors, no installability errors (VM-32)', async () => {
     // A context of its own: the push step below needs its shimmed sw.js to be the first one registered.
     const ctx = await browser.newContext({ storageState: process.env.VIBEM_E2E_STATE! });
@@ -159,5 +162,95 @@ test('pwa: install and push', async ({ page, browser }) => {
     ]);
     expect(new URL(page.url()).pathname).toBe('/inbox');
     await expect(page.getByText(item.title).locator('visible=true').first()).toBeVisible();
+  });
+  await test.step('PWA: a shared screenshot and link become a task draft or a controller message with the image (VM-1780)', async () => {
+    const ctx = await browser.newContext({ storageState: process.env.VIBEM_E2E_STATE! });
+    try {
+      const p = await ctx.newPage();
+      const w = watch(p);
+      await controlled(p);
+      // What another app's share sheet sends: the manifest's share_target params as multipart form data.
+      const sharePost = (text: string) =>
+        Promise.all([
+          p.waitForURL((u) => u.pathname === '/share' && !!u.searchParams.get('id')),
+          p.evaluate((t) => {
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = '/share';
+            form.enctype = 'multipart/form-data';
+            const field = (name: string, value: string) => {
+              const i = document.createElement('input');
+              i.name = name;
+              i.value = value;
+              form.append(i);
+            };
+            field('title', '');
+            field('text', t);
+            field('url', 'https://example.com/checkout');
+            const c = document.createElement('canvas');
+            c.width = 320;
+            c.height = 200;
+            c.getContext('2d')!.fillRect(0, 0, 320, 200);
+            const b64 = c.toDataURL('image/png').split(',')[1]!;
+            const bytes = Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0));
+            const files = document.createElement('input');
+            files.type = 'file';
+            files.name = 'files';
+            const dt = new DataTransfer();
+            dt.items.add(new File([bytes], 'Screenshot_checkout.png', { type: 'image/png' }));
+            files.files = dt.files;
+            form.append(files);
+            document.body.append(form);
+            form.submit();
+          }, text),
+        ]);
+      const title = `Checkout button overlaps the total ${Date.now()}`;
+      await sharePost(`${title}\nSeen on the phone.`);
+      await expect(p.getByRole('heading', { name: 'Share to VibeMachine' })).toBeVisible();
+      await expect(p.getByLabel('Title')).toHaveValue(title);
+      await expect(p.getByLabel('Details')).toHaveValue(`${title}\nSeen on the phone.\n\nhttps://example.com/checkout`);
+      await expect(p.getByTestId('attachment-thumb')).toHaveCount(1);
+      await p.getByLabel('Project').selectOption({ label: 'Shop' });
+      await check(p, w, test.info(), 'share-sheet');
+      await p.getByRole('button', { name: 'Create task draft' }).click();
+      await p.waitForURL((u) => u.pathname === '/projects/shop/board' && !!u.searchParams.get('task'));
+      const key = new URL(p.url()).searchParams.get('task')!;
+      const task = await api<{ id: string; title: string; status: string; description: string }>(p, `/tasks/${key}`);
+      expect(task).toMatchObject({ title, status: 'backlog' });
+      expect(task.description).toContain('https://example.com/checkout');
+      const files = await api<{ items: { name: string; mime: string; run_id: string | null }[] }>(
+        p,
+        `/tasks/${task.id}/attachments`,
+      );
+      expect(files.items.map((f) => [f.mime, f.run_id])).toEqual([['image/png', null]]);
+      expect(files.items[0]!.name).toContain('Screenshot_checkout');
+
+      // The same share as a controller message (the controller session itself is not started: the POST is answered).
+      const sent: { msg: { text: string; attachments?: { name: string; mime: string; data: string }[] } | null } = {
+        msg: null,
+      };
+      const session = await api<Record<string, unknown>>(p, '/projects/shop/controller');
+      await p.route('**/api/v1/projects/*/controller', async (r) => {
+        if (r.request().method() !== 'POST') return r.fallback();
+        sent.msg = r.request().postDataJSON() as typeof sent.msg;
+        await r.fulfill({ json: session });
+      });
+      await sharePost('Why is this total wrong?');
+      // The project picked last is preselected.
+      await expect(p.getByLabel('Project').locator('option:checked')).toHaveText('Shop');
+      await p.getByRole('radio', { name: 'Controller message' }).click();
+      await expect(p.getByLabel('Message')).toHaveValue('Why is this total wrong?\n\nhttps://example.com/checkout');
+      await expect(p.getByTestId('attachment-thumb')).toHaveCount(1);
+      await p.getByRole('button', { name: 'Send to the controller' }).click();
+      await p.waitForURL((u) => u.pathname === '/projects/shop/controller');
+      const msg = sent.msg!;
+      expect(msg.text).toBe('Why is this total wrong?\n\nhttps://example.com/checkout');
+      expect(msg.attachments!.map((a) => [a.mime, a.name])).toEqual([['image/png', 'Screenshot_checkout.png']]);
+      expect(Buffer.from(msg.attachments![0]!.data, 'base64').subarray(1, 4).toString()).toBe('PNG');
+      // Sent shares are dropped from the worker's cache.
+      expect(await p.evaluate(async () => (await (await caches.open('vibem-share')).keys()).length)).toBe(0);
+    } finally {
+      await ctx.close();
+    }
   });
 });

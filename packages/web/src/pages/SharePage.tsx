@@ -1,0 +1,254 @@
+/**
+ * The share sheet (task VM-1780): what another app shared to the installed PWA (`lib/share.ts`) becomes a task draft
+ * (a backlog task: title from the text, the text as details, the images attached) or a message to the project's
+ * controller with the images as attachments. The project picked last is preselected.
+ */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { Project, Run, Task } from '@vibem/shared';
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { api, errorMessage } from '../lib/api.js';
+import {
+  dropShare,
+  isEmptyShare,
+  isShareId,
+  lastShareProject,
+  readShare,
+  rememberShareProject,
+  shareBodyOf,
+  shareFromQuery,
+  taskTitleOf,
+  type SharedContent,
+} from '../lib/share.js';
+import { useDocumentTitle } from '../shell/Shell.js';
+import { AttachButtons, AttachmentTray, useComposerAttachments } from '../ui/Attachments.js';
+import { Note } from '../ui/kit.js';
+import { useProjects } from '../ui/projects.js';
+import { taskHref } from '../ui/TaskRef.js';
+import { AREA, Button, INPUT, Segmented } from './controls.js';
+
+type Target = 'task' | 'controller';
+const TARGET_LABELS: Record<Target, string> = { task: 'Task draft', controller: 'Controller message' };
+
+const FAILED: Record<string, string> = {
+  'no-worker':
+    'The share reached VibeMachine before its app was ready, so the files were lost. Open VibeMachine once, then share again.',
+};
+
+export function SharePage() {
+  useDocumentTitle('Share');
+  const [params] = useSearchParams();
+  const id = params.get('id');
+  const failed = params.get('failed');
+  const [shared, setShared] = useState<SharedContent | null>(() => (isShareId(id) ? null : shareFromQuery(params)));
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    if (!isShareId(id)) return;
+    let live = true;
+    void readShare(id).then((s) => {
+      if (!live) return;
+      if (!s) setGone(true);
+      setShared(s ?? shareFromQuery(new URLSearchParams()));
+    });
+    return () => {
+      live = false;
+    };
+  }, [id]);
+
+  return (
+    <div className="mx-auto flex max-w-[560px] flex-col gap-3">
+      <header>
+        <h1 className="text-[18px] font-[650]">Share to VibeMachine</h1>
+        <p className="text-[13px] text-tx2">
+          Turn what you shared into a task draft or a message to a project's controller.
+        </p>
+      </header>
+      {failed ? (
+        <p role="alert" className="rounded-md border border-red p-3 text-[13px] text-red">
+          {FAILED[failed] ?? 'The share could not be read. Share it again.'}
+        </p>
+      ) : null}
+      {gone ? (
+        <Note>This share was already sent or is older than a day. Start from the text below or share again.</Note>
+      ) : null}
+      {shared ? <ShareForm shared={shared} shareId={isShareId(id) ? id : null} /> : <Note>Reading the share…</Note>}
+    </div>
+  );
+}
+
+function ShareForm({ shared, shareId }: { shared: SharedContent; shareId: string | null }) {
+  const navigate = useNavigate();
+  const client = useQueryClient();
+  const uid = useId();
+  const projects = useProjects();
+  const choices = useMemo(
+    () => (projects.data ?? []).filter((p) => !p.internal && p.status === 'active'),
+    [projects.data],
+  );
+  const [projectId, setProjectId] = useState('');
+  useEffect(() => {
+    if (projectId || choices.length === 0) return;
+    const last = lastShareProject();
+    setProjectId(choices.find((p) => p.id === last)?.id ?? choices[0]!.id);
+  }, [choices, projectId]);
+  const project = choices.find((p) => p.id === projectId) ?? null;
+
+  const [target, setTarget] = useState<Target>('task');
+  const [title, setTitle] = useState(() => taskTitleOf(shared));
+  const [text, setText] = useState(() => shareBodyOf(shared) || shared.title);
+  const att = useComposerAttachments(null, null);
+  const added = useRef(false);
+  const { add } = att;
+  useEffect(() => {
+    if (added.current || shared.files.length === 0) return;
+    added.current = true;
+    void add(shared.files);
+  }, [add, shared.files]);
+
+  const finish = async (p: Project, to: string) => {
+    rememberShareProject(p.id);
+    if (shareId) await dropShare(shareId);
+    void navigate(to);
+  };
+
+  // A draft whose files failed to attach: a retry attaches them to it instead of creating another task.
+  const created = useRef<{ project: string; task: Task } | null>(null);
+  const send = useMutation({
+    mutationFn: async (p: Project): Promise<string> => {
+      const attachments = att.payload();
+      if (target === 'task') {
+        const task =
+          created.current?.project === p.id
+            ? created.current.task
+            : ((await api.ops.createTask({
+                params: { id: p.id },
+                body: { title: title.trim(), ...(text.trim() ? { description: text.trim() } : {}), status: 'backlog' },
+              })) as Task);
+        created.current = { project: p.id, task };
+        if (attachments.length) {
+          try {
+            await api.ops.addTaskAttachments({ params: { id: task.id }, body: { attachments } });
+          } catch (err) {
+            throw new Error(
+              `${task.key} was created, but its files were not attached (${errorMessage(err)}) — try again.`,
+              { cause: err },
+            );
+          }
+        }
+        void client.invalidateQueries({ queryKey: ['tasks'] });
+        return taskHref({ project_slug: p.slug, key: task.key });
+      }
+      (await api.ops.sayProjectController({
+        params: { id: p.id },
+        body: { text: text.trim(), ...(attachments.length ? { attachments } : {}) },
+      })) as Run;
+      return `/projects/${encodeURIComponent(p.slug)}/controller`;
+    },
+    onSuccess: (to, p) => void finish(p, to),
+  });
+
+  const problem =
+    att.problem ??
+    (!project
+      ? null
+      : target === 'task'
+        ? title.trim()
+          ? null
+          : 'A task draft needs a title.'
+        : text.trim() || att.drafts.length
+          ? null
+          : 'A message needs text or a file.');
+  const busy = send.isPending || att.busy;
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (project && !problem && !busy) send.mutate(project);
+  };
+  const discard = async () => {
+    if (shareId) await dropShare(shareId);
+    void navigate('/');
+  };
+
+  if (projects.isSuccess && choices.length === 0) {
+    return <Note>There is no active project to share to yet. Create a project first.</Note>;
+  }
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-4 max-md:p-3">
+      {isEmptyShare(shared) ? <Note>Nothing was shared: write the text yourself or attach files.</Note> : null}
+      <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${uid}-project`}>
+        <span className="text-tx2">Project</span>
+        <select
+          id={`${uid}-project`}
+          className={INPUT}
+          value={projectId}
+          disabled={!projects.isSuccess}
+          onChange={(e) => setProjectId(e.currentTarget.value)}
+        >
+          {projects.isSuccess ? null : <option value="">Loading projects…</option>}
+          {choices.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <Segmented
+        label="Send as"
+        value={target}
+        options={['task', 'controller'] as const}
+        labels={TARGET_LABELS}
+        onChange={setTarget}
+        fill
+      />
+      {target === 'task' ? (
+        <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${uid}-title`}>
+          <span className="text-tx2">Title</span>
+          <input
+            id={`${uid}-title`}
+            className={INPUT}
+            value={title}
+            maxLength={200}
+            onChange={(e) => setTitle(e.currentTarget.value)}
+          />
+        </label>
+      ) : null}
+      <label className="flex flex-col gap-1 text-[13px]" htmlFor={`${uid}-text`}>
+        <span className="text-tx2">{target === 'task' ? 'Details' : 'Message'}</span>
+        <textarea
+          id={`${uid}-text`}
+          className={`${AREA} min-h-28`}
+          value={text}
+          rows={5}
+          onChange={(e) => setText(e.currentTarget.value)}
+          onPaste={att.onPaste}
+        />
+      </label>
+      <div className="flex flex-col gap-2">
+        <div className="flex items-center gap-2 text-[13px] text-tx2">
+          <AttachButtons att={att} disabled={busy} />
+          <span>{att.drafts.length ? `${att.drafts.length} attached` : 'No files'}</span>
+        </div>
+        <AttachmentTray att={att} />
+      </div>
+      <p className="text-[12px] text-tx3">
+        {target === 'task'
+          ? 'The task is created in the backlog of the project: review it there and move it to ready.'
+          : "The message goes to the project's controller chat, with the files attached."}
+      </p>
+      {send.error ? (
+        <p role="alert" className="text-[13px] text-red">
+          {errorMessage(send.error)}
+        </p>
+      ) : problem && project ? (
+        <p className="text-[12px] text-tx3">{problem}</p>
+      ) : null}
+      <div className="flex flex-wrap justify-end gap-2 max-md:flex-col-reverse">
+        <Button onClick={() => void discard()} disabled={send.isPending}>
+          Discard
+        </Button>
+        <Button kind="primary" type="submit" disabled={!project || !!problem || busy}>
+          {send.isPending ? 'Sending…' : target === 'task' ? 'Create task draft' : 'Send to the controller'}
+        </Button>
+      </div>
+    </form>
+  );
+}
