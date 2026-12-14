@@ -2221,6 +2221,10 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await expect(rules.getByRole('option', { name: /claude-opus-5-5/ })).toBeVisible();
     await model.press('Enter');
     await expect(model).toHaveValue('claude-opus-5-5');
+    // Research and design tasks have rows of their own under Dev runs (VM-1957), with the built-in stronger model.
+    for (const row of ['research', 'design']) {
+      await expect(page.getByRole('combobox', { name: `Model (${row} tasks, Claude)` })).toHaveValue('claude-opus-5-5');
+    }
     // The Codex column of the model table's dev row (VM-1675).
     const profile = page.locator('[data-setting="models.dev.codex.model"]');
     const codex = profile.getByRole('combobox', { name: 'Model (dev, Codex)' });
