@@ -4,7 +4,13 @@
  * layer) turned into one JSON Merge Patch of the layer (`null` removes a key, `{"$null": true}`
  * stores null).
  */
-import { allowListActive, settingMeta, type ConfigDocument, type NetworkPolicy } from '@vibem/shared';
+import {
+  allowListActive,
+  settingMeta,
+  VERIFICATION_KEYS,
+  type ConfigDocument,
+  type NetworkPolicy,
+} from '@vibem/shared';
 import { EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
@@ -360,6 +366,27 @@ export function guardExceptionRows(
   return rows.filter(
     (r) => !GUARD_NUMBER.test(r.path) || r.source !== 'default' || pending.has(r.path) || r.path === reveal,
   );
+}
+
+const VERIFICATION = new Set<string>(VERIFICATION_KEYS);
+
+/**
+ * The verification level and its exceptions (VM-1756): a verification key no layer sets follows the level and is left
+ * out unless `all` asks for every one ("Show all verification settings"); one a layer sets, a pending edit or a
+ * deep-linked row stays. Only in a list that holds the level's row. Returns the rows and how many it left out.
+ */
+export function verificationExceptionRows(
+  rows: readonly ConfigRow[],
+  pending: ReadonlyMap<string, PendingEdit> = new Map(),
+  reveal: string | null = null,
+  all = false,
+): { rows: ConfigRow[]; hidden: number } {
+  // Only beside the level's own row: a list without it (a search, another section) shows every key.
+  if (!rows.some((r) => r.path === 'verification.level')) return { rows: [...rows], hidden: 0 };
+  const kept = rows.filter(
+    (r) => all || !VERIFICATION.has(r.path) || r.source !== 'default' || pending.has(r.path) || r.path === reveal,
+  );
+  return { rows: kept, hidden: rows.length - kept.length };
 }
 
 /** A per-mode key folded into its default (VM-1682): the modes that equal it, offered as "+ exception". */

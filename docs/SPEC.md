@@ -2434,6 +2434,32 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   - Test runs get `## e2e specs the dev handoffs name — run them besides the full suites` in their context: every
     `*.spec.*` / `*.cy.*` file named in the whole handoff of the run's task and its review queue, with the naming
     tasks (`handoffSpecs`, `packages/master/src/runs/context.ts`).
+- **Verification level** (task VM-1756, owner 2026-12-13, settings round 3). `verification.level`
+  (`quick | standard | thorough`, default `standard`) is the one baseline for how strictly work is checked; the path
+  map (VM-1745) adds checks by touched path and a task's `verification` field (VM-1746) adds the task's own. Its preset
+  (`VERIFICATION_PRESETS`, `packages/shared/src/config/schema.ts`) sets four keys:
+
+  | Key | `quick` | `standard` | `thorough` |
+  |---|---|---|---|
+  | `prompt_builder.dev.verification` | `minimal` | `targeted` | `full` |
+  | `prompt_builder.dev.ui_checks` | `off` | `changed_pages` | `changed_pages` |
+  | `prompt_builder.test.verification` | `queue` | `full` | `full` |
+  | `prompt_builder.test.may_write_tests` | false | true | true |
+
+  `standard` equals the built-in defaults. The verification keys (`VERIFICATION_KEYS`: those four plus
+  `prompt_builder.dev.subagents`, `prompt_builder.test.focus`, `require_test_verification` and
+  `merge.pre_gate.*`, which keep their defaults at every level) are the level's exceptions: a key a layer at or below
+  the level's layer sets wins (`resolveConfig`); one set only above it (the global layer under a project's level)
+  follows the level and reads as a default. Settings › Work cycle shows the level first in its Verification block and
+  of the keys only those a layer sets, a pending edit or a deep link; "Show all verification settings" lists every
+  one. Migration: once, as the data migration `VM-1756-verification-level` (not at every read like retired keys —
+  the keys stay valid, and an exception set later stays one; `verificationLevelOfLayer`), a stored global or project
+  layer that sets preset keys but no level gets the level that needs the fewest exceptions, counting a key it does not
+  set as its `standard` value (a tie keeps `standard`, and nothing changes); keys equal to the preset go into the
+  level, the others stay as exceptions, and a key the layer did not set but the level would change is set to its old
+  value — e.g. a layer with `prompt_builder.dev.verification: full` becomes `verification.level: thorough`. A project
+  whose effective preset keys would still change (a global level over its keys, or its level over the global's) gets
+  them pinned as its exceptions; one notice lists every change. Project templates set `verification.level: standard`.
 
 #### 6.3.2 Rules (task VM-1735, owner request 2026-12-13)
 What runs are told besides the built-in prompt lives in one place per layer: **Settings › Rules** (global, every

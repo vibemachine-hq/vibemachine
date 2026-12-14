@@ -1567,7 +1567,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.goto(`${base()}/projects/shop/settings?advanced=1`);
       await settle(page);
       const section = page.getByRole('region', { name: 'Work cycle' });
-      for (const title of ['Cycle', 'Tests', 'Dev', 'Parallelism', 'Time', 'Review and merge']) {
+      for (const title of ['Cycle', 'Verification', 'Parallelism', 'Time', 'Review and merge']) {
         await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible();
       }
       await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
@@ -1577,6 +1577,32 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       );
       await expect(section.getByRole('link', { name: 'Board › Lanes' })).toBeVisible();
       await check(page, w, info, 'settings-work-cycle');
+      // VM-1756: the verification level leads its block; the keys it stands for show only as exceptions or on request.
+      const verification = section.locator('[data-subgroup="tests"]');
+      const level = verification.locator('[data-setting="verification.level"]');
+      await expect(level.getByRole('radiogroup')).toBeVisible();
+      await expect(level.getByTestId('choice-hints')).toContainText('Also the full quality gate with e2e');
+      await expect(verification.locator('[data-setting="merge.pre_gate.commands"]')).toHaveCount(0);
+      const all = verification.getByTestId('verification-all');
+      await all.click();
+      await expect(verification.locator('[data-setting="merge.pre_gate.commands"]')).toHaveCount(1);
+      await expect(verification.locator('[data-setting="prompt_builder.dev.verification"]')).toHaveCount(1);
+      await check(page, w, info, 'settings-verification-all');
+      await all.click();
+      await expect(verification.locator('[data-setting="merge.pre_gate.commands"]')).toHaveCount(0);
+      type Lv = { data: { verification?: { level?: string } } };
+      const lv = async () =>
+        ((await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Lv).data.verification
+          ?.level;
+      await level.getByRole('radio', { name: 'Thorough', exact: true }).click();
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect.poll(lv).toBe('thorough');
+      await check(page, w, info, 'settings-verification-level');
+      {
+        // Back to the seed (the seeded master is shared by the worker's tests).
+        const r = await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { verification: null } });
+        expect(r.status()).toBe(200);
+      }
       // VM-1724: the direct/parallel switch with a line per mode and its two numbers lead Cycle, in Basic too.
       await page.goto(`${base()}/settings`);
       await settle(page);
