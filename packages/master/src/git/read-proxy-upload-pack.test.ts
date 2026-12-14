@@ -1,12 +1,12 @@
 // A fetch's pack through the git read proxy when the upstream cuts its answer short (VM-1716): the proxy retries while
 // nothing went to the client, and a cut after the answer started streaming ends the client's answer instead of leaving
 // it waiting for bytes that never come.
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, WriteStream } from 'node:fs';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { freeTestPort } from '../../test/ports.js';
 import type { GitProxySlot } from './proxy-limiter.js';
 import { forwardUploadPack } from './read-proxy.js';
@@ -16,6 +16,7 @@ let upstream: Server | undefined;
 let proxy: FastifyInstance | undefined;
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await proxy?.close();
   upstream?.closeAllConnections();
   await new Promise<void>((r) => (upstream ? upstream.close(() => r()) : r()));
@@ -315,6 +316,44 @@ describe('git read proxy: fetch packs are not held whole in memory (VM-1917)', (
     const got = await fetchBody(port);
     expect(got.body.equals(BIG)).toBe(true);
     expect(log).toEqual(['status 200']);
+    await gone(spoolDir);
+  });
+});
+
+describe('git read proxy: a spool file that cannot be written (VM-1971)', () => {
+  const BIG = Buffer.from(Array.from({ length: 4 << 20 }, (_, i) => (i * 13 + (i >> 12)) & 255));
+  const enospc = (_chunk: unknown, _encoding: unknown, cb: (err?: Error | null) => void) =>
+    cb(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' }));
+
+  it('a full disk while spooling is a cut try: fetched again, the client gets the whole pack once', async () => {
+    const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
+    vi.spyOn(WriteStream.prototype, '_write').mockImplementationOnce(enospc);
+    const up = await startUpstream(() => false, BIG);
+    const log: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000, spoolDir, memoryBytes: 1 << 20 }, log);
+    const got = await fetchBody(port);
+    expect(got.status).toBe(200);
+    expect(got.body.equals(BIG)).toBe(true);
+    expect(up.hits).toHaveLength(2);
+    expect(log).toEqual([
+      'error: the pack spool failed: ENOSPC: no space left on device, write; trying again (attempt 2 of 3)',
+      'status 200',
+    ]);
+    await gone(spoolDir);
+  });
+
+  it('a disk that stays full ends in an error answer, never a short 200, and leaves no file', async () => {
+    const spoolDir = join(mkdtempSync(join(tmpdir(), 'vibem-proxy-spool-')), 'git-proxy');
+    vi.spyOn(WriteStream.prototype, '_write').mockImplementation(enospc);
+    const up = await startUpstream(() => false, BIG);
+    const log: string[] = [];
+    const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000, spoolDir, memoryBytes: 1 << 20 }, log);
+    const got = await fetchPack(port);
+    expect(got.status === 200 && got.ended === 'end' && got.bytes < BIG.length).toBe(false);
+    expect(got.ended).not.toBe('hang');
+    expect(got.status).not.toBe(200);
+    expect(up.hits).toHaveLength(3);
+    expect(log.at(-1)).toBe('error: the pack spool failed: ENOSPC: no space left on device, write (3 attempts)');
     await gone(spoolDir);
   });
 });
