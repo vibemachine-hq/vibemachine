@@ -1758,7 +1758,10 @@ dangerous are `risk: dangerous` (security-gated keys at least `careful`), and th
 SettingField.tsx`) driven by that metadata: switch; ≤ 4 options segmented, more a dropdown; slider + number with unit;
 duration (amount + min/hours/days + quick picks); time and time-window pickers (a list of windows for
 `schedule.work_windows`); cron with a human preview; chip editors (fixed options as toggle chips); vault secret picker
-with inline create; provider, model (suggestions per provider, any id may be typed), effort (the levels the key's
+with inline create; provider, model (suggestions per provider, any id may be typed; the suggestions are exactly the
+providers' current models, `MODEL_CATALOG`, and the models they retired are `RETIRED_MODELS`, both in
+`packages/shared/src/config/controls.ts` (VM-1725): a field, a controller `/model` or a saved config layer (the patch
+answer's `warnings`, `<path>: <id> is retired (…) — use <model>`) that names a retired model gets a notice), effort (the levels the key's
 provider accepts), account (ordered list), node, project and timezone pickers; records/rule lists show a summary and
 open as JSON only behind "Edit as JSON". A nullable key whose control cannot be empty gets an on/off switch (off =
 `null`, shown with its `nullLabel`). Values are checked inline against the key's zod schema (`validateSetting`,

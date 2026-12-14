@@ -25,8 +25,10 @@ export interface CatalogModel {
 }
 
 /**
- * The maintained model catalog (task 560), newest first per provider. Update it when a provider ships a model; a
- * model id not listed here can still be typed in every picker (the run checks it).
+ * The maintained model catalog (task 560), the providers' current models (VM-1725: Claude from Anthropic's models
+ * page, Codex the recommended models of OpenAI's Codex models page, 2026-12-14). Pickers and suggestions offer exactly
+ * these. When a provider ships or retires a model, edit this list and {@link RETIRED_MODELS} below — nothing else.
+ * A model id not listed here can still be typed in every picker (the run checks it).
  */
 export const MODEL_CATALOG: readonly CatalogModel[] = [
   {
@@ -57,9 +59,113 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
     hint: 'fast and cheapest · chores, small tasks',
     aliases: ['haiku'],
   },
-  { id: 'gpt-6-luna', provider: 'codex', name: 'GPT-6 Luna', hint: 'Codex default · strong coding', aliases: [] },
-  { id: 'gpt-5.5', provider: 'codex', name: 'GPT-5.5', hint: 'previous generation · cheaper', aliases: [] },
+  {
+    id: 'gpt-6.3-astra',
+    provider: 'codex',
+    name: 'GPT-6.3 Astra',
+    hint: 'strongest for demanding work · highest cost',
+    aliases: [],
+  },
+  {
+    id: 'gpt-6.2-sol',
+    provider: 'codex',
+    name: 'GPT-6.2 Sol',
+    hint: 'everyday coding · balanced cost',
+    aliases: [],
+  },
+  {
+    id: 'gpt-6.1-terra',
+    provider: 'codex',
+    name: 'GPT-6.1 Terra',
+    hint: 'fast · visual understanding (Codex CLI ≥ 0.159.0)',
+    aliases: [],
+  },
+  {
+    id: 'gpt-6-luna',
+    provider: 'codex',
+    name: 'GPT-6 Luna',
+    hint: 'Codex default · most efficient, high-volume work',
+    aliases: [],
+  },
 ];
+
+/** A model the provider retired (VM-1725): it left the pickers; a config that still names one shows a notice. */
+export interface RetiredModel {
+  id: string;
+  provider: Provider;
+  /** The catalog model to use instead. */
+  use: string;
+  /** When and where it was retired, in a few words. */
+  note: string;
+}
+
+/**
+ * Models the providers retired (VM-1725), kept beside the catalog so one edit moves a model from one list to the other.
+ * Claude: Anthropic's model deprecations page (retired, plus Opus 4.5, retiring 2027-01-22); ids without a date are
+ * the same models. Codex: the retired / removed models of OpenAI's Codex models page (ChatGPT sign-in).
+ */
+export const RETIRED_MODELS: readonly RetiredModel[] = [
+  ...(
+    [
+      ['claude-opus-4-5-20251101', 'claude-opus-5-5', 'deprecated, retires 2027-01-22'],
+      ['claude-opus-4-5', 'claude-opus-5-5', 'deprecated, retires 2027-01-22'],
+      ['claude-sonnet-4-5-20250929', 'claude-sonnet-5-5', 'retired 2026-11-30'],
+      ['claude-sonnet-4-5', 'claude-sonnet-5-5', 'retired 2026-11-30'],
+      ['claude-opus-4-1-20250805', 'claude-opus-5-5', 'retired 2026-08-05'],
+      ['claude-opus-4-1', 'claude-opus-5-5', 'retired 2026-08-05'],
+      ['claude-opus-4-20250514', 'claude-opus-5-5', 'retired 2026-06-15'],
+      ['claude-opus-4-0', 'claude-opus-5-5', 'retired 2026-06-15'],
+      ['claude-sonnet-4-20250514', 'claude-sonnet-5-5', 'retired 2026-06-15'],
+      ['claude-sonnet-4-0', 'claude-sonnet-5-5', 'retired 2026-06-15'],
+      ['claude-3-haiku-20240307', 'claude-haiku-5-5', 'retired 2026-04-20'],
+      ['claude-3-5-haiku-20241022', 'claude-haiku-5-5', 'retired 2026-02-19'],
+      ['claude-3-5-haiku-latest', 'claude-haiku-5-5', 'retired 2026-02-19'],
+      ['claude-3-7-sonnet-20250219', 'claude-sonnet-5-5', 'retired 2026-02-19'],
+      ['claude-3-7-sonnet-latest', 'claude-sonnet-5-5', 'retired 2026-02-19'],
+    ] as const
+  ).map(([id, use, note]) => ({ id, provider: 'claude' as const, use, note })),
+  ...(
+    [
+      ['gpt-5.6-sol', 'gpt-6.2-sol', 'removed from Codex 2026-12-02'],
+      ['gpt-5.6-terra', 'gpt-6.1-terra', 'removed from Codex 2026-12-02'],
+      ['gpt-5.5', 'gpt-6.2-sol', 'retired from Codex 2026-10-14'],
+      ['gpt-5.3-codex-spark', 'gpt-6-luna', 'retired from Codex 2026-09-14'],
+      ['gpt-5.4', 'gpt-6.2-sol', 'retired from Codex 2026-08-31'],
+      ['gpt-5.4-mini', 'gpt-6-luna', 'retired from Codex 2026-08-31'],
+      ['gpt-5.3-codex', 'gpt-6.2-sol', 'deprecated in Codex'],
+      ['gpt-5.2', 'gpt-6.2-sol', 'deprecated in Codex'],
+    ] as const
+  ).map(([id, use, note]) => ({ id, provider: 'codex' as const, use, note })),
+];
+
+/** The retired model a value names (case-insensitive), or undefined (VM-1725). */
+export function retiredModel(value: string): RetiredModel | undefined {
+  const v = value.trim().toLowerCase();
+  return v ? RETIRED_MODELS.find((m) => m.id === v) : undefined;
+}
+
+/** The notice for a retired model id: what it was, since when and what to use instead (VM-1725). */
+export function retiredModelNotice(m: RetiredModel): string {
+  return `${m.id} is retired (${m.note}) — use ${m.use}`;
+}
+
+/**
+ * Every place a config document names a retired model (VM-1725): `<path>: <notice>` for each string value anywhere
+ * in it (the model table, model rules, mode and lane overrides…), so a stored config that still names one shows it.
+ */
+export function retiredModelNotices(doc: unknown, path = ''): string[] {
+  if (typeof doc === 'string') {
+    const m = retiredModel(doc);
+    return m ? [`${path || 'value'}: ${retiredModelNotice(m)}`] : [];
+  }
+  if (Array.isArray(doc)) return doc.flatMap((v, i) => retiredModelNotices(v, `${path}[${i}]`));
+  if (doc && typeof doc === 'object') {
+    return Object.entries(doc as Record<string, unknown>).flatMap(([k, v]) =>
+      retiredModelNotices(v, path ? `${path}.${k}` : k),
+    );
+  }
+  return [];
+}
 
 /** Models offered in a model picker; any other model id may still be typed. */
 export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = {

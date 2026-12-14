@@ -1941,9 +1941,14 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await dialog.getByRole('radio', { name: 'Codex' }).click();
       const model = dialog.getByRole('combobox', { name: 'Model' });
       await model.click();
-      await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText([/gpt-6-luna/, /gpt-5\.5/]);
-      await dialog.getByRole('option', { name: /gpt-5\.5/ }).click();
-      await expect(model).toHaveValue('gpt-5.5');
+      await expect(dialog.getByRole('listbox').getByRole('option')).toHaveText([
+        /gpt-6\.3-astra/,
+        /gpt-6\.2-sol/,
+        /gpt-6\.1-terra/,
+        /gpt-6-luna/,
+      ]);
+      await dialog.getByRole('option', { name: /gpt-6\.2-sol/ }).click();
+      await expect(model).toHaveValue('gpt-6.2-sol');
       expect(w.problems, 'model picker: errors').toEqual([]);
     },
   );
@@ -2127,12 +2132,12 @@ test('settings: model picker and renames', async ({ page }, info) => {
     await codex.click();
     // Only Codex models: the provider is the column.
     await expect(profile.getByRole('option', { name: /claude/ })).toHaveCount(0);
-    await codex.fill('gpt-5.5');
+    await codex.fill('gpt-6.2-sol');
     await codex.press('Enter');
     await check(page, w, info, 'settings-policy-models');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect.poll(async () => (await config())?.rules?.[1]?.set.model).toBe('claude-sonnet-5-5');
-    expect((await config())?.dev?.codex?.model).toBe('gpt-5.5');
+    expect((await config())?.dev?.codex?.model).toBe('gpt-6.2-sol');
     // Back to the defaults (other screens show them).
     const reset = await page.evaluate(async () => {
       const r = await fetch('/api/v1/config', {

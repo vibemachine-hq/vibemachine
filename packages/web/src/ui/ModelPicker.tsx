@@ -1,9 +1,18 @@
 /**
  * Model picker (task 560): a searchable dropdown over the maintained model catalog (`MODEL_CATALOG` in
  * `@vibem/shared`), grouped by provider with short hints, that also takes any other model id or a CLI alias
- * (`opus`). An id that is not in the catalog is kept with a warning — the run checks it when it starts.
+ * (`opus`). An id that is not in the catalog is kept with a warning — the run checks it when it starts; a retired one
+ * (`RETIRED_MODELS`, VM-1725) names its replacement.
  */
-import { PROVIDER_NAMES, findModel, searchModels, type CatalogModel, type Provider } from '@vibem/shared';
+import {
+  PROVIDER_NAMES,
+  findModel,
+  retiredModel,
+  retiredModelNotice,
+  searchModels,
+  type CatalogModel,
+  type Provider,
+} from '@vibem/shared';
 import { Check, ChevronDown } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
@@ -23,6 +32,9 @@ export function modelNote(value: string, provider?: Provider | null): { text: st
   if (!v) return null;
   const m = findModel(v, provider);
   if (m) return { text: `${m.name} · ${m.hint}`, warn: false };
+  // A retired model (VM-1725) left the catalog; a config that still names one says so and what replaces it.
+  const retired = retiredModel(v);
+  if (retired) return { text: `${retiredModelNotice(retired)}.`, warn: true };
   const other = findModel(v);
   if (other && provider) {
     return {

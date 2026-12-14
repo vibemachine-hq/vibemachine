@@ -28,6 +28,15 @@ describe('model picker', () => {
     });
   });
 
+  it('says a retired model is retired and names its replacement (VM-1725)', () => {
+    expect(ids('', 'codex')).not.toContain('gpt-5.5');
+    expect(modelNote('gpt-5.5', 'codex')).toEqual({
+      text: 'gpt-5.5 is retired (retired from Codex 2026-10-14) — use gpt-6.2-sol.',
+      warn: true,
+    });
+    expect(modelNote('claude-sonnet-4-5', 'claude')?.text).toMatch(/is retired .* use claude-sonnet-5-5\.$/);
+  });
+
   it('renders a closed combobox with the note', () => {
     const html = renderToString(
       <ModelPicker value="claude-haiku-5-5" onChange={() => undefined} provider="claude" label="Model" />,

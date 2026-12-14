@@ -33,6 +33,7 @@ import {
   expandModeDefaults,
   migrateConfigLayer,
   resolveConfig,
+  retiredModelNotices,
   RUNTIME_MAPPED_FORBID,
   SECRET_VALUE_MAX,
   validateConfigOverrides,
@@ -603,7 +604,11 @@ export class ConfigService {
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
       this.rolesCheck(paths, before as JsonObject, next);
       this.modeProvidersCheck(paths, { global: next as ConfigOverrides });
-      const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
+      const warnings = [
+        ...refWarnings,
+        ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts),
+        ...retiredModelNotices(next),
+      ];
       if (paths.length > 0) {
         this.repos.config.put(next, opts.reason);
         this.opts.events?.publish({
@@ -843,6 +848,8 @@ export class ConfigService {
       const warnings = [
         ...refWarnings,
         ...this.limitsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides }, opts),
+        // A layer that still names a retired model says so on every save (VM-1725).
+        ...retiredModelNotices(next),
       ];
       let updated = current;
       if (paths.length > 0) {
