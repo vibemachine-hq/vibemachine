@@ -3,7 +3,7 @@
  * (`SETTING_GROUPS`: How agents work, Work cycle, Limits …), each key a `SettingField`. **Basic**
  * (default) shows the handful of keys most owners change; **Advanced** (`?advanced=1`, so links and search can open
  * it) shows every key. Groups can carry presets (test cadence Balanced / Thorough / Cheap) and extra cards
- * (scheduler state, account order, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
+ * (scheduler state, account priority, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
  * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
  * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
  * The Advanced group (VM-1731: internal tuning — database health, the self-test watch, memory placement, git proxy

@@ -204,6 +204,49 @@ describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
     expect(sweep()).toEqual([]);
     db.close();
   });
+
+  it('VM-1728: the global account order becomes account priorities; mode lists and a project order go with a note', () => {
+    const db = memoryDb();
+    const acc = (name: string, priority = 0) =>
+      db.repos.accounts.create({ provider: 'claude', name, kind: 'subscription', priority });
+    const a = acc('claude-a', 0);
+    const b = acc('claude-b', 0);
+    const c = acc('claude-c', 3);
+    const x = acc('codex-x', 1);
+    db.repos.config.put({
+      limits: {
+        on_limit: 'fallback',
+        account_order: ['claude-c', 'gone', 'claude-a'],
+        account_strategy: 'balanced',
+        accounts: { merge: ['claude-b'], dev: [] },
+      },
+    } as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.projects.update(shop.id, { config_overrides: { limits: { account_order: ['claude-b'] } } } as never);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    const swept = sweep();
+    expect(swept.map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([
+      ['global', ['limits.account_order', 'limits.account_strategy', 'limits.accounts.merge']],
+      ['project', ['limits.account_order']],
+    ]);
+    // The listed accounts first in their order (an unknown name skipped), then the rest by priority and name.
+    const prio = () => Object.fromEntries(db.repos.accounts.list().map((r) => [r.name, r.priority]));
+    expect(prio()).toEqual({ 'claude-c': 0, 'claude-a': 1, 'claude-b': 2, 'codex-x': 3 });
+    expect(db.repos.accounts.list().map((r) => r.id)).toEqual([c.id, a.id, b.id, x.id]);
+    expect(swept[0]!.changes[0]!.note).toBe(
+      '`limits.account_order` ["claude-c","gone","claude-a"] → account priorities (claude-c 0, claude-a 1, ' +
+        "claude-b 2, codex-x 3): an account's priority picks among the accounts of a provider (VM-1728)",
+    );
+    expect(db.repos.config.get()!.data).toEqual({ limits: { on_limit: 'fallback' } });
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({});
+    // The project's order cannot become global priorities: dropped with the layer note.
+    expect(swept[1]!.changes[0]!.note).toContain('set the priorities to keep this order');
+    const notices = db.repos.inbox.list({ type: 'notice' }).map((n) => n.context);
+    expect(notices.join('\n')).toContain('→ account priorities (claude-c 0');
+    expect(sweep()).toEqual([]);
+    expect(prio()).toEqual({ 'claude-c': 0, 'claude-a': 1, 'claude-b': 2, 'codex-x': 3 });
+    db.close();
+  });
 });
 
 describe('at master start and in patches (VM-1601)', () => {

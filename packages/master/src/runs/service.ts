@@ -3663,9 +3663,9 @@ export class RunService {
   }
 
   /**
-   * The provider of a run of `runMode` (VM-1906, owner 2026-12-14): the provider of the first serviceable account in
-   * the mode's account order (`AccountService.providerFor`; the internal project's controller uses the global
-   * controller's list, as placement does); `claude` without an account service or accounts.
+   * The provider of a run of `runMode` (VM-1906, owner 2026-12-14): the provider of the first serviceable account by
+   * priority (`AccountService.providerFor`, VM-1728; the internal project's controller as the global controller, as
+   * placement does); `claude` without an account service or accounts.
    */
   private accountProvider(project: Project, runMode: Run['mode']): Provider {
     const mode: AccountMode =

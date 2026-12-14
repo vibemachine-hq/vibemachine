@@ -5416,3 +5416,23 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   account's limits a task spends. Lanes already had `--model` (the lane's preferred model), so the lane CLI names the
   profile's model flag `--run-model`; tasks use `--model`. History: tasks revert it like other fields; lanes record it
   in `lane.updated` `fields`. The per-mode `model_override` stays. Runs do not honour the profile yet (VM-1911/1912).
+- 2026-12-14 (VM-1728, owner plan 01M9QSTD23Q55DE41YN5VA2ARD): account choice from the account's priority only.
+  `limits.account_order`, `limits.account_strategy`, `limits.accounts.<mode>` (with its `default`) and
+  `limits.reserved_accounts` are removed. A run takes a usable account of its provider with the best (lowest)
+  priority; of several with that priority, the one with the most headroom (the former `balanced` score), ties by name —
+  "priority, then health": an account that is limited, near its limit, short of room for the run, disabled or invalid
+  is skipped, so the next priority serves. `pace` and `order` are no longer choosable (equal priorities balance, distinct
+  priorities fill in order, which covers the owner's 2026-12-10 "used in order" choice). The provider follows the
+  first serviceable account by priority (VM-1906 unchanged otherwise). Migration: the layer migration drops the keys
+  with one note per key that held something (empty lists silently, so a stored copy of the old defaults makes no
+  noise); at master start the sweep first turns the global `account_order` into account priorities (listed accounts
+  in order, then the rest by priority and name; each gets its position, only changed ones are written, in the sweep's
+  transaction) and names them in the notice. A project's order cannot become global priorities and is only dropped
+  (its note says to set the priorities). Mode lists and reserved accounts have no equivalent and are dropped with
+  notes: every mode uses the same pool, the model table's other column is the limit fallback. Accounts no longer
+  touch the config on create, rename or delete (the VM-120 order bookkeeping, the `account-order-empty` health items
+  and the start clean-up are gone; `config.cleaned` is no longer published for accounts). UI: the Accounts page arrows
+  renumber priorities (one PATCH per changed account) and Edit has a Priority field (ties allowed); Settings › Limits
+  shows a read-only priority list linking to Accounts; role chips and `vibem account ls` roles are gone. The
+  removed-providers data migration (VM-1726) keeps pruning names from the old lists: it runs before the sweep that
+  drops them.

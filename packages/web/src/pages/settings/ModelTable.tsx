@@ -131,8 +131,8 @@ export function ModelTable({
       <div data-testid="model-table" className="flex min-w-0 flex-col gap-2 px-4 py-3">
         <p className="max-w-[72ch] text-[13px] text-tx2">
           The model and effort each kind of session uses, per provider. A session uses the column of the provider of its
-          account: the first usable account in the mode&apos;s account order decides; when a usage limit switches it to
-          the other provider, that provider&apos;s cell applies.
+          account: the first usable account by priority decides; when a usage limit switches it to the other provider,
+          that provider&apos;s cell applies.
         </p>
         {/* Column headers: the table on wide screens; a phone shows one card per mode instead. */}
         <div

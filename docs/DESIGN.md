@@ -141,7 +141,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `SearchResult` | type pill + title + meta, snippet with `<mark>` (orange 28 % tint) |
 | `ProposalCard` | controller proposal: orange border, key/value grid (goal, template, milestones, placement, cost), questions with defaults, Approve & create / Adjust / Discard |
 | `TrustedNetworkRow` | CIDR (mono), label, state pill, remove; add row with CIDR + label |
-| `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account order) |
+| `OrderedList` | drag handle ⋮⋮, position number, item, state pill (account pool on Accounts) |
 | `McpRow` | name + kind pill (built-in orange, preinstalled gray, custom blue), transport, per-node status (✓/✕), tools count (allowed), est. tokens coloured by cost (tx2 / yellow / red), modes, enable switch |
 | `SecretPicker` | select showing `{{secret:NAME}}` references; detected secrets in imports get an orange notice "moved to vault" |
 | `PromptOption` | row: label, provenance badge, control (switch / segmented / number); optional "enforced by runtime" gray pill |
@@ -410,7 +410,7 @@ palette still jumps to Activity, Jobs and History by name.
 - **Settings · General** (`GlobalSettings`): `SettingsSubNav` (General, Models & policy, Limits & budgets, MCP,
   Skills, Prompt builder, Notifications, Network & security, Git provider, Secrets, Templates, Backups, API tokens,
   Updates); cards Time (owner timezone, quiet hours, digest, pause auto-resolve during quiet hours), Trusted networks
-  (`TrustedNetworkRow`s + add row, trusted proxies line), Account order (`OrderedList`); Save with change count and a
+  (`TrustedNetworkRow`s + add row, trusted proxies line), Account priority (read-only list, VM-1728); Save with change count and a
   pointer to History.
 - **Settings · Permissions** (task VM-901, no mockup; global `/settings/permissions` and a project's
   `?section=permissions`): an intro card (owner-only pill, the red danger warning, a legend: allow green / ask yellow /
@@ -608,7 +608,7 @@ Schedule, Notifications, Interface, History and cleanup, Advanced), each a card 
 `SettingField` rows. A **Basic / Advanced** segmented control on top (`?advanced=1`): Basic shows the ~20 keys most
 owners change, each group's header says how many more Advanced holds, and groups without Basic keys collapse to a
 dashed "N advanced settings · Show" line. The cadence group has a **Preset** bar (Balanced = the defaults, Thorough,
-Cheap; "Custom" when the values match none). The account order card (states, manage link) sits under Limits; the
+Cheap; "Custom" when the values match none). The account priority card (read-only: priority, states, link to Accounts; VM-1728) sits under Limits; the
 scheduler's effective state is the line under its key; Trusted networks stays a read-only card. MCP, Skills and
 Prompt builder keys are not repeated — the group description links their sections. **All keys** is gone from the
 sub-nav: `?section=advanced|models|limits|other` open General with Advanced on. Dangerous keys carry a red left edge

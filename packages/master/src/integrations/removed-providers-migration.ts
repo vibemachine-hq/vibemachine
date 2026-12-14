@@ -4,7 +4,7 @@
  * VibeMachine runs Claude and Codex only; a `gemini` or `openrouter` account can no longer be selected, tested or
  * placed, and its integration row (mirrored from the account, VM-819, or a row of that provider) has no adapter. This
  * data migration deletes both — run history keeps its rows (a run's `account_id` turns null, its provider stays) —
- * removes their names from the stored config layers that list accounts or ai integrations (`limits.account_order`,
+ * removes their names from the stored config layers that list accounts or ai integrations (the pre-VM-1728 `limits.account_order`,
  * `limits.reserved_accounts`, `limits.accounts.*`, design variant `accounts` (`task_types.design` or legacy `modes.design`), `integrations.roles.ai`) and tells the
  * owner in one notice which records went and which vault secrets held their keys (the secrets stay: the owner deletes
  * them). The config sweep then drops the settings that name the providers (`migrateConfigLayer`) with its own notice.

@@ -1951,11 +1951,6 @@ test('settings: model picker and renames', async ({ page }, info) => {
       await dialog.getByRole('button', { name: 'Save' }).click();
       await expect(dialog).toHaveCount(0);
       await expect(page.getByRole('button', { name: `Edit claude-renamed-${tag}` }).first()).toBeVisible();
-      const order = await page.evaluate(async () => {
-        const c = (await (await fetch('/api/v1/config')).json()) as { data: { limits?: { account_order?: string[] } } };
-        return c.data.limits?.account_order ?? null;
-      });
-      if (order) expect(order).not.toContain('claude-max');
       const old = await page.evaluate(
         async () => (await (await fetch('/api/v1/accounts/claude-max')).json()) as { name: string },
       );

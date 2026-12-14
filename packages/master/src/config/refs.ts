@@ -12,7 +12,7 @@ import { HttpError } from '../errors.js';
 import { renameInConfig } from './rename-refs.js';
 
 export interface ConfigRef {
-  /** Dotted config path pattern, e.g. `limits.account_order`, `mcp.*`. */
+  /** Dotted config path pattern, e.g. `skills.*`, `mcp.*`. */
   path: string;
   /** What the names are, for messages: `account`. */
   kind: ConfigRefKind | string;

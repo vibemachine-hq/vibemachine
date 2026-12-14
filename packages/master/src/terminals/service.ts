@@ -52,7 +52,7 @@ export interface TerminalServiceDeps {
    */
   nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
   /**
-   * The provider a project's dev runs get (VM-1906: the first serviceable account in the dev account order;
+   * The provider a project's dev runs get (VM-1906: the first serviceable account by priority, VM-1728;
    * AccountService.providerFor): its endpoints join a terminal's egress like the project's dev runs. Default `claude`.
    */
   devProvider?: (projectId: string) => Provider;

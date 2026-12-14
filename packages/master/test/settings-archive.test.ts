@@ -119,11 +119,8 @@ describe('master settings export / import (VM-1543)', () => {
     const dry = await dst.call<SettingsImportResult>('POST', '/settings/import', { archive, dry_run: true });
     expect(dry.status).toBe(201);
     expect(dry.body.missing_secrets).toEqual(['ANTHROPIC_KEY']);
-    // The account pool order is config (by name) and comes along.
-    expect(dry.body.config).toEqual([
-      'limits.account_order: (unset) → ["gem"]',
-      'models.dev.claude.effort: (unset) → "low"',
-    ]);
+    // The account's priority comes with the account (VM-1728: no account order in the config).
+    expect(dry.body.config).toEqual(['models.dev.claude.effort: (unset) → "low"']);
     const item = (r: SettingsImportResult, name: string) => r.items.find((i) => i.name === name);
     expect(item(dry.body, 'gem')).toMatchObject({
       action: 'skipped',

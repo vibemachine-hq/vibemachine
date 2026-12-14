@@ -154,7 +154,7 @@ export const RunStamps = named(
      */
     model_rule: z.string().nullable().optional(),
     /**
-     * Why the run got its account (VM-968): `limits.account_strategy` and each usable candidate's score, e.g.
+     * Why the run got its account (VM-968, VM-1728): its priority, or among equal priorities each candidate's score, e.g.
      * `claude-b by balanced: claude-b 0.36 (5h 3% +2%, 7d 34%) · claude-a 0.62 (…)`; absent on older runs.
      */
     account_reason: z.string().nullable().optional(),

@@ -866,7 +866,7 @@ test(
     );
     await step(
       page,
-      'account choice: the run details explain the account, the Accounts page names the strategy (VM-968)',
+      'account choice: the run details explain the account, the Accounts page names the rule (VM-968, VM-1728)',
       async () => {
         const shop = await api<Item>(page, '/projects/shop');
         const runs = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
@@ -884,7 +884,9 @@ test(
         await check(page, w, info, 'vm968-run-account-choice');
         await page.goto(`${base()}/accounts`);
         await settle(page);
-        await expect(page.getByRole('link', { name: 'balanced by headroom · order breaks ties' })).toBeVisible();
+        await expect(
+          page.getByText('by priority · equal priority: most headroom', { exact: true }).locator('visible=true'),
+        ).toBeVisible();
         // What a provider window holds (VM-969): the seeded claude-max has its usage aligned with the provider's windows.
         await expect(
           page
@@ -893,11 +895,6 @@ test(
             .first(),
         ).toBeVisible();
         await check(page, w, info, 'vm968-accounts-strategy');
-        // The note links to the setting (Settings › Limits).
-        await page.getByRole('link', { name: 'balanced by headroom · order breaks ties' }).click();
-        await settle(page);
-        await expect(page.locator('[data-setting="limits.account_strategy"]').first()).toBeVisible();
-        await check(page, w, info, 'vm968-setting');
       },
     );
     expect(w.problems).toEqual([]);
@@ -960,11 +957,11 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
       const claude = accounts.items.find((a) => a.name === 'claude-max')!;
       const codex = accounts.items.find((a) => a.name !== 'claude-max')!;
       expect(claude.color).not.toBe(codex.color);
-      const config = await api<{ data: { limits?: { account_order?: string[] } } }>(page, '/config');
-      const order = config.data.limits?.account_order ?? null;
-      const setOrder = (v: string[] | null) =>
-        page.request.patch(`${base()}/api/v1/config`, { data: { limits: { account_order: v } } });
-      expect((await setOrder(['claude-max', codex.name])).ok()).toBe(true);
+      // claude-max first (VM-1728: by priority); the priorities are restored after.
+      const before = await api<{ priority: number }>(page, '/accounts/claude-max');
+      const setPriority = (v: number) =>
+        page.request.patch(`${base()}/api/v1/accounts/claude-max`, { data: { priority: v } });
+      expect((await setPriority(-1)).ok()).toBe(true);
       const dotOf = (scope: ReturnType<Page['locator']>, color: number) =>
         scope.locator(`[data-account-color="${color}"]`).filter({ visible: true });
       try {
@@ -991,12 +988,12 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await expect(dotOf(page.locator('main'), 21).first()).toBeVisible();
         await page.screenshot({ path: join(dir, 'account-color-accounts.png') });
         await check(page, w, info, 'account-color-accounts');
-        // Dashboard (accounts card and live run cards), runs list, run page, usage breakdown, the account order picker.
+        // Dashboard (accounts card and live run cards), runs list, run page, usage breakdown, the account priority card.
         for (const [name, path] of [
           ['dashboard', '/'],
           ['runs', '/projects/shop/runs'],
           ['usage', '/usage?by=account'],
-          ['settings', '/settings?setting=limits.accounts.merge'],
+          ['settings', '/settings?section=limits'],
         ] as const) {
           await page.goto(`${base()}${path}`);
           await settle(page);
@@ -1017,7 +1014,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         await check(page, w, info, 'account-color-run');
       } finally {
         await page.request.patch(`${base()}/api/v1/accounts/claude-max`, { data: { color: claude.color } });
-        await setOrder(order);
+        await setPriority(before.priority);
       }
     },
   );
@@ -1113,62 +1110,52 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
   );
   await step(
     page,
-    'screen accounts: accounts per role — per-mode lists in Settings, role chips on Accounts (VM-503)',
+    'screen accounts: account priority — arrows renumber it, Edit sets it, Settings › Limits shows it (VM-1728)',
     async () => {
-      const accounts = (await api<{ items: (Item & { name: string; provider: string })[] }>(page, '/accounts')).items;
-      const claude = accounts.find((a) => a.provider === 'claude')!;
-      const codex = accounts.find((a) => a.provider === 'codex')!;
-      const setLimits = (limits: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { limits } });
+      type Acc = Item & { name: string; priority: number };
+      const list = async () => (await api<{ items: Acc[] }>(page, '/accounts')).items;
+      const before = await list();
       try {
-        // An account of another provider than the mode's is refused with the reason.
-        const wrong = await setLimits({ accounts: { merge: [codex.name] } });
-        expect(wrong.status()).toBe(400);
-        expect(await wrong.text()).toContain(`${codex.name} is a codex account, but merge runs use claude`);
-        expect(
-          (
-            await setLimits({
-              accounts: { merge: [claude.name], controller: [claude.name] },
-              reserved_accounts: [claude.name],
-            })
-          ).ok(),
-        ).toBe(true);
         await page.goto(`${base()}/accounts`);
         await settle(page);
-        const roles = page.getByLabel(`Roles of ${claude.name}`).filter({ visible: true });
-        await expect(roles).toBeVisible();
-        await expect(roles.getByText('reserved', { exact: true })).toBeVisible();
-        await expect(roles.getByText('merge', { exact: true })).toBeVisible();
-        await expect(roles.getByText('controller', { exact: true })).toBeVisible();
-        await expect(page.getByLabel(`Roles of ${codex.name}`)).toHaveCount(0);
-        await check(page, w, info, 'accounts-roles');
-        // Settings › Limits: one account list per mode and the reserved accounts.
+        const second = before[1]!;
+        await page
+          .getByRole('button', { name: `Move ${second.name} up` })
+          .filter({ visible: true })
+          .first()
+          .click();
+        await settle(page);
+        // The moved account is first now, every priority its position.
+        await expect.poll(async () => (await list()).map((a) => a.name)[0]).toBe(second.name);
+        expect((await list()).map((a) => a.priority)).toEqual(before.map((_, i) => i));
+        await check(page, w, info, 'accounts-priority-moved');
+        // Edit › Priority: equal priorities share the work.
+        await page
+          .getByRole('button', { name: `Edit ${second.name}` })
+          .filter({ visible: true })
+          .first()
+          .click();
+        const dialog = page.getByRole('dialog');
+        await expect(dialog.getByLabel('Priority')).toHaveValue('0');
+        await dialog.getByLabel('Priority').fill('1');
+        await check(page, w, info, 'accounts-priority-edit');
+        await dialog.getByRole('button', { name: 'Save' }).click();
+        await expect(dialog).toHaveCount(0);
+        expect((await api<{ priority: number }>(page, `/accounts/${second.id}`)).priority).toBe(1);
+        // Settings › Limits: the priority card, read-only, and no account order or per-mode lists any more.
         await page.goto(`${base()}/settings?section=limits`);
         await settle(page);
         const advanced = page.getByRole('radio', { name: 'Advanced' });
         if (await advanced.count()) await advanced.first().click();
-        await expect(page.getByText('Accounts (merge runs)').filter({ visible: true }).first()).toBeVisible();
-        // Settings v2 (VM-1682): the list folds into its default; merge and controller differ, so they stay as rows,
-        // the Controller's (global_controller) equals the default and is offered under "+ exception" instead.
-        await expect(page.getByText('Accounts (controller runs)').filter({ visible: true }).first()).toBeVisible();
-        await expect(page.locator('[data-setting="limits.accounts.default"]').filter({ visible: true })).toHaveCount(1);
-        await expect(page.locator('[data-setting="limits.accounts.global_controller"]')).toHaveCount(0);
-        await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
-        await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
-        await check(page, w, info, 'settings-limits-accounts-per-role');
-        // A close-up of the per-mode lists for the review: the viewport with the lists in its middle (#main scrolls).
-        await page
-          .getByText('Accounts (merge runs)')
-          .filter({ visible: true })
-          .first()
-          .evaluate((el) => el.scrollIntoView({ block: 'center' }));
-        await page.screenshot({
-          path: join(SHOTS, info.project.name, 'settings-limits-accounts-per-role-closeup.png'),
-        });
+        await expect(page.getByRole('list', { name: 'Account priority' }).filter({ visible: true })).toBeVisible();
+        await expect(page.getByText('Accounts (merge runs)')).toHaveCount(0);
+        await expect(page.getByText('Reserved accounts')).toHaveCount(0);
+        await expect(page.locator('[data-setting^="limits.account"]')).toHaveCount(0);
+        await check(page, w, info, 'settings-limits-account-priority');
       } finally {
-        await setLimits({
-          accounts: { merge: [], controller: [] },
-          reserved_accounts: [],
-        });
+        for (const a of before) {
+          await page.request.patch(`${base()}/api/v1/accounts/${a.id}`, { data: { priority: a.priority } });
+        }
       }
       expect(w.problems).toEqual([]);
     },
