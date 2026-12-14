@@ -72,7 +72,9 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
   return (
     <div className="flex flex-col gap-3">
       <Card>
+        {/* The 'now: <suffix>' note wraps below the title on the phone instead of cutting it (VM-1828). */}
         <CardHeader
+          wrap
           title="Preview DNS"
           right={
             settings.data ? (
@@ -80,7 +82,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
               <span className="text-[12px] text-tx3">
                 {'now: '}
                 {settings.data.suffix ? (
-                  <span className="font-mono text-tx2">{settings.data.suffix}</span>
+                  <span className="font-mono [overflow-wrap:anywhere] text-tx2">{settings.data.suffix}</span>
                 ) : (
                   'path mode only'
                 )}

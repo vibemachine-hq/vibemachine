@@ -200,7 +200,12 @@ export function CardHeader({
       <h2 className="truncate text-[13px] font-[650] max-md:[overflow:clip] max-md:[overflow-clip-margin:13px]">
         {title}
       </h2>
-      {right ? <div className="flex shrink-0 items-center gap-2 text-[12px] text-tx2">{right}</div> : null}
+      {right ? (
+        // Wrapped below the title, the right part stays within the row: long text breaks there (VM-1828).
+        <div className={`flex shrink-0 items-center gap-2 text-[12px] text-tx2 ${wrap ? 'max-w-full min-w-0' : ''}`}>
+          {right}
+        </div>
+      ) : null}
     </header>
   );
 }
