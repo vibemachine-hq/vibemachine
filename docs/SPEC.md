@@ -3593,8 +3593,8 @@ event's `data.placement`.
   `project`; another one is 403), the global controller's any or all; a node must exist (resolved to its id). Nobody
   answers one: the master stores it `answered` (`{shown: true}`, summary `shown: <dataset>|<n> rows`) at once and
   delivers nothing. `GET /chat-requests/:id/data` returns what the card shows (`ChatData {columns, rows, x, series,
-  type, generated_at, note}`); node history and account limits are read back by the owner only (and the global
-  controller), a project session reads its own tables. The chat renders a table sortable by any column (numbers by
+  type, generated_at, note}`); account limits are read back by the owner only (and the global controller), node
+  history by every session whose role has `nodes.read` (VM-1942), a project session reads its own tables. The chat renders a table sortable by any column (numbers by
   value, empty values last, the first 50 rows then Show all, scrolling sideways on a phone) or a chart with a
   tooltip of the values under the pointer or finger, a legend for several series, the theme's colours in light and
   dark (accounts in their own), and a Chart/Table switch; a dataset card refreshes every minute.
@@ -4155,7 +4155,8 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
-| `nodes.read` (list, show) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (project controllers since VM-815) |
+| `nodes.read` (list, show, resource history) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — (project controllers since VM-815; history since VM-1942) |
+| `nodes.inspect` (logs, inventory, devices, tools) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |
 | `nodes.containers_own` (logs, stop, rm) | own | own | own | own | own | own | proj | all | — |
 | `nodes.images_rm` / `nodes.volumes_rm` | own + ended runs of proj | same | same | same | same | own | proj (volumes confirmed by the owner) | all (same) | VM-884 (Q4): runs remove what their run or an ended run of the project built through its Docker proxy (`vibem.kind=test_stack`), never a running run's; the run's end removes what it built unless labelled `vibem.keep=true`. |
 | `nodes.exec` (node user) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | — |
@@ -4683,7 +4684,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes
-  buckets past their retention; a deleted node drops its history. `GET /nodes/:id/history` serves them; the node's
+  buckets past their retention; a deleted node drops its history. `GET /nodes/:id/history` serves them to every
+  role with `nodes.read` (VM-1942: project controllers and runs too, like the node itself); the node's
   Resources tab charts CPU, memory and disk for 1 h / 24 h / 7 d / 30 d. Task VM-687: the buckets also keep the node
   agent's own memory from the heartbeat's `agent_memory` — average/highest RSS, V8 heap in use (average/highest) and
   the heap limit, cgroup working set (`used_mb`, average/highest), file cache (`file_mb`) and the cgroup limit, plus

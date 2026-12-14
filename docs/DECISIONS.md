@@ -5577,3 +5577,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   8 commits. A unit test (`context-heap.test.ts`) measures it: 12 commits of 20 × 200 KB files retained 50 MB before,
   under 5 MB now. The earlier fixes (pull-based output lines, the spooled git proxy, heap-site reports) stay.
 
+- **2026-12-14 — Node history follows `nodes.read`; a scope refusal names the capability (task VM-1942, owner request
+  2026-12-14).** `GET /nodes/:id/history` (`vibem node history`) was `nodes.inspect` with scope `O CG`, so the project
+  controller answering a node-leak request (VM-1917) got "owner only" although its role has `nodes.read`, and dev runs
+  diagnosing it could not read it either. The history holds only CPU, load, memory, disk, temperature and the agent's
+  RSS/heap — node state like `GET /nodes/:id`, no secrets or env — so it moves to `nodes.read` (every role by default,
+  scope `O C R`); the chat dataset `node_history` follows the same capability (account limits stay the owner's).
+  Node logs, inventory, devices and tools stay `nodes.inspect` (global controller): logs and inventory name other
+  projects' objects. A refusal by a route's scope now says which capability the role lacks
+  (`… (owner only; needs permission nodes.inspect)`, `details.capability`); an explicit deny answers 403
+  `permission_denied` as before. Partly revises the VM-815 entry above (history was listed with `nodes.inspect`).

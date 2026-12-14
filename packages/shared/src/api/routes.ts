@@ -3139,7 +3139,8 @@ const coreRoutes = defineRoutes({
     summary:
       'What a table or chart in a chat shows (task VM-1003): its inline rows, or its dataset (account usage, account ' +
       'limit windows, node history, run stats) read now, with columns, formats, the x axis and series. The session ' +
-      'that sent it (run tokens: their own; node history and account limits of a project session: the owner only) or ' +
+      'that sent it (run tokens: their own; account limits of a project session: the owner only; node history: with ' +
+      '`nodes.read`, VM-1942) or ' +
       'the owner. 409 not_data',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -4391,9 +4392,10 @@ const nodeRoutes = defineRoutes({
     path: '/nodes/:id/history',
     summary:
       'Resource history of a node (task VM-310): CPU, load, memory, disk and temperature from its heartbeats in ' +
-      '1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), oldest first',
+      '1-minute buckets (kept 24 h) or 15-minute buckets (kept 30 days), oldest first; readable with `nodes.read` like ' +
+      'the node itself (VM-1942: project controllers and runs too)',
     tags: ['nodes'],
-    scopes: [O, CG],
+    scopes: [O, C, R],
     params: NodeParams,
     query: NodeHistoryQuery,
     response: NodeHistory,

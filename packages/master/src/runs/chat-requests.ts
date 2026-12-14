@@ -835,9 +835,10 @@ export class ChatRequests {
 
   /**
    * `GET /chat-requests/:id/data` (VM-1003): what a table or chart shows — its inline rows, or its dataset read now.
-   * Sessions of a project read only their project's datasets back (node history and account limits are the owner's).
+   * Sessions of a project read only their project's datasets back (account limits are the owner's); node history
+   * follows `nodes.read` like `GET /nodes/:id/history` (VM-1942): `nodesRead` throws when a layer denies it.
    */
-  tableData(id: string, grant: Grant | undefined): ChatDataView {
+  tableData(id: string, grant: Grant | undefined, nodesRead?: () => void): ChatDataView {
     const { req, run } = this.load(id, grant);
     if (req.kind !== 'table' && req.kind !== 'chart') {
       throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a table or chart`, {
@@ -846,7 +847,8 @@ export class ChatRequests {
     }
     const spec = req.spec as ChatRequestTableSpec | ChatRequestChartSpec;
     if (!spec.dataset) return chatData(req.kind, spec);
-    const ownerOnly = spec.dataset.name === 'node_history' || spec.dataset.name === 'account_limits';
+    if (spec.dataset.name === 'node_history' && grant && grant.kind !== 'owner') nodesRead?.();
+    const ownerOnly = spec.dataset.name === 'account_limits';
     if (ownerOnly && grant && grant.kind !== 'owner' && !this.project(run).internal) {
       throw new HttpError(403, 'forbidden', `${spec.dataset.name} is shown to the owner only`);
     }

@@ -238,8 +238,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     known_hosts: owner('Read, accept and remove known SSH hosts; test git remotes'),
   },
   nodes: {
-    read: all('Read nodes and their state', { read: true }),
-    inspect: gc('Read node logs, history, inventory, devices and tools', { read: true }),
+    // VM-1942: the resource history (CPU, memory, heap, temperature) is node state: every role reads it.
+    read: all('Read nodes, their state and resource history', { read: true }),
+    inspect: gc('Read node logs, inventory, devices and tools', { read: true }),
     containers_own: all('Manage containers it started (Docker in runs)'),
     test_machines: all('Create and use throwaway test machines of its run', { controllers: D }),
     // VM-884: every role; the scope is the service's (runs: what their run or an ended run of the project built through
