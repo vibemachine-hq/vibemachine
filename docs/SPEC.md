@@ -5571,7 +5571,11 @@ invalid, deleted, not on any usable node), the run does not start and the limit 
 does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
 `{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
 `allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
-A lane run (no task) refused this way waits like any refused stream (scheduler status).
+A lane run (no task) refused this way waits like any refused stream (scheduler status). A profile's effort that the
+chosen provider's CLI does not take (VM-1965: an effort-only `ultra` profile, which only Codex takes, while the account
+order picks Claude) moves an unpinned run to the provider that takes it (its cell's model, the profile's effort) when
+that provider can take the run; otherwise, and always for a pinned provider, the start is refused with
+`run_profile_wait` naming the effort and the provider, never queued for an adapter that refuses it.
 
 **Runs never mix run profiles (VM-1912).** A dev run records the profile it was started for: `Run.stamps.run_profile`
 = `runProfileKey` of the effective profile of its task (else its lane), `account=<a> model=<m> effort=<e>`; absent = a

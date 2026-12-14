@@ -22,6 +22,8 @@ import {
   configModeOf,
   modelProvider,
   otherProvider,
+  PROVIDER_EFFORTS,
+  providerName,
   type Config,
   type Effort,
   type Provider,
@@ -195,6 +197,11 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   }
   if (prof?.source === 'task') c = withProfile(c, prof);
   c = fitModel(c, i.config, row);
+  // The profile's effort must be one the provider's CLI accepts (VM-1965): else the other provider, or the run waits.
+  if (prof) {
+    c = fitEffort(c, prof, i, row);
+    if (c.waiting) return c;
+  }
   // A pinned account or provider (VM-1911): it runs there, or waits, or falls back only when the profile allows it.
   if (prof && (prof.account !== null || prof.provider !== null)) return pinned(c, prof, i, row);
   const byPolicy = i.config.limits.on_limit === 'fallback';
@@ -354,6 +361,35 @@ export function variantModel(
  * Replaces a model of another provider by the provider's own cell of the row (task 317, VM-1675); when the cell itself
  * holds another provider's model, by the cell's shipped default.
  */
+/**
+ * A run profile's effort on a provider whose CLI does not accept it (VM-1965: `ultra` is Codex only): without a pinned
+ * provider the run goes to the other provider (its model table cell, the profile's effort) when that one accepts the
+ * effort and can take the run; else it waits with the reason instead of a run the adapter refuses.
+ */
+function fitEffort(c: ModelChoice, p: ProfileInput, i: ModelPolicyInput, row: ModelRow): ModelChoice {
+  const effort = p.profile.effort;
+  if (!effort || PROVIDER_EFFORTS[c.provider].includes(effort)) return c;
+  const name = providerName(c.provider);
+  const refused = `${name} does not accept effort ${effort} (one of ${PROVIDER_EFFORTS[c.provider].join(', ')})`;
+  const other = p.provider === null ? otherProvider(c.provider) : null;
+  if (other && PROVIDER_EFFORTS[other].includes(effort)) {
+    if (!i.usable || i.usable(other)) {
+      const { rule: _rule, ...rest } = c;
+      return {
+        ...rest,
+        provider: other,
+        model: modelCell(i.config, row, other).model,
+        reason: `${profileName(p)}: effort ${effort}; ${refused}: ${other}, models.${row}.${other}`,
+      };
+    }
+    return {
+      ...c,
+      waiting: `${profileName(p)} asks for effort ${effort}: ${refused} and no ${providerName(other)} account can take the run`,
+    };
+  }
+  return { ...c, waiting: `${profileName(p)} asks for effort ${effort}: ${refused}` };
+}
+
 function fitModel(c: ModelChoice, config: Pick<Config, 'models'>, row: ModelRow): ModelChoice {
   const owner = modelProvider(c.model);
   if (!owner || owner === c.provider) return c;

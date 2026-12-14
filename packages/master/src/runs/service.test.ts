@@ -11,6 +11,7 @@ import { HttpError } from '../errors.js';
 import { PROVISION_AGENT_REQUESTS } from '../nodes/provision-agent.js';
 import { RunLogService } from './run-log.js';
 import { automaticStart, RunService, type RunDispatcher } from './service.js';
+import { checkRunProfile } from '../tasks/run-profile.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -178,6 +179,27 @@ describe('RunService.start', () => {
     expect(run.stamps.account_reason).toBe('claude-b: pinned by the run profile');
     expect(mdb.repos.tasks.get(task.id)!.run_wait ?? null).toBeNull();
     expect(a.id).not.toBe(b.id);
+  });
+
+  it('an effort-only ultra profile runs on Codex, and waits with the reason while only Claude can run (VM-1965)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create({ provider: 'claude', name: 'a', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+    const run_profile = checkRunProfile({ effort: 'ultra' }, mdb.repos.accounts);
+    const t = mdb.repos.tasks.create({ project_id: project.id, title: 'Deep', status: 'ready', run_profile } as never);
+    const refused = await svc.start(project, { task: t.key }, 'owner').catch((e: unknown) => e);
+    expect((refused as HttpError).details).toMatchObject({ reason: 'run_profile_wait', task: t.key });
+    expect((refused as HttpError).message).toMatch(
+      new RegExp(
+        `^task ${t.key} waits: task ${t.key} run profile asks for effort ultra: Claude does not accept effort ultra`,
+      ),
+    );
+    expect(mdb.repos.runs.list()).toHaveLength(0);
+    accounts.create({ provider: 'codex', name: 'c', kind: 'subscription' }, 'owner');
+    mdb.repos.accounts.update(accounts.load('c').id, { nodes: [pi.id] });
+    const run = await svc.start(project, { task: t.key }, 'owner');
+    expect(run).toMatchObject({ provider: 'codex', effort: 'ultra' });
+    expect(run.model).toMatch(/^gpt-/);
   });
 
   it('allow_fallback lets a limited pinned account fall back to another account of its provider (VM-1911)', async () => {
