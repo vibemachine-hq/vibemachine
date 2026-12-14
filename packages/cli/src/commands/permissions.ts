@@ -96,75 +96,6 @@ function shownProject(ctx: Context): string | undefined {
   return ctx.str('project') ?? ctx.settings.project ?? undefined;
 }
 
-type Entry = PermissionsView['roles'][number]['entries'][number];
-
-/** Where a value comes from: the shipped default or `<layer> <key>`; a widening switch follows (VM-1927). */
-function sourceOf(e: Entry): string {
-  const from = e.source === 'default' ? 'default' : `${e.source} ${e.key}`;
-  return e.switch
-    ? `${from}; allowed by switch ${e.switch.name}${e.switch.until ? ` until ${e.switch.until}` : ''}`
-    : from;
-}
-
-/** Short column heads of the role x capability table. */
-const ROLE_COLUMN: Record<PermissionRole, string> = {
-  dev: 'dev',
-  test: 'test',
-  parallel_test: 'ptest',
-  merge: 'merge',
-  research: 'resrch',
-  design: 'design',
-  chat: 'chat',
-  workshop_chat: 'wchat',
-  project_controller: 'pctl',
-  global_controller: 'gctl',
-};
-
-/** A cell: the value, `*` set in a layer, `!` allowed by a danger switch, `~` expires. */
-function cell(e: Entry | undefined): string {
-  if (!e) return '';
-  const v = e.value === 'deny' ? '-' : e.value;
-  return `${v}${e.source !== 'default' ? '*' : ''}${e.switch ? '!' : ''}${e.until || e.switch?.until ? '~' : ''}`;
-}
-
-/**
- * One table role x capability (VM-1927): a row per capability, a column per role with its value and marks, then
- * every cell that is not the shipped default with its source and expiry.
- */
-export function matrixLines(view: PermissionsView): string[] {
-  const roles = view.roles;
-  const by = new Map(roles.map((r) => [r.role, new Map(r.entries.map((e) => [e.capability, e]))]));
-  const caps = CAPABILITIES.filter((c) => roles.some((r) => by.get(r.role)!.has(c.id)));
-  const capWidth = Math.max(10, ...caps.map((c) => c.id.length));
-  const widths = roles.map((r) => Math.max(ROLE_COLUMN[r.role].length, 7));
-  const row = (head: string, cells: string[]) =>
-    [head.padEnd(capWidth), ...cells.map((c, i) => c.padEnd(widths[i]!))].join('  ').trimEnd();
-  const out = [
-    row(
-      'capability',
-      roles.map((r) => ROLE_COLUMN[r.role]),
-    ),
-  ];
-  for (const c of caps)
-    out.push(
-      row(
-        c.id,
-        roles.map((r) => cell(by.get(r.role)!.get(c.id))),
-      ),
-    );
-  out.push('', 'allow | ask | - (deny);  * set in a layer  ! allowed by a danger switch  ~ expires');
-  const sources: string[] = [];
-  for (const r of roles) {
-    for (const e of r.entries) {
-      if (e.source === 'default' && !e.switch) continue;
-      sources.push(`  ${line(r.role, e.capability, e.value, sourceOf(e), e.until ? `until ${e.until}` : '')}`);
-    }
-  }
-  out.push(sources.length ? 'sources (everything else is the shipped default):' : 'every value is the shipped default');
-  out.push(...sources);
-  return out;
-}
-
 function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
   const out: string[] = [];
   for (const r of view.roles) {
@@ -172,11 +103,12 @@ function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
     if (onlyChanged && entries.length === 0) continue;
     out.push(`${r.role}  ${r.label}${r.changed ? `  (${r.changed} changed)` : ''}`);
     for (const e of entries) {
+      const from = e.source === 'default' ? 'default' : `${e.source} ${e.key}`;
       out.push(
         `  ${line(
           e.capability,
           onlyChanged ? `${e.default} -> ${e.value}` : e.value,
-          sourceOf(e),
+          from,
           e.until ? `until ${e.until}` : '',
           e.danger && e.value !== 'deny' ? 'DANGER' : '',
         )}`,
@@ -203,9 +135,7 @@ async function show(ctx: Context, onlyChanged: boolean): Promise<void> {
   const head = run
     ? `permissions of run ${run} (${view.fixed_at ? `fixed at its start, ${view.fixed_at}` : 'live: no snapshot'})`
     : `permissions (${where} layer over the shipped defaults)`;
-  // Every role at once: one table role x capability (VM-1927); one role or a diff: a list.
-  const table = !onlyChanged && view.roles.length > 1;
-  ctx.print(view, () => [head, ...(table ? matrixLines(view) : viewLines(view, onlyChanged))]);
+  ctx.print(view, () => [head, ...viewLines(view, onlyChanged)]);
 }
 
 async function patchLayer(ctx: Context, patch: Record<string, unknown>, ifVersion?: number) {
@@ -220,8 +150,7 @@ async function patchLayer(ctx: Context, patch: Record<string, unknown>, ifVersio
 export const permissionCommands: Command[] = [
   {
     path: ['permissions', 'show'],
-    summary:
-      'effective permissions: one table role x capability, then the layer or danger switch behind each changed value',
+    summary: 'effective permissions per run type and controller: value and the layer that decided it',
     options: {
       ...scope,
       role: roleOpt,

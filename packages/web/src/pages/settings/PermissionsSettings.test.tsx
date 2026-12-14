@@ -5,7 +5,7 @@ import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { pendingPatch, permissionsKey, PermissionsSettings, sourceText } from './PermissionsSettings.js';
+import { pendingPatch, permissionsKey, PermissionsSettings } from './PermissionsSettings.js';
 
 const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
 
@@ -30,14 +30,9 @@ function viewOf(global: PermissionsDoc, proj: PermissionsDoc | null): Permission
   } as PermissionsView;
 }
 
-function render(
-  p: Project | null,
-  global: PermissionsDoc,
-  proj: PermissionsDoc | null,
-  tweak: (v: PermissionsView) => PermissionsView = (v) => v,
-) {
+function render(p: Project | null, global: PermissionsDoc, proj: PermissionsDoc | null) {
   const c = new QueryClient();
-  c.setQueryData(permissionsKey(null), tweak(viewOf(global, null)));
+  c.setQueryData(permissionsKey(null), viewOf(global, null));
   if (p) c.setQueryData(permissionsKey(p.id), viewOf(global, proj));
   const doc = { layer: p ? 'project' : 'global', data: { permissions: p ? proj : global }, version: 4 };
   return renderToString(
@@ -92,31 +87,5 @@ describe('PermissionsSettings (task VM-901)', () => {
         merge: { 'git.push_own': null },
       },
     });
-  });
-});
-
-describe('switch sources (VM-1927)', () => {
-  it('a cell a danger switch allows carries the switch mark and names it with its expiry', () => {
-    const until = '2026-12-14T09:00:00.000Z';
-    const html = render(null, {}, null, (v) => ({
-      ...v,
-      roles: v.roles.map((r) =>
-        r.role !== 'project_controller'
-          ? r
-          : {
-              ...r,
-              entries: r.entries.map((e) =>
-                e.capability === 'inbox.approve' ? { ...e, switch: { name: 'allow_approvals' as const, until } } : e,
-              ),
-            },
-      ),
-    }));
-    expect(html).toContain('allowed while a danger switch is on');
-    expect(html.match(/data-testid="switch-mark"/g)).toHaveLength(1);
-    expect(html).toMatch(/aria-label="allowed while the danger switch Allow approvals is on until [^"]+"/);
-    expect(sourceText({ source: 'global', key: 'inbox.*', switch: { name: 'allow_all', until: null } })).toBe(
-      'global · inbox.*; allowed while the danger switch Allow all is on',
-    );
-    expect(sourceText({ source: 'default', key: null })).toBe('shipped default');
   });
 });

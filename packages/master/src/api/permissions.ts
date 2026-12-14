@@ -2,14 +2,8 @@ import {
   CAPABILITIES,
   PERMISSION_ROLES,
   ROLE_LABELS,
-  DANGER_SWITCHES,
-  dangerActive,
   effectivePermissions,
-  resolveConfig,
   routes,
-  switchWidening,
-  type ActiveSwitch,
-  type ConfigOverrides,
   type PermissionsView,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
@@ -52,55 +46,29 @@ export function registerPermissionRoutes(
     const layers = subject ? permissions.layers(subject) : liveLayers(deps.repos, project?.id ?? null);
     const roles = subject ? [subject.role] : query.role ? [query.role] : PERMISSION_ROLES;
     const changedOnly = query.changed === '1' || query.changed === 'true';
-    // Danger switches that widen the controllers' rights past the layers (VM-1927): those on in the effective config
-    // of this project (or the global one); a run's view has no controller role, so none.
-    const switches = subject ? [] : activeSwitches(deps.repos, project?.config_overrides ?? null);
     const view: PermissionsView = {
       project_id: project?.id ?? null,
       ...(run ? { run_id: run.id } : {}),
       ...(subject?.snapshot ? { fixed_at: subject.snapshot.at } : {}),
       roles: roles.map((role) => {
-        const entries = effectivePermissions(layers, role)
-          .map((e) => {
-            const cap = BY_ID.get(e.capability)!;
-            return {
-              capability: e.capability,
-              group: cap.group,
-              label: cap.label,
-              danger: cap.danger,
-              value: e.value,
-              source: e.source,
-              key: e.key,
-              default: e.default,
-              ...(e.until ? { until: e.until } : {}),
-            };
-          })
-          .map((e) => {
-            const w = switchWidening(role, e.capability, e.value, switches);
-            return w ? { ...e, switch: { name: w.switch, until: w.until } } : e;
-          });
+        const entries = effectivePermissions(layers, role).map((e) => {
+          const cap = BY_ID.get(e.capability)!;
+          return {
+            capability: e.capability,
+            group: cap.group,
+            label: cap.label,
+            danger: cap.danger,
+            value: e.value,
+            source: e.source,
+            key: e.key,
+            default: e.default,
+            ...(e.until ? { until: e.until } : {}),
+          };
+        });
         const changed = entries.filter((e) => e.value !== e.default);
         return { role, label: ROLE_LABELS[role], changed: changed.length, entries: changedOnly ? changed : entries };
       }),
     };
     return view;
   });
-}
-
-/** The danger switches on now in the effective config of a project (or the global one), with their auto-revert time. */
-function activeSwitches(repos: Pick<Repositories, 'config'>, project: object | null): ActiveSwitch[] {
-  let config;
-  try {
-    config = resolveConfig({
-      global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
-      ...(project ? { project: project as ConfigOverrides } : {}),
-    }).config;
-  } catch {
-    return [];
-  }
-  const now = Date.now();
-  return DANGER_SWITCHES.filter((name) => dangerActive(config, name, now)).map((name) => ({
-    name,
-    until: config.controllers[`${name}_until`] ?? null,
-  }));
 }
