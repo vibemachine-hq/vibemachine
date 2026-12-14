@@ -628,7 +628,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 - Auto-resolve (SPEC §17.24): an item with a `default` gets `auto_resolve_after` (minutes; omitted = config
   `inbox.auto_resolve_minutes.<type>.<urgency>`, `null` = never; 400 without a default or on a gated approval —
   approvals never auto-resolve) and `auto_resolve_at`. Quiet hours (`schedule.quiet_hours` in the owner timezone
-  `schedule.timezone`, null = the master host's zone) pause the countdown when `inbox.pause_in_quiet_hours` is set.
+  `schedule.timezone`, null = UTC, VM-1736) pause the countdown when `inbox.pause_in_quiet_hours` is set.
   The master sweeps every minute: the default is applied as answer `{option: default, by: "auto"}` (`inbox.answered`
   event), blocking items release their tasks, and the item becomes `expired` (listed with `?status=expired` for
   review). Answering an expired item with the default (no text) resolves it, any other answer is recorded and creates

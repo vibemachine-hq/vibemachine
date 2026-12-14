@@ -394,6 +394,11 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Your timezone');
     expect(html).toContain('schedule.timezone');
     expect(html).toContain('notifications.digest');
+    // The Schedule block (VM-1736): each time says its zone, the browser's zone is offered.
+    expect(html).toContain('Times of day');
+    expect(html).toContain('Times in Europe/Lisbon');
+    expect(html).toContain('Every time in this block is in Europe/Lisbon.');
+    if (Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Europe/Lisbon') expect(html).toContain('(this browser)');
     // Basic hides the advanced keys, with a count and a way in.
     expect(html).not.toContain('stall.cooldown_minutes');
     expect(html).toMatch(/more under Advanced/);

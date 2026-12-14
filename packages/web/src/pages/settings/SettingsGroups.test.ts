@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { ConfigRow } from '../../ui/config.js';
 import {
   activePreset,
+  autoTimeZone,
   CADENCE_PRESETS,
+  OWNER_TIME_KEYS,
+  scheduleZone,
   COLLAPSED_GROUP,
   groupOfKey,
   groupRows,
@@ -184,5 +187,70 @@ describe('cadence presets', () => {
     const dflt = (path: string) => valueAtPath(DEFAULT_CONFIG, path);
     expect(activePreset(CADENCE_PRESETS, dflt)?.id).toBe('balanced');
     expect(activePreset(CADENCE_PRESETS, (p) => (p === 'cycle.max_hours' ? 3 : dflt(p)))).toBeNull();
+  });
+});
+
+describe('Schedule block (VM-1736)', () => {
+  const KEYS = [
+    'schedule.timezone',
+    'schedule.work_windows',
+    'schedule.quiet_hours',
+    'notifications.urgent_bypass_quiet',
+    'inbox.pause_in_quiet_hours',
+    'notifications.digest',
+  ];
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+
+  it('holds the timezone and every time of day in one group, timezone first; no other group shows them', () => {
+    for (const k of KEYS) expect(groupOfKey(k)).toBe('schedule');
+    const schedule = groupRows(rows, true).find((g) => g.group === 'schedule')!;
+    const parts = splitBySubgroup(SETTING_SUBGROUPS.schedule!, schedule.shown, (p) => meta.get(p)?.subgroup);
+    expect(parts[0]!.title).toBe('Times of day');
+    expect(parts[0]!.rows.map((r) => r.path)).toEqual(KEYS);
+    const elsewhere = groupRows(rows, true)
+      .filter((g) => g.group !== 'schedule')
+      .flatMap((g) => g.shown.map((r) => r.path));
+    expect(elsewhere.filter((p) => KEYS.includes(p))).toEqual([]);
+    // Basic shows the timezone with the times.
+    const basic = groupRows(rows, false)
+      .find((g) => g.group === 'schedule')!
+      .shown.map((r) => r.path);
+    expect(basic).toEqual(
+      expect.arrayContaining(['schedule.timezone', 'schedule.quiet_hours', 'notifications.digest']),
+    );
+  });
+
+  it('every time field is a Schedule time; an unset timezone reads UTC', () => {
+    expect([...OWNER_TIME_KEYS].sort()).toEqual([
+      'notifications.digest',
+      'schedule.quiet_hours',
+      'schedule.work_windows',
+    ]);
+    expect(scheduleZone(null)).toEqual({ zone: 'UTC', set: false });
+    expect(scheduleZone('')).toEqual({ zone: 'UTC', set: false });
+    expect(scheduleZone('Europe/Lisbon')).toEqual({ zone: 'Europe/Lisbon', set: true });
+  });
+
+  it('the first time set while no timezone is set stages the browser zone', () => {
+    const none = { tz: null, staged: false };
+    const set = (value: unknown) => ({ kind: 'set' as const, value });
+    expect(autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), none, 'Europe/Berlin')).toBe('Europe/Berlin');
+    expect(autoTimeZone('notifications.digest', set('09:30'), none, 'Asia/Tokyo')).toBe('Asia/Tokyo');
+    expect(autoTimeZone('schedule.work_windows', set(['09:00-18:00']), none, 'Asia/Tokyo')).toBe('Asia/Tokyo');
+    // Not when a zone is set or staged, the time is cleared or invalid, the key is no time, or the browser has none.
+    expect(
+      autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), { tz: 'UTC', staged: false }, 'Asia/Tokyo'),
+    ).toBeNull();
+    expect(
+      autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), { tz: null, staged: true }, 'Asia/Tokyo'),
+    ).toBeNull();
+    expect(autoTimeZone('schedule.quiet_hours', set(null), none, 'Asia/Tokyo')).toBeNull();
+    expect(autoTimeZone('schedule.work_windows', set([]), none, 'Asia/Tokyo')).toBeNull();
+    expect(autoTimeZone('schedule.quiet_hours', { kind: 'reset' }, none, 'Asia/Tokyo')).toBeNull();
+    expect(
+      autoTimeZone('schedule.quiet_hours', { kind: 'set', value: '25:00', invalid: 'bad' }, none, 'Asia/Tokyo'),
+    ).toBeNull();
+    expect(autoTimeZone('inbox.pause_in_quiet_hours', set(true), none, 'Asia/Tokyo')).toBeNull();
+    expect(autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), none, null)).toBeNull();
   });
 });

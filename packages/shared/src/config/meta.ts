@@ -88,7 +88,9 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'schedule',
     title: 'Schedule',
-    description: 'Your timezone, when runs may start, quiet hours and when unanswered inbox items resolve themselves.',
+    description:
+      'Your timezone and every time of day in one place: when runs may start, quiet hours, the morning digest, and ' +
+      'when unanswered inbox items resolve themselves. Every time is in your timezone.',
   },
   {
     id: 'notifications',
@@ -116,6 +118,19 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
 ];
 
 /**
+ * The Schedule block's times (VM-1736): the owner timezone and the settings whose times are in it, in display order.
+ * They are edited only there (the Notifications page leaves them out).
+ */
+export const SCHEDULE_TIME_KEYS = [
+  'schedule.timezone',
+  'schedule.work_windows',
+  'schedule.quiet_hours',
+  'notifications.urgent_bypass_quiet',
+  'inbox.pause_in_quiet_hours',
+  'notifications.digest',
+] as const;
+
+/**
  * Subgroups of a group, in display order (VM-1646, proposal VM-1592 §7: the Work cycle section). A key names its
  * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
  */
@@ -135,6 +150,11 @@ export const SETTING_SUBGROUPS: Partial<
     { id: 'time', title: 'Time' },
     { id: 'review', title: 'Review and merge' },
     { id: 'housekeeping', title: 'Stalls and housekeeping' },
+  ],
+  // VM-1736: the timezone and every time of day of the owner in one block, the timezone first.
+  schedule: [
+    { id: 'times', title: 'Times of day', first: SCHEDULE_TIME_KEYS },
+    { id: 'inbox', title: 'Inbox' },
   ],
 };
 
@@ -223,7 +243,7 @@ export interface SettingMeta {
   example?: string;
   /** Other config paths (concrete or patterns) worth showing next to this one. */
   related?: string[];
-  /** What `null` means for a nullable key (e.g. `never`, `off`, `the master host's zone`). */
+  /** What `null` means for a nullable key (e.g. `never`, `off`, `UTC — not set`). */
   nullLabel?: string;
   /**
    * The key whose value a `null` here follows (task VM-406: a per-channel override follows the general switch), so the
@@ -1553,11 +1573,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'schedule.timezone': {
       label: 'Your timezone',
       description:
-        'Timezone for work windows, quiet hours and the digest, e.g. Europe/Lisbon. Empty = the master host’s zone.',
+        'Timezone of every time in this block (work windows, quiet hours, the digest), e.g. Europe/Lisbon. ' +
+        'Empty = UTC; saving a time here while it is empty fills in your browser’s zone.',
       control: { kind: 'timezone' },
       basic: true,
       effect: 'immediate',
-      nullLabel: 'master host’s zone',
+      nullLabel: 'UTC — not set',
+      subgroup: 'times',
     },
     'schedule.work_windows': {
       label: 'Work windows',
@@ -1568,6 +1590,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       effect: 'immediate',
       example: '22:00-07:00',
+      subgroup: 'times',
     },
     'schedule.quiet_hours': {
       label: 'Quiet hours',
@@ -1577,6 +1600,36 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'off',
       related: ['notifications.urgent_bypass_quiet', 'inbox.pause_in_quiet_hours'],
+      subgroup: 'times',
+    },
+    'notifications.urgent_bypass_quiet': {
+      label: 'Urgent items bypass quiet hours',
+      description:
+        'On = urgent inbox items, urgent system health items, invalid logins and offline nodes notify you even during ' +
+        'quiet hours.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+      subgroup: 'times',
+    },
+    'inbox.pause_in_quiet_hours': {
+      label: 'Pause auto-resolve during quiet hours',
+      description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
+      control: sw,
+      effect: 'immediate',
+      subgroup: 'times',
+    },
+    'notifications.digest': {
+      label: 'Morning digest',
+      description:
+        'Time of the daily summary of what happened since the previous one: an inbox item, and one notification ' +
+        'with everything held during quiet hours. Empty = when the quiet hours end.',
+      control: { kind: 'time' },
+      basic: true,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'when quiet hours end',
+      subgroup: 'times',
     },
     'inbox.auto_resolve_minutes.*.*': {
       label: 'Auto-resolve {1} ({2})',
@@ -1587,6 +1640,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
       nullLabel: 'never',
+      subgroup: 'inbox',
     },
     'inbox.auto_resolve_minutes.assumption': {
       label: 'Auto-confirm agent decisions',
@@ -1597,6 +1651,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
       nullLabel: 'never',
+      subgroup: 'inbox',
     },
     'inbox.assumption_cards': {
       label: 'Agent decisions as inbox cards',
@@ -1607,6 +1662,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
       effect: 'immediate',
       related: ['inbox.auto_resolve_minutes.assumption'],
+      subgroup: 'inbox',
     },
     'inbox.owner_checks': {
       label: 'Owner checks',
@@ -1622,12 +1678,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         off: 'Off',
       }),
       effect: 'immediate',
-    },
-    'inbox.pause_in_quiet_hours': {
-      label: 'Pause auto-resolve during quiet hours',
-      description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
-      control: sw,
-      effect: 'immediate',
+      subgroup: 'inbox',
     },
     'inbox.stale': {
       label: 'Stale items',
@@ -1638,6 +1689,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['auto', 'mark'], { auto: 'Resolve them', mark: 'Only mark' }),
       effect: 'immediate',
       related: ['inbox.stale_resolve_minutes'],
+      subgroup: 'inbox',
     },
     'inbox.stale_resolve_minutes': {
       label: 'Resolve stale items after',
@@ -1646,19 +1698,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
       related: ['inbox.stale'],
+      subgroup: 'inbox',
     },
   }),
 
   ...group('notifications', {
-    'notifications.urgent_bypass_quiet': {
-      label: 'Urgent items bypass quiet hours',
-      description:
-        'On = urgent inbox items, urgent system health items, invalid logins and offline nodes notify you even during ' +
-        'quiet hours.',
-      control: sw,
-      effect: 'immediate',
-      risk: 'careful',
-    },
     'notifications.approvals.*': {
       label: 'Approve from {1}',
       description:
@@ -1668,17 +1712,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       effect: 'immediate',
       risk: 'dangerous',
-    },
-    'notifications.digest': {
-      label: 'Morning digest',
-      description:
-        'Time of the daily summary of what happened since the previous one: an inbox item, and one notification ' +
-        'with everything held during quiet hours. Empty = when the quiet hours end.',
-      control: { kind: 'time' },
-      basic: true,
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'when quiet hours end',
     },
     'notifications.digest_inbox': {
       label: 'Morning digest in the inbox',

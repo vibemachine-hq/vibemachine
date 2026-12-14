@@ -9,16 +9,25 @@
  * The Advanced group (VM-1731: internal tuning — database health, the self-test watch, memory placement, git proxy
  * limits, context budgets, vibem MCP tools, permission expiry) is a collapsed section at the end in both views, with
  * every key of it; a `?setting=` link to one of its keys opens it.
+ * The Schedule block (VM-1736) holds the owner timezone and every time of day in it: each time says its zone (an unset
+ * one is UTC), the timezone row offers this browser's zone, and the first time staged while none is set fills it in.
  */
-import { SETTING_GROUPS, SETTING_SUBGROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
+import {
+  SCHEDULE_TIME_KEYS,
+  SETTING_GROUPS,
+  SETTING_SUBGROUPS,
+  settingMeta,
+  settingsIndex,
+  type SettingGroup,
+} from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
-import type { ConfigRow } from '../../ui/config.js';
+import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import { Card, CardHeader } from '../../ui/kit.js';
 import { GlossaryText } from '../../ui/Glossary.js';
 import { holdInView } from '../../ui/scroll.js';
-import { Segmented } from '../controls.js';
+import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { runLengthHint } from './WorkCycle.js';
@@ -78,6 +87,43 @@ export function activePreset(presets: readonly Preset[], valueOf: (path: string)
     presets.find((p) => Object.entries(p.values).every(([k, v]) => JSON.stringify(valueOf(k)) === JSON.stringify(v))) ??
     null
   );
+}
+
+/** This browser's IANA timezone, or null when it has none. */
+export function browserTimeZone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Schedule block's keys holding a time of day (in the owner timezone, VM-1736). */
+export const OWNER_TIME_KEYS: readonly string[] = SCHEDULE_TIME_KEYS.filter((k) => {
+  const kind = settingMeta(k)?.control.kind;
+  return kind === 'time' || kind === 'time_range';
+});
+
+/** The zone a Schedule time is in: the timezone set (or staged), else UTC — what the master reads (VM-1736). */
+export function scheduleZone(tz: unknown): { zone: string; set: boolean } {
+  return typeof tz === 'string' && tz ? { zone: tz, set: true } : { zone: 'UTC', set: false };
+}
+
+/**
+ * The timezone to stage with an edit (VM-1736: filled from the browser on first save): a time of the Schedule block
+ * set to a value while no timezone is set or staged gets this browser's zone; else null.
+ */
+export function autoTimeZone(
+  path: string,
+  edit: PendingEdit,
+  current: { tz: unknown; staged: boolean },
+  browser: string | null,
+): string | null {
+  if (!browser || current.staged || scheduleZone(current.tz).set) return null;
+  if (!OWNER_TIME_KEYS.includes(path) || edit.kind !== 'set' || edit.invalid) return null;
+  const v = edit.value;
+  if (v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)) return null;
+  return browser;
 }
 
 /** The group whose keys show only in the collapsed Advanced section (VM-1731). */
@@ -218,6 +264,41 @@ export function SettingsGroups({
     const line = runLengthHint(valueOf(r.path));
     if (line) allHints[r.path] = <span className="text-[12px] text-tx3">{line}</span>;
   }
+  // The Schedule block (VM-1736): every time says its zone; the timezone row offers this browser's.
+  const tz = scheduleZone(valueOf('schedule.timezone'));
+  const browser = browserTimeZone();
+  const tzStaged = editing.pending.has('schedule.timezone');
+  for (const path of OWNER_TIME_KEYS) {
+    if (allHints[path]) continue;
+    allHints[path] = (
+      <span className="text-[12px] text-tx3" data-zone={tz.zone}>
+        {tz.set ? `Times in ${tz.zone}` : 'Times in UTC — no timezone set'}
+      </span>
+    );
+  }
+  if (!allHints['schedule.timezone']) {
+    allHints['schedule.timezone'] = (
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
+        <span>
+          {tz.set
+            ? tzStaged
+              ? `Every time in this block will be in ${tz.zone}.`
+              : `Every time in this block is in ${tz.zone}.`
+            : 'Not set: every time in this block is UTC.'}
+        </span>
+        {browser && browser !== tz.zone ? (
+          <Button onClick={() => stageValue(rows, editing, 'schedule.timezone', browser)}>
+            {`Use ${browser} (this browser)`}
+          </Button>
+        ) : null}
+      </span>
+    );
+  }
+  const onEdit = (path: string, e: PendingEdit) => {
+    editing.edit(path, e);
+    const auto = autoTimeZone(path, e, { tz: valueOf('schedule.timezone'), staged: tzStaged }, browser);
+    if (auto) editing.edit('schedule.timezone', { kind: 'set', value: auto });
+  };
   const table = (list: ConfigRow[]) => (
     <ConfigTable
       rows={list}
@@ -231,7 +312,7 @@ export function SettingsGroups({
       onSelect={setExplained}
       explainInline
       reveal={target}
-      onEdit={editing.edit}
+      onEdit={onEdit}
       onUndo={editing.undo}
       errors={editing.fieldErrors}
       saving={editing.saving}

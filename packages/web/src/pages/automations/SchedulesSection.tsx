@@ -94,7 +94,8 @@ function useOwnerTimeZone(): string {
     },
     staleTime: 60_000,
   });
-  return q.data ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+  // An unset owner timezone is UTC (VM-1736), as the master reads it.
+  return q.data ?? 'UTC';
 }
 
 const when = (iso: string, tz: string) =>

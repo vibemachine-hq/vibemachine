@@ -3,7 +3,7 @@
  * connected channels, a checkbox per cell (`notifications.routes.<event>`) and the owner-only "approve from here" flag
  * per answering column (`notifications.approvals.<channel>`), staged into the global config like the other settings.
  * Integrations › Notifications holds web push devices and the channels' own settings; quiet hours and the digest live
- * in General (task 87 applies them).
+ * in General's Schedule block (VM-1736; task 87 applies them).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -553,8 +553,8 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
         )}
         <p className="max-w-[72ch]">
           A channel is on where a row ticks it. Each notification opens what it is about. Quiet hours and the morning
-          digest are under General. A channel connected under Integrations › Notifications (a built-in one, or another
-          notify integration by its name) gets a column here.
+          digest are in the Schedule block under General. A channel connected under Integrations › Notifications (a
+          built-in one, or another notify integration by its name) gets a column here.
         </p>
       </div>
     </Card>

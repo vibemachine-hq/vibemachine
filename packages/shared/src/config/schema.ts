@@ -839,7 +839,7 @@ function build() {
       file_types: z.array(z.string().min(1).max(200)),
     }),
     schedule: obj({
-      /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
+      /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = UTC (SPEC §17.24, VM-1736). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
       /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
       work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
