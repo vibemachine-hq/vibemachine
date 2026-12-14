@@ -494,7 +494,9 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(html).toContain('aria-label="MCP for agents of Linear Team"');
     expect(html).toContain('integration-linear-team');
     expect(html).toContain('https://mcp.linear.example.com/mcp');
-    expect(html).toContain('>research<');
+    // A stored research mode shows as dev: research tasks run as dev runs (VM-1903).
+    expect(html).toContain('>dev<');
+    expect(html).not.toContain('>research<');
     expect(html).toContain('list_issues, get_issue · read-only tools');
     expect(html).toContain('the credential stays on the master');
     expect(html).toMatch(
@@ -604,7 +606,7 @@ describe('MCP for agents on the card (VM-1057)', () => {
       tokenConfirmed: false,
       authHeader: 'Authorization',
       authPrefix: 'Bearer ',
-      modes: ['dev', 'test', 'chat', 'controller'],
+      modes: ['dev', 'test', 'controller', 'chat'],
       toolAllowlist: [],
       writeTools: false,
       trustedAnswers: false,
@@ -612,7 +614,8 @@ describe('MCP for agents on the card (VM-1057)', () => {
     });
     expect(mcpView({ mcp: { enabled: true, trusted_answers: true } }).trustedAnswers).toBe(true);
     expect(mcpView({ mcp: { enabled: true, catalog: 'gitea' } }).catalog).toBe('gitea');
-    expect(mcpView(mcpRow).modes).toEqual(['dev', 'research']);
+    expect(mcpView(mcpRow).modes).toEqual(['dev']);
+    expect(mcpView({ mcp: { enabled: true, modes: ['design', 'chat'] } }).modes).toEqual(['dev', 'chat']);
     expect(integrationMcpName('Linear Team')).toBe('integration-linear-team');
     expect(integrationMcpName('Мой')).toBe('integration--');
     expect(generatedFrom('integration:Linear Team')).toBe('Linear Team');

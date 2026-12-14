@@ -16,6 +16,8 @@
  * to another form. Per-run tokens for servers that must run in the container are a later form (not accepted yet).
  */
 import {
+  configModeOf,
+  mcpSessionModes,
   WORK_MODES,
   type IntegrationMcpServer,
   type IntegrationMcpStdioServer,
@@ -72,7 +74,8 @@ export function toggleOf(row: Pick<IntegrationRow, 'mcp'>): McpToggle {
   return {
     enabled: m.enabled === true,
     server: (m.server as IntegrationMcpServer | null | undefined) ?? null,
-    modes: (m.modes as RunMode[] | undefined) ?? [...DEFAULT_MCP_MODES],
+    // research/design stand for dev since VM-1839/1840 (VM-1903).
+    modes: mcpSessionModes((m.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES),
     tool_allowlist: (m.tool_allowlist as string[] | undefined) ?? [],
     write_tools: m.write_tools === true,
     trusted_answers: m.trusted_answers === true,
@@ -131,7 +134,7 @@ export class IntegrationMcpProxy {
     const t = toggleOf(row);
     if (!row.enabled || !t.enabled || !t.server) return false;
     if (row.allowed_projects.length > 0 && !row.allowed_projects.includes(projectId)) return false;
-    return mode === null || t.modes.includes(mode);
+    return mode === null || t.modes.includes(configModeOf(mode));
   }
 
   /** Generated MCP entries for runs of a project in a mode (dispatch, the project's MCP view). */

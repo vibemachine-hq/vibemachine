@@ -7,7 +7,7 @@
  * `mcp` the owner's unless permissions open `integrations.edit`).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { RUN_MODES, type Integration, type IntegrationMcpInput, type RunMode } from '@vibem/shared';
+import { SESSION_MODES, type Integration, type IntegrationMcpInput, type RunMode } from '@vibem/shared';
 import { Settings2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useMe } from '../../auth/AuthGate.js';
@@ -512,7 +512,8 @@ function McpDialog({
         <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
           <legend className="mb-1">Run modes</legend>
           <div className="flex flex-wrap gap-1.5">
-            {RUN_MODES.map((m) => {
+            {/* Session modes only: research and design tasks run as dev runs (VM-1903). */}
+            {SESSION_MODES.map((m) => {
               const checked = modes.includes(m);
               return (
                 <label
@@ -527,7 +528,7 @@ function McpDialog({
                     onChange={(e) =>
                       setModes((ms) =>
                         e.target.checked
-                          ? RUN_MODES.filter((x) => x === m || ms.includes(x))
+                          ? SESSION_MODES.filter((x) => x === m || ms.includes(x))
                           : ms.filter((x) => x !== m),
                       )
                     }

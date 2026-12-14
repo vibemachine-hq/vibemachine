@@ -5,7 +5,15 @@
  */
 import { z } from 'zod';
 import { LIVE_SMOKE_PROVIDER_IDS, type LiveSmokeProvider } from '../live-smoke.js';
-import { LINE_CONTROL_CHARS, RUN_MODES, Ulid, Version } from './common.js';
+import {
+  configModeOf,
+  LINE_CONTROL_CHARS,
+  RUN_MODES,
+  SESSION_MODES,
+  Ulid,
+  Version,
+  type SessionMode,
+} from './common.js';
 import type { RunMode } from './run.js';
 import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
 import { named } from './registry.js';
@@ -475,6 +483,16 @@ export const IntegrationMcpServer = named(
   ]),
 );
 export type IntegrationMcpServer = z.infer<typeof IntegrationMcpServer>;
+
+/**
+ * The session modes an integration's "MCP for agents" server reaches (VM-1903): research and design tasks run as dev
+ * runs since VM-1839/1840, so a stored or written `research`/`design` stands for `dev`; in `SESSION_MODES` order,
+ * deduplicated.
+ */
+export function mcpSessionModes(modes: readonly string[]): SessionMode[] {
+  const wanted = new Set(modes.map((m) => configModeOf(m)));
+  return SESSION_MODES.filter((m) => wanted.has(m));
+}
 
 export const IntegrationMcp = named(
   'IntegrationMcp',

@@ -5327,3 +5327,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   and a native install with a host `TZ` would otherwise apply times in a zone the UI never names. The browser's zone
   is offered as a button and staged by itself with the first time set while none is set or staged (the owner sees it
   in the pending changes before saving); nothing is changed without a save.
+- 2026-12-14 (VM-1903): the "MCP for agents" run modes of an integration are the session modes (dev, test, merge,
+  controller, chat). Research and design tasks run as dev runs since VM-1839/1840, so a toggle on only for `research`
+  would never reach a session: reads and writes map `research`/`design` to `dev` (`mcpSessionModes`) and the data
+  migration `VM-1903-mcp-modes` rewrites stored rows with one owner notice, instead of dropping the server silently.
+  `RUN_MODES` keeps both for the history of older runs.
