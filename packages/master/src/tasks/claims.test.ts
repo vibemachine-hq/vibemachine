@@ -140,16 +140,49 @@ describe('exclusive task claims (VM-1772)', () => {
     // A handoff on a task in review is a signed section, not a claim (the test run's own findings).
     expect(refusal(() => svc.handoff(fresh(t), 'seen in test', as(run('test'))))).toBeNull();
 
-    // A task a run filed itself stays its own, even when another run lists it.
+    // A task a run filed itself is its own while nobody else holds it (VM-881)…
     const filed = db.repos.tasks.create({
       project_id: projectId,
       title: 'filed',
       status: 'ready',
       created_by: `run:${other.id}`,
     } as never);
-    const third = run('dev');
-    svc.act(fresh(filed), 'start', as(third));
     expect(refusal(() => svc.handoff(fresh(filed), 'filer notes', as(other)))).toBeNull();
+  });
+
+  it('the run that filed a task another live run holds gets 409 on handoff, review and start (VM-1940)', () => {
+    const filer = run('dev');
+    const filed = db.repos.tasks.create({
+      project_id: projectId,
+      title: 'follow-up',
+      status: 'ready',
+      created_by: `run:${filer.id}`,
+    } as never);
+    const taker = run('dev');
+    svc.act(fresh(filed), 'start', as(taker));
+    for (const call of [
+      () => svc.handoff(fresh(filed), 'filer notes', as(filer)),
+      () => svc.act(fresh(filed), 'review', as(filer)),
+      () => svc.act(fresh(filed), 'start', as(filer)),
+    ]) {
+      const err = refusal(call);
+      expect(err?.code).toBe('taken_by_run');
+      expect(err?.details).toMatchObject({ run_id: taker.id });
+    }
+    expect(fresh(filed).handoff ?? '').not.toContain('filer notes');
+    // A ready task a queued run was started for is held too.
+    const queuedFor = db.repos.tasks.create({
+      project_id: projectId,
+      title: 'queued',
+      status: 'ready',
+      created_by: `run:${filer.id}`,
+    } as never);
+    const queued = run('dev', 'queued', [queuedFor.id]);
+    expect(refusal(() => svc.act(fresh(queuedFor), 'start', as(filer)))?.details).toMatchObject({ run_id: queued.id });
+    // Once the taker let it go (it ended), the filer may finish it again.
+    db.repos.runs.update(taker.id, { status: 'done' } as never);
+    expect(refusal(() => svc.handoff(fresh(filed), 'filer notes', as(filer)))).toBeNull();
+    expect(svc.act(fresh(filed), 'review', as(filer)).status).toBe('review');
   });
 
   it('a ready task a run was started for is offered to no other run until it begins; a steered-off run does not lock it', () => {

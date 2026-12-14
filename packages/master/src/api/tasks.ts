@@ -251,9 +251,29 @@ export function registerTaskRoutes(
       return { ...answer, task, started: true };
     });
   });
-  registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
-    withLane(service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true })),
-  );
+  registerRoute(api, routes.createTask, deps, (call) => {
+    const { params, body, principal } = call;
+    const { start, ...input } = body;
+    const projectId = project(params.id).id;
+    if (!start) return withLane(service.create(projectId, input, who(principal), undefined, { checkDuplicates: true }));
+    // File and claim in one step (VM-1940): the task is created and started for this run in one transaction, with the
+    // checks of a start (review queue, deadline, finish request, mode), so no other run is handed it in between.
+    if (principal?.grant?.kind !== 'run') {
+      throw new HttpError(400, 'bad_request', 'start is for runs: they file a task and start it for themselves', {
+        field: 'start',
+      });
+    }
+    return withLane(
+      service.claimAtomically(() => {
+        const created = service.create(projectId, input, who(principal), undefined, { checkDuplicates: true });
+        return act(
+          'start',
+          { ...call, params: { id: created.id }, body: {} } as unknown as RouteCall<ActionRoute>,
+          created,
+        );
+      }),
+    );
+  });
   registerRoute(api, routes.createRequest, deps, ({ params, body, principal }) =>
     service.request(project(params.id).id, body, who(principal)),
   );

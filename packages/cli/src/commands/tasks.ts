@@ -835,6 +835,11 @@ export const taskCommands: Command[] = [
       project: projectOpt,
       ...taskFieldOptions,
       backlog: { type: 'boolean', description: 'create in backlog instead of ready' },
+      start: {
+        type: 'boolean',
+        description:
+          'runs: file it and start it for this run in one step (work you do yourself; no other run gets it, VM-1940)',
+      },
       'allow-duplicate': {
         type: 'boolean',
         description: 'create it although open tasks look like it (owner/controllers; runs are always refused)',
@@ -847,6 +852,9 @@ export const taskCommands: Command[] = [
       attach: taskAttachOpt,
     },
     async run(ctx) {
+      if (ctx.flag('start') && ctx.flag('backlog')) {
+        throw new UsageError('--start files the task in progress for this run; drop --backlog', ctx.command);
+      }
       const project = ctx.project();
       const profileEdit = runProfileEdit(ctx, 'model');
       const profile = profileEdit ? applyRunProfileEdit(null, profileEdit) : null;
@@ -856,6 +864,7 @@ export const taskCommands: Command[] = [
         ...withoutNull(await taskFields(ctx, () => Promise.resolve(project)), 'verification'),
         ...(profile ? { run_profile: profile } : {}),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
+        ...(ctx.flag('start') ? { start: true } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
         ...(ctx.flag('not-duplicate') ? { not_duplicate: true } : {}),
       };

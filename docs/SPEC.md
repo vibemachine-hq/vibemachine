@@ -6643,7 +6643,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
   VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
   review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
-  verify answers the task as it is. Claims last while the holding
+  verify answers the task as it is. A task the run filed itself is no exception once another live run holds it
+  (VM-1940: the filer gets the same 409); work a run files for itself it starts in the same step (`vibem task add
+  --start`, `start: true` on create: created and started in one transaction). Claims last while the holding
   run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
   as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
   block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch
