@@ -7,7 +7,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { TaskService } from '../tasks/service.js';
 import { fileCiFailure, type CiFailure } from './ci-failures.js';
-import { annotationLine, CiLogAttacher, ciLogHeading, failingTests } from './ci-log-attach.js';
+import { annotationLine, CiLogAttacher, ciLogHeading, covers, failingTests } from './ci-log-attach.js';
 import { FakeGitProvider } from './fake.js';
 import { GitProviderError } from './provider.js';
 
@@ -368,6 +368,31 @@ describe('one task per CI run (VM-1897)', () => {
       expect(get(other.task.id).status).toBe('cancelled');
       expect(open().map((t) => t.id)).toEqual([older.id]);
     });
+  });
+
+  it('covers compares whole file and line identities, by file name (VM-1967)', () => {
+    const t = (description: string) => ({ title: '', description, handoff: null });
+    const id = 'e2e/screens-chat.spec.ts:24';
+    expect(covers(t('e2e/screens-chat.spec.ts:240 times out'), [id])).toBe(false);
+    expect(covers(t('my-screens-chat.spec.ts:24'), [id])).toBe(false);
+    expect(covers(t('screens-chat.spec.ts:24.'), [id])).toBe(true);
+    expect(covers(t('[desktop] › e2e/screens-chat.spec.ts:24:1 › chat'), [id])).toBe(true);
+    expect(covers(t('`screens-chat.spec.ts:24`'), [id])).toBe(true);
+    // A file without a line: any mention of that file, not of a longer name.
+    expect(covers(t('packages/a/x.test.ts:12 fails'), ['packages/a/x.test.ts'])).toBe(true);
+    expect(covers(t('x.test.tsx'), ['packages/a/x.test.ts'])).toBe(false);
+    expect(covers(t('ax.test.ts'), ['packages/a/x.test.ts'])).toBe(false);
+  });
+
+  it('an older task about another line of the same file is no duplicate (VM-1967)', async () => {
+    tasks.create(
+      repo.project_id,
+      { title: 'First', description: 'e2e/screens-chat.spec.ts:240' },
+      { kind: 'owner', actor: 'owner' },
+    );
+    const next = fileCiFailure(deps(), repo, fail('Nightly gate', JOB_URL), 'external:github');
+    expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
+    expect(mdb.repos.tasks.get(next.task.id)!.status).toBe('ready');
   });
 
   it('failingTests reads failure annotations, Playwright failed lists and vitest FAIL lines', () => {
