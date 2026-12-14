@@ -4899,7 +4899,16 @@ repeat adds a note; `source` `external:<kind>`); other branches are ignored. Clo
 commit a cancelled or done CI task of that check already names is the same failure again and files nothing (webhook
 action `ignored`); when a run cancelled that task as a duplicate of a task that is still open (its duplicate notice,
 VM-885), later failures of the check are notes on that task (once per commit); a failure at a new commit files as
-before. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+before. One task per workflow run (VM-1897, owner request 2026-12-14): a failure names its run (GitHub Actions: the
+job's `run_id`, the `workflow_run` id, or `/actions/runs/<id>` in its URL; the line says `in run <id>`). An open task
+whose title, description or handoff names that run id — the CI task another job of the run filed (`## Another job of
+the same CI run failed`) or a bug someone filed about the run (`## CI run <id> failed (no task filed: …)`) — gets the
+failure as a note and nothing is filed; the same job reported again (webhook retry, poll, the run's own event) is
+`seen`. A new run whose failing tests an older open task already names is folded once its log is read (VM-1382
+attacher): the failing tests are the failure annotations on test files, Playwright's `N failed` list and vitest's
+`FAIL` lines (`file[:line]`, matched by file name), and when every one appears in an older open task, an untouched
+(backlog/ready) CI task filed for this run is cancelled and its log section noted on the older task (`## The same
+tests failed again in run <id> (…)`). Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 **CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
 (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
 `merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the

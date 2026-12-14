@@ -5306,3 +5306,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `.vibemachine/rules.md` stays the repository's own source of the CLAUDE.md/AGENTS.md each checkout gets — versioned
   with the code and read by the provider CLIs — and is not generated from the Rules page or the other way round; the
   Rules page says so.
+- **2026-12-14 — One CI task per workflow run (task VM-1897, owner request 2026-12-14).** One red Nightly made one
+  task per failed job plus a controller's own "Nightly red" bug. Now failures are grouped by their workflow run id and
+  any open task naming the run takes them as notes; a new run failing the same tests is folded into the open task once
+  its log is read (SPEC §17.13). Choices: the run id, not the workflow name, is the key — GitHub's job checks do not
+  carry the workflow's name, and the per-check title stays so "the check passes again" still closes the task; the
+  failing tests are known only from the log and annotations, which arrive after the task is filed, so the duplicate is
+  filed and then cancelled with its section moved to the older task, instead of holding back the filing; test ids match
+  by file name and line so a bug written by hand without the directory still counts.
