@@ -784,11 +784,16 @@ export class TaskService {
       // Why nothing is actionable (VM-505): each skipped candidate's first blocker, else what is open in scope.
       if (orderedReason) return { task: null, answers: [], reason: orderedReason };
       const ids = repos.tasks.nextCandidateIds(projectId, mode, routing);
-      const blockers = ids
+      // Every P0–P1 task's reason is listed, then up to five others (VM-1899: the urgent ones were hidden in "N more").
+      const skipped = ids
         .filter(inScope)
         .map((id) => repos.tasks.get(id))
-        .map((t) => (t ? blockedBy(t) : null))
-        .filter((b): b is string => b !== null);
+        .flatMap((t) => {
+          const why = t ? blockedBy(t) : null;
+          return t && why ? [{ urgent: t.priority <= 1, why }] : [];
+        });
+      const blockers = [...skipped.filter((b) => b.urgent), ...skipped.filter((b) => !b.urgent)].map((b) => b.why);
+      const shown = skipped.filter((b) => b.urgent).length + 5;
       const where = scope?.only ? ' in this lane' : scope?.except ? ' in the main stream' : '';
       // A draining project (VM-945) holds every new task of this mode: that is the whole answer.
       if (focus && mode !== 'test' && mode !== 'merge' && drainingProject(repos, projectId) && blockers.length === 0) {
@@ -803,8 +808,8 @@ export class TaskService {
       const focused = focus ? ' (a focused pause point gives out only its tasks)' : '';
       let reason: string;
       if (blockers.length > 0) {
-        const more = blockers.length > 5 ? `; ${blockers.length - 5} more` : '';
-        reason = `no actionable ${mode} task${where}${focused}: ${blockers.slice(0, 5).join('; ')}${more}`;
+        const more = blockers.length > shown ? `; ${blockers.length - shown} more` : '';
+        reason = `no actionable ${mode} task${where}${focused}: ${blockers.slice(0, shown).join('; ')}${more}`;
       } else {
         const all = repos.tasks
           .list(projectId)
