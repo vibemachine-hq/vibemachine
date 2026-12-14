@@ -89,10 +89,15 @@ export function accountText(account: string): string {
   return p ? `any ${PROVIDER_NAMES[p]}` : account;
 }
 
-/** The badge's short text: account · model (its alias) · effort; "fallback" when only that is set. */
+/**
+ * The badge's short text: account (a provider choice as just "Claude") · model (its alias) · effort; "fallback allowed"
+ * when only that is set. The title says it in full.
+ */
 export function profileText(p: RunProfile): string {
   const model = p.model ? (findModel(p.model)?.aliases[0] ?? p.model) : null;
-  const parts = [p.account ? accountText(p.account) : null, model, p.effort ?? null].filter(Boolean);
+  const provider = p.account ? runProfileProvider(p.account) : null;
+  const account = provider ? PROVIDER_NAMES[provider] : (p.account ?? null);
+  const parts = [account, model, p.effort ?? null].filter(Boolean);
   return parts.length ? parts.join(' · ') : 'fallback allowed';
 }
 

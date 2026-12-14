@@ -1218,10 +1218,10 @@ function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefine
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="drawer-run-profile">
       {own ? (
-        <RunProfileBadge profile={own} />
+        <RunProfileBadge profile={own} wide />
       ) : inherited && lane ? (
         <>
-          <RunProfileBadge profile={inherited} from={`lane ${lane.key}`} />
+          <RunProfileBadge profile={inherited} from={`lane ${lane.key}`} wide />
           <span className="text-[12px] text-tx3">{`from lane ${lane.key}`}</span>
         </>
       ) : (

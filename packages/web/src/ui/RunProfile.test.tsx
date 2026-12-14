@@ -59,7 +59,7 @@ describe('run profile form (VM-1913)', () => {
 
   it('reads short on the badge and in full in its title', () => {
     const p = { account: 'provider:claude', model: 'claude-opus-5-5', effort: 'high' as const, allow_fallback: true };
-    expect(profileText(p)).toBe('any Claude · opus · high');
+    expect(profileText(p)).toBe('Claude · opus · high');
     expect(profileTitle(p)).toBe(
       'Run profile: account any Claude, model claude-opus-5-5, effort high, may fall back to another account',
     );

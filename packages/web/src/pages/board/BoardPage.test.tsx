@@ -164,7 +164,7 @@ describe('task board (task 63)', () => {
     expect(html).toContain('title="Board settings"');
     // VM-1913: a card with a run profile carries its badge; one without has none.
     expect(html).toContain('aria-label="Run profile: account any Codex, effort low, may fall back to another account"');
-    expect(html).toContain('any Codex · low');
+    expect(html).toContain('Codex · low');
     expect(html.match(/data-testid="run-profile-badge"/g)).toHaveLength(1);
   });
 

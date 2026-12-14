@@ -2150,7 +2150,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       await check(page, w, info, 'vm1913-run-profile-dialog');
       await dialog.getByRole('button', { name: 'Save' }).click();
       await expect(dialog).toBeHidden();
-      await expect(drawer.getByTestId('run-profile-badge')).toContainText('any Claude · opus · high');
+      await expect(drawer.getByTestId('run-profile-badge')).toContainText('Claude · opus · high');
       const saved = await api<{ run_profile: unknown }>(page, `/tasks/${task.id}`);
       expect(saved.run_profile).toEqual({
         account: 'provider:claude',
@@ -2162,7 +2162,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       await page.goto(`${base()}/projects/shop/board`);
       await settle(page);
       const card = page.getByRole('article', { name: new RegExp(`^${task.key} `) });
-      await expect(card.getByTestId('run-profile-badge')).toContainText('any Claude');
+      await expect(card.getByTestId('run-profile-badge')).toContainText('Claude · opus · high');
       await check(page, w, info, 'vm1913-card-badge');
       await page.setViewportSize({ width: 390, height: 844 });
       await settle(page);

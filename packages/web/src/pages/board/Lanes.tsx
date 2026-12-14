@@ -1162,6 +1162,11 @@ export function PhoneLaneLine({
         className="shrink-0 font-mono text-[11px]"
         title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
       >{`${lane.progress.done}/${lane.progress.total} done`}</span>
+      {lane.run_profile ? (
+        <span className="flex min-w-0 shrink">
+          <RunProfileBadge profile={lane.run_profile} />
+        </span>
+      ) : null}
       {reason ? (
         <>
           <span aria-hidden="true">·</span>

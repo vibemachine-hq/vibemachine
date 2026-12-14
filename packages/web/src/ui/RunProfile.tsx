@@ -44,14 +44,23 @@ export function useProfileAccounts(): ProfileAccount[] {
 }
 
 /** A compact badge for a set profile (board cards, lane headers, the drawer). */
-export function RunProfileBadge({ profile, from }: { profile: RunProfile; from?: string }) {
+export function RunProfileBadge({
+  profile,
+  from,
+  wide = false,
+}: {
+  profile: RunProfile;
+  from?: string;
+  /** Up to the container's width (the drawer) instead of a card's 200 px. */
+  wide?: boolean;
+}) {
   const title = from ? `${profileTitle(profile)} (from ${from})` : profileTitle(profile);
   return (
     <span
       data-testid="run-profile-badge"
       title={title}
       aria-label={title}
-      className="inline-flex max-w-[180px] min-w-0 items-center gap-1 rounded border border-bd px-1.5 font-mono text-[11px] leading-[18px] text-tx2"
+      className={`inline-flex ${wide ? 'max-w-full' : 'max-w-[200px]'} min-w-0 items-center gap-1 rounded border border-bd px-1.5 font-mono text-[11px] leading-[18px] text-tx2`}
     >
       <Cpu size={11} aria-hidden="true" className="shrink-0" />
       <span className="min-w-0 truncate">{profileText(profile)}</span>
