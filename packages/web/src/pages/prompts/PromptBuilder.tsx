@@ -171,7 +171,7 @@ export function PromptBuilder({
           {hasOwnOptions(mode) ? null : (
             <Card>
               <p className="px-4 py-3 text-[13px] text-tx2" data-testid="dev-options-note">
-                {`${mode} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are `}
+                {`${mode[0]!.toUpperCase()}${mode.slice(1)} tasks run in dev runs: the dev options and the dev rules apply. Write paths and tasks per run are `}
                 <Link className="text-ac hover:underline" to={taskTypesHref(mode)}>
                   Task types
                 </Link>
