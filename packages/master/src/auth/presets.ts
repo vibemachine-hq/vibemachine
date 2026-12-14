@@ -21,6 +21,7 @@
  * A capability the layer already sets for the role (exact key, group wildcard or `*`) is left alone: the owner's own
  * value decides, as it did before any switch.
  */
+import { isDeepStrictEqual } from 'node:util';
 import {
   allowAllOpens,
   capability as capabilityOf,
@@ -237,6 +238,9 @@ export function syncPresetKeys(
     }
   }
   if (!changed) return next;
+  if (isDeepStrictEqual(perms, doc.permissions ?? {}) && isDeepStrictEqual(untils, doc.permissions_until ?? {})) {
+    return next;
+  }
   const out: JsonObject = { ...next };
   if (Object.keys(perms).length) out.permissions = perms as JsonObject;
   else delete out.permissions;

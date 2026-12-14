@@ -350,7 +350,8 @@ describe('vibem config danger (task 319)', () => {
       stdin: 'cli-owner-pw\n',
     });
     expect(on.code).toBe(0);
-    expect(on.out[0]).toMatch(/^DANGER\s+allow_approvals\s+global\s+until turned off$/);
+    // A preset is always time-boxed (VM-1928): --until-off is its longest window, 7 days.
+    expect(on.out[0]).toMatch(/^DANGER\s+allow_approvals\s+global\s+until \S+/);
     expect(on.out.at(-1)).toMatch(/^Dangerous: /);
     expect((await vibem(['config', 'danger'])).out).toHaveLength(1);
     expect((await vibem(['config', 'danger', 'off', 'allow_approvals', '--global'])).out).toEqual([

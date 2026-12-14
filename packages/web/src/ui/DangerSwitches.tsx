@@ -1,6 +1,6 @@
 /**
  * Danger switches card (decision 51, tasks 319, 70, 326, VM-264): turn `controllers.allow_approvals` /
- * `allow_security_changes` / `allow_all` on (re-entered owner password, auto-revert 1 h / 8 h / until off) or off, in the global
+ * `allow_security_changes` / `allow_all` on (re-entered owner password, auto-revert 1 h / 8 h / 7 days; VM-1928: each is a permission preset) or off, in the global
  * layer or a project's. The state comes from the layer's effective config; the shell's red banner shows active ones.
  * In a project's card a switch that is on only in the global layer is marked "on globally" (task VM-621): its project
  * toggle cannot turn it off (off only removes the project's own override), so it is disabled with the way to turn it
@@ -42,7 +42,8 @@ const SWITCHES = [
 export type SwitchKey = (typeof SWITCHES)[number]['key'];
 
 const DURATIONS = ['60', '480', 'off'] as const;
-const DURATION_LABELS = { '60': '1 hour', '480': '8 hours', off: 'Until turned off' } as const;
+// VM-1928: switches are time-boxed permission presets; the longest window is 7 days (sent as null).
+const DURATION_LABELS = { '60': '1 hour', '480': '8 hours', off: '7 days' } as const;
 /** Danger mode is always timed (task VM-471): default 2 h, at most 24 h. */
 const MODE_DURATIONS = ['60', '120', '480', '1440'] as const;
 const MODE_DURATION_LABELS = { '60': '1 hour', '120': '2 hours', '480': '8 hours', '1440': '24 hours' } as const;

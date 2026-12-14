@@ -164,6 +164,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     create: all('Ask the owner (questions, notes)'),
     answer: ctl('Answer, discuss and resolve inbox items'),
     acknowledge: gc('Acknowledge inbox items'),
+    acknowledge_many: gc('Acknowledge many health items at once'),
     approve: owner('Answer approval items of gated actions'),
     secret_answer: never('Read secret answers of inbox items'),
     triage: owner('Mute health checks and take owner checks'),

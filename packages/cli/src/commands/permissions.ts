@@ -103,11 +103,13 @@ function fromText(e: ViewEntry): string {
   return e.source === 'default' ? 'default' : `${e.source} ${e.key}`;
 }
 
-/** The danger switch that opens it now (VM-1927): `opened by allow_all (global) until <t>`. */
+/** The danger preset that set it (VM-1928: `set by allow_all (global) until <t>`), or danger mode opening it. */
 function widenedText(e: ViewEntry): string {
   const w = e.widened_by;
   if (!w) return '';
-  return `opened by ${w.switch} (${w.layer})${w.until ? ` until ${w.until}` : ''}`;
+  // A preset's expiry is the entry's own (shown beside it).
+  const until = w.until && w.until !== e.until ? ` until ${w.until}` : '';
+  return `${w.switch === 'danger_mode' ? 'opened' : 'set'} by ${w.switch} (${w.layer})${until}`;
 }
 
 function viewLines(view: PermissionsView, onlyChanged: boolean): string[] {
@@ -166,7 +168,10 @@ function tableLines(view: PermissionsView, onlyChanged: boolean): string[] {
       .join('  ')
       .trimEnd(),
   );
-  out.push('', 'source: none = shipped default, g = global layer, p = project layer, ! = opened by a danger switch;');
+  out.push(
+    '',
+    'source: none = shipped default, g = global layer, p = project layer, ! = set by a danger preset (or opened by danger mode);',
+  );
   out.push('~ = expires. Sources other than the default:');
   const notes: string[] = [];
   for (const r of roles) {

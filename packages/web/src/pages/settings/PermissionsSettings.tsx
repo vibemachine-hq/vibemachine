@@ -123,11 +123,16 @@ export const SWITCH_LABEL: Record<NonNullable<Entry['widened_by']>['switch'], st
   danger_mode: 'danger mode',
 };
 
-/** The danger switch that opens a cell now (VM-1927): `opened by allow all (global), until …`. */
+/**
+ * The danger preset that set a cell (VM-1928: `set by the danger preset allow all (global), until …`), or danger mode
+ * opening it (VM-1927).
+ */
 function widenedText(e: Entry): string {
   const w = e.widened_by;
   if (!w) return '';
-  return `opened by the danger switch ${SWITCH_LABEL[w.switch]} (${w.layer})${w.until ? `, until ${fullTime(w.until)}` : ''}`;
+  const by =
+    w.switch === 'danger_mode' ? 'opened by danger mode' : `set by the danger preset ${SWITCH_LABEL[w.switch]}`;
+  return `${by} (${w.layer})${w.until ? `, until ${fullTime(w.until)}` : ''}`;
 }
 
 export function PermissionsSettings({
@@ -433,6 +438,7 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
     entry.until ? `expires ${fullTime(entry.until)}` : '',
     !isPending ? widenedText(entry) : '',
     entry.danger ? 'dangerous' : '',
+    entry.owner_only ? 'owner only: no layer or preset changes it' : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -448,6 +454,7 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
       <select
         aria-label={label}
         value={selectValue}
+        disabled={entry.owner_only === true}
         onChange={(e) => onChange(role, entry, e.target.value)}
         className={`rounded border bg-s1 max-md:h-11 ${
           compact ? 'h-7 w-[46px] appearance-none px-0 text-center text-[11px]' : 'h-7 w-28 px-1 text-[12px]'
@@ -464,19 +471,19 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
           <option value="inherit">{`inherit (${inh ?? entry.default})`}</option>
         ) : null}
       </select>
-      {entry.until ? (
-        <span
-          className={`text-[10px] text-tx3 ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
-          aria-label={`expires ${fullTime(entry.until)}`}
-        >
-          ⏱
-        </span>
-      ) : entry.widened_by && !isPending ? (
+      {entry.widened_by && !isPending ? (
         <span
           className={`text-[10px] text-red ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
           aria-label={widenedText(entry)}
         >
           ⚡
+        </span>
+      ) : entry.until ? (
+        <span
+          className={`text-[10px] text-tx3 ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
+          aria-label={`expires ${fullTime(entry.until)}`}
+        >
+          ⏱
         </span>
       ) : null}
     </span>

@@ -1620,14 +1620,15 @@ export const adminCommands: Command[] = [
   {
     path: ['config', 'danger', 'on'],
     summary:
-      'turn a danger switch on (allow_approvals | allow_security_changes | allow_all); owner password on stdin; ' +
-      'auto-reverts after --minutes (default 60) unless --until-off',
+      'turn a danger switch on (allow_approvals | allow_security_changes | allow_all): a preset that writes ' +
+      'permissions for the controllers until it reverts; owner password on stdin; --minutes (default 60, ' +
+      '--until-off = the longest, 7 days)',
     args: [{ name: 'switch', required: true }],
     write: true,
     options: {
       ...configScope,
       minutes: { type: 'string', value: '<n>', description: 'auto-revert after n minutes (default 60)' },
-      'until-off': { type: 'boolean', description: 'no auto-revert: stays on until turned off' },
+      'until-off': { type: 'boolean', description: 'the longest window (7 days): presets always revert' },
     },
     async run(ctx) {
       const sw = dangerSwitchArg(ctx);

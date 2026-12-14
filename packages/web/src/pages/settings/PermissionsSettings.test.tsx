@@ -94,7 +94,7 @@ describe('PermissionsSettings (task VM-901)', () => {
     expect(cell('dev git.push_own')).toMatch(/>deny<.*>project · git\.\*</);
     // A danger switch opens a controller capability: allow, the switch's name and its expiry.
     expect(cell('global_controller inbox.approve')).toMatch(/>allow<.*>allow approvals<.*⏱ in 2 h/);
-    expect(cell('global_controller inbox.approve')).toContain('opened by the danger switch allow approvals (global)');
+    expect(cell('global_controller inbox.approve')).toContain('set by the danger preset allow approvals (global)');
     // A layer key's expiry.
     expect(cell('dev nodes.host_exec')).toContain('⏱ in 2 h');
     expect(cell('project_controller inbox.approve')).not.toContain('⏱');
@@ -124,7 +124,7 @@ describe('PermissionsSettings (task VM-901)', () => {
         </QueryClientProvider>
       </MemoryRouter>,
     );
-    expect(html).toContain('aria-label="opened by the danger switch allow all (global)"');
+    expect(html).toContain('aria-label="set by the danger preset allow all (global)"');
     expect(html).toContain('>Sources<');
   });
 

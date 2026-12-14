@@ -48,7 +48,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   discussInboxItem: 'inbox.answer',
   resolveInboxItem: 'inbox.answer',
   acknowledgeInboxItem: 'inbox.acknowledge',
-  acknowledgeInboxItems: 'inbox.acknowledge',
+  // VM-1928: its own capability, so the allow_all preset can give a project controller the single route only.
+  acknowledgeInboxItems: 'inbox.acknowledge_many',
   clearStaleInboxItems: 'inbox.answer',
   bulkInboxItems: 'inbox.answer',
   // A controller's proposed answer (VM-932): a step towards the answer, by those who may answer.

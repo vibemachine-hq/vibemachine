@@ -3,12 +3,14 @@
  * through `registerRoute`, so the guard (scopes + project isolation) is what is under test. Path targets all belong
  * to project A, so project-confined tokens of project B must get 403 wherever a route names a project.
  */
-import { routeList, type RouteDef } from '@vibem/shared';
+import { allowAllOpens, routeList, type RouteDef } from '@vibem/shared';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { registerRoute } from '../src/api/register.js';
 import { AuthService } from '../src/auth/service.js';
+import { PermissionService } from '../src/auth/permissions.js';
+import { syncPresetKeys } from '../src/auth/presets.js';
 import { registerAuth } from '../src/auth/routes.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -135,6 +137,8 @@ beforeAll(async () => {
   const auth = new AuthService({ repos: r });
   app = Fastify({ loggerInstance: pino({ level: 'silent' }) as FastifyBaseLogger });
   installErrorHandlers(app);
+  // permissions.<role> (VM-898): no layer is set until the preset rows below, so the matrix above is the scopes'.
+  app.decorate('permissions', new PermissionService(r));
   await app.register(
     async (api) => {
       await registerAuth(api, auth, tokens);
@@ -293,5 +297,72 @@ describe('project isolation beyond path params', () => {
     const g = mdb.repos.inbox.create({ type: 'question', title: 'global' });
     expect((await as('cA', 'POST', `/inbox/${g.id}/resolve`)).statusCode).toBe(403);
     expect((await as('cg', 'POST', `/inbox/${g.id}/resolve`)).statusCode).toBe(200);
+  });
+});
+
+/**
+ * Danger presets (task VM-1928): the allow_all preset, written as POST /config/danger writes it, opens exactly what the
+ * switch opened before (VM-290): for the global controller every owner-only route off the never-list
+ * (`allowAllOpens`), for a project controller those on its own project (path targets; project A here) — nothing for
+ * another project's controller, nothing on the never-list. The expectation is the old switch rule, written from it.
+ */
+describe('allow_all preset × route', () => {
+  const until = '2099-01-01T00:00:00.000Z';
+  beforeAll(() => {
+    const on = { controllers: { allow_all: true, allow_all_until: until } };
+    mdb.repos.config.put(syncPresetKeys({}, on, 'global', Date.now()) as never);
+  });
+  afterAll(() => mdb.repos.config.put({}));
+
+  const opened = (who: 'cg' | 'cA' | 'cB', route: RouteDef): boolean => {
+    if (expected(who, route) === 'allow') return true;
+    if (!route.scopes.includes('owner') || !allowAllOpens(route)) return false;
+    if (who === 'cg') return true;
+    return who === 'cA' && namesProject(route);
+  };
+  const rows = routeList
+    .filter((r) => !r.scopes.includes('public'))
+    .flatMap((route) => (['cg', 'cA', 'cB'] as const).map((who) => ({ route, who })));
+
+  it.each(rows.map((c) => [`${c.route.method} ${c.route.path} as ${c.who}`, c] as const))('%s', async (_n, c) => {
+    const res = await app.inject({
+      method: c.route.method,
+      url: url(c.route),
+      remoteAddress: '203.0.113.9',
+      headers: { authorization: `Bearer ${secrets[c.who]}` },
+    });
+    if (opened(c.who, c.route)) expect([401, 403], res.body).not.toContain(res.statusCode);
+    else expect(res.statusCode, res.body).toBe(403);
+  });
+});
+
+/**
+ * Owner-only stays owner-only (task VM-1928): with every capability allowed to every role on the global layer, no
+ * run or controller reaches a never-list route it lacks the scope for. One exception, by design: `execNode` (the
+ * global controller's standing scope; a layer may grant `nodes.exec` to others, the preset never does).
+ */
+describe('never-list × a layer allowing everything', () => {
+  beforeAll(() => {
+    const all = { '*': 'allow' };
+    const roles = ['dev', 'project_controller', 'global_controller'];
+    mdb.repos.config.put({ permissions: Object.fromEntries(roles.map((r) => [r, all])) } as never);
+  });
+  afterAll(() => mdb.repos.config.put({}));
+
+  const rows = routeList
+    .filter((r) => r.scopes.includes('owner') && !allowAllOpens(r) && r.operationId !== 'execNode')
+    .flatMap((route) => (['cg', 'cA', 'runA'] as const).map((who) => ({ route, who })))
+    .filter((c) => expected(c.who, c.route) !== 'allow');
+
+  it('lists the never-list routes', () => expect(rows.length).toBeGreaterThan(60));
+
+  it.each(rows.map((c) => [`${c.route.method} ${c.route.path} as ${c.who}`, c] as const))('%s', async (_n, c) => {
+    const res = await app.inject({
+      method: c.route.method,
+      url: url(c.route),
+      remoteAddress: '203.0.113.9',
+      headers: { authorization: `Bearer ${secrets[c.who]}` },
+    });
+    expect(res.statusCode, res.body).toBe(403);
   });
 });
