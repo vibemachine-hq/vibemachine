@@ -1,7 +1,7 @@
 // `vibem account show`: capacity and plan text.
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@vibem/shared';
-import { capacityText, planText } from './accounts.js';
+import { capacityText, limitText, planText } from './accounts.js';
 
 describe('account show: capacity (VM-969)', () => {
   it('prints what each provider window holds once it is estimated', () => {
@@ -41,5 +41,38 @@ describe('account show: plan (VM-970)', () => {
     );
     expect(planText({ provider: 'claude', plan: 'pro', plan_source: 'provider' })).toBe('Pro (from the login)');
     expect(planText({ provider: 'claude', plan: null })).toBeUndefined();
+  });
+});
+
+describe('account show: provider limits (VM-1984)', () => {
+  it('prints the share and reset while ahead; past the reset unknown, not the old share', () => {
+    const now = Date.parse('2026-12-14T18:00:00.000Z');
+    const a = {
+      provider_limits: {
+        updated_at: '2026-12-13T19:45:51.000Z',
+        windows: [
+          // codex-SD on 2026-12-14: yesterday's 20 % whose reset passed hours ago.
+          {
+            name: 'primary',
+            utilization: 0.2,
+            resets_at: '2026-12-13T23:59:55.000Z',
+            status: null,
+            window_minutes: 300,
+          },
+          {
+            name: 'secondary',
+            utilization: 0.43,
+            resets_at: '2026-12-18T00:00:00.000Z',
+            status: null,
+            window_minutes: 10080,
+          },
+        ],
+      },
+    } as unknown as Account;
+    expect(limitText(a, 'five_hour', now)).toBe('reset since the report, unknown (reported 2026-12-13T19:45:51.000Z)');
+    expect(limitText(a, 'weekly', now)).toBe(
+      '43% used, resets 2026-12-18T00:00:00.000Z (reported 2026-12-13T19:45:51.000Z)',
+    );
+    expect(limitText({ provider_limits: null } as unknown as Account, 'weekly', now)).toBeUndefined();
   });
 });

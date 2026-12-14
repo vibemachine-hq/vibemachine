@@ -712,22 +712,23 @@ function AccountsCard({
           <ul className="flex flex-col gap-2.5 px-4 py-3">
             {[...accounts]
               .sort((a, b) => a.priority - b.priority)
-              .map((a) => ({ a, state: shownState(a, now) }))
-              .map(({ a, state }) => (
+              .map((a) => ({ a, state: shownState(a, now), five: providerWindow(a, 'five', now) }))
+              .map(({ a, state, five }) => (
                 <li key={a.id} className="min-w-0">
                   <div className="mb-1 flex min-w-0 items-center gap-2 text-[13px]">
                     <AccountLabel name={a.name} color={a.color} />
                     <span className="shrink-0 font-mono text-[11px] text-tx3">{a.provider}</span>
                     {state !== 'ok' && <StatusPill status={state} />}
                     <span className="ml-auto shrink-0 font-mono text-[12px] text-tx2">
-                      {providerWindow(a, 'five') ? `${providerWindow(a, 'five')!.pct}%` : 'unknown'}
+                      {/* Past its reported reset the share is unknown until the next report (VM-1984). */}
+                      {five && !five.stale ? `${five.pct}%` : 'unknown'}
                     </span>
                   </div>
                   {/* Task 528: the provider-reported, account-wide share; VibeMachine's tokens and cost as the value. */}
                   <ResourceMeter
                     label="5 h"
                     color={accountColor(a.color)}
-                    pct={providerWindow(a, 'five')?.pct ?? 0}
+                    pct={five?.pct ?? 0}
                     value={
                       // VM-383: VibeMachine's tokens in the value, so the label column keeps a one-line "5 h".
                       `${tokens(used(a))} tok · ${
