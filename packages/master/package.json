@@ -18,7 +18,7 @@
     "drizzle"
   ],
   "scripts": {
-    "build": "tsc -b && node ../../scripts/build-info.mjs dist/build-info.json",
+    "build": "node ../../scripts/tsc-build.mjs -b && node ../../scripts/build-info.mjs dist/build-info.json",
     "start": "node dist/main.js",
     "db:generate": "drizzle-kit generate",
     "db:check": "drizzle-kit check"

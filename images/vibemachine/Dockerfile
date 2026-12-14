@@ -24,6 +24,8 @@ COPY packages packages
 COPY images/vibemachine-run/vibem-clone.mjs images/vibemachine-run/
 # Build stamp of the master (task 371): there is no .git in the context, so the commit comes as build args.
 COPY scripts/build-info.mjs scripts/
+# tsc of the master, node and web builds; VIBEM_BUILD_NOCHECK=1 emits without the type check (VM-1933).
+COPY scripts/tsc-build.mjs scripts/
 # One-byte module sources (VM-1212): after the build, non-Latin-1 characters in dist/*.js become \u escapes.
 COPY scripts/latin1-dist.mjs scripts/
 # Licence notices the web build copies into Settings › About (task VM-26).
@@ -35,11 +37,14 @@ ARG VIBEM_BUILD_RELEASE=""
 # The version of a nightly (VM-1360, scripts/build-info.mjs); empty = package.json's.
 ARG VIBEM_BUILD_PACKAGE_VERSION=""
 # Packages built at once and Node options of the build (task VM-920): 2 and none by default. Inside runs the run's
-# Docker proxy caps a build at docker_in_run.mem_limit_mb (2 GB by default), master's tsc -b alone peaks ~1.7 GB and
-# Node sizes its default heap from that cgroup limit, so scripts/image-build.sh passes 1 and a larger heap there.
+# Docker proxy caps a build at docker_in_run.mem_limit_mb (2 GB by default), master's checked tsc -b alone peaks
+# ~1.9 GB and Node sizes its default heap from that cgroup limit, so scripts/image-build.sh passes 1, a fixed heap and
+# VIBEM_BUILD_NOCHECK=1 there (VM-1933: emit without the type check, ~0.75 GB; the gate type-checks every change).
 ARG VIBEM_BUILD_CONCURRENCY=2
 ARG VIBEM_BUILD_NODE_OPTIONS=""
-RUN NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS}" pnpm -r --workspace-concurrency=${VIBEM_BUILD_CONCURRENCY} build \
+ARG VIBEM_BUILD_NOCHECK=""
+RUN NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS}" VIBEM_BUILD_NOCHECK="${VIBEM_BUILD_NOCHECK}" \
+    pnpm -r --workspace-concurrency=${VIBEM_BUILD_CONCURRENCY} build \
  && node scripts/latin1-dist.mjs packages/shared/dist packages/agent-adapters/dist packages/master/dist packages/node/dist
 # Self-contained production bundle of the master (workspace deps injected, dev deps dropped). The bundle keeps the
 # package `files`: dist/ and drizzle/ (SQL migrations, applied at startup from ../../drizzle relative to dist/db/).
