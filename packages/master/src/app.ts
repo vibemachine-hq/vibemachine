@@ -4560,6 +4560,13 @@ export async function buildApp({
             ...(laneService ? { lanes: laneService } : {}),
             // Per-task merge on review (VM-1603).
             ...(runMerges ? { merges: runMerges } : {}),
+            // Checks by touched path (VM-1745): the run's shell commands from its transcript.
+            ...(transcriptService
+              ? {
+                  transcripts: (runId: string, opts: Parameters<TranscriptService['read']>[1]) =>
+                    transcriptService.read(runId, opts),
+                }
+              : {}),
           },
           taskService,
           inbox,
