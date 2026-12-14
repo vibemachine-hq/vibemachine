@@ -27,7 +27,6 @@ import { existsSync } from 'node:fs';
 import { chmod, mkdir, readdir, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
-import { createInterface } from 'node:readline';
 import type {
   Runtime,
   RuntimeCapabilities,
@@ -38,6 +37,7 @@ import type {
 } from '@vibem/shared';
 import { VIBEM_LABELS } from '@vibem/shared/node';
 import { OOM_MARKER, splitStderrTail } from '../docker/runtime.js';
+import { streamLines } from '../lines.js';
 
 /** Unit name of a run (`vibem-` prefix, CLAUDE.md rule 2). */
 export const hostUnitName = (runId: string) => `vibem-run-${runId.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
@@ -533,8 +533,8 @@ export class HostRuntime implements Runtime {
     const handle: RuntimeHandle = {
       id: unit,
       async *output() {
-        const rl = createInterface({ input: lines, crlfDelay: Infinity });
-        for await (const line of rl) yield line;
+        // Pulled line by line (VM-1917): readline's iterator queued up to 1024 lines of any size.
+        yield* streamLines(lines);
       },
       wait: () => done,
       async stop(graceMs: number) {
