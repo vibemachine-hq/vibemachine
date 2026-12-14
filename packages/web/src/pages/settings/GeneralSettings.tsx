@@ -1,12 +1,11 @@
 /**
  * Settings › General (task 548; before: typed cards, task 376): every platform setting in intent groups, Basic by
- * default and Advanced for the rest (`SettingsGroups`), with the account order (states, manage link), the scheduler's
+ * default and Advanced for the rest (`SettingsGroups`), with the account priority (states, manage link), the scheduler's
  * effective state and the trusted-networks note. Every change is staged in the page's `ConfigEditing`, so the sticky
  * bar saves them as one versioned patch. `TextKey` stays for the Notifications section.
  */
 import { useQuery } from '@tanstack/react-query';
 import type { Account } from '@vibem/shared';
-import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
@@ -18,8 +17,7 @@ import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
-import { ACCOUNTS_KEYS, moveName, poolOrder, stateTone } from '../AccountsPage.js';
-import { Button } from '../controls.js';
+import { ACCOUNTS_KEYS, poolOrder, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
 
 const field =
@@ -170,12 +168,11 @@ export function GeneralSettings({
                   configValue(rows, editing, 'limits.wait.then'),
                 )}
               />
-              <AccountOrder rows={rows} editing={editing} />
+              <AccountPriority />
             </>
           ),
         }}
-        // The Account order card is the one editor of limits.account_order (VM-361).
-        replaced={['limits.account_order', ...MODEL_TABLE_KEYS]}
+        replaced={MODEL_TABLE_KEYS}
       />
       <Card>
         <CardHeader title="Trusted networks" />
@@ -204,45 +201,44 @@ export function GeneralSettings({
   );
 }
 
-function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+/**
+ * The account priority (VM-1728): which account a run gets is the account's own priority, then headroom — read-only
+ * here (no staged config key), changed on the accounts page (arrows, or Edit › Priority).
+ */
+function AccountPriority() {
   const q = useQuery({
     queryKey: ACCOUNTS_KEYS.list,
     queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
   });
-  const order = (configValue(rows, editing, 'limits.account_order') as string[] | undefined) ?? [];
-  const accounts = poolOrder(q.data ?? [], order);
-  const names = accounts.map((a) => a.name);
-  // Stored names no account answers to (task VM-120): never shown as real accounts, removable.
-  const unknown = q.data ? order.filter((n) => !names.includes(n)) : [];
+  const accounts = poolOrder(q.data ?? []);
   return (
-    // `data-setting`: search results and "?setting=limits.account_order" jump here (VM-361).
-    <div data-setting="limits.account_order" className="min-w-0 rounded-lg">
+    <div className="min-w-0 rounded-lg">
       <Card>
         <CardHeader
-          title="Account order"
+          title="Account priority"
           right={
             <Link className="text-[12px] text-blue hover:underline" to="/integrations/ai">
-              manage accounts →
+              change on Accounts →
             </Link>
           }
         />
         {!q.data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (
-          unknown.length === 0 && (
-            <p className="px-4 py-3 text-[13px] text-tx3">
-              No accounts yet.{' '}
-              <Link className="text-blue hover:underline" to="/integrations/ai">
-                Add an account
-              </Link>{' '}
-              to let runs start.
-            </p>
-          )
+          <p className="px-4 py-3 text-[13px] text-tx3">
+            No accounts yet.{' '}
+            <Link className="text-blue hover:underline" to="/integrations/ai">
+              Add an account
+            </Link>{' '}
+            to let runs start.
+          </p>
         ) : (
-          <ol className="divide-y divide-bd" aria-label="Account order">
-            {accounts.map((a, i) => (
+          <ol className="divide-y divide-bd" aria-label="Account priority">
+            {accounts.map((a) => (
               <li key={a.id} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
-                <span className="w-5 shrink-0 font-mono text-[12px] text-tx3">{i + 1}</span>
+                <span className="w-8 shrink-0 font-mono text-[12px] text-tx3" title="priority">
+                  {a.priority}
+                </span>
                 <AccountLabel name={a.name} color={a.color} className="min-w-[80px] flex-1 text-[13px] font-semibold" />
                 <span className="max-md:hidden">
                   <Pill tone="tx3" mono>
@@ -251,58 +247,15 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
                 </span>
                 {a.enabled === false ? <Pill tone="tx3">disabled</Pill> : null}
                 <Pill tone={stateTone(a.state)}>{a.state}</Pill>
-                <Button
-                  label={`Move ${a.name} up`}
-                  disabled={i === 0}
-                  onClick={() => stageValue(rows, editing, 'limits.account_order', moveName(names, a.name, -1))}
-                >
-                  <ArrowUp size={14} aria-hidden="true" />
-                </Button>
-                <Button
-                  label={`Move ${a.name} down`}
-                  disabled={i === accounts.length - 1}
-                  onClick={() => stageValue(rows, editing, 'limits.account_order', moveName(names, a.name, 1))}
-                >
-                  <ArrowDown size={14} aria-hidden="true" />
-                </Button>
               </li>
             ))}
           </ol>
         )}
-        {unknown.length > 0 && (
-          <ul className="divide-y divide-bd border-t border-bd" aria-label="Unknown accounts in the order">
-            {unknown.map((n) => (
-              <li key={n} className="flex min-w-0 items-center gap-2 px-4 py-1.5">
-                <span className="min-w-[80px] flex-1 truncate font-mono text-[13px] text-tx3 line-through" title={n}>
-                  {n}
-                </span>
-                <Pill tone="red">unknown account</Pill>
-                <Button
-                  label={`Remove ${n} from the order`}
-                  title="No account has this name; remove it from the order"
-                  onClick={() =>
-                    stageValue(
-                      rows,
-                      editing,
-                      'limits.account_order',
-                      order.filter((x) => x !== n),
-                    )
-                  }
-                >
-                  <X size={14} aria-hidden="true" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-        )}
         <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
           <span className="block max-w-[72ch]">
-            {order.length === 0 && accounts.length > 0
-              ? "No order set: this is the accounts' priority order. Moving one saves it as the order. "
-              : ''}
-            {configValue(rows, editing, 'limits.account_strategy') === 'order'
-              ? 'Runs take the first available account allowed for the project; on a limit the next one is used per the limit policy.'
-              : 'Runs take the available account with the most headroom (Account choice); this order breaks ties and ranks accounts without limit reports.'}
+            Runs take the usable account of their provider with the lowest priority; of several with the same priority,
+            the one with the most headroom. On a limit the next one is used per the limit policy; the model
+            table&rsquo;s other provider is the fallback.
           </span>
         </p>
       </Card>

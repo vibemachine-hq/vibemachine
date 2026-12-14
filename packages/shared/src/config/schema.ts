@@ -25,8 +25,6 @@ export const WORKFLOW_MODES = ['direct', 'parallel'] as const;
 export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
-/** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
-export const ACCOUNT_STRATEGIES = ['order', 'balanced', 'pace'] as const;
 export const NOTIFICATION_CHANNELS = [
   'webpush',
   'telegram',
@@ -340,8 +338,8 @@ function build() {
     modes: byMode(runProfile),
     /**
      * The model table (VM-1675, owner 2026-12-13): per session mode and provider the model and effort its runs use.
-     * The run's provider picks the column: the provider of the account the run gets, in the mode's account order
-     * (`limits.accounts.<mode>`, `limits.account_order`; VM-1906; a chat names its own); a model rule or a task's
+     * The run's provider picks the column: the provider of the account the run gets, by account priority (VM-1906,
+     * VM-1728; a chat names its own); a model rule or a task's
      * `model_override` adjusts one run; the limit fallback uses the other provider's cell.
      */
     models: byRunMode(
@@ -467,23 +465,7 @@ function build() {
       /** `fallback`: a run whose provider has no usable account uses the other provider's `models` cell (VM-1675). */
       on_limit: z.enum(ON_LIMIT_POLICIES),
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
-      /** Account names in selection order. */
-      account_order: z.array(z.string().min(1)),
-      /**
-       * How a run picks among its usable accounts (VM-968): `order` = the first in the order; `balanced` = the lowest
-       * expected 5 h / weekly utilization after the run; `pace` = furthest below its weekly pace. Ties keep the order.
-       */
-      account_strategy: z.enum(ACCOUNT_STRATEGIES),
-      /**
-       * Accounts per role (VM-503): names in selection order for runs of the mode; when a list names accounts of the
-       * run's provider, those are the only ones the mode uses. [] = the common `account_order` (without reserved
-       * accounts). `global_controller` = the global controller's sessions.
-       */
-      accounts: byRunMode(z.array(z.string().min(1)).max(50)).extend({
-        global_controller: z.array(z.string().min(1)).max(50),
-      }),
-      /** Reserved accounts (VM-503): used only by the modes whose `limits.accounts.<mode>` names them. */
-      reserved_accounts: z.array(z.string().min(1)).max(50),
+      // Which account a run gets is the account's priority, then headroom (VM-1728): no setting here.
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     /**
@@ -1453,17 +1435,6 @@ export const DEFAULT_CONFIG: Config = {
   limits: {
     on_limit: 'wait',
     wait: { max_hours: 6, then: 'ask' },
-    account_order: [],
-    account_strategy: 'balanced',
-    accounts: {
-      dev: [],
-      test: [],
-      merge: [],
-      controller: [],
-      chat: [],
-      global_controller: [],
-    },
-    reserved_accounts: [],
   },
   budget: { daily_usd: null, per_run_usd: null },
   model_policy: {

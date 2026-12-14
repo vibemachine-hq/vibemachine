@@ -3,9 +3,10 @@
  * windows with reset times (an elapsed window counts as empty), limited-until, nodes where logged in, allowed
  * projects — and the on-limit policy card.
  *
- * Pool order is what placement uses (SPEC §9): accounts named in config `limits.account_order` first, then priority,
- * then name. Up/down writes the whole order to the global `limits.account_order` (PATCH /config with If-Match), the
- * on-limit segmented writes `limits.on_limit` the same way. Keys: `['accounts', …]` for accounts, `['config', …]`
+ * Pool order is what placement uses (SPEC §9, VM-1728): the account's priority (lower first), then name; of usable
+ * accounts with the same priority a run takes the one with the most headroom. Up/down renumbers the priorities in the
+ * new order (PATCH /accounts/:id with If-Match, only those that change); the edit dialog sets one directly (equal
+ * priorities share the work). The on-limit segmented writes `limits.on_limit` (PATCH /config with If-Match). Keys: `['accounts', …]` for accounts, `['config', …]`
  * for the global config document (so `account.*` / `config.*` live events refresh them).
  */
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -21,7 +22,6 @@ import {
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
@@ -39,7 +39,7 @@ import { useLiveSearchParams } from '../ui/searchParams.js';
 
 export const ACCOUNTS_KEYS = {
   list: ['accounts', 'list'] as const,
-  /** The global config document (overrides + effective), for the pool order and the on-limit policy. */
+  /** The global config document (overrides + effective), for the on-limit policy. */
   config: ['config', 'global-doc'] as const,
 };
 
@@ -51,33 +51,7 @@ export const WINDOW_MS = { five_hour: 5 * 3_600_000, weekly: 7 * 86_400_000 } as
 type LimitsConfig = {
   on_limit?: OnLimit;
   wait?: { max_hours?: number; then?: string };
-  account_order?: string[];
-  /** How a run picks among its usable accounts (VM-968); the order breaks ties. */
-  account_strategy?: 'order' | 'balanced' | 'pace';
-  /** Accounts per role (VM-503): names per mode; reserved accounts serve only the modes that list them. */
-  accounts?: Record<string, string[]>;
-  reserved_accounts?: string[];
 };
-
-/** Mode keys of `limits.accounts` in display order, with labels (VM-503). */
-const ROLE_LABEL: Record<string, string> = {
-  dev: 'dev',
-  test: 'test',
-  merge: 'merge',
-  controller: 'controller',
-  global_controller: 'Controller',
-  chat: 'chat',
-};
-
-/**
- * The roles of an account (VM-503): the modes whose `limits.accounts` list names it, in display order, and whether
- * it is reserved for them (no other mode uses it).
- */
-export function accountRoles(limits: LimitsConfig, name: string): { modes: string[]; reserved: boolean } {
-  const lists = limits.accounts ?? {};
-  const modes = Object.keys(ROLE_LABEL).filter((m) => (lists[m] ?? []).includes(name));
-  return { modes, reserved: (limits.reserved_accounts ?? []).includes(name) };
-}
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -114,13 +88,27 @@ export function capacityLabel(usd: number): string {
   return usd >= 10 ? `$${Math.round(usd)}` : `$${usd.toFixed(2)}`;
 }
 
-/** Pool order (SPEC §9): named in `account_order` first (in that order), then priority, then name. */
-export function poolOrder<A extends Pick<Account, 'name' | 'priority'>>(accounts: A[], order: string[]): A[] {
-  const rank = (a: A) => {
-    const i = order.indexOf(a.name);
-    return i < 0 ? order.length : i;
-  };
-  return [...accounts].sort((a, b) => rank(a) - rank(b) || a.priority - b.priority || a.name.localeCompare(b.name));
+/** Pool order (SPEC §9, VM-1728): priority (lower first), then name — the order the master lists them in. */
+export function poolOrder<A extends Pick<Account, 'name' | 'priority'>>(accounts: A[]): A[] {
+  return [...accounts].sort((a, b) => a.priority - b.priority || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/**
+ * The priority changes of moving `name` one place up (-1) or down (+1) in the pool (VM-1728): every account gets its
+ * new position as priority, only the ones whose priority changes are listed. Empty at the edges.
+ */
+export function priorityMoves<A extends Pick<Account, 'name' | 'priority'>>(
+  pool: A[],
+  name: string,
+  dir: -1 | 1,
+): { account: A; priority: number }[] {
+  const names = pool.map((a) => a.name);
+  const next = moveName(names, name, dir);
+  if (next === names) return [];
+  return next.flatMap((n, i) => {
+    const account = pool.find((a) => a.name === n)!;
+    return account.priority === i ? [] : [{ account, priority: i }];
+  });
 }
 
 /** Names after moving `name` one place up (-1) or down (+1); unchanged at the edges. */
@@ -256,11 +244,8 @@ function useGlobalConfig() {
   });
 }
 
-/** The pool card's note on how runs pick an account (VM-968): the order alone, or a strategy with the order for ties. */
-export function strategyLabel(strategy: LimitsConfig['account_strategy']): string {
-  if (strategy === 'order') return 'in selection order';
-  return `${strategy === 'pace' ? 'by weekly pace' : 'balanced by headroom'} · order breaks ties`;
-}
+/** The pool card's note on how runs pick an account (VM-1728). */
+export const CHOICE_LABEL = 'by priority · equal priority: most headroom';
 
 function limitsOf(doc: ConfigDocument | undefined): LimitsConfig {
   return ((doc?.effective as { limits?: LimitsConfig } | undefined)?.limits ?? {}) as LimitsConfig;
@@ -275,6 +260,22 @@ function useConfigPatch() {
       void qc.invalidateQueries({ queryKey: ['config'] });
       void qc.invalidateQueries({ queryKey: ['accounts'] });
     },
+  });
+}
+
+/** Renumbers account priorities (VM-1728): one PATCH per changed account, in order; the list reloads after. */
+function useReorder() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (moves: { account: Account; priority: number }[]) => {
+      for (const m of moves) {
+        await api.ops.updateAccount(
+          { params: { id: m.account.id }, body: { priority: m.priority } },
+          { ifVersion: m.account.version },
+        );
+      }
+    },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ['accounts'] }),
   });
 }
 
@@ -295,7 +296,7 @@ export function AccountsPage() {
   const config = useGlobalConfig();
   const nodes = useNodeList();
   const projects = useProjectMap();
-  const patch = useConfigPatch();
+  const reorder = useReorder();
   const today = useTodayTokens(accounts.data);
   const now = useLimitResetNow(accounts.data);
   const [adding, setAdding] = useState(false);
@@ -322,20 +323,17 @@ export function AccountsPage() {
       </>
     );
   }
-  const limits = limitsOf(config.data);
-  const pool = poolOrder(accounts.data, limits.account_order ?? []);
+  const pool = poolOrder(accounts.data);
   const nodeNames = new Map((nodes.data ?? []).map((n: Node) => [n.id, n.name]));
   const rows = pool.map((a) => ({
     a,
     five: windowUsage(a.usage_windows.five_hour, WINDOW_MS.five_hour, now),
     week: windowUsage(a.usage_windows.weekly, WINDOW_MS.weekly, now),
   }));
-  const canMove = config.data !== undefined && !patch.isPending;
+  const canMove = !reorder.isPending;
   const move = (name: string, dir: -1 | 1) => {
-    if (!config.data) return;
-    const names = pool.map((a) => a.name);
-    const next = moveName(names, name, dir);
-    if (next !== names) patch.mutate({ limits: { account_order: next }, version: config.data.version });
+    const moves = priorityMoves(pool, name, dir);
+    if (moves.length) reorder.mutate(moves);
   };
   const ctx: RowCtx = {
     nodeNames,
@@ -346,7 +344,6 @@ export function AccountsPage() {
     now,
     today,
     rename: setRenaming,
-    roles: (name) => accountRoles(limits, name),
   };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
@@ -396,16 +393,15 @@ export function AccountsPage() {
           <CardHeader
             title="Account pool"
             right={
-              <Link
-                className="text-[12px] text-blue hover:underline"
-                to="/settings?setting=limits.account_strategy"
-                title="How a run picks among its usable accounts (Settings › Limits)"
+              <span
+                className="text-[12px] text-tx2"
+                title="A run takes the usable account of the best (lowest) priority; of several with the same priority, the one with the most headroom. Reorder with the arrows or set a priority in Edit."
               >
-                {strategyLabel(limits.account_strategy)}
-              </Link>
+                {CHOICE_LABEL}
+              </span>
             }
           />
-          {patch.error ? <Note tone="red">{patchError(patch.error)}</Note> : null}
+          {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
           <div className="max-md:hidden">
             <table className="w-full table-fixed text-left text-[13px]">
               <thead className="text-[12px] text-tx3">
@@ -459,13 +455,15 @@ type RowCtx = {
   now: number;
   today: Map<string, number | undefined>;
   rename: (a: Account) => void;
-  /** The account's roles (VM-503). */
-  roles: (name: string) => { modes: string[]; reserved: boolean };
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
-function Rank({ index }: { index: number }) {
-  return <span className="w-5 shrink-0 font-mono text-[12px] text-tx3">{index + 1}</span>;
+function Rank({ index, priority }: { index: number; priority: number }) {
+  return (
+    <span className="w-5 shrink-0 font-mono text-[12px] text-tx3" title={`priority ${priority}`}>
+      {index + 1}
+    </span>
+  );
 }
 
 /** Up/down arrows of the pool order; 44 px tap targets with a visible outline on phones (task 349). */
@@ -474,7 +472,7 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
     'inline-flex size-7 items-center justify-center rounded text-tx2 hover:bg-s3 disabled:opacity-30 max-md:size-11 max-md:rounded-md max-md:border max-md:border-bd max-md:bg-s1';
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5 max-md:gap-1.5">
-      {rank ? <Rank index={index} /> : null}
+      {rank ? <Rank index={index} priority={a.priority} /> : null}
       <button
         type="button"
         className={cls}
@@ -697,34 +695,6 @@ function AccountName({ a, ctx }: { a: Account; ctx: RowCtx }) {
       >
         {accountKindLabel(a)}
       </div>
-      <AccountRoles a={a} ctx={ctx} />
-    </div>
-  );
-}
-
-/** Role chips (VM-503): the modes that list the account under Settings › Limits, reserved marked. */
-function AccountRoles({ a, ctx }: { a: Account; ctx: RowCtx }) {
-  const { modes, reserved } = ctx.roles(a.name);
-  if (modes.length === 0 && !reserved) return null;
-  return (
-    <div className="mt-1 flex min-w-0 flex-wrap gap-1" aria-label={`Roles of ${a.name}`}>
-      {reserved ? (
-        <Pill
-          tone="yellow"
-          title={
-            modes.length
-              ? `Reserved: only ${modes.map((m) => ROLE_LABEL[m]).join(', ')} runs use it`
-              : 'Reserved, but no mode lists it: no run uses it'
-          }
-        >
-          reserved
-        </Pill>
-      ) : null}
-      {modes.map((m) => (
-        <Pill key={m} tone="blue" title={`${ROLE_LABEL[m]} runs use it (limits.accounts.${m})`}>
-          {ROLE_LABEL[m]}
-        </Pill>
-      ))}
     </div>
   );
 }
@@ -875,7 +845,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className="flex min-w-0 items-start gap-2">
         {/* As tall as the name row (its 36 px edit button), so the number sits on the name's line (VM-433). */}
         <span className="flex h-9 items-center">
-          <Rank index={index} />
+          <Rank index={index} priority={a.priority} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className={offCls(a)}>
@@ -1033,8 +1003,8 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
             </dd>
           </dl>
           <p className="text-[12px] text-tx3">
-            Global setting; projects may override it in their settings. The pool order above is saved as{' '}
-            <span className="font-mono">limits.account_order</span>.
+            Global setting; projects may override it in their settings. The pool order above is each account&rsquo;s
+            priority.
           </p>
         </div>
       )}
@@ -1046,9 +1016,9 @@ const nameField =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 font-mono text-[13px] text-tx hover:border-tx3 max-md:h-11';
 
 /**
- * Edits an account's name and colour. A rename (task VM-46): runs, projects and usage keep it (they use its id); the
- * master moves the name in `limits.account_order` of every config layer, audits `account.renamed`, and the CLI still
- * accepts the old name. The colour (task VM-348): one of the 64 palette swatches; others' colours are marked.
+ * Edits an account's name, colour, plan and priority (VM-1728: lower first; equal priorities share the work by
+ * headroom). A rename (task VM-46): runs, projects and usage keep it (they use its id); the master audits
+ * `account.renamed`, and the CLI still accepts the old name. The colour (task VM-348): one of the 64 palette swatches; others' colours are marked.
  */
 function EditAccountDialog({ account, others, onClose }: { account: Account; others: Account[]; onClose: () => void }) {
   const qc = useQueryClient();
@@ -1057,6 +1027,8 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   // '' = from the login (the provider's plan); otherwise the owner's choice (VM-970).
   const ownerPlan = account.plan_source === 'owner' ? (account.plan ?? '') : '';
   const [plan, setPlan] = useState(ownerPlan);
+  const [priority, setPriority] = useState(String(account.priority));
+  const prio = /^-?\d+$/.test(priority.trim()) ? Number(priority.trim()) : null;
   const next = name.trim();
   const save = useMutation({
     mutationFn: () =>
@@ -1067,6 +1039,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             ...(next !== account.name ? { name: next } : {}),
             ...(color !== account.color ? { color } : {}),
             ...(plan !== ownerPlan ? { plan: plan || null } : {}),
+            ...(prio !== null && prio !== account.priority ? { priority: prio } : {}),
           },
         },
         { ifVersion: account.version },
@@ -1079,7 +1052,11 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
   });
   const taken = next !== account.name && others.some((o) => o.name === next);
   const valid = next.length > 0; // like Add account: any non-empty name, unique
-  const ok = valid && !taken && (next !== account.name || color !== account.color || plan !== ownerPlan);
+  const ok =
+    valid &&
+    !taken &&
+    prio !== null &&
+    (next !== account.name || color !== account.color || plan !== ownerPlan || prio !== account.priority);
   const loginPlan = account.plan_source === 'provider' && account.plan ? planLabel(account.plan) : null;
   const choices = [...new Set([...PLAN_CHOICES[account.provider], ...(ownerPlan ? [ownerPlan] : [])])];
   const usedBy = new Map<number, string[]>();
@@ -1116,8 +1093,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
         </label>
         {next !== account.name ? (
           <p className="text-[12px] text-tx2">
-            Runs, projects and usage keep the account; the pool order follows the new name. The CLI accepts the old name
-            for a while, with a hint.
+            Runs, projects and usage keep the account. The CLI accepts the old name for a while, with a hint.
           </p>
         ) : null}
         <div className="flex flex-col gap-1.5 text-[12px] text-tx2">
@@ -1149,6 +1125,20 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             </span>
           </label>
         ) : null}
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          Priority
+          <input
+            className={nameField}
+            inputMode="numeric"
+            value={priority}
+            onChange={(e) => setPriority(e.target.value)}
+            aria-invalid={prio === null}
+          />
+          <span className="text-tx3">
+            Lower goes first: runs take the usable {account.provider} account of the lowest priority; accounts with the
+            same priority share the work, the one with the most headroom first.
+          </span>
+        </label>
         {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
         <button type="submit" hidden />
       </form>

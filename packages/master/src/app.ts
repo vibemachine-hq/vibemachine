@@ -3448,16 +3448,6 @@ export async function buildApp({
   if (nodeService && accountService) nodeService.loginReports = (nodeId, msg) => accountService.loginDone(nodeId, msg);
   // Logins a master restart cut off end as failed instead of hanging at "started" (task 290).
   if (accountService) app.addHook('onReady', async () => void accountService.failInterruptedLogins());
-  // Stored account orders name existing accounts only (task VM-120): unknown names are dropped once per start.
-  if (accountService) {
-    app.addHook('onReady', async () => {
-      try {
-        accountService.cleanAccountOrder();
-      } catch (err) {
-        app.log.warn({ err }, 'cleaning limits.account_order failed');
-      }
-    });
-  }
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));

@@ -2577,7 +2577,7 @@ export class RunService {
 
   /**
    * Moves a controller whose account is limited to another usable account (VM-1418): the start's own account choice
-   * (`limits.accounts[mode]`, `reserved_accounts`, `account_strategy`; never a limited, invalid or disallowed account)
+   * (account priority, then headroom, VM-1728; never a limited, invalid or disallowed account)
    * is checked first by a dry run; when it names another account the session is refreshed (its summary carries the
    * context into the next one), reason `moved to <account>: <old> limited until HH:MM`. False when no account can
    * take it (the caller holds the messages for the reset) or the session is already being refreshed.
@@ -3703,7 +3703,7 @@ export class RunService {
     explain: string[];
     resources: RunResources;
     overcommit: string | null;
-    /** Why the account (VM-968): the strategy and the candidates' scores; null without accounts. */
+    /** Why the account (VM-968): its priority or the candidates' scores; null without accounts. */
     accountReason: { reason: string; compared: boolean } | null;
   } {
     const { repos } = this.opts;
@@ -3751,7 +3751,7 @@ export class RunService {
       return view;
     };
     const accounts = this.opts.accounts;
-    // The account strategy's reason per node (VM-968), for the chosen node's run details.
+    // The account choice's reason per node (VM-968), for the chosen node's run details.
     const accountReasons = new Map<string, { reason: string; compared: boolean }>();
     // Accounts per role (VM-503): the global controller's sessions have a list of their own.
     const accountMode: AccountMode | undefined = runMode

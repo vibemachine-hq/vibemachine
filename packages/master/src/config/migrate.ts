@@ -21,7 +21,7 @@ import type { EventBus } from '../events/index.js';
 import { NOTICE_OK } from '../inbox/notice.js';
 
 export interface ConfigSweepDeps {
-  repos: Pick<Repositories, 'config' | 'projects' | 'inbox' | 'skills'>;
+  repos: Pick<Repositories, 'config' | 'projects' | 'inbox' | 'skills'> & Partial<Pick<Repositories, 'accounts'>>;
   events?: Pick<EventBus, 'publish'> | undefined;
   transaction: <T>(fn: () => T) => T;
   now: () => number;
@@ -114,23 +114,66 @@ function migrateControllerSkills(
   };
 }
 
+/**
+ * VM-1728: the global `limits.account_order` becomes account priorities before the layer sweep drops it — the
+ * accounts it names first, in its order, then the others by their priority and name; each account whose priority
+ * changes gets its position (0, 1, …). Names of accounts that no longer exist are skipped. A project's order cannot
+ * become global priorities: the layer sweep drops it with its note. Only the startup sweep does this (it needs the
+ * accounts table).
+ */
+function migrateAccountOrder(
+  deps: ConfigSweepDeps,
+  doc: unknown,
+): { doc: unknown; changes: ConfigLayerChange[]; apply?: () => void } {
+  const limits = (doc as { limits?: unknown } | null | undefined)?.limits;
+  if (!limits || typeof limits !== 'object' || Array.isArray(limits)) return { doc, changes: [] };
+  const order = (limits as { account_order?: unknown }).account_order;
+  if (!Array.isArray(order) || order.length === 0 || !deps.repos.accounts) return { doc, changes: [] };
+  const accounts = deps.repos.accounts;
+  const pool = accounts.list();
+  const listed = order.flatMap((n) => pool.filter((a) => a.name === n));
+  const ordered = [...new Set([...listed, ...pool])];
+  const moved = ordered.flatMap((a, i) => (a.priority === i ? [] : [{ a, i }]));
+  const set = moved.map(({ a, i }) => `${a.name} ${i}`);
+  const { account_order: _gone, ...rest } = limits as Record<string, unknown>;
+  return {
+    doc: { ...(doc as JsonObject), limits: rest },
+    apply: () => moved.forEach(({ a, i }) => accounts.update(a.id, { priority: i })),
+    changes: [
+      {
+        key: 'limits.account_order',
+        value: order,
+        use: null,
+        note:
+          `\`limits.account_order\` ${JSON.stringify(order)} → account priorities` +
+          `${set.length ? ` (${set.join(', ')})` : ' (already in that order)'}: an account's priority picks among ` +
+          'the accounts of a provider (VM-1728)',
+      },
+    ],
+  };
+}
+
 function sweepLayer(
   deps: ConfigSweepDeps,
   layer: 'global' | 'project',
   project: Project | null,
   stored: unknown,
 ): SweptLayer | null {
-  const migrated = migrateConfigLayer(stored);
+  // The global order becomes account priorities first (VM-1728): the layer migration below would only drop it.
+  const ordered = project ? { doc: stored, changes: [] } : migrateAccountOrder(deps, stored);
+  const migrated = migrateConfigLayer(ordered.doc);
   const skills = migrateControllerSkills(deps, project, migrated.doc);
   // Settings v2 (VM-1683): a group the layer sets the same for every mode keeps one default — only differences.
   const { doc, compacted } = compactModeCopies(skills.doc);
   const changes = [
+    ...ordered.changes,
     ...migrated.changes,
     ...skills.changes,
     ...compacted.map((path) => compactionChange(path, skills.doc)),
   ];
   if (changes.length === 0) return null;
   return deps.transaction(() => {
+    ordered.apply?.();
     if (project) deps.repos.projects.update(project.id, { config_overrides: doc as JsonObject });
     else deps.repos.config.put(doc as JsonObject);
     const where = project ? `project ${project.name}` : 'the global config';
