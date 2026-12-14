@@ -278,10 +278,23 @@ const foldHeading = (run: string, key: string) =>
 /** The line of a job's section that lists its failing tests (VM-1963). */
 const FAILING_TESTS = 'Failing tests: ';
 
-/** Does the task name every test (by file name and line: a bug filed by hand may leave out the directory)? */
-function covers(t: Task, tests: readonly string[]): boolean {
+/**
+ * Does the task name every test (by file name and line: a bug filed by hand may leave out the directory)? Whole
+ * identities only (VM-1967): `x.spec.ts:24` is not named by `x.spec.ts:240` nor by `my-x.spec.ts:24`.
+ */
+export function covers(t: Pick<Task, 'title' | 'description' | 'handoff'>, tests: readonly string[]): boolean {
   const text = `${t.title}\n${t.description}\n${t.handoff ?? ''}`;
-  return tests.every((id) => text.includes(id.slice(id.lastIndexOf('/') + 1)));
+  return tests.every((id) => namesTest(text, id));
+}
+
+const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Does the text name the test `file[:line]` by its file name, with the same line when it has one? */
+function namesTest(text: string, id: string): boolean {
+  const name = id.slice(id.lastIndexOf('/') + 1);
+  // After a line no more digits; after a file name no longer name (a mention with any line names the file).
+  const end = name.includes(':') ? '(?!\\d)' : '(?![\\w@-]|\\.\\w)';
+  return new RegExp(`(?<![\\w.@-])${escape(name)}${end}`).test(text);
 }
 
 /** The failing tests of the job sections a handoff carries (their `Failing tests:` lines). */
