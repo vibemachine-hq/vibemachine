@@ -941,6 +941,9 @@ export async function forwardUploadPack(
         // Held in a few MiB of memory and a temp file beyond (VM-1917), never as the whole pack in memory.
         const spool = new PackSpool(limits.spoolDir, limits.memoryBytes);
         attemptSpool = spool;
+        // A spool file that cannot be written (a full disk, VM-1971) loses bytes: this try is cut (retried while
+        // nothing went to the client), never sent short.
+        spool.onError((err) => cut(`the pack spool failed: ${err.message}`));
         // Down counts what goes to the client (VM-1797): a cut try's spooled bytes are dropped, never sent.
         const sent = (n: number) => {
           watch.view.wrote(n);
@@ -964,8 +967,14 @@ export async function forwardUploadPack(
           res.writeHead(status, out);
           // What was spooled goes first, then the rest of the answer as it comes (with backpressure).
           void spool.drainTo(res, sent).then((ok) => {
+            const failed = spool.error;
             spool.discard();
-            if (!ok || settled) return;
+            if (!ok) {
+              if (failed) cut(`the pack spool failed: ${failed.message}`);
+              else if (!res.destroyed) res.destroy();
+              return;
+            }
+            if (settled) return;
             ures.on('data', (chunk: Buffer) => sent(chunk.length));
             ures.pipe(res);
           });
@@ -980,16 +989,23 @@ export async function forwardUploadPack(
           if (timer) clearTimeout(timer);
           if (ures.readableAborted) return cut('the upstream closed the connection');
           watch.stop();
-          if (!streaming) {
+          if (streaming) {
+            done?.(ures.statusCode);
+            return settle({ kind: 'done' });
+          }
+          // Everything spooled must be on disk before the length is promised (VM-1971): a failed file is a retry.
+          void spool.finish().then((err) => {
+            if (settled) return;
+            if (err) return cut(`the pack spool failed: ${err.message}`);
             res.writeHead(status, { ...out, 'content-length': String(spool.size) });
             void spool.drainTo(res, sent).then((ok) => {
               spool.discard();
               if (ok) res.end();
               else if (!res.destroyed) res.destroy();
             });
-          }
-          done?.(ures.statusCode);
-          settle({ kind: 'done' });
+            done?.(ures.statusCode);
+            settle({ kind: 'done' });
+          });
         });
       });
       current = up;
