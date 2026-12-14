@@ -1,4 +1,7 @@
-/** Shared new/existing project fields for guided setup and the project dialog (VM-1859). */
+/**
+ * Shared project fields for guided setup and the project dialog (VM-1859): new, an existing repository, or (setup
+ * only, VM-1750) from a description — a new project whose description the first task plans from.
+ */
 import { isSshRemoteUrl, repoRemoteProblem, type SecretInput } from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { useEffect, useRef } from 'react';
@@ -19,8 +22,10 @@ export function repoNameFromUrl(url: string): string {
 }
 
 export interface FirstProjectForm {
-  source: 'new' | 'existing';
+  source: 'description' | 'new' | 'existing';
   name: string;
+  /** What the project is for (sent as its description; required for `description`). */
+  description: string;
   url: string;
   credential: SecretInput | null;
   template: string;
@@ -32,6 +37,9 @@ export function firstProjectBody(f: FirstProjectForm): { body: Record<string, un
   const name = f.name.trim();
   if (!name) return { problem: 'Name the project.' };
   const body: Record<string, unknown> = { name, ...(f.template !== 'generic' ? { template: f.template } : {}) };
+  const description = f.description.trim();
+  if (f.source === 'description' && !description) return { problem: 'Describe what the project should do.' };
+  if (description) body.description = description;
   if (f.sample) body.sample_task = true;
   if (f.source === 'existing') {
     const url = f.url.trim();
@@ -63,6 +71,7 @@ export function FirstProjectFields({
   nameHint,
   showSample = true,
   autoFocusName = false,
+  withDescription = false,
 }: {
   form: FirstProjectForm;
   setForm: (f: FirstProjectForm) => void;
@@ -71,6 +80,8 @@ export function FirstProjectFields({
   nameHint?: ReactNode;
   showSample?: boolean;
   autoFocusName?: boolean;
+  /** Offer "From a description" first (the setup wizard, VM-1750). */
+  withDescription?: boolean;
 }) {
   const templates = useTemplates();
   const sample = showSample ? (templates.data?.find((t) => t.name === form.template)?.sample_task ?? null) : null;
@@ -93,7 +104,12 @@ export function FirstProjectFields({
       <fieldset className="flex flex-wrap gap-2" aria-label="Project source">
         {(
           [
-            ['new', 'New project', 'Repositories are created for it.'],
+            ...(withDescription
+              ? ([
+                  ['description', 'From a description', 'Say what it should do; the first run plans and starts it.'],
+                ] as const)
+              : []),
+            ['new', 'New project', 'An empty repository is created for it.'],
             ['existing', 'Existing repository', 'Agents work on a repository you already have.'],
           ] as const
         ).map(([key, label, hint]) => (
@@ -132,6 +148,18 @@ export function FirstProjectFields({
         />
       </label>
       {nameHint}
+      {form.source === 'description' ? (
+        <label className="flex flex-col gap-1 text-[12px] text-tx2">
+          What should it do?
+          <textarea
+            className={`${field} h-auto min-h-[96px] py-2 max-md:h-auto`}
+            value={form.description}
+            maxLength={4000}
+            placeholder="e.g. A small web app that syncs my playlists between two music services every night."
+            onChange={(e) => edit({ description: e.target.value })}
+          />
+        </label>
+      ) : null}
       {form.source === 'existing' ? (
         <div className="flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3">
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
@@ -164,7 +192,9 @@ export function FirstProjectFields({
           )}
         </div>
       ) : null}
-      <TemplatePicker value={form.template} onChange={(template) => edit({ template })} />
+      {form.source === 'description' ? null : (
+        <TemplatePicker value={form.template} onChange={(template) => edit({ template })} />
+      )}
       {sample ? (
         <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
           <input
@@ -181,7 +211,9 @@ export function FirstProjectFields({
           </span>
         </label>
       ) : null}
-      {problem && (form.name.trim() || form.url.trim()) ? <p className="text-[12px] text-tx3">{problem}</p> : null}
+      {problem && (form.name.trim() || form.url.trim() || form.description.trim()) ? (
+        <p className="text-[12px] text-tx3">{problem}</p>
+      ) : null}
     </>
   );
 }

@@ -2,31 +2,28 @@
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@vibem/shared';
 import { loginConfirmed } from './AccountLogins.js';
-import { canStartFirstRun, checklistSteps, progressText } from './FirstRunChecklist.js';
+import { checklistSteps, progressText } from './FirstRunChecklist.js';
 
-describe('first-run checklist (VM-1657)', () => {
+describe('first-run checklist mirrors the wizard (VM-1657, VM-1750)', () => {
   const none = { accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
-  it('walks account → project → task → first run with a progress line', () => {
+  it('walks code and password → account → project → task → ready check and first run', () => {
     const empty = checklistSteps(none);
     expect(empty.map((s) => [s.key, s.done])).toEqual([
+      ['setup', true],
       ['account', false],
       ['project', false],
       ['task', false],
       ['run', false],
     ]);
-    expect(progressText(empty)).toBe('0 of 4 done');
+    expect(progressText(empty)).toBe('1 of 5 done');
     const ready = checklistSteps({ ...none, accounts: 1, project: { name: 'Sync Music' }, tasks: 1 });
-    expect(progressText(ready)).toBe('3 of 4 done');
-    expect(ready[1]!.note).toBe('Sync Music');
-    expect(ready[2]!.note).toBe('1 in Sync Music');
-  });
-  it('offers Start the first run once account, project and task exist and nothing runs', () => {
-    const ready = { ...none, accounts: 1, project: { name: 'A' }, tasks: 2 };
-    expect(canStartFirstRun(checklistSteps(ready), false)).toBe(true);
-    expect(canStartFirstRun(checklistSteps({ ...ready, running: true }), true)).toBe(false);
-    expect(checklistSteps({ ...ready, running: true })[3]!.note).toBe('running…');
-    expect(canStartFirstRun(checklistSteps({ ...ready, tasks: 0 }), false)).toBe(false);
-    expect(canStartFirstRun(checklistSteps({ ...ready, firstRun: true }), false)).toBe(false);
+    expect(progressText(ready)).toBe('4 of 5 done');
+    expect(ready[2]!.note).toBe('Sync Music');
+    expect(ready[3]!.note).toBe('1 in Sync Music');
+    expect(checklistSteps({ ...none, running: true })[4]!.note).toBe('running…');
+    expect(
+      progressText(checklistSteps({ ...none, accounts: 1, project: { name: 'A' }, tasks: 1, firstRun: true })),
+    ).toBe('5 of 5 done');
   });
 });
 
@@ -43,8 +40,8 @@ describe('only confirmed logins count (VM-1855)', () => {
   });
   it('the account step stays open with "Login not finished" for an unconfirmed account', () => {
     const none = { accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
-    const step = checklistSteps({ ...none, pending: 'codex-main' })[0]!;
+    const step = checklistSteps({ ...none, pending: 'codex-main' })[1]!;
     expect(step).toMatchObject({ done: false, note: 'Login not finished: codex-main' });
-    expect(checklistSteps({ ...none, accounts: 1, pending: 'codex-main' })[0]!.note).not.toContain('Login');
+    expect(checklistSteps({ ...none, accounts: 1, pending: 'codex-main' })[1]!.note).not.toContain('Login');
   });
 });

@@ -254,6 +254,7 @@ describe('new project dialog from the first-run checklist (VM-1859)', () => {
 
     const existing: FirstProjectForm = {
       source: 'existing',
+      description: '',
       name: 'Shop',
       url: 'https://git.example.com/team/shop.git',
       credential: null,

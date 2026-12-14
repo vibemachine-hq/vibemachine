@@ -1,28 +1,21 @@
 /**
- * First-run setup wizard (task 379, artboards SetupWizard / SetupPhone): setup code → owner password → tools every
- * node preinstalls → git provider, then one `POST /auth/setup {password, setup_code, tools, git}`. The catalog, the
- * default list, the deploy-time git provider and the choices come from the public `GET /auth/setup` (only before
- * setup). The git step (task VM-44) offers the built-in server, a Gitea instance (URL, owner, admin token pasted into
- * the vault, "Test connection" with capability badges via `POST /auth/setup/git-test`) or a generic remote host; the
- * choice becomes the default for new projects; "Decide later" keeps the deploy-time one. A wrong code sends the owner
- * back to step 1. Desktop: a step row; phone: "1 / 6" with progress dashes and a pinned Continue.
- * Guided first run (VM-1657): after the setup request the owner is signed in and the wizard goes on with steps 5–6,
- * both skippable — an AI account (the Accounts page's add dialog and its login flows) and the first project (new, or an
- * existing repository URL with its credential; optionally the template's sample task). A session flag keeps the wizard
- * open across a reload until it is finished or skipped; the dashboard checklist takes over from there.
+ * First-run setup wizard, onboarding v2 (VM-1750, proposal VM-1749 "install to first run in about 5 minutes"): five
+ * screens from the first open to the first run, every one after the first skippable with a default.
+ * 1. Setup code and owner password on one screen, with the first-run defaults (VM-1658: the browser's time zone, this
+ *    address, the scheduler); one `POST /auth/setup` signs the owner in. Tools (the recommended list, installed in the
+ *    background) and the git provider (the one the installer set, the built-in server by default) are not asked:
+ *    Settings › Tools and Integrations change them later.
+ * 2. AI account: the Accounts page's add dialog and its login flows; only a confirmed login counts (VM-1855).
+ * 3. First project: from a description, new and empty, or an existing repository (URL and credential).
+ * 4. First task: one line, prefilled with the template's sample task (or "plan and build" for a description).
+ * 5. Ready check (`ReadyCheck`): what the first run still needs, each with a fix, and **Start the first run** at once.
+ * A session flag keeps the wizard open across a reload until it is finished or skipped; the dashboard checklist
+ * mirrors the same steps afterwards. Desktop: a step row; phone: "1 / 5" with progress dashes and a pinned Continue.
  */
-import {
-  type Account,
-  type AuthMe,
-  type AuthSetupInfo,
-  type GitProviderInfo,
-  type Project,
-  type SecretInput,
-  type SetupGitChoice,
-} from '@vibem/shared';
+import { type Account, type AuthMe, type AuthSetupInfo, type Project, type Run, type Task } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { AddAccountDialog } from '../pages/AccountAdd.js';
 import { loginConfirmed } from '../pages/AccountLogins.js';
@@ -30,67 +23,36 @@ import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { FinishLoginDialog } from '../pages/FirstRunChecklist.js';
 import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
 import { FirstProjectFields, firstProjectBody, type FirstProjectForm } from '../pages/FirstProjectFields.js';
-import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
+import { ReadyCheck } from '../pages/ReadyCheck.js';
+import { useTemplates } from '../pages/templates/Templates.js';
 import { Logo } from '../shell/Logo.js';
-import { SecretField } from '../ui/SecretField.js';
-
-type Tool = AuthSetupInfo['tools'][number];
-export type Preset = 'recommended' | 'minimal' | 'none' | 'custom';
 
 export const SETUP_INFO_KEY = ['auth', 'setup'] as const;
 const ME_KEY = ['auth', 'me'] as const;
-const STEPS = [
-  'Setup code',
-  'Owner password',
-  'Tools to preinstall',
-  'Git provider',
-  'AI account',
-  'First project',
-] as const;
-/** The step that sends the setup request; the steps after it run signed in (VM-1657). */
-const SETUP_STEP = 3;
-const ACCOUNT_STEP = SETUP_STEP + 1;
+export const STEPS = ['Code and password', 'AI account', 'First project', 'First task', 'Ready check'] as const;
+/** The step that sends the setup request; the steps after it run signed in. */
+const SETUP_STEP = 0;
+const ACCOUNT_STEP = 1;
+const PROJECT_STEP = 2;
+const TASK_STEP = 3;
+const READY_STEP = 4;
 
-/**
- * How the stepper marks step `i` while on `step` (VM-1855): the code is only `entered` (the server checks it at the
- * finish), a skipped step — or the AI account step left without a confirmed login — is `skipped`, never `done`.
- */
-export function stepMark(i: number, step: number, skipped: ReadonlySet<number>): 'entered' | 'done' | 'skipped' | null {
+/** How the stepper marks step `i` while on `step` (VM-1855): a skipped step is `skipped`, never `done`. */
+export function stepMark(i: number, step: number, skipped: ReadonlySet<number>): 'done' | 'skipped' | null {
   if (i >= step) return null;
-  if (i === 0) return 'entered';
   return skipped.has(i) ? 'skipped' : 'done';
 }
 
-/** Session flag (VM-1657): setup is done, the guided steps 5–6 are still open. */
+/** Session flag: setup is done, the guided steps are still open (VM-1657). */
 export const GUIDED_KEY = 'vm-guided-setup';
-export function guidedPending(): boolean {
-  try {
-    return sessionStorage.getItem(GUIDED_KEY) === '1';
-  } catch {
-    return false;
-  }
-}
-function setGuided(on: boolean): void {
-  try {
-    if (on) sessionStorage.setItem(GUIDED_KEY, '1');
-    else sessionStorage.removeItem(GUIDED_KEY);
-  } catch {
-    // No session storage: the guided steps end with a reload.
-  }
-}
+/** Where the guided steps are (VM-1750): the step, the project and task created so far, the skipped steps. */
+export const GUIDED_STATE_KEY = 'vm-guided-state';
 
-/**
- * The setup steps entered so far (VM-1858): a reload or a phone switching apps keeps them for this tab. Never the
- * password, never a token; dropped once setup succeeded.
- */
-export const DRAFT_KEY = 'vm-setup-draft';
-export interface SetupDraft {
+export interface GuidedState {
   step: number;
-  code: string;
-  tools: string[] | null;
-  pick: GitPick | null;
-  gitea: { url: string; owner: string };
-  defaults: SetupDefaults | null;
+  project: Pick<Project, 'id' | 'slug' | 'name'> | null;
+  task: Pick<Task, 'id' | 'key' | 'title'> | null;
+  skipped: number[];
 }
 
 function draftStorage(): Storage | null {
@@ -101,24 +63,69 @@ function draftStorage(): Storage | null {
   }
 }
 
+export function guidedPending(storage: Storage | null = draftStorage()): boolean {
+  try {
+    return storage?.getItem(GUIDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setGuided(on: boolean, storage: Storage | null = draftStorage()): void {
+  try {
+    if (on) storage?.setItem(GUIDED_KEY, '1');
+    else {
+      storage?.removeItem(GUIDED_KEY);
+      storage?.removeItem(GUIDED_STATE_KEY);
+    }
+  } catch {
+    // No session storage: the guided steps end with a reload.
+  }
+}
+
+/** The guided state saved for this tab, or the start (the AI account step). */
+export function loadGuided(storage: Storage | null = draftStorage()): GuidedState {
+  const start: GuidedState = { step: ACCOUNT_STEP, project: null, task: null, skipped: [] };
+  try {
+    const raw = storage?.getItem(GUIDED_STATE_KEY);
+    if (!raw) return start;
+    const g = JSON.parse(raw) as Partial<GuidedState>;
+    const step = typeof g.step === 'number' ? Math.max(ACCOUNT_STEP, Math.min(READY_STEP, g.step)) : ACCOUNT_STEP;
+    const project = g.project && typeof g.project.id === 'string' ? g.project : null;
+    const task = project && g.task && typeof g.task.id === 'string' ? g.task : null;
+    const skipped = Array.isArray(g.skipped) ? g.skipped.filter((n): n is number => typeof n === 'number') : [];
+    return { step, project, task, skipped };
+  } catch {
+    return start;
+  }
+}
+
+export function saveGuided(state: GuidedState, storage: Storage | null = draftStorage()): void {
+  try {
+    storage?.setItem(GUIDED_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // No session storage: a reload starts the guided steps over.
+  }
+}
+
+/**
+ * The setup screen entered so far (VM-1858): a reload or a phone switching apps keeps the code and the defaults for
+ * this tab. Never the password; dropped once setup succeeded.
+ */
+export const DRAFT_KEY = 'vm-setup-draft';
+export interface SetupDraft {
+  code: string;
+  defaults: SetupDefaults | null;
+}
+
 /** The saved draft, or null (none, unreadable, another shape). */
 export function loadDraft(storage: Storage | null = draftStorage()): SetupDraft | null {
   try {
     const raw = storage?.getItem(DRAFT_KEY);
     if (!raw) return null;
     const d = JSON.parse(raw) as Partial<SetupDraft>;
-    if (typeof d.step !== 'number' || typeof d.code !== 'string') return null;
-    return {
-      step: d.step,
-      code: d.code,
-      tools: Array.isArray(d.tools) ? d.tools.filter((t): t is string => typeof t === 'string') : null,
-      pick: typeof d.pick === 'string' ? (d.pick as GitPick) : null,
-      gitea: {
-        url: typeof d.gitea?.url === 'string' ? d.gitea.url : '',
-        owner: typeof d.gitea?.owner === 'string' ? d.gitea.owner : '',
-      },
-      defaults: d.defaults && typeof d.defaults === 'object' ? d.defaults : null,
-    };
+    if (typeof d.code !== 'string') return null;
+    return { code: d.code, defaults: d.defaults && typeof d.defaults === 'object' ? d.defaults : null };
   } catch {
     return null;
   }
@@ -131,15 +138,6 @@ export function saveDraft(draft: SetupDraft | null, storage: Storage | null = dr
   } catch {
     // No session storage: a reload starts over.
   }
-}
-
-/**
- * The step a restored draft opens on: the password is never kept, so anything past the password step comes back on
- * it (with the code and every choice in place).
- */
-export function draftStep(draft: SetupDraft | null): number {
-  if (!draft) return 0;
-  return Math.max(0, Math.min(draft.step, 1));
 }
 
 /** First-run defaults (VM-1658): the browser's time zone, the address the wizard was opened at, the scheduler. */
@@ -192,66 +190,27 @@ export function setupDefaultsBody(d: SetupDefaults): {
   };
 }
 
+/** The first task's title and description for a new project (step 4's prefill). */
+export function firstTaskPrefill(
+  form: Pick<FirstProjectForm, 'source' | 'description' | 'name'>,
+  sample: { title: string; description: string } | null,
+): { title: string; description: string } {
+  if (form.source === 'description') {
+    return {
+      title: `Plan ${form.name.trim() || 'the project'} and build its first step`,
+      description:
+        `${form.description.trim()}\n\nRead this description, build the smallest useful first step, and file the ` +
+        'rest of the work as tasks.',
+    };
+  }
+  if (sample) return sample;
+  return {
+    title: 'Add a README that says what this project is for',
+    description: 'Write a short README: what the project does, how to run it, and how to work on it.',
+  };
+}
+
 const PASSWORD_MIN = 8;
-
-const PRESET_LABELS: Record<Preset, string> = {
-  recommended: 'Recommended',
-  minimal: 'Minimal (agents only)',
-  none: 'None',
-  custom: 'Custom',
-};
-
-/** The tool names a preset selects (`custom` keeps the current selection). */
-export function presetTools(preset: Preset, tools: readonly Tool[], current: readonly string[]): string[] {
-  if (preset === 'recommended') return tools.filter((t) => t.recommended).map((t) => t.name);
-  if (preset === 'minimal') return tools.filter((t) => t.recommended && t.category === 'agent').map((t) => t.name);
-  if (preset === 'none') return [];
-  return [...current];
-}
-
-/** Which preset a selection equals (else `custom`). */
-export function presetOf(selected: readonly string[], tools: readonly Tool[]): Preset {
-  const same = (a: readonly string[]) => a.length === selected.length && a.every((n) => selected.includes(n));
-  for (const p of ['recommended', 'minimal', 'none'] as const) if (same(presetTools(p, tools, []))) return p;
-  return 'custom';
-}
-
-/** `≈ 1.3 GB` / `≈ 420 MB` of the selected tools per node. */
-export function sizeLabel(selected: readonly string[], tools: readonly Tool[]): string {
-  const mb = tools.filter((t) => selected.includes(t.name)).reduce((s, t) => s + t.size_mb, 0);
-  return mb >= 1000 ? `≈ ${(mb / 1024).toFixed(1)} GB` : `≈ ${Math.round(mb)} MB`;
-}
-
-const GIT_LABELS: Record<string, string> = {
-  builtin: 'Built-in git server',
-  gitea: 'Gitea',
-  none: 'Generic remote host',
-};
-
-/** The wizard's git choice: one of the master's choices, or `keep` = decide later (the deploy-time provider). */
-export type GitPick = SetupGitChoice['kind'] | 'keep';
-
-export interface GiteaForm {
-  url: string;
-  owner: string;
-  token: SecretInput | null;
-}
-
-/** The `git` of the setup body for a pick (undefined = keep), or a reason it cannot be sent yet. */
-export function setupGitChoice(pick: GitPick, form: GiteaForm): SetupGitChoice | undefined | { problem: string } {
-  if (pick === 'keep') return undefined;
-  if (pick !== 'gitea') return { kind: pick };
-  const url = form.url.trim();
-  const problem = providerUrlProblem(url);
-  if (problem) return { problem };
-  const token = form.token && typeof form.token === 'object' && 'value' in form.token ? form.token.value.trim() : '';
-  if (!token) return { problem: 'Paste the admin token.' };
-  return { kind: 'gitea', url, token, ...(form.owner.trim() ? { owner: form.owner.trim() } : {}) };
-}
-
-function isProblem(c: ReturnType<typeof setupGitChoice>): c is { problem: string } {
-  return c !== undefined && 'problem' in c;
-}
 
 const field =
   'h-9 w-full rounded-md border border-bd bg-s1 px-3 text-tx placeholder:text-tx3 max-md:h-12 max-md:text-[15px]';
@@ -265,11 +224,11 @@ export function SetupWizard({
   onGuided,
   onDone,
 }: {
-  /** Setup is done: start at the guided steps (VM-1657). */
+  /** Setup is done: continue with the guided steps where this tab left them. */
   resume?: boolean;
-  /** The setup request succeeded: the gate keeps the wizard for steps 5–6. */
+  /** The setup request succeeded: the gate keeps the wizard for the guided steps. */
   onGuided?: () => void;
-  /** Steps 5–6 finished or skipped. */
+  /** The guided steps finished or were skipped (the page's address may have been set to where to go). */
   onDone?: () => void;
 } = {}) {
   const client = useQueryClient();
@@ -280,10 +239,12 @@ export function SetupWizard({
     retry: 1,
     enabled: !resume,
   });
-  // A reload before the setup request keeps what was entered (VM-1858).
+  const templates = useTemplates();
+  // A reload before the setup request keeps what was entered (VM-1858); after it, where the guided steps were.
   const [draft] = useState(() => (resume ? null : loadDraft()));
-  const [step, setStep] = useState(resume ? SETUP_STEP + 1 : draftStep(draft));
-  const [skipped, setSkipped] = useState<ReadonlySet<number>>(() => new Set());
+  const [guided] = useState(() => (resume ? loadGuided() : null));
+  const [step, setStep] = useState(guided?.step ?? SETUP_STEP);
+  const [skipped, setSkipped] = useState<ReadonlySet<number>>(() => new Set(guided?.skipped ?? []));
   const markSkipped = (i: number, on: boolean) =>
     setSkipped((prev) => {
       const next = new Set(prev);
@@ -291,17 +252,27 @@ export function SetupWizard({
       else next.delete(i);
       return next;
     });
-  const [project, setProject] = useState<FirstProjectForm>({
+  const [project, setProject] = useState<GuidedState['project']>(guided?.project ?? null);
+  const [task, setTask] = useState<GuidedState['task']>(guided?.task ?? null);
+  useEffect(() => {
+    if (step > SETUP_STEP) saveGuided({ step, project, task, skipped: [...skipped] });
+  }, [step, project, task, skipped]);
+  const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
     name: '',
+    description: '',
     url: '',
     credential: null,
     template: 'generic',
-    sample: true,
+    sample: false,
   });
-  const projectBody = firstProjectBody(project);
-  const finish = () => {
+  const projectBody = firstProjectBody(form);
+  const [taskTitle, setTaskTitle] = useState('');
+  const [taskDescription, setTaskDescription] = useState('');
+  /** Ends the guided steps; `to` = the address the app opens at (a run, a fix page), else where it was. */
+  const finish = (to?: string) => {
     setGuided(false);
+    if (to && typeof window !== 'undefined') window.history.replaceState(null, '', to);
     // The setup answer seeded `/auth/me` without `first_run` (VM-1678): fetch it again, so the dashboard's first-run
     // checklist shows right away instead of after the cache's minute.
     void client.invalidateQueries({ queryKey: ME_KEY });
@@ -310,57 +281,55 @@ export function SetupWizard({
   const createProject = useMutation({
     mutationFn: () =>
       api.ops.createProject({ body: ('body' in projectBody ? projectBody.body : {}) as never }) as Promise<Project>,
-    onSuccess: () => {
+    onSuccess: (p) => {
       void client.invalidateQueries({ queryKey: ['projects'] });
-      finish();
+      setProject({ id: p.id, slug: p.slug, name: p.name });
+      const sample = templates.data?.find((t) => t.name === form.template)?.sample_task ?? null;
+      const prefill = firstTaskPrefill(form, sample);
+      setTaskTitle(prefill.title);
+      setTaskDescription(prefill.description);
+      markSkipped(PROJECT_STEP, false);
+      setStep(TASK_STEP);
+    },
+  });
+  const createTask = useMutation({
+    mutationFn: () =>
+      api.ops.createTask({
+        params: { id: project!.id },
+        body: {
+          title: taskTitle.trim(),
+          ...(taskDescription ? { description: taskDescription } : {}),
+          status: 'ready',
+        },
+      }) as Promise<Task>,
+    onSuccess: (t) => {
+      void client.invalidateQueries({ queryKey: ['tasks'] });
+      setTask({ id: t.id, key: t.key, title: t.title });
+      markSkipped(TASK_STEP, false);
+      setStep(READY_STEP);
     },
   });
   const [code, setCode] = useState(draft?.code ?? '');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
-  const [selected, setSelected] = useState<string[] | null>(draft?.tools ?? null);
-  const tools = info.data?.tools ?? [];
-  const chosen = selected ?? info.data?.default_tools ?? [];
-  const choices = info.data?.git.choices ?? [];
-  const deployed = info.data?.git.provider ?? 'builtin';
-  const [pick, setPick] = useState<GitPick | null>(draft?.pick ?? null);
-  // Default: the deploy-time provider when it can be chosen, else the built-in server (task VM-44).
-  const gitPick: GitPick =
-    pick ??
-    ((choices as string[]).includes(deployed)
-      ? (deployed as GitPick)
-      : choices.includes('builtin')
-        ? 'builtin'
-        : 'keep');
-  const [gitea, setGitea] = useState<GiteaForm>({ ...(draft?.gitea ?? { url: '', owner: '' }), token: null });
   const [defaults, setDefaults] = useState<SetupDefaults>(() => draft?.defaults ?? browserDefaults());
   useEffect(() => {
-    if (step > SETUP_STEP) return;
-    saveDraft({ step, code, tools: selected, pick, gitea: { url: gitea.url, owner: gitea.owner }, defaults });
-  }, [step, code, selected, pick, gitea.url, gitea.owner, defaults]);
+    if (step === SETUP_STEP && !resume) saveDraft({ code, defaults });
+  }, [step, code, defaults, resume]);
   const defaultsProblem = setupDefaultsProblem(defaults);
-  const gitChoice = setupGitChoice(gitPick, gitea);
   const setup = useMutation({
     mutationFn: () =>
       api.ops.authSetup({
-        body: {
-          password,
-          setup_code: code,
-          ...(info.data ? { tools: chosen } : {}),
-          ...(gitChoice && !isProblem(gitChoice) ? { git: gitChoice } : {}),
-          ...setupDefaultsBody(defaults),
-        },
+        // No tools and no git choice (VM-1750): the master's recommended list and the installer's provider stay.
+        body: { password, setup_code: code, ...setupDefaultsBody(defaults) },
       }) as Promise<AuthMe>,
     onSuccess: (me) => {
-      // Signed in: the guided steps follow (VM-1657); the gate keeps the wizard while the flag is set.
+      // Signed in: the guided steps follow; the gate keeps the wizard while the flag is set.
       saveDraft(null);
       setGuided(true);
       onGuided?.();
-      setStep(SETUP_STEP + 1);
+      setStep(ACCOUNT_STEP);
       client.setQueryData(ME_KEY, me);
-    },
-    onError: (err) => {
-      if (isCodeError(err)) setStep(0);
     },
   });
   const wizardAccounts = useQuery({
@@ -371,37 +340,56 @@ export function SetupWizard({
   const accountsConfirmed = (wizardAccounts.data ?? []).some(loginConfirmed);
   const short = password !== '' && password.length < PASSWORD_MIN;
   const mismatch = repeat !== '' && repeat !== password;
-  const canContinue = [
-    code.replace(/[\s-]/g, '').length > 0,
-    password.length >= PASSWORD_MIN && repeat === password,
-    true,
-    !setup.isPending && !isProblem(gitChoice) && defaultsProblem === null,
-    true,
-    !createProject.isPending && !('problem' in projectBody),
-  ][step]!;
+  const busy = setup.isPending || createProject.isPending || createTask.isPending;
+  const canContinue =
+    !busy &&
+    [
+      code.replace(/[\s-]/g, '').length > 0 &&
+        password.length >= PASSWORD_MIN &&
+        repeat === password &&
+        defaultsProblem === null,
+      true,
+      project !== null || !('problem' in projectBody),
+      project !== null && taskTitle.trim().length > 0,
+      false,
+    ][step]!;
   const next = (e: FormEvent) => {
     e.preventDefault();
     if (!canContinue) return;
     if (step === SETUP_STEP) setup.mutate();
-    else if (step === STEPS.length - 1) createProject.mutate();
+    else if (step === PROJECT_STEP && !project) createProject.mutate();
+    else if (step === TASK_STEP && !task) createTask.mutate();
     else {
-      setup.reset();
       // Continue on the AI account step without a confirmed login counts as skipped, not done (VM-1855).
       if (step === ACCOUNT_STEP) markSkipped(step, !accountsConfirmed);
-      setStep(step + 1);
+      setStep(step === PROJECT_STEP && task ? READY_STEP : step + 1);
     }
+  };
+  const skip = () => {
+    if (step === READY_STEP) return finish();
+    markSkipped(step, true);
+    // No project: no task either, the ready check names both.
+    if (step === PROJECT_STEP && !project) {
+      markSkipped(TASK_STEP, true);
+      return setStep(READY_STEP);
+    }
+    setStep(step + 1);
   };
   const continueLabel =
     step === SETUP_STEP
       ? setup.isPending
         ? 'Setting up…'
-        : 'Finish setup and sign in'
-      : step === STEPS.length - 1
+        : 'Set up and sign in'
+      : step === PROJECT_STEP && !project
         ? createProject.isPending
           ? 'Creating…'
-          : 'Create project and finish'
-        : `Continue — ${STEPS[step + 1]!.toLowerCase()}`;
-  const guided = step > SETUP_STEP;
+          : 'Create project'
+        : step === TASK_STEP && !task
+          ? createTask.isPending
+            ? 'Adding…'
+            : 'Add task'
+          : `Continue — ${STEPS[step + 1]!.toLowerCase()}`;
+  const error = setup.error ?? createProject.error ?? createTask.error;
 
   return (
     <main className="flex min-h-full flex-col items-center bg-bg px-4 py-7 max-md:px-0 max-md:py-0">
@@ -421,102 +409,104 @@ export function SetupWizard({
           <Stepper step={step} skipped={skipped} />
         </header>
         <section aria-label={STEPS[step]} className="flex flex-1 flex-col gap-3 px-6 py-5 max-md:px-4">
-          {step === 0 ? (
-            <CodeStep
-              code={code}
-              setCode={setCode}
-              error={setup.isError && isCodeError(setup.error)}
-              installKind={info.data?.install_kind ?? null}
-            />
-          ) : step === 1 ? (
-            <PasswordStep
-              password={password}
-              setPassword={setPassword}
-              repeat={repeat}
-              setRepeat={setRepeat}
-              short={short}
-              mismatch={mismatch}
-              restored={(draft?.step ?? 0) > 1 && password === ''}
-            />
-          ) : step === 2 ? (
-            info.data ? (
-              <ToolsStep tools={tools} selected={chosen} onChange={setSelected} />
-            ) : (
-              <p className="text-tx2">
-                {info.isPending
-                  ? 'Loading the tool catalog…'
-                  : 'The tool catalog is not available; nodes install the recommended tools. Change it later in Settings › Tools.'}
+          {step === SETUP_STEP ? (
+            <>
+              <CodeStep
+                code={code}
+                setCode={setCode}
+                error={setup.isError && isCodeError(setup.error)}
+                installKind={info.data?.install_kind ?? null}
+              />
+              <PasswordStep
+                password={password}
+                setPassword={setPassword}
+                repeat={repeat}
+                setRepeat={setRepeat}
+                short={short}
+                mismatch={mismatch}
+                restored={draft !== null && draft.code !== '' && password === ''}
+              />
+              <DefaultsFields
+                value={defaults}
+                scheduler={defaults.scheduler ?? info.data?.scheduler ?? 'on'}
+                onChange={setDefaults}
+                problem={defaultsProblem}
+              />
+              <p className="text-[12px] text-tx3" data-testid="setup-deferred">
+                Later, with defaults: the recommended tools install on every node in the background (Settings › Tools),
+                new projects keep their repositories on {gitLabel(info.data?.git.provider)} (Integrations adds GitHub,
+                Gitea and others), and notifications are offered after the first run.
               </p>
-            )
-          ) : step === SETUP_STEP + 1 ? (
+            </>
+          ) : step === ACCOUNT_STEP ? (
             <AccountStep />
-          ) : step === SETUP_STEP + 2 ? (
-            <FirstProjectFields
-              form={project}
-              setForm={setProject}
-              problem={'problem' in projectBody ? projectBody.problem : null}
+          ) : step === PROJECT_STEP ? (
+            project ? (
+              <>
+                <h2 className="text-[16px] font-[650]">First project</h2>
+                <p className="text-tx2">
+                  <b className="font-semibold">{project.name}</b> is created.
+                </p>
+              </>
+            ) : (
+              <FirstProjectFields
+                form={form}
+                setForm={setForm}
+                problem={'problem' in projectBody ? projectBody.problem : null}
+                showSample={false}
+                withDescription
+              />
+            )
+          ) : step === TASK_STEP ? (
+            <TaskStep
+              project={project}
+              title={task ? task.title : taskTitle}
+              setTitle={setTaskTitle}
+              added={task !== null}
             />
           ) : (
-            <GitStep
-              provider={deployed}
-              choices={choices}
-              pick={gitPick}
-              setPick={setPick}
-              gitea={gitea}
-              setGitea={setGitea}
-              code={code}
-              problem={isProblem(gitChoice) ? gitChoice.problem : null}
-              tools={chosen.length}
-            />
+            <>
+              <h2 className="text-[16px] font-[650]">Ready check</h2>
+              <p className="text-tx2">
+                What the first run needs. Fix what is missing here, or finish now: the dashboard keeps this checklist.
+              </p>
+              <ReadyCheck
+                project={project}
+                task={task}
+                onStep={(s) => setStep(s === 'account' ? ACCOUNT_STEP : s === 'project' ? PROJECT_STEP : TASK_STEP)}
+                onLink={(href) => finish(href)}
+                onStarted={(run: Run, p) => finish(`/projects/${encodeURIComponent(p.slug)}/runs/${run.id}`)}
+              />
+            </>
           )}
-          {step === SETUP_STEP ? (
-            <DefaultsFields
-              value={defaults}
-              scheduler={defaults.scheduler ?? info.data?.scheduler ?? 'on'}
-              onChange={setDefaults}
-              problem={defaultsProblem}
-            />
-          ) : null}
-          {createProject.isError ? (
+          {error && !(setup.error && isCodeError(setup.error)) ? (
             <p role="alert" className="text-red">
-              {errorMessage(createProject.error)}
-            </p>
-          ) : null}
-          {setup.isError && !isCodeError(setup.error) ? (
-            <p role="alert" className="text-red">
-              {setupError(setup.error)}
+              {setup.error ? setupError(setup.error) : errorMessage(error)}
             </p>
           ) : null}
         </section>
         <footer className="sticky bottom-0 flex items-center gap-3 border-t border-bd bg-s1 px-6 py-3 max-md:flex-col-reverse max-md:items-stretch max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
-          {step > 0 && step !== SETUP_STEP + 1 ? (
+          {step > ACCOUNT_STEP ? (
             <button
               type="button"
               className={secondary}
-              onClick={() => setStep(step - 1)}
-              disabled={setup.isPending || createProject.isPending}
+              onClick={() => setStep(step === READY_STEP && !project ? PROJECT_STEP : step - 1)}
+              disabled={busy}
             >
               Back
             </button>
           ) : null}
           <p className="flex-1 text-[12px] text-tx3 max-md:hidden">{FOOTNOTES[step]}</p>
-          {guided ? (
-            <button
-              type="button"
-              className={secondary}
-              disabled={createProject.isPending}
-              onClick={() => {
-                if (step === STEPS.length - 1) return finish();
-                markSkipped(step, true);
-                setStep(step + 1);
-              }}
-            >
-              {step === STEPS.length - 1 ? 'Skip and finish' : 'Skip'}
+          {step > SETUP_STEP ? (
+            <button type="button" className={secondary} disabled={busy} onClick={skip}>
+              {step === READY_STEP ? 'Finish later' : 'Skip'}
             </button>
           ) : null}
-          <button type="submit" className={primary} disabled={!canContinue}>
-            {continueLabel}
-          </button>
+          {step === READY_STEP ? null : (
+            <button type="submit" className={primary} disabled={!canContinue}>
+              {continueLabel}
+            </button>
+          )}
         </footer>
       </form>
     </main>
@@ -525,12 +515,21 @@ export function SetupWizard({
 
 const FOOTNOTES = [
   'A new code is printed on every start until setup is done.',
-  'You can change it later in Settings › Security.',
-  'Nodes never ask: they receive this list from the master on join.',
-  'One request sets everything; you are signed in afterwards.',
   'Optional: add more accounts later in Settings › Accounts.',
-  'Optional: the dashboard checklist picks up from here.',
+  'Optional: the built-in git server keeps a new project’s repositories.',
+  'Optional: anything else goes on the board later.',
+  'The dashboard keeps this checklist until the first run reaches review.',
 ] as const;
+
+const GIT_LABELS: Record<string, string> = {
+  builtin: 'the built-in git server',
+  gitea: 'the Gitea the installer set',
+  none: 'their own remote hosts',
+};
+
+function gitLabel(provider: string | undefined): string {
+  return GIT_LABELS[provider ?? 'builtin'] ?? provider ?? GIT_LABELS.builtin!;
+}
 
 function isCodeError(err: unknown): boolean {
   return /setup.code|forbidden/i.test(errorMessage(err));
@@ -550,12 +549,9 @@ function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number>
         {STEPS.map((s, i) => {
           const mark = stepMark(i, step, skipped);
           return (
-            // The code is only checked by the server at Finish, so step 1 gets no ✓ before that (task 398).
             <li
               key={s}
-              title={
-                mark === 'entered' ? 'The code is checked when you finish' : mark === 'skipped' ? 'Skipped' : undefined
-              }
+              title={mark === 'skipped' ? 'Skipped' : undefined}
               aria-current={i === step ? 'step' : undefined}
               className={`flex items-center gap-2 text-[13px] ${i === step ? 'font-semibold text-tx' : mark === 'done' ? 'text-tx2' : 'text-tx3'}`}
             >
@@ -565,11 +561,9 @@ function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number>
                     ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
                     : i === step
                       ? 'bg-ac text-ac-tx'
-                      : mark === 'entered'
-                        ? 'border border-bd text-tx2'
-                        : mark === 'skipped'
-                          ? 'border border-dashed border-bd text-tx3'
-                          : 'border border-bd'
+                      : mark === 'skipped'
+                        ? 'border border-dashed border-bd text-tx3'
+                        : 'border border-bd'
                 }`}
                 aria-hidden="true"
               >
@@ -593,6 +587,47 @@ function Stepper({ step, skipped }: { step: number; skipped: ReadonlySet<number>
           <span key={s} className={`h-1 flex-1 rounded-full ${i <= step ? 'bg-ac' : 'bg-s3'}`} />
         ))}
       </div>
+    </>
+  );
+}
+
+/** Step 4: the first task, one line (VM-1750); the description comes from the template or the project description. */
+function TaskStep({
+  project,
+  title,
+  setTitle,
+  added,
+}: {
+  project: GuidedState['project'];
+  title: string;
+  setTitle: (v: string) => void;
+  added: boolean;
+}) {
+  return (
+    <>
+      <h2 className="text-[16px] font-[650]">First task</h2>
+      {project ? (
+        <>
+          <p className="text-tx2">
+            One line is enough: the agent reads the project and works it out. Add more tasks on the board later.
+          </p>
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Task
+            <input
+              className={field}
+              value={title}
+              maxLength={200}
+              autoFocus
+              autoComplete="off"
+              disabled={added}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+          {added ? <p className="text-[13px] text-tx2">Added to {project.name}, ready for the first run.</p> : null}
+        </>
+      ) : (
+        <p className="text-tx2">A task needs a project: go back one step, or skip to the ready check.</p>
+      )}
     </>
   );
 }
@@ -666,7 +701,7 @@ function PasswordStep(p: {
   setRepeat: (v: string) => void;
   short: boolean;
   mismatch: boolean;
-  /** Back after a reload (VM-1858): the password is never kept, the later steps are. */
+  /** Back after a reload (VM-1858): the password is never kept, the code and the defaults are. */
   restored?: boolean;
 }) {
   return (
@@ -675,7 +710,7 @@ function PasswordStep(p: {
       <p className="text-tx2">It signs you in to this master. Long passphrases are welcome.</p>
       {p.restored ? (
         <p className="text-[13px] text-tx2" data-testid="setup-restored">
-          The page was reloaded: enter the password again. Your setup code and later choices are kept.
+          The page was reloaded: enter the password again. Your setup code and defaults are kept.
         </p>
       ) : null}
       <label className="vm-label mt-2 block" htmlFor="new-password">
@@ -684,7 +719,6 @@ function PasswordStep(p: {
       <input
         id="new-password"
         type="password"
-        autoFocus
         autoComplete="new-password"
         className={field}
         value={p.password}
@@ -703,244 +737,6 @@ function PasswordStep(p: {
         onChange={(e) => p.setRepeat(e.target.value)}
       />
       {p.mismatch ? <p className="text-red">The passwords differ.</p> : null}
-    </>
-  );
-}
-
-function ToolsStep({
-  tools,
-  selected,
-  onChange,
-}: {
-  tools: readonly Tool[];
-  selected: readonly string[];
-  onChange: (v: string[]) => void;
-}) {
-  const preset = presetOf(selected, tools);
-  const groups = new Map<string, Tool[]>();
-  for (const t of tools) groups.set(t.category, [...(groups.get(t.category) ?? []), t]);
-  const toggle = (name: string) =>
-    onChange(selected.includes(name) ? selected.filter((n) => n !== name) : [...selected, name]);
-  return (
-    <>
-      <h2 className="text-[16px] font-[650]">Which tools should every node install right away?</h2>
-      <p className="text-tx2">Anything else installs on first use. Change it later in Settings › Tools.</p>
-      <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label="Preset">
-        {(['recommended', 'minimal', 'none', 'custom'] as const).map((p) => (
-          <button
-            key={p}
-            type="button"
-            role="radio"
-            aria-checked={preset === p}
-            onClick={() => onChange(presetTools(p, tools, selected))}
-            className={`h-8 rounded-md border px-3 text-[12px] max-md:h-10 ${
-              preset === p
-                ? 'border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_10%,transparent)] font-semibold text-tx'
-                : 'border-bd bg-s1 text-tx2 hover:text-tx'
-            }`}
-          >
-            {PRESET_LABELS[p]}
-          </button>
-        ))}
-        <span className="ml-auto text-[12px] text-tx2 max-md:ml-0 max-md:w-full">
-          {`${selected.length} selected · `}
-          <b className="font-mono">{sizeLabel(selected, tools)}</b> per node
-        </span>
-      </div>
-      <div className="flex flex-col gap-3">
-        {[...groups.entries()].map(([category, items]) => (
-          <fieldset key={category} className="rounded-md border border-bd">
-            <legend className="vm-label ml-3 px-1">{category}</legend>
-            <ul className="divide-y divide-s3">
-              {items.map((t) => (
-                <li key={t.name}>
-                  <label className="flex cursor-pointer items-start gap-2.5 px-3 py-2 hover:bg-s2 max-md:py-3">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
-                      checked={selected.includes(t.name)}
-                      onChange={() => toggle(t.name)}
-                    />
-                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                      <span className="flex flex-wrap items-center gap-x-2">
-                        <span className="font-mono text-[12px] font-semibold">{t.name}</span>
-                        {t.recommended ? <span className="text-[11px] text-ac">★ recommended</span> : null}
-                      </span>
-                      <span className="text-[12px] text-tx2">{t.description}</span>
-                    </span>
-                    <span className="shrink-0 text-right font-mono text-[11px] text-tx3">
-                      <span className="block">{t.source}</span>
-                      <span className="block">{t.size_mb ? `${Math.round(t.size_mb)} MB` : '—'}</span>
-                    </span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </fieldset>
-        ))}
-      </div>
-    </>
-  );
-}
-
-const GIT_HINTS: Record<SetupGitChoice['kind'], string> = {
-  builtin: 'Repositories live on this master. Nothing else to run; good for a single machine.',
-  gitea: 'Your Gitea creates the repositories, scoped tokens per run and pull requests.',
-  none: 'Each project brings its own remote URL (an https credential or an SSH deploy key, added per repo).',
-};
-
-function GitStep({
-  provider,
-  choices,
-  pick,
-  setPick,
-  gitea,
-  setGitea,
-  code,
-  problem,
-  tools,
-}: {
-  provider: string;
-  choices: readonly SetupGitChoice['kind'][];
-  pick: GitPick;
-  setPick: (p: GitPick) => void;
-  gitea: GiteaForm;
-  setGitea: (f: GiteaForm) => void;
-  code: string;
-  problem: string | null;
-  tools: number;
-}) {
-  const test = useMutation({
-    mutationFn: (git: SetupGitChoice) =>
-      api.ops.authSetupGitTest({ body: { setup_code: code, git } }) as Promise<GitProviderInfo>,
-  });
-  const edit = (patch: Partial<GiteaForm>) => {
-    test.reset();
-    setGitea({ ...gitea, ...patch });
-  };
-  const choice = setupGitChoice('gitea', gitea);
-  const urlProblem = gitea.url.trim() ? providerUrlProblem(gitea.url.trim()) : null;
-  if (choices.length === 0) {
-    // A master with a fixed provider (no registry): show it, nothing to choose.
-    return (
-      <>
-        <h2 className="text-[16px] font-[650]">Git provider</h2>
-        <p className="text-tx2">Projects keep their repositories here. It was chosen when this master was deployed.</p>
-        <div className="flex items-center gap-3 rounded-md border-2 border-[var(--ac)] px-4 py-3">
-          <span className="flex min-w-0 flex-1 flex-col">
-            <span className="font-semibold">{GIT_LABELS[provider] ?? provider}</span>
-            <span className="text-[12px] text-tx3">Set by the installer</span>
-          </span>
-        </div>
-        <Summary items={[['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)']]} />
-      </>
-    );
-  }
-  const options: GitPick[] = [...choices, 'keep'];
-  return (
-    <>
-      <h2 className="text-[16px] font-[650]">Git provider</h2>
-      <p className="text-tx2">
-        Where new projects keep their repositories. Integrations › Git adds more providers later; each project keeps the
-        one it was created with.
-      </p>
-      <fieldset className="flex flex-col gap-2" aria-label="Git provider">
-        {options.map((o) => {
-          const on = pick === o;
-          return (
-            <label
-              key={o}
-              className={`flex cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
-                on ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]' : 'border-bd'
-              }`}
-            >
-              <input
-                type="radio"
-                name="git-provider"
-                className="mt-1 size-4 shrink-0 accent-[var(--ac)]"
-                checked={on}
-                onChange={() => {
-                  test.reset();
-                  setPick(o);
-                }}
-              />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="flex flex-wrap items-center gap-2 font-semibold">
-                  {o === 'keep' ? 'Decide later' : GIT_LABELS[o]}
-                  {o === 'builtin' ? <span className="text-[11px] font-normal text-tx3">default</span> : null}
-                  {o === provider ? (
-                    <span className="text-[11px] font-normal text-tx3">set by the installer</span>
-                  ) : null}
-                </span>
-                <span className="text-[12px] text-tx2">
-                  {o === 'keep'
-                    ? `Keep ${GIT_LABELS[provider] ?? provider} for now and choose in Integrations › Git.`
-                    : GIT_HINTS[o]}
-                </span>
-              </span>
-            </label>
-          );
-        })}
-      </fieldset>
-      {pick === 'gitea' ? (
-        <div className="flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3">
-          <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            Gitea URL
-            <input
-              className={`${field} font-mono`}
-              value={gitea.url}
-              placeholder="http://gitea.lan:3000"
-              autoComplete="off"
-              onChange={(e) => edit({ url: e.target.value })}
-              aria-invalid={urlProblem !== null}
-            />
-            {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
-          </label>
-          <label className="flex flex-col gap-1 text-[12px] text-tx2">
-            Owner (organisation or user; empty = the token&apos;s user)
-            <input
-              className={field}
-              value={gitea.owner}
-              maxLength={100}
-              autoComplete="off"
-              onChange={(e) => edit({ owner: e.target.value })}
-            />
-          </label>
-          <SecretField
-            label="Admin token"
-            value={gitea.token}
-            onChange={(token) => edit({ token })}
-            placeholder="Paste the Gitea admin token"
-            hint="A Gitea access token of an admin (Site Administration or the user's Settings › Applications)."
-            pasteOnly
-          />
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              className={secondary}
-              disabled={isProblem(choice) || test.isPending}
-              onClick={() => !isProblem(choice) && choice && test.mutate(choice)}
-            >
-              {test.isPending ? 'Testing…' : 'Test connection'}
-            </button>
-            {problem && gitea.url.trim() ? <span className="text-[12px] text-tx3">{problem}</span> : null}
-          </div>
-          <GitTestResult result={test.data} error={test.error} />
-        </div>
-      ) : null}
-      <Summary
-        items={[
-          ['Tools to preinstall', tools ? `${tools} per node` : 'none (first use installs)'],
-          [
-            'New projects',
-            pick === 'keep'
-              ? (GIT_LABELS[provider] ?? provider)
-              : pick === 'gitea'
-                ? `Gitea${gitea.url.trim() ? ` at ${gitea.url.trim()}` : ''}`
-                : GIT_LABELS[pick],
-          ],
-        ]}
-      />
     </>
   );
 }
@@ -1065,62 +861,5 @@ function AccountRow({ account: a }: { account: Account }) {
       )}
       {login ? <FinishLoginDialog account={a} onClose={() => setLogin(false)} /> : null}
     </li>
-  );
-}
-
-function GitTestResult({ result, error }: { result: GitProviderInfo | undefined; error: unknown }) {
-  if (error) {
-    const msg = errorMessage(error);
-    return (
-      <p role="alert" className="text-[13px] text-red">
-        {/setup.code|forbidden/i.test(msg) ? 'Wrong setup code: go back to step 1 and check it.' : msg}
-      </p>
-    );
-  }
-  if (!result) return null;
-  if (!result.ok) {
-    return (
-      <p role="alert" className="text-[13px] break-words text-red">
-        {`Test failed: ${result.error ?? 'unknown error'}`}
-      </p>
-    );
-  }
-  return (
-    <div className="flex flex-col gap-2" role="status">
-      <p className="text-[13px] text-green">
-        {`Connected${result.version ? ` · Gitea ${result.version}` : ''}${result.owner ? ` · owner ${result.owner}` : ''}`}
-      </p>
-      <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
-        {CAPABILITIES.map((c) => {
-          const yes = result.capabilities[c.key];
-          return (
-            <li
-              key={c.key}
-              title={c.hint}
-              className={`rounded-full border px-2 text-[11px] leading-5 ${
-                yes
-                  ? 'border-[color-mix(in_srgb,var(--green)_40%,transparent)] text-green'
-                  : 'border-bd text-tx3 line-through'
-              }`}
-            >
-              {c.label}
-            </li>
-          );
-        })}
-      </ul>
-    </div>
-  );
-}
-
-function Summary({ items }: { items: [string, ReactNode][] }) {
-  return (
-    <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-[12px]">
-      {items.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt className="text-tx3">{k}</dt>
-          <dd>{v}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }

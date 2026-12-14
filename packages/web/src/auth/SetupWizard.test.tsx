@@ -1,4 +1,4 @@
-// First-run setup wizard (task 379): presets, size, first step markup; the git provider choice (task VM-44).
+// First-run setup wizard (task 379; onboarding v2, VM-1750): the five screens, prefills, drafts and guided state.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Account, AuthSetupInfo } from '@vibem/shared';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
@@ -6,86 +6,77 @@ import { renderToString } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  presetOf,
   setupDefaultsBody,
   setupDefaultsProblem,
-  presetTools,
   SETUP_INFO_KEY,
-  setupGitChoice,
   SetupWizard,
-  sizeLabel,
   stepMark,
   DRAFT_KEY,
-  draftStep,
+  GUIDED_STATE_KEY,
+  firstTaskPrefill,
   loadDraft,
+  loadGuided,
   saveDraft,
+  saveGuided,
   type SetupDraft,
 } from './SetupWizard.js';
 import { firstProjectBody, repoNameFromUrl, type FirstProjectForm } from '../pages/FirstProjectFields.js';
 
 const tool = (name: string, category: string, recommended: boolean, size_mb: number) =>
   ({ name, category, recommended, size_mb, description: name, source: 'tool' }) as AuthSetupInfo['tools'][number];
-const tools = [
-  tool('claude', 'agent', true, 210),
-  tool('codex', 'agent', true, 160),
-  tool('playwright', 'browser', true, 950),
-  tool('ripgrep', 'search', false, 6),
-];
+const tools = [tool('claude', 'agent', true, 210), tool('codex', 'agent', true, 160)];
+const setupInfo = (install_kind: 'compose' | 'native') => ({
+  tools,
+  install_kind,
+  default_tools: ['claude'],
+  git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
+});
 
-describe('setup wizard (task 379)', () => {
-  it('presets select, are recognised, and size the selection', () => {
-    expect(presetTools('recommended', tools, [])).toEqual(['claude', 'codex', 'playwright']);
-    expect(presetTools('minimal', tools, [])).toEqual(['claude', 'codex']);
-    expect(presetTools('none', tools, ['x'])).toEqual([]);
-    expect(presetTools('custom', tools, ['ripgrep'])).toEqual(['ripgrep']);
-    expect(presetOf(['playwright', 'codex', 'claude'], tools)).toBe('recommended');
-    expect(presetOf(['codex', 'claude'], tools)).toBe('minimal');
-    expect(presetOf([], tools)).toBe('none');
-    expect(presetOf(['ripgrep'], tools)).toBe('custom');
-    expect(sizeLabel(['claude', 'codex', 'playwright'], tools)).toBe('≈ 1.3 GB');
-    expect(sizeLabel(['ripgrep'], tools)).toBe('≈ 6 MB');
-  });
+/** A Map-backed Storage. */
+const memoryStorage = () => {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => void m.set(k, v),
+    removeItem: (k: string) => void m.delete(k),
+    clear: () => m.clear(),
+    key: () => null,
+    get length() {
+      return m.size;
+    },
+  } as Storage;
+};
 
-  it('starts at the setup code with the log command and the six steps', () => {
+describe('setup wizard, onboarding v2 (VM-1750)', () => {
+  it('starts with the setup code and the password on one screen, five steps, tools and git deferred', () => {
     const c = new QueryClient();
-    c.setQueryData(SETUP_INFO_KEY, {
-      tools,
-      install_kind: 'compose',
-      default_tools: ['claude'],
-      git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
-    });
+    c.setQueryData(SETUP_INFO_KEY, setupInfo('compose'));
     const html = renderToString(
       <QueryClientProvider client={c}>
         <SetupWizard />
       </QueryClientProvider>,
     );
     expect(html).toContain('Enter the setup code');
+    expect(html).toContain('Choose the owner password');
     expect(html).toContain('Docker Compose install');
     expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;Setup code:&#x27;');
     expect(html).not.toContain('journalctl -u vibemachine-master');
     expect(html).not.toContain('break-all');
-    expect(html).toContain('1 / 6');
-    for (const s of [
-      'Setup code',
-      'Owner password',
-      'Tools to preinstall',
-      'Git provider',
-      'AI account',
-      'First project',
-    ])
+    expect(html).toContain('1 / 5');
+    for (const s of ['Code and password', 'AI account', 'First project', 'First task', 'Ready check'])
       expect(html).toContain(s);
+    // No tools or git provider choice up front: named as deferred defaults.
+    expect(html).not.toContain('Which tools');
+    expect(html).not.toContain('Git provider');
+    expect(html).toContain('the built-in git server');
     expect(html).toContain('aria-current="step"');
-    expect(html).toContain('Continue — owner password');
+    expect(html).toContain('Set up and sign in');
+    expect(html).not.toContain('>Skip<');
   });
 
   it('shows only the native journal command for a native install', () => {
     const c = new QueryClient();
-    c.setQueryData(SETUP_INFO_KEY, {
-      tools,
-      install_kind: 'native',
-      default_tools: ['claude'],
-      git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
-    });
+    c.setQueryData(SETUP_INFO_KEY, setupInfo('native'));
     const html = renderToString(
       <QueryClientProvider client={c}>
         <SetupWizard />
@@ -96,22 +87,30 @@ describe('setup wizard (task 379)', () => {
     expect(html).not.toContain('docker logs vibem-master-1');
   });
 
-  it('turns the git pick into the setup body: builtin/none as is, Gitea with URL and pasted token, keep = absent', () => {
-    const empty = { url: '', owner: '', token: null };
-    expect(setupGitChoice('builtin', empty)).toEqual({ kind: 'builtin' });
-    expect(setupGitChoice('none', empty)).toEqual({ kind: 'none' });
-    expect(setupGitChoice('keep', empty)).toBeUndefined();
-    expect(setupGitChoice('gitea', empty)).toEqual({ problem: 'Enter the URL.' });
-    expect(setupGitChoice('gitea', { ...empty, url: 'gitea.lan' })).toMatchObject({ problem: /http/ });
-    expect(setupGitChoice('gitea', { ...empty, url: 'http://gitea.lan:3000' })).toEqual({
-      problem: 'Paste the admin token.',
-    });
-    expect(
-      setupGitChoice('gitea', { url: ' http://gitea.lan:3000 ', owner: ' acme ', token: { value: ' tok ' } }),
-    ).toEqual({ kind: 'gitea', url: 'http://gitea.lan:3000', owner: 'acme', token: 'tok' });
-    expect(setupGitChoice('gitea', { url: 'http://g', owner: '', token: { secret: 'X' } })).toEqual({
-      problem: 'Paste the admin token.',
-    });
+  it('prefills the first task: the template sample, a plan from the description, else a README', () => {
+    const sample = { title: 'Add a README section', description: 'Say what it does.' };
+    expect(firstTaskPrefill({ source: 'new', name: 'A', description: '' }, sample)).toEqual(sample);
+    expect(firstTaskPrefill({ source: 'existing', name: 'A', description: '' }, null).title).toMatch(/README/);
+    const plan = firstTaskPrefill({ source: 'description', name: ' Sync ', description: ' Syncs playlists. ' }, sample);
+    expect(plan.title).toBe('Plan Sync and build its first step');
+    expect(plan.description).toMatch(/^Syncs playlists\.\n\n.*file the rest of the work as tasks/s);
+  });
+
+  it('keeps the guided step, project and task across a reload; a broken entry starts at the AI account', () => {
+    const store = memoryStorage();
+    expect(loadGuided(store)).toEqual({ step: 1, project: null, task: null, skipped: [] });
+    const state = {
+      step: 4,
+      project: { id: 'P1', slug: 'sync', name: 'Sync' },
+      task: { id: 'T1', key: 'SYNC-1', title: 'Plan' },
+      skipped: [1],
+    };
+    saveGuided(state, store);
+    expect(loadGuided(store)).toEqual(state);
+    saveGuided({ ...state, step: 99, project: null }, store);
+    expect(loadGuided(store)).toEqual({ step: 4, project: null, task: null, skipped: [1] });
+    store.setItem(GUIDED_STATE_KEY, '{nope');
+    expect(loadGuided(store).step).toBe(1);
   });
 });
 
@@ -123,6 +122,7 @@ describe('guided first run (VM-1657)', () => {
     credential: null,
     template: 'generic',
     sample: true,
+    description: '',
     ...patch,
   });
   it('resumes at the AI account step, skippable, without the setup info', () => {
@@ -131,11 +131,19 @@ describe('guided first run (VM-1657)', () => {
         <SetupWizard resume />
       </QueryClientProvider>,
     );
-    expect(html).toContain('5 / 6');
+    expect(html).toContain('2 / 5');
     expect(html).toContain('Add an AI account');
     expect(html).toContain('Continue — first project');
     expect(html).toContain('>Skip<');
     expect(html).not.toContain('>Back<');
+  });
+  it('from a description: a new project carrying it; without one it cannot be sent', () => {
+    expect(firstProjectBody(form({ source: 'description', sample: false, description: ' Syncs playlists ' }))).toEqual({
+      body: { name: 'Sync Music', description: 'Syncs playlists' },
+    });
+    expect(firstProjectBody(form({ source: 'description' }))).toEqual({
+      problem: 'Describe what the project should do.',
+    });
   });
   it('a new project: name, template and the sample task', () => {
     expect(firstProjectBody(form({}))).toEqual({ body: { name: 'Sync Music', sample_task: true } });
@@ -223,47 +231,23 @@ describe('AI account step counts confirmed logins only (VM-1855)', () => {
     expect(claude).not.toContain('Login not finished');
     expect(claude).toContain('lucide-check');
   });
-  it('a skipped step is marked skipped, never done; the code only entered', () => {
-    const skipped = new Set([4]);
-    expect(stepMark(0, 5, skipped)).toBe('entered');
-    expect(stepMark(3, 5, skipped)).toBe('done');
-    expect(stepMark(4, 5, skipped)).toBe('skipped');
-    expect(stepMark(4, 5, new Set())).toBe('done');
-    expect(stepMark(5, 5, skipped)).toBeNull();
+  it('a skipped step is marked skipped, never done', () => {
+    const skipped = new Set([1]);
+    expect(stepMark(0, 3, skipped)).toBe('done');
+    expect(stepMark(1, 3, skipped)).toBe('skipped');
+    expect(stepMark(1, 3, new Set())).toBe('done');
+    expect(stepMark(3, 3, skipped)).toBeNull();
   });
 });
 
-describe('a reload keeps the setup steps (VM-1858)', () => {
-  /** A Map-backed Storage. */
-  const memoryStorage = () => {
-    const m = new Map<string, string>();
-    return {
-      getItem: (k: string) => m.get(k) ?? null,
-      setItem: (k: string, v: string) => void m.set(k, v),
-      removeItem: (k: string) => void m.delete(k),
-      clear: () => m.clear(),
-      key: () => null,
-      get length() {
-        return m.size;
-      },
-    } as Storage;
-  };
+describe('a reload keeps the setup screen (VM-1858)', () => {
   const draft: SetupDraft = {
-    step: 2,
     code: 'ABCD-EFGH-IJKL-MNOP',
-    tools: ['claude', 'ripgrep'],
-    pick: 'gitea',
-    gitea: { url: 'https://gitea.example.com', owner: 'me' },
     defaults: { timezone: 'Europe/Kyiv', ui_url: 'https://vm.example.com', scheduler: 'off' },
   };
   const render = () => {
     const c = new QueryClient();
-    c.setQueryData(SETUP_INFO_KEY, {
-      tools,
-      install_kind: 'compose',
-      default_tools: ['claude'],
-      git: { provider: 'builtin', choices: ['builtin', 'gitea', 'none'] },
-    });
+    c.setQueryData(SETUP_INFO_KEY, setupInfo('compose'));
     return renderToString(
       <QueryClientProvider client={c}>
         <SetupWizard />
@@ -272,35 +256,26 @@ describe('a reload keeps the setup steps (VM-1858)', () => {
   };
   afterEach(() => vi.unstubAllGlobals());
 
-  it('saves code and choices, never a password or token; a broken entry is no draft', () => {
+  it('saves the code and the defaults, never a password; a broken entry is no draft', () => {
     const store = memoryStorage();
     saveDraft(draft, store);
     expect(loadDraft(store)).toEqual(draft);
-    const raw = store.getItem(DRAFT_KEY)!;
-    expect(raw).not.toMatch(/password|token/i);
+    expect(store.getItem(DRAFT_KEY)!).not.toMatch(/password|token/i);
     saveDraft(null, store);
     expect(loadDraft(store)).toBeNull();
     store.setItem(DRAFT_KEY, '{nope');
     expect(loadDraft(store)).toBeNull();
-    // Past the password step it comes back on it: the password is not kept.
-    expect(draftStep(draft)).toBe(1);
-    expect(draftStep({ ...draft, step: 0 })).toBe(0);
-    expect(draftStep(null)).toBe(0);
   });
 
-  it('reloaded on step 3: back on the password step with a note, the code still there one step back', () => {
+  it('reloaded: the code is back with a note to enter the password again', () => {
     const store = memoryStorage();
     saveDraft(draft, store);
     vi.stubGlobal('sessionStorage', store);
     const html = render();
-    expect(html).toContain('2 / 6');
-    expect(html).toContain('Choose the owner password');
+    expect(html).toContain('1 / 5');
+    expect(html).toContain('value="ABCD-EFGH-IJKL-MNOP"');
     expect(html).toContain('enter the password again');
-    saveDraft({ ...draft, step: 0 }, store);
-    const first = render();
-    expect(first).toContain('Enter the setup code');
-    expect(first).toContain('value="ABCD-EFGH-IJKL-MNOP"');
-    expect(first).not.toContain('enter the password again');
+    expect(html).toContain('value="Europe/Kyiv"');
   });
 
   it('names no environment variable in the wizard', () => {

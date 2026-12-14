@@ -466,6 +466,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const [form, setForm] = useState<FirstProjectForm>({
     source: 'new',
     name: '',
+    description: '',
     url: '',
     credential: null,
     template: DEFAULT_TEMPLATE_NAME,
