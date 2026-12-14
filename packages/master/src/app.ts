@@ -142,7 +142,6 @@ import { sweepConfigLayers } from './config/migrate.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
-import { storageUsage } from './storage-usage.js';
 import { registerAccountRoutes } from './api/accounts.js';
 import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
@@ -5571,17 +5570,6 @@ export async function buildApp({
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
-        // What each retention setting keeps now (VM-1737): sizes from the table statistics and cached dir walks.
-        const transcriptsMeter =
-          env.dbPath === ':memory:' ? undefined : new StorageMeter({ dataDir: join(env.dataDir, 'transcripts') });
-        registerRoute(api, routes.getStorageUsage, { repos: db.repos }, () =>
-          storageUsage({
-            tables: dbStats ? () => dbStats.tableSizes() : undefined,
-            transcripts: transcriptsMeter,
-            backups: backups ? () => backups.list() : undefined,
-            projects: () => db.repos.projects.list(),
-          }),
-        );
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
         // The master update check and the command that installs a release (task VM-1334, VM-1582).

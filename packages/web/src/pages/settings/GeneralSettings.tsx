@@ -11,7 +11,6 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
-import { usageHints, useStorageUsage } from './storageUsage.js';
 import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
@@ -146,19 +145,13 @@ export function GeneralSettings({
   /** Old "All keys" links open the Advanced view. */
   advancedByDefault?: boolean;
 }) {
-  const usage = useStorageUsage();
-  const paths = rows.map((r) => r.path);
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <SettingsGroups
         rows={rows}
         editing={editing}
         advancedByDefault={advancedByDefault}
-        hints={{
-          'cluster.scheduler': <SchedulerHint />,
-          // What each retention setting keeps now (VM-1737), under the first row of its item.
-          ...usageHints(usage.data, paths),
-        }}
+        hints={{ 'cluster.scheduler': <SchedulerHint /> }}
         subgroupNotes={{
           // The work cycle's switch and numbers lead the Cycle subgroup (VM-1724): lanes and the cluster cap with them.
           cycle: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,

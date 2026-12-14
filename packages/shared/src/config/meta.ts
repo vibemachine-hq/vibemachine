@@ -41,7 +41,6 @@ export const SETTING_GROUP_IDS = [
   'schedule',
   'notifications',
   'interface',
-  'updates',
   'retention',
   'advanced',
 ] as const;
@@ -109,18 +108,9 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     description: 'Preferences of the web UI.',
   },
   {
-    id: 'updates',
-    title: 'Updates',
-    description:
-      'Whether the master looks for new VibeMachine releases, on which channel and how often, the command the ' +
-      'update notice shows, and the smoke check after an update.',
-  },
-  {
     id: 'retention',
-    title: 'Storage and retention',
-    description:
-      'What the master keeps on its disk and for how long: history and logs, transcripts, deleted projects, ' +
-      'backups and idle workshops. Each item says what it holds now.',
+    title: 'History and cleanup',
+    description: 'How long history, deleted projects and idle workshops are kept, and how the master is backed up.',
   },
   {
     id: 'advanced',
@@ -195,26 +185,6 @@ export const SETTING_SUBGROUPS: Partial<
     { id: 'time', title: 'Time' },
     { id: 'review', title: 'Review and merge' },
     { id: 'housekeeping', title: 'Stalls and housekeeping' },
-  ],
-  // VM-1737: one Storage and retention section, each block led by what it bounds.
-  retention: [
-    {
-      id: 'history',
-      title: 'History and logs',
-      first: [
-        'activity.retention_days',
-        'history.retention_days.*',
-        'transcripts.keep_per_mode',
-        'trash.retention_days',
-      ],
-    },
-    {
-      id: 'backups',
-      title: 'Backups',
-      first: ['backups.interval_hours', 'backups.keep', 'backups.path'],
-      note: 'Back up now, the list of backups and restore: Settings › Updates & backups.',
-    },
-    { id: 'workshops', title: 'Workshops' },
   ],
   // VM-1736: the timezone and every time of day of the owner in one block, the timezone first.
   schedule: [
@@ -519,19 +489,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       example: '600000 or "80%"',
       nullLabel: 'none',
       related: ['context_limits.*.warn'],
-    },
-    'memory.fact_review_days': {
-      label: 'Review facts after',
-      description:
-        'Days after which a memory fact nobody confirmed goes stale (out of run prompts, still searchable); a run, ' +
-        'controller or you confirm it to keep it current. Facts with an expiry or marked keep are exempt. The ' +
-        'project gets a weekly notice of the facts due. Empty = facts never age.',
-      control: days,
-      effect: 'immediate',
-      unit: 'days',
-      nullLabel: 'never',
-      risk: 'careful',
-      subgroup: 'context',
     },
     'model_policy.rules': {
       subgroup: 'policy',
@@ -1883,8 +1840,127 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
   }),
 
-  // VM-1737: the update check out of Storage and retention, in a block of its own.
-  ...group('updates', {
+  ...group('retention', {
+    'history.retention_days.*': {
+      label: 'Keep {1} history',
+      description:
+        'Days to keep old versions of {1} records; the cleanup job deletes older ones. Empty = keep all history.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
+    'activity.retention_days': {
+      label: 'Keep activity log',
+      description:
+        'Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); ' +
+        'the cleanup job deletes older ones. Empty = keep the whole log.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
+    'memory.fact_review_days': {
+      label: 'Review facts after',
+      description:
+        'Days after which a memory fact nobody confirmed goes stale (out of run prompts, still searchable); a run, ' +
+        'controller or you confirm it to keep it current. Facts with an expiry or marked keep are exempt. The ' +
+        'project gets a weekly notice of the facts due. Empty = facts never age.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'never',
+      risk: 'careful',
+    },
+    'trash.retention_days': {
+      label: 'Keep deleted projects',
+      description: 'Days a deleted project stays restorable before it is purged for good.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      risk: 'careful',
+    },
+    'transcripts.keep_per_mode': {
+      label: 'Keep transcripts per mode',
+      description:
+        'Finished runs whose transcripts are kept per mode in each project (the newest ones); the cleanup job ' +
+        'deletes older transcripts and their provider session files. Runs linked to an open task and live ' +
+        'sessions are always kept. Empty = keep all.',
+      control: num(1, 10000),
+      effect: 'immediate',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
+    'backups.interval_hours': {
+      label: 'Back up every',
+      description:
+        'Hours between scheduled backups of the master (database, vault key, internal TLS, built-in git repos, ' +
+        'artifacts, transcripts). Empty = no scheduled backups; `vibem backup` still takes one.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+      nullLabel: 'never',
+      risk: 'careful',
+    },
+    'backups.keep': {
+      label: 'Backups kept',
+      description: 'The newest backups that are kept; older ones are deleted after each successful backup.',
+      control: num(1, 365),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'backups.path': {
+      label: 'Backup directory',
+      description:
+        'Absolute directory, as the master sees it, where backups are written — mount another disk there for a ' +
+        'copy that survives the data volume. Empty = <data dir>/backups.',
+      control: text,
+      effect: 'immediate',
+      nullLabel: '<data dir>/backups',
+      risk: 'careful',
+    },
+    'backups.transcripts': {
+      label: 'Back up transcripts',
+      description: 'Include run transcripts in backups (they can be large on busy masters).',
+      control: sw,
+      effect: 'immediate',
+    },
+    'backups.registry': {
+      label: 'Back up registry images',
+      description:
+        "Include the built-in container registry's images. They are large and can be rebuilt, so this is off.",
+      control: sw,
+      effect: 'immediate',
+    },
+    'backups.parts': {
+      label: 'Parts of scheduled backups',
+      description:
+        'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts and the ' +
+        'registry by their switches. A backup with the vault key opens every secret in it.',
+      control: chips(BACKUP_PARTS, {
+        database: 'Database',
+        vault_key: 'Vault key',
+        tls: 'Internal TLS',
+        git: 'Built-in git repos',
+        artifacts: 'Artifacts',
+        transcripts: 'Transcripts',
+        registry: 'Registry images',
+        node: 'Node settings',
+      }),
+      effect: 'immediate',
+      nullLabel: 'everything',
+    },
+    'whats_new.smoke_check': {
+      label: 'Smoke check after an update',
+      description:
+        'After each master update, load the key pages (/, Inbox, Projects, Settings and their scripts) and the API ' +
+        "health and version once. The result shows under What's new and in the update's inbox item; a failure " +
+        'opens a health item. Master-wide: only the global value counts.',
+      control: sw,
+      effect: 'immediate',
+    },
     'updates.check': {
       label: 'Check for VibeMachine updates',
       description:
@@ -1922,127 +1998,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'install.sh line',
     },
-    'whats_new.smoke_check': {
-      label: 'Smoke check after an update',
-      description:
-        'After each master update, load the key pages (/, Inbox, Projects, Settings and their scripts) and the API ' +
-        "health and version once. The result shows under What's new and in the update's inbox item; a failure " +
-        'opens a health item. Master-wide: only the global value counts.',
-      control: sw,
-      effect: 'immediate',
-    },
-  }),
-
-  ...group('retention', {
-    'history.retention_days.*': {
-      label: 'Keep {1} history',
-      description:
-        'Days to keep old versions of {1} records; the cleanup job deletes older ones. Empty = keep all history.',
-      control: days,
-      effect: 'immediate',
-      unit: 'days',
-      nullLabel: 'keep all',
-      risk: 'careful',
-      subgroup: 'history',
-    },
-    'activity.retention_days': {
-      label: 'Keep activity log',
-      description:
-        'Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); ' +
-        'the cleanup job deletes older ones. Empty = keep the whole log.',
-      control: days,
-      effect: 'immediate',
-      unit: 'days',
-      nullLabel: 'keep all',
-      risk: 'careful',
-      subgroup: 'history',
-    },
-    'trash.retention_days': {
-      label: 'Keep deleted projects',
-      description: 'Days a deleted project stays restorable before it is purged for good.',
-      control: days,
-      effect: 'immediate',
-      unit: 'days',
-      risk: 'careful',
-      subgroup: 'history',
-    },
-    'transcripts.keep_per_mode': {
-      label: 'Keep transcripts per mode',
-      description:
-        'Finished runs whose transcripts are kept per mode in each project (the newest ones); the cleanup job ' +
-        'deletes older transcripts and their provider session files. Runs linked to an open task and live ' +
-        'sessions are always kept. Empty = keep all.',
-      control: num(1, 10000),
-      effect: 'immediate',
-      nullLabel: 'keep all',
-      risk: 'careful',
-      subgroup: 'history',
-    },
-    'backups.interval_hours': {
-      label: 'Back up every',
-      description:
-        'Hours between scheduled backups of the master (database, vault key, internal TLS, built-in git repos, ' +
-        'artifacts, transcripts). Empty = no scheduled backups; `vibem backup` still takes one.',
-      control: hours,
-      effect: 'immediate',
-      unit: 'h',
-      nullLabel: 'never',
-      risk: 'careful',
-      subgroup: 'backups',
-    },
-    'backups.keep': {
-      label: 'Backups kept',
-      description: 'The newest backups that are kept; older ones are deleted after each successful backup.',
-      control: num(1, 365),
-      effect: 'immediate',
-      risk: 'careful',
-      subgroup: 'backups',
-    },
-    'backups.path': {
-      label: 'Backup directory',
-      description:
-        'Absolute directory, as the master sees it, where backups are written — mount another disk there for a ' +
-        'copy that survives the data volume. Empty = <data dir>/backups.',
-      control: text,
-      effect: 'immediate',
-      nullLabel: '<data dir>/backups',
-      risk: 'careful',
-      subgroup: 'backups',
-    },
-    'backups.transcripts': {
-      label: 'Back up transcripts',
-      description: 'Include run transcripts in backups (they can be large on busy masters).',
-      control: sw,
-      effect: 'immediate',
-      subgroup: 'backups',
-    },
-    'backups.registry': {
-      label: 'Back up registry images',
-      description:
-        "Include the built-in container registry's images. They are large and can be rebuilt, so this is off.",
-      control: sw,
-      effect: 'immediate',
-      subgroup: 'backups',
-    },
-    'backups.parts': {
-      label: 'Parts of scheduled backups',
-      description:
-        'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts and the ' +
-        'registry by their switches. A backup with the vault key opens every secret in it.',
-      control: chips(BACKUP_PARTS, {
-        database: 'Database',
-        vault_key: 'Vault key',
-        tls: 'Internal TLS',
-        git: 'Built-in git repos',
-        artifacts: 'Artifacts',
-        transcripts: 'Transcripts',
-        registry: 'Registry images',
-        node: 'Node settings',
-      }),
-      effect: 'immediate',
-      nullLabel: 'everything',
-      subgroup: 'backups',
-    },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',
@@ -2050,7 +2005,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'days',
       nullLabel: 'never',
-      subgroup: 'workshops',
     },
     'workshop.archive_after_days': {
       label: 'Archive dormant workshops after',
@@ -2059,7 +2013,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'days',
       nullLabel: 'never',
-      subgroup: 'workshops',
     },
   }),
 

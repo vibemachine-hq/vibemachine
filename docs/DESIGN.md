@@ -604,7 +604,7 @@ sticky Save bar ("Save · N changes").
 
 *Task 548 (owner feedback 531):* **General** is now every platform setting in the metadata's intent groups (How agents
 work, Work cycle, Limits accounts and budget, Safety and isolation, Resources and parallelism, Tools,
-Schedule, Notifications, Interface, Updates, Storage and retention — VM-1737, Advanced), each a card with title, one-line description and
+Schedule, Notifications, Interface, History and cleanup, Advanced), each a card with title, one-line description and
 `SettingField` rows. A **Basic / Advanced** segmented control on top (`?advanced=1`): Basic shows the ~20 keys most
 owners change, each group's header says how many more Advanced holds, and groups without Basic keys collapse to a
 dashed "N advanced settings · Show" line. The cadence group has a **Preset** bar (Balanced = the defaults, Thorough,

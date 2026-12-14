@@ -559,9 +559,8 @@ export function splitBySubgroup<R extends { path: string }>(
   subgroups.forEach((g, i) => {
     const first = g.first;
     if (!first?.length) return;
-    // A pattern (`history.retention_days.*`, VM-1737) ranks every key under it.
     const rank = (path: string) => {
-      const n = first.findIndex((f) => f === path || (f.endsWith('.*') && path.startsWith(f.slice(0, -1))));
+      const n = first.indexOf(path);
       return n < 0 ? first.length : n;
     };
     // Stable: rows not named keep their schema order after the named ones.

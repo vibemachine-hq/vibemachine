@@ -322,23 +322,18 @@ export class DbStatsService {
   }
 
   /** The current numbers and the history of `range` (default 24 h). */
-  /** The latest table sizes (rows, bytes or null), measured now when none is there yet (VM-1737: storage usage). */
-  tableSizes(): DbTableSizes {
-    if (!this.lastTables) {
-      const t1 = performance.now();
-      this.lastTables = this.measureTables();
-      this.lastTablesMs = this.now();
-      this.costTables = Math.round((performance.now() - t1) * 100) / 100;
-    }
-    return this.lastTables;
-  }
-
   get(range: DbStatsRange = '24h'): DbStats {
     const now = this.now();
     const sinceMs = now - RANGE_MS[range];
     const by: NodeHistoryResolution = range === '24h' ? '1m' : '15m';
     const f = this.fileStats();
-    const current = this.tableSizes();
+    if (!this.lastTables) {
+      const t1 = performance.now();
+      this.lastTables = this.measureTables();
+      this.lastTablesMs = now;
+      this.costTables = Math.round((performance.now() - t1) * 100) / 100;
+    }
+    const current = this.lastTables;
     const samples = this.opts.repo.list(by, bucketStart(sinceMs, by));
     // Table snapshots live in both resolutions; the 15m ones reach back the furthest.
     const snapshots = this.opts.repo.tables('15m', bucketStart(sinceMs, '15m'));

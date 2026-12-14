@@ -64,38 +64,6 @@ export const MasterStorage = named(
 );
 export type MasterStorage = z.infer<typeof MasterStorage>;
 
-/** The items of Settings › General › Storage and retention (VM-1737), each with the settings that bound it. */
-export const STORAGE_USAGE_ITEMS = ['activity', 'history', 'transcripts', 'trash', 'backups', 'workshops'] as const;
-export type StorageUsageItemId = (typeof STORAGE_USAGE_ITEMS)[number];
-
-/**
- * What the retention settings keep now (VM-1737, owner-only `GET /system/storage/usage`): per item its size on disk
- * where the master knows it (`bytes`; null = not measured: SQLite without `dbstat`, a dir it cannot read, no data dir)
- * and how many of its things there are (`count`, null = unknown). Sizes come from the database statistics (tables) and
- * cached walks of the transcripts and backup dirs, so a visit does not walk the disk each time.
- */
-export const StorageUsage = named(
-  'StorageUsage',
-  z.object({
-    items: z.array(
-      z.object({
-        id: z.enum(STORAGE_USAGE_ITEMS),
-        /** Config keys (or patterns, `history.retention_days.*`) whose rows show this item's use. */
-        settings: z.array(z.string()),
-        bytes: z.number().int().min(0).nullable(),
-        count: z.number().int().min(0).nullable(),
-        /** What `count` counts, singular (`entry`, `version`, `file`, `project`, `backup`, `workshop`). */
-        noun: z.string(),
-        /** A short extra line (`2 dormant, 1 archived`, `size is a lower bound`); null = none. */
-        note: z.string().nullable(),
-      }),
-    ),
-    /** When the sizes were measured (the oldest of its sources); null = nothing measured. */
-    measured_at: Timestamp.nullable(),
-  }),
-);
-export type StorageUsage = z.infer<typeof StorageUsage>;
-
 /** One git operation of the master's git proxy (task VM-857): a pack transfer holding a slot or waiting for one. */
 export const GitProxyOperation = named(
   'GitProxyOperation',
