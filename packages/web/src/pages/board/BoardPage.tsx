@@ -1842,9 +1842,6 @@ export function TaskCard({
               {task.key}
             </span>
             <CostMark cost={cost} prefix="· " />
-            {task.attempts ? (
-              <span className="shrink-0">{`· attempt ${task.attempts}/${task.max_attempts}`}</span>
-            ) : null}
             {ms ? <span className="shrink-0">{`· ${ms}`}</span> : null}
             {task.type !== 'feature' ? <span className="shrink-0">{`· ${task.type}`}</span> : null}
             {flags.map((f) => (
@@ -1852,6 +1849,9 @@ export function TaskCard({
                 {`· ${f.label}`}
               </span>
             ))}
+            {task.attempts ? (
+              <span className="shrink-0">{`· attempt ${task.attempts}/${task.max_attempts}`}</span>
+            ) : null}
             {lane ? (
               <span className="shrink-0 [&>span]:leading-4">
                 <LaneBadge lane={lane} />

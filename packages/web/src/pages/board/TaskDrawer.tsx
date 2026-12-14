@@ -1234,7 +1234,7 @@ function TaskCostField({ task, project }: { task: Task; project: Project }) {
         <CostMark cost={cost} />
         <span className="text-tx3">{` · ${cost.runs.toString()} work run${cost.runs === 1 ? '' : 's'}`}</span>
       </span>
-      {why ? <span className="text-[12px] break-words text-red">{why}</span> : null}
+      {why ? <span className="text-[12px] leading-[17px] break-words text-red">{why}</span> : null}
     </span>
   );
 }
