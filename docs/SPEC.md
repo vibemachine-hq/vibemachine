@@ -7037,8 +7037,11 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   separate from `health`, which only checks set.
 - `mcp`: the "MCP for agents" toggle (§17.44.6).
 - `run_modes` (ai only, task VM-903; owner-only, never opened by permissions): the run modes it may serve; null or
-  empty = the provider's default — `claude`, `codex` every mode; `ollama` chat, research (never controller, test or
-  merge unless the owner adds them). The
+  empty = the provider's default — `claude`, `codex` every session mode; `ollama` chat; any other provider chat, dev
+  (never controller, test or merge unless the owner adds them). The modes are the session modes (dev, test, merge,
+  controller, chat): research and design tasks run as dev runs (VM-1839/1840), so a written or stored
+  `research`/`design` is `dev` (VM-1904; data migration `VM-1904-ai-run-modes` with one owner notice), and a research or
+  design run recorded before counts as a dev run. The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
   a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
   `limits.fallback.<m>`, `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,

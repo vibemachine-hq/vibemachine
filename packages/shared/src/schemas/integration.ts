@@ -14,7 +14,6 @@ import {
   Version,
   type SessionMode,
 } from './common.js';
-import type { RunMode } from './run.js';
 import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
 import { named } from './registry.js';
 
@@ -689,25 +688,39 @@ export const IntegrationTestResult = named(
 export type IntegrationTestResult = z.infer<typeof IntegrationTestResult>;
 
 /**
- * Run modes an ai integration may serve by default (VM-903, VM-823 proposal §5.3): Claude and Codex every mode;
- * a local Ollama chat and research; any other ai provider chat, research and dev (a dev result still goes through a
- * test run on a frontier provider). Never controller, test or merge unless the owner adds them (`run_modes`,
- * owner-only).
+ * Run modes an ai integration may serve by default (VM-903, VM-823 proposal §5.3): Claude and Codex every session
+ * mode; a local Ollama chat; any other ai provider chat and dev (a dev result still goes through a test run on a
+ * frontier provider). Never controller, test or merge unless the owner adds them (`run_modes`, owner-only). Research
+ * and design tasks run as dev runs since VM-1839/1840 (VM-1904): no default names them.
  */
-export const AI_DEFAULT_RUN_MODES: Readonly<Record<string, readonly RunMode[]>> = {
-  claude: RUN_MODES,
-  codex: RUN_MODES,
-  ollama: ['chat', 'research'],
+export const AI_DEFAULT_RUN_MODES: Readonly<Record<string, readonly SessionMode[]>> = {
+  claude: SESSION_MODES,
+  codex: SESSION_MODES,
+  ollama: ['chat'],
 };
-const OTHER_AI_RUN_MODES: readonly RunMode[] = ['chat', 'research', 'dev'];
+const OTHER_AI_RUN_MODES: readonly SessionMode[] = ['chat', 'dev'];
 
-/** The run modes an ai integration serves: its own `run_modes`, else (null or empty) the provider's default. */
-export function aiRunModes(provider: string, runModes: readonly RunMode[] | null | undefined): RunMode[] {
-  if (runModes?.length) return [...runModes];
+/**
+ * The run modes an ai integration serves: its own `run_modes`, else (null or empty) the provider's default. A stored
+ * `research`/`design` (written before VM-1904) stands for `dev` (`mcpSessionModes`).
+ */
+export function aiRunModes(provider: string, runModes: readonly string[] | null | undefined): SessionMode[] {
+  if (runModes?.length) return mcpSessionModes(runModes);
   return [...(Object.hasOwn(AI_DEFAULT_RUN_MODES, provider) ? AI_DEFAULT_RUN_MODES[provider]! : OTHER_AI_RUN_MODES)];
 }
 
-/** `run_modes` as written: a list of run modes; null or [] = back to the provider's default. */
+/**
+ * Whether an ai integration serves a run of `mode` (VM-1904): research/design runs recorded before VM-1839 count as
+ * dev runs (`configModeOf`), like the integration's own list.
+ */
+export function aiServesMode(provider: string, runModes: readonly string[] | null | undefined, mode: string): boolean {
+  return (aiRunModes(provider, runModes) as readonly string[]).includes(configModeOf(mode));
+}
+
+/**
+ * `run_modes` as written: a list of run modes; null or [] = back to the provider's default. `research` and `design`
+ * are still accepted from older clients and archives and stored as `dev` (VM-1904).
+ */
 const IntegrationRunModes = z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).nullable();
 
 export const Integration = named(
@@ -729,9 +742,9 @@ export const Integration = named(
     /** "MCP for agents" toggle (§17.44.6, VM-821). */
     mcp: IntegrationMcp,
     /** ai integrations (VM-903): the stored run modes, owner-only; null = the provider's default. */
-    run_modes: z.array(z.enum(RUN_MODES)).nullable(),
+    run_modes: z.array(z.enum(SESSION_MODES)).nullable(),
     /** ai integrations: the run modes it serves now (`run_modes` or the default, `aiRunModes`); null for other kinds. */
-    allowed_modes: z.array(z.enum(RUN_MODES)).nullable(),
+    allowed_modes: z.array(z.enum(SESSION_MODES)).nullable(),
     health: IntegrationHealth,
     /** Webhooks or polling and the API rate-limit budget (git providers that can be polled, VM-859). */
     events: IntegrationEvents.nullable().optional(),

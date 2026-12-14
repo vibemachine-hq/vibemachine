@@ -8,8 +8,8 @@
  */
 import {
   aiRunModes,
+  aiServesMode,
   mcpSessionModes,
-  RUN_MODES,
   WORK_MODES,
   type Config,
   INTEGRATION_PROVIDER_KINDS,
@@ -44,6 +44,7 @@ import {
   type IntegrationMcpInput,
   type IntegrationPatch,
   type RunMode,
+  type SessionMode,
   type IntegrationProviderInfo,
   type IntegrationTestOutcome,
   type IntegrationTestResult,
@@ -257,13 +258,14 @@ function mcpServerDefaults(server: IntegrationMcpServer): IntegrationMcpServer {
 }
 
 /**
- * `run_modes` of a write (VM-903): only ai integrations have them; the modes in `RUN_MODES` order, null for none
- * (= the provider's default). undefined = not given.
+ * `run_modes` of a write (VM-903): only ai integrations have them; the session modes in `SESSION_MODES` order with
+ * `research`/`design` stored as `dev` (VM-1904: those tasks run as dev runs), null for none (= the provider's default).
+ * undefined = not given.
  */
 export function checkRunModes(
   kinds: readonly IntegrationKind[],
   input: readonly RunMode[] | null | undefined,
-): RunMode[] | null | undefined {
+): SessionMode[] | null | undefined {
   if (input === undefined) return undefined;
   if (input !== null && input.length > 0 && !kinds.includes('ai')) {
     throw HttpError.badRequest('run_modes applies to ai integrations only', {
@@ -272,7 +274,7 @@ export function checkRunModes(
     });
   }
   if (!input?.length) return null;
-  return RUN_MODES.filter((m) => input.includes(m));
+  return mcpSessionModes(input);
 }
 
 /** Legacy tables whose records report their own secret uses (`InlineSecrets` sources); their mirrors do not. */
@@ -512,7 +514,7 @@ export class IntegrationService {
       allowed_projects: row.allowed_projects,
       enabled: row.enabled,
       mcp: row.mcp,
-      run_modes: row.run_modes ?? null,
+      run_modes: row.run_modes?.length ? mcpSessionModes(row.run_modes) : null,
       allowed_modes: row.kinds.includes('ai') ? aiRunModes(row.provider, row.run_modes) : null,
       health: row.health,
       ...(this.eventsView ? { events: this.eventsView(row) } : {}),
@@ -557,7 +559,7 @@ export class IntegrationService {
    */
   providerServesMode(provider: string, mode: RunMode): boolean {
     const rows = this.repo.list().filter((r) => r.enabled && r.provider === provider && r.kinds.includes('ai'));
-    return rows.length === 0 || rows.some((r) => aiRunModes(r.provider, r.run_modes).includes(mode));
+    return rows.length === 0 || rows.some((r) => aiServesMode(r.provider, r.run_modes, mode));
   }
 
   /**
@@ -1045,7 +1047,7 @@ export class IntegrationService {
     kinds: IntegrationKind[] | undefined,
     settings: Record<string, unknown> | undefined,
     mcp: IntegrationRow['mcp'] | undefined,
-    runModes: RunMode[] | null | undefined,
+    runModes: SessionMode[] | null | undefined,
     allowed: string[] | undefined,
   ): Integration {
     this.legacy!.patch(row, body, actor);

@@ -5323,3 +5323,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   would never reach a session: reads and writes map `research`/`design` to `dev` (`mcpSessionModes`) and the data
   migration `VM-1903-mcp-modes` rewrites stored rows with one owner notice, instead of dropping the server silently.
   `RUN_MODES` keeps both for the history of older runs.
+- 2026-12-14 (VM-1904): the `run_modes` of ai integrations are the session modes too (dev, test, merge, controller,
+  chat), like VM-1903's MCP modes: an integration listing only `research` never served those tasks once they ran as dev
+  runs. Writes and reads map `research`/`design` to `dev` (`mcpSessionModes`), the run-mode check maps the asked mode
+  (`aiServesMode`, `configModeOf`), and the data migration `VM-1904-ai-run-modes` rewrites stored rows with one owner
+  notice. Writes still accept the two modes from older clients and archives; the CLI no longer offers them. Defaults:
+  Ollama serves chat only (its old research default would otherwise widen to every dev run), other ai providers chat
+  and dev.

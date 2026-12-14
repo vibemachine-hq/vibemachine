@@ -32,6 +32,11 @@ import {
   removedProvidersNeeded,
   REMOVED_PROVIDERS_MIGRATION_ID,
 } from '../integrations/removed-providers-migration.js';
+import {
+  AI_RUN_MODES_MIGRATION_ID,
+  aiRunModesNeeded,
+  migrateAiRunModes,
+} from '../integrations/ai-run-modes-migration.js';
 import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../integrations/mcp-modes-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
@@ -175,6 +180,18 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: mcpModesNeeded,
     up: (db) => {
       migrateMcpModes(db);
+    },
+  },
+  {
+    // VM-1904: research and design tasks run as dev runs (VM-1839/1840), so the owner-only `run_modes` of ai
+    // integrations lose `research`/`design` in favour of `dev`, with one notice naming the changed integrations.
+    id: AI_RUN_MODES_MIGRATION_ID,
+    title: 'AI integrations: the research and design run modes become dev',
+    infrastructure: false,
+    tables: ['integrations'],
+    needed: aiRunModesNeeded,
+    up: (db) => {
+      migrateAiRunModes(db);
     },
   },
 ];
