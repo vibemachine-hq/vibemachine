@@ -42,6 +42,8 @@ export const PermissionEntryView = z.object({
   group: z.string(),
   label: z.string(),
   danger: z.boolean(),
+  /** Owner-only (VM-1928): no layer or preset changes it. */
+  owner_only: z.literal(true).optional(),
   value: PermissionValue,
   source: z.enum(['default', 'global', 'project']),
   key: z.string().nullable(),
@@ -49,9 +51,9 @@ export const PermissionEntryView = z.object({
   /** When the deciding key expires (`permissions_until`, VM-900). */
   until: z.string().optional(),
   /**
-   * A danger switch (or danger mode) that opens the capability for this controller role now although its value says
-   * otherwise (VM-1927): which switch, the config layer that turned it on and when it reverts (null = no expiry). Only
-   * on a shipped-default value that is not `allow` (an explicit layer value wins over a switch). View only.
+   * The danger preset whose key decides this controller value (VM-1928: an `allow` until the preset's expiry), or
+   * danger mode opening a shipped default that is not `allow` (VM-1927): which switch, the config layer that turned it
+   * on and when it reverts (null = no expiry). View only.
    */
   widened_by: z
     .object({

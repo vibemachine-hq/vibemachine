@@ -49,6 +49,12 @@ export interface Capability {
   label: string;
   /** Granting it lets an agent act as the owner would (VM-900: warning, audit, expiry). */
   danger: boolean;
+  /**
+   * Owner-only (VM-1928): no config layer and no preset changes its shipped value — the never-list of the danger
+   * presets (sign-in, tokens, secrets, accounts, the owner's shells, browsers, devices and conversation, provisioning,
+   * the danger switches). Absent = a layer's value decides.
+   */
+  ownerOnly?: true;
   /** Only reads: the `read-only` preset keeps it. */
   read: boolean;
   /** Shipped value per role. */
@@ -72,6 +78,8 @@ type Spec = {
   roles?: Partial<Record<PermissionRole, PermissionValue>>;
   /** See {@link Capability.unenforced}. */
   unenforced?: string;
+  /** See {@link Capability.ownerOnly}. */
+  ownerOnly?: true;
 };
 
 const A = 'allow' as const;
@@ -89,6 +97,8 @@ const gc = (label: string, extra: Partial<Spec> = {}): Spec => ({
   roles: { global_controller: A },
   ...extra,
 });
+/** Owner-only for good (VM-1928): no role by default and no layer or preset opens it. */
+const never = (label: string, extra: Partial<Spec> = {}): Spec => ({ ...owner(label, extra), ownerOnly: true });
 const TEST_ROLES = { test: A, parallel_test: A } as const;
 
 /**
@@ -129,6 +139,14 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     set_status: ctl('Set any task status (reopen, unready, status)'),
     allow_tasks: ctl('Let side runs on a task file ready follow-ups (allow_tasks)'),
     history_revert: ctl('Revert task history'),
+    // VM-1928: owner-only calls the allow_all preset opens.
+    lookup: owner('Preview tasks of every project by key (task-key links)'),
+    gate_report: owner('Report the pre-merge gate result of a gate hold task', {
+      runs: A,
+      controllers: D,
+      danger: false,
+    }),
+    quarantine: owner('Quarantine a flaky test of the project'),
   },
   memory: {
     read: all('Search and read project memory', { read: true }),
@@ -147,7 +165,9 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     answer: ctl('Answer, discuss and resolve inbox items'),
     acknowledge: gc('Acknowledge inbox items'),
     approve: owner('Answer approval items of gated actions'),
-    secret_answer: owner('Read secret answers of inbox items'),
+    secret_answer: never('Read secret answers of inbox items'),
+    triage: owner('Mute health checks and take owner checks'),
+    needs_me: owner("Read the owner's 'Needs me' queue and the Controller's pending requests"),
   },
   controller: {
     request: all('Send requests to the controller'),
@@ -176,6 +196,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     start: ctl('Start runs of the project'),
     stop: ctl('Stop runs of the project'),
     steer: ctl('Steer running sessions'),
+    chat_requests: owner("Answer, retry and log in for sessions' chat requests; read pending ones"),
   },
   activity: {
     // VM-883: every role, confined to its project (runs: inbox and run hits only where they may read them).
@@ -212,6 +233,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   repos: {
     read: ctl('Read the project repos, files, deploy key and git account through the API', { read: true }),
     edit: ctl('Add, change, sync and remove project repos'),
+    admin: owner('Push tokens, deploy key, git account, webhooks and the git provider of the project'),
+    known_hosts: owner('Read, accept and remove known SSH hosts; test git remotes'),
   },
   nodes: {
     read: all('Read nodes and their state', { read: true }),
@@ -224,7 +247,12 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     images_rm: all('Remove images on nodes (runs: those its run or an ended run of the project built)'),
     volumes_rm: all('Remove volumes on nodes (runs: those its run or an ended run of the project created)'),
     exec: gc('Run commands in node containers', { danger: true }),
-    manage: gc('Cordon, drain, update and clean nodes; images, registry, join tokens', { danger: true }),
+    manage: gc('Cordon, drain, update and clean nodes; images and registry', { danger: true }),
+    // VM-1928: the global controller's standing scope (the value goes to an owner-only inbox item); never anyone else.
+    join_tokens: gc('Create node join and provisioning tokens (the value goes to the owner)', {
+      danger: true,
+      ownerOnly: true,
+    }),
     host_exec: owner('Run commands on a node host'),
     update: owner('Change node runtime switches and update nodes'),
   },
@@ -237,17 +265,20 @@ const CATALOG: Record<string, Record<string, Spec>> = {
       danger: true,
     }),
     prompts: ctl('Change prompts that agents may not edit'),
+    write_workflow: owner('Change workflow settings (workflow.*: parallel runs, review, tests)'),
+    transfer: owner('Export and import all settings'),
   },
   accounts: {
-    read: gc('Read provider accounts', { read: true }),
+    read: gc('Read provider accounts', { read: true, ownerOnly: true }),
     use: all('Use provider accounts for its session', {
       unenforced: 'the node mounts the session’s account at start; there is no API call to refuse',
     }),
-    edit: owner('Add, change or remove provider accounts'),
+    edit: never('Add, change, log in or remove provider accounts and their credentials on nodes'),
   },
   integrations: {
     read: ctl('Read git providers and integrations', { read: true }),
     edit: gc('Change git providers and MCP servers (credentials stay the owner’s)', { danger: true }),
+    create: owner('Add git providers and integrations (with their credentials)'),
     // Agent access (VM-821, SPEC §17.44.6): ops run on the master with the integration's credential, scoped to the
     // project's own resources; reads for everyone, writes (comments, …) for controllers until the owner opens them.
     ops_read: all('Call read ops of the project’s integrations (list PRs, show issues, CI status)', { read: true }),
@@ -283,15 +314,18 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     use: all('Use secrets by name (env, MCP, config)', {
       unenforced: 'project secrets become the session’s env and MCP config at start; there is no API call to refuse',
     }),
-    read_value: owner('Read secret values', { unenforced: 'no API returns a secret value, not even to the owner' }),
-    write: owner('Create, change or delete secrets'),
+    read_value: never('Read secret values', { unenforced: 'no API returns a secret value, not even to the owner' }),
+    write: never('Create, change, delete, export or import secrets'),
   },
   tokens: {
-    manage: owner('Create and revoke API tokens'),
+    manage: never('Create and revoke API tokens'),
   },
   safety: {
-    danger_switches: owner('Turn danger switches on'),
+    danger_switches: never('Turn danger switches on'),
     gates_edit: owner('Change gates and gate hooks'),
+    approval_channels: owner('Change where approvals are answered (notifications.approvals, the UI URL in links)'),
+    // VM-1928: allow_all and allow_approvals together (task VM-290).
+    skip_confirmations: owner('Make destructive calls without the owner’s confirmation'),
     gate_approve: owner('Approve gated actions (deploy, publish, spend)', {
       unenforced: 'gated actions are approved by answering their approval item, decided by inbox.approve',
     }),
@@ -303,11 +337,27 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     manage: ctl('Pause, resume, complete, archive or prune the project; pause points'),
     // VM-1423: only a workshop (or an archived project) the caller created itself; the owner confirms each one.
     delete_own: gc('Move a workshop it created itself to the trash (the owner confirms)'),
+    promote: gc('Promote a workshop to a product'),
+    export: owner('Export the project or save it as a template'),
+    trash: owner('Restore or purge the project from the trash'),
+    admin: owner('Import projects; create and delete templates'),
   },
   system: {
     read: gc('Read the doctor, master history and preview settings', { read: true }),
     db_stats: ctl('Read database statistics: sizes, growth, unbounded tables (no SQL)', { read: true }),
     manage: gc('Run the doctor and its fixes, GC, updates and machine inspections', { danger: true }),
+    backups: owner('Take, list, download and delete backups'),
+    admin: owner('Master storage use, query stats reset, diagnoses and the tool list migration'),
+  },
+  // The owner's own session (VM-1928): owner-only for good, no layer or preset opens them.
+  owner: {
+    sessions: never('Sign-in sessions and the owner password'),
+    terminals: never('Owner shells (terminals)'),
+    browsers: never('Owner browser sessions'),
+    devices: never("The owner's devices and notification channel tests"),
+    preferences: never("The owner's preferences"),
+    conversation: never('Speak as the owner: take over, steer or talk to sessions and controllers as the owner'),
+    provisioning: never('Provision new machines (root on them, probes, join tokens of provisions)'),
   },
 };
 
@@ -329,6 +379,7 @@ export const CAPABILITIES: readonly Capability[] = Object.entries(CATALOG).flatM
     read: spec.read ?? false,
     defaults: defaultsOf(spec),
     ...(spec.unenforced ? { unenforced: spec.unenforced } : {}),
+    ...(spec.ownerOnly ? { ownerOnly: true as const } : {}),
   })),
 );
 export const CAPABILITY_GROUPS: readonly string[] = Object.keys(CATALOG);
@@ -476,7 +527,8 @@ export function resolvePermission(layers: PermissionLayers, role: PermissionRole
   const cap = BY_ID.get(id);
   if (!cap) throw new Error(`unknown capability ${id}`);
   const now = layers.now ?? Date.now();
-  for (const source of ['project', 'global'] as const) {
+  // Owner-only capabilities (VM-1928): the shipped value is final, whatever a layer says.
+  for (const source of cap.ownerOnly ? [] : (['project', 'global'] as const)) {
     const until = layers.until?.[source]?.[role];
     const hit = inLayer(activeRoleDoc(layers[source]?.[role], until, now), cap);
     if (hit) {

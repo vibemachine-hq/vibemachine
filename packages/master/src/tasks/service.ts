@@ -376,7 +376,7 @@ export class TaskService {
   private get permissions(): PermissionService | undefined {
     const { config } = this.repos;
     if (!config) return undefined;
-    return (this.permissionService ??= new PermissionService({ ...this.repos, config }));
+    return (this.permissionService ??= new PermissionService({ ...this.repos, config }, () => this.now()));
   }
 
   /**

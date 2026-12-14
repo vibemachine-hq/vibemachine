@@ -925,7 +925,7 @@ export async function buildApp({
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('redactor', redactor);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
-  const permissionService = db ? new PermissionService(db.repos) : undefined;
+  const permissionService = db ? new PermissionService(db.repos, now) : undefined;
   app.decorate('permissions', permissionService);
   let registryServiceRef: RegistryService | undefined;
   if (provision) {

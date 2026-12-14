@@ -162,7 +162,7 @@ describe('danger switches (task 319)', () => {
     }
   });
 
-  it('auto-reverts after the timer (lazy check and sweep); null = until turned off', async () => {
+  it('auto-reverts after the timer (lazy check and sweep); null = the longest window, 7 days (VM-1928)', async () => {
     await danger({ switch: 'allow_approvals', on: true, password: PASSWORD, revert_after_minutes: 5 });
     nowMs += 6 * 60_000;
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
@@ -172,10 +172,12 @@ describe('danger switches (task 319)', () => {
     const stored = await call<{ data: { controllers?: object } }>('GET', '/config');
     expect(stored.body.data.controllers).toMatchObject({ allow_approvals: true });
 
+    // A preset is always time-boxed: "until turned off" lasts at most 7 days.
     await danger({ switch: 'allow_security_changes', on: true, password: PASSWORD, revert_after_minutes: null });
-    nowMs += 30 * 24 * 60 * 60_000;
+    const week = new Date(nowMs + 7 * 24 * 60 * 60_000).toISOString();
+    nowMs += 6 * 24 * 60 * 60_000;
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([
-      expect.objectContaining({ switch: 'allow_security_changes', layer: 'global', until: null }),
+      expect.objectContaining({ switch: 'allow_security_changes', layer: 'global', until: week }),
     ]);
     expect((await danger({ switch: 'allow_security_changes', on: false })).body.active).toEqual([]);
   });

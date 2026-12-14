@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { applyMergePatch, validateConfigOverrides } from './config/index.js';
 import {
   CAPABILITIES,
+  capability,
   PERMISSION_PRESETS,
   PERMISSION_ROLES,
   PermissionRoleDoc,
@@ -127,7 +128,11 @@ describe('resolvePermission', () => {
 describe('presets', () => {
   it('full allows everything; default clears; no-git-push denies every push', () => {
     const full = { project: { dev: presetDoc('full', 'dev')! } };
-    expect(effectivePermissions(full, 'dev').every((e) => e.value === 'allow')).toBe(true);
+    // Everything but the owner-only capabilities, which no layer changes (VM-1928).
+    for (const e of effectivePermissions(full, 'dev')) {
+      expect(e.value, e.capability).toBe(capability(e.capability)!.ownerOnly ? e.default : 'allow');
+    }
+    expect(value(full, 'dev', 'tokens.manage')).toBe('deny');
     expect(presetDoc('default', 'dev')).toBeNull();
     const noPush = { global: { merge: presetDoc('no-git-push', 'merge')! } };
     expect(value(noPush, 'merge', 'git.push_own')).toBe('deny');
@@ -140,7 +145,8 @@ describe('presets', () => {
       const layers = { global: { [role]: presetDoc('read-only', role)! } };
       for (const e of effectivePermissions(layers, role)) {
         const cap = CAPABILITIES.find((c) => c.id === e.capability)!;
-        expect(e.value, `${role} ${e.capability}`).toBe(cap.read && e.default === 'allow' ? 'allow' : 'deny');
+        const want = cap.ownerOnly ? e.default : cap.read && e.default === 'allow' ? 'allow' : 'deny';
+        expect(e.value, `${role} ${e.capability}`).toBe(want);
       }
     }
     expect(value({ global: { dev: presetDoc('read-only', 'dev')! } }, 'dev', 'runs.inspect')).toBe('deny');

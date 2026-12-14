@@ -297,7 +297,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // The run's permissions are fixed at its start (task VM-900): a later permissions change applies to the next runs.
     const permissions =
       this.opts.repos.runs.get(run.id)?.stamps.permissions ??
-      new PermissionService(this.opts.repos).snapshotFor(run.id, new Date(this.now()).toISOString());
+      new PermissionService(this.opts.repos, this.now).snapshotFor(run.id, new Date(this.now()).toISOString());
     // Only a run still queued starts (task VM-1276): a stop, budget stop or archive while the task files loaded
     // ended it (its tasks released); writing 'starting' over that would bring it back to life on its node.
     const starting = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
@@ -1672,7 +1672,7 @@ export class NodeRunDispatcher implements RunDispatcher {
    * the snapshot the start stamps right after this), a controller's live (its token is not stamped).
    */
   private permissionsText(run: Run, project: Project): string | null {
-    const service = new PermissionService(this.opts.repos);
+    const service = new PermissionService(this.opts.repos, this.now);
     if (run.mode === 'controller') {
       const role = project.internal ? 'global_controller' : 'project_controller';
       const layers = liveLayers(this.opts.repos, project.internal ? null : project.id);

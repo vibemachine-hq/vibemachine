@@ -18,7 +18,7 @@ import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
 import { UsageInsights, type UsageService } from '../usage/index.js';
 import { NodeUsageReporter } from '../usage/nodes.js';
-import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
+import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/index.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
@@ -222,7 +222,7 @@ export function registerRunRoutes(
         body.force === true &&
         principal?.grant.kind === 'controller' &&
         // `runs.start` explicitly allowed opens it too, its deny closes it (VM-917).
-        ownerOrAllowAll(request, 'run started anyway (force)', 'runs.start', project.id);
+        ownerOrPermitted(request, 'run started anyway (force)', 'runs.start', project.id);
       return runs.start(project, body, actorOf(principal), trusted ? { trusted } : {});
     });
     // What a start with this body would do (task VM-499: the task drawer's Start run confirm); same rules as the start.
@@ -230,7 +230,10 @@ export function registerRunRoutes(
       const project = deps.repos.projects.resolve(params.id);
       if (!project) throw HttpError.notFound('project not found');
       // Nothing starts, so no audit: the start itself audits a forced start.
-      const trusted = body.force === true && principal?.grant.kind === 'controller' && controllerUnderAllowAll(request);
+      const trusted =
+        body.force === true &&
+        principal?.grant.kind === 'controller' &&
+        controllerPermitted(request, 'runs.start', project.id);
       // A refusal the start answers with 409 is an expected state of the confirm (VM-1256, VM-616): 200 with it.
       return runs.preview(project, body, actorOf(principal), trusted ? { trusted } : {}).catch((err: unknown) => {
         if (err instanceof HttpError && err.statusCode === 409) {

@@ -56,8 +56,6 @@ describe('route capabilities (VM-898)', () => {
       'rejectTask',
       'cancelTask',
       'releaseTask',
-      // The pre-merge gate result (VM-1704): the owner or a test run, checked by its handler.
-      'reportPreGate',
       'putPrompt',
       'getPermissions',
       'getProject',
@@ -83,7 +81,6 @@ describe('route capabilities (VM-898)', () => {
       'listNativeBundles',
       'getNativeBundle',
       'startChat',
-      'promoteProject',
       'undoHistory',
       'compactGlobalController',
       'callIntegrationOp',
@@ -148,6 +145,10 @@ describe('route capabilities (VM-898)', () => {
       'nodes.update',
       'config.write_security',
       'safety.gates_edit',
+      // VM-1928: the config service (workflow keys, approval channels) and the route guard (confirmations).
+      'config.write_workflow',
+      'safety.approval_channels',
+      'safety.skip_confirmations',
       'projects.read_other',
       'projects.write_other',
       'integrations.ops_write',

@@ -8,7 +8,7 @@ import {
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
-import { activeSwitches, liveLayers, PermissionService, wideningOf } from '../auth/permissions.js';
+import { liveLayers, PermissionService, wideningOf } from '../auth/permissions.js';
 import type { Repositories } from '../db/index.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
@@ -16,7 +16,7 @@ const BY_ID = new Map(CAPABILITIES.map((c) => [c.id, c]));
 
 /**
  * `GET /permissions` (task VM-897): effective permissions per role with the deciding layer, and the danger switch that
- * opens a controller's capability now (`widened_by`, VM-1927). Runs and project
+ * preset that opened a controller's capability (`widened_by`, VM-1927/1928). Runs and project
  * controllers see their own project's layer only. Writes go through the config routes, where `permissions.*` is a
  * strict owner key.
  */
@@ -42,10 +42,12 @@ export function registerPermissionRoutes(
       if (project && project.id !== own) throw new HttpError(403, 'forbidden', 'only your own project');
       project ??= deps.repos.projects.get(own);
     }
-    const permissions = new PermissionService(deps.repos);
+    const permissions = new PermissionService(deps.repos, now);
     const subject = run ? permissions.subjectOfActor(`run:${run.id}`) : null;
     if (run && !subject) throw HttpError.badRequest(`a ${run.mode} run has no permission role`);
-    const layers = subject ? permissions.layers(subject) : liveLayers(deps.repos, project?.id ?? null);
+    const layers = subject
+      ? permissions.layers(subject)
+      : { ...liveLayers(deps.repos, project?.id ?? null), now: now() };
     const roles = subject ? [subject.role] : query.role ? [query.role] : PERMISSION_ROLES;
     const changedOnly = query.changed === '1' || query.changed === 'true';
     const view: PermissionsView = {
@@ -53,16 +55,16 @@ export function registerPermissionRoutes(
       ...(run ? { run_id: run.id } : {}),
       ...(subject?.snapshot ? { fixed_at: subject.snapshot.at } : {}),
       roles: roles.map((role) => {
-        // Danger switches on now that widen a controller role (VM-1927; a run's role has none).
-        const switches = activeSwitches(deps.repos, role, project?.id ?? null, now());
         const entries = effectivePermissions(layers, role).map((e) => {
           const cap = BY_ID.get(e.capability)!;
-          const widened = wideningOf(e, switches);
+          // The preset (or danger mode) behind a controller's value now (VM-1927/1928; a run's role has none).
+          const widened = subject ? null : wideningOf(deps.repos, e, project?.id ?? null, now());
           return {
             capability: e.capability,
             group: cap.group,
             label: cap.label,
             danger: cap.danger,
+            ...(cap.ownerOnly ? { owner_only: true as const } : {}),
             value: e.value,
             source: e.source,
             key: e.key,

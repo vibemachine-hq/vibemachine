@@ -183,7 +183,7 @@ export class InboxService {
 
   constructor(private readonly opts: InboxServiceOptions) {
     this.now = opts.now ?? Date.now;
-    this.permissions = new PermissionService(opts.db.repos);
+    this.permissions = new PermissionService(opts.db.repos, this.now);
   }
 
   /** `permissions.<role>` (task VM-898). */
@@ -873,7 +873,8 @@ export class InboxService {
     const text = input.text?.trim() ? input.text : null;
     // Approvals of gated actions (package_install, deploy, …) are the owner's (SPEC §5 gates, task 306): a controller
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
-    // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
+    // The owner's danger preset `allow_approvals` (decision 51, VM-1928: an explicit `inbox.approve` until it reverts)
+    // lets controllers answer them too.
     // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
     // A design review (VM-218) is the controller's too with `task_types.design.approval: controller`.
     // `inbox.approve` (VM-898): a config layer's explicit value decides for the other gates; confirmations never open.
@@ -887,8 +888,8 @@ export class InboxService {
           item.project_id,
           () =>
             who.kind === 'controller' &&
-            (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
-              (isDesignReview(item) && this.config(item.project_id).task_types.design.approval === 'controller')),
+            isDesignReview(item) &&
+            this.config(item.project_id).task_types.design.approval === 'controller',
         ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);

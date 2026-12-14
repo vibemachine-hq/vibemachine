@@ -52,6 +52,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { askApproved } from '../auth/ask-context.js';
 import { AskRequired } from '../auth/permissions.js';
+import { isPresetSwitch, PRESET_MAX_MINUTES, syncPresetKeys } from '../auth/presets.js';
 import { secretNameFrom, secretSettingPaths, type InlineSecrets } from '../secrets/inline.js';
 import { checkRefs, danglingRefs, type ConfigRef, type DanglingRef } from './refs.js';
 
@@ -262,6 +263,15 @@ export interface ConfigWriter {
   security?: boolean | PermissionEntry;
   /** Explicit `safety.gates_edit` (VM-898): true opens `gates`/`gate_hooks`, false closes them. */
   gates?: boolean | PermissionEntry;
+  /**
+   * Explicit `safety.approval_channels` (VM-1928): true opens where approvals are answered (`notifications.approvals`,
+   * the UI URL in links), false closes them.
+   */
+  channels?: boolean | PermissionEntry;
+  /** Explicit `config.write_workflow` (VM-1928): true opens `workflow.*`, false closes it. */
+  workflow?: boolean | PermissionEntry;
+  /** The danger preset behind the writer's explicit allow of a capability, for the audit (VM-1928). */
+  presetOf?: (capability: string) => DangerSwitch | null;
 }
 
 /**
@@ -328,14 +338,18 @@ function effectiveOf(layers: Layers): Config | null {
   }
 }
 
-/** Owner-only keys `allow_all` opens to controllers (task VM-264, owner 2026-12-01: decision 57 opened on request). */
-const ALLOW_ALL_PATHS = ['workflow'] as const;
+/**
+ * Owner-only keys `config.write_workflow` opens (the allow_all preset; task VM-264, owner 2026-12-01: decision 57
+ * opened on request; VM-1928).
+ */
+const WORKFLOW_PATHS = ['workflow'] as const;
 
 /**
- * Who may write which paths: controllers never touch `controllers.*` or `host_root_setup`; `workflow.*` needs the owner
- * or `allow_all`; the security keys (and lifting runtime-mapped forbids) need the owner, or `allow_security_changes`
- * or `allow_all` on in the layers being changed (`before`). Returns the switch a controller's change needed (for the
- * audit), else null.
+ * Who may write which paths (VM-1928: permissions only): controllers never touch `controllers.*` or `host_root_setup`;
+ * `workflow.*` needs the owner or an explicit `config.write_workflow`; the security keys (and lifting runtime-mapped
+ * forbids) need the owner or an explicit `config.write_security` (gates: `safety.gates_edit`; approval channels:
+ * `safety.approval_channels`). Danger mode opens them all to the global controller (VM-471, its own path until
+ * VM-1929). Returns the danger preset (or `allow_all` for danger mode) a controller's change used, for the audit.
  */
 function checkOwnerOnly(
   paths: readonly string[],
@@ -346,26 +360,29 @@ function checkOwnerOnly(
   if (writer.owner) return null;
   const [before, after] = layers();
   const was = effectiveOf(before);
-  // Danger mode implies allow_all for the global controller (task VM-471).
-  const all =
-    was !== null &&
-    (dangerActive(was, 'allow_all', nowMs) ||
-      (writer.globalController === true && dangerActive(was, 'danger_mode', nowMs)));
-  const security = was !== null && dangerActive(was, 'allow_security_changes', nowMs);
+  // Danger mode opens every owner-only key but the strict ones to the global controller (task VM-471).
+  const all = was !== null && writer.globalController === true && dangerActive(was, 'danger_mode', nowMs);
   const strict = paths.filter((p) => underAny(p, STRICT_OWNER_PATHS));
-  const opened = paths.filter((p) => underAny(p, ALLOW_ALL_PATHS));
+  const workflow = paths.filter((p) => underAny(p, WORKFLOW_PATHS));
+  const opened = workflow.length > 0 && (all || decided(writer.workflow) === true) ? workflow : [];
   const guarded = [...paths.filter((p) => underAny(p, OWNER_ONLY_CONFIG_PATHS))];
   if (paths.some((p) => underAny(p, ['prompt_builder']))) guarded.push(...liftedRuntimeForbids(before, after));
   // permissions.<role> (VM-898): an explicit false closes its keys whatever standing right or switch would open them.
+  const capOf = (p: string) =>
+    underAny(p, GATE_PATHS)
+      ? 'safety.gates_edit'
+      : underAny(p, GLOBAL_CONTROLLER_KEPT)
+        ? 'safety.approval_channels'
+        : 'config.write_security';
   const decide = (p: string) =>
     underAny(p, GATE_PATHS)
       ? decided(writer.gates)
       : underAny(p, GLOBAL_CONTROLLER_KEPT)
-        ? undefined
+        ? decided(writer.channels)
         : decided(writer.security);
   const closed = guarded.filter((p) => decide(p) === false);
   if (writer.globalController) {
-    // Standing rights (task VM-346): only the approval keys stay guarded; switches still widen them as before.
+    // Standing rights (task VM-346): only the approval keys stay guarded; permissions (presets) widen them.
     const kept = guarded.filter((p) => underAny(p, GLOBAL_CONTROLLER_KEPT));
     guarded.splice(0, guarded.length, ...kept);
   }
@@ -373,18 +390,31 @@ function checkOwnerOnly(
   const grantedPaths = guarded.filter((p) => decide(p) === true);
   guarded.splice(0, guarded.length, ...guarded.filter((p) => !grantedPaths.includes(p)));
   const denied = [
-    ...strict.filter((p) => !(all && underAny(p, ALLOW_ALL_PATHS))),
-    ...(security || all ? [] : guarded),
-    ...closed.filter((p) => !guarded.includes(p) || security || all),
+    ...strict.filter((p) => !opened.includes(p)),
+    ...(all ? [] : guarded),
+    ...closed.filter((p) => !guarded.includes(p) || all),
   ];
   if (denied.length > 0) {
     throw new HttpError(403, 'forbidden', `only the owner can change ${denied.join(', ')}`, {
       paths: denied,
     });
   }
-  if (opened.length > 0) return 'allow_all';
-  if (guarded.length > 0) return security ? 'allow_security_changes' : 'allow_all';
+  if (all && (opened.length > 0 || guarded.length > 0)) return 'allow_all';
+  const used = [...(opened.length > 0 ? ['config.write_workflow'] : []), ...grantedPaths.map(capOf)];
+  for (const cap of used) {
+    const sw = writer.presetOf?.(cap);
+    if (sw) return sw;
+  }
   return null;
+}
+
+/**
+ * A layer after a patch with the danger presets' permission keys following its switches (VM-1928): only when the patch
+ * changes `controllers` (a switch turned on, off or auto-reverted), so a preset key the owner edits stays as edited.
+ */
+function withPresets(before: JsonObject, merged: JsonObject, layer: 'global' | 'project', nowMs: number): JsonObject {
+  if (isDeepStrictEqual(before[DANGER_PATH] ?? null, merged[DANGER_PATH] ?? null)) return merged;
+  return syncPresetKeys(before, merged, layer, nowMs);
 }
 
 /** ` (controller under allow_all)` for the audit summary of a change a danger switch allowed. */
@@ -585,7 +615,8 @@ export class ConfigService {
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
-      const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
+      const merged = withPresets(before, applyMergePatch(before, patch) as JsonObject, 'global', this.now());
+      const next = this.validated('global', pruneEmptyObjects(merged), (doc) => ({
         global: doc,
       }));
       const paths = changedConfigPaths(before, next);
@@ -819,7 +850,8 @@ export class ConfigService {
           effectiveOf({ global: global as ConfigOverrides, project: before as ConfigOverrides }),
         );
       }
-      const next = this.validated('project', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
+      const merged = withPresets(before, applyMergePatch(before, patch) as JsonObject, 'project', this.now());
+      const next = this.validated('project', pruneEmptyObjects(merged), (doc) => ({
         global,
         project: doc,
       }));
@@ -926,7 +958,13 @@ export class ConfigService {
       }
     }
     const fallback = mode ? DANGER_MODE_DEFAULT_MINUTES : DANGER_DEFAULT_MINUTES;
-    const minutes = req.revert_after_minutes === undefined ? fallback : req.revert_after_minutes;
+    // A preset is always time-boxed (VM-1928): "until turned off" is its longest window.
+    const minutes =
+      req.revert_after_minutes === undefined
+        ? fallback
+        : req.revert_after_minutes === null && isPresetSwitch(req.switch)
+          ? PRESET_MAX_MINUTES
+          : req.revert_after_minutes;
     const until = req.on && minutes !== null ? new Date(this.now() + minutes * 60_000).toISOString() : null;
     const where = project ? `project ${project.name}` : 'all projects';
     const summary = req.on
@@ -942,8 +980,10 @@ export class ConfigService {
       },
     };
     const change: DangerChange = { summary, data: { switch: req.switch, on: req.on, until, auto_reverted: false } };
-    if (project) this.patchProject(project, patch, actor, undefined, {}, { owner: true }, change);
-    else this.patchGlobal(patch, actor, undefined, {}, { owner: true }, change);
+    // The preset's permission keys follow the switch in the same write (VM-1928); the password was the confirmation.
+    const confirmed = { confirmDanger: true };
+    if (project) this.patchProject(project, patch, actor, undefined, {}, { owner: true }, change, confirmed);
+    else this.patchGlobal(patch, actor, undefined, {}, { owner: true }, change, confirmed);
     if (mode && req.on) {
       this.publishDanger(
         'danger.started',
