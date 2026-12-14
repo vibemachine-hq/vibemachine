@@ -390,6 +390,7 @@ import {
   PreviewSettings,
   VersionInfo,
   MasterStorage,
+  StorageUse,
   GitProxyStats,
   SchedulerStatus,
 } from '../schemas/system.js';
@@ -4085,6 +4086,16 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getStorageUse: {
+    method: 'GET',
+    path: '/system/storage/use',
+    summary:
+      'What each Storage and retention setting governs now (VM-1737): activity log and entity history rows and ' +
+      'bytes, transcripts, backups, deleted projects and workshops; measured on demand, cached 10 minutes; owner only',
+    tags: ['system'],
+    scopes: [O],
+    response: StorageUse,
   },
   getMasterUpdates: {
     method: 'GET',

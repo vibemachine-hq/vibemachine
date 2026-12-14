@@ -64,6 +64,35 @@ export const MasterStorage = named(
 );
 export type MasterStorage = z.infer<typeof MasterStorage>;
 
+/**
+ * What one Storage and retention setting governs now (VM-1737, owner-only `GET /system/storage/use`): the setting key,
+ * what it counts and how much of it there is. `bytes` is null where the master cannot tell (a deleted project's size,
+ * workshops), `approx` marks a size estimated from the stored rows rather than measured on disk.
+ */
+export const StorageUseItem = named(
+  'StorageUseItem',
+  z.object({
+    setting: z.string(),
+    /** What is counted, e.g. `activity log entries`, `backups`. */
+    what: z.string(),
+    /** The same for one, e.g. `activity log entry`, `backup`. */
+    one: z.string(),
+    count: z.number().int().min(0).nullable(),
+    bytes: z.number().int().min(0).nullable(),
+    approx: z.boolean(),
+  }),
+);
+export type StorageUseItem = z.infer<typeof StorageUseItem>;
+
+export const StorageUse = named(
+  'StorageUse',
+  z.object({
+    measured_at: Timestamp,
+    items: z.array(StorageUseItem),
+  }),
+);
+export type StorageUse = z.infer<typeof StorageUse>;
+
 /** One git operation of the master's git proxy (task VM-857): a pack transfer holding a slot or waiting for one. */
 export const GitProxyOperation = named(
   'GitProxyOperation',

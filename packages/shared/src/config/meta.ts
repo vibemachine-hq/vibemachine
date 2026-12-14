@@ -109,8 +109,10 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   },
   {
     id: 'retention',
-    title: 'History and cleanup',
-    description: 'How long history, deleted projects and idle workshops are kept, and how the master is backed up.',
+    title: 'Storage and retention',
+    description:
+      'How long the activity log, history, transcripts, deleted projects and idle workshops are kept, and how the ' +
+      'master is backed up — each with what it holds now.',
   },
   {
     id: 'advanced',
@@ -133,6 +135,23 @@ export const SCHEDULE_TIME_KEYS = [
   'notifications.urgent_bypass_quiet',
   'inbox.pause_in_quiet_hours',
   'notifications.digest',
+] as const;
+
+/**
+ * The Storage and retention block's keys in display order (VM-1737): what grows on the master's disk and how long it
+ * is kept. The settings page shows what each holds now (`GET /system/storage/use`).
+ */
+export const STORAGE_RETENTION_KEYS = [
+  'activity.retention_days',
+  'history.retention_days.task',
+  'history.retention_days.project',
+  'history.retention_days.milestone',
+  'history.retention_days.config',
+  'transcripts.keep_per_mode',
+  'trash.retention_days',
+  'workshop.sleep_after_days',
+  'workshop.archive_after_days',
+  'memory.fact_review_days',
 ] as const;
 
 /**
@@ -185,6 +204,16 @@ export const SETTING_SUBGROUPS: Partial<
     { id: 'time', title: 'Time' },
     { id: 'review', title: 'Review and merge' },
     { id: 'housekeeping', title: 'Stalls and housekeeping' },
+  ],
+  // VM-1737: what is kept and for how long first (each row says what it holds now), then backups and updates.
+  retention: [
+    {
+      id: 'retention',
+      title: 'Retention',
+      first: STORAGE_RETENTION_KEYS,
+    },
+    { id: 'backups', title: 'Backups' },
+    { id: 'updates', title: 'Updates' },
   ],
   // VM-1736: the timezone and every time of day of the owner in one block, the timezone first.
   schedule: [
@@ -1842,6 +1871,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
 
   ...group('retention', {
     'history.retention_days.*': {
+      subgroup: 'retention',
       label: 'Keep {1} history',
       description:
         'Days to keep old versions of {1} records; the cleanup job deletes older ones. Empty = keep all history.',
@@ -1852,6 +1882,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'activity.retention_days': {
+      subgroup: 'retention',
       label: 'Keep activity log',
       description:
         'Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); ' +
@@ -1863,6 +1894,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'memory.fact_review_days': {
+      subgroup: 'retention',
       label: 'Review facts after',
       description:
         'Days after which a memory fact nobody confirmed goes stale (out of run prompts, still searchable); a run, ' +
@@ -1875,6 +1907,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'trash.retention_days': {
+      subgroup: 'retention',
       label: 'Keep deleted projects',
       description: 'Days a deleted project stays restorable before it is purged for good.',
       control: days,
@@ -1883,6 +1916,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'transcripts.keep_per_mode': {
+      subgroup: 'retention',
       label: 'Keep transcripts per mode',
       description:
         'Finished runs whose transcripts are kept per mode in each project (the newest ones); the cleanup job ' +
@@ -1894,6 +1928,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.interval_hours': {
+      subgroup: 'backups',
       label: 'Back up every',
       description:
         'Hours between scheduled backups of the master (database, vault key, internal TLS, built-in git repos, ' +
@@ -1905,6 +1940,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.keep': {
+      subgroup: 'backups',
       label: 'Backups kept',
       description: 'The newest backups that are kept; older ones are deleted after each successful backup.',
       control: num(1, 365),
@@ -1912,6 +1948,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.path': {
+      subgroup: 'backups',
       label: 'Backup directory',
       description:
         'Absolute directory, as the master sees it, where backups are written — mount another disk there for a ' +
@@ -1922,12 +1959,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'backups.transcripts': {
+      subgroup: 'backups',
       label: 'Back up transcripts',
       description: 'Include run transcripts in backups (they can be large on busy masters).',
       control: sw,
       effect: 'immediate',
     },
     'backups.registry': {
+      subgroup: 'backups',
       label: 'Back up registry images',
       description:
         "Include the built-in container registry's images. They are large and can be rebuilt, so this is off.",
@@ -1935,6 +1974,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'backups.parts': {
+      subgroup: 'backups',
       label: 'Parts of scheduled backups',
       description:
         'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts and the ' +
@@ -1953,6 +1993,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'everything',
     },
     'whats_new.smoke_check': {
+      subgroup: 'updates',
       label: 'Smoke check after an update',
       description:
         'After each master update, load the key pages (/, Inbox, Projects, Settings and their scripts) and the API ' +
@@ -1962,6 +2003,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'updates.check': {
+      subgroup: 'updates',
       label: 'Check for VibeMachine updates',
       description:
         'Look for a newer VibeMachine release on GHCR (ghcr.io/vibemachine-hq/vibemachine) and read its release notes ' +
@@ -1971,6 +2013,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
     },
     'updates.channel': {
+      subgroup: 'updates',
       label: 'Update channel',
       description:
         'stable: only releases (vX.Y.Z). prerelease: also release candidates (vX.Y.Z-rc.N) and the nightly ' +
@@ -1982,6 +2025,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
     },
     'updates.interval_hours': {
+      subgroup: 'updates',
       label: 'Check every',
       description: 'Hours between update checks (1–168). "Check now" in Settings › Updates & backups checks at once.',
       control: hours,
@@ -1989,6 +2033,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'updates.command': {
+      subgroup: 'updates',
       label: 'Update command',
       description:
         'The command the update notice shows to install a new release (Settings › Updates & backups, the Updates ' +
@@ -1999,6 +2044,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'install.sh line',
     },
     'workshop.sleep_after_days': {
+      subgroup: 'retention',
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',
       control: days,
@@ -2007,6 +2053,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'never',
     },
     'workshop.archive_after_days': {
+      subgroup: 'retention',
       label: 'Archive dormant workshops after',
       description: 'Days a workshop stays dormant before it is archived. Empty = never archive.',
       control: days,

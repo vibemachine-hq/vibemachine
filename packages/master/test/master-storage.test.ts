@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MasterStorage } from '@vibem/shared';
+import type { MasterStorage, StorageUse } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -50,5 +50,15 @@ describe('GET /system/storage (VM-26)', () => {
     expect(res.body.bytes).toBeGreaterThanOrEqual(4096);
     expect(res.body.disk?.total_bytes).toBeGreaterThan(0);
     expect((await get(ctl)).status).toBe(403);
+    // What each Storage and retention setting governs (VM-1737), owner only too.
+    const use = async (token: string) =>
+      app.inject({ method: 'GET', url: '/api/v1/system/storage/use', headers: { authorization: `Bearer ${token}` } });
+    const u = await use(owner);
+    expect(u.statusCode).toBe(200);
+    const items = (u.json() as StorageUse).items.map((i) => i.setting);
+    expect(items).toEqual(
+      expect.arrayContaining(['activity.retention_days', 'history.retention_days.task', 'trash.retention_days']),
+    );
+    expect((await use(ctl)).statusCode).toBe(403);
   });
 });

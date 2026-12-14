@@ -340,6 +340,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   retryJob: { operationId: 'retryJob', method: 'POST', path: '/jobs/:id/retry', body: false },
   runGc: { operationId: 'runGc', method: 'POST', path: '/system/gc', body: true },
   getMasterStorage: { operationId: 'getMasterStorage', method: 'GET', path: '/system/storage', body: false },
+  getStorageUse: { operationId: 'getStorageUse', method: 'GET', path: '/system/storage/use', body: false },
   getMasterUpdates: { operationId: 'getMasterUpdates', method: 'GET', path: '/system/updates', body: false },
   getMasterUpdate: { operationId: 'getMasterUpdate', method: 'GET', path: '/system/update', body: false },
   checkMasterUpdate: { operationId: 'checkMasterUpdate', method: 'POST', path: '/system/update/check', body: false },
