@@ -29,7 +29,7 @@ const window = (start: number, cost: number) => ({
 });
 
 describe('/usage/accounts used_usd of an elapsed window (VM-1223 repro)', () => {
-  it('a 5-hour window that reset and saw no usage since reports $0 used, like its 0 % utilization', () => {
+  it('a 5-hour window that reset and saw no usage since reports $0 used and an unknown share', () => {
     const a = db.repos.accounts.create({ provider: 'claude', name: 'cl-a', kind: 'subscription' });
     // At 10:00 the provider reported the 5 h window (start 10:00, reset 15:00) at 40 %; ours is aligned and holds $42.
     db.repos.accounts.update(a.id, {
@@ -58,7 +58,9 @@ describe('/usage/accounts used_usd of an elapsed window (VM-1223 repro)', () => 
     clock = T0 + 8 * H;
     const report = new AccountHistory({ repos: db.repos, now: () => clock }).report({ range: '24h' });
     const five = report.accounts[0]!.windows.find((w) => w.key === 'five_hour')!;
-    expect(five.utilization).toBe(0); // the provider's window restarted
+    // The provider's window restarted: its share is unknown until the next report (VM-1984), never the old 40 %.
+    expect(five.utilization).toBeNull();
+    expect(five.resets_at).toBeNull();
     expect(five.used_usd).toBe(0); // VibeMachine's cost in the current window
     // The weekly window still runs: its cost stays.
     expect(report.accounts[0]!.windows.find((w) => w.key === 'weekly')!.used_usd).toBe(300);

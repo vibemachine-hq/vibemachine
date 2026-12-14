@@ -5667,6 +5667,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   shadowed by the research rule before); a rule naming the type still wins over the row. Design variants on the other
   provider take the `design` row's cell. Old `modes.research|design` model settings still migrate to a type-naming rule
   (VM-1840), which keeps applying over the row.
+- **2026-12-14 — Codex rollouts are followed while the session runs; a past reset reads unknown (task VM-1984, owner
+  report 2026-12-14).** A two-hour Codex dev run ended on the 5-hour limit while the Accounts page still showed the
+  previous day's 20 %: `codex exec --json` reports usage only at `turn.completed` (none on `turn.failed`) and the node
+  read the rollout's `rate_limits` only after the process ended. The node now reads the thread's rollout every 30 s
+  while it runs: each model call's `token_count` becomes `usage_live` (the turn's exact usage replaces it; between a
+  turn's result and the next `turn.started` nothing is counted, so a late line is never added twice) and the windows a
+  `rate_windows` event when they change or every 5 minutes. A provider window past its reported `resets_at` is shown as
+  unknown ("reset since report") instead of 0 % or its old share; placement and the forecasts keep treating it as a
+  fresh window (`windowUtilization` 0, VM-1008).
 - **2026-12-14 — A main push claims its nightly git tag before the images are built (task VM-1964).** The images
   workflow serialises runs per commit, so two main pushes of one day ran their *Release metadata* jobs at the same
   time, both computed the same free `X.Y.Z-nightly.YYYYMMDD.N` and both published images under it before either

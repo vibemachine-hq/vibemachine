@@ -118,6 +118,21 @@ export function planLabel(plan: string): string {
 }
 
 /**
+ * A provider-reported window as of `now`, for display (VM-1984): its share and reset while the reported reset is ahead;
+ * once that reset has passed a new window began that the provider has not reported yet, so its share is unknown
+ * (`utilization` null, `reset` true) — never the old figure. null when the provider never reported the window.
+ */
+export function shownProviderWindow(
+  w: Pick<ProviderLimitWindow, 'utilization' | 'resets_at'> | undefined,
+  now: number,
+): { utilization: number | null; resets_at: string | null; reset: boolean } | null {
+  if (!w) return null;
+  const at = w.resets_at ? Date.parse(w.resets_at) : NaN;
+  if (Number.isFinite(at) && at <= now) return { utilization: null, resets_at: null, reset: true };
+  return { utilization: Math.max(0, w.utilization), resets_at: w.resets_at, reset: false };
+}
+
+/**
  * The current use (0–1) of one of the account's windows (VM-1008): the provider's report while its window has not
  * reset; 0 once the reported reset has passed (a fresh window began); null when the provider never reported it.
  */

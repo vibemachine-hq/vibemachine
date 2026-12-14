@@ -1,7 +1,15 @@
 // Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
 import type { Account } from '@vibem/shared';
 // The light entry: these helpers without the zod schemas (the CLI bundle stays zod-free, task 227, VM-1095).
-import { ACCOUNT_PLAN_PATTERN, currentUsageWindow, planLabel, planRatio, windowCapacity } from '@vibem/shared/light';
+import {
+  ACCOUNT_PLAN_PATTERN,
+  currentUsageWindow,
+  planLabel,
+  planRatio,
+  providerWindowOf,
+  shownProviderWindow,
+  windowCapacity,
+} from '@vibem/shared/light';
 import { integrationAlias } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -31,6 +39,22 @@ export function capacityText(a: Account, now: number): string | undefined {
 
 function windowText(w: { runs: number; cost_usd: number }): string {
   return `${w.runs} runs, $${w.cost_usd.toFixed(2)}`;
+}
+
+/**
+ * A provider-reported window (task 528) as of `now`: its share, reset and the report's time; past the reported reset
+ * the new window is unknown until the next report (VM-1984), never the old share. undefined = never reported.
+ */
+export function limitText(
+  a: Pick<Account, 'provider_limits'>,
+  key: 'five_hour' | 'weekly',
+  now: number,
+): string | undefined {
+  const w = shownProviderWindow(providerWindowOf(a.provider_limits, key), now);
+  if (!w || !a.provider_limits) return undefined;
+  const at = `reported ${a.provider_limits.updated_at}`;
+  if (w.reset) return `reset since the report, unknown (${at})`;
+  return `${Math.round(Math.min(1, w.utilization ?? 0) * 100)}% used${w.resets_at ? `, resets ${w.resets_at}` : ''} (${at})`;
 }
 
 function credential(a: Account): string {
@@ -130,6 +154,9 @@ export const accountCommands: Command[] = [
             ),
           ],
           ['projects', a.allowed_projects.length ? a.allowed_projects.map((id) => slugs.get(id) ?? id) : 'all'],
+          // The provider's share of each window (task 528, VM-1984), like the Accounts page bars.
+          ['limit 5 h', limitText(a, 'five_hour', Date.now())],
+          ['limit week', limitText(a, 'weekly', Date.now())],
           // The current windows (VM-1282): an elapsed one reads empty, like on the Accounts page.
           ['usage 5 h', windowText(currentUsageWindow(a, 'five_hour', Date.now()))],
           ['usage week', windowText(currentUsageWindow(a, 'weekly', Date.now()))],

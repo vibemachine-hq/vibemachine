@@ -12,7 +12,7 @@
  * messages only, never on agent messages. Transient `Reconnecting... n/5` errors and non-fatal error items are
  * dropped. The stream names no model: `usage` events carry `model: ''` = the run's model.
  */
-import type { AgentCommand, AgentEvent, AgentRunSpec, ProviderAdapter } from '@vibem/shared';
+import type { AgentCommand, AgentEvent, AgentRunSpec, AgentUsage, ProviderAdapter } from '@vibem/shared';
 import { isAuthFailure, limitFromText } from './limits.js';
 
 /**
@@ -147,25 +147,26 @@ export class CodexAdapter implements ProviderAdapter {
  * reads and cache writes apart, like Claude's.
  */
 function usageOf(u: Json | null): AgentEvent[] {
-  if (!u) return [];
+  return u ? [{ kind: 'usage', model: '', usage: codexUsage(u) }] : [];
+}
+
+/**
+ * One Codex token usage object (`turn.completed.usage`, or a rollout `token_count`'s `last_token_usage`, VM-1984) in
+ * the normalised schema: cached input and cache writes apart from uncached input, reasoning kept as its own figure.
+ */
+export function codexUsage(u: Record<string, unknown>): AgentUsage {
   const input = num(u.input_tokens);
   const cached = Math.min(num(u.cached_input_tokens), input);
   const written = Math.min(num(u.cache_write_input_tokens), input - cached);
   const reasoning = num(u.reasoning_output_tokens);
-  return [
-    {
-      kind: 'usage',
-      model: '',
-      usage: {
-        input: input - cached - written,
-        output: num(u.output_tokens),
-        cache_read: cached,
-        cache_write: written,
-        requests: 1,
-        ...(reasoning > 0 ? { reasoning } : {}),
-      },
-    },
-  ];
+  return {
+    input: input - cached - written,
+    output: num(u.output_tokens),
+    cache_read: cached,
+    cache_write: written,
+    requests: 1,
+    ...(reasoning > 0 ? { reasoning } : {}),
+  };
 }
 
 function parseJson(line: string): Json | null {
