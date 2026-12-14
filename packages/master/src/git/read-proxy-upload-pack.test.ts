@@ -74,7 +74,9 @@ async function startProxy(
 }
 
 /**
- * POSTs a fetch request; resolves with the bytes received and how the answer ended (never hangs: 5 s guard).
+ * POSTs a fetch request; resolves with the bytes received and how the answer ended (never hangs: `hang` after 5 s
+ * without a byte). The guard counts from the last byte, not from the request (VM-1976): a 48 MiB answer in a worker
+ * starved by other test files took 15 s while bytes kept coming; an answer that stops is still a hang.
  * `pauseMs`: the client stops reading after the first chunk for that long (a slow client, not a stalled upstream).
  */
 function fetchPack(
@@ -98,9 +100,10 @@ function fetchPack(
       (res) => {
         status = res.statusCode;
         res.on('data', (c: Buffer) => {
+          guard.refresh();
           if (pauseMs > 0 && bytes === 0) {
             res.pause();
-            setTimeout(() => res.resume(), pauseMs);
+            setTimeout(() => (guard.refresh(), res.resume()), pauseMs);
           }
           bytes += c.length;
         });
@@ -227,7 +230,8 @@ describe('git read proxy: an upstream that stalls mid-pack (VM-1716)', () => {
     expect(log).toEqual(['status 200']);
     expect(views).toHaveLength(1);
     expect(views[0]).toMatch(/^proxy view \(the client has taken no bytes for [\d.]+ s\): .* — the client side is not/);
-  });
+    // 48 MiB through three servers in one worker: slow when other test files load the machine (VM-1976).
+  }, 60_000);
 
   it('records the proxy view when the client gives up on a stalled answer', async () => {
     const up = await startUpstream(() => 'stall');
