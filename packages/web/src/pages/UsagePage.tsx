@@ -696,7 +696,8 @@ const BREAKDOWN_LABEL: Record<UsageBreakdown, string> = {
 };
 
 const TH = 'px-3 py-2 text-left text-[12px] font-medium text-tx3';
-const TD = 'px-3 py-2 align-middle';
+// Phones: 44 px rows, so each row's link keeps its whole VM-367 hit area (VM-1872).
+const TD = 'px-3 py-2 align-middle max-md:py-3.5';
 const NUM = 'text-right font-mono tabular-nums';
 
 function Breakdown({
