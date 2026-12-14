@@ -163,7 +163,7 @@ export class ConfirmationService {
     opts: {
       /** A capability set to `ask` for the caller (VM-899): confirm even when the call is not destructive. */
       ask?: PermissionEntry | undefined;
-      /** Skip the destructive-call rule (`controllers.allow_approvals`); an `ask` still confirms. */
+      /** Skip the destructive-call rule (the `allow_approvals` preset); an `ask` still confirms. */
       skipDestructive?: boolean;
       /** The request itself (VM-1035): stored so the approval executes it. */
       facts?: CallFacts | undefined;

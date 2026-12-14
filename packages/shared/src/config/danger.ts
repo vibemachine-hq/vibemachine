@@ -108,7 +108,7 @@ export const PRESET_SWITCH_NAMES = ['allow_approvals', 'allow_security_changes',
 export const OLD_SWITCH_KEYS: readonly string[] = PRESET_SWITCH_NAMES.flatMap((sw) => [sw, `${sw}_until`]);
 
 /*
- * The never-list of `controllers.allow_all` for API routes (task VM-290, SPEC §10 "Danger switches"): owner-only routes
+ * The never-list of the `allow_all` preset for API routes (task VM-290, SPEC §10 "Danger switches"): owner-only routes
  * a controller never gets, even with the switch on. Everything else owner-only is opened (project controllers only
  * for their own project); the master's route guard and the vibem MCP tool list both use it.
  */

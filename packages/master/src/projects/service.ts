@@ -108,7 +108,7 @@ export function checkRepoCredential(
 
 /**
  * Actors whose repo remotes are trusted with git-provider access (task 414): the owner and internal calls, and a
- * controller under `controllers.allow_all` (`trusted`, task VM-290).
+ * controller under the `allow_all` preset (`trusted`, task VM-290).
  */
 export function trustedRepoActor(actor: string, trusted = false): boolean {
   return trusted || actor === 'owner' || actor === 'system';

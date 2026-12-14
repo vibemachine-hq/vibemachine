@@ -5515,3 +5515,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   keep their shipped value whatever a layer says (`*: allow` included): an owner's explicit grant of tokens, secrets,
   accounts, the owner's session, provisioning or the switches stored before stops counting, as the owner asked
   ("owner-only stays owner-only"). Danger mode keeps its own path until VM-1929.
+- 2026-12-14 (task VM-1929, part 3 of VM-1754, owner 2026-12-13): **the danger switches leave `controllers.*`;
+  danger mode becomes the global controller's `allow_all` preset.** A preset's marker is `permissions_presets.<switch>`
+  = its expiry, next to `permissions` / `permissions_until` (one family for rights), replacing the six keys
+  `controllers.allow_approvals|allow_security_changes|allow_all` (+ `_until`). A marker is still needed: a preset's
+  keys cannot be told from the owner's own without one (the owner's existing values are skipped when a preset
+  writes), and the banner, `vibem config danger` and the rights table name the preset. Stored switches move once in
+  the startup config sweep, one notice per changed layer naming each switch (`config.migrated`): a timed one keeps
+  its time, an untimed one gets the 7-day window (presets always end, VM-1928), an expired one is dropped with the keys
+  VM-1928 wrote for it. A patch or imported layer still naming an old key has it dropped with a deprecation note
+  rather than refused, so older clients turning a switch off do no harm. Danger mode keeps its switch, window and
+  host node (and its separate keys: `danger_repos`, `danger_companion_*`, `danger_host_rules`,
+  `danger_changelog_path`); its window's implied `allow_all` is now written as that preset's keys for the global
+  controller only, ending at `danger_mode_until` (the later end wins when the owner's own `allow_all` preset is on),
+  so the config service's separate danger-mode path is gone. Danger mode's owner-level route grant (VM-472) is not a
+  permission capability set and stays its own rule. `vibem config danger on|off` and `POST /config/danger` keep their
+  shape.

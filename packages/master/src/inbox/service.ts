@@ -97,7 +97,7 @@ export interface InboxServiceOptions {
   takeWith?: (item: InboxItem, message: string, actor: string) => Promise<{ run_id: string }>;
   /**
    * Why a controller may not answer this approval right now, or null (task VM-842: the global controller answers no
-   * approval during a turn a Telegram message started, whatever `controllers.allow_approvals` says).
+   * approval during a turn a Telegram message started, whatever the `allow_approvals` preset says).
    */
   approvalHold?: (item: InboxItem, who: TaskActor) => string | null;
 }

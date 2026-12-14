@@ -98,7 +98,7 @@ export function mcpHandlerFor(
     execute,
     filter: parseToolFilter(env.VIBEM_MCP_TOOLS),
     // List only the tools the session's token may call (asked once, at the first tools/list).
-    // Under controllers.allow_all or danger mode also the owner-only tools they open (VM-812; the API still decides).
+    // Under the allow_all preset or danger mode also the owner-only tools they open (VM-812; the API still decides).
     resolveCaller: async () => {
       const me = (await client.ops.getAuthMe({})) as {
         scope: string | null;

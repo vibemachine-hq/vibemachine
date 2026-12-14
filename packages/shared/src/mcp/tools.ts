@@ -196,7 +196,7 @@ export interface McpToolFilter {
   /** Only the tools this caller kind may call (SPEC §13.1 "same scopes as the API"); absent = no scope filter. */
   caller?: McpCaller;
   /**
-   * A controller with `controllers.allow_all` on (task VM-290): its list also has the owner-only tools the switch
+   * A controller with the `allow_all` preset on (task VM-290): its list also has the owner-only tools the switch
    * opens (not the never-list). The API decides each call (a project controller only for its own project).
    */
   allowAll?: boolean;

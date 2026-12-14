@@ -319,7 +319,7 @@ export function answerDestination(
   const tasks = item.task_ids.length;
   const linked = `${tasks} linked task${tasks === 1 ? '' : 's'}`;
   if (item.type === 'approval') {
-    // The danger switch `controllers.allow_approvals` lets controllers answer too (decision 51, task 327).
+    // The danger preset `allow_approvals` lets controllers answer too (decision 51, task 327).
     const who = controllersMayApprove
       ? 'Controllers can answer approvals too while the danger switch is on.'
       : 'Only you can answer approvals.';

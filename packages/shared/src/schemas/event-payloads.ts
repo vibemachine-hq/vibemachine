@@ -360,7 +360,7 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Permission keys whose expiry passed, removed by the sweep (task VM-900).
   .define(v1('permissions.expired', loose({ layer: z.enum(['global', 'project']), keys: z.array(z.string()) })))
-  // An owner-only call or action a controller made under controllers.allow_all (task VM-290): the audit trail.
+  // An owner-only call or action a controller made under the allow_all preset (task VM-290): the audit trail.
   .define(
     v1(
       'controller.allow_all',
