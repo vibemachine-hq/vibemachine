@@ -9,9 +9,12 @@
 # docker_in_run.mem_limit_mb (2 GB by default; a larger --memory is lowered to it). So the script then
 #   - builds with the classic builder (DOCKER_BUILDKIT=0) from a classic copy of the Dockerfile
 #     (scripts/lib/classic-dockerfile.sh, written to .vibem-build/ inside the build context),
-#   - builds the packages one at a time (VIBEM_BUILD_CONCURRENCY=1: master's tsc -b alone peaks ~1.7 GB, two at once
-#     were OOM-killed) with a Node heap that fits the cap (Node sizes its default heap from the cgroup limit, which ran
-#     tsc out of heap): VIBEM_IMAGE_BUILD_HEAP_MB, default 1792.
+#   - builds the packages one at a time (VIBEM_BUILD_CONCURRENCY=1: two at once were OOM-killed) with a Node heap that
+#     fits the cap (Node sizes its default heap from the cgroup limit, which ran tsc out of heap):
+#     VIBEM_IMAGE_BUILD_HEAP_MB, default 1792,
+#   - and without the type check (VIBEM_BUILD_NOCHECK=1, scripts/tsc-build.mjs, VM-1933): master's checked tsc -b
+#     outgrew the heap (~1.9 GB), the emit alone needs ~0.75 GB; the gate type-checks the tree anyway.
+#     VIBEM_IMAGE_BUILD_CHECK=1 keeps the check (with a larger docker_in_run.mem_limit_mb).
 # The run default is not vibemachine:dev: that tag is the node's, shared by every run on it, and a run's build would
 # replace it under the others. Point the IT scripts at the run's tag: VIBEM_IT_CLUSTER_IMAGE, VIBEM_IT_BACKUP_IMAGE,
 # VIBEM_IT_PROXY_IMAGE, VIBEM_IT_BUNDLE_IMAGE, `native-bundle.sh --image` (the script prints them at the end).
@@ -54,9 +57,13 @@ if [[ $classic == 1 ]]; then
   . scripts/lib/classic-dockerfile.sh
   classic_dockerfile images/vibemachine/Dockerfile .vibem-build/vibemachine.Dockerfile
   heap=${VIBEM_IMAGE_BUILD_HEAP_MB:-1792}
-  echo "image-build: ${tag} (${version:-unknown}), classic builder, one package at a time, Node heap ${heap} MB" >&2
+  nocheck=1
+  if [[ ${VIBEM_IMAGE_BUILD_CHECK:-} == 1 ]]; then nocheck=; fi
+  echo "image-build: ${tag} (${version:-unknown}), classic builder, one package at a time, Node heap ${heap} MB," \
+    "$([[ -n $nocheck ]] && echo 'no type check' || echo 'type-checked')" >&2
   DOCKER_BUILDKIT=0 docker build -f .vibem-build/vibemachine.Dockerfile "${args[@]}" \
     --build-arg VIBEM_BUILD_CONCURRENCY=1 \
+    --build-arg "VIBEM_BUILD_NOCHECK=${nocheck}" \
     --build-arg "VIBEM_BUILD_NODE_OPTIONS=--max-old-space-size=${heap}" .
 else
   echo "image-build: ${tag} (${version:-unknown}), BuildKit" >&2

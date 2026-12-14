@@ -243,7 +243,7 @@ describe('account choice from account priority only (VM-1728)', () => {
     ]);
     expect(patched.body.data).toEqual({ limits: { on_limit: 'ask' } });
     const effective = await call<{ effective: { limits: Record<string, unknown> } }>('GET', '/config?effective=1');
-    expect(Object.keys(effective.body.effective.limits).sort()).toEqual(['on_limit', 'wait']);
+    expect(Object.keys(effective.body.effective.limits).sort()).toEqual(['on_limit', 'pacing', 'wait']);
     // Project layers too.
     const project = await call<{ deprecated?: { key: string }[] }>('PATCH', '/projects/alpha/config', {
       limits: { accounts: { test: ['claude-pi'] } },

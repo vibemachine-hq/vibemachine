@@ -65,7 +65,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   stamp (check it with `scripts/image-smoke.sh vibemachine <tag> --commit <sha> --version <ident>`). Inside runs
   (~4 min) the run's Docker proxy allows no BuildKit session and no privileged buildx builder and caps a build at
   `docker_in_run.mem_limit_mb`, so the script builds there with the classic builder from a classic copy of the
-  Dockerfile, one package at a time and a Node heap of `VIBEM_IMAGE_BUILD_HEAP_MB` (1792). It also tags
+  Dockerfile, one package at a time, a Node heap of `VIBEM_IMAGE_BUILD_HEAP_MB` (1792) and without the type check
+  (`VIBEM_BUILD_NOCHECK=1`, `scripts/tsc-build.mjs`, VM-1933; `VIBEM_IMAGE_BUILD_CHECK=1` keeps it). It also tags
   `vibem-test-vibemachine:<run id>` instead of the node's shared `vibemachine:dev`; give that tag to the ITs
   (`VIBEM_IT_CLUSTER_IMAGE`, `VIBEM_IT_BACKUP_IMAGE`, `VIBEM_IT_PROXY_IMAGE`, `VIBEM_IT_BUNDLE_IMAGE`,
   `native-bundle.sh --image`).
