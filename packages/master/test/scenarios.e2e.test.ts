@@ -299,10 +299,8 @@ describe('loop scenarios (task 218)', () => {
       const nudges = world.db.repos.events.list({ type: 'run.continue_nudge', run_id: test!.id });
       expect(nudges).toHaveLength(1);
       expect(nudges[0]!.data).toMatchObject({ waiting: 3, settled: 1 });
-      const summary = world.db.repos.memory
-        .list(world.project.id, { kind: 'run_summary', current_only: true })
-        .find((m) => m.tags.includes(`run:${test!.id.toLowerCase()}`));
-      expect(summary?.body).toContain('Ended: vibem next has no task');
+      // The test run's summary lives on the run (VM-1925).
+      expect(world.db.repos.runs.summary(test!.id)).toContain('Ended: vibem next has no task');
 
       // Run stats: tasks verified per test run.
       const stats = await world.api<{ groups: { key: Record<string, string>; test_tasks?: object }[] }>(

@@ -128,10 +128,8 @@ async function twoLanes(warm: boolean): Promise<void> {
   expect(warnings.map((e) => e.run_id)).toEqual([runA.id]);
   expect(warnings[0]!.summary).toContain('docs/outside.md');
   expect(warnings[0]!.summary).not.toContain('src/a/feature.txt');
-  const summaryOf = (run: Run) =>
-    w.db.repos.memory
-      .list(w.project.id, { kind: 'run_summary', current_only: true })
-      .find((s) => s.tags.includes(`run:${run.id.toLowerCase()}`))?.body ?? '';
+  // A dev run's summary lives on the run (VM-1925).
+  const summaryOf = (run: Run) => w.db.repos.runs.summary(run.id) ?? '';
   await expect.poll(() => summaryOf(runA)).toContain('**Warning:**');
   expect(summaryOf(runB)).not.toContain('Warning');
 

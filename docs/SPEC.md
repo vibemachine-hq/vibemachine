@@ -1571,7 +1571,8 @@ login; the account is usable only on the nodes in `nodes[]`). Implemented in tas
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
 controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id` (`system`
-= written by VibeMachine, e.g. a generated run summary; task 301).
+= written by VibeMachine, e.g. a generated run summary; task 301). `run_summary` entries are the summaries of
+controller sessions and chats only: dev, test, merge, research and design runs keep theirs on the run (VM-1925, below).
 - `decision` = ADR (what, why, alternatives, who).
 - **Current, superseded, stale** (task VM-1595). Run prompts (relevant memory, the controller's "Recent decisions")
   and default lists hold only *current* entries. *Superseded* = replaced by a newer entry (`superseded_by`). *Stale* =
@@ -4538,7 +4539,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - Usage-limit text detection must not match the agent's own summary text.
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
 - Every run ends with a summary (`vibem summary`) and handoffs on the tasks it leaves unfinished; when it does not,
-  the master writes both from the run's transcript tail after the run, without a model call (task 54). The
+  the master writes both from the run's transcript tail after the run, without a model call (task 54). **Where it is
+  kept (VM-1925, VM-1762):** a dev, test, merge, research or design run's summary is stored on the run (`runs.summary`;
+  a rewrite replaces it): `GET /runs/:id` carries it (run lists leave it out), the run page shows it above the
+  transcript, `vibem run show` prints it, and the next run of the mode gets the newest earlier one of the project as
+  "Last <mode> run summary" (pipeline agent steps' runs excluded). Controller sessions and chats keep memory
+  `run_summary` (the next session starts from it). A data migration (`VM-1925-run-summaries`) moved the worker runs'
+  summaries from memory onto their runs, deleted those entries and left one notice. The
   automatic handoff (task VM-170) has the end reason, the run branch per repo, the run's commits that name the task
   (SHA + subject; else the run's last 10), the files changed (the node's `run.exit` changed paths, else the files the
   transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:

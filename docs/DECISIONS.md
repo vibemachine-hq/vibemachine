@@ -5482,3 +5482,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   per project, L tasks held for dev runs, and S dev tasks, merge and test runs take the cheapest of the provider's
   dev/test/merge cells by model price (unknown prices, e.g. Codex models, never switch; the provider never changes).
   `limits.pacing` (on by default, per project) turns it off.
+- 2026-12-14 (task VM-1925, part 1 of VM-1762): **worker run summaries live on the run, not in memory.** On
+  2026-12-13 87 % of the project's memory entries were run summaries (about 50 a day), so a memory search for a topic
+  returned summaries instead of the decision. A dev/test/merge/research/design run's summary is now a `runs.summary`
+  column, read only by `GET /runs/:id` (lists stay small), shown on the run page and by `vibem run show`; the prompt's
+  "Last <mode> run summary" reads the runs. Controller and chat summaries stay memory, because the next session is
+  built from them. The existing worker summaries moved by a one-time data migration with a notice; their memory
+  entries were deleted (the text is kept on the run). The memory export's changelog therefore no longer lists worker
+  runs. Retention of the remaining memory is VM-1926.
