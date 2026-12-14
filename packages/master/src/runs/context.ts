@@ -114,7 +114,8 @@ export interface ContextInput {
   queueAnswers?: ReadonlyMap<string, readonly InboxItem[]>;
   /** Candidate memory (decisions, facts, notes), any order; relevance and order are decided here. */
   memory: readonly Memory[];
-  lastSummary: Memory | null;
+  /** The last earlier run's summary of the mode (on the run for worker runs, VM-1925; memory otherwise). */
+  lastSummary: Pick<Memory, 'id' | 'body'> | null;
   /**
    * Workshop chats (task 440): the last few chat summaries (newest first) instead of `lastSummary`, so a visit months
    * later starts with what happened before.

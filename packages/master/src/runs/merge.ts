@@ -46,6 +46,7 @@ import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { RunLogService } from './run-log.js';
+import { runSummaryText } from './summary.js';
 
 /** Project prompt merge runs get (agent-editable: merge runs refine it, every edit is a version). */
 export const MERGE_RULES_PROMPT = 'merge-rules';
@@ -709,10 +710,8 @@ export class MergeService {
       );
     }
     parts.push(`## Diff summary\n${diff.join('\n')}`);
-    const summary = this.opts.repos.memory
-      ?.list(run.project_id, { kind: 'run_summary', current_only: true })
-      .find((m) => m.tags.includes(`run:${run.id.toLowerCase()}`));
-    if (summary?.body.trim()) parts.push(`## Run summary\n${clip(summary.body.trim(), 3000)}`);
+    const summary = runSummaryText(this.opts.repos, run);
+    if (summary?.trim()) parts.push(`## Run summary\n${clip(summary.trim(), 3000)}`);
     if (tasks.length) {
       parts.push(
         '## Tests and gate (from the handoffs)\n' +
@@ -1386,10 +1385,8 @@ export class MergeService {
     const parts: string[] = [];
     const runRef = ui && project ? `[${run.id}](${ui}/projects/${project.slug}/runs/${run.id})` : run.id;
     parts.push(`Opened by VibeMachine for ${run.mode} run ${runRef} (repo \`${repo.name}\`).`);
-    const summary = repos.memory
-      ?.list(run.project_id, { kind: 'run_summary', current_only: true })
-      .find((m) => m.tags.includes(`run:${run.id.toLowerCase()}`));
-    if (summary?.body.trim()) parts.push(`## Summary\n${clip(summary.body.trim(), 6000)}`);
+    const summary = runSummaryText(repos, run);
+    if (summary?.trim()) parts.push(`## Summary\n${clip(summary.trim(), 6000)}`);
     if (tasks.length) {
       parts.push(
         '## Tasks\n' +

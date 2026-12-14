@@ -205,7 +205,9 @@ export function registerRunRoutes(
       // A run token reads its own run and the runs its role may read (VM-883: related runs for dev/test/merge, the
       // project for research/design/chat; a config layer's `runs.read` widens or closes it, VM-898).
       assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
-      return runs.load(params.id);
+      const run = runs.load(params.id);
+      // A worker run's summary lives on the run (VM-1925); only this read carries it.
+      return { ...run, summary: deps.repos.runs.summary(run.id) };
     });
     registerRoute(api, routes.getRunGit, deps, ({ params, principal }) => {
       // Like GET /runs/:id (VM-883).

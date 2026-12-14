@@ -2328,3 +2328,113 @@ describe('Scheduler with run profiles (VM-1912): runs never mix profiles, a dedi
     expect(tasks().next(p.id, 'dev', { runId: plain.id }).task).toBeNull();
   });
 });
+
+describe('limit pacing: one dev run at a time near a window limit, L tasks held (VM-1809)', () => {
+  let p: Project;
+  const account = () => mdb.repos.accounts.list().find((a) => a.name === 'c')!;
+  /** The account's 5 h window started 4 h ago, resets in 1 h, at `utilization`: 0.9 runs out in about 27 minutes. */
+  const window = (utilization: number) =>
+    mdb.repos.accounts.update(account().id, {
+      provider_limits: {
+        windows: [
+          {
+            name: 'five_hour',
+            utilization,
+            resets_at: new Date(now + HOUR).toISOString(),
+            status: null,
+            window_minutes: null,
+          },
+        ],
+        updated_at: new Date(now).toISOString(),
+      },
+    } as never);
+  const pacingHold = (id: string) => {
+    const project = mdb.repos.projects.get(id)!;
+    const cfg = resolveConfig({ project: project.config_overrides as ConfigOverrides }).config;
+    return cfg.limits.pacing ? (accounts.pacing(id)?.reason ?? null) : null;
+  };
+  const service = () => new TaskService({ db: mdb, pacingHold });
+  const paced = () =>
+    scheduler({
+      selectMode: (x, config) => selectMode({ repos: mdb.repos, tasks: service() }, x.id, config, null, now),
+      pacing: (x) => accounts.pacing(x.id)?.reason ?? null,
+      lanes: {
+        open: () => [],
+        hasDevWork: (id, lane) => service().next(id, 'dev', { lane }).task !== null,
+        whyIdle: (id, lane) => service().next(id, 'dev', { lane, explain: true }).reason ?? null,
+      },
+    });
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  const dispatch = () => {
+    for (const r of active().filter((x) => x.mode === 'dev' && x.task_ids.length === 0)) {
+      const t = service().next(p.id, 'dev', { runId: r.id }).task;
+      if (!t) continue;
+      mdb.repos.tasks.update(t.id, { status: 'in_progress' } as never);
+      mdb.repos.runs.update(r.id, { task_ids: [t.id], status: 'running' } as never);
+    }
+  };
+  const add = (title: string, priority: number, extra: object = {}) =>
+    mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', priority, ...extra } as never);
+  const configure = (overrides: object) => {
+    mdb.repos.projects.update(p.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 }, ...overrides },
+    } as never);
+    p = mdb.repos.projects.get(p.id)!;
+  };
+
+  beforeEach(() => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    p = project('paced', { work: false });
+    configure({});
+  });
+
+  it('a window forecast to run out before its reset lets one dev run start, not a second', async () => {
+    window(0.9);
+    add('A', 0, { paths: ['packages/web/**'] });
+    add('B', 1, { paths: ['packages/cli/**'] });
+    const s = paced();
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    const pass = await s.tick();
+    expect(pass.started).toHaveLength(0);
+    expect(pass.refused.find((r) => r.project === 'paced')?.reason).toMatch(
+      /^limit pacing: c 5h window runs out about .*, before its reset at .*: one dev run at a time$/,
+    );
+  });
+
+  it('a window that lasts until its reset, or limits.pacing off, starts dev runs in parallel as before', async () => {
+    window(0.5); // at this pace it runs out 4 h from now, after the reset in 1 h
+    add('A', 0, { paths: ['packages/web/**'] });
+    add('B', 1, { paths: ['packages/cli/**'] });
+    add('C', 2, { paths: ['packages/node/**'] });
+    const s = paced();
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    expect((await s.tick()).started).toHaveLength(1);
+    dispatch();
+    window(0.9);
+    configure({ limits: { pacing: false } });
+    expect((await s.tick()).started).toHaveLength(1);
+  });
+
+  it('an L task waits for the reset with the reason; S and M tasks are taken', async () => {
+    window(0.9);
+    const big = add('big', 0, { size: 'L' });
+    add('small', 1, { size: 'S' });
+    expect(service().next(p.id, 'dev').task?.title).toBe('small');
+    mdb.repos.tasks.update(mdb.repos.tasks.list(p.id).find((t) => t.title === 'small')!.id, {
+      status: 'done',
+    } as never);
+    const none = service().next(p.id, 'dev', { explain: true });
+    expect(none.task).toBeNull();
+    expect(none.reason).toContain(`${big.key} (size L) waits for the window's reset: limit pacing: c 5h window`);
+    // Turned off for the project: the L task is taken.
+    configure({ limits: { pacing: false } });
+    expect(service().next(p.id, 'dev').task?.key).toBe(big.key);
+    // A window with room: taken too.
+    configure({});
+    window(0.5);
+    expect(service().next(p.id, 'dev').task?.key).toBe(big.key);
+  });
+});

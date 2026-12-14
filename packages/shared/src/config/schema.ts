@@ -465,6 +465,12 @@ function build() {
       /** `fallback`: a run whose provider has no usable account uses the other provider's `models` cell (VM-1675). */
       on_limit: z.enum(ON_LIMIT_POLICIES),
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
+      /**
+       * Limit pacing (VM-1809, SPEC §17.8): while every account a project's dev runs may use is forecast to run out
+       * before its window resets, one dev run at a time, L tasks wait for the reset and S tasks, merge and test runs
+       * take the cheapest cell of the provider's model table.
+       */
+      pacing: z.boolean(),
       // Which account a run gets is the account's priority, then headroom (VM-1728): no setting here.
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
@@ -1435,6 +1441,7 @@ export const DEFAULT_CONFIG: Config = {
   limits: {
     on_limit: 'wait',
     wait: { max_hours: 6, then: 'ask' },
+    pacing: true,
   },
   budget: { daily_usd: null, per_run_usd: null },
   model_policy: {

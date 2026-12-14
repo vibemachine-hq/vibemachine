@@ -66,7 +66,7 @@ import { closedDevPhase } from '../tasks/review-gate.js';
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
 import { sizeLabel } from './attachments.js';
-import { runTag } from './summary.js';
+import { lastRunSummary, runTag, summaryOnRun } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
@@ -1864,9 +1864,11 @@ export class NodeRunDispatcher implements RunDispatcher {
       memory,
       lastSummary: step
         ? null
-        : (memory.find(
-            (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
-          ) ?? null),
+        : summaryOnRun(run)
+          ? lastRunSummary(repos, run)
+          : (memory.find(
+              (m) => m.kind === 'run_summary' && m.tags.includes(run.mode) && !m.tags.includes(runTag(run.id)),
+            ) ?? null),
       // Workshop chats start with the last few chats' summaries (task 440).
       ...(run.mode === 'chat' && project.kind === 'workshop'
         ? {

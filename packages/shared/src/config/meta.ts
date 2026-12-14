@@ -813,6 +813,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'fallback provider until the reset.',
       control: sel(['ask', 'fallback']),
     },
+    'limits.pacing': {
+      label: 'Pace runs near a limit',
+      description:
+        'When every account dev runs may use is forecast to run out before its usage window resets: one dev run at ' +
+        'a time, large (L) tasks wait until the reset, and small (S) tasks, merge and test runs use the cheapest ' +
+        'model of the provider’s model table. Off = runs start as usual until the limit is hit.',
+      control: sw,
+      effect: 'immediate',
+      related: ['limits.on_limit', 'models.*.*.model'],
+    },
     'budget.daily_usd': {
       label: 'Daily budget',
       description:
