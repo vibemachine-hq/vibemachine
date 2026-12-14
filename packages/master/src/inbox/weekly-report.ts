@@ -441,19 +441,18 @@ export class WeeklyReport {
     } catch {
       // an invalid range never silences anything
     }
+    // Day and time are owner settings (the global layer); a project layer may turn the report off for its project.
+    const { day: weekday, time } = global.notifications.weekly_report;
+    if (localWeekday(now, tz) !== weekday) return [];
+    const [h, m] = time.split(':').map(Number) as [number, number];
+    if (localMinuteOfDay(now, tz) < h * 60 + m) return [];
     const day = localDay(now, tz);
     const created: InboxItem[] = [];
     for (const p of this.repos.projects.list()) {
       if (!reportable(p)) continue;
       const key = reportKey(p.id, day);
       if (this.handled.has(key)) continue;
-      // Day and time are owner settings; a project layer may turn the report off for its project.
-      const c = this.settings(p);
-      if (!c.notifications.weekly_report.enabled) continue;
-      const { day: weekday, time } = global.notifications.weekly_report;
-      if (localWeekday(now, tz) !== weekday) continue;
-      const [h, m] = time.split(':').map(Number) as [number, number];
-      if (localMinuteOfDay(now, tz) < h * 60 + m) continue;
+      if (!this.settings(p).notifications.weekly_report.enabled) continue;
       if (this.reports(p.id).some((r) => r.dedup_key === key)) {
         this.handled.add(key);
         continue;
