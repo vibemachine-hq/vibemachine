@@ -5309,7 +5309,8 @@ providers run **on the node** right after checkout (before the agent touched the
 `context {terms, repo_map_tokens, code_search_tokens}` — terms from the task (`taskTerms`: backticked/code-looking
 identifiers first, then frequent title/acceptance words, ≤ 8) — and the node (`packages/node/src/context.ts`) appends
 `## Repository map` (tracked files of every repo, test files last, top-level symbols of TS/JS, Python, Go, Rust,
-Java/Kotlin/C#/Swift files; files matching the terms first; outline cached per commit) and `## Code search` (`git
+Java/Kotlin/C#/Swift files; files matching the terms first; outline cached per commit, the last 8 commits, holding copies of the symbols and
+paths only — never views into the files' text, VM-1917) and `## Code search` (`git
 grep -i -F` for the terms; files matching most distinct terms first, ≤ 3 hits each; build output, lock files and
 untracked files skipped) to the prompt, each within its budget (0 = off). **`git grep` replaces ripgrep**: always
 present, respects `.gitignore`, and no extra tool goes into any image (decision 45). The node reports the tokens used in

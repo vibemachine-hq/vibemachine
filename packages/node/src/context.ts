@@ -77,8 +77,23 @@ function fit(text: string, tokens: number): { text: string; truncated: boolean }
 export interface RepoMapOptions {
   git: GitRunner;
   readFile?: (path: string) => Promise<string>;
-  /** Cached outlines (per repo dir + commit); default 32. */
+  /** Cached outlines (per commit); default {@link REPO_MAP_CACHE}. */
   cacheSize?: number;
+}
+
+/**
+ * Outlines kept (VM-1917): a commit's outline is reused by the runs that start on it; a moving branch makes a new one
+ * per merge, so only the last few are worth keeping.
+ */
+export const REPO_MAP_CACHE = 8;
+
+/**
+ * An independent copy of a string (VM-1917). V8 keeps a substring (`split`, a regex capture, `slice`) as a view into
+ * its parent, so a cached symbol pinned its whole file's text: the outline cache held the source of every outlined
+ * file of up to 32 commits — the steamdeck node's steady heap climb with every run on a new commit.
+ */
+export function ownString(s: string): string {
+  return Buffer.from(s, 'utf8').toString('utf8');
 }
 
 /** File tree + top-level symbols of every repo, most task-relevant files first (SPEC §17.17). */
@@ -142,12 +157,14 @@ export class RepoMapProvider implements ContextProvider {
       let symbols: string[] = [];
       if (lang && !/(^|\/)(dist|build|vendor|node_modules)\//.test(f) && !isTest(f) && !/\.d\.[mc]?ts$/.test(f)) {
         const body = await this.read(join(dir, f)).catch(() => '');
-        if (body.length <= OUTLINE_MAX_BYTES) symbols = symbolsOf(body, lang.re);
+        if (body.length <= OUTLINE_MAX_BYTES) symbols = symbolsOf(body, lang.re).map(ownString);
       }
-      outline.set(f, symbols);
+      // Copies, not views into the file's text or the `ls-files` output (VM-1917).
+      outline.set(ownString(f), symbols);
     }
-    this.cache.set(commit, outline);
-    while (this.cache.size > (this.opts.cacheSize ?? 32)) this.cache.delete(this.cache.keys().next().value!);
+    this.cache.set(ownString(commit), outline);
+    while (this.cache.size > (this.opts.cacheSize ?? REPO_MAP_CACHE))
+      this.cache.delete(this.cache.keys().next().value!);
     return outline;
   }
 }

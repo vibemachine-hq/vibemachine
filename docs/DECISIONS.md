@@ -5567,3 +5567,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   or lenient as they were. Controllers already file relayed owner requests with `source: owner` (VM-344; the refusals
   were before it); the task's creation event now says `owner request relayed by <controller>` and `vibem task show`
   prints `source: owner (relayed by …)`, while the actor stays the controller.
+- 2026-12-14 (VM-1917, second pass): **the node's steady heap climb was the repo map's outline cache.** The node keeps
+  one `RepoMapProvider` for its lifetime, caching each commit's outline (file → top-level symbols) for 32 commits. A
+  symbol came from `split('\n')` and a regex capture, which V8 keeps as a view into the file's whole text (substrings of
+  13 characters or more), so every cached commit pinned the source of every outlined file — ≈ 15 MB of this repo's
+  TypeScript (more as two-byte strings), files over 128 KiB in large-object space. Each run on a new HEAD (develop moves
+  with every merge) added one: the climb with active runs, flat while idle, matching the 2026-12-14 OOMs (old 604 MB,
+  large object 129 MB). The outline now holds copies (`ownString`) of the symbols, paths and commit, and keeps the last
+  8 commits. A unit test (`context-heap.test.ts`) measures it: 12 commits of 20 × 200 KB files retained 50 MB before,
+  under 5 MB now. The earlier fixes (pull-based output lines, the spooled git proxy, heap-site reports) stay.
+
