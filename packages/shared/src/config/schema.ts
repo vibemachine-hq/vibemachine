@@ -1139,6 +1139,14 @@ function build() {
     activity: obj({
       retention_days: z.number().int().positive().nullable(),
     }),
+    /**
+     * Fact review (VM-1764): a fact without `keep` or an expiry goes stale this many days after it was written or last
+     * confirmed (`vibem memory confirm`); the project's weekly review notice lists the facts due within 7 days. null =
+     * facts never age.
+     */
+    memory: obj({
+      fact_review_days: z.number().int().min(7).max(3650).nullable(),
+    }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
       /** Days a deleted project stays restorable before it is purged. */
@@ -1745,6 +1753,7 @@ export const DEFAULT_CONFIG: Config = {
   workshop: { sleep_after_days: 14, archive_after_days: null },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   activity: { retention_days: 180 },
+  memory: { fact_review_days: 30 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },

@@ -164,6 +164,7 @@ function memoryDetail(m: Memory): string[] {
     ...(m.until ? [`until: ${m.until}`] : []),
     ...(m.until_task_id ? [`until task: ${m.until_task_id}`] : []),
     ...(m.keep ? ['keep: never goes stale by itself'] : []),
+    ...(m.reviewed_at ? [`confirmed: ${m.reviewed_at}`] : []),
     ...(m.body ? ['', ...clean(m.body).split('\n')] : []),
   ];
 }
@@ -286,6 +287,31 @@ export const knowledgeCommands: Command[] = [
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const m = await ctx.call('updateMemory', { params: { id: ctx.arg('id') as string }, body });
       ctx.print(m, () => [memoryLine(m)]);
+    },
+  },
+  {
+    path: ['memory', 'review'],
+    summary: 'facts due for review: they go stale within 7 days unless confirmed (VM-1764), soonest first',
+    list: true,
+    options: { project: projectOpt },
+    async run(ctx) {
+      const id = ctx.project();
+      await ctx.list(
+        (query) => ctx.call('listMemory', { params: { id }, query: query as never }),
+        (m: Memory) => line(m.id, oneLine(m.title, 100), m.reviewed_at ? `confirmed ${m.reviewed_at}` : m.created_at),
+        { review: true },
+      );
+    },
+  },
+  {
+    path: ['memory', 'confirm'],
+    summary:
+      'confirm an entry is still true: restarts its review clock; a fact stale for want of review is current again',
+    args: [{ name: 'id', required: true }],
+    write: true,
+    async run(ctx) {
+      const m = await ctx.call('confirmMemory', { params: { id: ctx.arg('id') as string } });
+      ctx.print(m, () => [`confirmed ${memoryLine(m)}`]);
     },
   },
   {

@@ -10,6 +10,7 @@ import {
   formOf,
   hiddenKinds,
   listedKinds,
+  memoryListKey,
   memoryListQuery,
   memorySortColumns,
   memorySortFallback,
@@ -35,7 +36,7 @@ const m = {
 describe('memory model (task 69)', () => {
   it('URL filters and the list query', () => {
     const f = parseMemoryFilter(new URLSearchParams('kinds=fact&q=%20sqlite%20&superseded=1&stale=1'));
-    expect(f).toEqual({ kinds: ['fact'], chosen: true, q: ' sqlite ', superseded: true, stale: true });
+    expect(f).toEqual({ kinds: ['fact'], chosen: true, q: ' sqlite ', superseded: true, stale: true, review: false });
     expect(memoryListQuery(f, 'c')).toEqual({
       limit: 50,
       filter: { kind: 'fact' },
@@ -47,6 +48,15 @@ describe('memory model (task 69)', () => {
     // An older single-kind link still works; unknown kinds are dropped.
     expect(parseMemoryFilter(new URLSearchParams('kind=run_summary')).kinds).toEqual(['run_summary']);
     expect(parseMemoryFilter(new URLSearchParams('kinds=bogus,note')).kinds).toEqual(['note']);
+  });
+
+  it('the review filter lists only facts due for review, whatever the other filters say (VM-1764)', () => {
+    const f = parseMemoryFilter(new URLSearchParams('review=1&kinds=decision,note&q=x&stale=1'));
+    expect(f.review).toBe(true);
+    expect(listedKinds(f)).toEqual(['fact']);
+    expect(memoryListQuery(f)).toEqual({ limit: 50, review: true });
+    expect(memoryListQuery(f, 'c')).toEqual({ limit: 50, review: true, cursor: 'c' });
+    expect(memoryListKey('p', f)).not.toEqual(memoryListKey('p', parseMemoryFilter(new URLSearchParams('kinds=fact'))));
   });
 
   it('opens with the state, decisions and facts; a search covers every kind (VM-1018)', () => {

@@ -4,26 +4,92 @@
  * - its expiry passed: `until` (a time) or `until_task_id` (that task is done or cancelled), any kind;
  * - it is a decision about a lane (`lane_id`) and the lane closed;
  * - it is a decision linked to tasks (`task_ids`), not to an open lane, and every one of them is done, cancelled or gone.
+ * - it is a fact without an expiry nobody confirmed for `memory.fact_review_days` (VM-1764: since it was written or
+ *   last confirmed, `reviewed_at`).
  * Never: the project state, run summaries, superseded entries (already out) and entries with `keep` (the owner or a
  * controller made it current again, or it was written as durable).
  */
-import type { Memory } from '@vibem/shared';
+import { resolveConfig, type ConfigOverrides, type Memory } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 
 const FINISHED = new Set(['done', 'cancelled']);
+const DAY_MS = 86_400_000;
+/** Facts due within this many days are listed for review (VM-1764). */
+export const REVIEW_WINDOW_DAYS = 7;
+/** `stale_reason` prefix of a fact that aged out (VM-1764); a confirmation makes such a fact current again. */
+export const UNCONFIRMED_REASON = 'not confirmed for ';
 
 export interface StaleSweepDeps {
-  repos: Pick<Repositories, 'memory' | 'tasks' | 'lanes'>;
+  /** With `config` and `projects` the project's `memory.fact_review_days` applies (unless given). */
+  repos: Pick<Repositories, 'memory' | 'tasks' | 'lanes'> & Partial<Pick<Repositories, 'config' | 'projects'>>;
   events?: EventBus;
   now: () => number;
+  /** Days a fact stays current unconfirmed (VM-1764); null = never ages; default from the project's config. */
+  factReviewDays?: number | null;
+}
+
+/** The project's `memory.fact_review_days` (VM-1764); null when off, the config is invalid or not at hand. */
+export function factReviewDays(
+  repos: Partial<Pick<Repositories, 'config' | 'projects'>>,
+  projectId: string,
+): number | null {
+  if (!repos.config || !repos.projects) return null;
+  try {
+    return resolveConfig({
+      global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: (repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+    }).config.memory.fact_review_days;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the entry is on the review clock (VM-1764): a current fact without `keep` or an expiry. */
+export function onReviewClock(m: Memory): boolean {
+  return (
+    m.kind === 'fact' &&
+    !m.keep &&
+    m.until === null &&
+    m.until_task_id === null &&
+    m.superseded_by === null &&
+    m.stale_at === null
+  );
+}
+
+/** When an entry on the review clock goes stale unless confirmed (ms), or null. */
+export function reviewDueAt(m: Memory, days: number | null): number | null {
+  if (days === null || !onReviewClock(m)) return null;
+  const from = Date.parse(m.reviewed_at ?? m.created_at);
+  return Number.isNaN(from) ? null : from + days * DAY_MS;
+}
+
+/**
+ * Task keys a fact names as the end of its truth (VM-1764): "until VM-237 is deployed", "before VM-109's proxy fix",
+ * "once VM-225 is on prod" (also "till"). In text order, without duplicates.
+ */
+export function conditionTaskKeys(text: string): string[] {
+  const keys: string[] = [];
+  for (const m of text.matchAll(
+    /\b(?:until|till|before|once)\s+(?:task\s+)?([A-Za-z][A-Za-z0-9]{0,9}-\d+)(?![\w-])/gi,
+  )) {
+    const key = m[1]!.toUpperCase();
+    if (!keys.includes(key)) keys.push(key);
+  }
+  return keys;
 }
 
 type TaskLookup = (id: string) => { key: string; status: string } | undefined;
 type LaneLookup = (id: string) => { key: string; status: string } | undefined;
 
 /** Why the entry is stale now, or null while it is current (or exempt). */
-export function staleReason(m: Memory, task: TaskLookup, lane: LaneLookup, now: number): string | null {
+export function staleReason(
+  m: Memory,
+  task: TaskLookup,
+  lane: LaneLookup,
+  now: number,
+  factDays: number | null = null,
+): string | null {
   if (m.keep || m.superseded_by !== null || m.stale_at !== null) return null;
   if (m.kind === 'state' || m.kind === 'run_summary') return null;
   if (m.until !== null && Date.parse(m.until) <= now) return `expired ${m.until}`;
@@ -32,6 +98,8 @@ export function staleReason(m: Memory, task: TaskLookup, lane: LaneLookup, now: 
     if (!t) return 'its expiry task was deleted';
     if (FINISHED.has(t.status)) return `expiry task ${t.key} ${t.status}`;
   }
+  const due = reviewDueAt(m, factDays);
+  if (due !== null && due <= now) return `${UNCONFIRMED_REASON}${factDays} days`;
   if (m.kind !== 'decision') return null;
   const l = m.lane_id !== null ? lane(m.lane_id) : undefined;
   if (m.lane_id !== null && (!l || l.status !== 'open')) return `lane ${l?.key ?? '(deleted)'} closed`;
@@ -62,9 +130,10 @@ export function sweepStaleMemory(deps: StaleSweepDeps, projectId: string, actor 
   };
   const changed: Memory[] = [];
   const at = new Date(now).toISOString();
+  const days = deps.factReviewDays !== undefined ? deps.factReviewDays : factReviewDays(repos, projectId);
   const mark = () => {
     for (const m of repos.memory.list(projectId, { current_only: true })) {
-      const reason = staleReason(m, task, lane, now);
+      const reason = staleReason(m, task, lane, now, days);
       if (reason === null) continue;
       const updated = repos.memory.update(m.id, { stale_at: at, stale_reason: reason }) ?? m;
       changed.push(updated);

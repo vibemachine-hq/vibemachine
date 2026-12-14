@@ -744,6 +744,8 @@ export const memories = sqliteTable(
     until: text('until'),
     until_task_id: text('until_task_id'),
     lane_id: text('lane_id'),
+    /** VM-1764: last confirmed still true; the review clock of facts starts here (or at `created_at`). */
+    reviewed_at: text('reviewed_at'),
   },
   (t) => [index('memories_project_kind_idx').on(t.project_id, t.kind)],
 );

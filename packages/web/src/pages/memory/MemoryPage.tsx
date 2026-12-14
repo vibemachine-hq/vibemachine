@@ -127,7 +127,7 @@ export function MemoryPage({ project }: { project: Project }) {
   const table = useTableSort(memorySortColumns(loaded, filter.q), { fallback: memorySortFallback(filter.q) });
   const items = table.sorted(loaded);
   const selected = entryId && entryId !== 'state' ? items.find((m) => m.id === entryId) : undefined;
-  const showState = !filter.q.trim() && filter.kinds.includes('state');
+  const showState = !filter.q.trim() && !filter.review && filter.kinds.includes('state');
   const hidden = hiddenKinds(filter);
   const detailOpen = entryId !== null;
   const phone = useMediaQuery(PHONE_QUERY);
@@ -175,7 +175,7 @@ export function MemoryPage({ project }: { project: Project }) {
                 aria-haspopup="dialog"
                 onClick={() => setMore(true)}
                 className={`inline-flex size-11 shrink-0 items-center justify-center rounded-md border bg-s1 text-tx2 ${
-                  filter.superseded || filter.stale ? 'border-ac' : 'border-bd'
+                  filter.superseded || filter.stale || filter.review ? 'border-ac' : 'border-bd'
                 }`}
               >
                 <EllipsisVertical size={18} aria-hidden="true" />
@@ -214,6 +214,7 @@ export function MemoryPage({ project }: { project: Project }) {
               [
                 ['superseded', 'Superseded entries', filter.superseded],
                 ['stale', 'Stale entries', filter.stale],
+                ['review', 'Facts due for review', filter.review],
               ] as const
             ).map(([k, label, on]) => (
               <button
@@ -246,7 +247,12 @@ export function MemoryPage({ project }: { project: Project }) {
             </Chip>
           ))}
         </div>
-        {!phone && !filter.chosen && !filter.q.trim() && hidden.length ? (
+        {filter.review ? (
+          <p className="text-[12px] text-tx3" data-testid="memory-review-hint">
+            Facts nobody confirmed lately: they go stale within 7 days. Open one to confirm it is still true, keep it
+            for good, or mark it stale.
+          </p>
+        ) : !phone && !filter.chosen && !filter.q.trim() && hidden.length ? (
           <p className="text-[12px] text-tx3" data-testid="memory-hidden-kinds">
             {`${hidden.map((k) => KIND_PLURAL[k]).join(' and ')} are hidden: turn on their chip to see them.`}
           </p>
@@ -258,6 +264,9 @@ export function MemoryPage({ project }: { project: Project }) {
           </Chip>
           <Chip active={filter.stale} onClick={() => set('stale', filter.stale ? null : '1')}>
             Stale
+          </Chip>
+          <Chip active={filter.review} onClick={() => set('review', filter.review ? null : '1')}>
+            Due for review
           </Chip>
           <span className="flex-1" />
           <ExportButton project={project} />
@@ -294,11 +303,13 @@ export function MemoryPage({ project }: { project: Project }) {
             </li>
           ) : items.length === 0 ? (
             <li className="px-1 py-3 text-[13px] text-tx3">
-              {filter.q || filter.chosen
-                ? 'No entries match.'
-                : showState
-                  ? 'No decisions or facts yet: they appear here.'
-                  : 'No memory entries yet.'}
+              {filter.review
+                ? 'No facts are due for review.'
+                : filter.q || filter.chosen
+                  ? 'No entries match.'
+                  : showState
+                    ? 'No decisions or facts yet: they appear here.'
+                    : 'No memory entries yet.'}
             </li>
           ) : (
             items.map((m) => (
@@ -453,9 +464,19 @@ function EntryView({
     mutationFn: (stale: boolean) => api.ops.updateMemory({ params: { id: m.id }, body: { stale } }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['memory'] }),
   });
+  // VM-1764: a fact on the review clock is confirmed (still true: the clock restarts) or kept for good.
+  const review = useMutation({
+    mutationFn: (how: 'confirm' | 'keep') =>
+      how === 'confirm'
+        ? api.ops.confirmMemory({ params: { id: m.id } })
+        : api.ops.updateMemory({ params: { id: m.id }, body: { keep: true } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['memory'] }),
+  });
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   const superseded = m.superseded_by !== null;
   const stale = !superseded && Boolean(m.stale_at);
+  const agedOut = stale && (m.stale_reason ?? '').startsWith('not confirmed for ');
+  const onClock = m.kind === 'fact' && !superseded && !m.keep && !m.until && !m.until_task_id && (!stale || agedOut);
   return (
     <Card>
       <div className="flex flex-col gap-3 px-5 py-4 max-md:px-3">
@@ -479,7 +500,28 @@ function EntryView({
               Edit
             </Button>
             {!superseded && m.kind !== 'run_summary' ? <Button onClick={onSupersede}>Supersede</Button> : null}
-            {!superseded && m.kind !== 'state' && m.kind !== 'run_summary' ? (
+            {onClock ? (
+              <>
+                <Button
+                  disabled={review.isPending}
+                  title="Still true: restarts its review clock"
+                  onClick={() => review.mutate('confirm')}
+                >
+                  <Check size={13} aria-hidden="true" />
+                  Confirm
+                </Button>
+                {stale ? null : (
+                  <Button
+                    disabled={review.isPending}
+                    title="Never goes stale by itself"
+                    onClick={() => review.mutate('keep')}
+                  >
+                    Keep
+                  </Button>
+                )}
+              </>
+            ) : null}
+            {!superseded && m.kind !== 'state' && m.kind !== 'run_summary' && !agedOut ? (
               <Button disabled={staleness.isPending} onClick={() => staleness.mutate(!stale)}>
                 {stale ? 'Make current' : 'Mark stale'}
               </Button>
@@ -490,6 +532,7 @@ function EntryView({
           </div>
         </header>
         {staleness.error ? <Note tone="red">{errorMessage(staleness.error)}</Note> : null}
+        {review.error ? <Note tone="red">{errorMessage(review.error)}</Note> : null}
         {stale ? (
           <Note>
             {`Stale since ${ago(m.stale_at!)}: ${m.stale_reason ?? 'no reason given'}. Runs no longer get it; search still finds it.`}
@@ -522,6 +565,11 @@ function EntryView({
         ) : (
           <p className="text-[13px] text-tx3">No text.</p>
         )}
+        {m.reviewed_at && m.kind === 'fact' ? (
+          <Meta label="Confirmed">
+            <span title={fullTime(m.reviewed_at)}>{ago(m.reviewed_at)}</span>
+          </Meta>
+        ) : null}
         {m.tags.length ? (
           <Meta label="Tags">
             {m.tags.map((t) => {
