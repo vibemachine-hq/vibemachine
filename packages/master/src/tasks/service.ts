@@ -2136,14 +2136,15 @@ export class TaskService {
   /**
    * Exclusive claims (tasks VM-333, VM-1772): a run may not work on a task another active run holds — start, review,
    * release or a handoff of a ready/in-progress task held by another work run (dev, merge, research, design), verify or
-   * reject of a task in review another test run holds. The run's own tasks (in its `task_ids`) and tasks it filed
-   * itself are exempt. A run that lost a race (the task already moved on in another run's hands) hears who took it
+   * reject of a task in review another test run holds. The run's own tasks (in its `task_ids`) are exempt. A task the
+   * run filed itself is not (VM-1940): while nobody else holds it the run may start, hand off and review it (VM-881),
+   * but once another live run holds it the filer gets the same 409 as any other run. A run that lost a race (the task already moved on in another run's hands) hears who took it
    * instead of a bare transition error. 409 `taken_by_run` with the holder.
    */
   checkClaim(task: Task, who: TaskActor, action: TaskAction | 'handoff'): void {
     if (who.kind !== 'run' || who.mode === 'chat' || who.mode === 'controller') return;
     const run = this.repos.runs.get(who.runId);
-    if (!run || run.task_ids.includes(task.id) || task.created_by === `run:${run.id}`) return;
+    if (!run || run.task_ids.includes(task.id)) return;
     const testAction = action === 'verify' || action === 'reject';
     const workAction = action === 'start' || action === 'review' || action === 'release' || action === 'handoff';
     if (!testAction && !workAction) return;

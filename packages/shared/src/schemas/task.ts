@@ -353,6 +353,19 @@ export const TaskCreate = named(
 );
 export type TaskCreate = z.input<typeof TaskCreate>;
 
+/**
+ * `POST /projects/:id/tasks` (VM-1940): a task plus `start` — a run files the task and starts it for itself in one
+ * transaction, so no other run is handed it in between (work the run does itself). Runs only.
+ */
+export const TaskCreateBody = named(
+  'TaskCreateBody',
+  TaskCreate.extend({
+    /** Runs: start it for this run in the same step (the run holds it at once); 400 for other callers. */
+    start: z.boolean().optional(),
+  }),
+);
+export type TaskCreateBody = z.input<typeof TaskCreateBody>;
+
 /** Shortest reason a status set through `PATCH /tasks/:id` takes (task VM-344). */
 export const STATUS_REASON_MIN = 10;
 
