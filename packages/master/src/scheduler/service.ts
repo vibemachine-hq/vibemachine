@@ -201,7 +201,19 @@ interface Candidate {
   lastRunAt: number;
   yields: boolean;
   /** Runs to start for the project this pass, in order (one without lanes). */
-  starts: { body: RunStart; lane?: Lane | null }[];
+  starts: PlannedStart[];
+  /**
+   * Profile starts again for a slot a waiting run profile left (VM-1961): `planned` = the starts still standing, `waiting`
+   * = profiles refused this pass. Only where the pass planned profile starts at all.
+   */
+  replan?: (planned: readonly PlannedStart[], waiting: ReadonlySet<string>) => PlannedStart[];
+}
+
+/** One run the pass means to start; `profile` = the run profile a dedicated profile start serves (VM-1912). */
+interface PlannedStart {
+  body: RunStart;
+  lane?: Lane | null;
+  profile?: string;
 }
 
 export class Scheduler {
@@ -401,12 +413,12 @@ export class Scheduler {
       }
       // Run profiles (VM-1912): a ready task whose profile no active dev run has gets a dev run of its own, within the
       // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode.
-      if (
-        this.opts.profileTask &&
+      const profiles =
+        !!this.opts.profileTask &&
         (mode === 'dev' || concurrent) &&
         !(choice.phase && running.some((r) => r.mode !== 'dev')) &&
-        !this.cycleGate(project)
-      ) {
+        !this.cycleGate(project);
+      if (profiles) {
         if (!concurrent && !choice.phase && lanes.length === 0 && !auto && mode === 'dev') {
           // One stream (legacy single-run loop): a plain start only when plain work is left.
           if (this.opts.lanes && !this.opts.lanes.hasDevWork(project.id, null)) starts = [];
@@ -442,6 +454,12 @@ export class Scheduler {
         lastRunAt: lastRunAt(runs),
         yields: streakMs(runs, now) >= config.cluster.slice_hours * 3_600_000,
         starts,
+        ...(profiles
+          ? {
+              replan: (planned: readonly PlannedStart[], waiting: ReadonlySet<string>) =>
+                this.profileStarts(project, config, mode, lanes, running, planned, waiting),
+            }
+          : {}),
       });
     }
     if (candidates.length === 0) {
@@ -460,6 +478,9 @@ export class Scheduler {
     for (const c of candidates) {
       // Refusals per stream (VM-184) are the last pass's: a candidate's are re-recorded below.
       this.streamRefused.delete(c.project.id);
+      const waiting = new Set<string>();
+      const refusedStarts = new Set<PlannedStart>();
+      // Replacements are appended while the loop runs (VM-1961): the array iterator visits them too.
       for (const [i, st] of c.starts.entries()) {
         if (free <= 0) break;
         const stream = streamOf(c.mode, st);
@@ -486,8 +507,23 @@ export class Scheduler {
           }
           const limit = laneStream && RUN_LIMIT.test(reason);
           this.refuse(result, c.project, reason, limit);
-          // A task waiting for its run profile's account (VM-1911) holds back only itself: the other starts go on.
-          if ((err as { details?: { reason?: unknown } }).details?.reason === 'run_profile_wait') continue;
+          // A task waiting for its run profile's account (VM-1911) holds back only itself: the other starts go on, and
+          // the slot it would have taken goes to another profile's ready task in this pass (VM-1961).
+          if ((err as { details?: { reason?: unknown } }).details?.reason === 'run_profile_wait') {
+            if (c.replan) {
+              if (st.profile) waiting.add(st.profile);
+              refusedStarts.add(st);
+              c.starts.push(
+                ...c
+                  .replan(
+                    c.starts.filter((x) => !refusedStarts.has(x)),
+                    waiting,
+                  )
+                  .slice(0, 1),
+              );
+            }
+            continue;
+          }
           this.noteWait(c.project, stream, err, limit);
           // The project's next streams would be refused for the same reason (placement does not depend on the lane):
           // they wait for a node too.
@@ -1280,15 +1316,21 @@ export class Scheduler {
     mode: string,
     lanes: readonly Lane[],
     running: readonly Run[],
-    planned: Candidate['starts'],
-  ): Candidate['starts'] {
+    planned: readonly PlannedStart[],
+    waiting: ReadonlySet<string> = new Set(),
+  ): PlannedStart[] {
     const devRuns = running.filter((r) => r.mode === 'dev');
     const plannedDev = planned.filter((st) => (st.body.mode ?? mode) === 'dev');
     let room = workCycle(config).devRuns - devRuns.length - plannedDev.length;
     if (room <= 0) return [];
-    const served = new Set(devRuns.map((r) => r.stamps?.run_profile).filter((k): k is string => !!k));
+    // Profiles an active run or a planned start serves, and those waiting for their account this pass (VM-1961).
+    const served = new Set([
+      ...devRuns.map((r) => r.stamps?.run_profile).filter((k): k is string => !!k),
+      ...plannedDev.map((st) => st.profile).filter((k): k is string => !!k),
+      ...waiting,
+    ]);
     const busy = new Set([...devRuns.map((r) => r.lane_id), ...plannedDev.map((st) => st.lane?.id ?? null)]);
-    const out: Candidate['starts'] = [];
+    const out: PlannedStart[] = [];
     const streams: (Lane | null)[] = [null, ...lanes.filter((l) => !l.paused && !busy.has(l.id))];
     for (const lane of streams) {
       const own = lane ? runProfileKey(lane.run_profile) : null;
@@ -1297,7 +1339,11 @@ export class Scheduler {
         if (own) except.add(own);
         const found = this.opts.profileTask!(project, lane?.id ?? null, except);
         if (!found) break;
-        out.push({ body: { mode: 'dev', task: found.task }, ...(lanes.length > 0 ? { lane } : {}) });
+        out.push({
+          body: { mode: 'dev', task: found.task },
+          ...(lanes.length > 0 ? { lane } : {}),
+          profile: found.profile,
+        });
         served.add(found.profile);
         room -= 1;
         // A lane keeps one run at a time.

@@ -9,7 +9,7 @@ import type {
   SimilarDecision,
 } from '@vibem/shared';
 import { RULE_MODES, RULES_PROMPT, ruleModeOf, rulesPromptName } from '@vibem/shared/light';
-import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
+import { ApiError, SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, line, oneLine } from '../output.js';
@@ -627,14 +627,25 @@ export const knowledgeCommands: Command[] = [
     async run(ctx) {
       const only = ruleModeArg(ctx);
       const names = [RULES_PROMPT, ...RULE_MODES.filter((m) => !only || m === only).map((m) => rulesPromptName(m))];
-      const global = await ctx.call('listGlobalPrompts', { query: { limit: 200 } as never });
-      const own = ctx.flag('global')
-        ? null
-        : await ctx.call('listProjectPrompts', { params: { id: ctx.project() }, query: { limit: 200 } as never });
-      const rules = [
-        ...global.items.filter((p) => names.includes(p.name)),
-        ...(own?.items ?? []).filter((p) => p.scope === 'project' && names.includes(p.name)),
-      ].sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+      // Each rules prompt by its name (VM-1975): a listing has pages, and the rules may sit past the first one.
+      const found = async (get: () => Promise<Prompt>): Promise<Prompt | null> => {
+        try {
+          return await get();
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) return null;
+          throw err;
+        }
+      };
+      const project = ctx.flag('global') ? null : ctx.project();
+      const rules: Prompt[] = [];
+      // Common then per mode; per name the global layer, then the project's own.
+      for (const name of names) {
+        const global = await found(() => ctx.call('getGlobalPrompt', { params: { name } }));
+        if (global) rules.push(global);
+        if (project === null) continue;
+        const own = await found(() => ctx.call('getProjectPrompt', { params: { id: project, name } }));
+        if (own?.scope === 'project') rules.push(own);
+      }
       ctx.print({ items: rules }, () =>
         rules.length === 0
           ? ['(no rules)']
