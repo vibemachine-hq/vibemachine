@@ -203,7 +203,7 @@ export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
     Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending'>>;
-  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose'>>;
+  accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
@@ -837,7 +837,11 @@ export class RunService {
     if (wanted) {
       try {
         chosen = opts.variant
-          ? variantModel(config, chooseModel({ mode, config, task: task ?? null }), opts.variant)
+          ? variantModel(
+              config,
+              chooseModel({ mode, provider: this.accountProvider(project, mode), config, task: task ?? null }),
+              opts.variant,
+            )
           : chatModel(config, wanted);
       } catch (err) {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
@@ -849,6 +853,8 @@ export class RunService {
         mode: profileMode,
         // Controller sessions and chats take their own row of the model table (VM-1675).
         session: interactive?.mode,
+        // The provider follows the account (VM-1906): the first serviceable account in the mode's order.
+        provider: this.accountProvider(project, interactive?.mode ?? mode),
         config,
         task: task ?? null,
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
@@ -2967,7 +2973,7 @@ export class RunService {
     const profile = body.provider
       ? { provider: body.provider, model: body.model, effort: body.effort }
       : body.model || body.effort
-        ? { provider: this.config(project).modes.dev.provider, model: body.model, effort: body.effort }
+        ? { provider: this.accountProvider(project, 'chat'), model: body.model, effort: body.effort }
         : undefined;
     return this.start(
       project,
@@ -3654,6 +3660,17 @@ export class RunService {
       });
       return ended;
     });
+  }
+
+  /**
+   * The provider of a run of `runMode` (VM-1906, owner 2026-12-14): the provider of the first serviceable account in
+   * the mode's account order (`AccountService.providerFor`; the internal project's controller uses the global
+   * controller's list, as placement does); `claude` without an account service or accounts.
+   */
+  private accountProvider(project: Project, runMode: Run['mode']): Provider {
+    const mode: AccountMode =
+      project.internal && runMode === 'controller' ? 'global_controller' : configModeOf(runMode);
+    return this.opts.accounts?.providerFor?.(project.id, mode) ?? 'claude';
   }
 
   /** Node and account for a run by the placement engine (SPEC §8, task 91); 409 with the reason per node. */

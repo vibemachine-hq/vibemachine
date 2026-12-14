@@ -294,8 +294,6 @@ function build() {
   /** One cell of the model table (VM-1675): the model and effort a provider's runs of a mode use. */
   const modelCell = obj({ model: z.string().min(1), effort: z.enum(EFFORTS) });
   const runProfile = obj({
-    /** The provider runs of the mode use; its model and effort are the `models.<mode>.<provider>` cell (VM-1675). */
-    provider,
     /**
      * The run's limit. Derived from it (VM-1601, `runTimings`): no new task in the last `min(30, ⌊limit / 4⌋)` minutes
      * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
@@ -342,8 +340,9 @@ function build() {
     modes: byMode(runProfile),
     /**
      * The model table (VM-1675, owner 2026-12-13): per session mode and provider the model and effort its runs use.
-     * The run's provider picks the column (`modes.<mode>.provider`, `controller.provider`; a chat names its own); a
-     * model rule or a task's `model_override` adjusts one run; the limit fallback uses the other provider's cell.
+     * The run's provider picks the column: the provider of the account the run gets, in the mode's account order
+     * (`limits.accounts.<mode>`, `limits.account_order`; VM-1906; a chat names its own); a model rule or a task's
+     * `model_override` adjusts one run; the limit fallback uses the other provider's cell.
      */
     models: byRunMode(
       z.strictObject({ claude: modelCell, codex: modelCell } satisfies Record<Provider, typeof modelCell>),
@@ -384,10 +383,6 @@ function build() {
           )
           .max(4),
       }),
-    }),
-    /** The provider of controller sessions (project and global); model and effort: `models.controller.<provider>`. */
-    controller: obj({
-      provider,
     }),
     /**
      * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
@@ -1372,17 +1367,14 @@ export const RUN_REQUEST_FALLBACK = { cpus: 1, memory_mb: 2048 } as const;
 export const DEFAULT_CONFIG: Config = {
   modes: {
     dev: {
-      provider: 'claude',
       max_run_minutes: 120,
       finish_timeout_minutes: 30,
     },
     test: {
-      provider: 'claude',
       max_run_minutes: 60,
       finish_timeout_minutes: 30,
     },
     merge: {
-      provider: 'claude',
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     },
@@ -1441,9 +1433,6 @@ export const DEFAULT_CONFIG: Config = {
       concurrency: 1,
       variants: [],
     },
-  },
-  controller: {
-    provider: 'claude',
   },
   context_limits: {
     dev: { warn: 300_000, critical: 600_000 },

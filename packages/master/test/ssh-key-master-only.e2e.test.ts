@@ -155,7 +155,7 @@ describe('SSH deploy key stays on the master (VM-963)', () => {
     await until(() => db.repos.nodes.get(local.node.id)?.last_heartbeat !== null);
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
     db.repos.projects.update(project.id, {
-      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'gpt-6-luna', effort: 'low' } } },
     } as never);
     const acc = db.repos.accounts.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' });
     db.repos.accounts.update(acc.id, { nodes: [local.node.id] });

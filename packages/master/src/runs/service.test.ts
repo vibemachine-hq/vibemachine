@@ -169,7 +169,7 @@ describe('RunService.start', () => {
     mdb.repos.nodes.update(pi.id, { resources: { allocatable: { cpus: 3, memory_mb: 4096 } } } as never);
     project = mdb.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
+        modes: { dev: { model: 'claude-sonnet-5-5', effort: 'low' } },
         resources: { limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } },
       },
     })!;
@@ -273,7 +273,7 @@ describe('RunService.start', () => {
     mdb.repos.accounts.update(accounts.load('codex-pi').id, { nodes: [pi.id] });
     mdb.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         run_as: { dev: 'root' },
       },
     } as never);
@@ -283,7 +283,7 @@ describe('RunService.start', () => {
     // The prompt builder forbidding sudo keeps the run non-root (task 309).
     mdb.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         run_as: { dev: 'root' },
         prompt_builder: { dev: { forbid: ['sudo'] } },
       },
@@ -303,7 +303,7 @@ describe('RunService.start', () => {
     mdb.repos.accounts.update(accounts.load('codex-any').id, { nodes: [pi.id, x86.id] });
     const set = (overrides: object) => {
       mdb.repos.projects.update(project.id, {
-        config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, ...overrides },
+        config_overrides: { modes: { dev: { model: 'gpt-6-luna', effort: 'low' } }, ...overrides },
       } as never);
       return mdb.repos.projects.get(project.id)!;
     };
@@ -332,7 +332,7 @@ describe('RunService.start', () => {
     mdb.repos.accounts.update(accounts.load('codex-any').id, { nodes: [pi.id, x86.id] });
     mdb.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         placement: { dev: { prefer: { speed: 'fast' } } },
       },
     } as never);

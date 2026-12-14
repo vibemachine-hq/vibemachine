@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
-import { DEFAULT_CONFIG, windowCapacity, type Project, type Run } from '@vibem/shared';
+import { windowCapacity, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -922,35 +922,49 @@ describe('accounts per role (VM-503)', () => {
     expect(svc.select(q)?.id).toBe(ctl.id);
   });
 
-  it('a mode list must hold accounts of the mode’s provider', () => {
-    claude('claude-a');
-    svc.create({ provider: 'codex', name: 'codex-a', kind: 'subscription' }, 'owner');
-    const cfg = (limits: object, extra: object = {}) =>
-      ({
-        ...DEFAULT_CONFIG,
-        ...extra,
-        limits: { ...DEFAULT_CONFIG.limits, ...limits },
-      }) as typeof DEFAULT_CONFIG;
-    expect(
-      svc.modeAccountProblems(cfg({ accounts: { ...DEFAULT_CONFIG.limits.accounts, design: ['claude-a'] } })),
-    ).toEqual([]);
-    expect(
-      svc.modeAccountProblems(cfg({ accounts: { ...DEFAULT_CONFIG.limits.accounts, dev: ['claude-a', 'codex-a'] } })),
-    ).toEqual([
-      'limits.accounts.dev: codex-a is a codex account, but dev runs use claude (modes.dev.provider); list accounts of that provider or change the provider first',
-    ]);
-    // A Codex role: with the mode's provider switched, its Codex account is fine.
-    expect(
-      svc.modeAccountProblems(
-        cfg(
-          { accounts: { ...DEFAULT_CONFIG.limits.accounts, test: ['codex-a'] } },
-          { modes: { ...DEFAULT_CONFIG.modes, test: { ...DEFAULT_CONFIG.modes.test, provider: 'codex' } } },
-        ),
-      ),
-    ).toEqual([]);
-    expect(
-      svc.modeAccountProblems(cfg({ accounts: { ...DEFAULT_CONFIG.limits.accounts, global_controller: ['codex-a'] } })),
-    ).toEqual([expect.stringContaining('global_controller runs use claude (controller.provider)')]);
+  it('the provider follows the first serviceable account of the mode’s order (VM-1906)', () => {
+    // No accounts at all: claude, as before.
+    expect(svc.providerFor(project.id, 'dev')).toBe('claude');
+    const codex = (name: string) => {
+      vault.put({ name: `KEY_${name.toUpperCase().replace(/-/g, '_')}`, value: 'sk-proj-123456' });
+      return svc.create(
+        { provider: 'codex', name, kind: 'api_key', secret: `KEY_${name.toUpperCase().replace(/-/g, '_')}` },
+        'owner',
+      );
+    };
+    const cx = codex('codex-a');
+    const cl = claude('claude-a');
+    mdb.repos.config.put({ limits: { account_order: ['codex-a', 'claude-a'], accounts: { merge: ['claude-a'] } } });
+    expect(svc.providerFor(project.id, 'dev')).toBe('codex');
+    expect(svc.providerFor(project.id, 'controller')).toBe('codex');
+    expect(svc.providerFor(project.id, 'global_controller')).toBe('codex');
+    // A mode list decides first.
+    expect(svc.providerFor(project.id, 'merge')).toBe('claude');
+    // A limited account still counts (limits.on_limit decides what a limit does) ...
+    limit(cx.id);
+    expect(svc.providerFor(project.id, 'dev')).toBe('codex');
+    // ... a disabled or invalid one does not, and the next serviceable account decides.
+    mdb.repos.accounts.update(cx.id, { state: 'invalid' });
+    expect(svc.providerFor(project.id, 'dev')).toBe('claude');
+    mdb.repos.accounts.update(cx.id, { state: 'ok', enabled: false } as never);
+    expect(svc.providerFor(project.id, 'test')).toBe('claude');
+    // A project layer orders its own runs.
+    mdb.repos.accounts.update(cx.id, { enabled: true } as never);
+    mdb.repos.projects.update(other.id, { config_overrides: { limits: { account_order: ['claude-a', 'codex-a'] } } });
+    expect(svc.providerFor(project.id, 'dev')).toBe('codex');
+    expect(svc.providerFor(other.id, 'dev')).toBe('claude');
+    // A reserved account decides only for the modes that list it; nothing serviceable: the first of the order.
+    mdb.repos.config.put({
+      limits: {
+        account_order: ['codex-a', 'claude-a'],
+        reserved_accounts: ['codex-a'],
+        accounts: { chat: ['codex-a'] },
+      },
+    });
+    expect(svc.providerFor(project.id, 'dev')).toBe('claude');
+    expect(svc.providerFor(project.id, 'chat')).toBe('codex');
+    mdb.repos.accounts.update(cl.id, { state: 'invalid' });
+    expect(svc.providerFor(project.id, 'dev')).toBe('claude');
   });
 
   it('rename and delete follow the mode lists and the reserved accounts; an emptied mode list gets a low item', () => {

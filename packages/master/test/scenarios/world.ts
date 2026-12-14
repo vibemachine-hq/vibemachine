@@ -342,11 +342,12 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     };
     db.repos.nodes.update(node.node.id, { settings } as never);
 
-    // Sample project: codex dev/test/merge (and design, VM-521) on the mock, small resources, no network restrictions.
+    // Sample project: dev/test/merge on the mock model (the provider is the first account's: codex unless `providers`
+    // says otherwise, VM-1906), small resources, no network restrictions.
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
     const profile = real
-      ? { provider: real.provider, model: real.model, effort: 'low', max_run_minutes: 8 }
-      : { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 2 };
+      ? { model: real.model, effort: 'low', max_run_minutes: 8 }
+      : { model: 'mock', effort: 'low', max_run_minutes: 2 };
     db.repos.projects.update(project.id, {
       config_overrides: {
         modes: { dev: profile, test: profile, merge: profile, design: profile },
@@ -366,8 +367,9 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     const accounts = real
       ? [{ provider: real.provider, name: real.account }]
       : (opts.providers ?? ['codex']).map((p) => ({ provider: p, name: `${p}-mock` }));
-    for (const a of accounts) {
-      const acc = db.repos.accounts.create({ ...a, kind: 'subscription' });
+    // The provider follows the account (VM-1906): the first provider listed gets the runs (pool order = priority).
+    for (const [priority, a] of accounts.entries()) {
+      const acc = db.repos.accounts.create({ ...a, kind: 'subscription', priority });
       db.repos.accounts.update(acc.id, { nodes: [node.node.id] });
     }
     const owner = tokens.create({ scope: 'owner' }).secret;

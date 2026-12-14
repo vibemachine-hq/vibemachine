@@ -192,6 +192,33 @@ export function modeAccounts<A extends Pick<Account, 'name' | 'provider'>>(
   return { accounts, listed: false };
 }
 
+/**
+ * Every account in the order a run of `mode` meets them, across providers (VM-1906): the names of
+ * `limits.accounts.<mode>` first, in that order, then the other accounts except the reserved ones, ordered by
+ * `limits.account_order`, then the pool order (priority, name) — {@link modeAccounts} for all providers at once. The
+ * first serviceable one decides the run's provider.
+ */
+export function modeOrder<A extends Pick<Account, 'name' | 'provider'>>(
+  limits: Pick<Config['limits'], 'account_order' | 'accounts' | 'reserved_accounts'>,
+  pool: readonly A[],
+  mode: AccountMode,
+): A[] {
+  const listed = (limits.accounts[mode] ?? [])
+    .map((name) => pool.find((a) => a.name === name))
+    .filter((a): a is A => a !== undefined);
+  const reserved = new Set(limits.reserved_accounts);
+  const rank = (a: A) => {
+    const i = limits.account_order.indexOf(a.name);
+    return i < 0 ? limits.account_order.length : i;
+  };
+  const common = pool
+    .map((a, i) => ({ a, i }))
+    .filter((x) => !reserved.has(x.a.name) && !listed.includes(x.a))
+    .sort((x, y) => rank(x.a) - rank(y.a) || x.i - y.i)
+    .map((x) => x.a);
+  return [...listed, ...common];
+}
+
 /** The account order setting (SPEC §9): only names of existing accounts (task VM-120). */
 export const ACCOUNT_ORDER_PATH = 'limits.account_order';
 /** Key of the "account order is empty" item of a config layer (`global` or a project slug; task VM-120). */
@@ -711,32 +738,22 @@ export class AccountService {
   }
 
   /**
-   * A mode's account list must hold accounts of the mode's provider (VM-503): `modes.<mode>.provider`, the
-   * controller's for `controller` and `global_controller`; chats pick their provider per chat and are not checked.
-   * Returns the problems of the effective config (empty = fine). Unknown names are the reference check's job.
+   * The provider of a run of `mode` in the project (VM-1906, owner 2026-12-14: the provider follows the account): the
+   * provider of the first serviceable account in the mode's order ({@link modeOrder}) — enabled, not `invalid`,
+   * allowed for the project, serving the mode and with a credential somewhere (a vault secret or a node login not
+   * refused on every node). A limited account still counts, so `limits.on_limit` keeps deciding what a limit does.
+   * With no serviceable account the first account of the order decides (its errors name the provider the owner
+   * set up); with no accounts at all `claude`.
    */
-  modeAccountProblems(config: Config): string[] {
-    const problems: string[] = [];
-    const providerOf = (mode: string): Provider | null => {
-      if (mode === 'controller' || mode === 'global_controller') return config.controller.provider;
-      const profile = (config.modes as Record<string, { provider: Provider } | undefined>)[mode];
-      return profile?.provider ?? null;
-    };
-    for (const [mode, names] of Object.entries(config.limits.accounts)) {
-      const provider = providerOf(mode);
-      if (!provider) continue;
-      const other = names
-        .map((n) => this.opts.repos.accounts.getByName(n))
-        .filter((a): a is Account => !!a && a.provider !== provider);
-      if (other.length) {
-        problems.push(
-          `limits.accounts.${mode}: ${other.map((a) => `${a.name} is a ${a.provider} account`).join(', ')}, but ` +
-            `${mode} runs use ${provider}${mode === 'controller' || mode === 'global_controller' ? ' (controller.provider)' : ` (modes.${mode}.provider)`}; ` +
-            'list accounts of that provider or change the provider first',
-        );
-      }
-    }
-    return problems;
+  providerFor(projectId: string, mode: AccountMode): Provider {
+    const order = modeOrder(this.limitsFor(projectId), this.list(), mode);
+    const serviceable = (a: Account) =>
+      a.enabled !== false &&
+      a.state !== 'invalid' &&
+      (a.allowed_projects.length === 0 || a.allowed_projects.includes(projectId)) &&
+      this.servesMode(a, mode) &&
+      (a.secret !== null || a.nodes.some((n) => a.node_states[n]?.state !== 'invalid'));
+    return (order.find(serviceable) ?? order[0])?.provider ?? 'claude';
   }
 
   /**

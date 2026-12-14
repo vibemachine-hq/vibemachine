@@ -1945,8 +1945,6 @@ export async function buildApp({
   // services that know those names exist below (a `let`, so config patches during startup — the scheduler seed — run
   // before them without a reference check).
   let configRefs: () => ConfigRef[] = () => [];
-  // Accounts per role (VM-503): set once the account service exists below.
-  let modeAccountProblems: (config: Config) => string[] = () => [];
   // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
   const configService = db
     ? new ConfigService({
@@ -1959,8 +1957,6 @@ export async function buildApp({
             runResources(config),
           ),
         refs: () => configRefs(),
-        // Accounts per role (VM-503): a mode lists only accounts of its provider.
-        checkModeAccounts: (config) => modeAccountProblems(config),
         // Integration roles (VM-818): enabled integrations of the role's kind allowed for the project.
         ...(integrationService
           ? {
@@ -2030,7 +2026,6 @@ export async function buildApp({
       })
     : undefined;
   if (accountService) {
-    modeAccountProblems = (config) => accountService.modeAccountProblems(config);
     // Usage window counters summed again from the usage buckets at start (VM-1163): heals a counter that lost usage.
     app.addHook('onReady', async () => {
       try {
@@ -5662,6 +5657,9 @@ export async function buildApp({
             repos: db.repos,
             nodes: nodeService,
             newId,
+            ...(accountService
+              ? { devProvider: (projectId: string) => accountService.providerFor(projectId, 'dev') }
+              : {}),
             ...(bus ? { events: bus } : {}),
             git: {
               issue: (projectId, slug, repos, tokenName) =>

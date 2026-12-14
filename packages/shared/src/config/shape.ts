@@ -41,17 +41,14 @@ export function configKeysAt(path: string, shape: ConfigShape = CONFIG_SHAPE): s
 export const CONFIG_SHAPE: ConfigShape = {
   "modes": {
     "dev": {
-      "provider": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "test": {
-      "provider": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "merge": {
-      "provider": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     }
@@ -136,9 +133,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "concurrency": true,
       "variants": true
     }
-  },
-  "controller": {
-    "provider": true
   },
   "context_limits": {
     "dev": {

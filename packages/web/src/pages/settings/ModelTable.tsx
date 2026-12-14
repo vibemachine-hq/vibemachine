@@ -1,8 +1,9 @@
 /**
  * The model table (VM-1676, owner plan 2026-12-13; config VM-1675): per session mode and provider the model and effort
  * its runs use, edited as one table in Settings › General (global and project). Rows = dev, test, merge, controller,
- * chat; columns = Claude and Codex, each cell a model picker and an effort picker. The column a row uses now (its
- * provider) is marked. On a phone every mode is a card with its two provider cells. On the project layer a cell the
+ * chat; columns = Claude and Codex, each cell a model picker and an effort picker. No column is marked as in use: a
+ * run's provider is the provider of the account it gets (VM-1906), not a setting of the row. On a phone every mode is a
+ * card with its two provider cells. On the project layer a cell the
  * project sets shows "overridden here" with Reset; a cell set in the global layer says so on the global page.
  */
 import { PROVIDERS, providerName, type Provider } from '@vibem/shared';
@@ -13,14 +14,13 @@ import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { resolveSetting, SettingInput } from '../../ui/SettingField.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
-/** The rows of the table: the session modes, with the key holding the provider each uses. */
+/** The rows of the table: the session modes. */
 export const MODEL_TABLE_ROWS = [
-  { row: 'dev', label: 'Dev runs', provider: 'modes.dev.provider' },
-  { row: 'test', label: 'Test runs', provider: 'modes.test.provider' },
-  { row: 'merge', label: 'Merge runs', provider: 'modes.merge.provider' },
-  { row: 'controller', label: 'Controller', provider: 'controller.provider' },
-  // A chat runs on the dev provider unless the owner picks one when opening it.
-  { row: 'chat', label: 'Chats', provider: 'modes.dev.provider' },
+  { row: 'dev', label: 'Dev runs' },
+  { row: 'test', label: 'Test runs' },
+  { row: 'merge', label: 'Merge runs' },
+  { row: 'controller', label: 'Controller' },
+  { row: 'chat', label: 'Chats' },
 ] as const;
 
 const FIELDS = ['model', 'effort'] as const;
@@ -53,26 +53,23 @@ function Cell({
   layer,
   row,
   provider,
-  active,
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
   layer: 'global' | 'project';
   row: string;
   provider: Provider;
-  active: boolean;
 }) {
   const here = cellSetHere(rows, editing, layer, row, provider);
   const ctx = { valueOf: (path: string) => configValue(rows, editing, path) };
   return (
     <div
       data-cell={`${row}.${provider}`}
-      className={`flex min-w-0 flex-col gap-1.5 rounded-md border px-2.5 py-2 ${active ? 'border-ac bg-ac/10' : 'border-bd'}`}
+      className="flex min-w-0 flex-col gap-1.5 rounded-md border border-bd px-2.5 py-2"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px]">
         {/* The provider label only where there is no column header (phone cards). */}
         <span className="font-medium text-tx md:hidden">{providerName(provider)}</span>
-        {active ? <Pill tone="ac">in use</Pill> : null}
         {here ? (
           <Pill tone={layer === 'project' ? 'blue' : 'gray'}>
             {layer === 'project' ? 'overridden here' : 'set here'}
@@ -133,8 +130,9 @@ export function ModelTable({
       <CardHeader title="Models and effort" right={<span className="font-mono max-md:hidden">models</span>} />
       <div data-testid="model-table" className="flex min-w-0 flex-col gap-2 px-4 py-3">
         <p className="max-w-[72ch] text-[13px] text-tx2">
-          The model and effort each kind of session uses, per provider. A session uses the column of its provider; when
-          a usage limit switches it to the other provider, that provider&apos;s cell applies.
+          The model and effort each kind of session uses, per provider. A session uses the column of the provider of its
+          account: the first usable account in the mode&apos;s account order decides; when a usage limit switches it to
+          the other provider, that provider&apos;s cell applies.
         </p>
         {/* Column headers: the table on wide screens; a phone shows one card per mode instead. */}
         <div
@@ -147,8 +145,7 @@ export function ModelTable({
           ))}
         </div>
         <ul aria-label="Models per mode" className="flex min-w-0 flex-col gap-2">
-          {MODEL_TABLE_ROWS.map(({ row, label, provider }) => {
-            const using = configValue(rows, editing, provider);
+          {MODEL_TABLE_ROWS.map(({ row, label }) => {
             return (
               <li
                 key={row}
@@ -157,15 +154,7 @@ export function ModelTable({
               >
                 <span className="min-w-0 pt-2 text-[13px] font-medium text-tx max-md:pt-0">{label}</span>
                 {PROVIDERS.map((p) => (
-                  <Cell
-                    key={p}
-                    rows={rows}
-                    editing={editing}
-                    layer={layer}
-                    row={row}
-                    provider={p}
-                    active={using === p}
-                  />
+                  <Cell key={p} rows={rows} editing={editing} layer={layer} row={row} provider={p} />
                 ))}
               </li>
             );

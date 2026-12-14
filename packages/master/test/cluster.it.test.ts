@@ -524,7 +524,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           .status,
       ).toBe(200);
       const cfg = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
         mcp: { dev: [] },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
       });
@@ -697,7 +697,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           .status,
       ).toBe(200);
       const cfg = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 } },
         mcp: { dev: [] },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
       });
@@ -1136,7 +1136,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(project.status, JSON.stringify(project.body)).toBe(201);
       const slug = project.body.slug;
       const config = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 10 } },
+        modes: { dev: { model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 10 } },
         mcp: { dev: [] },
         placement: { dev: { require: { interrupted: '1' }, prefer: {} } },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
@@ -1219,7 +1219,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           .status,
       ).toBe(200);
       const cfg = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 } },
         mcp: { dev: [] },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
       });
@@ -1461,7 +1461,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           .status,
       ).toBe(200);
       const cfg = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
         mcp: { dev: [] },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
       });
@@ -1562,7 +1562,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           .status,
       ).toBe(200);
       const cfg = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
         mcp: { dev: [] },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
       });
@@ -1722,7 +1722,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           .status,
       ).toBe(200);
       const cfg = await api('PATCH', `/projects/${slug}/config`, {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
         mcp: { dev: [] },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
       });

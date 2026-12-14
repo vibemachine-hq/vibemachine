@@ -411,15 +411,6 @@ function modelRow(row: string, basic: boolean): Record<string, Entry> {
 /** The registry: path pattern → metadata. */
 export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   ...group('agents', {
-    'modes.*.provider': {
-      subgroup: 'models',
-      label: 'Provider ({1} runs)',
-      description:
-        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model and effort are this ' +
-        'provider’s cell of the model table; a usage limit may still switch a run to the other provider’s cell.',
-      control: { kind: 'provider' },
-      related: ['models.{1}.claude.model', 'models.{1}.codex.model'],
-    },
     // The model table (VM-1675): one model and effort per session mode and provider; the dev and controller rows are
     // Basic (the page the owner starts from), the rest stays in the full list.
     ...modelRow('*', false),
@@ -463,15 +454,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'next_run',
       example: '[{"provider":"claude"},{"provider":"codex"}]',
       related: ['task_types.design.approval', 'task_types.design.concurrency', 'limits.accounts.*'],
-    },
-    'controller.provider': {
-      subgroup: 'models',
-      label: 'Controller provider',
-      description:
-        'Which agent CLI runs the project controller (the planning session you chat with that manages tasks and ' +
-        'milestones): claude or codex. Its model and effort: the controller row of the model table.',
-      control: { kind: 'provider' },
-      related: ['models.controller.claude.model', 'models.controller.codex.model'],
     },
     'context_limits.*.warn': {
       subgroup: 'context',
@@ -835,7 +817,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Account order',
       description:
         'Accounts tried first, by name, in this order; accounts not listed follow by priority and name. Put the ' +
-        'account whose limits you want spent first at the top.',
+        'account whose limits you want spent first at the top. The first usable account also decides the provider ' +
+        '(Claude Code or Codex) of the runs that use the order.',
       control: { kind: 'account', multiple: true },
       effect: 'immediate',
       related: ['limits.accounts.*', 'limits.reserved_accounts'],
@@ -857,8 +840,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Accounts ({1} runs)',
       description:
         'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
-        'those — e.g. a separate account for merge runs, or a Codex account for one role (set the mode’s provider too). ' +
-        'Empty = the common account order, without reserved accounts.',
+        'those — e.g. a separate account for merge runs, or a Codex account for one role. The first usable account ' +
+        'in the order also decides the provider of {1} runs. Empty = the common account order, without reserved ' +
+        'accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
       related: ['limits.account_order', 'limits.reserved_accounts'],
@@ -866,8 +850,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'limits.accounts.global_controller': {
       label: 'Accounts (Controller)',
       description:
-        'The accounts the Controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
-        'the common account order, without reserved accounts.',
+        'The accounts the Controller’s sessions use, in this order; the first usable one decides their provider. ' +
+        'Empty = the common account order, without reserved accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
       related: ['limits.accounts.controller', 'limits.reserved_accounts'],

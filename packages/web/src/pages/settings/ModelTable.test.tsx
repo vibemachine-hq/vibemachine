@@ -1,4 +1,4 @@
-// The model table in Settings (VM-1676): every mode × provider cell, the column in use, project overrides.
+// The model table in Settings (VM-1676): every mode × provider cell, project overrides; no column in use (VM-1906).
 import { DEFAULT_CONFIG } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
@@ -35,13 +35,7 @@ function rows(set: Record<string, unknown> = {}, source: 'global' | 'project' = 
       ? { path, value: set[path], source, overridden: [{ source: 'default', value: dflt }] }
       : { path, value: dflt, source: 'default', overridden: [] };
   });
-  out.push(
-    { path: 'modes.dev.provider', value: 'claude', source: 'default', overridden: [] },
-    { path: 'modes.test.provider', value: 'codex', source: 'project', overridden: [] },
-    { path: 'modes.merge.provider', value: 'claude', source: 'default', overridden: [] },
-    { path: 'controller.provider', value: 'claude', source: 'default', overridden: [] },
-    { path: 'model_policy.rules', value: DEFAULT_CONFIG.model_policy.rules, source: 'default', overridden: [] },
-  );
+  out.push({ path: 'model_policy.rules', value: DEFAULT_CONFIG.model_policy.rules, source: 'default', overridden: [] });
   return out;
 }
 
@@ -53,7 +47,7 @@ const render = (r: ConfigRow[], layer: 'global' | 'project', e = editing()) =>
   );
 
 describe('ModelTable (VM-1676)', () => {
-  it('a row per session mode, a model and an effort picker per provider; the column in use is marked', () => {
+  it('a row per session mode, a model and an effort picker per provider; no column is marked in use', () => {
     expect(MODEL_TABLE_ROWS.map((r) => r.row)).toEqual(['dev', 'test', 'merge', 'controller', 'chat']);
     expect(MODEL_TABLE_KEYS).toHaveLength(20);
     const html = render(rows(), 'global');
@@ -65,10 +59,9 @@ describe('ModelTable (VM-1676)', () => {
     expect(codexEffort.slice(0, codexEffort.indexOf('</select>'))).toContain('>ultra</option>');
     const claudeEffort = html.slice(html.indexOf('data-setting="models.dev.claude.effort"'));
     expect(claudeEffort.slice(0, claudeEffort.indexOf('</select>'))).not.toContain('>ultra</option>');
-    // Test runs use codex in these rows, the rest claude: five "in use" marks, test's on its codex cell.
-    expect(html.match(/>in use</g)).toHaveLength(5);
-    const test = html.slice(html.indexOf('data-cell="test.codex"'), html.indexOf('data-row="merge"'));
-    expect(test).toContain('>in use<');
+    // The provider follows the account (VM-1906): no row has a provider of its own.
+    expect(html).not.toContain('>in use<');
+    expect(html).toContain('account order');
     expect(html).toContain('model rules adjust single runs');
     expect(html).toContain('href="/settings?setting=model_policy.rules"');
     expect(html).not.toContain('overridden here');

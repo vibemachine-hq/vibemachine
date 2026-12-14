@@ -85,11 +85,6 @@ export interface ConfigServiceOptions {
   /** Settings that name other entities (task VM-120): a patch writing an unknown name there is refused (400). */
   refs?: () => readonly ConfigRef[];
   /**
-   * Accounts per role (VM-503): problems of the effective config's `limits.accounts` (an account of another provider
-   * than the mode's); checked when a patch changes `limits.accounts`, a mode's or the controller's provider.
-   */
-  checkModeAccounts?: (effective: Config) => string[];
-  /**
    * Run modes of ai integrations (VM-903): config paths that point a mode at a provider none of whose enabled ai
    * integrations serves that mode, each with its message. Only problems under the paths a patch changes refuse it
    * (400, reason `mode_not_allowed`), so a narrowed integration never blocks unrelated config writes.
@@ -607,7 +602,6 @@ export class ConfigService {
       );
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
       this.rolesCheck(paths, before as JsonObject, next);
-      this.modeAccountsCheck(paths, { global: next as ConfigOverrides });
       this.modeProvidersCheck(paths, { global: next as ConfigOverrides });
       const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
       if (paths.length > 0) {
@@ -777,18 +771,6 @@ export class ConfigService {
     }
   }
 
-  /** Accounts per role (VM-503): an account of another provider than the mode's is refused with 400. */
-  private modeAccountsCheck(paths: string[], layers: { global: ConfigOverrides; project?: ConfigOverrides }): void {
-    const check = this.opts.checkModeAccounts;
-    const relevant = (p: string) =>
-      p.startsWith('limits.accounts') || /^modes\.[a-z_]+\.provider$/.test(p) || p === 'controller.provider';
-    if (!check || !paths.some((p) => relevant(p) || p === 'limits' || p === 'modes' || p === 'controller')) return;
-    const problems = check(resolveConfig(layers).config);
-    if (problems.length) {
-      throw new HttpError(400, 'validation_failed', problems.join('; '), { reason: 'account_provider_mismatch' });
-    }
-  }
-
   /** Run modes of ai integrations (VM-903): see {@link ConfigServiceOptions.checkModeProviders}. */
   private modeProvidersCheck(paths: string[], layers: { global: ConfigOverrides; project?: ConfigOverrides }): void {
     const check = this.opts.checkModeProviders;
@@ -857,7 +839,6 @@ export class ConfigService {
       );
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? [], current.id);
       this.rolesCheck(paths, before as JsonObject, next, current.id);
-      this.modeAccountsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides });
       this.modeProvidersCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides });
       const warnings = [
         ...refWarnings,

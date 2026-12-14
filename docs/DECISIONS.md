@@ -5384,3 +5384,21 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   separate `research` step kind was rejected as churn for the same behaviour. Old research/design runs stay readable
   (`RUN_MODES`); their OOM retry and the stuck-placement "start now" fix start dev runs. The editor's typical-usage hint
   for a research step still reads old research-mode runs (fades out; dev runs would overstate a step's cost).
+- 2026-12-14 (VM-1906, part 2 of the owner's 2026-12-13 model table; owner: accounts are used in order, the provider
+  follows the account): `modes.<m>.provider` and `controller.provider` are gone (the `controller` namespace with them);
+  a run's provider is the provider of the first serviceable account in its mode's order (`AccountService.providerFor`
+  → the `provider` input of `chooseModel`). Choices: the order is `limits.accounts.<mode>` (either provider) followed
+  by every other non-reserved account by `limits.account_order`, priority and name — the selection order of VM-503
+  across both providers; `limits.account_strategy` does not decide the provider, it picks among that provider's
+  accounts. Serviceable = enabled, not `invalid`, allowed for the project, the integration serves the mode and a
+  credential exists somewhere (vault, or a node login not refused on every node); a `limited` or `exhausted` account
+  still counts, so a limit keeps going through `limits.on_limit` (wait, ask or fallback to the other provider's cell)
+  instead of silently switching providers. With no serviceable account the first account of the order decides (its
+  placement error names the provider the owner set up), with no accounts `claude` (today's messages). Layers drop the
+  two keys with one notice each, after the model-table move still read them for the column; nothing is written in
+  their place, since a layer cannot see the accounts. The VM-503 check `account_provider_mismatch` and the
+  `modes.<m>.provider`/`controller.provider` paths of the run-mode check (VM-903) are removed: a list may now name a
+  codex account to make a mode's runs codex. Web: the model table has no `in use` column (it would need the account
+  order per project); the fallback readiness warning treats each provider with serviceable accounts as falling back
+  to the other; the controller's next-session chip shows the claude cell before a session exists (the provider of an
+  account is not in the config document). Terminals take the dev provider from the same account order.

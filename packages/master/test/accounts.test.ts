@@ -274,42 +274,33 @@ describe('limits.account_order names existing accounts only (task VM-120)', () =
 });
 
 describe('accounts per role over the API (VM-503)', () => {
-  it('limits.accounts.<mode> and reserved_accounts: unknown names and accounts of another provider are refused', async () => {
+  it('limits.accounts.<mode> and reserved_accounts: unknown names are refused; any provider may be listed (VM-1906)', async () => {
     await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' });
     const ghost = await call('PATCH', '/config', { limits: { accounts: { merge: ['ghost'] } } });
     expect(ghost.status).toBe(400);
     expect(JSON.stringify(ghost.body)).toContain('limits.accounts.merge: unknown account ghost');
     expect((await call('PATCH', '/config', { limits: { reserved_accounts: ['ghost'] } })).status).toBe(400);
-    const wrong = await call('PATCH', '/config', { limits: { accounts: { merge: ['codex-pi'] } } });
-    expect(wrong.status).toBe(400);
-    expect(JSON.stringify(wrong.body)).toContain('codex-pi is a codex account, but merge runs use claude');
-    expect(JSON.stringify(wrong.body)).toContain('account_provider_mismatch');
+    // The provider follows the account: a codex account in the merge list makes merge runs codex runs.
+    const codex = await call('PATCH', '/config', { limits: { accounts: { merge: ['codex-pi'] } } });
+    expect(codex.status).toBe(200);
     const ok = await call<{ effective: { limits: { accounts: { merge: string[]; dev: string[] } } } }>(
       'PATCH',
       '/config',
       { limits: { accounts: { merge: ['claude-pi'] }, reserved_accounts: ['claude-pi'] } },
     );
     expect(ok.status).toBe(200);
-    // The mode's provider cannot change under its list either; with the list switched along it saves.
-    const flip = await call('PATCH', '/config', { modes: { merge: { provider: 'codex' } } });
-    expect(flip.status).toBe(400);
     expect(
-      (
-        await call('PATCH', '/config', {
-          modes: { merge: { provider: 'codex', model: 'gpt-5.5-codex' } },
-          limits: { accounts: { merge: ['codex-pi'] } },
-        })
-      ).status,
+      (await call('PATCH', '/config', { limits: { accounts: { merge: ['codex-pi', 'claude-pi'] } } })).status,
     ).toBe(200);
-    // Project layers are checked the same way.
+    // Project layers too.
     expect(
       (await call('PATCH', '/projects/alpha/config', { limits: { accounts: { test: ['codex-pi'] } } })).status,
-    ).toBe(400);
+    ).toBe(200);
     const effective = await call<{ effective: { limits: { accounts: Record<string, string[]> } } }>(
       'GET',
       '/config?effective=1',
     );
-    expect(effective.body.effective.limits.accounts).toMatchObject({ merge: ['codex-pi'], dev: [] });
+    expect(effective.body.effective.limits.accounts).toMatchObject({ merge: ['codex-pi', 'claude-pi'], dev: [] });
   });
 });

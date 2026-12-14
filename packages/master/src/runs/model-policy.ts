@@ -1,6 +1,7 @@
 /**
- * Model policy (SPEC §17.23, task 175): provider, model and effort of one run. The provider is the mode's
- * (`modes.<mode>.provider`, `controller.provider` for controller sessions), its model and effort the model table's cell
+ * Model policy (SPEC §17.23, task 175): provider, model and effort of one run. The provider is the provider of the
+ * account the run would get, in the mode's account order (VM-1906: {@link ModelPolicyInput.provider}, from
+ * `AccountService.providerFor`), its model and effort the model table's cell
  * (`models.<row>.<provider>`, VM-1675; row = the session mode: dev/test/merge, controller or chat), adjusted by the
  * first matching `model_policy.rules` entry (task type, labels, attempts, budget, provider; a rule's `provider` without
  * `model` takes that provider's cell), then the task's `model_override` for the mode (wins over rules), then the limit
@@ -58,9 +59,14 @@ export function ruleText(rule: Rule, index: number): string {
 
 export interface ModelPolicyInput {
   mode: ScheduledMode;
-  /** An interactive session's mode (controller, chat): its row of the model table and its provider. */
+  /** An interactive session's mode (controller, chat): its row of the model table. */
   session?: 'controller' | 'chat' | undefined;
-  config: Pick<Config, 'modes' | 'models' | 'model_policy' | 'limits' | 'controller'>;
+  /**
+   * The run's provider before rules and the limit fallback (VM-1906): the provider of the first serviceable account in
+   * the mode's account order (`AccountService.providerFor`; `claude` without accounts).
+   */
+  provider: Provider;
+  config: Pick<Config, 'models' | 'model_policy' | 'limits'>;
   /** The run's task (none for runs that pick their task themselves). */
   task?: (Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>) | null;
   /** The lane's preferred model (SPEC §17.35, task 475): over the rules, under a task's `model_override`. */
@@ -92,7 +98,7 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
   // Research and design runs recorded before VM-1839 read the dev settings (VM-1840).
   const mode = configModeOf(i.mode);
   const row: ModelRow = i.session ?? mode;
-  const provider = i.session === 'controller' ? i.config.controller.provider : i.config.modes[mode].provider;
+  const provider = i.provider;
   const cell = modelCell(i.config, row, provider);
   let c: ModelChoice = {
     provider,

@@ -1602,18 +1602,20 @@ it never removes an entity's newest record, its current version, which revert an
 
 ```yaml
 modes:
-  dev:   { provider: claude, max_run_minutes: 120 }
-  test:  { provider: claude, max_run_minutes: 60 }
-  merge: { provider: claude, max_run_minutes: 30 }
+  dev:   { max_run_minutes: 120 }
+  test:  { max_run_minutes: 60 }
+  merge: { max_run_minutes: 30 }
 models:   # the model table (VM-1675, §17.23): per session mode and provider the model and effort; the only place they live
   dev:        { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   test:       { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-# the run's provider picks the column (modes.<mode>.provider, controller.provider; a chat may name its own); a layer
+# the run's provider picks the column: the provider of the account the run gets, the first serviceable account in the
+#   mode's account order (limits.accounts.<mode>, else limits.account_order; VM-1906; a chat may name its own); a layer
 #   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
-#   limits.fallback migrate into it with a notice (VM-1675)
+#   limits.fallback migrate into it with a notice (VM-1675); modes.<m>.provider and controller.provider are dropped
+#   with a notice (VM-1906)
 # research and design are task types of dev runs (VM-1839), not modes: no per-mode key has a research or design entry
 #   (VM-1840); their rules live in task_types (§6.2.1), dev runs of such tasks use every other dev setting
 task_types:
@@ -1626,7 +1628,6 @@ task_types:
 # derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
 #   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
-controller: { provider: claude }   # its model and effort: models.controller.<provider> (VM-1675)
 context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
   dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
@@ -2507,15 +2508,21 @@ dev|test|merge] [--global]`.
   (`config.cleaned` event). **Accounts per role (VM-503):** `limits.accounts.<mode>` (`dev`, `test`, `merge`,
   `research`, `design`, `controller`, `chat`, `global_controller` = the global controller's sessions) names accounts in
   selection order; when it names accounts of the run's provider, runs of that mode use **only** those, in that order
-  (e.g. design on its own account; a Codex account for one role with `modes.<mode>.provider: codex`). An empty list
+  (e.g. merge on its own account; a Codex account for one role: list it first). An empty list
   (default) = the common order above **without reserved accounts**: `limits.reserved_accounts` are used only by the
   modes whose list names them (e.g. one account for controller + merge that dev runs never spend). A provider with no
   account in the mode's list (a limit fallback) uses its common order. Global and project layers as usual; the same
   reference rules as the order (unknown names 400, renames and deletions followed in every layer — a mode list a
   deletion empties raises a low `health` item `account-order-empty:<layer>:modes`, the start sweep cleans all three);
-  a mode's list may hold only accounts of its provider (`modes.<mode>.provider`, `controller.provider` for the
-  controllers; chats are not checked): a patch breaking that — also by changing the provider — is refused with 400
-  `validation_failed` `details.reason: account_provider_mismatch`. When every account of a mode is limited, that mode
+  **the provider follows the account (VM-1906, owner 2026-12-14):** a run's provider is the provider of the first
+  serviceable account (enabled, not `invalid`, allowed for the project, its integration serving the mode, a credential
+  in the vault or a node login not refused everywhere; a `limited` account still counts, so `limits.on_limit` keeps
+  deciding what a limit does) in the mode's order — the names of `limits.accounts.<mode>`, then every other account
+  except the reserved ones by `limits.account_order`, priority and name (`AccountService.providerFor`); with no
+  serviceable account the first of that order decides, with no accounts `claude`. `limits.account_strategy` picks among
+  that provider's accounts only. A mode's list may therefore hold accounts of either provider (the check of VM-503 that
+  refused `account_provider_mismatch` is gone with `modes.<mode>.provider` and `controller.provider`, which old layers
+  drop with a notice). When every account of a mode is limited, that mode
   waits or falls back per `limits.on_limit` (placement finds no account for it) while other modes keep running; the
   placement refusal names why: `no usable claude account (merge runs use only claude-b (limits.accounts.merge):
   claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
@@ -5250,8 +5257,10 @@ Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `mode
 providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
 **Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
-(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = `modes.<mode>.provider`
-(controller sessions: `controller.provider`; a chat may name its provider, model and effort, the rest from its cell).
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = the provider of the account the
+run gets, in the mode's account order (VM-1906, §9 "the provider follows the account": the first serviceable account
+of `limits.accounts.<mode>`, else of `limits.account_order`; the global controller's sessions use
+`limits.accounts.global_controller`; a chat may name its provider, model and effort, the rest from its cell).
 A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be
 placed (no usable account) switches to the other provider's cell of the same row when `limits.on_limit` is `fallback`
 (or `wait.then` fallback past `wait.max_hours`, or the owner's fallback answer) — every mode may fall back, there is no
@@ -5261,9 +5270,10 @@ by the config sweep with one notice per key: `modes.<m>.model|effort` → the `<
 ran on the dev profile) in the column of the provider the layer names, else the model's provider, else both;
 `controller.model|effort` → the `controller` row; `model_policy.providers.<p>` → the `<p>` cells of the rows whose
 provider is another; `limits.fallback` is dropped (a `none` entry's note says that mode now falls back too). A cell
-the layer sets wins. Settings › General (global and project) edit it as one **Models and effort** table (VM-1676): rows = the
-session modes, columns = Claude and Codex, each cell a model and an effort picker, the column a row uses marked
-`in use`; on a phone one card per mode. On the project page a cell the project sets says `overridden here` with Reset;
+the layer sets wins. `modes.<m>.provider` and `controller.provider` still pick the column of a moved model, then are
+dropped with a notice each (VM-1906; the `controller` namespace goes with them). Settings › General (global and project) edit it as one **Models and effort** table (VM-1676): rows = the
+session modes, columns = Claude and Codex, each cell a model and an effort picker (no column is marked in use since
+VM-1906: the account decides it per run); on a phone one card per mode. On the project page a cell the project sets says `overridden here` with Reset;
 on the global page `set here`. Under it a line counts the model rules with a link to them. Search and `?setting=` reach
 a cell as `Model (<row>, <provider>)` / `Effort (…)`. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
 `Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
@@ -7094,7 +7104,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   `research`/`design` is `dev` (VM-1904; data migration `VM-1904-ai-run-modes` with one owner notice), and a research or
   design run recorded before counts as a dev run. The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
-  a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
+  a mode at a provider none of whose enabled ai integrations serves it —
   `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
   every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
