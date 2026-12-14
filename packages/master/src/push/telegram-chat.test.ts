@@ -191,6 +191,8 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42', controller_chat: true },
       },
       controllers: { allow_approvals: true },
+      // What the allow_approvals preset grants (VM-1928): only permissions open the approval.
+      permissions: { global_controller: { inbox: { approve: 'allow' } } },
     } as never);
     const { tg, inbox } = setup();
     const ask = (): InboxItem =>

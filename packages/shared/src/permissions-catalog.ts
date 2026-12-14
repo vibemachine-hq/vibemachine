@@ -234,7 +234,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   repos: {
     read: ctl('Read the project repos, files, deploy key and git account through the API', { read: true }),
     edit: ctl('Add, change, sync and remove project repos'),
-    admin: owner('Push tokens, deploy key, git account, webhooks and the git provider of the project'),
+    admin: owner('Push credentials, deploy key, git account, webhooks and the git provider of the project'),
     known_hosts: owner('Read, accept and remove known SSH hosts; test git remotes'),
   },
   nodes: {
@@ -250,7 +250,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     exec: gc('Run commands in node containers', { danger: true }),
     manage: gc('Cordon, drain, update and clean nodes; images and registry', { danger: true }),
     // VM-1928: the global controller's standing scope (the value goes to an owner-only inbox item); never anyone else.
-    join_tokens: gc('Create node join and provisioning tokens (the value goes to the owner)', {
+    join: gc('Create node join and provisioning tokens (the value goes to the owner)', {
       danger: true,
       ownerOnly: true,
     }),
@@ -358,7 +358,7 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     devices: never("The owner's devices and notification channel tests"),
     preferences: never("The owner's preferences"),
     conversation: never('Speak as the owner: take over, steer or talk to sessions and controllers as the owner'),
-    provisioning: never('Provision new machines (root on them, probes, join tokens of provisions)'),
+    provisioning: never('Provision new machines (root on them, probes, how they join)'),
   },
 };
 

@@ -148,28 +148,39 @@ describe('routes follow permissions.<role> for every role', () => {
     });
   }
 
-  it('project_controller: deny closes the run and node lists, allow opens the account list', async () => {
+  it('project_controller: deny closes the run and node lists, allow opens the doctor', async () => {
     const { token } = tokenOf('project_controller');
     expect((await call('GET', `/runs?project=${project.id}`, token)).status).toBe(200);
     expect((await call('GET', '/nodes', token)).status).toBe(200); // VM-815: nodes.read is a default
+    expect((await call('GET', '/doctor', token)).status).toBe(403);
     expect((await call('GET', '/accounts', token)).status).toBe(403);
     await setPermissions('project_controller', {
       runs: { read: 'deny' },
       nodes: { read: 'deny' },
+      system: { read: 'allow' },
       accounts: { read: 'allow' },
     });
     expect((await call('GET', `/runs?project=${project.id}`, token)).status).toBe(403);
     expect((await call('GET', '/nodes', token)).status).toBe(403);
-    expect((await call('GET', '/accounts', token)).status).toBe(200);
+    expect((await call('GET', '/doctor', token)).status).not.toBe(403);
+    // Owner-only capabilities (VM-1928): accounts stay the owner's (and the global controller's standing scope).
+    expect((await call('GET', '/accounts', token)).status).toBe(403);
   });
 
-  it('global_controller: deny closes the global config, allow opens secrets (an owner-only route)', async () => {
+  it('global_controller: deny closes the global config, allow opens known hosts (an owner-only route)', async () => {
     const { token } = tokenOf('global_controller');
     expect((await call('GET', '/config', token)).status).toBe(200);
+    expect((await call('GET', '/known-hosts', token)).status).toBe(403);
     expect((await call('GET', '/secrets', token)).status).toBe(403);
-    await setPermissions('global_controller', { config: { read_global: 'deny' }, secrets: { write: 'allow' } });
+    await setPermissions('global_controller', {
+      config: { read_global: 'deny' },
+      repos: { known_hosts: 'allow' },
+      secrets: { write: 'allow' },
+    });
     expect((await call('GET', '/config', token)).status).toBe(403);
-    expect((await call('GET', '/secrets', token)).status).toBe(200);
+    expect((await call('GET', '/known-hosts', token)).status).not.toBe(403);
+    // Secrets are owner-only (VM-1928): no layer opens them.
+    expect((await call('GET', '/secrets', token)).status).toBe(403);
   });
 
   it('a project layer narrows or widens only that project’s runs; the project layer beats the global one', async () => {
@@ -189,7 +200,8 @@ describe('routes follow permissions.<role> for every role', () => {
   it('the full preset (*: allow) opens everything mapped, ask asks the owner (VM-899)', async () => {
     const run = newRun(project, 'research');
     await setPermissions('research', { '*': 'allow' });
-    expect((await call('GET', '/secrets', run.token)).status).toBe(200);
+    expect((await call('GET', '/known-hosts', run.token)).status).not.toBe(403);
+    expect((await call('GET', '/secrets', run.token)).status).toBe(403); // owner-only (VM-1928)
     expect((await call('GET', `/projects/${project.id}/repos`, run.token)).status).toBe(200);
     await setPermissions('research', { '*': 'ask' });
     const asked = await call('GET', `/projects/${project.id}/tasks`, run.token);
