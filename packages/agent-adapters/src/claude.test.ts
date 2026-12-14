@@ -599,3 +599,30 @@ describe('resume of a lost conversation (task VM-252)', () => {
     expect(other.find((e) => e.kind === 'error')).toEqual({ kind: 'error', message: 'Tool crashed' });
   });
 });
+
+describe('a turn ended mid tool use (VM-1774)', () => {
+  it('the ede_diagnostic error result is an interrupted error, the earlier ok result and wake-up parse as before', () => {
+    const events = parseAll(fixture('interrupted'));
+    expect(ofKind(events, 'result').map((r) => r.ok)).toEqual([true, false]);
+    expect(ofKind(events, 'error')).toEqual([
+      {
+        kind: 'error',
+        message: '[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use',
+        reason: 'interrupted',
+      },
+    ]);
+    expect(ofKind(events, 'background_task').map((b) => b.status)).toEqual(['started', 'completed']);
+  });
+
+  it('only stop_reason=tool_use counts as interrupted', () => {
+    const other = adapter.parse(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        errors: ['[ede_diagnostic] result_type=assistant last_content_type=text stop_reason=end_turn'],
+      }),
+    );
+    expect(ofKind(other, 'error')[0]).not.toHaveProperty('reason');
+  });
+});

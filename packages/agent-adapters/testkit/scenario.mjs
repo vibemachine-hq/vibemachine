@@ -12,7 +12,7 @@ export const SCENARIO_DIR = join(dirname(fileURLToPath(import.meta.url)), 'scena
 export const DEFAULT_SCENARIO = 'happy';
 
 /** Steps that end the turn (and the process); everything after them is ignored. */
-export const TERMINAL_STEPS = new Set(['limit', 'credits', 'auth', 'error', 'crash', 'hang']);
+export const TERMINAL_STEPS = new Set(['limit', 'credits', 'auth', 'error', 'crash', 'interrupt', 'hang']);
 
 /**
  * Resolves `VIBEM_MOCK_SCENARIO`: inline YAML/JSON (contains a newline or starts with `{`), a file path (contains `/`
@@ -105,6 +105,7 @@ const STEP_KEYS = [
   'auth',
   'error',
   'crash',
+  'interrupt',
   'hang',
   'huge',
   'malformed',
@@ -213,6 +214,14 @@ export function normaliseStep(raw, where = 'step') {
         type: 'crash',
         exit: typeof v === 'number' ? v : typeof opts.exit === 'number' ? opts.exit : 1,
         stderr: typeof opts.stderr === 'string' ? opts.stderr : 'mock: simulated crash',
+      };
+    case 'interrupt':
+      // The CLI ended mid tool use (VM-1774): a Bash call, then Claude Code's `[ede_diagnostic] … stop_reason=tool_use`
+      // error result, as when the process is ended while a tool runs.
+      return {
+        type: 'interrupt',
+        command: typeof v === 'string' ? v : typeof opts.command === 'string' ? opts.command : 'sleep 600',
+        exit: typeof opts.exit === 'number' ? opts.exit : 1,
       };
     case 'hang':
       return { type: 'hang' };

@@ -2161,6 +2161,56 @@ describe('RunExecutor steer (task 316)', () => {
       expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
     });
 
+    // VM-1774: the four runs that failed with "[ede_diagnostic] … stop_reason=tool_use" (01M9GB0D, 01M9GJN6, 01M9BT1W,
+    // 01M9BT1R): the CLI was ended in the turn a background subagent woke. The replay ends that way; the run resumes.
+    const interrupted = readFileSync(
+      join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'claude', 'interrupted.jsonl'),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+    const SID = '5b0f3c1e-8a2d-4f6b-9c71-0e4d2a9b7c33';
+    const sid = (id: string) => JSON.stringify({ type: 'system', subtype: 'init', session_id: id });
+    const warnSteps = () => steps.filter((s) => s.step === 'session' && s.state === 'warn').map((s) => s.detail);
+
+    it('a session ended mid tool use (ede_diagnostic replay) resumes and the run ends by the resumed turn (VM-1774)', async () => {
+      runtime.script({ output: interrupted, exitCode: 1 });
+      runtime.script({ output: [sid(SID), text('proposal written'), result('done')], exitCode: 0 });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(runtime.started).toHaveLength(2);
+      const resumed = runtime.started[1]!;
+      expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', SID]));
+      expect(resumed.stdinOpen).toBe(true);
+      expect(resumed.stdin).toContain('interrupted in the middle of a tool call');
+      expect(resumed.stdin).not.toContain('[Message from the owner');
+      expect(resumed.mounts).toEqual(runtime.started[0]!.mounts);
+      expect(warnSteps()).toContainEqual(
+        expect.stringMatching(/^the session ended mid tool use \(\[ede_diagnostic\].*\): resuming it \(1 of 2\)$/),
+      );
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded', reason: 'agent finished' });
+    });
+
+    it('an interrupted session resumes at most twice; then the run fails with the diagnostic (VM-1774)', async () => {
+      for (let i = 0; i < 3; i++)
+        runtime.script({ output: i ? [sid(SID), ...interrupted.slice(-2)] : interrupted, exitCode: 1 });
+      await executor.start(claude());
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(runtime.started).toHaveLength(3);
+      expect(exitReport()).toMatchObject({ outcome: 'failed', reason: expect.stringMatching(/ede_diagnostic/) });
+    });
+
+    it('a session the owner stopped is not resumed, even when the CLI reports the interruption (VM-1774)', async () => {
+      runtime.script({ hang: true, output: interrupted.slice(0, 5), echo: () => [] });
+      await executor.start(claude());
+      await until(() => events.some((e) => e.events.some((x) => x.kind === 'text')));
+      runtime.emit(interrupted.slice(5));
+      await executor.stop(RUN, 'owner stop');
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(runtime.started).toHaveLength(1);
+      expect(exitReport()).toMatchObject({ outcome: 'stopped' });
+    });
+
     it('a session that exits by itself after its result never reports leftovers (VM-966)', async () => {
       executor = new RunExecutor(executorOptions({ leftoverGraceMs: 300, leftoverNoticeMs: 20 }));
       executor.attach(channel);

@@ -124,9 +124,11 @@ export type AgentEvent =
   /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
   /**
    * `reason`: `auth` = the login failed; `resume_not_found` = a resume found no conversation with that id (the provider
-   * lost the session, task VM-252) — nothing ran, the message never reached a model.
+   * lost the session, task VM-252) — nothing ran, the message never reached a model; `interrupted` = the turn ended
+   * mid tool use (Claude `[ede_diagnostic] … stop_reason=tool_use`, VM-1774): the process was ended while it worked,
+   * the conversation is intact and resumable.
    */
-  | { kind: 'error'; message: string; reason?: 'auth' | 'resume_not_found' }
+  | { kind: 'error'; message: string; reason?: 'auth' | 'resume_not_found' | 'interrupted' }
   /**
    * The owner (or a controller) acted on the running session (task 316): a steer message, or a manual control action
    * (pause, kill, limits, …). Written by the node into the run's transcript, not parsed from provider output.

@@ -552,6 +552,8 @@ export interface Tally {
   limit?: string;
   error?: string;
   auth?: boolean;
+  /** The last turn ended mid tool use (VM-1774): the session was ended while it worked; a later ok result clears it. */
+  interrupted?: boolean;
 }
 
 export class RunExecutor {
@@ -3793,6 +3795,7 @@ export class RunExecutor {
       let threadId: string | undefined = run.resume_session ?? undefined;
       let ended: RuntimeExit;
       let continuations = 0;
+      let interruptResumes = 0;
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
       const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
       for (;;) {
@@ -3857,6 +3860,59 @@ export class RunExecutor {
         // VM-527: steer messages that came while the session took no live input resume it as its next input — the
         // same workspace and conversation in a new process (Claude `--resume`), before post-run.
         const queued = entry.queuedSteers ?? [];
+        // VM-1774: a session ended mid tool use (the CLI's `[ede_diagnostic] … stop_reason=tool_use`: killed or
+        // aborted while it worked, not stopped by the owner or the time limit) resumes with a note instead of failing.
+        const message = adapter.userMessage?.bind(adapter);
+        if (
+          queued.length === 0 &&
+          tally.interrupted &&
+          !tally.limit &&
+          !entry.stopReason &&
+          !run.interactive &&
+          threadId &&
+          message &&
+          launched &&
+          interruptResumes < MAX_INTERRUPT_RESUMES
+        ) {
+          interruptResumes++;
+          report('session', 'warn', {
+            detail:
+              `the session ended mid tool use (${oneLine(tally.error ?? 'interrupted').slice(0, 200)}): ` +
+              `resuming it (${interruptResumes} of ${MAX_INTERRUPT_RESUMES})`,
+          });
+          const resume = adapter.command({
+            ...launched.commandSpec,
+            prompt: '',
+            images: undefined,
+            resumeSessionId: threadId,
+          });
+          try {
+            handle = await launched.runtime.start({
+              ...launched.spec,
+              argv: resume.argv,
+              stdin: message(INTERRUPTED_NOTE),
+              stdinOpen: true,
+            });
+          } catch (err) {
+            report('session', 'warn', {
+              detail: `could not resume the interrupted session: ${err instanceof Error ? err.message : String(err)}`,
+            });
+            break;
+          }
+          // The resumed session is judged by its own turns; the node's exit timers of the ended one are gone.
+          delete tally.result;
+          delete tally.error;
+          tally.interrupted = false;
+          entry.jobsAbandoned = false;
+          entry.leftover = undefined;
+          entry.handle = handle;
+          exited = false;
+          entry.exited = false;
+          entry.input = liveInput(1);
+          this.arm(entry, entry.control.max_run_minutes ?? run.max_run_minutes);
+          if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+          continue;
+        }
         const write = adapter.steer?.bind(adapter);
         if (
           queued.length === 0 ||
@@ -4687,11 +4743,14 @@ export function autoCommitArgv(
 }
 
 function tallyEvent(t: Tally, ev: AgentEvent): void {
-  if (ev.kind === 'result') t.result = ev.ok;
-  else if (ev.kind === 'limit') t.limit = ev.message;
+  if (ev.kind === 'result') {
+    t.result = ev.ok;
+    if (ev.ok) t.interrupted = false;
+  } else if (ev.kind === 'limit') t.limit = ev.message;
   else if (ev.kind === 'error') {
     t.error = ev.message;
     if (ev.reason === 'auth') t.auth = true;
+    if (ev.reason === 'interrupted') t.interrupted = true;
   }
 }
 
@@ -5014,6 +5073,15 @@ const QUEUED_NOTE = '(queued: the session takes no live input right now; deliver
 
 /** A run resumes its session for queued steer messages at most this often (VM-527). */
 export const MAX_STEER_CONTINUATIONS = 10;
+
+/** A session ended mid tool use resumes at most this often per run (VM-1774). */
+export const MAX_INTERRUPT_RESUMES = 2;
+
+/** The first input of a session resumed after it ended mid tool use (VM-1774). */
+export const INTERRUPTED_NOTE =
+  '[VibeMachine] Your session was interrupted in the middle of a tool call (the process ended before it finished) ' +
+  'and has been resumed in the same workspace. The interrupted step may not have completed: check its effect ' +
+  '(git status, files, background jobs) before you rely on it, then continue the task where you left off.';
 
 /** Slack after a scheduled wake-up before a holding session's stdin closes (VM-213). */
 export const WAKE_SLACK_MS = 5 * 60_000;

@@ -35,3 +35,9 @@
   `claude -p --resume 00000000-0000-4000-8000-000000000000 --output-format stream-json --verbose "hi"` — the CLI finds
   no conversation and answers with one error `result` (`errors: ["No conversation found with session ID: …"]`, also
   on stderr), exit 1, before any model call. The session id is a dummy.
+- `interrupted.jsonl` — **synthetic** (task VM-1774), in the shape of run 01M9GB0D's raw transcript as task VM-1501
+  read it (Claude Code 2.1.337): an `Agent` call backgrounded by default (`system` `task_started` with
+  `is_backgrounded: true`), the turn's `success` result, the `task_notification` that wakes the CLI, the new turn's
+  text and a `Bash` call, then the CLI ended mid tool use: an `error_during_execution` result with
+  `stop_reason: "tool_use"` and `errors: ["[ede_diagnostic] result_type=user last_content_type=n/a
+  stop_reason=tool_use"]` (verbatim from the four failed runs). The session id is a dummy.

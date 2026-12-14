@@ -1084,6 +1084,99 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
 
+  it(
+    'interrupted session (VM-1774): a Claude dev run ended mid tool use ("[ede_diagnostic] … stop_reason=tool_use") resumes its session and succeeds',
+    { timeout: 600_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-interrupted' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // Scripted sessions (VM-1546) of the scenario whose first process ends with the CLI's ede_diagnostic result.
+      const container = startNode(
+        'interrupted',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME=scripted', 'VIBEM_TEST_SCRIPTED_DEV=replay-dev-interrupted'],
+        '512m',
+      );
+      const node = await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          const n = r.body.items.find((i) => i.name === 'it-interrupted');
+          return n?.status === 'ready' ? n : undefined;
+        },
+        () => logs(container),
+      );
+      await ignoreHostLoad(node.id);
+      expect((await api('PATCH', `/nodes/${node.id}`, { labels: { interrupted: '1' } })).status).toBe(200);
+      // A Claude node login (its credential file is all the node checks; the mock CLI needs no more).
+      execFileSync('docker', [
+        'exec',
+        container,
+        'sh',
+        '-c',
+        'mkdir -p "$HOME/.local/share/vibemachine/node/accounts/claude-int/claude" && echo "{}" > "$HOME/.local/share/vibemachine/node/accounts/claude-int/claude/.credentials.json"',
+      ]);
+      // The node scans its logins every 5 min: a restart reports them in its first heartbeat.
+      execFileSync('docker', ['restart', '-t', '5', container], { stdio: 'ignore' });
+      const acc = await api<{ id: string }>('POST', '/accounts', {
+        provider: 'claude',
+        name: 'claude-int',
+        kind: 'subscription',
+      });
+      expect(acc.status, JSON.stringify(acc.body)).toBe(201);
+      await until(
+        async () => {
+          const r = await api<{ items: { name: string; nodes: string[] }[] }>('GET', '/accounts');
+          return r.body.items.some((a) => a.name === 'claude-int' && a.nodes.includes(node.id)) ? true : undefined;
+        },
+        async () =>
+          `node login never reported: ${JSON.stringify((await api('GET', '/accounts')).body)}\n${logs(container)}`,
+      );
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Interrupted', key_prefix: 'INT' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      const config = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 10 } },
+        mcp: { dev: [] },
+        placement: { dev: { require: { interrupted: '1' }, prefer: {} } },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+        limits: { account_strategy: 'order', accounts: { dev: ['claude-int'] } },
+      });
+      expect(config.status, JSON.stringify(config.body)).toBe(200);
+      const task = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title: 'Interrupted mid tool use' });
+      expect(task.status, JSON.stringify(task.body)).toBe(201);
+      const run = await api<RunRow>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        task: task.body.key,
+        node: 'it-interrupted',
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      const get = async () => (await api<RunRow>('GET', `/runs/${run.body.id}`)).body;
+      const transcript = async () =>
+        JSON.stringify((await api('GET', `/runs/${run.body.id}/transcript?format=raw`)).body);
+      const ended = await until(
+        async () => {
+          const r = await get();
+          return ['queued', 'starting', 'running', 'idle'].includes(r.status) ? undefined : r;
+        },
+        async () => `${JSON.stringify(await get())}\n${logs(container)}`,
+        300_000,
+      );
+      const text = await transcript();
+      expect(ended.status, `${ended.reason}\n${text.slice(-4000)}`).toBe('succeeded');
+      expect(ended.reason ?? '').not.toMatch(/ede_diagnostic/);
+      // One run, one transcript: the interrupted turn, the diagnostic, the resumed turn.
+      expect(text).toContain('Writing the proposal now.');
+      expect(text).toContain('stop_reason=tool_use');
+      expect(text).toContain('Resumed after the interruption');
+      await until(async () => {
+        const t = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
+        return ['review', 'done'].includes(t.status) ? t : undefined;
+      });
+      removeContainer(container);
+    },
+  );
+
   it.skipIf(!FOREIGN)(
     `foreign arch: a ${FOREIGN || 'foreign'} node joins with the CA pin, shows its arch and finishes a replayed run (VM-198)`,
     { timeout: 900_000 },

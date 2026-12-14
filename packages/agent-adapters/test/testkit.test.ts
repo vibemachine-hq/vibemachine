@@ -206,6 +206,23 @@ describe('mock claude: conformance with the Claude fixtures', () => {
     expect(ofKind(r.events, 'result')[0]).toMatchObject({ ok: false });
   });
 
+  it('interrupt: the tool call and the ede_diagnostic error result; a resume plays the next turn (VM-1774)', async () => {
+    const cwd = workdir();
+    const r = await run(claude, { cwd }, 'interrupted');
+    expect(r.code).toBe(1);
+    expect(ofKind(r.events, 'tool').map((t) => t.name)).toEqual(['Bash']);
+    expect(ofKind(r.events, 'error')).toEqual([
+      expect.objectContaining({ reason: 'interrupted', message: expect.stringMatching(/stop_reason=tool_use/) }),
+    ]);
+    expect(ofKind(r.events, 'result')).toEqual([{ kind: 'result', ok: false }]);
+    const sessionId = ofKind(r.events, 'session')[0]!.sessionId;
+    const resumed = await run(claude, { cwd, resumeSessionId: sessionId }, 'interrupted');
+    expect(resumed.code).toBe(0);
+    expect(ofKind(resumed.events, 'text').map((t) => t.text)).toEqual([
+      'Resumed after the interruption; the proposal is written.',
+    ]);
+  });
+
   it('crash: partial output, the exit code, no result', async () => {
     const r = await run(claude, { cwd: workdir() }, 'crash');
     expect(r.code).toBe(3);

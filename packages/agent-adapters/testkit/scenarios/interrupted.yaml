@@ -1,0 +1,9 @@
+# The CLI is ended mid tool use (VM-1774): the first process ends with Claude Code's ede_diagnostic error result; the
+# node resumes the session, and the resumed process plays the next turn.
+name: interrupted
+turns:
+  - steps:
+      - text: Writing the proposal now.
+      - interrupt: mkdir -p docs/research && sleep 600
+  - steps:
+      - text: Resumed after the interruption; the proposal is written.
