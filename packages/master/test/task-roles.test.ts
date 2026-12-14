@@ -93,10 +93,11 @@ describe('inbox items follow the task (task 127)', () => {
   });
 
   it('a test run rejecting a verified task resolves the approval item', async () => {
-    const test = runToken('test');
     const t = await add({ title: 'v', owner_review: true });
     await act(t.key, 'start');
     await act(t.key, 'review');
+    // Started after the review: the work is in its checkout (VM-1962).
+    const test = runToken('test');
     expect((await act(t.key, 'verify', test)).body.status).toBe('verified');
     expect(openInbox(t.id).map((i) => i.type)).toEqual(['approval']);
     expect((await act(t.key, 'reject', test, 'regressed')).body.status).toBe('ready');

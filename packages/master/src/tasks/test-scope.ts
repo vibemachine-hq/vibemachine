@@ -65,6 +65,21 @@ export function testRunScope(repos: ScopeRepos, run: Run | undefined): ((task: T
   };
 }
 
+/**
+ * Whether a parallel test session's checkout lacks a review task's work because it reached review after the session
+ * started (VM-1962): `verify` refuses it like `tasks/next` does. Work merged before the start is in the checkout; a
+ * session in a project without parallel tests (one session per pass, not beside dev) is never refused.
+ */
+export function reviewedAfterCheckout(repos: ScopeRepos, run: Run, task: Task): boolean {
+  if (run.mode !== 'test' || task.status !== 'review' || !repos.config) return false;
+  const config = projectConfigOf({ config: repos.config, projects: repos.projects }, run.project_id);
+  if (!workCycle(config).testsBeside && workCycle(config).testSessions <= 1) return false;
+  const start = run.created_at;
+  if (Object.values(task.merged ?? {}).some((m) => m.at <= start)) return false;
+  const since = reviewSince(repos, task);
+  return since !== null && since > start;
+}
+
 /** A lost run's work may still be salvaged this long after it ended (VM-529); afterwards its tasks are testable. */
 export const LOST_SALVAGE_GRACE_MS = 24 * 3600_000;
 const MERGE_DONE = new Set(['review', 'verified', 'done']);
