@@ -5370,7 +5370,9 @@ goes on; the `hint` says to raise once with `raise_run_guard` where the mode all
 report/handoff. The owner gets one low-urgency `notice` per run and guard (`dedup_key guard-limit:<run>:<guard>`,
 "Research run X reached its tasks_created limit 36; N further calls refused"), updated in place with every refusal; no
 health item. `guards.stop_after_refusals` (default null = never) stops a run whose creating calls were refused that many
-times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`. The run harness says: on
+times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`; calls refused while the run is
+paused at that guard (guard holds, below) count too, and the refusal that completes the loop stops the run instead of
+pausing it (VM-1951; the hold is then settled as `end` by `system`). The run harness says: on
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
