@@ -1605,12 +1605,17 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
         await expect(page.getByText('Compare message queues for the order events').first()).toBeVisible();
         await expect(page.getByText('SH-12', { exact: true })).toHaveCount(0);
         await check(page, w, info, 'research-board-filter');
-        // Runs list: research is a mode of the select.
+        // Runs list (VM-1841): research tasks run in dev runs, so the Mode select no longer offers research; a saved
+        // ?mode=research link still filters by it (old runs) and the select shows it while selected. The select is
+        // hidden on a phone (the filter sheet has the modes), so its options are checked without interacting.
         await page.goto(`${base()}/projects/shop/runs`);
         await settle(page);
-        await page.getByLabel('Mode').selectOption('research');
-        await expect(page).toHaveURL(/mode=research/);
+        const mode = page.locator('select[aria-label="Mode"]');
+        await expect(mode.locator('option[value="dev"]')).toHaveCount(1);
+        await expect(mode.locator('option[value="research"]')).toHaveCount(0);
+        await page.goto(`${base()}/projects/shop/runs?mode=research`);
         await settle(page);
+        await expect(mode).toHaveValue('research');
         await check(page, w, info, 'research-runs-filter');
       } finally {
         await page.request.patch(`${base()}/api/v1/tasks/${task.id}`, {
