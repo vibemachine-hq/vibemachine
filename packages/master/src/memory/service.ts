@@ -321,6 +321,33 @@ export class MemoryService {
   }
 
   /**
+   * Marks entries as replaced by `memory` after it was added (VM-1938: the similar decisions a new one was offered;
+   * the same right as `supersedes` on create, so runs may). Each must be an entry of the same project other than
+   * `memory` and not superseded yet, and `memory` itself current: all or none are marked.
+   */
+  supersede(memory: Memory, ids: readonly string[], who: TaskActor): Memory[] {
+    if (memory.superseded_by !== null) {
+      throw HttpError.conflict('a superseded entry cannot supersede others: use the entry that replaced it');
+    }
+    const olds = [...new Set(ids)].map((id) => {
+      if (id === memory.id) {
+        throw new HttpError(400, 'validation_failed', 'an entry cannot supersede itself', { field: 'ids' });
+      }
+      return this.supersedable(memory.project_id, id, 'ids');
+    });
+    return this.atomic(() =>
+      olds.map((old) => {
+        const updated = this.repos.memory.update(old.id, { superseded_by: memory.id }) ?? old;
+        this.publish('memory.updated', updated, who.actor, `${updated.title} superseded by ${memory.title}`, {
+          memory: updated,
+          fields: ['superseded_by'],
+        });
+        return updated;
+      }),
+    );
+  }
+
+  /**
    * A run, controller or the owner confirms the entry is still true (VM-1764): its review clock restarts, and a fact
    * that went stale for want of review is current again. Superseded entries and other stale ones stay as they are.
    */
@@ -494,12 +521,10 @@ export class MemoryService {
     return [...new Set(ids)];
   }
 
-  private supersedable(projectId: string, id: string): Memory {
+  private supersedable(projectId: string, id: string, field = 'supersedes'): Memory {
     const old = this.repos.memory.get(id);
     if (!old || old.project_id !== projectId) {
-      throw new HttpError(400, 'validation_failed', 'supersedes must be an entry of the same project', {
-        field: 'supersedes',
-      });
+      throw new HttpError(400, 'validation_failed', `${field} must name entries of the same project`, { field });
     }
     if (old.superseded_by !== null) {
       throw new HttpError(409, 'invalid_transition', 'that entry is already superseded', {

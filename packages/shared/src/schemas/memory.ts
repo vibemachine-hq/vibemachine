@@ -141,6 +141,16 @@ export type MemorySimilarQuery = z.input<typeof MemorySimilarQuery>;
 export const MemorySimilarList = named('MemorySimilarList', z.object({ items: z.array(SimilarDecision) }));
 export type MemorySimilarList = z.infer<typeof MemorySimilarList>;
 
+/** `POST /memory/:id/supersede` (VM-1938): the entries the given entry replaces, after it was added. */
+export const MemorySupersede = named(
+  'MemorySupersede',
+  z.object({ ids: z.array(Ulid).min(1).max(MEMORY_SUPERSEDES_MAX) }),
+);
+export type MemorySupersede = z.input<typeof MemorySupersede>;
+
+export const MemorySupersedeResult = named('MemorySupersedeResult', z.object({ items: z.array(Memory) }));
+export type MemorySupersedeResult = z.infer<typeof MemorySupersedeResult>;
+
 /** `PATCH /memory/:id` */
 export const MemoryPatch = named(
   'MemoryPatch',

@@ -64,6 +64,9 @@ export function registerMemoryRoutes(
     memory.delete(expectVersion(memory.load(params.id)), who(principal));
     return { ok: true as const };
   });
+  registerRoute(api, routes.supersedeMemory, deps, ({ params, body, principal }) => ({
+    items: memory.supersede(memory.load(params.id), body.ids, who(principal)),
+  }));
   registerRoute(api, routes.confirmMemory, deps, ({ params, principal }) =>
     memory.confirm(memory.load(params.id), who(principal)),
   );

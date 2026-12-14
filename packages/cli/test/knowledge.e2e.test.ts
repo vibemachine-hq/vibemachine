@@ -90,7 +90,7 @@ describe('vibem memory', () => {
     const res = await add('-k', 'decision', 'Test runs beside dev, no threshold');
     expect(res.code).toBe(0);
     expect(res.out[1]).toMatch(
-      /^similar current decisions — does the new one supersede any\? vibem memory set <id> --superseded-by [0-9A-Z]{26}$/,
+      /^similar current decisions — does the new one supersede any\? vibem memory supersede [0-9A-Z]{26} <id>…$/,
     );
     expect(res.out[2]).toMatch(new RegExp(`^  ${a}  Test runs exclusive: threshold 15  owner  `));
     expect(res.out.slice(2).some((l) => l.includes(b))).toBe(true);
@@ -109,6 +109,12 @@ describe('vibem memory', () => {
       parse<{ superseded_by: string | null }>((await vibem(['memory', 'show', b, '--json'])).out).superseded_by,
     ).toBe(id);
     expect(d.out.slice(1).some((l) => l.includes(a) || l.includes(b))).toBe(false);
+    // After the fact, as a run (VM-1938): vibem memory supersede <new> <old>…
+    const e = idOf((await add('-k', 'decision', 'Test runs exclusive on Sundays')).out);
+    const f = idOf((await add('-k', 'decision', 'Test runs beside dev on Sundays')).out);
+    const sup = await vibem(['memory', 'supersede', f, e], S);
+    expect(sup.code).toBe(0);
+    expect(sup.out).toEqual([expect.stringMatching(new RegExp(`^${e}  decision  .*superseded by ${f}`))]);
     // A fact gets no similar list.
     expect((await add('-k', 'fact', 'Test runs take 12 minutes')).out).toHaveLength(1);
   });

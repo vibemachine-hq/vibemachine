@@ -39,6 +39,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   deleteMemory: 'memory.edit',
   pruneMemory: 'memory.edit',
   confirmMemory: 'memory.write',
+  supersedeMemory: 'memory.write',
   putProjectState: 'memory.state',
   // Inbox and controller
   listInbox: 'inbox.read_own',

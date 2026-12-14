@@ -1598,7 +1598,8 @@ controller sessions and chats only: dev, test, merge, research and design runs k
 - **New decisions offer to supersede similar ones** (task VM-1765). Adding a decision answers with up to 5 *current*
   decisions most like it (`similar`: any of its meaningful words in their title, tags or body, bm25-ranked, the title
   weighing most; the ones it superseded left out), so contradicting decisions do not stay current side by side. The CLI
-  prints them with the command that retires one (`vibem memory set <old> --superseded-by <new>`); the MCP
+  prints them with the command that retires them (`vibem memory supersede <new> <old>…`, `POST
+  /memory/:id/supersede`: the same right as `supersedes`, so runs may; VM-1938); the MCP
   `create_memory` answer carries them; the web's new-decision dialog lists them as **Supersedes** checkboxes while
   the draft is typed (`GET …/memory/similar`, `vibem memory similar "<title>"`). `supersedes` takes one id or a list
   (`--supersedes` repeatable); the entry page lists what an entry superseded (`filter[superseded_by]`).

@@ -207,6 +207,8 @@ import {
   MemoryPruneResult,
   MemorySimilarList,
   MemorySimilarQuery,
+  MemorySupersede,
+  MemorySupersedeResult,
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
@@ -2275,6 +2277,18 @@ const coreRoutes = defineRoutes({
     scopes: [O, C],
     params: IdParams,
     response: OkResponse,
+  },
+  supersedeMemory: {
+    method: 'POST',
+    path: '/memory/:id/supersede',
+    summary:
+      'Mark entries as replaced by this one after it was added (task VM-1938: the similar decisions a new one was ' +
+      'offered; the same right as `supersedes` on create, runs too); all or none',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: MemorySupersede,
+    response: MemorySupersedeResult,
   },
   confirmMemory: {
     method: 'POST',

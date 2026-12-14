@@ -33,7 +33,7 @@ const memoryLine = (m: Memory) =>
 export function similarLines(id: string, similar: readonly SimilarDecision[]): string[] {
   if (similar.length === 0) return [];
   return [
-    `similar current decisions — does the new one supersede any? vibem memory set <id> --superseded-by ${id}`,
+    `similar current decisions — does the new one supersede any? vibem memory supersede ${id} <id>…`,
     ...similar.map((s) => `  ${line(s.id, oneLine(s.title, 80), s.source, s.created_at)}`),
   ];
 }
@@ -305,6 +305,20 @@ export const knowledgeCommands: Command[] = [
       for (const l of listing(preview)) ctx.io.err(l);
       const done = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: false } });
       ctx.print(done, () => [`deleted ${done.count}`]);
+    },
+  },
+  {
+    path: ['memory', 'supersede'],
+    summary: 'mark older entries as replaced by a newer one, e.g. the similar decisions memory add named (VM-1938)',
+    args: [
+      { name: 'new', required: true },
+      { name: 'old', required: true, rest: true },
+    ],
+    async run(ctx) {
+      const raw = ctx.args['old'];
+      const ids = (Array.isArray(raw) ? raw : raw ? [raw] : []).flatMap((v) => v.split(',')).filter(Boolean);
+      const res = await ctx.call('supersedeMemory', { params: { id: ctx.arg('new') as string }, body: { ids } });
+      ctx.print(res, () => res.items.map(memoryLine));
     },
   },
   {
