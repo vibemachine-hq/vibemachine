@@ -96,7 +96,12 @@ const tasks: Task[] = [
   task(3, { title: 'Cart badge stale', status: 'review', attempts: 1, owner_review: true, source: 'agent' }),
   task(4, { title: 'Імпорт показників лічильників з фото (OCR) та перевірка аномалій', status: 'blocked' }),
   task(5, { title: 'Waits for the payments project', status: 'waiting', source: 'project:01JOTHER000000000000000001' }),
-  task(6, { title: 'Idea: gift cards', status: 'backlog', priority: 3 }),
+  task(6, {
+    title: 'Idea: gift cards',
+    status: 'backlog',
+    priority: 3,
+    run_profile: { account: 'provider:codex', effort: 'low', allow_fallback: true },
+  }),
   task(7, { title: 'Old idea', status: 'cancelled' }),
 ];
 
@@ -157,6 +162,10 @@ describe('task board (task 63)', () => {
     expect(html).toContain('aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"');
     // Board settings.
     expect(html).toContain('title="Board settings"');
+    // VM-1913: a card with a run profile carries its badge; one without has none.
+    expect(html).toContain('aria-label="Run profile: account any Codex, effort low, may fall back to another account"');
+    expect(html).toContain('Codex · low');
+    expect(html.match(/data-testid="run-profile-badge"/g)).toHaveLength(1);
   });
 
   it('VM-1441: the Filters panel holds every filter; active filters are removable chips with Clear filters', () => {

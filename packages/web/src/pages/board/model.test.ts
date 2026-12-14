@@ -391,6 +391,21 @@ describe('task form (task 63)', () => {
     expect(patchBody(before, { ...before, paths: '' })).toEqual({ paths: [] });
   });
 
+  it('run profile (VM-1913): created when set, patched when changed, cleared with null', () => {
+    const profile = { account: 'provider:claude', model: 'opus', effort: 'high' as const, allow_fallback: false };
+    expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('run_profile');
+    expect(
+      createBody({ ...EMPTY_FORM, title: 'x', run_profile: { ...EMPTY_FORM.run_profile, ...profile } }).run_profile,
+    ).toEqual(profile);
+    const before = formOf(task({ run_profile: profile }));
+    expect(before.run_profile).toEqual(profile);
+    expect(patchBody(before, { ...before, run_profile: { ...before.run_profile, model: ' opus ' } })).toEqual({});
+    expect(patchBody(before, { ...before, run_profile: { ...before.run_profile, effort: '' } })).toEqual({
+      run_profile: { account: 'provider:claude', model: 'opus', allow_fallback: false },
+    });
+    expect(patchBody(before, { ...before, run_profile: EMPTY_FORM.run_profile })).toEqual({ run_profile: null });
+  });
+
   it('verification (VM-1746): created when given, patched when changed, cleared with null', () => {
     expect(createBody({ ...EMPTY_FORM, title: 'x', verification: ' run x.sh ' }).verification).toBe('run x.sh');
     expect(createBody({ ...EMPTY_FORM, title: 'x' })).not.toHaveProperty('verification');
