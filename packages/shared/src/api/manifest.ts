@@ -99,6 +99,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getProjectIntegrations: { operationId: 'getProjectIntegrations', method: 'GET', path: '/projects/:id/integrations', body: false },
   listTasks: { operationId: 'listTasks', method: 'GET', path: '/projects/:id/tasks', body: false },
   getNextTask: { operationId: 'getNextTask', method: 'GET', path: '/projects/:id/tasks/next', body: false },
+  takeNextTask: { operationId: 'takeNextTask', method: 'POST', path: '/projects/:id/tasks/next', body: true },
   createTask: { operationId: 'createTask', method: 'POST', path: '/projects/:id/tasks', body: true },
   getTask: { operationId: 'getTask', method: 'GET', path: '/tasks/:id', body: false },
   updateTask: { operationId: 'updateTask', method: 'PATCH', path: '/tasks/:id', body: true },

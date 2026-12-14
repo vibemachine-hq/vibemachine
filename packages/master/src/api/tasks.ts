@@ -7,6 +7,7 @@ import {
   type Task,
   type TaskAction,
   type TaskIntegration,
+  type TaskNextQuery,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
@@ -135,8 +136,13 @@ export function registerTaskRoutes(
       sort: (t) => [keyNumber(t.key), t.id],
     });
   });
-  registerRoute(api, routes.getNextTask, deps, ({ params, query, principal }) => {
-    const p = project(params.id);
+  /** What `next` gives the caller (`tasks/next`, and the atomic take of VM-1895 inside its transaction). */
+  const nextAnswer = (
+    projectRef: string,
+    query: TaskNextQuery,
+    principal: RouteCall<typeof routes.getNextTask>['principal'],
+  ) => {
+    const p = project(projectRef);
     const grant = principal?.grant;
     let mode = query.mode ?? 'dev';
     let runId: string | undefined;
@@ -219,6 +225,27 @@ export function registerTaskRoutes(
       if (designs.length) return { ...answer, designs };
     }
     return answer;
+  };
+  registerRoute(api, routes.getNextTask, deps, ({ params, query, principal }) =>
+    nextAnswer(params.id, query, principal),
+  );
+  // The atomic take (VM-1895, `vibem next --start`): choosing the task and starting it are one transaction, so a
+  // second run asking at the same moment gets another task (or none), never the same one.
+  registerRoute(api, routes.takeNextTask, deps, ({ params, body, principal }) => {
+    if (principal?.grant?.kind !== 'run') {
+      throw new HttpError(
+        403,
+        'forbidden',
+        'only a run takes its next task; others use `vibem next` and `vibem task start`',
+      );
+    }
+    return service.claimAtomically(() => {
+      const answer = nextAnswer(params.id, body.lane ? { lane: body.lane } : {}, principal);
+      if (!answer.task || answer.task.status !== 'ready') return { ...answer, started: false };
+      // `next` already applied the run's start guards (finish request, review gate, context, deadline).
+      const task = service.act(answer.task, 'start', who(principal));
+      return { ...answer, task, started: true };
+    });
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     withLane(service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true })),

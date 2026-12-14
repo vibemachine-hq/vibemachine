@@ -263,11 +263,14 @@ function Legend() {
   );
 }
 
+/** Run and task links of the active runs: a whole 44 px line each on phones, not 20 px rows that cover each other. */
+const RUN_LINK = 'hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center';
+
 function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: string }) {
   const projects = useProjectMap();
   if (runs.length === 0) return <p className="text-[12px] text-tx3">No runs on {nodeName} in this bucket.</p>;
   return (
-    <ul className="flex min-w-0 flex-col gap-1" aria-label="Active runs">
+    <ul className="flex min-w-0 flex-col gap-1 max-md:gap-0" aria-label="Active runs">
       {runs.slice(0, LIST).map((r) => {
         const p = projects.get(r.project_id);
         const href = runHref(p, r.id);
@@ -280,14 +283,14 @@ function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: 
           >
             <ModePill mode={r.mode} />
             {href ? (
-              <Link to={href} className="font-mono text-tx2 hover:underline">
+              <Link to={href} className={`font-mono text-tx2 ${RUN_LINK}`}>
                 {r.id.slice(-6).toLowerCase()}
               </Link>
             ) : (
               <span className="font-mono text-tx2">{r.id.slice(-6).toLowerCase()}</span>
             )}
             {r.task_key && base ? (
-              <Link to={`${base}/board?task=${encodeURIComponent(r.task_key)}`} className="font-mono hover:underline">
+              <Link to={`${base}/board?task=${encodeURIComponent(r.task_key)}`} className={`font-mono ${RUN_LINK}`}>
                 {r.task_key}
                 {r.task_count > 1 ? ` +${r.task_count - 1}` : ''}
               </Link>

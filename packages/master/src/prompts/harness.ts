@@ -163,6 +163,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'c7d6b8e0e9fd83dff8d8b3978da2c88fcf2ac65bd65dcbdfc32b8c9bc71d9fbd', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
     '79df8b353e45a7c6a6cccf5a734657796d9e4310ed816e3dae9f3d9340f9ec5c', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
     'ec0626e05982b6bcec3be391fd3a00ca8da75b74233616ba12af827ea99fd6c0', // task VM-1777 (before/after screenshots of UI diffs)
+    '2f3200dbacfeceea8299d6db9467fd99ca7931535ad96847a7e128ca4b566c04', // VM-1895 (vibem next --start, a refused start: take another task)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

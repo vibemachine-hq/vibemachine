@@ -2,7 +2,9 @@
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 1`] = `
 "## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 3. Implement it with tests; its test strategy is its acceptance. Before each commit verify the minimum: typecheck
    (or build) the packages you touched, lint the changed files and run only the tests you added or changed, one test
@@ -24,14 +26,16 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
-6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
-   over what you have and end the run: a test pass verifies the cycle first."
+6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
+   hand over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 2`] = `
 "## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 3. Implement it with tests; its test strategy is its acceptance. Before each commit verify only what your change
    needs: typecheck, the tests covering your change (the files and packages you touched, never the whole suite) and
@@ -54,14 +58,16 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
-6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
-   over what you have and end the run: a test pass verifies the cycle first."
+6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
+   hand over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 3`] = `
 "## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 3. Implement it with tests; its test strategy is its acceptance. Before each commit verify only what your change
    needs: typecheck, the tests covering your change (the files and packages you touched, never the whole suite) and
@@ -84,9 +90,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
-6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
-   over what you have and end the run: a test pass verifies the cycle first."
+6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
+   hand over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 4`] = `
