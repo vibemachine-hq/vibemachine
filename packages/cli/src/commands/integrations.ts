@@ -757,7 +757,7 @@ export const integrationCommands: Command[] = [
         (r as ProjectIntegrations).roles.flatMap((x) => [
           line(
             x.role,
-            (x.all ? 'every allowed: ' : '') + (x.effective.length ? x.effective.map((e) => e.name).join(', ') : '—'),
+            x.effective.length ? x.effective.map((e) => e.name).join(', ') : '—',
             x.source === 'default' ? 'not set' : `from ${x.source}`,
           ),
           ...x.warnings.map((w) => `  warning: ${w}`),

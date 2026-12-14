@@ -1076,7 +1076,6 @@ function build() {
         registry: IntegrationRef.nullable(),
         issue_sources: z.array(IntegrationRef).max(50),
         notify: z.array(IntegrationRef).max(50),
-        ai: z.array(IntegrationRef).max(50),
         deploy: IntegrationRef.nullable(),
       }),
       /**
@@ -1743,7 +1742,7 @@ export const DEFAULT_CONFIG: Config = {
     health_minutes: 15,
     poll_seconds: 300,
     secret_cache_seconds: 60,
-    roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], ai: [], deploy: null },
+    roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], deploy: null },
     issue_intake: {
       // Owner decision in VM-843: the owner and collaborators get a backlog task, everyone else an inbox card first.
       rules: [

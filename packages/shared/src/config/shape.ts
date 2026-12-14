@@ -511,7 +511,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "registry": true,
       "issue_sources": true,
       "notify": true,
-      "ai": true,
       "deploy": true
     },
     "issue_intake": {

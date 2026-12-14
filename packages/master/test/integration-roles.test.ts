@@ -71,36 +71,14 @@ describe('integration roles (VM-818)', () => {
     return (res.json() as ProjectIntegrations).roles.find((r) => r.role === name)!;
   };
 
-  it('an empty ai role lists every enabled ai integration allowed for the project (VM-1255)', async () => {
-    for (const body of [
-      { name: 'zeta-ai', provider: 'fakeai' },
-      { name: 'alpha-ai', provider: 'fakeai' },
-      { name: 'other-ai', provider: 'fakeai', allowed_projects: ['other'] },
-      { name: 'off-ai', provider: 'fakeai', enabled: false },
-    ]) {
-      const res = await api('POST', '/integrations', body);
-      expect(res.statusCode, res.body).toBe(201);
-    }
-    expect(await role('ai')).toMatchObject({
-      value: [],
-      source: 'default',
-      all: true,
-      effective: [{ name: 'alpha-ai' }, { name: 'zeta-ai' }],
-    });
-    // Other empty list roles keep meaning none.
-    expect((await role('notify')).all).toBeUndefined();
-    // A chosen list is exactly that list.
-    expect((await setProject({ ai: ['zeta-ai'] })).statusCode).toBe(200);
-    const picked = await role('ai');
-    expect(picked).toMatchObject({ value: ['zeta-ai'], source: 'project', effective: [{ name: 'zeta-ai' }] });
-    expect(picked.all).toBeUndefined();
-    // Every named one stopped qualifying: falls back to every allowed account, with the warning.
-    expect((await api('PATCH', '/integrations/zeta-ai', { enabled: false })).statusCode).toBe(200);
-    expect(await role('ai')).toMatchObject({
-      all: true,
-      effective: [{ name: 'alpha-ai' }],
-      warnings: [expect.stringContaining('zeta-ai is disabled')],
-    });
+  it('has no ai role: a patch naming it is dropped, the account priority picks accounts (VM-1757)', async () => {
+    const res = await api('POST', '/integrations', { name: 'alpha-ai', provider: 'fakeai' });
+    expect(res.statusCode, res.body).toBe(201);
+    const roles = (await api('GET', '/projects/shop/integrations')).json() as ProjectIntegrations;
+    expect(roles.roles.map((r) => r.role)).not.toContain('ai');
+    expect((await setProject({ ai: ['alpha-ai'] })).statusCode).toBe(200);
+    const stored = (await api('GET', '/projects/shop/config')).json() as { overrides?: unknown; data?: unknown };
+    expect(JSON.stringify(stored)).not.toContain('"ai"');
   });
 
   it('sets and clears each role; shows value, source layer and effective integrations', async () => {
@@ -123,7 +101,7 @@ describe('integration roles (VM-818)', () => {
     expect(await role('registry')).toMatchObject({ value: null, source: 'default' });
     // Every role is listed.
     const all = (await api('GET', '/projects/shop/integrations')).json() as ProjectIntegrations;
-    expect(all.roles.map((r) => r.role)).toEqual(['repo_host', 'registry', 'issue_sources', 'notify', 'ai', 'deploy']);
+    expect(all.roles.map((r) => r.role)).toEqual(['repo_host', 'registry', 'issue_sources', 'notify', 'deploy']);
   });
 
   it('refuses integrations not allowed for the project, of the wrong kind, disabled or unknown', async () => {

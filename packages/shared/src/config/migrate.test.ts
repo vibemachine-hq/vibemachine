@@ -313,6 +313,17 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(prebuild.changes.map((c) => c.key)).toEqual(['registry.prebuild_node_images']);
   });
 
+  it('drops the ai role with a note: runs never read it (VM-1757)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      integrations: { roles: { ai: ['claude-main'], notify: ['ops'] } },
+    });
+    expect(doc).toEqual({ integrations: { roles: { notify: ['ops'] } } });
+    expect(changes).toHaveLength(1);
+    expect(changes[0]).toMatchObject({ key: 'integrations.roles.ai', use: null });
+    expect(changes[0]!.note).toContain("each AI account's allowed projects");
+    expect(validateConfigOverrides({ integrations: { roles: { ai: [] } } })).toEqual({ ok: true, value: {} });
+  });
+
   it('every layer reads a stored layer with retired keys (global, project, mode, task)', () => {
     const old = { alternation: { review_gate: false }, schedule: { mode_windows: { dev: ['09:00-17:00'] } } };
     expect(validateConfigOverrides(old)).toEqual({ ok: true, value: {} });

@@ -182,6 +182,14 @@ const DROPPED: readonly {
     hideValue: true,
   },
   { path: ['updates', 'auto_apply'], use: null, why: () => 'the self-update pipeline is gone (VM-1582)' },
+  // VM-1757: the ai role never chose a run's account; the account priority and each account's allowed projects do.
+  {
+    path: ['integrations', 'roles', 'ai'],
+    use: null,
+    why: () =>
+      "runs never read it: the account priority and each AI account's allowed projects pick a run's account " +
+      '(Integrations › AI)',
+  },
   // Settings v2 (VM-1693): a channel's own settings live on its integration row; the master's data migration moved the
   // stored values there before this sweep drops them.
   ...(['telegram', 'ntfy', 'discord', 'slack', 'matrix', 'smtp', 'webhook'] as const).map((channel) => ({

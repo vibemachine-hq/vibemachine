@@ -80,7 +80,7 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     title: 'Safety and isolation',
     description:
       'Run access (one ladder: container, Docker in runs, test machines, host, full access), network access, ' +
-      'approvals, gates and runaway guards.',
+      'approvals, gates, runaway guards, and the secret and dependency scans of merged code.',
   },
   {
     id: 'resources',
@@ -122,7 +122,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     description:
       'Internal tuning most installations never change: database health alerts, the self-test watch, memory-based ' +
       'placement, git proxy limits, prompt context budgets, vibem MCP tools per mode, permission expiry — and ' +
-      'previews, git polling, integrations and scans.',
+      'previews, git polling and integration checks. Integration roles and issue intake are edited on the ' +
+      'Integrations page, the merge and dependency scans under Safety and isolation.',
   },
 ];
 
@@ -1474,6 +1475,50 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
       example: '{"tasks": {"note": "allow"}, "git": {"push_own": "deny"}}',
     },
+    // VM-1757: the merge secret scan and the dependency scan are safety choices, no longer under Advanced.
+    'security.secret_scan': {
+      label: 'Secret scan before merges',
+      description:
+        'Before a run branch is merged into its merge branch, gitleaks scans its new commits. warn merges and ' +
+        'opens an inbox item with the findings; block leaves the branch unmerged until you allow the findings or ' +
+        'mark them false positives; off skips the scan.',
+      control: sel(['off', 'warn', 'block']),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
+    'security.secret_scan_allow': {
+      label: 'Accepted secret scan findings',
+      description:
+        'Findings of the merge secret scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
+        'adds them): <commit>:<file>:<rule>[:<line>], the commit may be * for any commit. A .gitleaksignore in the ' +
+        'repo works too.',
+      control: chips(),
+      effect: 'immediate',
+      risk: 'dangerous',
+    },
+    'security.vuln_scan': {
+      label: 'Dependency vulnerability scan',
+      description:
+        "How often trivy scans the lockfiles of every repo's merge branch for known vulnerabilities: off, weekly or " +
+        'daily. Its vulnerability database takes about 1.8 GB in the data dir after the first scan.',
+      control: sel(['off', 'weekly', 'daily']),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'security.vuln_severity': {
+      label: 'Vulnerability scan: lowest severity reported',
+      description: 'Vulnerabilities of this severity and above are reported; lower ones are left out.',
+      control: sel(['low', 'medium', 'high', 'critical']),
+      effect: 'immediate',
+    },
+    'security.vuln_report': {
+      label: 'Vulnerability report',
+      description:
+        'inbox = one notice per scan listing the vulnerable packages; tasks = one bug task per vulnerable package ' +
+        '(critical = priority 0, high = 1), not filed again while one is open.',
+      control: sel(['inbox', 'tasks']),
+      effect: 'immediate',
+    },
   }),
 
   ...group('tools', {
@@ -2435,13 +2480,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       effect: 'immediate',
     },
-    'integrations.roles.ai': {
-      label: 'AI accounts',
-      description:
-        'AI integrations runs may use, in order (kind ai). Empty = every allowed account. Only enabled integrations of that kind allowed for the project. Only you can change it.',
-      control: chips(),
-      effect: 'immediate',
-    },
     'integrations.roles.deploy': {
       label: 'Deploy target',
       description:
@@ -2589,49 +2627,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       effect: 'immediate',
       risk: 'dangerous',
-    },
-    'security.secret_scan': {
-      label: 'Secret scan before merges',
-      description:
-        'Before a run branch is merged into its merge branch, gitleaks scans its new commits. warn merges and ' +
-        'opens an inbox item with the findings; block leaves the branch unmerged until you allow the findings or ' +
-        'mark them false positives; off skips the scan.',
-      control: sel(['off', 'warn', 'block']),
-      effect: 'immediate',
-      risk: 'dangerous',
-    },
-    'security.secret_scan_allow': {
-      label: 'Accepted secret scan findings',
-      description:
-        'Findings of the merge secret scan you marked as false positives (the inbox item\'s "Mark false positive" ' +
-        'adds them): <commit>:<file>:<rule>[:<line>], the commit may be * for any commit. A .gitleaksignore in the ' +
-        'repo works too.',
-      control: chips(),
-      effect: 'immediate',
-      risk: 'dangerous',
-    },
-    'security.vuln_scan': {
-      label: 'Dependency vulnerability scan',
-      description:
-        "How often trivy scans the lockfiles of every repo's merge branch for known vulnerabilities: off, weekly or " +
-        'daily. Its vulnerability database takes about 1.8 GB in the data dir after the first scan.',
-      control: sel(['off', 'weekly', 'daily']),
-      effect: 'immediate',
-      risk: 'careful',
-    },
-    'security.vuln_severity': {
-      label: 'Lowest reported severity',
-      description: 'Vulnerabilities of this severity and above are reported; lower ones are left out.',
-      control: sel(['low', 'medium', 'high', 'critical']),
-      effect: 'immediate',
-    },
-    'security.vuln_report': {
-      label: 'Vulnerability report',
-      description:
-        'inbox = one notice per scan listing the vulnerable packages; tasks = one bug task per vulnerable package ' +
-        '(critical = priority 0, high = 1), not filed again while one is open.',
-      control: sel(['inbox', 'tasks']),
-      effect: 'immediate',
     },
     'config_sync.enabled': {
       label: 'Config as code',
