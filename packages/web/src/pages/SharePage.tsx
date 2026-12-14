@@ -18,7 +18,6 @@ import {
   shareMessage,
   type SharedItem,
 } from '../lib/share.js';
-import { duplicateCandidates } from './board/model.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../ui/Attachments.js';
 import { Card, CardHeader, EmptyState } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
@@ -119,7 +118,7 @@ function ShareSheet({ id, item }: { id: string; item: SharedItem }) {
     void navigate(to, { replace: true });
   };
   const send = useMutation({
-    mutationFn: async ({ allowDuplicate = false }: { allowDuplicate?: boolean } = {}): Promise<string> => {
+    mutationFn: async (): Promise<string> => {
       if (!project) throw new Error('Pick a project.');
       const attachments = att.drafts.length ? att.payload() : [];
       if (target === 'controller') {
@@ -137,7 +136,6 @@ function ShareSheet({ id, item }: { id: string; item: SharedItem }) {
             title: title.trim(),
             ...(description.trim() ? { description: description.trim() } : {}),
             status: 'backlog',
-            ...(allowDuplicate ? { allow_duplicate: true } : {}),
           },
         })) as Task);
       void qc.invalidateQueries({ queryKey: ['tasks'] });
@@ -165,8 +163,6 @@ function ShareSheet({ id, item }: { id: string; item: SharedItem }) {
         ? 'Write a message or attach a file.'
         : null;
   const busy = send.isPending || att.busy;
-  // Open tasks the draft looks like (VM-1021): listed, and "Create anyway" repeats with allow_duplicate.
-  const duplicates = target === 'task' ? duplicateCandidates(send.error) : null;
   return (
     <div className="mx-auto flex w-full max-w-[640px] min-w-0 flex-col gap-3">
       <Card>
@@ -262,30 +258,7 @@ function ShareSheet({ id, item }: { id: string; item: SharedItem }) {
                 : 'Add screenshots or files.'}
             </span>
           </div>
-          {duplicates && project ? (
-            <div role="alert" className="flex flex-col gap-1.5 text-[13px]" data-testid="duplicate-warning">
-              <p className="text-yellow">This looks like an open task. Create it anyway?</p>
-              <ul className="flex flex-col gap-1">
-                {duplicates.map((c) => (
-                  <li key={c.key} className="flex min-w-0 gap-2">
-                    <Link
-                      to={taskHref({ project_slug: project.slug, key: c.key })}
-                      className="shrink-0 font-mono text-blue hover:underline"
-                    >
-                      {c.key}
-                    </Link>
-                    <span className="min-w-0 break-words">{c.title}</span>
-                    <span className="shrink-0 text-tx3">{c.status}</span>
-                  </li>
-                ))}
-              </ul>
-              <div>
-                <Button onClick={() => send.mutate({ allowDuplicate: true })} disabled={busy}>
-                  Create anyway
-                </Button>
-              </div>
-            </div>
-          ) : send.error ? (
+          {send.error ? (
             <p role="alert" className="text-red">
               {errorMessage(send.error)}
             </p>
@@ -306,7 +279,7 @@ function ShareSheet({ id, item }: { id: string; item: SharedItem }) {
               kind="primary"
               disabled={busy || problem !== null || Boolean(att.problem)}
               title={problem ?? att.problem ?? undefined}
-              onClick={() => send.mutate({})}
+              onClick={() => send.mutate()}
             >
               {send.isPending
                 ? 'Sending…'
