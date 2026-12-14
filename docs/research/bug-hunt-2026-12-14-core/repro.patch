@@ -1,0 +1,424 @@
+diff --git a/packages/cli/test/knowledge.e2e.test.ts b/packages/cli/test/knowledge.e2e.test.ts
+index 36026fcd..3ffc16d7 100644
+--- a/packages/cli/test/knowledge.e2e.test.ts
++++ b/packages/cli/test/knowledge.e2e.test.ts
+@@ -541,3 +541,14 @@ describe('vibem task similar (VM-891)', () => {
+     expect((await vibem(['task', 'similar', 'x', '-n', '500'], S)).code).toBe(2);
+   });
+ });
++
++it('H1958 R1 rules show loses the second page', async () => {
++  const id = m.db.repos.projects.resolve('know-proj')!.id;
++  for (let i = 0; i < 200; i++)
++    m.db.repos.prompts.put({ project_id: id, name: 'a' + i, body: 'test', author: 'owner', agent_editable: false });
++  expect((await vibem(['rules', 'set', '--mode', 'dev', '-f', '-'], { ...P, stdin: 'Check pagination.' })).code).toBe(
++    0,
++  );
++  expect((await vibem(['rules', 'show', '--mode', 'dev'], P)).out).toEqual(['(no rules)']);
++  expect((await vibem(['prompt', 'preview', '--mode', 'dev'], P)).out.join('\n')).toContain('Check pagination.');
++});
+diff --git a/packages/master/src/git/ci-log-attach.test.ts b/packages/master/src/git/ci-log-attach.test.ts
+index a8b039e3..b3f8bd52 100644
+--- a/packages/master/src/git/ci-log-attach.test.ts
++++ b/packages/master/src/git/ci-log-attach.test.ts
+@@ -305,3 +305,50 @@ describe('one task per CI run (VM-1897)', () => {
+     ]);
+   });
+ });
++
++it('H1958 C1 line prefix cancels a distinct failure', async () => {
++  const older = tasks.create(
++    repo.project_id,
++    { title: 'First', description: 'e2e/screens-chat.spec.ts:240' },
++    { kind: 'owner', actor: 'owner' },
++  );
++  const next = fileCiFailure({ repos: mdb.repos, tasks, events }, repo, failure(), 'external:github');
++  expect(await Promise.all(pending)).toEqual(['folded']);
++  expect(mdb.repos.tasks.get(next.task.id)?.status).toBe('cancelled');
++  expect(mdb.repos.tasks.get(older.id)?.handoff).toContain('screens-chat.spec.ts:24`');
++});
++it('H1958 C2 new failure lost on folding a sibling job', async () => {
++  const older = tasks.create(
++    repo.project_id,
++    { title: 'First', description: 'e2e/screens-chat.spec.ts:24' },
++    { kind: 'owner', actor: 'owner' },
++  );
++  const deps = { repos: mdb.repos, tasks, events };
++  git.ciLogs.set('2001', LOG.replaceAll('screens-chat', 'screens-new'));
++  const next = fileCiFailure(
++    deps,
++    repo,
++    { ...failure(JOB_URL.replace('148929451151', '2001')), context: 'new failure' },
++    'x',
++  );
++  expect(await Promise.all(pending.splice(0))).toEqual(['attached']);
++  expect(mdb.repos.tasks.get(next.task.id)?.handoff).toContain('screens-new');
++  expect(fileCiFailure(deps, repo, failure(), 'x').action).toBe('task_noted');
++  expect(await Promise.all(pending)).toEqual(['folded']);
++  expect(mdb.repos.tasks.get(next.task.id)?.status).toBe('cancelled');
++  expect(mdb.repos.tasks.get(older.id)?.handoff).not.toContain('screens-new');
++});
++it('H1958 C3 red test in CI log ignored on manual bug create', async () => {
++  const deps = { repos: mdb.repos, tasks, events };
++  const ci = fileCiFailure(deps, repo, failure(), 'x');
++  expect(await Promise.all(pending)).toEqual(['attached']);
++  expect(mdb.repos.tasks.get(ci.task.id)?.handoff).toContain('screens-chat.spec.ts');
++  const bug = tasks.create(
++    repo.project_id,
++    { title: 'Chat composer race', description: 'screens-chat.spec.ts:24', type: 'bug' },
++    { kind: 'controller', actor: 'controller:shop' },
++    undefined,
++    { checkDuplicates: true },
++  );
++  expect(bug.id).not.toBe(ci.task.id);
++});
+diff --git a/packages/master/src/git/pack-spool.test.ts b/packages/master/src/git/pack-spool.test.ts
+index 88e48ab9..85f41010 100644
+--- a/packages/master/src/git/pack-spool.test.ts
++++ b/packages/master/src/git/pack-spool.test.ts
+@@ -66,3 +66,25 @@ describe('PackSpool (VM-1917)', () => {
+     expect(existsSync(file)).toBe(false);
+   });
+ });
++
++it('H1958 D1 disk write failure is reported as successful drain', async () => {
++  const { WriteStream, rmSync } = await import('node:fs');
++  const { vi } = await import('vitest');
++  const dir = mkdtempSync(join(tmpdir(), 'vibem-spool-'));
++  const spool = new PackSpool(dir, 1);
++  const write = vi.spyOn(WriteStream.prototype, '_write').mockImplementationOnce((_chunk, _encoding, cb) => {
++    cb(Object.assign(new Error('disk full'), { code: 'ENOSPC' }));
++  });
++  try {
++    spool.write(Buffer.from('a'));
++    spool.write(Buffer.from('bc'));
++    const beforeDrain = spool.size;
++    const got = await collect(spool);
++    expect(write).toHaveBeenCalledOnce();
++    expect([beforeDrain, got.sent, got.ok, got.body.toString()]).toEqual([3, 1, true, 'a']);
++  } finally {
++    write.mockRestore();
++    spool.discard();
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/packages/master/src/guards/hold.test.ts b/packages/master/src/guards/hold.test.ts
+index 54370bc9..12fdfb78 100644
+--- a/packages/master/src/guards/hold.test.ts
++++ b/packages/master/src/guards/hold.test.ts
+@@ -294,3 +294,34 @@ describe('guard holds (VM-1763)', () => {
+     }
+   });
+ });
++
++it('H1958 G1 api stop leaves a live creating hold and accepts a raise', async () => {
++  const s = setup();
++  try {
++    s.call('createTask');
++    s.call('createTask');
++    expect(s.call('createTask')?.details).toMatchObject({ paused: true });
++    s.call();
++    s.call();
++    expect(s.call()?.details).toMatchObject({ stopped: true });
++    expect(s.stops).toHaveLength(1);
++    s.mdb.repos.runs.update(s.run.id, {
++      stamps: {
++        soft_stop: {
++          kind: 'guard',
++          actor: 'system',
++          reason: 'guard',
++          at: '2026-12-14T10:00:00Z',
++          until: '2026-12-14T10:02:00Z',
++        },
++      },
++    } as never);
++    expect(s.card().status).toBe('open');
++    expect(s.guards.decide(s.run.id, { decision: 'raise', to: 4, reason: 'continue' }, 'owner', 'owner').to).toBe(4);
++    await s.flush();
++    expect(s.told.at(-1)).toContain('go on');
++    expect(s.call('createTask')?.details).toMatchObject({ stopped: true });
++  } finally {
++    s.close();
++  }
++});
+diff --git a/packages/master/src/runs/model-policy.test.ts b/packages/master/src/runs/model-policy.test.ts
+index 8b936f57..484b9134 100644
+--- a/packages/master/src/runs/model-policy.test.ts
++++ b/packages/master/src/runs/model-policy.test.ts
+@@ -422,3 +422,26 @@ describe('limit pacing takes the cheapest cell (VM-1809)', () => {
+     );
+   });
+ });
++
++it('H1958 M1 both cross-provider fallback paths bypass the cell model check', async () => {
++  const { resolveConfig } = await import('@vibem/shared');
++  const config = resolveConfig({
++    project: { models: { dev: { codex: { model: 'claude-opus-5-5' } } }, limits: { on_limit: 'fallback' } },
++  }).config;
++  const input = { mode: 'dev' as const, config, usable: (p: Provider) => p === 'codex' };
++  expect(choose({ ...input, provider: 'codex' }).model).toBe(DEFAULT_CONFIG.models.dev.codex.model);
++  const mismatch = { provider: 'codex', model: 'claude-opus-5-5' };
++  expect(choose(input)).toMatchObject(mismatch);
++  expect(
++    choose({
++      ...input,
++      profile: {
++        source: 'task',
++        key: 'VM-1',
++        account: null,
++        provider: 'claude',
++        profile: { account: 'provider:claude', allow_fallback: true },
++      },
++    }),
++  ).toMatchObject(mismatch);
++});
+diff --git a/packages/master/src/runs/service.test.ts b/packages/master/src/runs/service.test.ts
+index 07be76e7..98e67ebc 100644
+--- a/packages/master/src/runs/service.test.ts
++++ b/packages/master/src/runs/service.test.ts
+@@ -1672,3 +1672,44 @@ describe('outcomes of approved calls reach a controller only with the owner next
+     expect(asked).toEqual([`controller:${project.id}`, `controller:${project.id}`]);
+   });
+ });
++
++it('H1958 P1 strict pin picked by a fallback run', async () => {
++  const { TaskService } = await import('../tasks/service.js');
++  const tasks = new TaskService({ db: mdb });
++  connected.add(node('pi').id);
++  const add = (name: string) =>
++    accounts.create({ provider: 'claude', name, kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
++  const a = add('a'),
++    b = add('b');
++  accounts.recordProviderLimits(b.id, [
++    { name: 'five_hour', utilization: 1, resetsAt: new Date(Date.now() + 3600000).toISOString() },
++  ]);
++  const make = (title: string, allow_fallback: boolean) =>
++    mdb.repos.tasks.create({
++      project_id: project.id,
++      title,
++      status: 'ready',
++      run_profile: { account: 'b', allow_fallback },
++    } as never);
++  const first = make('Flexible', true),
++    strict = make('Strict', false);
++  const run = await svc.start(project, { task: first.key }, 'owner');
++  expect(run.account_id).toBe(a.id);
++  mdb.repos.tasks.update(first.id, { status: 'done' });
++  expect(tasks.next(project.id, 'dev', { runId: run.id }).task?.key).toBe(strict.key);
++  const result = tasks.act(strict, 'start', { kind: 'run', actor: 'run:' + run.id, runId: run.id, mode: 'dev' });
++  expect(result.status).toBe('in_progress');
++});
++it('H1958 P2 effort-only ultra reaches incompatible adapter', async () => {
++  const { checkRunProfile } = await import('../tasks/run-profile.js');
++  const { ClaudeCodeAdapter } = await import('@vibem/agent-adapters');
++  connected.add(node('pi').id);
++  accounts.create({ provider: 'claude', name: 'a', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
++  const run_profile = checkRunProfile({ effort: 'ultra' }, mdb.repos.accounts);
++  const t = mdb.repos.tasks.create({ project_id: project.id, title: 'Deep', status: 'ready', run_profile } as never);
++  const r = await svc.start(project, { task: t.key }, 'owner');
++  expect(r).toMatchObject({ provider: 'claude', effort: 'ultra' });
++  expect(() => new ClaudeCodeAdapter().command({ model: r.model, effort: r.effort } as never)).toThrow(
++    /unknown effort "ultra"/,
++  );
++});
+diff --git a/packages/master/src/scheduler/service.test.ts b/packages/master/src/scheduler/service.test.ts
+index 091952d7..e27a4933 100644
+--- a/packages/master/src/scheduler/service.test.ts
++++ b/packages/master/src/scheduler/service.test.ts
+@@ -2438,3 +2438,44 @@ describe('limit pacing: one dev run at a time near a window limit, L tasks held
+     expect(service().next(p.id, 'dev').task?.key).toBe(big.key);
+   });
+ });
++
++it('H1958 A3 unavailable pin consumes the only planned slot on every pass', async () => {
++  node('n', 4);
++  const p = project('pins', { work: false });
++  mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 1 } } } as never);
++  const b = accounts.create(
++    { provider: 'claude', name: 'b', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
++    'owner',
++  );
++  accounts.recordProviderLimits(b.id, [
++    { name: 'five_hour', utilization: 1, resetsAt: new Date(now + HOUR).toISOString() },
++  ]);
++  const make = (account: string, priority: number) =>
++    mdb.repos.tasks.create({
++      project_id: p.id,
++      title: account,
++      priority,
++      status: 'ready',
++      run_profile: { account, allow_fallback: false },
++    } as never);
++  const blocked = make('b', 1),
++    free = make('c', 2);
++  const tasks = new TaskService({ db: mdb });
++  const s = scheduler({
++    lanes: { open: () => [], hasDevWork: (id, lane) => !!tasks.next(id, 'dev', { lane }).task },
++    profileTask: (pr, lane, except) => {
++      const t = tasks.next(pr.id, 'dev', { lane, profile: { except } }).task;
++      const profile = runProfileKey(t?.run_profile);
++      return t && profile ? { task: t.key, profile } : null;
++    },
++  });
++  for (let i = 0; i < 2; i++) {
++    const pass = await s.tick();
++    expect(pass.started).toHaveLength(0);
++    expect(pass.refused.some((x) => x.reason.includes('waits: account b'))).toBe(true);
++    now += 60000;
++  }
++  mdb.repos.tasks.update(blocked.id, { status: 'backlog' });
++  const [started] = (await s.tick()).started;
++  expect(mdb.repos.runs.get(started!.run)?.task_ids).toContain(free.id);
++});
+diff --git a/packages/master/src/tasks/paths.test.ts b/packages/master/src/tasks/paths.test.ts
+index a272c63f..b0c05fe9 100644
+--- a/packages/master/src/tasks/paths.test.ts
++++ b/packages/master/src/tasks/paths.test.ts
+@@ -220,3 +220,30 @@ describe('the auto stream filter of tasks/next (VM-1644)', () => {
+     expect(why.reason).toMatch(/; 3 more$/);
+   });
+ });
++
++it('H1958 S1 a learned bracketed route blocks a different literal file', () => {
++  const p = mdb.repos.projects.create({
++    slug: 'routes',
++    name: 'Routes',
++    config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } },
++  } as never);
++  const add = (title: string, extra: object) =>
++    mdb.repos.tasks.create({ project_id: p.id, title, status: 'ready', priority: 1, ...extra } as never);
++  const old = add('Previous', { labels: ['posts'] });
++  const merged = {
++    workspace: { sha: 'a', at: '2026-12-10T00:00:00Z', run_id: null, base: 'b', paths: ['pages/[slug].tsx'] },
++  };
++  mdb.repos.tasks.update(old.id, { status: 'done', merged } as never);
++  const busy = add('Contact', { paths: ['pages/contact.tsx'], status: 'in_progress' });
++  const r = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
++  mdb.repos.runs.update(r.id, { task_ids: [busy.id], status: 'running' } as never);
++  const next = add('Post', { labels: ['posts'] });
++  const why = new TaskService({ db: mdb }).next(p.id, 'dev', { lane: null, explain: true });
++  expect(why.task).toBeNull();
++  expect(why.reason).toContain(
++    next.key +
++      ' overlaps ' +
++      busy.key +
++      ' in progress (pages/[slug].tsx / pages/contact.tsx, learned from merged tasks)',
++  );
++});
+diff --git a/packages/master/test/cycles.test.ts b/packages/master/test/cycles.test.ts
+index 6194e640..4f8b9a70 100644
+--- a/packages/master/test/cycles.test.ts
++++ b/packages/master/test/cycles.test.ts
+@@ -303,3 +303,33 @@ describe('work cycles (VM-1607)', () => {
+     });
+   });
+ });
++
++it('H1958 W1 two sessions queued before either starts keep stale pass', async () => {
++  const stale = mdb.repos.cycles.open(project.id, 0);
++  mdb.repos.cycles.update(stale.id, { state: 'testing', test_started_at: mdb.repos.cycles.now() });
++  const t = await create('Current');
++  const dev = startRun('dev');
++  await act(t, 'start', dev.token);
++  await act(t, 'review', dev.token);
++  const a = startRun('test'),
++    b = startRun('test', { status: 'queued' });
++  cycleRunEvent(mdb.repos, 'run.started', mdb.repos.runs.get(a.id)!, Date.now());
++  const second = mdb.repos.runs.update(b.id, { status: 'running' })!;
++  cycleRunEvent(mdb.repos, 'run.started', second, Date.now());
++  expect((await cycles()).testing?.seq).toBe(stale.seq);
++  expect((await cycles()).filling?.tasks.review).toBe(1);
++});
++
++it('H1958 W2 parallel test can verify a later review outside its checkout', async () => {
++  mdb.repos.projects.update(project.id, { config_overrides: { workflow: { mode: 'parallel' } } } as never);
++  const test = startRun('test');
++  const t = await create('Later work');
++  expect((await act(t, 'start')).status).toBe(200);
++  expect((await act(t, 'review')).status).toBe(200);
++  const n = await call<TaskNext>('GET', '/projects/' + project.slug + '/tasks/next', undefined, test.token);
++  expect(n.body.task).toBeNull();
++  expect(n.body.reason).toContain('next test pass');
++  const verify = await act(t, 'verify', test.token, { note: 'ok' });
++  expect(verify.status).toBe(200);
++  expect(mdb.repos.tasks.get(t.id)?.status).toBe('done');
++});
+diff --git a/packages/master/test/soft-stop.test.ts b/packages/master/test/soft-stop.test.ts
+index a77dcc2e..82642057 100644
+--- a/packages/master/test/soft-stop.test.ts
++++ b/packages/master/test/soft-stop.test.ts
+@@ -210,3 +210,24 @@ describe('who stops softly (VM-1656)', () => {
+     expect(get(b.id).stamps.soft_stop).toBeUndefined();
+   });
+ });
++
++it('H1958 G2 budget wind-down cannot save a summary under an API hold', async () => {
++  mdb.repos.projects.update(project.id, { config_overrides: { guards: { run: { dev: { api_calls: 2 } } } } } as never);
++  app.guards!.setHoldHooks({ ask: async () => undefined, tell: async () => undefined });
++  const run = running('dev');
++  const auth = tokens.create({ scope: 'run:' + run.id }).secret;
++  for (let i = 0; i < 2; i++) expect((await call('GET', '/projects/alpha/tasks', auth)).status).toBe(200);
++  expect((await call('GET', '/projects/alpha/tasks', auth)).body.error?.details).toMatchObject({
++    paused: true,
++    guard: 'api_calls',
++  });
++  await runs().softStop(get(run.id), 'budget', 'system', 'daily budget reached');
++  expect(get(run.id).stamps.soft_stop?.kind).toBe('budget');
++  const write = () => call('POST', '/runs/' + run.id + '/summary', auth, { text: 'Finished work' });
++  expect((await write()).status).toBe(429);
++  clock += SOFT_STOP_MS - 1;
++  expect((await write()).body.error?.details).toMatchObject({ paused: true, guard: 'api_calls' });
++  clock += 1;
++  await runs().finishSoftStops();
++  expect(stopped).toHaveLength(1);
++});
+diff --git a/packages/node/src/host/runtime.test.ts b/packages/node/src/host/runtime.test.ts
+index 7e029261..9c5982f9 100644
+--- a/packages/node/src/host/runtime.test.ts
++++ b/packages/node/src/host/runtime.test.ts
+@@ -507,3 +507,20 @@ describe('HostRuntime', () => {
+     );
+   });
+ });
++
++it('H1958 N1 host drains an entire producer behind a stalled consumer', async () => {
++  const fake = fakeSystemd();
++  const rt = new HostRuntime({ stateDir: dir, commands: fake.commands });
++  const h = await rt.start({
++    ...base,
++    stdinOpen: true,
++    argv: ['sh', '-c', 'echo ready; read x; head -c 8388608 /dev/zero | tr "\\000" x; echo'],
++  });
++  const it = h.output()[Symbol.asyncIterator]();
++  expect((await it.next()).value).toBe('ready');
++  h.write!('go\n');
++  h.endInput!();
++  expect((await h.wait()).exitCode).toBe(0);
++  expect((await it.next()).value.length).toBe(8388608);
++  expect((await it.next()).done).toBe(true);
++});
+diff --git a/scripts/image-release.test.mjs b/scripts/image-release.test.mjs
+index 927bb802..64fe2ac6 100644
+--- a/scripts/image-release.test.mjs
++++ b/scripts/image-release.test.mjs
+@@ -244,3 +244,20 @@ describe('image release metadata (VM-61)', () => {
+     }
+   });
+ });
++
++it('H1958 L1 two main pushes racing before the git tag claim the same dated version', () => {
++  const version = '0.5.2',
++    day = '0.5.2-nightly.20261205';
++  const dayTags = { [day]: SHA };
++  const build = (c) => imageRelease({ ref: 'refs/heads/main', sha: c.repeat(40), now, version, dayTags });
++  const a = build('a'),
++    b = build('b');
++  expect(a.commit).not.toBe(b.commit);
++  expect(a.push && b.push).toBe(true);
++  expect(a.nightly).toBe(day + '.1');
++  expect(b.tags).toContain(a.nightly);
++  dayTags[a.nightly] = a.commit;
++  expect(build('b').nightly).toBe(day + '.2');
++  const workflow = readFileSync(resolve(dirname(SCRIPT), '../.github/workflows/images.yml'), 'utf8');
++  expect(workflow).toMatch(/group: images-.*github.sha/);
++});
