@@ -1508,6 +1508,34 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     },
   );
 
+  await step(page, 'settings: run access is one ladder over today’s keys; a step stages them (VM-1755)', async () => {
+    const w = watch(page);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+      await page.goto(`${base()}/settings`);
+      await settle(page);
+      const ladder = page.getByRole('radiogroup', { name: 'Run access' });
+      await expect(ladder.getByRole('radio')).toHaveCount(5);
+      await expect(ladder.locator('[data-step="container"]')).toHaveAttribute('aria-checked', 'true');
+      // The keys it covers left the group's rows: one editor per key.
+      await expect(page.locator('[data-setting="docker_in_run.enabled"]')).toHaveCount(0);
+      await ladder.locator('[data-step="docker"]').click();
+      await expect(ladder.locator('[data-step="docker"]')).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByText('1 unsaved change')).toBeVisible();
+      // A step that turns an owner-only key on asks first.
+      await ladder.locator('[data-step="test_machines"]').click();
+      const dialog = page.getByRole('dialog', { name: 'Test machines for every project?' });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await page.getByRole('button', { name: /^Details:/ }).click();
+      await expect(page.locator('[data-setting="docker_in_run.enabled"]')).toHaveCount(1);
+      await check(page, w, info, `vm1755-run-access-${width}`);
+      await page.getByRole('button', { name: 'Discard' }).click();
+      await expect(ladder.locator('[data-step="container"]')).toHaveAttribute('aria-checked', 'true');
+    }
+    await page.setViewportSize({ width: 1280, height: 860 });
+  });
+
   await step(page, 'settings: guard level and the run guards as exceptions only (VM-1684, VM-1729)', async () => {
     const w = watch(page);
     await page.goto(`${base()}/settings?setting=guards.level`);

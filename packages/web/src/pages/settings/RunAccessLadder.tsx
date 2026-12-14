@@ -87,7 +87,11 @@ export function RunAccessLadder({
     if (raises) setAsking(step);
     else pick(step);
   };
-  const where = layer === 'project' ? 'this project’s runs' : 'runs of every project that does not set its own';
+  const intro =
+    layer === 'project'
+      ? 'How much of a machine this project’s runs may use.'
+      : 'How much of a machine runs may use; a project can set its own.';
+  const whom = layer === 'project' ? 'this project' : 'every project';
   const showDetails = open || openFromLink;
   return (
     <Card>
@@ -103,9 +107,7 @@ export function RunAccessLadder({
         }
       />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
-        <span className="block max-w-[72ch]">
-          {`How much of a machine ${where} may use. Each step adds to the one before; pick one and save.`}
-        </span>
+        <span className="block max-w-[72ch]">{`${intro} Each step adds to the one before; pick one and save.`}</span>
       </p>
       <div role="radiogroup" aria-label="Run access" className="flex flex-col divide-y divide-bd">
         {RUN_ACCESS_STEPS.map((step, i) => {
@@ -176,7 +178,7 @@ export function RunAccessLadder({
       </p>
       {asking ? (
         <Dialog
-          title={`${RUN_ACCESS[asking].label} for ${where}?`}
+          title={`${RUN_ACCESS[asking].label} for ${whom}?`}
           onClose={() => setAsking(null)}
           actions={
             <>
