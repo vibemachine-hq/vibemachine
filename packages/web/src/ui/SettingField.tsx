@@ -516,13 +516,17 @@ function SelectBox({
   );
 }
 
-/** `select` options: ≤ 4 as a segmented control, more as a dropdown. */
+/**
+ * `select` options: ≤ 4 as a segmented control, more as a dropdown. `hints` (VM-1724): one line per option under the
+ * control, the chosen one in the text colour.
+ */
 function Choice({
   value,
   options,
   onChange,
   label,
   labels,
+  hints,
   disabled,
 }: {
   value: string;
@@ -530,10 +534,11 @@ function Choice({
   onChange: (v: string) => void;
   label: string;
   labels?: Readonly<Record<string, string>>;
+  hints?: Readonly<Record<string, string>> | undefined;
   disabled?: boolean | undefined;
 }) {
-  if (options.length <= 4 && options.includes(value)) {
-    return (
+  const control =
+    options.length <= 4 && options.includes(value) ? (
       <Segmented
         value={value}
         options={options}
@@ -542,10 +547,29 @@ function Choice({
         labels={labels}
         disabled={!!disabled}
       />
+    ) : (
+      <SelectBox
+        value={value}
+        options={options}
+        onChange={onChange}
+        label={label}
+        labels={labels}
+        disabled={disabled}
+      />
     );
-  }
+  const lines = hints ? options.filter((o) => hints[o]) : [];
+  if (!lines.length) return control;
   return (
-    <SelectBox value={value} options={options} onChange={onChange} label={label} labels={labels} disabled={disabled} />
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
+      {control}
+      <ul className="flex max-w-[60ch] min-w-0 flex-col gap-0.5 text-[12px]" data-testid="choice-hints">
+        {lines.map((o) => (
+          <li key={o} className={`break-words ${o === value ? 'text-tx' : 'text-tx3'}`} data-option={o}>
+            <span className="font-medium">{labels?.[o] ?? o}</span>: {hints![o]}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -1305,6 +1329,7 @@ export function SettingInput({
           label={label}
           disabled={disabled}
           {...(c.labels ? { labels: c.labels } : {})}
+          hints={c.hints}
         />
       );
       break;

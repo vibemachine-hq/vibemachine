@@ -33,9 +33,18 @@ export function runningText(s: Pick<MasterUpdateStatus, 'current'>): string {
   return `${c.version}${c.commit ? ` (${c.commit.slice(0, 8)})` : ''}${c.tag ? `, image tag ${c.tag}` : ''}`;
 }
 
-/** "Checked 2 h ago, every 6 h" / "Not checked yet" / "Scheduled checks are off". */
-export function checkText(s: Pick<MasterUpdateStatus, 'check' | 'checked_at' | 'interval_hours'>): string {
-  const when = s.checked_at ? `Checked ${ago(s.checked_at)}` : 'Not checked yet';
+/**
+ * "Checked 2 h ago, every 6 h" / "Not checked yet" / "Scheduled checks are off". `checked_at` is the last attempt: a
+ * failed one reads "Last check failed 2 h ago" (VM-1831), not as a check that went through.
+ */
+export function checkText(
+  s: Pick<MasterUpdateStatus, 'check' | 'checked_at' | 'interval_hours'> & Partial<Pick<MasterUpdateStatus, 'error'>>,
+): string {
+  const when = !s.checked_at
+    ? 'Not checked yet'
+    : s.error
+      ? `Last check failed ${ago(s.checked_at)}`
+      : `Checked ${ago(s.checked_at)}`;
   return s.check ? `${when}, every ${s.interval_hours} h` : `${when}; scheduled checks are off`;
 }
 
@@ -133,7 +142,9 @@ export function MasterUpdateCard() {
                 <p className="mt-2 text-[12px] text-tx3">No release notes were published for it.</p>
               )}
             </div>
-          ) : (
+          ) : s.error && !s.latest ? null : (
+            // A failed check with nothing found before (VM-1831): the failure above is the whole story, no "no release
+            // found" that reads like a check that went through.
             <p className="border-b border-bd px-4 py-3 text-[13px] text-tx2" data-testid="master-update-current">
               {s.latest
                 ? `Up to date: ${releaseLabel(s.latest)} is the newest on the ${channelLabel(s.channel)} channel.`

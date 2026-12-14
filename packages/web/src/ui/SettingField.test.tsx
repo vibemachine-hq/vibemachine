@@ -44,6 +44,33 @@ function rawTextInputs(html: string): string[] {
   });
 }
 
+describe('select hints (VM-1724)', () => {
+  const mode = settingMeta('workflow.mode')!;
+  const render = (value: string) =>
+    wrap(<SettingInput path="workflow.mode" meta={mode} value={value} onChange={() => undefined} />);
+
+  it('the work cycle switch: Direct / Parallel segments with one line explaining each, the chosen one stressed', () => {
+    const html = render('direct');
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toMatch(/>Direct</);
+    expect(html).toMatch(/>Parallel</);
+    expect(html).toContain('data-testid="choice-hints"');
+    expect(html).toMatch(/<li class="[^"]*text-tx"[^>]*data-option="direct"/);
+    expect(html).toMatch(/<li class="[^"]*text-tx3"[^>]*data-option="parallel"/);
+    expect(html).toContain('Dev, merge and test take turns');
+    expect(html).toContain('Everything at once');
+    expect(render('parallel')).toMatch(/<li class="[^"]*text-tx"[^>]*data-option="parallel"/);
+  });
+
+  it('a select without hints renders no hint list', () => {
+    const meta = settingMeta('task_types.design.approval')!;
+    const html = wrap(
+      <SettingInput path="task_types.design.approval" meta={meta} value="owner" onChange={() => undefined} />,
+    );
+    expect(html).not.toContain('choice-hints');
+  });
+});
+
 describe('SettingInput over the metadata registry', () => {
   it('renders the metadata control for every key; free text and JSON only where the metadata says so', () => {
     const ctx = { valueOf: (p: string) => valueAtPath(DEFAULT_CONFIG, p) };

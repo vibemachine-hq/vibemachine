@@ -44,7 +44,13 @@ describe('groupRows', () => {
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.verification',
     ]);
-    expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.max_hours']);
+    // VM-1724: the work cycle switch and its two numbers are basic, beside the longest dev phase.
+    expect(
+      basic
+        .find((g) => g.group === 'cadence')!
+        .shown.map((r) => r.path)
+        .sort(),
+    ).toEqual(['cycle.max_hours', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.mode']);
   });
 });
 
@@ -80,7 +86,7 @@ describe('Work cycle section (VM-1646)', () => {
   const parts = splitBySubgroup(SETTING_SUBGROUPS.cadence!, cycle.shown, (p) => meta.get(p)?.subgroup);
   const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
 
-  it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order)', () => {
+  it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order, `first` leads)', () => {
     expect(parts.map((p) => p.title)).toEqual([
       'Cycle',
       'Tests',
@@ -90,7 +96,13 @@ describe('Work cycle section (VM-1646)', () => {
       'Review and merge',
       'Stalls and housekeeping',
     ]);
-    expect(of('cycle')).toEqual(['cycle.max_hours']);
+    // VM-1724: the direct/parallel switch, its two numbers, then the direct mode's longest dev phase.
+    expect(of('cycle')).toEqual([
+      'workflow.mode',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+      'cycle.max_hours',
+    ]);
     expect(of('tests')).toEqual([
       'require_test_verification',
       'prompt_builder.test.verification',
@@ -102,12 +114,7 @@ describe('Work cycle section (VM-1646)', () => {
       'prompt_builder.dev.ui_checks',
       'prompt_builder.dev.subagents',
     ]);
-    expect(of('parallelism')).toEqual([
-      'task_types.design.concurrency',
-      'workflow.mode',
-      'workflow.max_dev_runs',
-      'workflow.max_merge_test_runs',
-    ]);
+    expect(of('parallelism')).toEqual(['task_types.design.concurrency']);
     expect(of('time')).toContain('modes.dev.max_run_minutes');
     // Run lengths and the "Finish and stop" limit (VM-1713) per mode.
     expect(of('time')).toContain('modes.dev.finish_timeout_minutes');

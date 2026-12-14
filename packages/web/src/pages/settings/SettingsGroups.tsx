@@ -414,10 +414,11 @@ export function SettingsGroups({
 
 /**
  * A group's rows split by subgroup in the subgroups' order (VM-1646); rows without one come last. A subgroup with no
- * row shown is left out (Basic shows only a few keys).
+ * row shown is left out (Basic shows only a few keys). A subgroup's `first` paths lead it in that order (VM-1724), the
+ * other rows follow in schema order.
  */
 export function splitBySubgroup<R extends { path: string }>(
-  subgroups: readonly { id: string; title: string }[],
+  subgroups: readonly { id: string; title: string; first?: readonly string[] }[],
   list: readonly R[],
   subgroupOf: (path: string) => string | undefined,
 ): { id: string | null; title: string | null; rows: R[] }[] {
@@ -429,6 +430,18 @@ export function splitBySubgroup<R extends { path: string }>(
     if (id && known.has(id)) parts.find((p) => p.id === id)!.rows.push(r);
     else rest.push(r);
   }
+  subgroups.forEach((g, i) => {
+    const first = g.first;
+    if (!first?.length) return;
+    const rank = (path: string) => {
+      const n = first.indexOf(path);
+      return n < 0 ? first.length : n;
+    };
+    // Stable: rows not named keep their schema order after the named ones.
+    parts[i]!.rows = parts[i]!.rows.map((r, n) => ({ r, n }))
+      .sort((a, b) => rank(a.r.path) - rank(b.r.path) || a.n - b.n)
+      .map((x) => x.r);
+  });
   return [...parts, { id: null, title: null, rows: rest }].filter((p) => p.rows.length > 0);
 }
 
@@ -439,7 +452,7 @@ function Subgroups({
   notes,
   table,
 }: {
-  subgroups: readonly { id: string; title: string }[];
+  subgroups: readonly { id: string; title: string; first?: readonly string[] }[];
   list: ConfigRow[];
   subgroupOf: (path: string) => string | undefined;
   notes: Readonly<Record<string, ReactNode>>;

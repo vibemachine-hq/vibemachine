@@ -119,9 +119,16 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
  * Subgroups of a group, in display order (VM-1646, proposal VM-1592 §7: the Work cycle section). A key names its
  * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
  */
-export const SETTING_SUBGROUPS: Partial<Record<SettingGroup, readonly { id: string; title: string }[]>> = {
+export const SETTING_SUBGROUPS: Partial<
+  Record<SettingGroup, readonly { id: string; title: string; first?: readonly string[] }[]>
+> = {
   cadence: [
-    { id: 'cycle', title: 'Cycle' },
+    // VM-1724: the direct/parallel switch and its two numbers lead the section, then the direct mode's dev phase.
+    {
+      id: 'cycle',
+      title: 'Cycle',
+      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+    },
     { id: 'tests', title: 'Tests' },
     { id: 'dev', title: 'Dev' },
     { id: 'parallelism', title: 'Parallelism' },
@@ -135,7 +142,13 @@ export const SETTING_SUBGROUPS: Partial<Record<SettingGroup, readonly { id: stri
 export type SettingControl =
   | { kind: 'switch' }
   /** `labels`: human names of the values (VM-734: no raw enums in the UI); the value stays the enum. */
-  | { kind: 'select'; options: readonly string[]; labels?: Readonly<Record<string, string>> }
+  | {
+      kind: 'select';
+      options: readonly string[];
+      labels?: Readonly<Record<string, string>>;
+      /** One line per option shown under the control (VM-1724: the work cycle switch explains each mode). */
+      hints?: Readonly<Record<string, string>>;
+    }
   | {
       kind: 'slider';
       min: number;
@@ -554,11 +567,20 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'then the merge runs, then the test runs, then dev again; phases never overlap. parallel = everything at ' +
         'once: dev runs up to the maximum, with merge and test runs beside them as soon as work is ready for them. ' +
         'Parallel goes faster but causes more merge work and spends limits faster.',
-      control: sel(WORKFLOW_MODES),
+      control: {
+        kind: 'select',
+        options: WORKFLOW_MODES,
+        labels: { direct: 'Direct', parallel: 'Parallel' },
+        hints: {
+          direct: 'Dev, merge and test take turns: one dev run (or one per lane), then merge, then test.',
+          parallel: 'Everything at once: dev runs up to the maximum, merge and test runs beside them.',
+        },
+      },
+      basic: true,
       risk: 'careful',
       effect: 'immediate',
-      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs'],
-      subgroup: 'parallelism',
+      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+      subgroup: 'cycle',
     },
     'workflow.max_dev_runs': {
       label: 'Max dev runs',
@@ -566,9 +588,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'How many dev runs of one project may work at once in parallel mode, lanes included (each on its own ' +
         'branch, merged back per task). In direct mode it only caps the open lanes.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      basic: true,
       risk: 'careful',
       effect: 'immediate',
-      subgroup: 'parallelism',
+      subgroup: 'cycle',
     },
     'workflow.max_merge_test_runs': {
       label: 'Max merge and test runs',
@@ -576,9 +599,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'How many merge runs and how many test runs of one project may work at once (each). More test runs split ' +
         'the review tasks between them; each takes a run slot, node resources and an account.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      basic: true,
       risk: 'careful',
       effect: 'immediate',
-      subgroup: 'parallelism',
+      subgroup: 'cycle',
     },
     'task_types.design.concurrency': {
       label: 'Parallel design variant runs',
