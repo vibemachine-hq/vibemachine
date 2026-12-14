@@ -2765,7 +2765,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
   );
   await step(
     page,
-    'Run now: every mode, the start dialog with task, node modes/memory and overcommit; Run this task now on a design task (VM-956)',
+    'Run now: the work modes, the start dialog with task, node modes/memory and overcommit; Run this task now on a design task (VM-956, VM-1841)',
     async () => {
       const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
       const shop = projects.items.find((p) => p.slug === 'shop')!;
@@ -2798,6 +2798,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         }),
         task(3, { status: 'ready', type: 'research', title: 'Which payment provider has the lowest fees?' }),
         task(4, { status: 'review', type: 'bug', title: 'Cart badge shows the stale count after login' }),
+        task(5, { status: 'ready', type: 'merge', title: 'Merge: run branch of VM-930 conflicts in checkout.ts' }),
       ];
       const now = new Date().toISOString();
       const starts: Record<string, unknown>[] = [];
@@ -2830,7 +2831,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
                     name: 'steamdeck',
                     status: 'ready',
                     labels: {},
-                    effective_settings: { 'runtime.allowed_modes': ['dev', 'test', 'merge', 'chat', 'terminal'] },
+                    effective_settings: { 'runtime.allowed_modes': ['dev', 'test', 'chat', 'terminal'] },
                     effective_resources: { allocatable: { memory_mb: 12288 } },
                     runs_resources: { requested: { memory_mb: 2048 } },
                     last_heartbeat: { ram: { total_mb: 16384, free_mb: 9216 } },
@@ -2841,13 +2842,13 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
             })
           : r.fallback(),
       );
-      // The preview: a design/research run fits pi5-master only when forced (its allocatable memory is taken).
+      // The preview: a merge/test run fits pi5-master only when forced (its allocatable memory is taken).
       await page.route(`**/api/v1/projects/${shop.id}/runs/preview`, (r) => {
         const body = r.request().postDataJSON() as { mode?: string; task?: string; node?: string; force?: boolean };
         previews.push(body);
         const t = tasks.find((x) => x.key === body.task);
-        const mode = body.mode ?? (t?.type === 'design' || t?.type === 'research' ? t.type : 'dev');
-        if ((mode === 'design' || mode === 'research') && !body.force) {
+        const mode = body.mode ?? (t?.type === 'merge' ? 'merge' : t?.status === 'review' ? 'test' : 'dev');
+        if ((mode === 'merge' || mode === 'test') && !body.force) {
           // A refusal answers 200 with it (VM-1256), like the master.
           return r.fulfill({
             json: {
@@ -2890,7 +2891,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
           json: {
             id: `01JRUNNOWRUN00000000000${String(starts.length).padStart(3, '0')}`,
             project_id: shop.id,
-            mode: (body.mode as string | undefined) ?? 'design',
+            mode: (body.mode as string | undefined) ?? 'dev',
             status: 'queued',
             provider: 'claude',
             model: 'claude-opus-5-5',
@@ -2906,7 +2907,7 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         });
       });
 
-      // Run now ▾ offers every mode and the dialog.
+      // Run now ▾ offers auto, the work modes and the dialog (VM-1841: research and design are task types of dev runs).
       await page.goto(`${base()}/projects/shop/board`);
       const head = page.getByTestId('project-head');
       await head
@@ -2914,36 +2915,41 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .first()
         .click();
       const menu = head.getByRole('menu');
-      for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design', 'Choose task, node…']) {
+      for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Choose task, node…']) {
         await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
       }
+      await expect(menu.getByRole('menuitem', { name: /^(Research|Design)/ })).toHaveCount(0);
       await check(page, w, info, 'vm956-run-now-menu');
       await menu.getByRole('menuitem', { name: /^Choose task, node…/ }).click();
       const dialog = page.getByRole('dialog', { name: 'Start a run' });
       await expect(dialog).toBeVisible();
       const modeSelect = dialog.getByLabel('Mode');
-      await expect(modeSelect.locator('option')).toHaveText(['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design']);
-      // Design: the task picker lists only design tasks; the node list says steamdeck does not take design.
-      await modeSelect.selectOption('design');
+      await expect(modeSelect.locator('option')).toHaveText(['Auto', 'Dev', 'Test', 'Merge']);
+      // Dev: the task picker lists the ready tasks of every type but merge, research and design too.
+      await modeSelect.selectOption('dev');
       await expect(dialog.getByLabel('Task').locator('option')).toHaveText([
         'Any (the agent picks the next one)',
+        `VM-951 · ${tasks[0]!.title}`,
         `VM-952 · ${tasks[1]!.title}`,
+        `VM-953 · ${tasks[2]!.title}`,
       ]);
-      await dialog.getByLabel('Task').selectOption('VM-952');
+      // Merge: the task picker lists only merge tasks; the node list says steamdeck does not take merge.
+      await modeSelect.selectOption('merge');
+      await expect(dialog.getByLabel('Task').locator('option')).toHaveText([
+        'Any (the agent picks the next one)',
+        `VM-955 · ${tasks[4]!.title}`,
+      ]);
+      await dialog.getByLabel('Task').selectOption('VM-955');
       const nodes = dialog.getByTestId('start-run-nodes');
-      await expect(nodes.locator('[data-node="steamdeck"]')).toContainText(
-        'design not allowed · modes: dev, test, merge',
-      );
+      await expect(nodes.locator('[data-node="steamdeck"]')).toContainText('merge not allowed · modes: dev, test');
       await expect(nodes.locator('[data-node="steamdeck"]')).toContainText('10 GB free of 12 GB for runs');
       await expect(nodes.locator('[data-node="steamdeck"]')).toContainText('RAM 7.0 GB / 16 GB used');
-      await expect(nodes.locator('[data-node="pi5-master"]')).toContainText(
-        'modes: dev, test, merge, research, design',
-      );
+      await expect(nodes.locator('[data-node="pi5-master"]')).toContainText('modes: dev, test, merge');
       await expect(nodes.locator('[data-node="pi5-master"]')).toContainText('0 MB free of 6.0 GB for runs');
       await expect(dialog.getByLabel('Node').locator('option')).toHaveText([
         'Auto',
         'pi5-master · 0 MB free of 6.0 GB',
-        'steamdeck · 10 GB free of 12 GB · design not allowed',
+        'steamdeck · 10 GB free of 12 GB · merge not allowed',
       ]);
       // Refused: allocatable memory taken. The owner's overcommit checkbox maps to force, with its warning.
       await expect(dialog.getByRole('alert')).toContainText('not enough allocatable resources');
@@ -2952,15 +2958,15 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await dialog.getByLabel(/overcommit/).check();
       await expect(dialog.getByRole('note')).toContainText('Overcommits pi5-master');
       await expect(dialog.getByRole('note')).toContainText('OOM-killed');
-      await expect(dialog.getByTestId('start-run-mode')).toContainText('forced design');
+      await expect(dialog.getByTestId('start-run-mode')).toContainText('forced merge');
       await expect(dialog.getByRole('button', { name: 'Start run', exact: true })).toBeEnabled();
-      expect(previews.at(-1)).toEqual({ mode: 'design', task: 'VM-952', force: true });
+      expect(previews.at(-1)).toEqual({ mode: 'merge', task: 'VM-955', force: true });
       await check(page, w, info, 'vm956-dialog-overcommit');
       await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(page).toHaveURL(/\/projects\/shop\/runs\/01JRUNNOWRUN00000000000001$/);
-      expect(starts).toEqual([{ mode: 'design', task: 'VM-952', force: true }]);
+      expect(starts).toEqual([{ mode: 'merge', task: 'VM-955', force: true }]);
 
-      // Research with a chosen task and node, no overcommit: the mode switch drops a task of another type.
+      // Test with a chosen task and node: the mode switch drops a task of another mode.
       await page.goto(`${base()}/projects/shop/board`);
       await head
         .getByRole('button', { name: /^Run now/ })
@@ -2970,24 +2976,24 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .getByRole('menu')
         .getByRole('menuitem', { name: /^Choose task, node…/ })
         .click();
-      await modeSelect.selectOption('design');
-      await dialog.getByLabel('Task').selectOption('VM-952');
-      await modeSelect.selectOption('research');
+      await modeSelect.selectOption('merge');
+      await dialog.getByLabel('Task').selectOption('VM-955');
+      await modeSelect.selectOption('test');
       await expect(dialog.getByLabel('Task')).toHaveValue('');
-      await dialog.getByLabel('Task').selectOption('VM-953');
+      await dialog.getByLabel('Task').selectOption('VM-954');
       await dialog.getByLabel(/overcommit/).check();
       await dialog.getByLabel('Node').selectOption('01JN0DE0000000000000000001');
-      await expect(dialog.getByTestId('start-run-mode')).toContainText('forced research');
+      await expect(dialog.getByTestId('start-run-mode')).toContainText('forced test');
       await dialog.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(page).toHaveURL(/\/runs\/01JRUNNOWRUN00000000000002$/);
       expect(starts.at(-1)).toEqual({
-        mode: 'research',
-        task: 'VM-953',
+        mode: 'test',
+        task: 'VM-954',
         node: '01JN0DE0000000000000000001',
         force: true,
       });
 
-      // One click on a menu mode starts right away with that mode (research had no item before).
+      // One click on a menu mode starts right away with that mode.
       await page.goto(`${base()}/projects/shop/board`);
       await head
         .getByRole('button', { name: /^Run now/ })
@@ -2995,20 +3001,25 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
         .click();
       await head
         .getByRole('menu')
-        .getByRole('menuitem', { name: /^Research/ })
+        .getByRole('menuitem', { name: /^Merge/ })
         .click();
       await expect(page).toHaveURL(/\/runs\/01JRUNNOWRUN00000000000003$/);
-      expect(starts.at(-1)).toEqual({ mode: 'research' });
+      expect(starts.at(-1)).toEqual({ mode: 'merge' });
 
-      // Task drawer: Run this task now… on a design task, the mode preselected from the task type.
+      // Task drawer: Run this task now… on a design task: a design task is dev work (VM-1839), Dev preselected.
       await page.goto(`${base()}/projects/shop/board?task=VM-952`);
       const drawer = page.locator('[aria-label="Task details"]');
       await drawer.getByRole('button', { name: 'Run this task now…' }).click();
       const onTask = page.getByRole('dialog', { name: 'Start a run on VM-952' });
-      await expect(onTask.getByLabel('Mode')).toHaveValue('design');
-      await expect(onTask.getByLabel('Mode').locator('option:checked')).toHaveText('Design (from the task)');
+      await expect(onTask.getByLabel('Mode')).toHaveValue('dev');
+      await expect(onTask.getByLabel('Mode').locator('option:checked')).toHaveText('Dev (from the task)');
+      await expect(onTask.getByLabel('Mode').locator('option')).toHaveText([
+        'Auto',
+        'Dev (from the task)',
+        'Test',
+        'Merge',
+      ]);
       await expect(onTask.getByLabel('Task')).toHaveCount(0);
-      await expect(onTask.getByTestId('start-run-nodes')).toContainText('design not allowed');
       await check(page, w, info, 'vm956-drawer-design');
       // The task's own mode is left to the master (no --mode); forced overcommit starts it.
       await onTask.getByLabel(/overcommit/).check();
@@ -3017,17 +3028,17 @@ test('board: start a run from a task and Run now', { tag: '@smoke' }, async ({ p
       await onTask.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(onTask).toBeHidden();
       expect(starts.at(-1)).toEqual({ task: 'VM-952', force: true });
-      // A ready feature task preselects dev; choosing research forces it.
+      // A ready feature task preselects dev; choosing test forces it.
       await page.goto(`${base()}/projects/shop/board?task=VM-951`);
       await drawer.getByRole('button', { name: 'Run this task now…' }).click();
       const onFeature = page.getByRole('dialog', { name: 'Start a run on VM-951' });
       await expect(onFeature.getByLabel('Mode')).toHaveValue('dev');
-      await onFeature.getByLabel('Mode').selectOption('research');
+      await onFeature.getByLabel('Mode').selectOption('test');
       await onFeature.getByLabel(/overcommit/).check();
-      await expect(onFeature.getByTestId('start-run-mode')).toContainText('forced research');
+      await expect(onFeature.getByTestId('start-run-mode')).toContainText('forced test');
       await onFeature.getByRole('button', { name: 'Start run', exact: true }).click();
       await expect(onFeature).toBeHidden();
-      expect(starts.at(-1)).toEqual({ mode: 'research', task: 'VM-951', force: true });
+      expect(starts.at(-1)).toEqual({ mode: 'test', task: 'VM-951', force: true });
     },
   );
   expect(w.problems).toEqual([]);

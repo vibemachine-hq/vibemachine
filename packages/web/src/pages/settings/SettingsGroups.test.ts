@@ -11,6 +11,7 @@ import {
   COLLAPSED_GROUP,
   groupOfKey,
   groupRows,
+  metaLookup,
   splitBySubgroup,
 } from './SettingsGroups.js';
 import { cycleLiveLine, runLengthHint } from './WorkCycle.js';
@@ -104,6 +105,11 @@ describe('How agents work: the Task types block (VM-1841)', () => {
     expect(of('models').filter((p) => /\.(research|design)\./.test(p))).toEqual([]);
     expect(of('models')).toContain('modes.dev.model');
     expect(of('models')).toContain('controller.model');
+    // Record leaves the index does not list take their parent's block, not the untitled rest after Task types.
+    expect(metaLookup()('model_policy.providers.claude.model')?.subgroup).toBe('policy');
+    const leaf = { path: 'model_policy.providers.claude.model', value: 'x', source: 'default', overridden: [] };
+    const split = splitBySubgroup(SETTING_SUBGROUPS.agents!, [...agents.shown, leaf], (p) => metaLookup()(p)?.subgroup);
+    expect(split.map((p) => p.id)).toEqual(['models', 'policy', 'context', 'task_types']);
   });
 });
 

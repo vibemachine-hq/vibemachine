@@ -2282,12 +2282,14 @@ test('settings: prompt builder', async ({ page }, info) => {
       await expect(page.getByText('# Design run').first()).toBeVisible();
       await expect(page.getByTestId('dev-options-note')).toBeVisible();
       await check(page, w, info, 'prompts-design-project');
-      // Runs list: design is a mode of the select; the seeded design run of Sync Music shows.
+      // Runs list (VM-1841): design is no mode of the select any more, but a saved ?mode=design link still filters
+      // the old design runs, and the select shows that mode while it is chosen.
       await page.goto(`${base()}/projects/sync-music/runs`);
       await settle(page);
-      await page.getByLabel('Mode').selectOption('design');
-      await expect(page).toHaveURL(/mode=design/);
+      await expect(page.getByLabel('Mode').locator('option[value="design"]')).toHaveCount(0);
+      await page.goto(`${base()}/projects/sync-music/runs?mode=design`);
       await settle(page);
+      await expect(page.getByLabel('Mode')).toHaveValue('design');
       // A table row on the desktop, a card on the phone.
       await expect(page.getByRole('link', { name: /^design run / }).first()).toBeVisible();
       await check(page, w, info, 'runs-design-filter');

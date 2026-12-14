@@ -5332,3 +5332,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   would never reach a session: reads and writes map `research`/`design` to `dev` (`mcpSessionModes`) and the data
   migration `VM-1903-mcp-modes` rewrites stored rows with one owner notice, instead of dropping the server silently.
   `RUN_MODES` keeps both for the history of older runs.
+- 2026-12-14 (task VM-1841, part 3 of VM-1727): **No screen or CLI list offers research or design as a run mode;
+  their rules are a Task types block in Settings.** Settings › How agents work is split into Models, Model policy,
+  Context limits and Task types (the subgroups VM-1646 introduced, with a note per subgroup in the metadata); the
+  Task types block edits `task_types.research|design`. Run now ▾ / Start a run offer Auto, Dev, Test, Merge, and dev's
+  task picker lists research and design tasks. Choices: the runs list keeps reading `?mode=research|design` (old
+  runs keep their mode; a saved link still works) but the select offers them only while one is chosen; a task's
+  `model_override.research|design` entry is kept on save rather than deleted, since a dev run reads `dev` and the old
+  value does no harm; the prompt builder keeps the two harness tabs — the harness texts still exist — but names them
+  "research tasks" / "design tasks"; `vibem run start --mode research|design` is a usage error with a hint instead
+  of passing them on, while the API still accepts them because the pipeline `agent` step starts `research` runs
+  (moving it to dev runs is VM-1905).

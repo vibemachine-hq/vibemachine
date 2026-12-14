@@ -411,7 +411,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     },
     'task_types.*.max_tasks': {
       subgroup: 'task_types',
-      label: '{1} tasks per run',
+      label: 'Tasks per run ({1})',
       description:
         'How many {1} tasks one dev run may take before it finishes; the next run takes the rest. A dev run that ' +
         'starts with a {1} task takes only {1} tasks.',

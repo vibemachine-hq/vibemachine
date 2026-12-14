@@ -2129,6 +2129,19 @@ the same layer wins. Runs recorded as `research`/`design` read the dev settings 
   with the variant's profile while fewer than `task_types.design.concurrency` variant runs are active (`GET /scheduler`
   `side` lists `design` only while variants run or wait).
 - Runs recorded with mode `research` / `design` keep their mode in history and its rules while they run.
+- **Settings, start and CLI (VM-1841).** No screen offers research or design as a mode. Settings › General › How
+  agents work is split into blocks (Models, Model policy, Context limits, **Task types**); the Task types block edits
+  `task_types.research|design` (write paths, tasks per run, design approval, variants; a note says the guards are
+  under Safety and isolation and the variant runs' concurrency under Work cycle). The prompt builder keeps the
+  research and design harnesses, named "research tasks" / "design tasks", with no options of their own. Run now ▾
+  and the Start a run dialog offer Auto, Dev, Test and Merge; a research or design task preselects Dev and is in
+  Dev's task picker. The runs list's mode filter offers dev, test, merge, controller and chat; a saved
+  `?mode=research|design` link still filters the old runs (the select shows that mode while it is chosen). A task's
+  model override is edited per work mode (`dev` applies to its research/design tasks; an old research/design entry is
+  kept, not offered). `vibem run start --mode research|design` exits 2 with a hint (`<mode> is a task type, not a run
+  mode: … vibem run start --task <KEY> … or --mode dev`); `vibem run ls --mode` still filters old runs by them. The
+  API still accepts `mode: research|design` on `POST /projects/:id/runs` from older clients and the pipeline `agent`
+  step (a legacy run of that mode with the dev settings).
 The rest of this section describes side runs as they were; where it says "side run", read "a dev run of research or
 design work" for the rules above, and for `modes.research|design.<key>` read `task_types.<kind>.<key>` (the keys that
 moved) or the dev setting (the rest).

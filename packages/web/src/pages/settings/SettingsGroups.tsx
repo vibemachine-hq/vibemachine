@@ -19,6 +19,7 @@ import {
   settingMeta,
   settingsIndex,
   type SettingGroup,
+  type SettingMeta,
 } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -141,17 +142,13 @@ export function groupOfKey(path: string): SettingGroup | undefined {
 }
 
 /**
- * Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. The collapsed
- * Advanced group always lists all its rows: its section is closed instead (VM-1731).
+ * A row's metadata: its own, else its nearest indexed parent's (record leaves such as `notifications.routes.x.y` or
+ * `model_policy.providers.claude.model` — their group and subgroup too, VM-1841).
  */
-export function groupRows(
-  rows: readonly ConfigRow[],
-  advanced: boolean,
-): { group: SettingGroup; shown: ConfigRow[]; hidden: number }[] {
+export function metaLookup(): (path: string) => SettingMeta | undefined {
   const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
-  const metaOf = (path: string) => {
+  return (path) => {
     if (meta.has(path)) return meta.get(path);
-    // Record leaves (`notifications.routes.x.y`) take their nearest indexed parent.
     const parts = path.split('.');
     for (let i = parts.length - 1; i > 0; i--) {
       const m = meta.get(parts.slice(0, i).join('.'));
@@ -159,6 +156,17 @@ export function groupRows(
     }
     return undefined;
   };
+}
+
+/**
+ * Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. The collapsed
+ * Advanced group always lists all its rows: its section is closed instead (VM-1731).
+ */
+export function groupRows(
+  rows: readonly ConfigRow[],
+  advanced: boolean,
+): { group: SettingGroup; shown: ConfigRow[]; hidden: number }[] {
+  const metaOf = metaLookup();
   const by = new Map<SettingGroup, { shown: ConfigRow[]; hidden: number }>();
   for (const r of rows) {
     const m = metaOf(r.path);
@@ -319,7 +327,7 @@ export function SettingsGroups({
       hints={allHints}
     />
   );
-  const metaByPath = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const metaByPath = metaLookup();
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -477,7 +485,7 @@ export function SettingsGroups({
                 <Subgroups
                   subgroups={SETTING_SUBGROUPS[group]}
                   list={list}
-                  subgroupOf={(path) => metaByPath.get(path)?.subgroup}
+                  subgroupOf={(path) => metaByPath(path)?.subgroup}
                   notes={subgroupNotes}
                   table={table}
                 />
