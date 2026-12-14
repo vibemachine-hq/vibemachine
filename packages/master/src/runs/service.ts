@@ -235,6 +235,11 @@ export interface RunServiceOptions {
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /**
+   * Limit pacing (VM-1809, model policy input): why the project's runs are paced near an account window's limit
+   * (`limits.pacing` on), else null.
+   */
+  pacing?: (project: Project) => string | null;
+  /**
    * Writes the refresh summary of a controller session before it is ended for a fresh one (task 78,
    * RunSummaries.refresh). Errors are logged; the refresh goes on.
    */
@@ -866,6 +871,7 @@ export class RunService {
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
         profile: runProfile,
         budgetPct: this.opts.budgetPct?.(project, config) ?? null,
+        pacing: this.opts.pacing?.(project) ?? null,
         ...(this.opts.limitFallback
           ? { fallbackAllowed: (provider: Provider) => this.opts.limitFallback!(project, provider) }
           : {}),

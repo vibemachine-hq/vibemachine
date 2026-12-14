@@ -27,6 +27,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { explainChoice, rankAccounts } from './strategy.js';
+import { accountPacing, type LimitPacing } from './pacing.js';
 import type { SecretVault } from '../secrets/vault.js';
 
 /** How long an account stays `limited` when the provider did not say when the window resets. */
@@ -788,6 +789,26 @@ export class AccountService {
       }
     }
     return { in_flight_usd, queue_usd, queue_tasks, run_usd };
+  }
+
+  /**
+   * Limit pacing (VM-1809): the tight window when every account the project's dev runs may use (its dev provider's,
+   * enabled, not invalid, serving dev runs) is either limited or forecast to run out before its window resets
+   * ({@link accountPacing}); null when one of them has room to last (an API-key account always has) or none is tight.
+   * The caller checks `limits.pacing`.
+   */
+  pacing(projectId: string): LimitPacing | null {
+    const now = this.now();
+    const provider = this.providerFor(projectId, 'dev');
+    let first: LimitPacing | null = null;
+    for (const a of this.forProject(projectId, provider)) {
+      if (a.enabled === false || a.state === 'invalid' || !this.servesMode(a, 'dev')) continue;
+      if (accountLimitedUntil(a, now)) continue;
+      const p = accountPacing(a, now);
+      if (!p) return null;
+      first ??= p;
+    }
+    return first;
   }
 
   /**

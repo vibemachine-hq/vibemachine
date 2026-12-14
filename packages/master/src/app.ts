@@ -2031,6 +2031,20 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
+  // Limit pacing (VM-1809): why a project's dev runs are paced near an account window's limit, with `limits.pacing` on.
+  const pacingHold =
+    db && accountService
+      ? (projectId: string): string | null => {
+          const project = db.repos.projects.get(projectId);
+          if (!project) return null;
+          const on = resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            project: (project.config_overrides ?? {}) as ConfigOverrides,
+          }).config.limits.pacing;
+          return on ? (accountService.pacing(projectId)?.reason ?? null) : null;
+        }
+      : undefined;
+  const pacingOpt = pacingHold ? { pacingHold } : {};
   if (accountService) {
     // Usage window counters summed again from the usage buckets at start (VM-1163): heals a counter that lost usage.
     app.addHook('onReady', async () => {
@@ -2541,7 +2555,7 @@ export async function buildApp({
           }).config,
         // Why a lane run would find nothing (VM-505): the same selection its `vibem next` uses.
         idleReason: (lane): string | null => {
-          const next: { task: unknown; reason?: string } = new TaskService({ db, laneScope }).next(
+          const next: { task: unknown; reason?: string } = new TaskService({ db, laneScope, ...pacingOpt }).next(
             lane.project_id,
             'dev',
             {
@@ -2736,7 +2750,14 @@ export async function buildApp({
             }
           : {}),
         selectMode: (project, config) =>
-          selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+          selectMode(
+            { repos: db.repos, tasks: new TaskService({ db, ...pacingOpt }) },
+            project.id,
+            config,
+            null,
+            now(),
+          ),
+        ...(pacingHold ? { pacing: (project: Project) => pacingHold(project.id) } : {}),
         ...(limitPolicy
           ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
           : {}),
@@ -2901,7 +2922,7 @@ export async function buildApp({
           ...(deviceService ? { devices: deviceService } : {}),
           // The run's task in its prompt, as `vibem next` would answer the run (task 46).
           nextTask: (projectId, mode, runId) =>
-            new TaskService({ db, laneScope, pausedLanes }).next(projectId, mode, { runId }),
+            new TaskService({ db, laneScope, pausedLanes, ...pacingOpt }).next(projectId, mode, { runId }),
           // A merge run's task (VM-195) and a dev run's first one while the cycle has room (VM-1606) are started when the run
           // is dispatched, held by the run.
           startTask: (task, run) =>
@@ -3075,17 +3096,21 @@ export async function buildApp({
             lanes: {
               open: (projectId: string) => laneService.openLanes(projectId),
               hasDevWork: (projectId: string, lane: string | null) =>
-                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane }).task !== null,
+                new TaskService({ db, laneScope, ...pacingOpt }).next(projectId, 'dev', { lane }).task !== null,
               whyIdle: (projectId: string, lane: string | null) =>
-                new TaskService({ db, laneScope }).next(projectId, 'dev', { lane, explain: true }).reason ?? null,
+                new TaskService({ db, laneScope, ...pacingOpt }).next(projectId, 'dev', { lane, explain: true })
+                  .reason ?? null,
             },
           }
         : {}),
       selectMode: (project, config) =>
-        selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+        selectMode({ repos: db.repos, tasks: new TaskService({ db, ...pacingOpt }) }, project.id, config, null, now()),
       // Run profiles (VM-1912): a ready task whose profile no active run has gets a dev run of its own.
       profileTask: (project: Project, lane: string | null, except: ReadonlySet<string>) => {
-        const task = new TaskService({ db, laneScope }).next(project.id, 'dev', { lane, profile: { except } }).task;
+        const task = new TaskService({ db, laneScope, ...pacingOpt }).next(project.id, 'dev', {
+          lane,
+          profile: { except },
+        }).task;
         if (!task) return null;
         const own = lane ? (db.repos.lanes.get(lane) ?? null) : null;
         const profile = runProfileKey(effectiveRunProfile(task, own));
@@ -3097,8 +3122,15 @@ export async function buildApp({
       deviceTask: (project, lane, mode) => {
         // Test sessions (VM-502): a review task that requires hardware a ready node can give now.
         if (mode === 'test')
-          return new TaskService({ db, laneScope }).next(project.id, 'test', { hardware: true }).task?.key ?? null;
-        const next = new TaskService({ db, laneScope }).next(project.id, 'dev', lane === undefined ? {} : { lane });
+          return (
+            new TaskService({ db, laneScope, ...pacingOpt }).next(project.id, 'test', { hardware: true }).task?.key ??
+            null
+          );
+        const next = new TaskService({ db, laneScope, ...pacingOpt }).next(
+          project.id,
+          'dev',
+          lane === undefined ? {} : { lane },
+        );
         return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
           ? next.task.key
           : null;
@@ -3108,7 +3140,10 @@ export async function buildApp({
       // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait — ones a test run can take
       // (VM-1540: not those behind a held merge or a pending dependency).
       testBacklog: (projectId: string) =>
-        Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
+        Math.min(
+          unclaimedReview(db.repos, projectId),
+          new TaskService({ db, laneScope, ...pacingOpt }).testableCount(projectId),
+        ),
       // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `task_types.design.concurrency`.
       variantRuns: (project) =>
         (['queued', 'starting', 'running', 'idle'] as const)
@@ -3136,6 +3171,7 @@ export async function buildApp({
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
       ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
+      ...(accountService ? { pacing: (project: Project) => accountService.pacing(project.id)?.reason ?? null } : {}),
       pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
       // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
@@ -3172,7 +3208,7 @@ export async function buildApp({
       // Side modes that cannot start (task VM-770): one `health` item per project and mode and episode.
       sideStuck: {
         raise: (project, mode, reason, since) => {
-          const tasks = new TaskService({ db, laneScope });
+          const tasks = new TaskService({ db, laneScope, ...pacingOpt });
           // Research and design tasks have their own type rules (VM-1840): the mode names the type.
           const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
@@ -3241,7 +3277,7 @@ export async function buildApp({
       },
       // Work held back by a subtask whose mode cannot run is not "no work" (task VM-770).
       blockedParents: (project, lane) =>
-        new TaskService({ db, laneScope })
+        new TaskService({ db, laneScope, ...pacingOpt })
           .blockedParents(project.id, lane)
           .map((b) => ({ parent: b.parent.key, subtasks: b.subtasks.map((c) => ({ key: c.task.key, mode: c.mode })) })),
       modeNowhere: (mode) => {
@@ -4148,6 +4184,7 @@ export async function buildApp({
           },
           laneScope,
           pausedLanes,
+          ...pacingOpt,
           // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
           // the transaction, never failing the change.
           ...(runService

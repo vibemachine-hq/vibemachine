@@ -1571,7 +1571,8 @@ login; the account is usable only on the nodes in `nodes[]`). Implemented in tas
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
 controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id` (`system`
-= written by VibeMachine, e.g. a generated run summary; task 301).
+= written by VibeMachine, e.g. a generated run summary; task 301). `run_summary` entries are the summaries of
+controller sessions and chats only: dev, test, merge, research and design runs keep theirs on the run (VM-1925, below).
 - `decision` = ADR (what, why, alternatives, who).
 - **Current, superseded, stale** (task VM-1595). Run prompts (relevant memory, the controller's "Recent decisions")
   and default lists hold only *current* entries. *Superseded* = replaced by a newer entry (`superseded_by`). *Stale* =
@@ -1650,6 +1651,7 @@ sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/ch
 limits:
   on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
+  pacing: true                   # near a window's limit: one dev run, L tasks wait, cheapest cell for S/merge/test (VM-1809)
   # which account a run gets is the account's priority, then headroom (§9, VM-1728); account_order, account_strategy,
   # accounts.<mode> and reserved_accounts migrate away with a notice
 budget: { daily_usd: null, per_run_usd: null }
@@ -3023,8 +3025,17 @@ event's `data.placement`.
   projects whose dev runs may use the account, each at its expected cost by size: the median of the project's last dev
   runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
   `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
-  without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
-  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  without a capacity estimate or a reported utilization. **Limit pacing (VM-1809, `limits.pacing`, on by default, per
+  project):** a subscription window is *tight* when its forecast at the current pace (the Usage page's `forecast`)
+  runs out before its reset. While every account the project's dev runs may use (its dev provider's, enabled, not
+  invalid, serving dev runs; one at its limit is the limit policy's and not counted) is tight — an API-key account or
+  one window with room lifts it — (1) the scheduler starts one dev run at a time for the project (refusal `limit
+  pacing: <account> 5h window runs out about <time>, before its reset at <time>: one dev run at a time`), (2) dev runs
+  take no L task until the reset (`tasks/next` explains `<key> (size L) waits for the window's reset: limit pacing:
+  …`; a run's own task is not taken away) and (3) merge and test runs and dev runs of an S task take the cheapest
+  model (by price) among the provider's `models.dev|test|merge` cells when it is cheaper than the rules' choice; a
+  lane model, run profile or task `model_override` still wins and the provider never changes (that is the limit
+  fallback's). The run's `model_reason` says `limit pacing: …: the cheapest cell models.<row>.<provider>`. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
   window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
   one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
   (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the
@@ -4553,7 +4564,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
 - Usage-limit text detection must not match the agent's own summary text.
 - Keep only the newest N transcripts per mode; delete provider session files the platform created.
 - Every run ends with a summary (`vibem summary`) and handoffs on the tasks it leaves unfinished; when it does not,
-  the master writes both from the run's transcript tail after the run, without a model call (task 54). The
+  the master writes both from the run's transcript tail after the run, without a model call (task 54). **Where it is
+  kept (VM-1925, VM-1762):** a dev, test, merge, research or design run's summary is stored on the run (`runs.summary`;
+  a rewrite replaces it): `GET /runs/:id` carries it (run lists leave it out), the run page shows it above the
+  transcript, `vibem run show` prints it, and the next run of the mode gets the newest earlier one of the project as
+  "Last <mode> run summary" (pipeline agent steps' runs excluded). Controller sessions and chats keep memory
+  `run_summary` (the next session starts from it). A data migration (`VM-1925-run-summaries`) moved the worker runs'
+  summaries from memory onto their runs, deleted those entries and left one notice. The
   automatic handoff (task VM-170) has the end reason, the run branch per repo, the run's commits that name the task
   (SHA + subject; else the run's last 10), the files changed (the node's `run.exit` changed paths, else the files the
   transcript shows edited), the gate state as far as the transcript tells (the last command running a `gate` script:

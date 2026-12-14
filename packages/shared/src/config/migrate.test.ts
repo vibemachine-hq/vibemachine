@@ -895,6 +895,6 @@ describe('account choice from account priority only (VM-1728)', () => {
     // A patch is migrated before it is validated: the keys never reach the stored config.
     expect(validateConfigOverrides({ limits: { account_strategy: 'order' } }).ok).toBe(true);
     const { config } = resolveConfig({ global: { limits: { account_order: ['x'], on_limit: 'ask' } } as never });
-    expect(config.limits).toEqual({ on_limit: 'ask', wait: DEFAULT_CONFIG.limits.wait });
+    expect(config.limits).toEqual({ on_limit: 'ask', wait: DEFAULT_CONFIG.limits.wait, pacing: true });
   });
 });

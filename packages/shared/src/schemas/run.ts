@@ -830,6 +830,11 @@ export const Run = named(
     pipeline_step: RunPipelineStep.nullable().optional(),
     /** Its verdict (`vibem verdict`); null until it gives one. */
     verdict: RunVerdict.nullable().optional(),
+    /**
+     * The run's summary (VM-1925: `vibem summary` or the one VibeMachine generated) of a dev, test, merge, research or
+     * design run; only `GET /runs/:id` carries it (lists leave it out). Controller and chat summaries are memory.
+     */
+    summary: z.string().nullable().optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );

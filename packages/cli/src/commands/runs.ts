@@ -684,7 +684,19 @@ export const runCommands: Command[] = [
                 `${permissionOverrides(r.stamps.permissions)} (vibem permissions show --run ${r.id})`
               : undefined,
           ],
-        ]),
+        ]).concat(
+          // A worker run's summary lives on the run (VM-1925): printed in full after the details.
+          r.summary?.trim()
+            ? [
+                '',
+                'summary:',
+                ...r.summary
+                  .trim()
+                  .split('\n')
+                  .map((l) => `  ${l}`),
+              ]
+            : [],
+        ),
       );
     },
   },

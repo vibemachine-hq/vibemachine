@@ -40,6 +40,7 @@ import {
 import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../integrations/mcp-modes-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
+import { migrateRunSummaries, RUN_SUMMARIES_MIGRATION_ID, runSummariesNeeded } from '../runs/summary-migration.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -192,6 +193,17 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: aiRunModesNeeded,
     up: (db) => {
       migrateAiRunModes(db);
+    },
+  },
+  {
+    // VM-1925 (VM-1762): worker runs keep their summary on the run; the ones in memory move there, with one notice.
+    id: RUN_SUMMARIES_MIGRATION_ID,
+    title: 'Run summaries of dev, test, merge, research and design runs move from memory onto their runs',
+    infrastructure: false,
+    tables: ['memories', 'runs'],
+    needed: runSummariesNeeded,
+    up: (db) => {
+      migrateRunSummaries(db);
     },
   },
 ];

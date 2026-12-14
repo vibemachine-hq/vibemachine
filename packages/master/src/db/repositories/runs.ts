@@ -18,15 +18,19 @@ export type RunRecord = Run;
 
 export const EMPTY_USAGE: Usage = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 };
 
-type RunRow = Omit<RunRecord, 'stamps'> & { stamps: Partial<RunStamps>; stop_requested?: string | null };
+type RunRow = Omit<RunRecord, 'stamps' | 'summary'> & {
+  stamps: Partial<RunStamps>;
+  stop_requested?: string | null;
+  summary?: string | null;
+};
 
 /**
  * Runs stored before version stamping (task 156) have `{}`: every stamp unknown. The internal `stop_requested`
- * (VM-1456) is not part of the API shape.
+ * (VM-1456) and the run's `summary` (VM-1925, read by {@link summary}) are not part of the list shape.
  */
 const withStamps = <T extends RunRow | undefined>(row: T): T extends RunRow ? RunRecord : undefined => {
   if (!row) return undefined as never;
-  const { stop_requested: _internal, ...run } = row;
+  const { stop_requested: _internal, summary: _summary, ...run } = row;
   return { ...run, stamps: { ...EMPTY_RUN_STAMPS, ...row.stamps } } as never;
 };
 
@@ -203,6 +207,15 @@ export function runRepository({ db, newId, now }: RepoContext) {
           .returning()
           .get(),
       );
+    },
+
+    /** A worker run's summary (VM-1925), null when it has none; set without a version bump. */
+    summary(id: string): string | null {
+      return db.select({ s: runs.summary }).from(runs).where(eq(runs.id, id)).get()?.s ?? null;
+    },
+
+    setSummary(id: string, text: string | null): void {
+      db.update(runs).set({ summary: text }).where(eq(runs.id, id)).run();
     },
 
     /** The pending stop request's reason (VM-1456), null when none; set and cleared without a version bump. */

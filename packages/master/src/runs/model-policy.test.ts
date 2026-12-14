@@ -379,3 +379,46 @@ describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, 
     expect(c.waiting).toBeUndefined();
   });
 });
+
+describe('limit pacing takes the cheapest cell (VM-1809)', () => {
+  const why = 'limit pacing: claude-a 5h window runs out about 16:26Z';
+  const haikuMerge = withConfig({
+    models: {
+      ...DEFAULT_CONFIG.models,
+      merge: { ...DEFAULT_CONFIG.models.merge, claude: { model: 'claude-haiku-5-5', effort: 'low' } },
+    },
+  });
+
+  it('a dev run of an S task takes the cheapest of the dev, test and merge cells; M and L keep the dev cell', () => {
+    const noRules = withConfig({ model_policy: { rules: [] } });
+    const s = choose({ mode: 'dev', config: noRules, task: task({ size: 'S' }), pacing: why });
+    expect(s).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' });
+    expect(s.reason).toBe(`${why}: the cheapest cell models.test.claude (instead of model table (dev, claude))`);
+    for (const size of ['M', 'L'] as const) {
+      expect(choose({ mode: 'dev', config: noRules, task: task({ size }), pacing: why }).model).toBe('claude-opus-5-5');
+    }
+    expect(choose({ mode: 'dev', config: noRules, task: task({ size: 'S' }) }).model).toBe('claude-opus-5-5');
+    // The default size-S rule already chose Sonnet: nothing cheaper, the rule's choice stays.
+    const rule = choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task({ size: 'S' }), pacing: why });
+    expect(rule).toMatchObject({ model: 'claude-sonnet-5-5', effort: 'medium' });
+    expect(rule.reason).toMatch(/^size S: cheaper model/);
+  });
+
+  it('merge and test runs take a cheaper cell when there is one; the same model is left as it was', () => {
+    expect(choose({ mode: 'test', config: haikuMerge, pacing: why })).toMatchObject({
+      model: 'claude-haiku-5-5',
+      reason: `${why}: the cheapest cell models.merge.claude (instead of model table (test, claude))`,
+    });
+    const merge = choose({ mode: 'merge', config: DEFAULT_CONFIG, pacing: why });
+    expect(merge).toMatchObject({ model: 'claude-sonnet-5-5', reason: 'model table (merge, claude)' });
+  });
+
+  it('a task override still wins; unpriced models (codex) are never switched; sessions are not paced', () => {
+    const over = task({ size: 'S', model_override: { dev: 'claude-opus-5-5' } });
+    expect(choose({ mode: 'dev', config: DEFAULT_CONFIG, task: over, pacing: why }).model).toBe('claude-opus-5-5');
+    expect(choose({ mode: 'test', provider: 'codex', config: haikuMerge, pacing: why }).model).toBe('gpt-6-luna');
+    expect(choose({ mode: 'dev', session: 'controller', config: haikuMerge, pacing: why }).reason).not.toContain(
+      'pacing',
+    );
+  });
+});

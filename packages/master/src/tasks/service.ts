@@ -162,6 +162,11 @@ export interface TaskServiceOptions {
    * null when none. A merge run that finds no ready merge task gets it in the reason of its `next`.
    */
   pausedLanes?: (projectId: string) => string | null;
+  /**
+   * Limit pacing (VM-1809): why the project's dev runs are paced (every account they may use is forecast to run out
+   * before its window resets, `limits.pacing` on), else null. Dev runs then take no L task until the reset.
+   */
+  pacingHold?: (projectId: string) => string | null;
   /** Called after a task's status changed or it was deleted (lanes close when their task set is finished, task 474). */
   taskSettled?: (projectId: string, actor: string) => void;
   /**
@@ -727,8 +732,13 @@ export class TaskService {
         ? key !== null && !wantProfile.except.has(key)
         : key === wantProfile;
     };
+    // Limit pacing (VM-1809): near an account window's limit an L task waits for the reset (asked once per select).
+    let pacedBy: string | null | undefined;
+    const pacing = () => (pacedBy === undefined ? (pacedBy = this.opts.pacingHold?.(projectId) ?? null) : pacedBy);
+    const pacedOut = (t: Task) => mode === 'dev' && t.size === 'L' && pacing() !== null;
     // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
     const actionable = (t: Task) =>
+      !pacedOut(t) &&
       profileOk(t) &&
       (!testScope || testScope(t)) &&
       !filedLater(t) &&
@@ -745,6 +755,7 @@ export class TaskService {
       (!parallel || parallel(t) === null);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
+      if (pacedOut(t)) return `${t.key} (size L) waits for the window's reset: ${pacing()}`;
       if (!profileOk(t)) {
         const key = profileOf(t);
         return key === null

@@ -176,3 +176,38 @@ describe('window outlook (VM-1808)', () => {
     expect(plain.accounts[0]!.windows[0]).not.toHaveProperty('outlook');
   });
 });
+
+describe('limit pacing: which windows are tight (VM-1809)', () => {
+  it('a window forecast to run out before its reset paces the project; one with room to last does not', () => {
+    const a = account('claude-a');
+    window(a.id, 0.5, 5); // 4 h in at 50 %: runs out in 4 h, the reset is in 1 h
+    expect(svc.pacing(project.id)).toBeNull();
+    window(a.id, 0.9, 9); // 4 h in at 90 %: runs out in about 27 minutes
+    const p = svc.pacing(project.id)!;
+    expect(p).toMatchObject({ account: 'claude-a', window: 'five_hour', resets_at: iso(NOW + H) });
+    expect(Date.parse(p.exhaust_at)).toBeCloseTo(NOW + (0.1 * 4 * H) / 0.9, -4);
+    expect(p.reason).toBe(
+      'limit pacing: claude-a 5h window runs out about 2026-12-10 16:26Z, before its reset at 2026-12-10 17:00Z',
+    );
+  });
+
+  it('paces only while every usable account is tight: a second account with room, or an API key, lifts it', () => {
+    const a = account('claude-a');
+    window(a.id, 0.9, 9);
+    const b = account('claude-b');
+    window(b.id, 0.2, 2);
+    expect(svc.pacing(project.id)).toBeNull();
+    window(b.id, 0.95, 9.5);
+    expect(svc.pacing(project.id)?.account).toBe('claude-a');
+    // An account at its limit is the limit policy's, not pacing's: the other one decides.
+    mdb.repos.accounts.update(a.id, { state: 'limited', limited_until: iso(NOW + H) } as never);
+    expect(svc.pacing(project.id)?.account).toBe('claude-b');
+    // Switched off by the owner: not counted.
+    svc.update(svc.load(b.id), { enabled: false }, 'owner');
+    expect(svc.pacing(project.id)).toBeNull();
+    vault.put({ name: 'ANTHROPIC_KEY', value: 'sk-ant-api03-abcdef' }); // secret-scan: allow (fake)
+    svc.update(svc.load(b.id), { enabled: true }, 'owner');
+    svc.create({ provider: 'claude', name: 'claude-api', kind: 'api_key', secret: 'ANTHROPIC_KEY' }, 'owner');
+    expect(svc.pacing(project.id)).toBeNull();
+  });
+});
