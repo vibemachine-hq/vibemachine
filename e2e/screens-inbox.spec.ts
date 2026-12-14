@@ -2461,13 +2461,16 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
     'inbox: the weekly project report has done, next, stuck, spend, decisions and UI shots; Read closes it (VM-1778)',
     async () => {
       const w = watch(page);
-      const items = (
-        await api<{ items: (Item & { type: string; title: string; urgency: string; options: { key: string }[] })[] }>(
-          page,
-          '/inbox?status=open&type=report',
-        )
-      ).items;
-      // Built by the master's own code for Sync Music (scripts/seed-ui.mjs).
+      // Built by the master's own code for Sync Music (scripts/seed-ui.mjs). Only Sync Music's: on a report day after
+      // the report time (default Monday 09:00) the master's minute tick files the other seeded projects' reports too
+      // (VM-1941: the step failed with 2+ open reports when the tick had run before it).
+      const musicReports = async () =>
+        (
+          await api<{
+            items: (Item & { type: string; title: string; urgency: string; options: { key: string }[] })[];
+          }>(page, '/inbox?status=open&type=report')
+        ).items.filter((i) => i.title.startsWith('Weekly report: Sync Music'));
+      const items = await musicReports();
       expect(items).toHaveLength(1);
       const report = items[0]!;
       expect(report).toMatchObject({ urgency: 'low', options: [{ key: 'read' }] });
@@ -2491,9 +2494,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
         .locator('visible=true')
         .first()
         .click();
-      await expect
-        .poll(async () => (await api<{ items: unknown[] }>(page, '/inbox?status=open&type=report')).items.length)
-        .toBe(0);
+      await expect.poll(async () => (await musicReports()).length).toBe(0);
     },
   );
   await part(page, 'inbox: stale items are marked and cleared with one click (VM-934)', async () => {
