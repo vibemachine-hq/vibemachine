@@ -41,6 +41,11 @@ import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../inte
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
 import { migrateRunSummaries, RUN_SUMMARIES_MIGRATION_ID, runSummariesNeeded } from '../runs/summary-migration.js';
+import {
+  migrateVerificationLevel,
+  VERIFICATION_LEVEL_MIGRATION_ID,
+  verificationLevelNeeded,
+} from '../config/verification-level-migration.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -204,6 +209,18 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: runSummariesNeeded,
     up: (db) => {
       migrateRunSummaries(db);
+    },
+  },
+  {
+    // VM-1756: the verification keys of every stored layer move to its nearest verification level, with one notice.
+    // Once, not on every read: the keys stay valid as the level's exceptions.
+    id: VERIFICATION_LEVEL_MIGRATION_ID,
+    title: 'Verification settings become a verification level (quick, standard or thorough)',
+    infrastructure: false,
+    tables: ['config', 'projects'],
+    needed: verificationLevelNeeded,
+    up: (db) => {
+      migrateVerificationLevel(db);
     },
   },
 ];

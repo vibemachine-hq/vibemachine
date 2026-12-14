@@ -163,6 +163,10 @@ export const CONFIG_SHAPE: ConfigShape = {
   "cycle": {
     "max_hours": true
   },
+  "verification": {
+    "level": true,
+    "paths": true
+  },
   "require_test_verification": true,
   "merge": {
     "pre_gate": {
@@ -545,6 +549,9 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "activity": {
     "retention_days": true
+  },
+  "memory": {
+    "fact_review_days": true
   },
   "trash": {
     "retention_days": true

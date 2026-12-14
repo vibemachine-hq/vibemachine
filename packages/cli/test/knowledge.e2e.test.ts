@@ -7,7 +7,8 @@ import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
 beforeEach(async () => {
-  m = await startTestMaster();
+  // Facts age against the real clock (VM-1764): entries are stamped now, not on the fixed test date.
+  m = await startTestMaster({ clockStart: Date.now() });
   await vibem(['project', 'new', 'Know Proj']);
 });
 afterEach(async () => {

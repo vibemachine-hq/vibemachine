@@ -204,6 +204,7 @@ import { InboxService } from './inbox/index.js';
 import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
 import { sweepStaleMemory } from './memory/stale.js';
+import { MEMORY_REVIEW_CHECK_MS, MemoryReviewNotices } from './memory/review.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
@@ -1677,6 +1678,42 @@ export async function buildApp({
       gcTimer.unref();
     });
     app.addHook('onClose', async () => clearTimeout(gcTimer));
+    if (schedulerEnabled) {
+      // Weekly fact review (VM-1764): hourly check (first 10 min after the start); one notice per project per week.
+      const reviews = new MemoryReviewNotices({
+        repos: db.repos,
+        memory: new MemoryService({ db, now, ...(bus ? { events: bus } : {}) }),
+        now,
+        ...(bus ? { events: bus } : {}),
+        uiUrl: () => {
+          try {
+            return (
+              resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.notifications
+                .ui_url ?? null
+            );
+          } catch {
+            return null;
+          }
+        },
+      });
+      let reviewTimer: NodeJS.Timeout | undefined;
+      const reviewTick = () => {
+        try {
+          reviews.tick();
+        } catch (err) {
+          app.log.warn({ err }, 'memory review notices failed');
+        }
+      };
+      app.addHook('onReady', async () => {
+        reviewTimer = setTimeout(() => {
+          reviewTick();
+          reviewTimer = setInterval(reviewTick, MEMORY_REVIEW_CHECK_MS);
+          reviewTimer.unref();
+        }, 10 * 60_000);
+        reviewTimer.unref();
+      });
+      app.addHook('onClose', async () => clearTimeout(reviewTimer));
+    }
     if (backups) {
       jobs.register('backup', backups.runner());
       // Scheduled backups (task VM-6): checked hourly (first 10 min after the start) against the newest backup's age,
@@ -4523,6 +4560,13 @@ export async function buildApp({
             ...(laneService ? { lanes: laneService } : {}),
             // Per-task merge on review (VM-1603).
             ...(runMerges ? { merges: runMerges } : {}),
+            // Checks by touched path (VM-1745): the run's shell commands from its transcript.
+            ...(transcriptService
+              ? {
+                  transcripts: (runId: string, opts: Parameters<TranscriptService['read']>[1]) =>
+                    transcriptService.read(runId, opts),
+                }
+              : {}),
           },
           taskService,
           inbox,

@@ -22,6 +22,8 @@ import {
   DEV_VERIFICATION,
   WORKFLOW_MODES,
   TEST_VERIFICATION,
+  VERIFICATION_KEYS,
+  VERIFICATION_LEVELS,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -170,8 +172,15 @@ export const SETTING_SUBGROUPS: Partial<
       title: 'Cycle',
       first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
     },
-    { id: 'tests', title: 'Tests' },
-    { id: 'dev', title: 'Dev' },
+    // VM-1756: the verification level leads; the verification keys below it show only as its exceptions.
+    {
+      id: 'tests',
+      title: 'Verification',
+      first: ['verification.level', 'verification.paths', ...VERIFICATION_KEYS],
+      note:
+        'The level sets how strictly dev and test runs check work. The settings below it are exceptions a layer ' +
+        'sets; they win over the level.',
+    },
     { id: 'parallelism', title: 'Parallelism' },
     { id: 'time', title: 'Time' },
     { id: 'review', title: 'Review and merge' },
@@ -512,6 +521,48 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
       subgroup: 'cycle',
     },
+    'verification.level': {
+      label: 'Verification level',
+      description:
+        'How strictly work is checked. quick = dev runs check only what the task touched (typecheck, lint, the ' +
+        'tests it added), no browser checks in dev runs, a test pass verifies its queue only and writes no tests; ' +
+        'standard = dev runs also run the tests covering what they touched and check changed pages in a browser, a ' +
+        'test pass also runs the full suites; thorough = dev runs also run the full quality gate including e2e ' +
+        'before each task goes to review. Settings shows only the level and the verification settings a layer sets ' +
+        'as exceptions, which win over the level (Show all verification settings lists every one). The path map and ' +
+        "a task's own verification checks add to it.",
+      control: {
+        kind: 'select',
+        options: VERIFICATION_LEVELS,
+        labels: { quick: 'Quick', standard: 'Standard', thorough: 'Thorough' },
+        hints: {
+          quick: 'Only what the task touched; test passes verify their queue.',
+          standard: 'Also the covering tests and browser checks; test passes run the full suites.',
+          thorough: 'Also the full quality gate with e2e before each review.',
+        },
+      },
+      basic: true,
+      risk: 'careful',
+      effect: 'next_run',
+      related: ['prompt_builder.dev.verification', 'prompt_builder.test.verification', 'require_test_verification'],
+      subgroup: 'tests',
+    },
+    'verification.paths': {
+      label: 'Checks by touched path',
+      description:
+        'Which checks a change needs by the paths it touches, on top of the level: a list of ' +
+        '{paths: [globs], commands: [unit commands], e2e: [specs]}. Paths are files, directories ending in / or ' +
+        'globs (* within a folder, ** across folders). Dev runs see the map and run the commands of what they ' +
+        'touched before review; the review answer names the commands the run log does not show; test runs get ' +
+        'the commands and e2e specs of the tasks they verify. Empty = no extra checks.',
+      control: json,
+      example:
+        '[{"paths": ["packages/shared/src/config/**"], "commands": ["pnpm vitest run packages/shared/src/config"], ' +
+        '"e2e": ["e2e/screens-settings.spec.ts"]}]',
+      effect: 'next_run',
+      related: ['verification.level'],
+      subgroup: 'tests',
+    },
     require_test_verification: {
       label: 'Tasks need a test run to be done',
       description:
@@ -559,7 +610,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'run them, including the specs the dev handoffs name.',
       control: sel(DEV_VERIFICATION),
       related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
-      subgroup: 'dev',
+      subgroup: 'tests',
     },
     'prompt_builder.dev.ui_checks': {
       label: 'Browser checks in dev runs',
@@ -567,7 +618,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
         'checks in dev runs (test runs may still do them).',
       control: sel(['changed_pages', 'off']),
-      subgroup: 'dev',
+      subgroup: 'tests',
     },
     'prompt_builder.dev.subagents': {
       label: 'Subagents in dev runs',
@@ -576,7 +627,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'subagents and the agent decides.',
       control: { kind: 'slider', min: 0, max: 8, step: 1 },
       nullLabel: 'not mentioned',
-      subgroup: 'dev',
+      subgroup: 'tests',
     },
     'workflow.mode': {
       label: 'Work cycle',
@@ -694,7 +745,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(),
       risk: 'careful',
       related: ['merge.pre_gate.shared_paths', 'merge.pre_gate.max_packages', 'merge.pre_gate.max_tasks'],
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'merge.pre_gate.shared_paths': {
       label: 'Shared areas',
@@ -702,7 +753,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Paths whose change needs the pre-merge gate: a file, a directory ending in / (everything below it) or a ' +
         'glob (* within a folder, ** across folders), e.g. packages/shared/src/config/ or e2e/*.ts.',
       control: chips(),
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'merge.pre_gate.max_packages': {
       label: 'Gate a branch that changes more than',
@@ -712,7 +763,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 1, max: 100, initial: 3 },
       unit: 'packages',
       nullLabel: 'no limit',
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'merge.pre_gate.max_tasks': {
       label: 'Gate a merge that carries more than',
@@ -722,7 +773,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 1, max: 100, initial: 5 },
       unit: 'tasks',
       nullLabel: 'no limit',
-      subgroup: 'review',
+      subgroup: 'tests',
     },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',
@@ -1809,6 +1860,18 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'days',
       nullLabel: 'keep all',
+      risk: 'careful',
+    },
+    'memory.fact_review_days': {
+      label: 'Review facts after',
+      description:
+        'Days after which a memory fact nobody confirmed goes stale (out of run prompts, still searchable); a run, ' +
+        'controller or you confirm it to keep it current. Facts with an expiry or marked keep are exempt. The ' +
+        'project gets a weekly notice of the facts due. Empty = facts never age.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'never',
       risk: 'careful',
     },
     'trash.retention_days': {

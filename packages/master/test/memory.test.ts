@@ -21,7 +21,8 @@ let otherCtl: string;
 let project: Project;
 
 beforeEach(async () => {
-  mdb = memoryDb();
+  // Facts age against the real clock (VM-1764): entries are stamped now, not on the fixed test date.
+  mdb = memoryDb(Date.now());
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });

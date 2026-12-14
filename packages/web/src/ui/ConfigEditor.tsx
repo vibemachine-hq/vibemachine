@@ -15,6 +15,7 @@ import {
   displayValue,
   foldModeRows,
   guardExceptionRows,
+  verificationExceptionRows,
   inactiveAllowNote,
   keyLabel,
   configFieldErrors,
@@ -156,10 +157,14 @@ export function ConfigTable({
   /** A save is running: the rows' controls are disabled until the refetched document lands (VM-650). */
   saving?: boolean;
 }) {
+  // VM-1756: verification keys show under their level only where a layer sets them, unless the owner asks for all.
+  const [allVerification, setAllVerification] = useState(false);
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
   // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ; guard numbers show only
   // where a layer sets them (VM-1729: the level stands for the rest).
-  const { rows: shown, folded } = foldModeRows(guardExceptionRows(rows, pending, reveal), pending, reveal);
+  const verification = verificationExceptionRows(rows, pending, reveal, allVerification);
+  const levelFollowers = verificationExceptionRows(rows, pending, reveal).hidden;
+  const { rows: shown, folded } = foldModeRows(guardExceptionRows(verification.rows, pending, reveal), pending, reveal);
   const editRow = (path: string, edit: PendingEdit) => {
     const f = folded.get(path);
     onEdit(path, edit);
@@ -196,7 +201,29 @@ export function ConfigTable({
       </span>
     ) : null;
   };
+  const levelToggle =
+    levelFollowers > 0 ? (
+      <button
+        type="button"
+        className="text-[12px] text-blue hover:underline max-md:min-h-11"
+        aria-expanded={allVerification}
+        data-testid="verification-all"
+        onClick={() => setAllVerification((v) => !v)}
+      >
+        {allVerification
+          ? 'Show only the exceptions'
+          : `Show all verification settings (${levelFollowers} follow the level)`}
+      </button>
+    ) : null;
   const hintOf = (r: ConfigRow): ReactNode => {
+    if (r.path === 'verification.level' && levelToggle) {
+      return (
+        <>
+          {hints?.[r.path]}
+          {levelToggle}
+        </>
+      );
+    }
     const hint = hints?.[r.path] ?? modeHint(r);
     const note = inactiveNote(r);
     return note ? (

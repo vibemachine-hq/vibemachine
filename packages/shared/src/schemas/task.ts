@@ -469,7 +469,16 @@ export type TaskIntegration = z.infer<typeof TaskIntegration>;
 /** The answer of `review`: the task, plus what happened per repo when the review asked to integrate (VM-1603). */
 export const TaskReviewAnswer = named(
   'TaskReviewAnswer',
-  Task.extend({ integration: z.array(TaskIntegration).optional() }),
+  Task.extend({
+    integration: z.array(TaskIntegration).optional(),
+    /**
+     * Checks by touched path (task VM-1745): what `verification.paths` requires for the paths the task's merges
+     * recorded, and the required commands the run's log does not show (a warning, nothing refused).
+     */
+    required_checks: z
+      .object({ commands: z.array(z.string()), e2e: z.array(z.string()), missing: z.array(z.string()) })
+      .optional(),
+  }),
 );
 export type TaskReviewAnswer = z.infer<typeof TaskReviewAnswer>;
 

@@ -277,6 +277,7 @@ const memory = {
   keep: false,
   until: null,
   until_task_id: null,
+  reviewed_at: null,
   lane_id: null,
 };
 

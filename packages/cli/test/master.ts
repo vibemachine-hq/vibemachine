@@ -40,9 +40,14 @@ export async function startTestMaster(
     pipelineTargets?: PipelineTargets;
     /** The master log's ring (VM-892); the test pushes lines into it. */
     logRing?: MasterLogRing;
+    /**
+     * Start of the database's fake clock (default 2026-11-24). Tests whose entries age against the real clock (memory
+     * facts' review, VM-1764) pass `Date.now()`.
+     */
+    clockStart?: number;
   } = {},
 ): Promise<TestMaster> {
-  const db = memoryDb();
+  const db = memoryDb(opts.clockStart);
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner', name: 'test owner' }).secret;
   // Files the master writes (artifacts) go to a throwaway data dir, never into the repo.

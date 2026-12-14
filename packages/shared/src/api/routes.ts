@@ -2259,6 +2259,17 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     response: OkResponse,
   },
+  confirmMemory: {
+    method: 'POST',
+    path: '/memory/:id/confirm',
+    summary:
+      'Confirm a memory entry is still true (VM-1764): restarts its review clock; a fact that went stale for want of ' +
+      'review is current again',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Memory,
+  },
   getProjectState: {
     method: 'GET',
     path: '/projects/:id/state',

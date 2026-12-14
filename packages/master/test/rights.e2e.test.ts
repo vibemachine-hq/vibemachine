@@ -431,7 +431,12 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
       {
         row: 'tasks.create: a P0 bug',
         expect: ALL_OK,
-        call: (f, r) => ['POST', `/projects/${pid(f)}/tasks`, { title: `bug by ${r}`, type: 'bug', priority: 0 }],
+        // The roles file the same bug: past VM-1898's similar-task check (409 similar_tasks), this row tests the right.
+        call: (f, r) => [
+          'POST',
+          `/projects/${pid(f)}/tasks`,
+          { title: `bug by ${r}`, type: 'bug', priority: 0, not_duplicate: true },
+        ],
       },
       {
         // VM-880: run tokens file in bulk too (create ops only; tasks.test.ts and research-link.test.ts check the rest).

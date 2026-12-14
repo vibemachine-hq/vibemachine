@@ -17,6 +17,18 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
+/** One rule of `verification.paths` (task VM-1745): touched paths → the checks they need. */
+export const PathCheckRuleSchema = z
+  .object({
+    paths: z.array(z.string().trim().min(1).max(300)).min(1).max(50),
+    commands: z.array(z.string().trim().min(1).max(1000)).max(20).default([]),
+    e2e: z.array(z.string().trim().min(1).max(300)).max(20).default([]),
+  })
+  .strict();
+export type PathCheckRule = z.output<typeof PathCheckRuleSchema>;
+/** `verification.level` (task VM-1756): how strictly work is checked, weakest first. */
+export const VERIFICATION_LEVELS = ['quick', 'standard', 'thorough'] as const;
+export type VerificationLevel = (typeof VERIFICATION_LEVELS)[number];
 /**
  * `workflow.mode` (VM-1723): `direct` = dev, merge and test take turns (phases never overlap); `parallel` = everything
  * at once up to the limits.
@@ -405,6 +417,22 @@ function build() {
      */
     cycle: obj({
       max_hours: z.number().positive(),
+    }),
+    /**
+     * Verification level (task VM-1756): one baseline for how strictly work is checked. Its preset
+     * ({@link VERIFICATION_PRESETS}) sets the verification keys ({@link VERIFICATION_KEYS}) no layer at or below the
+     * level's layer sets; a key a layer sets there is an exception and wins. The path map (VM-1745) and a task's
+     * `verification` field (VM-1746) add checks on top.
+     */
+    verification: obj({
+      level: z.enum(VERIFICATION_LEVELS),
+      /**
+       * Checks by touched path (task VM-1745): a change touching one of `paths` (globs as in `merge.pre_gate`) needs
+       * `commands` run by the dev run before review and `e2e` specs run by the test run. Dev runs see the map,
+       * `vibem task review` answers the commands of the merged paths the run's log does not show, and test runs get
+       * the commands and specs of their review queue. See `requiredChecks` (`path-checks.ts`).
+       */
+      paths: z.array(PathCheckRuleSchema).max(50),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -1111,6 +1139,14 @@ function build() {
     activity: obj({
       retention_days: z.number().int().positive().nullable(),
     }),
+    /**
+     * Fact review (VM-1764): a fact without `keep` or an expiry goes stale this many days after it was written or last
+     * confirmed (`vibem memory confirm`); the project's weekly review notice lists the facts due within 7 days. null =
+     * facts never age.
+     */
+    memory: obj({
+      fact_review_days: z.number().int().min(7).max(3650).nullable(),
+    }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
       /** Days a deleted project stays restorable before it is purged. */
@@ -1431,6 +1467,7 @@ export const DEFAULT_CONFIG: Config = {
     global_controller: { warn: 400_000, critical: 700_000 },
   },
   cycle: { max_hours: 4 },
+  verification: { level: 'standard', paths: [] },
   require_test_verification: true,
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
@@ -1716,6 +1753,7 @@ export const DEFAULT_CONFIG: Config = {
   workshop: { sleep_after_days: 14, archive_after_days: null },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   activity: { retention_days: 180 },
+  memory: { fact_review_days: 30 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
@@ -1886,3 +1924,58 @@ export function guardLevelTypes(level: GuardLevel): Record<'research' | 'design'
     design: levelGuards(DEFAULT_CONFIG.task_types.design.guards, level),
   };
 }
+
+/**
+ * The keys a verification level stands for (task VM-1756), in display order: the ones its preset sets, then the ones
+ * that are only ever exceptions (project-specific: focus areas, the pre-merge gate, the test-run requirement). Settings
+ * shows the level and, of these, only what a layer sets.
+ */
+export const VERIFICATION_KEYS = [
+  'prompt_builder.dev.verification',
+  'prompt_builder.dev.ui_checks',
+  'prompt_builder.test.verification',
+  'prompt_builder.test.may_write_tests',
+  'prompt_builder.dev.subagents',
+  'prompt_builder.test.focus',
+  'require_test_verification',
+  'merge.pre_gate.commands',
+  'merge.pre_gate.shared_paths',
+  'merge.pre_gate.max_packages',
+  'merge.pre_gate.max_tasks',
+] as const;
+export type VerificationKey = (typeof VERIFICATION_KEYS)[number];
+
+/** The keys a level's preset sets (the rest of {@link VERIFICATION_KEYS} keep their built-in default at every level). */
+export type VerificationPreset = {
+  'prompt_builder.dev.verification': (typeof DEV_VERIFICATION)[number];
+  'prompt_builder.dev.ui_checks': Config['prompt_builder']['dev']['ui_checks'];
+  'prompt_builder.test.verification': (typeof TEST_VERIFICATION)[number];
+  'prompt_builder.test.may_write_tests': boolean;
+};
+
+/**
+ * The verification levels' presets (task VM-1756). `standard` is the built-in default (what every project had before
+ * the level). quick = dev runs check only what the task touched (typecheck, lint, the tests it added), no browser
+ * checks in dev runs, a test pass verifies its queue only and does not write tests; thorough = dev runs also run the
+ * full quality gate including e2e before review.
+ */
+export const VERIFICATION_PRESETS: Readonly<Record<VerificationLevel, Readonly<VerificationPreset>>> = {
+  quick: {
+    'prompt_builder.dev.verification': 'minimal',
+    'prompt_builder.dev.ui_checks': 'off',
+    'prompt_builder.test.verification': 'queue',
+    'prompt_builder.test.may_write_tests': false,
+  },
+  standard: {
+    'prompt_builder.dev.verification': 'targeted',
+    'prompt_builder.dev.ui_checks': 'changed_pages',
+    'prompt_builder.test.verification': 'full',
+    'prompt_builder.test.may_write_tests': true,
+  },
+  thorough: {
+    'prompt_builder.dev.verification': 'full',
+    'prompt_builder.dev.ui_checks': 'changed_pages',
+    'prompt_builder.test.verification': 'full',
+    'prompt_builder.test.may_write_tests': true,
+  },
+};
