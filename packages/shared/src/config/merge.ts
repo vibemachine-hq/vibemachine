@@ -18,8 +18,12 @@ import {
   guardLevelTable,
   guardLevelTypes,
   shareText,
+  VERIFICATION_LEVELS,
+  VERIFICATION_PRESETS,
   type Config,
   type ConfigOverrides,
+  type VerificationLevel,
+  type VerificationPreset,
 } from './schema.js';
 
 /** Config layers in merge order (later wins). `default` is the built-in SPEC §5 defaults. */
@@ -1308,6 +1312,94 @@ function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChan
   return next;
 }
 
+/** A copy of `doc` with `value` at `path` (objects on the way are created or copied). */
+function withValue(doc: Record<string, unknown>, path: readonly string[], value: unknown): Record<string, unknown> {
+  const [head, ...rest] = path;
+  if (head === undefined) return doc;
+  const child = doc[head];
+  return {
+    ...doc,
+    [head]: rest.length === 0 ? value : withValue(isPlainObject(child) ? child : {}, rest, value),
+  };
+}
+
+/** The keys a verification preset sets, in a fixed order. */
+const PRESET_KEYS = Object.keys(VERIFICATION_PRESETS.standard) as (keyof VerificationPreset)[];
+
+/**
+ * The nearest verification level of a layer that sets verification keys but no level (task VM-1756): the level that
+ * needs the fewest exceptions, counting a key the layer does not set as the standard value it inherits today; a tie
+ * keeps `standard`. Returns the level and the exceptions it needs (the layer's own values that differ from the preset,
+ * and the standard values a key the layer does not set must keep), or null when `standard` is nearest — the layer's
+ * keys then stay as they are, as exceptions of the default level.
+ */
+export function nearestVerificationLevel(
+  set: Partial<Record<keyof VerificationPreset, unknown>>,
+): { level: VerificationLevel; exceptions: Partial<Record<keyof VerificationPreset, unknown>> } | null {
+  const valueOf = (k: keyof VerificationPreset) => (k in set ? set[k] : VERIFICATION_PRESETS.standard[k]);
+  const diff = (level: VerificationLevel) =>
+    PRESET_KEYS.filter((k) => !sameJson(valueOf(k), VERIFICATION_PRESETS[level][k]));
+  let best: VerificationLevel = 'standard';
+  for (const level of VERIFICATION_LEVELS) if (diff(level).length < diff(best).length) best = level;
+  if (best === 'standard') return null;
+  return { level: best, exceptions: Object.fromEntries(diff(best).map((k) => [k, valueOf(k)])) };
+}
+
+/**
+ * Verification keys to a level (task VM-1756), once per stored layer (the master's data migration
+ * `VM-1756-verification-level`; not on every read, since the keys stay valid as exceptions): a layer that sets the
+ * keys a level's preset covers but no `verification.level` gets its nearest level ({@link nearestVerificationLevel});
+ * its keys equal to the preset go, the others stay as exceptions, and a key it did not set keeps the value it had as
+ * an exception where the level would change it. Nothing changes when `standard` is nearest. Each change is named. The
+ * input is not modified.
+ */
+export function verificationLevelOfLayer(doc: unknown): { doc: unknown; changes: ConfigLayerChange[] } {
+  if (!isPlainObject(doc)) return { doc, changes: [] };
+  const changes: ConfigLayerChange[] = [];
+  const out = verificationLevelOf(doc, changes);
+  return { doc: changes.length ? out : doc, changes };
+}
+
+function verificationLevelOf(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (isPlainObject(out.verification) && 'level' in out.verification) return out;
+  const set: Partial<Record<keyof VerificationPreset, unknown>> = {};
+  for (const k of PRESET_KEYS) {
+    const v = getConfigPath(out, k);
+    if (v !== undefined) set[k] = v;
+  }
+  if (Object.keys(set).length === 0) return out;
+  const nearest = nearestVerificationLevel(set);
+  if (!nearest) return out;
+  const use = 'verification.level';
+  let next = withValue(out, ['verification', 'level'], nearest.level);
+  for (const k of PRESET_KEYS) {
+    const path = k.split('.');
+    if (k in nearest.exceptions) {
+      const value = nearest.exceptions[k];
+      next = withValue(next, path, value);
+      changes.push({
+        key: k,
+        value,
+        use: k,
+        note:
+          k in set
+            ? `\`${k}\` ${shown(value)} kept as an exception of \`${use}\` ${nearest.level}`
+            : `\`${k}\` ${shown(value)} (the value it had) set as an exception of \`${use}\` ${nearest.level}`,
+      });
+    } else if (k in set) {
+      next = without(next, path)[0];
+      changes.push({
+        key: k,
+        value: set[k],
+        use,
+        note: `\`${k}\` ${shown(set[k])} → \`${use}\` ${nearest.level} (its preset sets the same, VM-1756)`,
+      });
+    }
+  }
+  // Objects the moves emptied (`prompt_builder.dev` once its only key went) go; ones stored empty stay.
+  return withoutEmptied(next, out);
+}
+
 /**
  * Reads a layer's retired settings as their current form and names every change (VM-1601): the pre-task-212 keys
  * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in
@@ -1512,6 +1604,31 @@ function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLa
 }
 
 /**
+ * The verification level (task VM-1756): every key of its preset that no layer at or below the level's layer sets
+ * takes the preset's value; a key such a layer sets is an exception and wins. A key set only above the level's layer
+ * (the global layer, under a project's level) follows the level. `standard` equals the built-in defaults.
+ */
+function withVerificationLevel(
+  merged: unknown,
+  sources: Map<string, { source: ConfigLayer; value: unknown }[]>,
+): unknown {
+  const c = merged as Config;
+  const level = c.verification?.level;
+  if (!level) return merged;
+  const rank = (layer: ConfigLayer) => CONFIG_LAYERS.indexOf(layer);
+  const levelRank = rank((sources.get('verification.level') ?? []).at(-1)?.source ?? 'default');
+  let out = merged as Record<string, unknown>;
+  for (const [key, value] of Object.entries(VERIFICATION_PRESETS[level])) {
+    const own = (sources.get(key) ?? []).filter((e) => e.source !== 'default').at(-1);
+    if (own && rank(own.source) >= levelRank) continue;
+    out = withValue(out, key.split('.'), value);
+    // A value set above the level's layer no longer applies: the key reads as following the level (a default).
+    if (own) sources.set(key, [...(sources.get(key) ?? []), { source: 'default', value }]);
+  }
+  return out;
+}
+
+/**
  * Computes the effective config: defaults → global → project → mode → task, with provenance for every leaf.
  * Each layer is validated first; throws `ConfigValidationError` with paths on invalid input.
  */
@@ -1529,6 +1646,7 @@ export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
     merged = mergeConfig(merged, v.value);
   }
   merged = withGuardLevel(merged, sources);
+  merged = withVerificationLevel(merged, sources);
   const final = validateConfig(merged);
   if (!final.ok) throw new ConfigValidationError('effective', final.errors);
 

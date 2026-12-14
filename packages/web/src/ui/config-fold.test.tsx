@@ -9,6 +9,7 @@ import {
   guardExceptionRows,
   inactiveAllowNote,
   type ConfigRow,
+  verificationExceptionRows,
   type PendingEdit,
 } from './config.js';
 
@@ -125,6 +126,53 @@ describe('ConfigTable with folded groups (VM-1682)', () => {
     expect(html).toContain('API calls per test run');
     expect(html).not.toContain('API calls per dev run');
     expect(html).not.toContain('per controller session');
+  });
+});
+
+describe('the verification level and its exceptions (VM-1756)', () => {
+  const render = (rows: ConfigRow[]) =>
+    renderToString(
+      <MemoryRouter>
+        <ConfigTable
+          rows={rows}
+          layer="project"
+          pending={new Map()}
+          selected={null}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+  const rows = [
+    row('verification.level', 'quick', 'project'),
+    row('prompt_builder.dev.verification', 'minimal'),
+    row('prompt_builder.dev.ui_checks', 'changed_pages', 'project'),
+    row('merge.pre_gate.commands', []),
+    row('cycle.max_hours', 4),
+  ];
+
+  it('shows the level, the keys a layer sets and other keys; the rest follow the level', () => {
+    const r = verificationExceptionRows(rows);
+    expect(r.rows.map((x) => x.path)).toEqual([
+      'verification.level',
+      'prompt_builder.dev.ui_checks',
+      'cycle.max_hours',
+    ]);
+    expect(r.hidden).toBe(2);
+    // All of them on request, a pending edit or a deep link.
+    expect(verificationExceptionRows(rows, new Map(), null, true).rows).toHaveLength(5);
+    const pending = new Map<string, PendingEdit>([['merge.pre_gate.commands', { kind: 'set', value: ['pnpm test'] }]]);
+    expect(verificationExceptionRows(rows, pending, 'prompt_builder.dev.verification').hidden).toBe(0);
+    // A list without the level's row (search, another section) hides nothing.
+    expect(verificationExceptionRows(rows.slice(1)).hidden).toBe(0);
+  });
+
+  it('renders the level with a toggle that lists every verification setting', () => {
+    const html = render(rows);
+    expect(html).toContain('Verification level');
+    expect(html).toContain('Show all verification settings (2 follow the level)');
+    expect(html).not.toContain('Pre-merge gate commands');
   });
 });
 

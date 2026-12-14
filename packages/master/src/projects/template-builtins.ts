@@ -60,11 +60,9 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         },
       ],
       config: {
-        prompt_builder: {
-          dev: {
-            verification: 'targeted',
-          },
-        },
+        // The project's verification level (VM-1756): a project choice that wins over verification keys the
+        // global layer sets.
+        verification: { level: 'standard' },
       },
       // The template's run instructions are the new project's dev rules (VM-1735).
       prompts: [
@@ -106,11 +104,9 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         },
       ],
       config: {
-        prompt_builder: {
-          dev: {
-            verification: 'targeted',
-          },
-        },
+        // The project's verification level (VM-1756): a project choice that wins over verification keys the
+        // global layer sets.
+        verification: { level: 'standard' },
       },
       // The template's run instructions are the new project's dev rules (VM-1735).
       prompts: [
@@ -158,11 +154,9 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         },
       ],
       config: {
-        prompt_builder: {
-          dev: {
-            verification: 'targeted',
-          },
-        },
+        // The project's verification level (VM-1756): a project choice that wins over verification keys the
+        // global layer sets.
+        verification: { level: 'standard' },
       },
       // The template's run instructions are the new project's dev rules (VM-1735).
       prompts: [
@@ -211,9 +205,10 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         },
       ],
       config: {
+        // The project's verification level (VM-1756), with no browser checks in dev runs as its exception.
+        verification: { level: 'standard' },
         prompt_builder: {
           dev: {
-            verification: 'targeted',
             ui_checks: 'off',
           },
         },

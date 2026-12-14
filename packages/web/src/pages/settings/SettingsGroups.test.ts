@@ -54,7 +54,13 @@ describe('groupRows', () => {
         .find((g) => g.group === 'cadence')!
         .shown.map((r) => r.path)
         .sort(),
-    ).toEqual(['cycle.max_hours', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.mode']);
+    ).toEqual([
+      'cycle.max_hours',
+      'verification.level',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+      'workflow.mode',
+    ]);
   });
 });
 
@@ -125,8 +131,7 @@ describe('Work cycle section (VM-1646)', () => {
   it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order, `first` leads)', () => {
     expect(parts.map((p) => p.title)).toEqual([
       'Cycle',
-      'Tests',
-      'Dev',
+      'Verification',
       'Parallelism',
       'Time',
       'Review and merge',
@@ -139,16 +144,20 @@ describe('Work cycle section (VM-1646)', () => {
       'workflow.max_merge_test_runs',
       'cycle.max_hours',
     ]);
+    // VM-1756: the verification level, then the keys it stands for (shown as its exceptions).
     expect(of('tests')).toEqual([
-      'require_test_verification',
-      'prompt_builder.test.verification',
-      'prompt_builder.test.may_write_tests',
-      'prompt_builder.test.focus',
-    ]);
-    expect(of('dev')).toEqual([
+      'verification.level',
       'prompt_builder.dev.verification',
       'prompt_builder.dev.ui_checks',
+      'prompt_builder.test.verification',
+      'prompt_builder.test.may_write_tests',
       'prompt_builder.dev.subagents',
+      'prompt_builder.test.focus',
+      'require_test_verification',
+      'merge.pre_gate.commands',
+      'merge.pre_gate.shared_paths',
+      'merge.pre_gate.max_packages',
+      'merge.pre_gate.max_tasks',
     ]);
     expect(of('parallelism')).toEqual(['task_types.design.concurrency']);
     expect(of('time')).toContain('modes.dev.max_run_minutes');
@@ -156,11 +165,7 @@ describe('Work cycle section (VM-1646)', () => {
     expect(of('time')).toContain('modes.dev.finish_timeout_minutes');
     expect(of('time').every((p) => /^modes\.\w+\.(max_run_minutes|finish_timeout_minutes)$/.test(p))).toBe(true);
     expect(of('review').sort()).toEqual([
-      // The pre-merge gate (VM-1696).
-      'merge.pre_gate.commands',
-      'merge.pre_gate.max_packages',
-      'merge.pre_gate.max_tasks',
-      'merge.pre_gate.shared_paths',
+      // The pre-merge gate (VM-1696) moved under the verification level (VM-1756).
       'prompt_builder.merge.ask_owner',
       'prompt_builder.merge.max_tasks',
       'review.complete_parent_on',

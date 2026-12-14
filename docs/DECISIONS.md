@@ -5490,3 +5490,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   built from them. The existing worker summaries moved by a one-time data migration with a notice; their memory
   entries were deleted (the text is kept on the run). The memory export's changelog therefore no longer lists worker
   runs. Retention of the remaining memory is VM-1926.
+- 2026-12-14 (task VM-1756, owner 2026-12-13): **one verification level instead of ten verification settings.**
+  `verification.level` (`quick | standard | thorough`, `standard` = the old defaults) presets dev and test
+  verification, dev browser checks and whether test runs write tests; the other verification keys (subagents, focus
+  areas, the test-run requirement, the pre-merge gate) are project-specific and only ever exceptions. A key set at or
+  below the level's layer wins over the level, one set above it does not, so a project that picks `thorough` gets it
+  even where the global layer set a key. Stored global and project layers move once (a data migration, not a
+  read-time mapping: the keys stay valid exceptions) to their nearest level with one notice, and every project keeps
+  its effective values (keys the levels would change are pinned as project exceptions).
