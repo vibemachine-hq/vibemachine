@@ -2189,6 +2189,41 @@ test('settings: prompt builder', async ({ page }, info) => {
     },
   );
 
+  await step(page, 'rules: a project rule per mode, versions, the preview names its source (VM-1735)', async () => {
+    const w = watch(page);
+    type P = { version: number; body: string };
+    const rule = async () => {
+      const res = await page.request.get(`${base()}/api/v1/projects/shop/prompts/rules.test`);
+      return res.ok() ? ((await res.json()) as P) : null;
+    };
+    const before = await rule();
+    await page.goto(`${base()}/projects/shop/settings?section=rules`);
+    await settle(page);
+    const card = page.locator('[data-rule="rules.test"]');
+    const text = card.getByRole('textbox', { name: 'Rules: Test runs' });
+    await text.fill('Run the checkout flow by hand.\nПеревірте оплату.');
+    await card.getByRole('button', { name: 'Save Test runs' }).click();
+    await expect.poll(async () => (await rule())?.body).toBe('Run the checkout flow by hand.\nПеревірте оплату.');
+    const saved = (await rule())!;
+    await card.getByRole('button', { name: 'Versions of Test runs' }).click();
+    await expect(card.getByRole('list', { name: 'Versions' }).locator(':scope > li').first()).toContainText(
+      `v${saved.version}`,
+    );
+    await check(page, w, info, 'rules-project');
+    // The prompt builder's preview names the rule's prompt, layer and version.
+    await page.goto(`${base()}/projects/shop/settings?section=prompts`);
+    await settle(page);
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'test' }).click();
+    await expect(page.getByLabel('Harness blocks')).toContainText(`## rules.test · project v${saved.version}`);
+    // Back to how the seed had it: an empty version adds no block.
+    await page.goto(`${base()}/projects/shop/settings?section=rules`);
+    await settle(page);
+    await text.fill(before?.body ?? '');
+    await card.getByRole('button', { name: 'Save Test runs' }).click();
+    await expect.poll(async () => (await rule())?.body.trim() ?? '').toBe((before?.body ?? '').trim());
+    expect(w.problems).toEqual([]);
+  });
+
   await step(
     page,
     'design tasks: the approval row saves under task_types, the design harness, runs list, task screenshots (VM-522, VM-1840)',
