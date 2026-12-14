@@ -60,7 +60,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
-import { checkRunProfile } from './run-profile.js';
+import { checkRunProfile, strictPinMet } from './run-profile.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
 import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
@@ -737,12 +737,16 @@ export class TaskService {
               ? runProfileKey(profileLane?.run_profile)
               : undefined;
     const profileOf = (t: Task) => runProfileKey(effectiveRunProfile(t, profileLane));
+    // A strict pin (no allow_fallback) needs the run's actual account and model too (VM-1960).
+    const pinRun = run?.mode === 'dev' && context.profile === undefined ? run : null;
     const profileOk = (t: Task) => {
       if (wantProfile === undefined) return true;
       const key = profileOf(t);
-      return wantProfile !== null && typeof wantProfile === 'object'
-        ? key !== null && !wantProfile.except.has(key)
-        : key === wantProfile;
+      const same =
+        wantProfile !== null && typeof wantProfile === 'object'
+          ? key !== null && !wantProfile.except.has(key)
+          : key === wantProfile;
+      return same && (!pinRun || strictPinMet(effectiveRunProfile(t, profileLane), pinRun, repos.accounts));
     };
     // Limit pacing (VM-1809): near an account window's limit an L task waits for the reset (asked once per select).
     let pacedBy: string | null | undefined;
@@ -770,6 +774,9 @@ export class TaskService {
       if (pacedOut(t)) return `${t.key} (size L) waits for the window's reset: ${pacing()}`;
       if (!profileOk(t)) {
         const key = profileOf(t);
+        if (pinRun && key !== null && key === wantProfile) {
+          return `${t.key} runs only on its pinned account (no allow_fallback): this run fell back to another one`;
+        }
         return key === null
           ? `${t.key} has no run profile: a plain run takes it`
           : `${t.key} has its own run profile (${key}): only a run started with it takes it — the scheduler starts one`;
@@ -2319,8 +2326,20 @@ export class TaskService {
   private checkProfileStart(task: Task, run: Run): void {
     const lanes = this.repos.lanes?.list(task.project_id, { status: 'open' }) ?? [];
     const lane = lanes.find((l) => this.opts.laneScope?.(task.project_id, l.id)?.only?.has(task.id)) ?? null;
-    const key = runProfileKey(effectiveRunProfile(task, lane));
+    const profile = effectiveRunProfile(task, lane);
+    const key = runProfileKey(profile);
     const own = run.stamps?.run_profile ?? null;
+    if (key === own && !strictPinMet(profile, run, this.repos.accounts)) {
+      // Same profile key, but this run fell back from the pinned account and the task allows no fallback (VM-1960).
+      throw new HttpError(
+        409,
+        'conflict',
+        `${task.key} runs only on its pinned ${profile?.account ?? profile?.model} (its run profile allows no ` +
+          `fallback), but this run fell back to another account or model: take your work with \`vibem next\` ` +
+          '(the scheduler starts a run for it once the pin can take it)',
+        { reason: 'run_profile_mismatch', task: task.key, task_profile: key, run_profile: own, pin: 'strict' },
+      );
+    }
     if (key === own) return;
     throw new HttpError(
       409,
