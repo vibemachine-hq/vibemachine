@@ -1019,12 +1019,11 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   nothing done, decided, spent or stuck gets none. Low urgency, option `read` (the default); resolves itself after 7
   days and the project's next report resolves the previous unread one. A calm push deep-links to it on the channels of
   the `digest` route. `notifications.weekly_report.enabled: false` turns it off; in a project layer for that project
-  only (day and time are read from the global layer). **Controller summary** (task VM-1939):
-  `notifications.weekly_report.summary` `off` (default, no provider usage) | `controller` (global or project layer):
-  each new report also goes as one message into the project controller's chat (the report text, linked to the item)
-  asking for two or three plain sentences on top, which the controller adds to the item's thread (`vibem inbox say`).
-  The message is dropped, not held, while the controller is at its usage limit (`controllerSend` `skip_if_limited`);
-  the report stands without it.
+  only (day and time are read from the global layer). `notifications.weekly_report.summary: controller` (task VM-1939,
+  default `off`; a project layer may set it) also sends the report into the project controller's session (through
+  its delivery; skipped, not held, while the controller is at its usage limit: `controllerSend` `skip_if_limited`,
+  messages held already stay held) with the ask to add two or three plain sentences to the item with
+  `vibem inbox say <id>`; one controller turn per project and week, nothing when off.
 - **Update packages** (task VM-489): one owner action per node (node page, Nodes list per node and "all nodes"; `POST
   /nodes/:id/packages/update`, `POST /nodes/packages/update`, `vibem node update-packages`) — a `packages_update` job
   that runs the `tool_update` step with `apply` (catalog tools to their latest versions, smoke-tested, previous kept,

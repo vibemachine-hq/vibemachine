@@ -46,7 +46,7 @@ describe('built-in channels (VM-1693)', () => {
 });
 
 describe('other notification keys (VM-360)', () => {
-  it('lists only what no card and no Schedule block edits: the digest inbox item, the watchdog and the weekly report (VM-1736, VM-1939)', () => {
+  it('lists only what no card and no Schedule block edits: the digest inbox item and the watchdog (VM-1736)', () => {
     const leaves = (o: object, at: string): string[] =>
       Object.entries(o).flatMap(([k, v]) =>
         v && typeof v === 'object' && !Array.isArray(v) ? leaves(v as object, `${at}.${k}`) : [`${at}.${k}`],
