@@ -4495,8 +4495,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   minute buckets, backfilled from the runs' totals at their start hour). `GET /usage/breakdown` groups a period by
   project, mode, lane, milestone, task, account, model or run (a run on several tasks or milestones is split equally),
   most expensive first, with unattended work and controller/chat sessions apart; `GET /usage/efficiency` reports
-  **wasted** spend (period cost of runs that ended failed, stopped or lost, plus the last dev run on a task before the
-  task was sent back from review to ready, in progress or backlog), the **cost per finished task** (tasks that reached
+  **wasted** spend (period cost of runs that ended failed, stopped or lost, plus, for each task returned from review —
+  rejected or reopened out of `review`/`verified`, not released because its run ended before the merge — that task's
+  share of the last dev run on it before the return: the run's cost divided by the tasks it took, VM-1743), the **cost per finished task** (tasks that reached
   done in the period: the all-time cost of every non-session run on them, split equally per run's tasks; mean, median,
   per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
   table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with

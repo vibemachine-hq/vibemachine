@@ -46,6 +46,11 @@ export interface TaskTransition {
   from: string | null;
   to: string;
   at: string;
+  /** The action of the linked `task.updated` event (`reject`, `reopen`, …; VM-1743), null without one. */
+  action?: string | null;
+  /** `attempts` before and after the change (VM-1743: a rejection counts one). */
+  prev_attempts?: number | null;
+  attempts?: number | null;
 }
 
 /** The runs that worked on a task: id, mode, task count, end. */
@@ -162,9 +167,12 @@ export function usageInsightsRepository({ db }: RepoContext) {
       if (q.since) outer.push(sql`at >= ${q.since}`);
       if (q.until) outer.push(sql`at < ${q.until}`);
       return db.all<TaskTransition>(sql`
-        SELECT task_id, project_id, prev AS "from", status AS "to", at FROM (
-          SELECT entity_id AS task_id, project_id, at, json_extract(data, '$.status') AS status,
-            lag(json_extract(data, '$.status')) OVER (PARTITION BY entity_id ORDER BY seq) AS prev
+        SELECT task_id, project_id, prev AS "from", status AS "to", at, attempts, prev_attempts,
+          (SELECT json_extract(e.data, '$.action') FROM events e WHERE e.seq = event_seq) AS action FROM (
+          SELECT entity_id AS task_id, project_id, at, event_seq, json_extract(data, '$.status') AS status,
+            lag(json_extract(data, '$.status')) OVER (PARTITION BY entity_id ORDER BY seq) AS prev,
+            json_extract(data, '$.attempts') AS attempts,
+            lag(json_extract(data, '$.attempts')) OVER (PARTITION BY entity_id ORDER BY seq) AS prev_attempts
           FROM entity_history WHERE ${sql.join(conds, sql` AND `)}
         ) WHERE ${sql.join(outer, sql` AND `)} ORDER BY at`);
     },

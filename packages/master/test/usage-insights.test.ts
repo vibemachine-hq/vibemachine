@@ -115,9 +115,10 @@ function fixture() {
   use(rE.id, project.id, IN, 4);
   use(rF.id, project.id, IN, 0.25, { model: 'mystery', cache_read: 10 });
   use(rG.id, other.id, IN, 8);
-  // Task 1 goes through review to done; task 3 is sent back from review; task 2 stays in progress.
+  // Task 1 goes through review to done; task 3 is rejected from review (an attempt more); task 2 stays in progress.
   for (const s of ['review', 'verified', 'done'] as const) r.tasks.update(t1.id, { status: s });
-  for (const s of ['review', 'ready'] as const) r.tasks.update(t3.id, { status: s });
+  r.tasks.update(t3.id, { status: 'review' });
+  r.tasks.update(t3.id, { status: 'ready', attempts: 1 });
   r.events.append({
     type: 'run.merged',
     actor: 'system',
@@ -312,6 +313,58 @@ describe('usage efficiency (VM-1007)', () => {
     expect(e.throughput[0]).toMatchObject({ work_usd: 0, done_median_usd: 0 });
     expect(e.throughput[0]!.day).toBe('2026-11-24');
     expect(f.rA.id).toBeTruthy();
+  });
+
+  it('a returned task costs its share of a multi-task run; releases and accepted tasks cost nothing (VM-1743)', async () => {
+    const r = db.repos;
+    const project = r.projects.create({ slug: 'demo', name: 'Demo' });
+    const tasks = Array.from({ length: 10 }, (_, i) =>
+      r.tasks.create({ project_id: project.id, title: `t${i}`, type: 'feature', status: 'in_progress' } as never),
+    );
+    const run = r.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'sonnet',
+      effort: 'low',
+      status: 'succeeded',
+      task_ids: tasks.map((t) => t.id),
+    });
+    r.usage.add({
+      at: IN,
+      run_id: run.id,
+      project_id: project.id,
+      provider: 'claude',
+      model: 'sonnet',
+      input: 100,
+      output: 10,
+      cache_read: 0,
+      cache_write: 0,
+      reasoning: 0,
+      requests: 1,
+      cost_usd: 20,
+      unpriced: 0,
+    });
+    for (const t of tasks) r.tasks.update(t.id, { status: 'review' });
+    // Accepted: done. Rejected: an attempt more. Released (its run ended before the merge): back to ready, no attempt.
+    for (const t of tasks.slice(3)) r.tasks.update(t.id, { status: 'done' });
+    // Reopened from review by the owner (the event's action, no attempt more).
+    const reopen = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${tasks[2]!.id}/reopen`,
+      headers: { authorization: `Bearer ${owner}` },
+      payload: {},
+    });
+    expect(reopen.statusCode, reopen.body).toBe(200);
+    r.tasks.update(tasks[0]!.id, { status: 'ready', attempts: 1 });
+    r.tasks.update(tasks[1]!.id, { status: 'ready' });
+    const e = await get<UsageEfficiency>('/usage/efficiency?project=demo');
+    // Two returned tasks of ten: $4 of the run's $20.
+    expect(e.wasted.returned).toEqual({ runs: 1, cost_usd: 4 });
+    expect(e.wasted.cost_usd).toBe(4);
+    expect(e.wasted.runs).toEqual([expect.objectContaining({ run_id: run.id, reason: 'returned', cost_usd: 4 })]);
+    // The run is listed with one of its returned tasks, not its first task.
+    expect([tasks[0]!.key, tasks[2]!.key]).toContain(e.wasted.runs[0]!.task?.key);
   });
 
   it('a period without usage gives zeros', async () => {
