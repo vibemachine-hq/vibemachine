@@ -5458,7 +5458,13 @@ The owner can see **everything a run has started right now** and control it by h
   messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
   at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
   started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
-  reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. An interactive session
+  reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. **VM-1774:** a work
+  session ended mid tool use — Claude's `error_during_execution` result with `[ede_diagnostic] … stop_reason=tool_use`
+  (the CLI was ended while a tool ran; adapter `error` event with reason `interrupted`) — is not a failed run: when no
+  stop is pending (owner, controller, time limit) and no limit was hit, the node resumes the same session the same way
+  with a note ("your session was interrupted in the middle of a tool call … check its effect, then continue") as its
+  input (run-log `session` warn step "the session ended mid tool use (…): resuming it (n of 2)"; at most 2 per run, then
+  the run fails with the diagnostic as before). An interactive session
   that went idle answers 409 "the session finished its last turn and the run is ending (post-run: commit, push,
   merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
   action are **owner events** in the run's transcript (`{kind: owner, action, text, by?}`, written by the node in seq

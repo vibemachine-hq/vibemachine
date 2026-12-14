@@ -5314,3 +5314,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failing tests are known only from the log and annotations, which arrive after the task is filed, so the duplicate is
   filed and then cancelled with its section moved to the older task, instead of holding back the filing; test ids match
   by file name and line so a bug written by hand without the directory still counts.
+- 2026-12-14 (VM-1774): a Claude session that ends mid tool use (`[ede_diagnostic] … stop_reason=tool_use`) is resumed
+  by the node (at most twice per run) instead of failing the run. The four runs that failed this way (2026-12-08/10)
+  all predate VM-1501's fix of the exit timer that killed working sessions; the resume is the safety net for any other
+  cause (an external kill, a CLI abort), since the conversation is intact and the work would otherwise be lost.
