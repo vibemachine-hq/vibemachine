@@ -192,6 +192,40 @@ describe('the auto stream filter of tasks/next (VM-1644)', () => {
     );
   });
 
+  it('a learned bracketed route file is a literal path: a sibling runs beside it, the same file waits (VM-1973)', () => {
+    const proj = mdb.repos.projects.create({ slug: 'routes', name: 'Routes' });
+    mdb.repos.projects.update(proj.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } },
+    } as never);
+    const add = (title: string, priority: number, extra: object = {}) =>
+      mdb.repos.tasks.create({ project_id: proj.id, title, status: 'ready', priority, ...extra } as never);
+    const old = add('Previous post work', 5, { labels: ['posts'] });
+    mdb.repos.tasks.update(old.id, {
+      status: 'done',
+      merged: {
+        workspace: { sha: 'a', at: '2026-12-10T00:00:00Z', run_id: null, base: 'b', paths: ['pages/[slug].tsx'] },
+      },
+    } as never);
+    const contact = add('Contact page', 3, { paths: ['pages/contact.tsx'] });
+    const runOf = () =>
+      mdb.repos.runs.create({ project_id: proj.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    const other = runOf();
+    mdb.repos.tasks.update(contact.id, { status: 'in_progress' } as never);
+    mdb.repos.runs.update(other.id, { task_ids: [contact.id], status: 'running' } as never);
+    const post = add('Post page', 1, { labels: ['posts'] });
+    expect(svc().next(proj.id, 'dev', { runId: runOf().id }).task?.id).toBe(post.id);
+    // The same route file in progress elsewhere still holds it back.
+    const slug = add('Slug route', 2, { paths: ['pages/[slug].tsx'] });
+    mdb.repos.tasks.update(slug.id, { status: 'in_progress' } as never);
+    mdb.repos.runs.update(runOf().id, { task_ids: [slug.id], status: 'running' } as never);
+    const why = svc().next(proj.id, 'dev', { runId: runOf().id, explain: true });
+    expect(why.task).toBeNull();
+    expect(why.reason).toContain(
+      `${post.key} overlaps ${slug.key} in progress (pages/[slug].tsx, learned from merged tasks)`,
+    );
+    expect(why.reason).not.toContain(`${post.key} overlaps ${contact.key}`);
+  });
+
   it('the skip reason names every P0–P1 task, then five others (VM-1899)', () => {
     const proj = mdb.repos.projects.create({ slug: 'skips', name: 'Skips' });
     mdb.repos.projects.update(proj.id, {

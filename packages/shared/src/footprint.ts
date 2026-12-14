@@ -8,7 +8,7 @@
  * part of one: per-task merges resolve those. Overlap is the lanes' conservative glob test (VM-300). A task with no
  * footprint overlaps nothing. Pure: the caller reads the merge records.
  */
-import { overlappingGlobs } from './lanes.js';
+import { laneGlobRegExp, overlappingGlobs } from './lanes.js';
 
 export type FootprintSource = 'lane' | 'paths' | 'text' | 'learned';
 
@@ -262,7 +262,32 @@ export function learnedGlobs(
   return [];
 }
 
-/** Pairs of overlapping globs of two footprints (empty = disjoint; a footprint without globs overlaps nothing). */
+/**
+ * Whether a literal file path (a learned footprint's, VM-1973) meets a glob: the same path, the glob owns it, or the
+ * other side is literal too and one is the other's directory. `[`, `{`, `*` and `?` in a literal path are characters:
+ * a route file `pages/[slug].tsx` is not a character class that `pages/s.tsx` would match.
+ */
+function literalMeets(path: string, other: string, otherLiteral: boolean): boolean {
+  const p = path.replace(/^\.\//, '').replace(/\/+$/, '');
+  const o = other.replace(/^\.\//, '').replace(/\/+$/, '');
+  if (p === o || p.startsWith(`${o}/`)) return true;
+  if (otherLiteral) return o.startsWith(`${p}/`);
+  return laneGlobRegExp(o).test(p);
+}
+
+/**
+ * Pairs of overlapping globs of two footprints (empty = disjoint; a footprint without globs overlaps nothing). A learned
+ * footprint holds file paths, compared literally (VM-1973); the other sources' globs keep the lanes' glob test.
+ */
 export function footprintOverlap(a: Footprint, b: Footprint): [string, string][] {
-  return overlappingGlobs(a.globs, b.globs);
+  const la = a.source === 'learned';
+  const lb = b.source === 'learned';
+  if (!la && !lb) return overlappingGlobs(a.globs, b.globs);
+  const out: [string, string][] = [];
+  for (const x of a.globs) {
+    for (const y of b.globs) {
+      if (la ? literalMeets(x, y, lb) : literalMeets(y, x, false)) out.push([x, y]);
+    }
+  }
+  return out;
 }
