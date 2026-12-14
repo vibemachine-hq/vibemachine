@@ -32,6 +32,7 @@ import {
   removedProvidersNeeded,
   REMOVED_PROVIDERS_MIGRATION_ID,
 } from '../integrations/removed-providers-migration.js';
+import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../integrations/mcp-modes-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
@@ -162,6 +163,18 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: rulesMigrationNeeded,
     up: (db) => {
       migrateRules(db);
+    },
+  },
+  {
+    // VM-1903: research and design tasks run as dev runs (VM-1839/1840), so the "MCP for agents" modes of every
+    // integration row lose `research`/`design` in favour of `dev`, with one notice naming the changed integrations.
+    id: MCP_MODES_MIGRATION_ID,
+    title: 'MCP for agents: the research and design run modes of integrations become dev',
+    infrastructure: false,
+    tables: ['integrations'],
+    needed: mcpModesNeeded,
+    up: (db) => {
+      migrateMcpModes(db);
     },
   },
 ];

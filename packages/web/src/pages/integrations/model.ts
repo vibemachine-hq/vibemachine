@@ -4,6 +4,7 @@
  */
 import {
   INTEGRATION_EXTRA_SECRET_FIELDS,
+  mcpSessionModes,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_ROLES,
   INTEGRATION_SETTING_FIELDS,
@@ -715,7 +716,7 @@ export function allowedText(ids: readonly string[], projects: readonly { id: str
 // ── "MCP for agents" (SPEC §17.44.6, task VM-1057) ─────────────────────────────────────────────────────────────────
 
 /** Run modes that get the generated entry by default (the master's `DEFAULT_MCP_MODES`). */
-export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
+export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'controller', 'chat'];
 
 /** The toggle as the card reads it: the stored `mcp` object with the master's defaults filled in. */
 export interface McpToggleView {
@@ -782,7 +783,7 @@ export function mcpView(i: Pick<Integration, 'mcp'>): McpToggleView {
     tokenConfirmed: inRun && !!m.token_in_runs,
     authHeader: server?.auth_header ?? 'Authorization',
     authPrefix: server?.auth_prefix ?? 'Bearer ',
-    modes: Array.isArray(m.modes) ? (m.modes as RunMode[]) : [...DEFAULT_MCP_MODES],
+    modes: mcpSessionModes(Array.isArray(m.modes) ? (m.modes as RunMode[]) : DEFAULT_MCP_MODES),
     toolAllowlist: Array.isArray(m.tool_allowlist) ? (m.tool_allowlist as string[]) : [],
     writeTools: m.write_tools === true,
     trustedAnswers: m.trusted_answers === true,

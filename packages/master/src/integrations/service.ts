@@ -8,6 +8,7 @@
  */
 import {
   aiRunModes,
+  mcpSessionModes,
   RUN_MODES,
   WORK_MODES,
   type Config,
@@ -120,7 +121,7 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
 }
 
 /** Run modes that get an integration's MCP server when the toggle names none (§17.44.6). */
-export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
+export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'controller', 'chat'];
 
 /** What a toggle write needs to know besides the input (VM-1205). */
 export interface McpToggleContext {
@@ -200,7 +201,7 @@ export function mcpToggle(
     ...(confirmed ? { token_in_runs: confirmed } : {}),
     enabled: input.enabled,
     server: server ?? null,
-    modes: [...new Set(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES)],
+    modes: mcpSessionModes(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES),
     tool_allowlist: [...(input.tool_allowlist ?? (current.tool_allowlist as string[] | undefined) ?? [])],
     write_tools: input.write_tools ?? (current.write_tools as boolean | undefined) ?? false,
     trusted_answers: input.trusted_answers ?? (current.trusted_answers as boolean | undefined) ?? false,
