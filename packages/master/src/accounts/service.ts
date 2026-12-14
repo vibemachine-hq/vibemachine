@@ -1,6 +1,6 @@
 import {
   AccountPlan,
-  aiRunModes,
+  aiServesMode,
   planLabel,
   accountLimitedUntil,
   BLOCKING_PROVIDER_WINDOWS,
@@ -827,12 +827,12 @@ export class AccountService {
 
   /**
    * The account's ai integration (same id, VM-819) serves runs of `mode` (VM-903): its `run_modes`, else the
-   * provider's default. Without an integration row (before the integrations migration) every mode is fine.
+   * provider's default; research/design runs count as dev runs (VM-1904). Without an integration row (before the integrations migration) every mode is fine.
    */
   servesMode(account: Pick<Account, 'id' | 'provider'>, mode: AccountMode): boolean {
     const row = this.opts.repos.integrations?.get(account.id);
     if (!row || !row.kinds.includes('ai')) return true;
-    return aiRunModes(row.provider, row.run_modes).includes(mode === 'global_controller' ? 'controller' : mode);
+    return aiServesMode(row.provider, row.run_modes, mode === 'global_controller' ? 'controller' : mode);
   }
 
   /**

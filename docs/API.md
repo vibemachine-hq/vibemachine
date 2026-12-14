@@ -811,8 +811,9 @@ secret_pending`, 404 `secret_not_found`, 403 when the vault integration is not a
 https://vault.example.com:8200 --auth approle --username <role id> --token -` (secret id on stdin), then
 `--token-secret vault-main:secret/vibem/github#token` on another integration.
 `run_modes` (ai integrations, task VM-903): `IntegrationCreate`/`IntegrationPatch` take `run_modes: RunMode[] | null`
-(null or [] = the provider's default; 400 on other kinds; 403 for anyone but the owner, whatever permissions say); an
-integration answers `run_modes` (stored) and `allowed_modes` (effective, null for other kinds). `PATCH /config` and
+(null or [] = the provider's default; 400 on other kinds; 403 for anyone but the owner, whatever permissions say;
+`research`/`design` are stored as `dev`, VM-1904); an integration answers `run_modes` (stored, session modes) and
+`allowed_modes` (effective, null for other kinds). `PATCH /config` and
 `PATCH /projects/:id/config` answer 400 `validation_failed` with `details {reason: mode_not_allowed, paths[]}` when the
 write points a mode at a provider none of whose enabled ai integrations serves it (SPEC §17.44.1); account selection
 skips such accounts. CLI: `vibem integration add|set … --run-modes <mode,…|default>`; `show` prints them.

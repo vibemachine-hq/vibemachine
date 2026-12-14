@@ -429,7 +429,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     const cx = (await integration('cx'))!;
     expect(cx).toMatchObject({
       run_modes: null,
-      allowed_modes: ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design'],
+      allowed_modes: ['dev', 'test', 'merge', 'controller', 'chat'],
     });
     expect((await integration('gitea-lab'))?.allowed_modes).toBeNull();
     // A controller cannot narrow or widen them (not even with permissions: the field is the owner's).

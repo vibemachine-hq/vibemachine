@@ -5343,3 +5343,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   "research tasks" / "design tasks"; `vibem run start --mode research|design` is a usage error with a hint instead
   of passing them on, while the API still accepts them because the pipeline `agent` step starts `research` runs
   (moving it to dev runs is VM-1905).
+- 2026-12-14 (VM-1904): the `run_modes` of ai integrations are the session modes too (dev, test, merge, controller,
+  chat), like VM-1903's MCP modes: an integration listing only `research` never served those tasks once they ran as dev
+  runs. Writes and reads map `research`/`design` to `dev` (`mcpSessionModes`), the run-mode check maps the asked mode
+  (`aiServesMode`, `configModeOf`), and the data migration `VM-1904-ai-run-modes` rewrites stored rows with one owner
+  notice. Writes still accept the two modes from older clients and archives; the CLI no longer offers them. Defaults:
+  Ollama serves chat only (its old research default would otherwise widen to every dev run), other ai providers chat
+  and dev.

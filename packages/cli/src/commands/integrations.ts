@@ -18,16 +18,11 @@ import { projectOpt } from './inbox.js';
 import { loadProjectSlugs } from './slugs.js';
 
 const KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'];
-/** Run modes (shared RUN_MODES; not imported at runtime: the CLI bundle stays free of zod, task 227). */
-const RUN_MODE_NAMES = [
-  'dev',
-  'test',
-  'merge',
-  'controller',
-  'chat',
-  'research',
-  'design',
-] as const satisfies readonly RunMode[];
+/**
+ * Run modes an ai integration can serve (shared SESSION_MODES; not imported at runtime: the CLI bundle stays free of
+ * zod, task 227). Research and design tasks run as dev runs (VM-1904).
+ */
+const RUN_MODE_NAMES = ['dev', 'test', 'merge', 'controller', 'chat'] as const satisfies readonly RunMode[];
 /** Project roles (SPEC §17.44.5): list roles take several integrations. */
 const ROLES: Record<string, boolean> = {
   repo_host: false,
