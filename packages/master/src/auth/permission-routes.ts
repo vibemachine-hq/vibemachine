@@ -37,6 +37,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   updateMemory: 'memory.edit',
   deleteMemory: 'memory.edit',
   confirmMemory: 'memory.write',
+  // VM-1765: what a new entry replaces — the same right as `supersedes` on create.
+  supersedeMemory: 'memory.write',
   putProjectState: 'memory.state',
   // Inbox and controller
   listInbox: 'inbox.read_own',

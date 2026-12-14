@@ -169,6 +169,47 @@ describe('vibem memory', () => {
     expect((await vibem(['memory', 'set', cur, '--stale', '--current'])).code).toBe(2);
   });
 
+  it('add names similar current decisions and the command; supersede marks the chosen ones; --supersedes repeats (VM-1765)', async () => {
+    await vibem(['project', 'new', 'Mem Similar']);
+    const S = { env: { VIBEM_PROJECT: 'mem-similar' } };
+    const a = idOf((await vibem(['memory', 'add', '-k', 'decision', 'Deploy prod on Fridays'], S)).out);
+    const b = idOf((await vibem(['memory', 'add', '-k', 'decision', 'Deploy prod on Mondays'], S)).out);
+    const c = idOf((await vibem(['memory', 'add', '-k', 'decision', 'Keep the queue in SQLite'], S)).out);
+    const add = await vibem(['memory', 'add', '-k', 'decision', 'Deploy prod daily'], S);
+    const d = idOf(add.out);
+    expect(add.out[1]).toBe(
+      `similar current decisions (does this one supersede any? vibem memory supersede ${d} <id>…):`,
+    );
+    expect(
+      add.out
+        .slice(2)
+        .map((l) => l.trim().split(/\s+/)[0])
+        .sort(),
+    ).toEqual([a, b].sort());
+    expect(add.out.join('\n')).not.toContain(c);
+    const json = parse<{ similar: { id: string; score: number }[] }>(
+      (await vibem(['memory', 'add', '-k', 'decision', 'Deploy prod hourly', '--json'], S)).out,
+    );
+    expect(json.similar.map((s) => s.id)).toContain(d);
+    // A note names none.
+    expect((await vibem(['memory', 'add', '-k', 'note', 'Deploy prod notes'], S)).out).toHaveLength(1);
+
+    const sup = await vibem(['memory', 'supersede', d, a, b], S);
+    expect(sup.code, sup.err.join('\n')).toBe(0);
+    expect(sup.out.map((l) => l.split(/\s+/)[1])).toEqual([a, b]);
+    expect(sup.out[0]).toContain(`superseded by ${d}`);
+    expect((await vibem(['memory', 'supersede', d, a], S)).code).toBe(1); // already superseded
+    expect((await vibem(['memory', 'supersede', d], S)).code).toBe(2);
+
+    const e = idOf(
+      (await vibem(['memory', 'add', '-k', 'decision', 'Deploy on merge', '--supersedes', c, '--supersedes', d], S))
+        .out,
+    );
+    const shown = await vibem(['memory', 'show', c]);
+    expect(shown.out).toContain(`superseded by: ${e}`);
+    expect((await vibem(['memory', 'show', d])).out).toContain(`superseded by: ${e}`);
+  });
+
   it('usage errors: missing --kind, title or project', async () => {
     expect((await vibem(['memory', 'add', 'x'], P)).code).toBe(2);
     expect((await vibem(['memory', 'add', '--kind', 'note'], P)).code).toBe(2);

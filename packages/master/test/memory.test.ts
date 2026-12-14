@@ -226,6 +226,85 @@ describe('supersede', () => {
   });
 });
 
+describe('similar decisions (VM-1765)', () => {
+  type Created = Memory & { similar?: { id: string; title: string; created_at: string; score: number }[] };
+  const decide = (body: object, bearer = owner) => add({ kind: 'decision', ...body }, bearer) as Promise<Created>;
+
+  it('a new decision names up to 5 similar current decisions, best first; other kinds and unrelated ones none', async () => {
+    const exclusive = await decide({
+      title: 'Test runs back to exclusive: threshold 15, test every 2 h',
+      body: 'Test runs no longer run beside dev runs.',
+    });
+    await decide({ title: 'Gemini on Vertex AI deferred; API-key Gemini only' });
+    const fact = await add({ kind: 'fact', title: 'Test runs beside dev runs share the node' });
+    expect((fact as Created).similar).toBeUndefined();
+
+    const beside = await decide({
+      title: 'Test runs beside dev runs (parallel.tests beside_dev)',
+      body: 'Test runs no longer exclusive; they run next to dev runs.',
+    });
+    expect(beside.similar?.map((s) => s.id)).toEqual([exclusive.id]);
+    expect(beside.similar?.[0]).toMatchObject({ title: exclusive.title, created_at: exclusive.created_at });
+    expect(beside.similar?.[0]?.score).toBeGreaterThan(0.2);
+
+    const unrelated = await decide({ title: 'Releases are tagged by the owner only' });
+    expect(unrelated.similar).toEqual([]);
+
+    // At most 5; superseded, stale and the entry itself are left out.
+    for (let i = 0; i < 6; i++) await decide({ title: `Sync retries backoff policy ${i}`, body: 'sync retry backoff' });
+    const sync = await decide({ title: 'Sync retries backoff policy final', body: 'sync retry backoff' });
+    expect(sync.similar).toHaveLength(5);
+    expect(sync.similar?.some((s) => s.id === sync.id)).toBe(false);
+    const given = await decide({ title: 'Test runs exclusive again', supersedes: [beside.id] });
+    expect(given.similar?.some((s) => s.id === beside.id)).toBe(false);
+  });
+
+  it('POST /memory/:id/supersede marks the chosen ones superseded; several ids on create; runs may; checks', async () => {
+    const a = await decide({ title: 'Deploy prod on Fridays' });
+    const b = await decide({ title: 'Deploy prod on Mondays' });
+    const c = await decide({ title: 'Deploy prod twice a week' });
+    const run = runToken();
+    const d = await decide({ title: 'Deploy prod daily from main' }, run);
+    expect(d.similar?.map((s) => s.id).sort()).toEqual([a.id, b.id, c.id].sort());
+
+    // A run chooses two of them (runs may not PATCH memory, but may supersede with an entry).
+    const res = await call<{ items: Memory[] }>('POST', `/memory/${d.id}/supersede`, { ids: [a.id, b.id] }, run);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.items.map((m) => [m.id, m.superseded_by])).toEqual([
+      [a.id, d.id],
+      [b.id, d.id],
+    ]);
+    expect(await titles('?kind=decision')).toEqual(['Deploy prod daily from main', 'Deploy prod twice a week']);
+    // What it superseded, for the decision page.
+    const replaced = await list(`?include_superseded=1&filter[superseded_by]=${d.id}`);
+    expect(replaced.items.map((m) => m.id).sort()).toEqual([a.id, b.id].sort());
+    const events = mdb.repos.events.list({ types: ['memory.updated'], limit: 10 });
+    expect(events.filter((e) => (e.data as { fields: string[] }).fields.includes('superseded_by'))).toHaveLength(2);
+
+    // Already superseded → 409 and nothing marked; itself, unknown or another project's → 400; foreign tokens 403.
+    const before = (await list('?kind=decision')).items.length;
+    expect((await call('POST', `/memory/${d.id}/supersede`, { ids: [c.id, a.id] })).status).toBe(409);
+    expect((await list('?kind=decision')).items).toHaveLength(before);
+    expect((await call('POST', `/memory/${d.id}/supersede`, { ids: [d.id] })).status).toBe(400);
+    expect((await call('POST', `/memory/${d.id}/supersede`, { ids: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'] })).status).toBe(400);
+    expect((await call('POST', `/memory/${d.id}/supersede`, { ids: [] })).status).toBe(400);
+    expect((await call('POST', `/memory/${d.id}/supersede`, { ids: [c.id] }, otherCtl)).status).toBe(403);
+    // A superseded entry supersedes nothing.
+    expect((await call('POST', `/memory/${a.id}/supersede`, { ids: [c.id] })).status).toBe(409);
+
+    // Several at once on create.
+    const e = await decide({ title: 'Deploy prod continuously' });
+    const f = await decide({ title: 'Deploy prod on every merge', supersedes: [c.id, e.id] });
+    const all = (await list('?include_superseded=1&kind=decision')).items;
+    expect(
+      all
+        .filter((m) => m.superseded_by === f.id)
+        .map((m) => m.id)
+        .sort(),
+    ).toEqual([c.id, e.id].sort());
+  });
+});
+
 describe('stale (VM-1595)', () => {
   it('decisions of finished tasks go stale: hidden by default, listed with include_stale, searchable; un-stale keeps', async () => {
     const done = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'ship the sync' })).body;

@@ -690,18 +690,28 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
 | GET | /projects/:id/memory `?kind&tag&q&include_superseded&include_stale&retired&review` + list conventions (`filter[id]=` finds one entry of any age without a 404, the web's memory links, VM-697) | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--stale] [--retired] [--all] [--body]` |
-| POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID] [--lane L] [--until <date\|KEY>] [--keep]` |
+| POST | /projects/:id/memory → `MemoryCreated` (`Memory` + `similar[]` for a decision, VM-1765) | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID]… [--lane L] [--until <date\|KEY>] [--keep]` |
 | GET | /memory/:id → `Memory` (task VM-1422; 404 unknown) | O C R | `vibem memory show <id> [--field f]` |
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
 | POST | /memory/:id/confirm → `Memory` (VM-1764; 409 superseded or stale for another reason) | O C R | `vibem memory confirm <id>` |
+| POST | /memory/:id/supersede `{ids[1..10]}` → `{items: Memory[]}` (VM-1765) | O C R | `vibem memory supersede <id> <old-id>…` |
 | GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
 
 - Entries: `{kind, title, body?, tags?, task_ids?, source?, supersedes?, lane?, until?, keep?}`. Tags are labels (≤ 50 chars, ≤ 50),
   lower-cased and de-duplicated; `task_ids` (ULIDs or keys) must be tasks of the project; `source` defaults from the
   token (runs always `agent`, only the owner may write `owner`). `supersedes` sets the old entry's `superseded_by`
-  (400 another project, 409 already superseded); `PATCH superseded_by` rejects self-references and cycles (400),
-  `null` makes an entry current again, deleting the newer entry does too. Events `memory.created|updated|deleted`.
+  (400 another project, 409 already superseded; one id or a list of up to 10); `PATCH superseded_by` rejects
+  self-references and cycles (400), `null` makes an entry current again, deleting the newer entry does too. Events
+  `memory.created|updated|deleted`.
+- Similar decisions (VM-1765): the answer to a new `decision` carries `similar[] {id, title, created_at, score}`, up to 5
+  current decisions of the project most like it, best first (shared meaningful words of title and body start, title
+  words counting double: at least two shared words and a score of 0.2; `[]` when none). `POST /memory/:id/supersede
+  {ids}` then marks the chosen ones superseded by the entry (all or none: 400 itself or another project's, 409 one
+  already superseded or the entry itself superseded; event `memory.updated` with field `superseded_by` per entry; the
+  same right as `supersedes` on create, so runs may). `filter[superseded_by]=<id>` with `include_superseded=1` lists
+  what an entry replaced. The web asks with checkboxes after creating a decision; the CLI prints them with the command
+  to run.
 - Stale entries (VM-1595, SPEC §4.10): `stale_at`/`stale_reason` set by VibeMachine (expiry passed, lane closed, every
   linked task of a decision finished) or by hand. `lane` (key or id; 400 another project) links the lane the entry is
   about; `until` is a date `YYYY-MM-DD` (end of that day UTC), a timestamp or a task key/id of the project (stored as

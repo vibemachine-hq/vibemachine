@@ -27,7 +27,7 @@ export const JSON_CONTRACTS: readonly JsonContract[] = [
   { command: 'run show', version: 1, schema: routes.getRun.response },
   { command: 'inbox ls', version: 1, schema: page(routes.getInboxItem.response) },
   { command: 'inbox show', version: 1, schema: routes.getInboxItem.response },
-  { command: 'memory search', version: 1, schema: page(routes.createMemory.response) },
+  { command: 'memory search', version: 1, schema: page(routes.getMemory.response) },
   { command: 'memory add', version: 1, schema: routes.createMemory.response },
   { command: 'node ls', version: 1, schema: page(routes.getNode.response) },
   { command: 'node show', version: 1, schema: routes.getNode.response },

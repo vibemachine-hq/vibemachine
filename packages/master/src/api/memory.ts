@@ -71,6 +71,9 @@ export function registerMemoryRoutes(
       throw providerHttpError(err);
     }
   });
+  registerRoute(api, routes.supersedeMemory, deps, ({ params, body, principal }) => ({
+    items: memory.supersede(memory.load(params.id), body.ids, who(principal)),
+  }));
   registerRoute(api, routes.getProjectState, deps, ({ params }) => memory.state(project(params.id)));
   registerRoute(api, routes.putProjectState, deps, ({ params, body, principal }) =>
     memory.putState(project(params.id), body.body, who(principal)),
