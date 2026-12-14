@@ -256,7 +256,7 @@ function IntegrationTabs({ tab, counts }: { tab: IntegrationTab; counts: Record<
             ref={on ? active : undefined}
             to={`/integrations/${t.path}`}
             aria-current={on ? 'page' : undefined}
-            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap max-md:py-3 ${
+            className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap max-md:inline-flex max-md:min-h-11 max-md:items-center max-md:py-3 ${
               on ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
             }`}
           >
