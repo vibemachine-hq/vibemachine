@@ -3,6 +3,7 @@
  * the line under a project's header that says why a run is active, starts next or waits. Both read `GET /scheduler`;
  * `config.changed` events invalidate it (query root `config`), the poll follows runs starting and ending.
  */
+import { plainRefusal } from './runRefusal.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, SchedulerStatus } from '@vibem/shared';
 import {
@@ -262,6 +263,8 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
     ) : null;
   // Runs cannot start for a reason the owner has to fix (task VM-117): a banner instead of a quiet line, never folded.
   if (entry.cannot_start) {
+    // In plain words with the page that fixes it (VM-1850); the raw reason stays below for the details.
+    const plain = plainRefusal(entry.cannot_start.reason);
     return (
       <>
         <div
@@ -270,11 +273,15 @@ export function ProjectSchedulerLine({ projectId }: { projectId: string }) {
           className="flex min-w-0 items-start gap-2 rounded-md border border-red/40 bg-red/10 px-3 py-2 text-[12px]"
         >
           <AlertTriangle size={14} className="mt-0.5 shrink-0 text-red" aria-hidden="true" />
-          <span className="min-w-0 break-words">
-            <span className="font-semibold text-tx">Runs cannot start:</span> {entry.cannot_start.reason}{' '}
-            <Link to={`/projects/${entry.slug}/settings`} className="text-blue hover:underline">
-              Settings
-            </Link>
+          <span className="flex min-w-0 flex-col gap-0.5 break-words">
+            <span>
+              <span className="font-semibold text-tx">Runs cannot start:</span>{' '}
+              <span data-testid="project-cannot-start-text">{plain ? plain.text : entry.cannot_start.reason}</span>{' '}
+              <Link to={plain?.fix?.href ?? `/projects/${entry.slug}/settings`} className="text-blue hover:underline">
+                {plain?.fix?.label ?? 'Settings'}
+              </Link>
+            </span>
+            {plain ? <span className="font-mono text-[11px] text-tx3">{entry.cannot_start.reason}</span> : null}
           </span>
         </div>
         {toggle ? <div className="flex min-w-0">{toggle}</div> : null}
