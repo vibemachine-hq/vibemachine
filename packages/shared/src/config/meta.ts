@@ -853,7 +853,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Allowed hosts ({1} runs)',
       description:
         'Hosts {1} runs may reach when the network policy is allowlist: host names, *.domain, IPv4 addresses or ' +
-        'CIDRs (lower case). Defaults cover npm, PyPI, GitHub and Debian.',
+        'CIDRs (lower case). Under full or none the list is kept but does nothing. Defaults cover npm, PyPI, GitHub ' +
+        'and Debian.',
       control: chips(),
       risk: 'careful',
       example: '*.example.com',

@@ -4,7 +4,7 @@
  * layer) turned into one JSON Merge Patch of the layer (`null` removes a key, `{"$null": true}`
  * stores null).
  */
-import { settingMeta, type ConfigDocument } from '@vibem/shared';
+import { allowListActive, settingMeta, type ConfigDocument, type NetworkPolicy } from '@vibem/shared';
 import { EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
@@ -445,4 +445,38 @@ export function foldModeRows(
     if (!key || shown.has(r.path)) out.push(r);
   }
   return { rows: out, folded };
+}
+
+const ALLOW_ROW = /^network\.([^.]+)\.allow$/;
+
+/**
+ * VM-1738: why a `network.<mode>.allow` row (or the folded `network.default.allow`, for the modes that follow it) does
+ * nothing, or `null` when the list decides some run's egress. A list is inactive when none of its modes' runs get the
+ * allowlist policy (full without the prompt builder's "no network", or none). `valueOf` reads the current value of a
+ * key with pending edits.
+ */
+export function inactiveAllowNote(
+  path: string,
+  valueOf: (path: string) => unknown,
+  /** For the default row: the modes that follow it. */
+  modes?: readonly string[],
+): string | null {
+  const m = ALLOW_ROW.exec(path);
+  if (!m) return null;
+  const list = m[1] === MODE_DEFAULT_KEY ? (modes ?? []) : [m[1]!];
+  if (list.length === 0) return null;
+  const policies = new Set<NetworkPolicy>();
+  for (const mode of list) {
+    const policy = valueOf(`network.${mode}.policy`) as NetworkPolicy | undefined;
+    if (policy === undefined) return null;
+    const forbid = valueOf(`prompt_builder.${mode}.forbid`);
+    if (allowListActive(policy, Array.isArray(forbid) ? (forbid as string[]) : [])) return null;
+    policies.add(policy);
+  }
+  const which = list.length === 1 ? `${list[0]} runs` : 'runs';
+  if (policies.size === 1 && policies.has('full'))
+    return `Inactive: the network policy is full, so ${which} reach any host and this list does nothing. It takes effect with the policy allowlist.`;
+  if (policies.size === 1)
+    return `Inactive: the network policy is none, so ${which} reach only the endpoints VibeMachine needs and this list does nothing.`;
+  return 'Inactive: no mode it applies to uses the network policy allowlist, so this list does nothing.';
 }

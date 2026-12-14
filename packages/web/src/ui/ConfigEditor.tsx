@@ -15,6 +15,7 @@ import {
   displayValue,
   foldModeRows,
   guardExceptionRows,
+  inactiveAllowNote,
   keyLabel,
   configFieldErrors,
   invalidEdits,
@@ -113,6 +114,8 @@ export function SettingsSubNav<K extends string>({
   );
 }
 
+const json = (v: unknown) => JSON.stringify(v ?? null);
+
 export function ConfigTable({
   rows,
   allRows = rows,
@@ -173,6 +176,38 @@ export function ConfigTable({
     const value = shown.find((r) => r.path === key)?.value;
     for (const m of f.modes) defaultOf.set(m.row.path, { key, value });
   }
+  // A mode row folded into its default follows the default's (possibly staged) value.
+  const following = new Set([...folded.values()].flatMap((f) => f.hidden.map((m) => m.row.path)));
+  // So does a mode this layer resets while its default is staged (editRow): after the save it follows the default.
+  const current = (path: string) => {
+    const d = defaultOf.get(path);
+    const follows =
+      following.has(path) || (pending.get(path)?.kind === 'reset' && d && pending.get(d.key)?.kind === 'set');
+    return follows ? d?.value : ctx.valueOf(path);
+  };
+  // VM-1738: an allow list that does nothing under the current policy says so.
+  const inactiveNote = (r: ConfigRow): ReactNode => {
+    const f = folded.get(r.path);
+    const modes = f?.modes.filter((m) => json(current(m.row.path)) === json(r.value)).map((m) => m.mode);
+    const note = inactiveAllowNote(r.path, current, modes);
+    return note ? (
+      <span className="block font-medium text-yellow" data-testid="allow-inactive">
+        {note}
+      </span>
+    ) : null;
+  };
+  const hintOf = (r: ConfigRow): ReactNode => {
+    const hint = hints?.[r.path] ?? modeHint(r);
+    const note = inactiveNote(r);
+    return note ? (
+      <>
+        {note}
+        {hint}
+      </>
+    ) : (
+      hint
+    );
+  };
   const modeHint = (r: ConfigRow): ReactNode => {
     const f = folded.get(r.path);
     if (f) return <AddException folded={f} onAdd={(row) => onEdit(row.path, { kind: 'set', value: row.value })} />;
@@ -214,7 +249,7 @@ export function ConfigTable({
           onEdit={(edit) => editRow(r.path, edit)}
           onUndo={() => undoRow(r.path)}
           ctx={ctx}
-          hint={hints?.[r.path] ?? modeHint(r)}
+          hint={hintOf(r)}
           {...(dangerHref ? { dangerHref } : {})}
           inheritHref={inheritHref}
           explain={explainInline ? <ExplainPanel row={r} compact /> : undefined}

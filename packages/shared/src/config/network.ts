@@ -138,3 +138,19 @@ export function planRunNetwork(input: RunNetworkInput): RunNetworkPlan {
     env,
   };
 }
+
+/**
+ * The policy a mode's runs get (task 309): the prompt builder's "no network" (`prompt_builder.<mode>.forbid` holds
+ * `network`) narrows `full` to `allowlist`.
+ */
+export function runNetworkPolicy(policy: NetworkPolicy, forbid: readonly string[]): NetworkPolicy {
+  return policy === 'full' && forbid.includes('network') ? 'allowlist' : policy;
+}
+
+/**
+ * Whether a mode's allow list decides anything (VM-1738): only when its runs get `allowlist`. Under `full` (without the
+ * prompt builder's "no network") and `none` the list is kept but does nothing.
+ */
+export function allowListActive(policy: NetworkPolicy, forbid: readonly string[]): boolean {
+  return runNetworkPolicy(policy, forbid) === 'allowlist';
+}

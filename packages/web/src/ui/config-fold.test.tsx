@@ -3,7 +3,14 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ConfigTable } from './ConfigEditor.js';
-import { buildPatch, foldModeRows, guardExceptionRows, type ConfigRow, type PendingEdit } from './config.js';
+import {
+  buildPatch,
+  foldModeRows,
+  guardExceptionRows,
+  inactiveAllowNote,
+  type ConfigRow,
+  type PendingEdit,
+} from './config.js';
 
 const MODES = ['dev', 'test', 'merge'] as const;
 const row = (path: string, value: unknown, source: ConfigRow['source'] = 'default'): ConfigRow => ({
@@ -118,6 +125,63 @@ describe('ConfigTable with folded groups (VM-1682)', () => {
     expect(html).toContain('API calls per test run');
     expect(html).not.toContain('API calls per dev run');
     expect(html).not.toContain('per controller session');
+  });
+});
+
+describe('an allow list inactive under the network policy (VM-1738)', () => {
+  const net = (policies: Record<string, string>, lists: Record<string, string[]> = {}) =>
+    MODES.flatMap((m) => [
+      row(`network.${m}.policy`, policies[m] ?? 'full', 'global'),
+      row(`network.${m}.allow`, lists[m] ?? ['example.com'], 'global'),
+      row(`prompt_builder.${m}.forbid`, []),
+    ]);
+  const renderNet = (rows: ConfigRow[], pending = new Map<string, PendingEdit>()) =>
+    renderToString(
+      <MemoryRouter>
+        <ConfigTable
+          rows={rows}
+          layer="global"
+          pending={pending}
+          selected={null}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          onUndo={() => undefined}
+        />
+      </MemoryRouter>,
+    );
+
+  it('policy full: the one list says it does nothing; allowlist: no note', () => {
+    const html = renderNet(net({}));
+    expect(html).toContain('data-testid="allow-inactive"');
+    expect(html).toContain('Inactive: the network policy is full, so runs reach any host');
+    expect(renderNet(net({ dev: 'allowlist', test: 'allowlist', merge: 'allowlist' }))).not.toContain('allow-inactive');
+  });
+
+  it('per mode: only the modes whose runs get full or none; "no network" makes a full list active', () => {
+    const mixed = net({ test: 'allowlist' }, { test: ['t.example.com'] });
+    const html = renderNet(mixed);
+    // The default list (dev, merge: full) is inactive; test's own list decides its runs.
+    expect(html.match(/allow-inactive/g)).toHaveLength(1);
+    const valueOf = (rows: ConfigRow[]) => (p: string) => rows.find((r) => r.path === p)?.value;
+    expect(inactiveAllowNote('network.test.allow', valueOf(mixed))).toBeNull();
+    expect(inactiveAllowNote('network.dev.allow', valueOf(mixed))).toContain('so dev runs reach any host');
+    const none = net({ merge: 'none' });
+    expect(inactiveAllowNote('network.merge.allow', valueOf(none))).toContain('policy is none');
+    expect(inactiveAllowNote('network.default.allow', valueOf(none), ['dev', 'merge'])).toContain(
+      'no mode it applies to uses the network policy allowlist',
+    );
+    const forbid = mixed.map((r) => (r.path === 'prompt_builder.dev.forbid' ? { ...r, value: ['network'] } : r));
+    expect(inactiveAllowNote('network.dev.allow', valueOf(forbid))).toBeNull();
+    expect(inactiveAllowNote('network.dev.policy', valueOf(mixed))).toBeNull();
+  });
+
+  it('a staged default policy counts for the modes that follow it', () => {
+    // As editRow stages it: the default, and resets of the modes this layer set to the old one.
+    const pending = new Map<string, PendingEdit>([
+      ['network.default.policy', { kind: 'set', value: 'allowlist' }],
+      ...MODES.map((m) => [`network.${m}.policy`, { kind: 'reset' }] as [string, PendingEdit]),
+    ]);
+    expect(renderNet(net({}), pending)).not.toContain('allow-inactive');
   });
 });
 

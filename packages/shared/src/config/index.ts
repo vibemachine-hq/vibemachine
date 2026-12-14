@@ -13,3 +13,4 @@ export * from './reference.js';
 export * from './mode-defaults.js';
 export * from './merge-gate.js';
 export * from './workflow.js';
+export * from './network-fold.js';

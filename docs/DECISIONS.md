@@ -5455,3 +5455,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   shows a read-only priority list linking to Accounts; role chips and `vibem account ls` roles are gone. The
   removed-providers data migration (VM-1726) keeps pruning names from the old lists: it runs before the sweep that
   drops them.
+- 2026-12-14 (VM-1738, owner plan 01M9QTSKPQF564SDM6Y9Q358YV): one network policy and one allow list. The schema keeps
+  `network.<mode>` (the effective config stays flat, settings v2); stored layers use `network.default` plus the modes
+  that differ. The startup sweep folds each layer key by key (the value most modes name becomes the default; a key some
+  mode does not name stays put, since a default would replace what that mode inherits). Allow lists that do nothing
+  (their runs get `full` without "no network", or `none`, in every effective config the layer reaches) are merged into
+  one list, the union, instead of being dropped: the hosts the owner collected are kept for the day the policy becomes
+  allowlist. Lists that decide a run's egress are never merged, so no run's network changes. The settings pages mark an
+  allow list inactive (policy full or none for every mode it applies to, staged edits included).

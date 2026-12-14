@@ -1670,7 +1670,8 @@ host_root_setup: null                                # host runs: owner-only sys
 full_access: false                                  # owner-only full machine access: sudo/root for every run, nodes with runtime.allow_full_access only (§3.4, VM-36)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
-  dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
+  default: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # one policy + one list (VM-1738): host, *.domain, IPv4, CIDR
+  test: { policy: allowlist }    # dev|test|merge only where a mode differs (merged over the default key by key)
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], catalog: [ripgrep, fd, jq, …] }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile; pins and the agent policy are tools.pins / tools.agent_policy (VM-1732: packages.pins and packages.agent_policy migrate into them)
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: catalog, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins = the one pin list (VM-1732): a tool version e.g. { claude: "2.1.325" } or a nixpkgs commit per attribute e.g. { postgresql: <40-hex> }; agent_policy = the one agent policy (catalog | ask | allow); require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
@@ -5369,6 +5370,14 @@ Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs
 provider APIs always allowed as needed). Docker runtime: per-run network with an egress proxy enforcing the list;
 host runtime: nftables/cgroup-based rules for the run unit where available (documented best effort otherwise). The
 prompt builder's "network access" option maps onto this.
+One policy and one list (VM-1738): a layer stores `network.default` (policy + allow list) and a mode only where it
+differs. The allow list does something only for runs that get `allowlist` (the policy, or `full` narrowed by the prompt
+builder's "no network"); under `full` or `none` it is kept but inactive, and the settings pages say so on the list.
+The startup config sweep folds stored layers into this form (`foldNetworkLayer`, one notice line per change): a key
+every mode names moves to the default with the value most modes have, the others stay exceptions; allow lists that
+are inactive wherever they reach (for the global layer: runs without a project and every project that does not set its
+own list) become one list, the union of them. A list that decides some run's egress is never merged, so every run keeps
+its network.
 Implementation (task 178): `full` = the **project's own bridge network** `vibem-proj-<project id>` (task 364; created
 on first use by the node, removed when no container of the project uses it — Docker has only a few dozen bridge
 subnets; a node running in a container attaches itself so tunnels keep working). The project's browser session and the

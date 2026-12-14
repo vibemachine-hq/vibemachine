@@ -2,7 +2,7 @@
 // as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
 // keys are applied as their mapping and answer `deprecated`.
 import { readFileSync } from 'node:fs';
-import { pinsOfKind, resolveConfig, type ConfigDocument } from '@vibem/shared';
+import { pinsOfKind, resolveConfig, runNetworkPolicy, type ConfigDocument } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -170,6 +170,93 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
     expect(db.repos.inbox.get(global!.notice_id)?.context).toContain('`network` set {"policy":"none"} for every mode');
     // Idempotent.
     expect(sweepConfigLayers(deps)).toEqual([]);
+  });
+});
+
+describe('one network policy and one allow list (VM-1738)', () => {
+  const lists = {
+    dev: ['registry.npmjs.org', 'github.com', 'pypi.org'],
+    test: ['registry.npmjs.org', 'github.com', 'playwright.azureedge.net'],
+  };
+  // Like vibe-machine's global layer: policy full for every mode, lists for dev and test that did nothing.
+  const GLOBAL = {
+    network: {
+      dev: { policy: 'full', allow: lists.dev },
+      test: { policy: 'full', allow: lists.test },
+      merge: { policy: 'full' },
+    },
+  };
+
+  it('a layer like vibe-machine’s gets one policy and one list with a notice; every run keeps its network', () => {
+    const db = memoryDb();
+    db.repos.config.put(GLOBAL as never);
+    // Inherits everything; its runs' network is the same before and after.
+    const plain = db.repos.projects.create({ slug: 'plain', name: 'Plain' });
+    // Its own dev allowlist: the global dev list does not reach it.
+    const strict = db.repos.projects.create({ slug: 'strict', name: 'Strict' });
+    db.repos.projects.update(strict.id, {
+      config_overrides: { network: { dev: { policy: 'allowlist', allow: ['strict.example.com'] } } },
+    } as never);
+    const networks = () =>
+      db.repos.projects.list().map((p) => {
+        const c = resolveConfig({
+          global: db.repos.config.get()!.data as never,
+          project: p.config_overrides as never,
+        }).config;
+        return (['dev', 'test', 'merge'] as const).map((m) => {
+          const policy = runNetworkPolicy(c.network[m].policy, c.prompt_builder[m].forbid);
+          // What a run's egress plan reads (planRunNetwork ignores the list unless the policy is allowlist).
+          return { policy, allow: policy === 'allowlist' ? c.network[m].allow : null };
+        });
+      });
+    const before = networks();
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+    const swept = sweepConfigLayers(deps);
+    expect(swept.map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([
+      ['global', ['network.allow', 'network.policy']],
+    ]);
+    expect(db.repos.config.get()!.data).toEqual({
+      network: {
+        default: {
+          policy: 'full',
+          allow: ['registry.npmjs.org', 'github.com', 'pypi.org', 'playwright.azureedge.net'],
+        },
+      },
+    });
+    expect(networks()).toEqual(before);
+    expect(db.repos.projects.get(plain.id)!.config_overrides).toEqual({});
+    const notice = db.repos.inbox.get(swept[0]!.notice_id)!;
+    expect(notice.context).toContain(
+      '- `network.dev.allow`, `network.test.allow` did nothing (policy full or none) → one list ' +
+        '`network.default.allow` (4 hosts)',
+    );
+    expect(notice.context).toContain('- `network.<mode>.policy` → `network.default.policy` full for every mode');
+    expect(sweepConfigLayers(deps)).toEqual([]);
+    db.close();
+  });
+
+  it('a project whose runs use the inherited list (allowlist, or "no network") keeps the lists apart', () => {
+    for (const overrides of [
+      { network: { test: { policy: 'allowlist' } } },
+      { prompt_builder: { test: { forbid: ['network'] } } },
+    ]) {
+      const db = memoryDb();
+      db.repos.config.put(GLOBAL as never);
+      const p = db.repos.projects.create({ slug: 'p', name: 'P' });
+      db.repos.projects.update(p.id, { config_overrides: overrides } as never);
+      const testList = () =>
+        resolveConfig({
+          global: db.repos.config.get()!.data as never,
+          project: db.repos.projects.get(p.id)!.config_overrides as never,
+        }).config.network.test.allow;
+      sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+      // test's list still decides that project's runs: it stays test's own; dev's (idle) is the default.
+      expect(db.repos.config.get()!.data).toEqual({
+        network: { default: { policy: 'full', allow: lists.dev }, test: { allow: lists.test } },
+      });
+      expect(testList()).toEqual(lists.test);
+      db.close();
+    }
   });
 });
 

@@ -5,11 +5,19 @@
  * listing every change — nothing is silently reinterpreted. Idempotent: a rewritten layer holds no retired key, so a
  * second start changes nothing. What is retired and how lives in `migrateConfigLayer` (`@vibem/shared`); later
  * workflow v2 tasks add rows there. Settings v2 (VM-1683): a per-mode group a layer sets the same for every mode is
- * stored as its `default` (`compactModeCopies`; the effective config is unchanged).
+ * stored as its `default` (`compactModeCopies`; the effective config is unchanged). VM-1738: the `network` group keeps
+ * one policy and one allow list in `network.default`, per-mode values only where they differ; allow lists that do
+ * nothing (policy full or none wherever they reach) become one list (`foldNetworkLayer`), so every run keeps its network.
  */
 import {
+  allowListActive,
   compactModeCopies,
+  expandModeDefaults,
+  foldNetworkLayer,
   migrateConfigLayer,
+  resolveConfig,
+  type WorkMode,
+  type ConfigOverrides,
   NOTICE_TTL_DAYS,
   type ConfigLayerChange,
   type JsonObject,
@@ -153,6 +161,46 @@ function migrateAccountOrder(
   };
 }
 
+/** Whether `mode`'s allow list decides anything in this effective config (VM-1738). */
+function listActive(layers: { global: unknown; project?: unknown }, mode: WorkMode): boolean {
+  try {
+    const c = resolveConfig({
+      global: layers.global as ConfigOverrides,
+      ...(layers.project !== undefined ? { project: layers.project as ConfigOverrides } : {}),
+    }).config;
+    return allowListActive(c.network[mode].policy, c.prompt_builder[mode].forbid);
+  } catch {
+    return true; // A layer that does not resolve: keep its lists as they are.
+  }
+}
+
+/** The mode's allow list a layer names itself (its `network.default.allow` counts for every mode). */
+function namesAllow(doc: unknown, mode: WorkMode): boolean {
+  const net = (expandModeDefaults(doc) as { network?: Record<string, { allow?: unknown } | undefined> } | null)
+    ?.network;
+  return Array.isArray(net?.[mode]?.allow);
+}
+
+/**
+ * VM-1738: which modes' allow lists of this layer do nothing. A project layer: its runs' effective policy. The global
+ * layer: every project that inherits the list (names none itself) and runs without a project.
+ */
+function networkInactive(deps: ConfigSweepDeps, project: Project | null, doc: unknown): (mode: string) => boolean {
+  const global = project ? (deps.repos.config.get()?.data ?? {}) : doc;
+  const projects = project ? [doc] : deps.repos.projects.list().map((p) => migrateConfigLayer(p.config_overrides).doc);
+  const cache = new Map<string, boolean>();
+  return (m) => {
+    const mode = m as WorkMode;
+    if (!cache.has(mode)) {
+      const inactive =
+        (project !== null || !listActive({ global }, mode)) &&
+        projects.every((p) => (!project && namesAllow(p, mode)) || !listActive({ global, project: p }, mode));
+      cache.set(mode, inactive);
+    }
+    return cache.get(mode)!;
+  };
+}
+
 function sweepLayer(
   deps: ConfigSweepDeps,
   layer: 'global' | 'project',
@@ -164,12 +212,16 @@ function sweepLayer(
   const migrated = migrateConfigLayer(ordered.doc);
   const skills = migrateControllerSkills(deps, project, migrated.doc);
   // Settings v2 (VM-1683): a group the layer sets the same for every mode keeps one default — only differences.
-  const { doc, compacted } = compactModeCopies(skills.doc);
+  const compact = compactModeCopies(skills.doc);
+  // One network policy and one allow list (VM-1738): per-mode values only where they differ.
+  const network = foldNetworkLayer(compact.doc, { inactive: networkInactive(deps, project, compact.doc) });
+  const doc = network.doc;
   const changes = [
     ...ordered.changes,
     ...migrated.changes,
     ...skills.changes,
-    ...compacted.map((path) => compactionChange(path, skills.doc)),
+    ...compact.compacted.map((path) => compactionChange(path, skills.doc)),
+    ...network.changes,
   ];
   if (changes.length === 0) return null;
   return deps.transaction(() => {
