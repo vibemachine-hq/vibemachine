@@ -33,6 +33,7 @@ import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { RunAccessLadder } from './RunAccessLadder.js';
+import { useStorageUseHints } from './StorageUse.js';
 import { runLengthHint } from './WorkCycle.js';
 
 /** Keys edited in their own settings section, with where. */
@@ -278,8 +279,13 @@ export function SettingsGroups({
   const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
   const total = viewGroups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
+  // What each Storage and retention row holds now (VM-1737): master-wide, so on the global settings only.
+  const retentionOf = metaLookup();
+  const storageHints = useStorageUseHints(
+    layer === 'global' && rows.some((r) => retentionOf(r.path)?.group === 'retention'),
+  );
   // Each run length says what it means for the end of a run (VM-1646), next to the hints the page passes.
-  const allHints: Record<string, ReactNode> = { ...hints };
+  const allHints: Record<string, ReactNode> = { ...storageHints, ...hints };
   for (const r of rows) {
     if (!/^modes\.[^.]+\.max_run_minutes$/.test(r.path) || allHints[r.path]) continue;
     const line = runLengthHint(valueOf(r.path));
