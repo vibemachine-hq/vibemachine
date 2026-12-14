@@ -14,6 +14,8 @@ import {
   type PermissionValue as ValueName,
 } from './permissions-catalog.js';
 
+import { DANGER_SWITCHES } from './config/danger.js';
+
 export * from './permissions-catalog.js';
 
 export const PermissionRole = z.enum(PERMISSION_ROLES);
@@ -46,6 +48,18 @@ export const PermissionEntryView = z.object({
   default: PermissionValue,
   /** When the deciding key expires (`permissions_until`, VM-900). */
   until: z.string().optional(),
+  /**
+   * A danger switch (or danger mode) that opens the capability for this controller role now although its value says
+   * otherwise (VM-1927): which switch, the config layer that turned it on and when it reverts (null = no expiry). Only
+   * on a shipped-default value that is not `allow` (an explicit layer value wins over a switch). View only.
+   */
+  widened_by: z
+    .object({
+      switch: z.enum(DANGER_SWITCHES),
+      layer: z.enum(['global', 'project']),
+      until: z.string().nullable(),
+    })
+    .optional(),
 });
 
 /**

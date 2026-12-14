@@ -125,6 +125,99 @@ describe('GET /permissions', () => {
   });
 });
 
+describe('GET /permissions: danger switches that widen a controller (VM-1927)', () => {
+  const soon = () => new Date(Date.now() + 3_600_000).toISOString();
+
+  it('no switch on: no entry names one', async () => {
+    const view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(view.roles.flatMap((r) => r.entries).some((e) => e.widened_by)).toBe(false);
+  });
+
+  it('allow_approvals and allow_security_changes open their capabilities with layer and until', async () => {
+    const until = soon();
+    mdb.repos.config.put({
+      controllers: { allow_approvals: true, allow_approvals_until: until },
+    } as never);
+    // The project layer turns allow_security_changes on for its project controller only (no expiry).
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { controllers: { allow_security_changes: true } },
+    } as never);
+    const view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(entry(view, 'project_controller', 'inbox.approve')).toMatchObject({
+      value: 'deny',
+      source: 'default',
+      widened_by: { switch: 'allow_approvals', layer: 'global', until },
+    });
+    expect(entry(view, 'global_controller', 'safety.gate_approve').widened_by).toMatchObject({
+      switch: 'allow_approvals',
+    });
+    expect(entry(view, 'project_controller', 'config.write_security').widened_by).toEqual({
+      switch: 'allow_security_changes',
+      layer: 'project',
+      until: null,
+    });
+    // The global controller has config.write_security by default: nothing to widen; the project's switch is not its.
+    expect(entry(view, 'global_controller', 'config.write_security').widened_by).toBeUndefined();
+    expect(entry(view, 'global_controller', 'safety.gates_edit').widened_by).toBeUndefined();
+    // Runs never get a switch.
+    expect(entry(view, 'dev', 'inbox.approve').widened_by).toBeUndefined();
+    // The other project has no project switch.
+    const other = (await call('GET', '/permissions?project=other', owner)).body;
+    expect(entry(other, 'project_controller', 'config.write_security').widened_by).toBeUndefined();
+  });
+
+  it('an expired switch widens nothing; an explicit layer value wins over a switch', async () => {
+    mdb.repos.config.put({
+      controllers: { allow_approvals: true, allow_approvals_until: new Date(Date.now() - 1000).toISOString() },
+    } as never);
+    let view = (await call('GET', '/permissions', owner)).body;
+    expect(entry(view, 'global_controller', 'inbox.approve').widened_by).toBeUndefined();
+    mdb.repos.config.put({
+      controllers: { allow_approvals: true, allow_approvals_until: soon() },
+      permissions: { global_controller: { inbox: { approve: 'deny' } } },
+    } as never);
+    view = (await call('GET', '/permissions', owner)).body;
+    expect(entry(view, 'global_controller', 'inbox.approve')).toMatchObject({ source: 'global', value: 'deny' });
+    expect(entry(view, 'global_controller', 'inbox.approve').widened_by).toBeUndefined();
+    expect(entry(view, 'project_controller', 'inbox.approve').widened_by?.switch).toBe('allow_approvals');
+  });
+
+  it('allow_all opens owner-only routes off its never-list; danger mode more, for the global controller only', async () => {
+    const until = soon();
+    mdb.repos.config.put({ controllers: { allow_all: true, allow_all_until: until } } as never);
+    let view = (await call('GET', '/permissions?project=demo', owner)).body;
+    const g = (cap: string) => entry(view, 'global_controller', cap).widened_by?.switch;
+    const p = (cap: string) => entry(view, 'project_controller', cap).widened_by?.switch;
+    expect(g('config.write_security')).toBeUndefined(); // already allowed
+    expect(p('config.write_security')).toBe('allow_all');
+    // An owner-only route of the capability (pushRepoMirror) the switch lets through.
+    expect(g('git.push_other')).toBe('allow_all');
+    expect(p('projects.delete_own')).toBe('allow_all');
+    // Never opened: API tokens, secrets, accounts, approvals, the switches themselves.
+    for (const cap of ['tokens.manage', 'secrets.write', 'accounts.edit', 'inbox.approve', 'safety.danger_switches']) {
+      expect(g(cap), cap).toBeUndefined();
+    }
+    // A project controller gets project routes only, never global ones.
+    expect(p('projects.create')).toBeUndefined();
+    expect(p('config.write_global')).toBeUndefined();
+
+    mdb.repos.config.put({
+      controllers: { allow_all: true, allow_all_until: until, danger_mode: true, danger_mode_until: until },
+    } as never);
+    view = (await call('GET', '/permissions?project=demo', owner)).body;
+    expect(g('git.push_other')).toBe('allow_all'); // the narrower switch is named first
+    expect(g('secrets.write')).toBe('danger_mode');
+    expect(entry(view, 'global_controller', 'secrets.write').widened_by).toEqual({
+      switch: 'danger_mode',
+      layer: 'global',
+      until,
+    });
+    expect(g('tokens.manage')).toBeUndefined();
+    expect(g('safety.danger_switches')).toBeUndefined();
+    expect(p('secrets.write')).toBeUndefined();
+  });
+});
+
 describe('only the owner changes permissions (VM-864 safety rule)', () => {
   const widen = { permissions: { project_controller: { '*': 'allow' }, dev: { secrets: { read_value: 'allow' } } } };
   const until = new Date(Date.now() + 3_600_000).toISOString();

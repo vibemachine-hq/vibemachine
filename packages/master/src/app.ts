@@ -4201,7 +4201,7 @@ export async function buildApp({
           );
         }
         if (configService) registerConfigRoutes(api, { repos: db.repos }, configService);
-        registerPermissionRoutes(api, { repos: db.repos });
+        registerPermissionRoutes(api, { repos: db.repos, now });
         registerPreferencesRoutes(
           api,
           { repos: db.repos },

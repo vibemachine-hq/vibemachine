@@ -3971,7 +3971,19 @@ routing stays in Settings.
   project) and a mark when it differs from the shipped default; "Changed from default" lists the diff (default →
   value, where, expiry). Cells are edited to allow / deny / ask or back to inherit and saved as one patch; a dangerous
   grant opens a confirmation with an expiry (1–24 h or none, `permissions_until`); presets (default, full, read-only,
-  no git push) replace a role's document of the layer. Phones show one role at a time. Every run's prompt carries a
+  no git push) replace a role's document of the layer. Phones show one role at a time.
+  **Rights table with sources** (task VM-1927, part 1 of VM-1754; view only, enforcement unchanged): besides the
+  layers, the danger switches widen a controller role today. `GET /permissions` names it per entry as `widened_by
+  {switch, layer, until}` when a switch that is on now (and before its `*_until`) opens a capability the entry's
+  shipped default does not allow (an explicit layer value decides before any switch): `allow_approvals` →
+  `inbox.approve`, `safety.gate_approve`; `allow_security_changes` → `config.write_security`, `safety.gates_edit`;
+  `allow_all` → those two plus the capabilities of owner-only routes its never-list lets through (a project
+  controller's: the `/projects/:id` routes of its project); danger mode (global controller only) → the same by
+  danger mode's never-list. The global controller reads the global config, a project controller its project's
+  effective config (`layer` says which one turned the switch on); runs never get one. Settings › Permissions › Sources
+  and `vibem permissions show --table` show one table role × capability where each cell is the value in effect, its
+  source (shipped default, global or project layer with key, or the switch) and its expiry; the matrix marks a cell a
+  switch opens (⚡). Part 2 (VM-1754) moves the switches onto permissions. Every run's prompt carries a
   generated "Your permissions" section (task VM-902) right after the harness (stable part, run context section
   `permissions`): what its role may do, must ask for (with the 409 confirmation repeat) and may not do (runs file a
   controller request for a missing right, controllers tell the owner; VM-924), grouped by

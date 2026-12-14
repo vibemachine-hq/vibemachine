@@ -27,7 +27,7 @@ import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
-import { fullTime } from '../../ui/format.js';
+import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
@@ -115,6 +115,21 @@ function sourceText(e: Entry): string {
   return `${e.source === 'global' ? 'global' : 'project'} · ${e.key}`;
 }
 
+/** Danger switches by name, as Settings › Danger zone calls them (VM-1927). */
+export const SWITCH_LABEL: Record<NonNullable<Entry['widened_by']>['switch'], string> = {
+  allow_approvals: 'allow approvals',
+  allow_security_changes: 'allow security changes',
+  allow_all: 'allow all',
+  danger_mode: 'danger mode',
+};
+
+/** The danger switch that opens a cell now (VM-1927): `opened by allow all (global), until …`. */
+function widenedText(e: Entry): string {
+  const w = e.widened_by;
+  if (!w) return '';
+  return `opened by the danger switch ${SWITCH_LABEL[w.switch]} (${w.layer})${w.until ? `, until ${fullTime(w.until)}` : ''}`;
+}
+
 export function PermissionsSettings({
   project,
   doc,
@@ -139,7 +154,7 @@ export function PermissionsSettings({
     queryFn: () => api.ops.getPermissions({ query: {} } as never) as Promise<PermissionsView>,
     enabled: !!project,
   });
-  const [mode, setMode] = useState<'matrix' | 'changed'>('matrix');
+  const [mode, setMode] = useState<'matrix' | 'sources' | 'changed'>('matrix');
   const [roleFilter, setRoleFilter] = useState<PermissionRole | 'all'>('all');
   const [search, setSearch] = useState('');
   const [pending, setPending] = useState<Pending>(new Map());
@@ -227,8 +242,8 @@ export function PermissionsSettings({
           <Segmented
             label="Show"
             value={mode}
-            options={['matrix', 'changed'] as const}
-            labels={{ matrix: 'Matrix', changed: 'Changed from default' }}
+            options={['matrix', 'sources', 'changed'] as const}
+            labels={{ matrix: 'Matrix', sources: 'Sources', changed: 'Changed from default' }}
             onChange={setMode}
           />
           <select
@@ -265,6 +280,8 @@ export function PermissionsSettings({
         <Note>Loading…</Note>
       ) : mode === 'changed' ? (
         <ChangedList view={view.data} roles={roles} caps={caps.map((c) => c.id)} />
+      ) : mode === 'sources' ? (
+        <SourcesTable caps={caps} roles={roles} entries={entries} />
       ) : phone || roles.length === 1 ? (
         <RoleList
           role={roles[0]!}
@@ -368,6 +385,10 @@ function Legend({ project }: { project: boolean }) {
       <li>
         <AlertTriangle size={12} className="inline text-red" aria-label="dangerous" /> dangerous
       </li>
+      <li>⏱ expires</li>
+      <li>
+        <span className="text-red">⚡</span> opened by a danger switch
+      </li>
     </ul>
   );
 }
@@ -410,6 +431,7 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
     isPending ? 'unsaved' : `from ${sourceText(entry)}`,
     `shipped default: ${entry.default}`,
     entry.until ? `expires ${fullTime(entry.until)}` : '',
+    !isPending ? widenedText(entry) : '',
     entry.danger ? 'dangerous' : '',
   ]
     .filter(Boolean)
@@ -448,6 +470,13 @@ function Cell({ role, entry, pending, layer, inherited, onChange, label, compact
           aria-label={`expires ${fullTime(entry.until)}`}
         >
           ⏱
+        </span>
+      ) : entry.widened_by && !isPending ? (
+        <span
+          className={`text-[10px] text-red ${compact ? 'pointer-events-none absolute -top-1.5 -right-1' : ''}`}
+          aria-label={widenedText(entry)}
+        >
+          ⚡
         </span>
       ) : null}
     </span>
@@ -583,6 +612,7 @@ function RoleList({
                       {e && e.source !== 'default' ? (
                         <span className="block text-[11px] text-tx3">{`from ${sourceText(e)}`}</span>
                       ) : null}
+                      {e?.widened_by ? <span className="block text-[11px] text-red">{widenedText(e)}</span> : null}
                     </span>
                     {e ? <Cell role={role} entry={e} label={`${ROLE_LABELS[role]}: ${c.id}`} {...cell} /> : null}
                   </li>
@@ -592,6 +622,121 @@ function RoleList({
           </section>
         );
       })}
+    </Card>
+  );
+}
+
+/** A cell's source in the Sources table: the switch that opens it, else its layer (VM-1927). */
+function sourceShort(e: Entry): string {
+  if (e.widened_by) return SWITCH_LABEL[e.widened_by.switch];
+  if (e.source === 'default') return 'default';
+  return e.key === e.capability ? e.source : `${e.source} · ${e.key}`;
+}
+
+/**
+ * Sources (VM-1927): one read-only table role × capability where each cell says the value in effect now, where it
+ * comes from — the shipped default, the global or project layer (with the matching key) or a danger switch / danger mode
+ * that opens it for a controller — and when that expires.
+ */
+export function SourcesTable({
+  caps,
+  roles,
+  entries,
+}: {
+  caps: typeof CAPABILITIES;
+  roles: readonly PermissionRole[];
+  entries: Map<string, Entry>;
+}) {
+  if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
+  return (
+    <Card className="overflow-x-auto">
+      <table className="w-full border-collapse text-left">
+        <caption className="px-3 py-2 text-left text-[12px] text-tx3">
+          The value in effect now, where it comes from and when that expires. Danger switches and danger mode open some
+          capabilities to controllers beyond what is set here.
+        </caption>
+        <thead className="sticky top-0 z-[1] bg-s1">
+          <tr className="border-b border-bd">
+            <th scope="col" className="min-w-[180px] px-3 py-2 text-[12px] font-semibold text-tx2">
+              Capability
+            </th>
+            {roles.map((r) => (
+              <th
+                key={r}
+                scope="col"
+                title={ROLE_LABELS[r]}
+                className="min-w-[76px] px-1 py-2 text-left align-bottom text-[11px] font-semibold text-tx2"
+              >
+                {roles.length === 1 ? ROLE_LABELS[r] : ROLE_SHORT[r]}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        {CAPABILITY_GROUPS.map((g) => {
+          const rows = caps.filter((c) => c.group === g);
+          if (rows.length === 0) return null;
+          return (
+            <tbody key={g}>
+              <tr className="bg-s2">
+                <th colSpan={roles.length + 1} scope="rowgroup" className="px-3 py-1 text-[12px] font-semibold">
+                  {g}
+                </th>
+              </tr>
+              {rows.map((c) => (
+                <tr key={c.id} className="border-b border-bd last:border-b-0 hover:bg-s2">
+                  <th scope="row" className="px-3 py-1.5 font-normal">
+                    <span className="flex items-center gap-1 text-[12px] text-tx">
+                      {c.danger ? (
+                        <AlertTriangle size={12} className="shrink-0 text-red" aria-label="dangerous" />
+                      ) : null}
+                      <span className="font-mono break-all" title={c.label}>
+                        {c.id}
+                      </span>
+                    </span>
+                  </th>
+                  {roles.map((r) => {
+                    const e = entries.get(cellKey(r, c.id));
+                    if (!e) return <td key={r} />;
+                    const value: PermissionValue = e.widened_by ? 'allow' : e.value;
+                    const expires = e.widened_by ? e.widened_by.until : (e.until ?? null);
+                    return (
+                      <td
+                        key={r}
+                        className="px-1 py-1.5 align-top text-[11px] leading-tight"
+                        title={[
+                          `${ROLE_LABELS[r]} · ${c.id}`,
+                          `from ${sourceText(e)}`,
+                          widenedText(e),
+                          e.until ? `expires ${fullTime(e.until)}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join('\n')}
+                        data-cell={cellKey(r, c.id)}
+                      >
+                        <span className={`block font-semibold ${e.widened_by ? 'text-red' : VALUE_COLOR[value]}`}>
+                          {value}
+                        </span>
+                        <span
+                          className={`block break-words ${
+                            e.widened_by ? 'text-red' : e.source === 'default' ? 'text-tx3' : 'text-blue'
+                          }`}
+                        >
+                          {sourceShort(e)}
+                        </span>
+                        {expires ? (
+                          <span className="block text-tx3" title={fullTime(expires)}>
+                            {`⏱ ${untilText(expires)}`}
+                          </span>
+                        ) : null}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          );
+        })}
+      </table>
     </Card>
   );
 }

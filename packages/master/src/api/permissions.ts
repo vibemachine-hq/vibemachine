@@ -8,21 +8,23 @@ import {
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
-import { liveLayers, PermissionService } from '../auth/permissions.js';
+import { activeSwitches, liveLayers, PermissionService, wideningOf } from '../auth/permissions.js';
 import type { Repositories } from '../db/index.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 
 const BY_ID = new Map(CAPABILITIES.map((c) => [c.id, c]));
 
 /**
- * `GET /permissions` (task VM-897): effective permissions per role with the deciding layer. Runs and project
+ * `GET /permissions` (task VM-897): effective permissions per role with the deciding layer, and the danger switch that
+ * opens a controller's capability now (`widened_by`, VM-1927). Runs and project
  * controllers see their own project's layer only. Writes go through the config routes, where `permissions.*` is a
  * strict owner key.
  */
 export function registerPermissionRoutes(
   api: FastifyInstance,
-  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs'> },
+  deps: RegisterDeps & { repos: Pick<Repositories, 'config' | 'runs'>; now?: () => number },
 ): void {
+  const now = deps.now ?? Date.now;
   registerRoute(api, routes.getPermissions, deps, ({ query, principal }) => {
     const grant = principal?.grant;
     const own = grant?.kind === 'run' ? grant.project : grant?.kind === 'controller' ? grant.project : null;
@@ -51,8 +53,11 @@ export function registerPermissionRoutes(
       ...(run ? { run_id: run.id } : {}),
       ...(subject?.snapshot ? { fixed_at: subject.snapshot.at } : {}),
       roles: roles.map((role) => {
+        // Danger switches on now that widen a controller role (VM-1927; a run's role has none).
+        const switches = activeSwitches(deps.repos, role, project?.id ?? null, now());
         const entries = effectivePermissions(layers, role).map((e) => {
           const cap = BY_ID.get(e.capability)!;
+          const widened = wideningOf(e, switches);
           return {
             capability: e.capability,
             group: cap.group,
@@ -63,6 +68,7 @@ export function registerPermissionRoutes(
             key: e.key,
             default: e.default,
             ...(e.until ? { until: e.until } : {}),
+            ...(widened ? { widened_by: widened } : {}),
           };
         });
         const changed = entries.filter((e) => e.value !== e.default);
