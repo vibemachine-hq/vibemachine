@@ -388,7 +388,7 @@ export function SetupWizard({
           ? createTask.isPending
             ? 'Adding…'
             : 'Add task'
-          : `Continue — ${STEPS[step + 1]!.toLowerCase()}`;
+          : `Continue — ${(STEPS[step + 1] ?? STEPS[READY_STEP]).toLowerCase()}`;
   const error = setup.error ?? createProject.error ?? createTask.error;
 
   return (
@@ -706,7 +706,7 @@ function PasswordStep(p: {
 }) {
   return (
     <>
-      <h2 className="text-[16px] font-[650]">Choose the owner password</h2>
+      <h2 className="mt-3 text-[16px] font-[650]">Choose the owner password</h2>
       <p className="text-tx2">It signs you in to this master. Long passphrases are welcome.</p>
       {p.restored ? (
         <p className="text-[13px] text-tx2" data-testid="setup-restored">

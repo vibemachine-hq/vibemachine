@@ -240,6 +240,34 @@ describe('AI account step counts confirmed logins only (VM-1855)', () => {
   });
 });
 
+describe('the ready check screen (VM-1750)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  it('a reload on the last step comes back on the ready check with the project and task, Finish later, no Continue', () => {
+    const store = memoryStorage();
+    saveGuided(
+      {
+        step: 4,
+        project: { id: 'P1', slug: 'sync', name: 'Sync' },
+        task: { id: 'T1', key: 'SYNC-1', title: 'Plan Sync' },
+        skipped: [1],
+      },
+      store,
+    );
+    vi.stubGlobal('sessionStorage', store);
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <SetupWizard resume />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('5 / 5');
+    expect(html).toContain('Ready check');
+    expect(html).toContain('SYNC-1 Plan Sync');
+    expect(html).toContain('Start the first run');
+    expect(html).toContain('>Finish later<');
+    expect(html).not.toContain('Continue —');
+  });
+});
+
 describe('a reload keeps the setup screen (VM-1858)', () => {
   const draft: SetupDraft = {
     code: 'ABCD-EFGH-IJKL-MNOP',

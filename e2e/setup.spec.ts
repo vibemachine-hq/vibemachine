@@ -1,10 +1,10 @@
 /**
  * First run (VM-1433 merged the old setup and fresh-install specs into one flow test):
- * - the setup wizard (task 379) against its own fresh master (no owner password yet; one per viewport project, since
- *   setup succeeds only once): a wrong setup code returns to step 1, the right one plus a password and the "Minimal"
- *   tools preset finish setup, sign in and store `tools.preinstall`; the guided steps (VM-1657) add an API-key account
- *   and a first project with its sample task, and the dashboard checklist starts the first run (answered by a stand-in
- *   run: this master has no node). Screenshots of every step.
+ * - the setup wizard, onboarding v2 (VM-1750), against its own fresh master (no owner password yet; one per viewport
+ *   project, since setup succeeds only once): code and password on one screen (a wrong code errs in place), an API-key
+ *   account, a new project, its prefilled first task, and the ready check — the missing node named with its fix, then
+ *   (with a stand-in ready node, dry run and run: this master has no node and calls no provider) Start the first run
+ *   ends the wizard on the run page; the dashboard checklist mirrors the five steps. Screenshots of every step.
  * - the first self-test of a fresh install (VM-415, desktop only) against another empty master whose start-up
  *   self-test runs at once (`VIBEM_DOCTOR_DELAY_S=0`): Activity, the Dashboard and Settings › Diagnostics call it
  *   "first start" (not an upgrade), count warnings with correct plurals, say "no lag" for the outbox and show no raw
@@ -56,7 +56,8 @@ test.afterAll(async () => {
 });
 
 test('setup: first-run wizard', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
-  await test.step('setup wizard: code → password → tools → git provider', () => wizard(page, info));
+  await test.step('setup wizard: code and password → account → project → task → ready check → first run', () =>
+    wizard(page, info));
   if (info.project.name === 'phone') return;
   await test.step('fresh install: first self-test reads "first start" on Activity, Dashboard and Diagnostics (VM-415)', () =>
     freshSelfTest(page, info));
@@ -109,23 +110,16 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await page.unroute('**/api/v1/auth/setup');
   await page.goto(base);
   await expect(page.getByRole('heading', { name: 'Enter the setup code' })).toBeVisible();
-  await shot('setup-1-code');
-  const cont = page.getByRole('button', { name: /^Continue|^Finish/ });
+  // Onboarding v2 (VM-1750): code and password on one screen, tools and git deferred with their defaults.
+  await expect(page.getByRole('heading', { name: 'Choose the owner password' })).toBeVisible();
+  await expect(page.getByTestId('setup-deferred')).toContainText('built-in git server');
+  await expect(page.getByText('1 / 5')).toBeVisible({ visible: info.project.name === 'phone' });
+  const cont = page.getByRole('button', { name: /^Continue|^Set up and sign in|^Create project|^Add task/ });
 
-  // A wrong code is only checked at the end: the wizard returns to step 1 with the error.
+  // A wrong code: the error shows on the same screen, the password stays.
   await page.getByRole('textbox', { name: 'Setup code' }).fill('AAAA-BBBB-CCCC-DDDD');
-  await cont.click();
   await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
   await page.getByLabel('Repeat password').fill('correct horse battery');
-  await shot('setup-2-password');
-  await cont.click();
-  await expect(page.getByRole('heading', { name: /Which tools/ })).toBeVisible();
-  await expect(page.getByRole('radio', { name: 'Recommended' })).toHaveAttribute('aria-checked', 'true');
-  await shot('setup-3-tools');
-  await page.getByRole('radio', { name: 'Minimal (agents only)' }).click();
-  await expect(page.getByRole('radio', { name: 'Minimal (agents only)' })).toHaveAttribute('aria-checked', 'true');
-  await cont.click();
-  await expect(page.getByRole('heading', { name: 'Git provider' })).toBeVisible();
   // First-run defaults (VM-1658): the browser's time zone and this address, the scheduler note with its switch.
   const defaults = page.getByRole('group', { name: 'Defaults' });
   await expect(defaults.getByRole('textbox', { name: /Time zone/ })).not.toHaveValue('');
@@ -137,29 +131,21 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await expect(page.getByTestId('setup-scheduler-note')).toContainText('runs start on their own');
   await scheduler.uncheck();
   await expect(page.getByTestId('setup-scheduler-note')).toContainText('only when you press Run now');
-  await shot('setup-4-git');
+  await shot('setup-1-code-password');
   await cont.click();
   await expect(page.getByText('Wrong setup code: copy it from the master log.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Enter the setup code' })).toBeVisible();
+  await expect(page.getByLabel('Repeat password')).toHaveValue('correct horse battery');
   await shot('setup-1-wrong-code');
 
-  // The right code: password and tools are kept, setup finishes and signs in.
+  // The right code: setup finishes and signs in; the guided steps follow. Hashing the password is slow under load: the
+  // budget is stretched like every other timeout (VM-560; an explicit timeout is not).
   await page.getByRole('textbox', { name: 'Setup code' }).fill(CODE.toLowerCase());
-  // One step at a time (VM-1202): a click while the next step still renders could land on the same step twice.
   await cont.click();
-  await expect(page.getByLabel('Repeat password')).toHaveValue('correct horse battery');
-  await cont.click();
-  await expect(page.getByRole('radio', { name: 'Minimal (agents only)' })).toHaveAttribute('aria-checked', 'true');
-  await cont.click();
-  await expect(page.getByRole('heading', { name: 'Git provider' })).toBeVisible();
-  await cont.click();
-  // Signed in, the guided first run follows (VM-1657): step 5 adds an AI account. Hashing the password is slow under
-  // load: the budget is stretched like every other timeout (VM-560; an explicit timeout is not).
   await expect(page.getByRole('heading', { name: 'Add an AI account' })).toBeVisible({
     timeout: Math.round(20_000 * LOAD),
   });
   await expect(page.getByText('No account yet.')).toBeVisible();
-  await shot('setup-5-account');
+  await shot('setup-2-account');
   await page.getByRole('button', { name: 'Add an AI account' }).click();
   await page.getByRole('button', { name: /^Anthropic API key/ }).click();
   await page.getByLabel(/^API key/).fill('sk-ant-api03-e2e-guided-first-run-key'); // secret-scan: allow (fake)
@@ -168,33 +154,92 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await page.keyboard.press('Escape');
   await expect(page.getByRole('list', { name: 'AI accounts' }).getByRole('listitem')).toHaveCount(1);
   await page.getByRole('button', { name: 'Continue — first project' }).click();
-  // Step 6: a new project from the generic template with its sample task.
+
+  // Step 3: from a description, new, or an existing repository; a new project from the generic template here.
   await expect(page.getByRole('heading', { name: 'First project' })).toBeVisible();
+  await page.getByRole('radio', { name: /From a description/ }).check();
+  await expect(page.getByRole('textbox', { name: 'What should it do?' })).toBeVisible();
+  await shot('setup-3-project-description');
+  await page.getByRole('radio', { name: /New project/ }).check();
   await page.getByRole('textbox', { name: 'Name' }).fill('First app');
-  await expect(page.getByRole('checkbox', { name: /Add a sample first task/ })).toBeChecked();
-  await shot('setup-6-project');
-  await page.getByRole('button', { name: 'Create project and finish' }).click();
-  // The app shell replaces the wizard; the dashboard checklist has account, project and task done.
-  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0);
-  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
-  const checklist = page.getByRole('list', { name: 'First run checklist' });
-  await expect(page.getByTestId('first-run-progress')).toHaveText('3 of 4 done');
-  await expect(checklist.getByRole('listitem')).toHaveCount(4);
-  await shot('setup-7-checklist');
-  // This master has no node: the start answers with a run as the fake provider would (no provider is called).
+  await shot('setup-3-project');
+  await cont.click();
+
+  // Step 4: one line, prefilled with the template's sample task.
+  await expect(page.getByRole('heading', { name: 'First task' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Task' })).toHaveValue('Add a README section');
+  await shot('setup-4-task');
+  await cont.click();
+
+  // Step 5: the ready check names what is missing: this master has no node.
+  await expect(page.getByRole('heading', { name: 'Ready check' })).toBeVisible();
+  const check = page.getByRole('list', { name: 'Ready check' });
+  await expect(check.getByRole('listitem').filter({ hasText: 'AI account signed in' })).toHaveAttribute(
+    'data-state',
+    'ok',
+  );
+  const nodeRow = check.getByRole('listitem').filter({ hasText: 'Node ready' });
+  await expect(nodeRow).toHaveAttribute('data-state', 'missing');
+  await expect(nodeRow.getByRole('button', { name: 'Open Nodes' })).toBeVisible();
+  await expect(check.getByRole('listitem').filter({ hasText: 'First task' })).toContainText('Add a README section');
+  await expect(page.getByRole('button', { name: 'Start the first run' })).toBeDisabled();
+  await shot('setup-5-ready-missing');
+
+  // A node joins (answered as a ready node would be, with a placed dry run: no node or provider runs here) and the
+  // check passes; Start answers with a run as the fake provider would.
+  const fakeNode = {
+    id: '01M9NFAKENODE00000000000E2E',
+    name: 'node-1',
+    status: 'ready',
+    last_heartbeat: { docker_ok: true },
+  };
+  await page.route('**/api/v1/nodes?*', async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: { ...body, items: [{ ...(body.items?.[0] ?? {}), ...fakeNode }] } });
+  });
+  await page.route('**/api/v1/projects/*/runs/preview', (route) =>
+    route.fulfill({
+      json: {
+        mode: 'dev',
+        mode_reason: 'ready task',
+        provider: 'claude',
+        model: 'sonnet',
+        effort: 'medium',
+        model_reason: 'mode profile',
+        node: { id: fakeNode.id, name: fakeNode.name },
+        lane: null,
+        runtime: 'docker',
+        overcommit: null,
+        placement: [],
+        account: null,
+      },
+    }),
+  );
   const fakeRun = '01M9NFAKERUN0000000000E2E1';
   await page.route('**/api/v1/projects/*/runs', (route) =>
     route.request().method() === 'POST'
-      ? route.fulfill({
-          status: 201,
-          contentType: 'application/json',
-          body: JSON.stringify({ id: fakeRun, status: 'queued' }),
-        })
+      ? route.fulfill({ status: 201, json: { id: fakeRun, status: 'queued' } })
       : route.fallback(),
   );
+  await page.getByRole('button', { name: 'Check again' }).first().click();
+  await expect(nodeRow).toHaveAttribute('data-state', 'ok');
+  await expect(page.getByTestId('ready-summary')).toHaveText('Ready');
+  await shot('setup-5-ready');
   await page.getByRole('button', { name: 'Start the first run' }).click();
+  // The wizard ends on the run's page.
   await expect(page).toHaveURL(new RegExp(`/projects/first-app/runs/${fakeRun}$`));
-  await page.unroute('**/api/v1/projects/*/runs');
+  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+
+  // The dashboard checklist mirrors the wizard and keeps the ready check until the first run reaches review.
+  await page.goto(`${base}/`);
+  await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  await expect(page.getByTestId('first-run-progress')).toHaveText('4 of 5 done');
+  await expect(page.getByRole('list', { name: 'First run checklist' }).getByRole('listitem')).toHaveCount(5);
+  await expect(page.getByRole('list', { name: 'Ready check' })).toBeVisible();
+  await shot('setup-6-checklist');
+
   const tasks = await (await page.request.get(`${base}/api/v1/projects/first-app/tasks`)).json();
   expect(tasks.items.map((t: { title: string; status: string }) => [t.title, t.status])).toEqual([
     ['Add a README section', 'ready'],
@@ -204,8 +249,9 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   const config = await (await page.request.get(`${base}/api/v1/config?effective=1`)).json();
   expect(config.effective).toMatchObject({ notifications: { ui_url: base }, cluster: { scheduler: 'off' } });
   expect(config.effective.schedule.timezone).toBeTruthy();
+  // No tools step (VM-1750): the master's recommended list is the preinstall list.
   const catalog = await (await page.request.get(`${base}/api/v1/tools/catalog`)).json();
-  expect([...catalog.preinstall].sort()).toEqual(['claude', 'codex']);
+  expect(catalog.preinstall.length).toBeGreaterThan(0);
   expect((await page.request.get(`${base}/api/v1/auth/setup`)).status()).toBe(409);
   expect(problems).toEqual([]);
 }

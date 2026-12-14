@@ -221,12 +221,15 @@ export function ReadyCheck({
   onStep,
   onLink,
   onStarted,
+  hide = [],
 }: {
   project: { id: string; slug: string; name: string } | null;
   task: { id: string; key: string; title: string } | null;
   onStep?: ((step: 'account' | 'project' | 'task') => void) | undefined;
   onLink: (href: string) => void;
   onStarted: (run: Run, project: { slug: string }) => void;
+  /** Checks shown elsewhere (the dashboard checklist lists account, project and task itself); they still gate Start. */
+  hide?: readonly ReadyKey[];
 }) {
   const client = useQueryClient();
   const [dialog, setDialog] = useState<'account' | Account | null>(null);
@@ -299,40 +302,42 @@ export function ReadyCheck({
   return (
     <div className="flex flex-col gap-3" data-testid="ready-check">
       <ul className="flex flex-col divide-y divide-bd rounded-md border border-bd" aria-label="Ready check">
-        {items.map((item) => (
-          <li
-            key={item.key}
-            className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5"
-            data-state={item.state}
-          >
-            <span
-              aria-hidden="true"
-              className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full ${
-                item.state === 'ok'
-                  ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
-                  : item.state === 'missing'
-                    ? 'bg-[color-mix(in_srgb,var(--red)_16%,transparent)] text-red'
-                    : 'border border-dashed border-bd text-tx3'
-              }`}
+        {items
+          .filter((item) => !hide.includes(item.key))
+          .map((item) => (
+            <li
+              key={item.key}
+              className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5"
+              data-state={item.state}
             >
-              {item.state === 'ok' ? (
-                <Check size={13} />
-              ) : item.state === 'missing' ? (
-                <X size={13} />
-              ) : (
-                <CircleDashed size={13} />
-              )}
-            </span>
-            <span className="flex min-w-0 flex-1 basis-[200px] flex-col">
-              <span className={item.state === 'missing' ? 'font-semibold' : ''}>
-                {item.label}
-                <span className="sr-only">{` (${item.state})`}</span>
+              <span
+                aria-hidden="true"
+                className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full ${
+                  item.state === 'ok'
+                    ? 'bg-[color-mix(in_srgb,var(--green)_18%,transparent)] text-green'
+                    : item.state === 'missing'
+                      ? 'bg-[color-mix(in_srgb,var(--red)_16%,transparent)] text-red'
+                      : 'border border-dashed border-bd text-tx3'
+                }`}
+              >
+                {item.state === 'ok' ? (
+                  <Check size={13} />
+                ) : item.state === 'missing' ? (
+                  <X size={13} />
+                ) : (
+                  <CircleDashed size={13} />
+                )}
               </span>
-              <span className="text-[12px] break-words text-tx3">{item.detail}</span>
-            </span>
-            {item.state === 'ok' ? null : fixButton(item)}
-          </li>
-        ))}
+              <span className="flex min-w-0 flex-1 basis-[200px] flex-col">
+                <span className={item.state === 'missing' ? 'font-semibold' : ''}>
+                  {item.label}
+                  <span className="sr-only">{` (${item.state})`}</span>
+                </span>
+                <span className="text-[12px] break-words text-tx3">{item.detail}</span>
+              </span>
+              {item.state === 'ok' ? null : fixButton(item)}
+            </li>
+          ))}
       </ul>
       <div className="flex flex-wrap items-center gap-3">
         <Button kind="primary" disabled={!canStart(items) || start.isPending} onClick={() => start.mutate()}>

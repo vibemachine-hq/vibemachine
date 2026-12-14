@@ -197,6 +197,7 @@ function Checklist() {
           <ReadyCheck
             project={project}
             task={readyTask}
+            hide={['account', 'project', 'task']}
             onLink={(href) => void navigate(href)}
             onStarted={(run, p) => void navigate(`/projects/${encodeURIComponent(p.slug)}/runs/${run.id}`)}
           />
