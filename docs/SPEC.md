@@ -6182,10 +6182,10 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   `scripts/`, `e2e/`; URLs, host names, absolute and `..` paths and `a/b` word pairs do not), cut to two directory
   levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
   `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`; last, **learned** (VM-1610): the
-  directories (cut the same way; a repo-root file stays a file) that the newest 10 related tasks merged per task
-  changed (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent
-  (or the parent or a subtask itself), else a shared label, else the same milestone; a `dir/**` swallows globs inside
-  it. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
+  files (never their directories, at most 60; VM-1899) that the newest 10 related tasks merged per task changed
+  (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent (or the
+  parent or a subtask itself), else a shared label (a milestone is no relation since VM-1899: its tasks span the
+  repo). When nothing is actionable, the reason lists every skipped P0–P1 task's blocker, then five others. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
   every file more than 30 % of the last 100 tasks merged per task changed (once 10 have merged; e.g. `docs/SPEC.md`),
   so they never cause an overlap — per-task merges resolve them. Two footprints overlap by the lanes' segment-wise
   glob test (below); a task without a footprint overlaps nothing. The filter reads the project's merge records

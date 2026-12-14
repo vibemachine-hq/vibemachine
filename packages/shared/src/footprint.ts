@@ -3,8 +3,8 @@
  * change, so the scheduler keeps tasks that may touch the same files out of parallel dev runs. A footprint comes from
  * the first source that gives one: the owned paths of the task's lane, the task's own `paths`, repo paths named in its
  * title, description or acceptance — cut to two directory levels below a package root
- * (`packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`) —, then the directories related merged
- * tasks changed (learned, VM-1610). Hot files (lockfiles, generated docs, files most merged tasks change) are never
+ * (`packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`) —, then the files related merged
+ * tasks changed (learned, VM-1610; files only since VM-1899). Hot files (lockfiles, generated docs, files most merged tasks change) are never
  * part of one: per-task merges resolve those. Overlap is the lanes' conservative glob test (VM-300). A task with no
  * footprint overlaps nothing. Pure: the caller reads the merge records.
  */
@@ -226,12 +226,15 @@ export function hotFiles(merged: readonly MergedTask[], opts: { before?: string 
   return [...hot].sort();
 }
 
+/** Most files a learned footprint holds (the newest related tasks' files first). */
+export const LEARNED_FILES_MAX = 60;
+
 /**
- * A task's learned footprint (proposal §4.2 source 4): the directories that the newest {@link LEARNED_TASKS} related
- * merged tasks changed, cut like text paths (`packages/web/src/pages/board/x.tsx` → `packages/web/src/pages/**`; a
- * file at the repo root stays a file). Related = the closest relation that has merged tasks: same parent (or the parent
- * or a subtask itself), else a shared label, else the same milestone. Hot files are left out before their directory is
- * taken; globs inside another learned `dir/**` are dropped. Only tasks merged before `before` count, when given.
+ * A task's learned footprint (proposal §4.2 source 4; VM-1899): the files the newest {@link LEARNED_TASKS} related
+ * merged tasks changed — never their directories: a learned `packages/web/src/pages/**` held a CI task back behind
+ * unrelated web work. Related = the closest relation that has merged tasks: same parent (or the parent or a subtask
+ * itself), else a shared label. A milestone is no relation (its tasks span the whole repo). Hot files are left out;
+ * at most {@link LEARNED_FILES_MAX} files. Only tasks merged before `before` count, when given.
  */
 export function learnedGlobs(
   task: { id: string; parent_id: string | null; milestone_id: string | null; labels: readonly string[] },
@@ -247,21 +250,14 @@ export function learnedGlobs(
       (task.parent_id !== null && (m.parent_id === task.parent_id || m.id === task.parent_id)) ||
       m.parent_id === task.id,
     (m) => m.labels.some((l) => labels.has(l)),
-    (m) => task.milestone_id !== null && m.milestone_id === task.milestone_id,
   ];
   for (const related of relations) {
     const tasks = pool.filter(related).sort(newestFirst).slice(0, LEARNED_TASKS);
-    const globs = new Set<string>();
+    const files = new Set<string>();
     for (const m of tasks) {
-      for (const p of m.paths) {
-        if (isHotPath(p, opts.hot)) continue;
-        const slash = p.lastIndexOf('/');
-        globs.add(slash < 0 ? p : cutPath(`${p.slice(0, slash)}/**`));
-      }
+      for (const p of m.paths) if (!isHotPath(p, opts.hot) && files.size < LEARNED_FILES_MAX) files.add(p);
     }
-    if (!globs.size) continue;
-    const dirs = [...globs].filter((g) => g.endsWith('/**')).map((g) => g.slice(0, -2));
-    return [...globs].filter((g) => !dirs.some((d) => g !== `${d}**` && g.startsWith(d))).sort();
+    if (files.size) return [...files].sort();
   }
   return [];
 }
