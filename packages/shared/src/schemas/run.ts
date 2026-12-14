@@ -154,6 +154,13 @@ export const RunStamps = named(
      */
     model_rule: z.string().nullable().optional(),
     /**
+     * The task's or lane's run profile that set fields of the choice (VM-1911): `task VM-12 run profile: account
+     * claude-b, effort max`; absent without a profile. Precedence: task > lane > rules > the model table's cell.
+     */
+    model_profile: z.string().nullable().optional(),
+    /** The account a run profile pinned the run to (VM-1911): a setup retry that moves the run keeps it. */
+    account_pin: z.string().optional(),
+    /**
      * Why the run got its account (VM-968): `limits.account_strategy` and each usable candidate's score, e.g.
      * `claude-b by balanced: claude-b 0.36 (5h 3% +2%, 7d 34%) · claude-a 0.62 (…)`; absent on older runs.
      */

@@ -5416,3 +5416,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   account's limits a task spends. Lanes already had `--model` (the lane's preferred model), so the lane CLI names the
   profile's model flag `--run-model`; tasks use `--model`. History: tasks revert it like other fields; lanes record it
   in `lane.updated` `fields`. The per-mode `model_override` stays. Runs do not honour the profile yet (VM-1911/1912).
+- 2026-12-14 (VM-1911): run profiles decide dev runs. Precedence task profile > task `model_override` > lane profile >
+  lane `model` > rules > cell, field by field within that order (the whole-profile inheritance of VM-1910 picks which
+  profile; inside the model choice it only overrides what it names). A pin is an account name, `provider:<p>`, or a
+  model whose provider `modelProvider` knows (a Codex model cannot run on Claude, so it pins Codex). A pinned account
+  bypasses `limits.accounts.<mode>` and `limits.reserved_accounts` (`AccountQuery.pin`, strict: never widened like a
+  design variant's names) because the owner chose that account for that work. A pin that cannot take the run makes
+  the task wait instead of following `limits.on_limit` (owner request: never silently elsewhere); `allow_fallback`
+  first tries other accounts of the same provider, then the other provider. The wait is a new nullable `tasks.run_wait`
+  JSON column (migration 0144) rather than moving the task to `blocked`/`waiting`: those statuses open inbox items and
+  need an explicit move back, while the wait ends by itself the next time a start for the task succeeds; it is
+  written only when its reason changes so a scheduler retry loop does not bump the task version. Lane runs without a
+  task are refused with the same 409 but record nothing on a task.

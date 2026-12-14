@@ -581,6 +581,24 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     }
   });
 
+  it("shows why the task's run profile keeps it waiting (VM-1911)", () => {
+    const t2 = {
+      ...tasks[1]!,
+      run_wait: { reason: 'task SH-2 waits: account claude-b (task SH-2 run profile) cannot take the run', since: now },
+    };
+    const html = render(
+      '/projects/shop/tasks/SH-2',
+      client((c) => {
+        c.setQueryData(taskKey('SH-2'), t2);
+        c.setQueryData(taskRunsKey(t2.id), []);
+        c.setQueryData(taskInboxKey(t2.id), []);
+      }),
+      <TaskPage project={project} taskRef="SH-2" />,
+    );
+    expect(html).toContain('Run waits');
+    expect(html).toMatch(/data-testid="task-run-wait">task SH-2 waits: account claude-b/);
+  });
+
   it('an unknown task is an empty state with a way back to the board', () => {
     const html = render('/projects/shop/tasks/SH-404', client(), <TaskPage project={project} taskRef="SH-404" />);
     expect(html).toContain('SH-404');
