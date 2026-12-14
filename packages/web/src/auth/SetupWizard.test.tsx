@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Account, AuthSetupInfo } from '@vibem/shared';
 import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
+import { TEMPLATES_KEY } from '../pages/templates/Templates.js';
 import { renderToString } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -125,6 +126,24 @@ describe('guided first run (VM-1657)', () => {
     description: '',
     ...patch,
   });
+  it('asks for the protected templates only once signed in (VM-1981)', () => {
+    const templatesEnabled = (resume: boolean) => {
+      const c = new QueryClient();
+      c.setQueryData(SETUP_INFO_KEY, setupInfo('compose'));
+      renderToString(
+        <QueryClientProvider client={c}>
+          <SetupWizard resume={resume} />
+        </QueryClientProvider>,
+      );
+      const query = c.getQueryCache().find({ queryKey: TEMPLATES_KEY });
+      return (query?.options as { enabled?: unknown } | undefined)?.enabled;
+    };
+    // The code and password step runs before the owner session: no GET /api/v1/templates (it answered 401).
+    expect(templatesEnabled(false)).toBe(false);
+    // The guided steps after it run signed in and need them (the first project's sample task).
+    expect(templatesEnabled(true)).toBe(true);
+  });
+
   it('resumes at the AI account step, skippable, without the setup info', () => {
     const html = renderToString(
       <QueryClientProvider client={new QueryClient()}>

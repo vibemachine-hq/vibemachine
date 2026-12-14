@@ -78,8 +78,9 @@ describe('test run continuation nudge (task VM-511)', () => {
     expect(testContinuation(deps(), testRun({ status: 'succeeded' }), minutes(10))).toBeNull();
 
     // TEST_RUN_MAX_TASKS settled (cycle.size before VM-1786, prompt_builder.test.max_tasks before VM-1606).
-    const capped = testRun();
     const more = Array.from({ length: TEST_RUN_MAX_TASKS - 1 }, (_, i) => inReview(`M${i}`));
+    // Started after they reached review: their work is in its checkout (VM-1962).
+    const capped = testRun();
     for (const t of [a, ...more]) tasks.act(t, 'verify', as(capped), 'ok');
     expect(tasks.testBacklog(projectId, capped.id)).toBeGreaterThan(0);
     expect(testContinuation(deps(), capped, minutes(10))).toBeNull();
