@@ -53,7 +53,8 @@ export interface MergeBranchInput {
   noFastForward?: boolean;
   /**
    * Merge this commit instead of `head`'s tip (VM-1405: the commit a nightly gate tested, while `head` moved on);
-   * `head` names the branch for messages. Only with `capabilities.mergeCommit`.
+   * `head` names the branch for messages. Only with `capabilities.mergeCommit`. It must be a commit of `head` (its tip
+   * or an ancestor, VM-1788): any other commit answers `missing` and merges nothing.
    */
   sha?: string;
 }
@@ -422,6 +423,31 @@ export interface CheckAnnotation {
   message: string;
 }
 
+/** One rule of a repository ruleset (VM-1769), as the host names it (`deletion`, `pull_request`, `required_status_checks`). */
+export interface RepoRule {
+  type: string;
+  /** The rule's settings as the host gives them (required checks, review counts, …); absent when it has none. */
+  parameters?: Record<string, unknown>;
+}
+
+/** A repository ruleset (VM-1769: `vibem repo rulesets`, op `repo.rulesets`; GitHub rulesets). */
+export interface RepoRuleset {
+  id: string;
+  name: string;
+  /** branch, tag or push. */
+  target: string;
+  /** active, evaluate or disabled. */
+  enforcement: string;
+  /** Where it is defined: `Repository acme/shop`, `Organization acme`. */
+  source: string;
+  /** Ref patterns it applies to (`~DEFAULT_BRANCH`, `refs/heads/release/*`, `~ALL`). */
+  include: string[];
+  exclude: string[];
+  rules: RepoRule[];
+  /** Who may bypass it: `<actor type> <id> (<mode>)`, e.g. `RepositoryRole 5 (always)`. */
+  bypass: string[];
+}
+
 /** A started workflow (VM-1470): the run when the host names it (at once or by a lookup right after), else null. */
 export interface CiDispatchResult {
   workflow: string;
@@ -635,6 +661,17 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   createTag?(input: CreateTagInput): Promise<CreateTagResult>;
   /** The commit a tag points at (annotated tags dereferenced); null when it does not exist (task VM-1359). */
   tagSha?(repo: string, name: string): Promise<string | null>;
+  /**
+   * The tags at the commit `sha` (VM-1846: the pipeline `git` step's `wait_ci` names the nightly pre-release tag the
+   * Images run wrote), sorted by name; annotated tags dereferenced. Empty when there are none.
+   */
+  tagsAt?(repo: string, sha: string): Promise<string[]>;
+  /**
+   * The repository rulesets (VM-1769; GitHub rulesets, the organisation's that apply included), with their rules; only
+   * those that apply to `branch` when given. Needs read access to the repo's administration settings where the host
+   * asks for it.
+   */
+  rulesets?(repo: string, opts?: { branch?: string }): Promise<RepoRuleset[]>;
   ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 

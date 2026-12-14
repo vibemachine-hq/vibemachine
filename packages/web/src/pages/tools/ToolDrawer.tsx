@@ -1,7 +1,7 @@
 /**
  * `ToolDrawer` (VM-875, design VM-877 artboards 03/04): one catalog entry — About, Install (every node / on demand +
  * the node checklist of `tools.exclude`), Versions on nodes (Roll back for tools, Sync for Nix), Updates
- * (`tools.policy`, tools and MCP servers only), Pin (`tools.pins` version / `packages.pins` nixpkgs commit), Used by
+ * (`tools.policy`, tools and MCP servers only), Pin (`tools.pins`: a version for tools, a nixpkgs commit for packages; VM-1732), Used by
  * (project lists) and Remove from catalog (custom entries). Config edits are staged in the page's Save bar; rollback,
  * sync, Nix pins and removing a custom entry act at once. VM-1268: a `tool` entry's Versions end with the registry's
  * newest version, when it was checked and Check now (`GET|POST /tools/catalog/:name/latest`).
@@ -17,7 +17,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented, Tag } from '../controls.js';
-import { stageValue } from '../settings/GeneralSettings.js';
+import { stageRecord, stageValue } from '../settings/GeneralSettings.js';
 import { categoryLabel, CELL_LABEL, sizeLabel, TOOL_CATALOG_KEY, type CatalogTool, type NodeCell } from './model.js';
 import { shortRev } from './packages-model.js';
 import { cellsOf, NodeStatusDots, useToolsRefresh, type NodeStates } from './parts.js';
@@ -69,7 +69,7 @@ export function ToolDrawer({
   const nix = t.source === 'nix';
   const updatable = t.source === 'tool' || t.source === 'mcp';
   const nixPin = nix ? packages?.pins[t.package] : undefined;
-  const toolPin = cfg.pins[t.name];
+  const toolPin = cfg.versions[t.name];
   const usedBy = lists.filter((l) =>
     l.entries.some((e) => e.entry === t.name || (nix && e.entry === `nix:${t.package}`)),
   );
@@ -104,7 +104,7 @@ export function ToolDrawer({
     const cur = cfg.exclude[node] ?? [];
     const next = { ...cfg.exclude, [node]: on ? cur.filter((n) => n !== t.name) : [...cur, t.name] };
     if (!next[node]!.length) delete next[node];
-    stageValue(rows, editing, 'tools.exclude', next);
+    stageRecord(rows, editing, 'tools.exclude', next);
   };
   const error = rollback.error ?? sync.error ?? pinNix.error ?? remove.error;
   const newest = cells
@@ -263,7 +263,7 @@ export function ToolDrawer({
               value={cfg.policy[t.name] ?? DEFAULT_POLICY}
               options={POLICIES}
               labels={{ auto: 'Auto', notify: 'Notify', manual: 'Manual' }}
-              onChange={(v) => stageValue(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: v })}
+              onChange={(v) => stageRecord(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: v })}
               fill
             />
             <p className="text-[12px] text-tx2">
@@ -293,7 +293,7 @@ export function ToolDrawer({
                   onClick={() => {
                     const next = { ...cfg.pins };
                     delete next[t.name];
-                    stageValue(rows, editing, 'tools.pins', next);
+                    stageRecord(rows, editing, 'tools.pins', next);
                   }}
                 >
                   Unpin
@@ -312,7 +312,7 @@ export function ToolDrawer({
                   <Button
                     disabled={!VERSION.test(pinText || newest || '')}
                     onClick={() => {
-                      stageValue(rows, editing, 'tools.pins', { ...cfg.pins, [t.name]: pinText || newest });
+                      stageRecord(rows, editing, 'tools.pins', { ...cfg.pins, [t.name]: pinText || newest });
                       setPinText('');
                     }}
                   >
@@ -325,7 +325,7 @@ export function ToolDrawer({
             )}
           </Section>
         ) : nix ? (
-          <Section title="Pin" keyName={`packages.pins.${t.package}`}>
+          <Section title="Pin" keyName={`tools.pins.${t.package}`}>
             {nixPin ? (
               <div className="flex flex-wrap items-center gap-2 text-[12px]">
                 <span>

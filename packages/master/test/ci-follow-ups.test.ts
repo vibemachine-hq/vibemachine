@@ -320,4 +320,44 @@ describe('--when ci: (VM-1421)', () => {
       answer: { met: true, note: expect.stringContaining('/actions/runs/42') },
     });
   });
+
+  it('fires for a run first recorded without its workflow file once the host reports the file (VM-1791)', async () => {
+    // Bug hunt VM-1721: a master before VM-1710 recorded the run without `workflow_file`; record() skipped the run on
+    // every later poll (host_run_id seen), so a `ci:nightly.yml` follow-up waited until it expired.
+    const req = followUp(session(), { on: 'ci_finished', workflow: 'nightly.yml', branch: 'develop' });
+    clock = Date.parse(at(12));
+    new EventBus({ repos: mdb.repos, now: () => clock }).publish({
+      type: 'git.workflow_run',
+      actor: 'system',
+      project_id: project.id,
+      summary: 'code: Nightly on develop finished: success',
+      data: {
+        repo_id: repo().id,
+        repo: 'code',
+        workflow: 'Nightly',
+        branch: 'develop',
+        sha: 'a'.repeat(40),
+        conclusion: 'success',
+        url: 'https://github.com/octo/code/actions/runs/49105275599',
+        completed_at: at(10),
+        failed_jobs: [],
+        host_run_id: '49105275599',
+        source: 'poll',
+      },
+    } as never);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    // The same run without a file again (an old host answer, a webhook without a path): still recorded once.
+    hostRuns.push(completed('49105275599'));
+    expect(await ci.poll()).toBe(0);
+    // The upgraded master polls and the host reports the file: recorded again with it, then never more.
+    clock = Date.parse(at(100));
+    hostRuns[0] = completed('49105275599', { file: 'nightly.yml' });
+    expect(await ci.poll()).toBe(1);
+    expect(await ci.poll()).toBe(0);
+    expect(await ci.fromWebhook(repo(), webhook(hostRuns[0]!))).toBe(false);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(delivered).toHaveLength(1);
+  });
 });

@@ -1,10 +1,10 @@
 /**
  * Pipeline triggers (SPEC §17.45.3/§17.45.4, task VM-989): what starts a pipeline run and the rules on the way.
  *
- * - **Events** (`task`, `milestone_done`, `merge`, `tag`): an outbox consumer (`pipelines`) that starts at the newest
- *   event and never replays history. A pipeline fires once per event (dedupe key `event:<seq>` in `pipeline_fires`,
- *   so a redelivery or a second matching trigger starts nothing; events of a git webhook delivery dedupe on its delivery id,
- *   VM-1273). Events caused by a pipeline (actor `pipeline:*`)
+ * - **Events** (`task`, `milestone_done`, `merge`, `tag`, `ci`: a completed CI workflow run, VM-1845): an outbox
+ *   consumer (`pipelines`) that starts at the newest event and never replays history. A pipeline fires once per event
+ *   (dedupe key `event:<seq>` in `pipeline_fires`, so a redelivery or a second matching trigger starts nothing; events
+ *   of a git webhook delivery dedupe on its delivery id, VM-1273). Events caused by a pipeline (actor `pipeline:*`)
  *   never trigger pipelines. The conditions (`rules.if`, the automations syntax) apply to the event.
  * - **Schedules**: the pipeline's own cron, evaluated every tick in the owner's timezone; missed fires collapse into
  *   the newest slot (`schedule:<trigger>:<slot>`), slots before the pipeline's last change are never fired.
@@ -31,7 +31,7 @@ import type { OutboxConsumer } from '../events/outbox.js';
 import { HealthItems } from '../inbox/health.js';
 import type { PipelineRunService } from './executor.js';
 import { dueSlot, verifyWebhookSignature } from './rules.js';
-import { triggerMatches } from './service.js';
+import { eventMergeTo, triggerMatches } from './service.js';
 
 export const PIPELINE_CONSUMER = 'pipelines';
 export const PIPELINE_TICK_MS = 30_000;
@@ -40,7 +40,7 @@ export const PIPELINE_HOOK_MAX_BYTES = 64 * 1024;
 const DEFAULT_MAX_PER_HOUR = 10;
 
 export interface PipelineTriggerDeps {
-  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox'>;
+  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox' | 'repos'>;
   runs: PipelineRunService;
   /** Webhook keys by vault name. */
   secrets?: {
@@ -89,6 +89,10 @@ export function triggerOf(t: PipelineTrigger, event: ActivityEvent): PipelineRun
   } else if (t.type === 'tag') {
     ref = str(data.tag) ? `refs/tags/${String(data.tag)}` : null;
     sha = str(data.sha);
+  } else if (t.type === 'ci') {
+    // The completed run's branch and commit (VM-1845); its conclusion and URL stay in the data.
+    ref = str(data.branch) ? `refs/heads/${String(data.branch)}` : null;
+    sha = str(data.sha);
   }
   return {
     type: t.type,
@@ -130,10 +134,13 @@ export class PipelineTriggers {
     if (row.actor.startsWith('pipeline:') || row.type.startsWith('pipeline.')) return [];
     const ctx = contextOf(row);
     const started: PipelineRun[] = [];
+    // The pushed repo's merge_to, looked up once per event (VM-1799).
+    let mergeTo: { value: string | undefined } | undefined;
+    const resolveMergeTo = (c: AutomationContext) => (mergeTo ??= { value: eventMergeTo(this.deps.repos, c) }).value;
     for (const p of this.deps.repos.pipelines.list()) {
       if (!p.enabled) continue;
       if (p.project_id !== null && p.project_id !== row.project_id) continue;
-      const t = p.triggers.find((x) => triggerMatches(x, ctx) && this.realMerge(x, ctx));
+      const t = p.triggers.find((x) => triggerMatches(x, ctx, resolveMergeTo) && this.realMerge(x, ctx));
       if (!t) continue;
       const res = this.fire(p, fireKey(row), triggerOf(t, row), ctx);
       if (res.outcome === 'run') started.push(res.run);

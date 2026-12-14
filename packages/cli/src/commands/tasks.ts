@@ -19,16 +19,25 @@ import {
   formatTaskNote,
   OWNER_CHECK_VERIFIED_IN,
   type OwnerCheckVerifiedIn,
+  parseUiShot,
   preGateLine,
   quoteUntrusted,
   TASK_ACTIONS,
   taskRoute,
   taskRouteText,
   untrustedTitle,
-  type SideModeRouting,
+  type TaskTypeRouting,
 } from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
-import { fileAttempts, hostGit, readPlan, reviewInRun, writableRepos } from '../review-sync.js';
+import {
+  changedUiPaths,
+  fileAttempts,
+  hostGit,
+  readPlan,
+  reviewInRun,
+  writableRepos,
+  type Plan,
+} from '../review-sync.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
@@ -96,8 +105,9 @@ async function laneKeys(ctx: Context, project: string): Promise<Map<string, stri
 type RefKeys = Map<string, string>;
 
 /**
- * Which mode takes the task's type in its project (VM-1596/VM-1617), and for a side mode the hint when its text asks
- * for code changes: `mode: research → research run: writes only …`. Read from the effective project config; never
+ * Which mode takes the task's type in its project (VM-1596/VM-1617), and for research/design tasks the hint when its
+ * text asks for code changes: `mode: research → dev run (research rules): writes only …`. Read from the effective
+ * project config; never
  * fails the command (no line when it cannot be read).
  */
 async function routeLines(
@@ -109,8 +119,8 @@ async function routeLines(
       params: { id: t.project_id },
       query: { effective: '1' },
     } as never);
-    const modes = (doc.effective as { modes?: Record<string, Partial<SideModeRouting>> } | undefined)?.modes;
-    const route = taskRoute(t.type, modes);
+    const types = (doc.effective as { task_types?: Record<string, Partial<TaskTypeRouting>> } | undefined)?.task_types;
+    const route = taskRoute(t.type, types);
     const hint = codeChangeHint(t.type, [t.title, t.description ?? '', ...(t.acceptance ?? [])].join('\n'), route);
     return [`mode: ${taskRouteText(t.type, route)}`, ...(hint ? [hint] : [])];
   } catch {
@@ -176,6 +186,7 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['labels', t.labels],
     // Space-separated: a brace glob holds commas (`packages/{web,cli}/**`).
     ['paths', t.paths?.length ? t.paths.join(' ') : undefined],
+    ['verification', t.verification ?? undefined],
     ['milestone', k(t.milestone_id)],
     ['parent', k(t.parent_id)],
     ['lane', t.lane ? laneText(t.lane) : undefined],
@@ -303,7 +314,7 @@ const taskFieldOptions: Record<string, OptionSpec> = {
   acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
   dep: { type: 'string', multiple: true, value: '<KEY,…>', description: 'depends on these tasks (repeatable)' },
   type: { type: 'string', value: `<${TYPES.join('|')}>`, description: 'task type' },
-  priority: { type: 'string', value: '<0-3>', description: 'priority (0 = urgent)' },
+  priority: { type: 'string', value: '<0-3|urgent|high|medium|low>', description: 'priority (0 = urgent, 3 = low)' },
   size: { type: 'string', value: '<S|M|L>', description: 'size: S runs on the cheaper model, L with more effort' },
   label: { type: 'string', multiple: true, value: '<label,…>', description: 'labels (repeatable)' },
   paths: {
@@ -311,6 +322,12 @@ const taskFieldOptions: Record<string, OptionSpec> = {
     multiple: true,
     value: '<glob,…>',
     description: 'repo paths it will change, e.g. packages/web/src/pages/** (repeatable; none clears)',
+  },
+  verify: {
+    type: 'string',
+    value: '<text>',
+    description:
+      "extra checks on top of the standard verification, e.g. 'run scripts/cluster-it.sh' (runs report each; none clears)",
   },
   mode: { type: 'string', value: '<dev|test|any>', description: 'which runs may take it' },
   milestone: { type: 'string', value: '<M1|ulid>', description: 'milestone' },
@@ -334,6 +351,13 @@ const taskFieldOptions: Record<string, OptionSpec> = {
 };
 
 /** Body fields from the shared task options (only the given ones). */
+/** `body` without `key` when it is null. */
+function withoutNull(body: Record<string, unknown>, key: string): Record<string, unknown> {
+  if (body[key] !== null) return body;
+  const { [key]: _null, ...rest } = body;
+  return rest;
+}
+
 async function taskFields(ctx: Context, project: () => Promise<string>): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = {};
   const description = await textArg(ctx, ctx.str('description'));
@@ -342,7 +366,7 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
   if (ctx.strs('dep').length) body.depends_on = listOpt(ctx, 'dep');
   const type = oneOf(ctx, 'type', TYPES);
   if (type) body.type = type;
-  const priority = intOpt(ctx, 'priority', 0, 3);
+  const priority = ctx.priority();
   if (priority !== undefined) body.priority = priority;
   const size = ctx.str('size');
   if (size !== undefined) {
@@ -360,6 +384,8 @@ async function taskFields(ctx: Context, project: () => Promise<string>): Promise
       .filter(Boolean);
     body.paths = paths.length === 1 && paths[0] === 'none' ? [] : paths;
   }
+  const verify = ctx.str('verify');
+  if (verify !== undefined) body.verification = verify.trim() === 'none' ? null : verify;
   const mode = oneOf(ctx, 'mode', MODES);
   if (mode) body.mode = mode;
   const milestone = ctx.str('milestone');
@@ -472,6 +498,28 @@ const taskActions = TASK_ACTIONS.map((action): Command => ({
 }));
 
 /**
+ * Before review (VM-1777): a diff with web UI files and a task without before/after shots gets a reminder on stderr
+ * (never a refusal: a refactor may change no screen). Errors are ignored: the review goes on.
+ */
+async function uiShotsReminder(ctx: Context, key: string, plan: Plan): Promise<void> {
+  try {
+    const ui = await changedUiPaths(hostGit, writableRepos(plan));
+    if (!ui.length) return;
+    const shots = await ctx.call('listArtifacts', {
+      query: { task: key, fields: 'id,name', limit: 200 } as never,
+    });
+    if ((shots.items as { name: string }[]).some((a) => parseUiShot(a.name))) return;
+    ctx.io.err(
+      `${key}: the diff changes web UI files (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? `, +${ui.length - 3}` : ''}) ` +
+        `but the task has no before/after screenshots: attach them with vibem artifact add <file> --task ${key} ` +
+        `--shot before|after --width 1280|390 --screen <screen> (skip when no screen looks different)`,
+    );
+  } catch {
+    // A reminder only.
+  }
+}
+
+/**
  * `vibem task review` inside a dev run (task VM-1604): the per-task merge loop of `review-sync.ts`. Null = not a dev
  * run session (no push branch, another mode, no clone plan): review as before.
  */
@@ -488,6 +536,7 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
   const attempts = fileAttempts(
     workspace ? `${workspace.dir}/.git/vibem-review-attempts.json` : `/tmp/vibem-review-attempts-${runId}.json`,
   );
+  await uiShotsReminder(ctx, key, plan);
   let last: Task | null = null;
   const code = await reviewInRun({
     git: hostGit,
@@ -661,6 +710,12 @@ export const taskCommands: Command[] = [
         description: 'only these statuses (repeatable or a,b)',
       },
       open: { type: 'boolean', description: 'every status except done and cancelled' },
+      type: {
+        type: 'string',
+        multiple: true,
+        value: `<${TYPES.join('|')},…>`,
+        description: 'only these task types (repeatable or a,b)',
+      },
       mode: { type: 'string', multiple: true, value: '<dev|test|any,…>', description: 'only these modes (a,b)' },
       milestone: { type: 'string', value: '<M1|ulid>', description: 'only this milestone' },
       label: { type: 'string', value: '<label>', description: 'only tasks with this label' },
@@ -684,6 +739,14 @@ export const taskCommands: Command[] = [
       if (ctx.flag('open')) {
         shorthands.filter = { ...(shorthands.filter as object), status: { ne: 'done,cancelled' } };
       }
+      // Types have no shorthand on the endpoint (VM-1766): `filter[type]=a,b` (any of them).
+      const types = ctx.listValues('type');
+      for (const t of types) {
+        if (!(TYPES as readonly string[]).includes(t)) {
+          throw new UsageError(`--type must be one of ${TYPES.join('|')} (got ${t})`, ctx.command);
+        }
+      }
+      if (types.length > 0) shorthands.filter = { ...(shorthands.filter as object), type: types.join(',') };
       for (const [flag, field] of [
         ['milestone', 'milestone'],
         ['label', 'label'],
@@ -747,7 +810,8 @@ export const taskCommands: Command[] = [
       const project = ctx.project();
       const body = {
         title: ctx.arg('title') as string,
-        ...(await taskFields(ctx, () => Promise.resolve(project))),
+        // `--verify none` clears on set; a new task simply has none.
+        ...withoutNull(await taskFields(ctx, () => Promise.resolve(project)), 'verification'),
         ...(ctx.flag('backlog') ? { status: 'backlog' } : {}),
         ...(ctx.flag('allow-duplicate') ? { allow_duplicate: true } : {}),
       };
@@ -798,12 +862,24 @@ export const taskCommands: Command[] = [
   {
     path: ['task', 'set'],
     summary:
-      'change task fields (lists replace; --milestone/--parent none detaches; -m notes why); owner/controllers also set --status with -m',
+      'change task fields (lists replace; --append-description/--append-acc add to the end; --milestone/--parent none ' +
+      'detaches; -m notes why); owner/controllers also set --status with -m',
     args: [{ name: 'key', required: true }],
     write: true,
     options: {
       title: { type: 'string', value: '<title>', description: 'new title' },
       ...taskFieldOptions,
+      'append-description': {
+        type: 'string',
+        value: '<text|-|@file>',
+        description: 'add this to the end of the description (after a blank line); no need to read it first',
+      },
+      'append-acc': {
+        type: 'string',
+        multiple: true,
+        value: '<text>',
+        description: 'add an acceptance criterion after the existing ones (repeatable)',
+      },
       'no-owner-review': { type: 'boolean', description: 'no owner approval' },
       'no-allow-tasks': { type: 'boolean', description: 'research/design runs on it file follow-ups as backlog' },
       status: {
@@ -824,6 +900,19 @@ export const taskCommands: Command[] = [
       const project = async () => (await ctx.call('getTask', { params: { id: key } })).project_id;
       const body = await taskFields(ctx, project);
       if (ctx.str('title') !== undefined) body.title = ctx.str('title');
+      // Appends happen on the master against the stored text (VM-1769): nothing to read, nothing lost to a race.
+      const append = await textArg(ctx, ctx.str('append-description'));
+      if (append !== undefined) {
+        if (body.description !== undefined) {
+          throw new UsageError('give -d/--description or --append-description, not both', ctx.command);
+        }
+        if (!append.trim()) throw new UsageError('--append-description is empty', ctx.command);
+        body.append_description = append;
+      }
+      if (ctx.strs('append-acc').length) {
+        if (body.acceptance !== undefined) throw new UsageError('give --acc or --append-acc, not both', ctx.command);
+        body.append_acceptance = ctx.strs('append-acc');
+      }
       const status = oneOf(ctx, 'status', STATUSES);
       const reason = ctx.str('message')?.trim();
       if (status) {
@@ -886,14 +975,22 @@ export const taskCommands: Command[] = [
       project: projectOpt,
       mode: { type: 'string', value: '<dev|test|merge>', description: 'mode (default: the run’s mode, else dev)' },
       lane: { type: 'string', value: '<lane>', description: 'what a dev run of this open lane would get (key or id)' },
+      start: {
+        type: 'boolean',
+        description: 'runs: take it — the task is chosen and started in one call, so no other run gets it (VM-1895)',
+      },
     },
     async run(ctx) {
       const mode = oneOf(ctx, 'mode', ['dev', 'test', 'merge'] as const);
       const lane = ctx.str('lane');
-      const next = await ctx.call('getNextTask', {
-        params: { id: ctx.project() },
-        query: { ...(mode ? { mode } : {}), ...(lane ? { lane } : {}) },
-      });
+      const start = ctx.flag('start');
+      if (start && mode) throw new UsageError('--start takes the run’s own mode; drop --mode', ctx.command);
+      const next = start
+        ? await ctx.call('takeNextTask', { params: { id: ctx.project() }, body: lane ? { lane } : {} })
+        : await ctx.call('getNextTask', {
+            params: { id: ctx.project() },
+            query: { ...(mode ? { mode } : {}), ...(lane ? { lane } : {}) },
+          });
       // The task's attached files (task VM-150): named, with the command that saves them into the workspace.
       const files = next.task && !ctx.json ? await taskFileNames(ctx, next.task.id) : [];
       ctx.print(next, () => [
@@ -1189,6 +1286,10 @@ export const taskCommands: Command[] = [
     path: ['milestone', 'set'],
     summary: 'change title, acceptance (replaces) or order',
     args: [{ name: 'milestone', required: true }],
+    misuse: ([task, milestone]) =>
+      task && milestone && /^[A-Z][A-Z0-9]*-\d+$/.test(task)
+        ? `a task joins a milestone with: vibem task set ${task} --milestone ${milestone}`
+        : undefined,
     write: true,
     options: {
       project: projectOpt,
@@ -1259,7 +1360,12 @@ export const taskCommands: Command[] = [
       project: { type: 'string', value: '<slug>', description: 'calling project (default $VIBEM_PROJECT)' },
       description: { type: 'string', short: 'd', value: '<text|-|@file>', description: 'description' },
       acc: { type: 'string', multiple: true, value: '<text>', description: 'acceptance criterion (repeatable)' },
-      priority: { type: 'string', short: 'p', value: '<0-3>', description: 'priority (0 = urgent)' },
+      priority: {
+        type: 'string',
+        short: 'p',
+        value: '<0-3|urgent|high|medium|low>',
+        description: 'priority (0 = urgent, 3 = low)',
+      },
       task: { type: 'string', value: '<KEY>', description: 'calling task: becomes waiting until the request is done' },
     },
     async run(ctx) {
@@ -1277,7 +1383,7 @@ export const taskCommands: Command[] = [
       if (!target) throw new UsageError('missing <project> (or --to)', ctx.command);
       if (!title) throw new UsageError('missing <title>', ctx.command);
       const description = await textArg(ctx, ctx.str('description'));
-      const priority = intOpt(ctx, 'priority', 0, 3);
+      const priority = ctx.priority();
       const res = await ctx.call('createRequest', {
         params: { id: ctx.project() },
         body: {

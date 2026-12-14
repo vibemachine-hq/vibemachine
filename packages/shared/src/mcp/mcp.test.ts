@@ -123,6 +123,9 @@ describe('vibem-mcp scope filter (task 352)', () => {
     expect(global.has('create_project')).toBe(true);
     expect(ctl.has('create_project')).toBe(false);
     expect(run.has('get_next_task')).toBe(true);
+    // The atomic take (VM-1895) is a run's tool only.
+    expect(run.has('take_next_task')).toBe(true);
+    expect(ctl.has('take_next_task')).toBe(false);
     expect(run.size).toBeLessThan(ctl.size);
     expect(ctl.size).toBeLessThan(owner.size);
     // Combined with a group filter.
@@ -186,17 +189,15 @@ describe('McpHandler (task 144)', () => {
   });
 
   it('create_task and a type-changing update_task say which run mode takes the type (VM-1618)', async () => {
-    const modes = {
-      research: { enabled: true, task_types: ['research'], write_paths: ['docs/proposals/**', 'docs/research/**'] },
-    };
+    const task_types = { research: { write_paths: ['docs/proposals/**', 'docs/research/**'] } };
     const task = { id: 'T1', key: 'SHO-3', project_id: 'P1', type: 'research', title: 'Audit and remove leftovers' };
-    const execute = vi.fn(async (op: string) => (op === 'getProjectConfig' ? { effective: { modes } } : task));
+    const execute = vi.fn(async (op: string) => (op === 'getProjectConfig' ? { effective: { task_types } } : task));
     const h = new McpHandler({ execute, filter: { groups: ['tasks'] } });
     const call = async (name: string, args: object) =>
       ((await h.handle(rpc('tools/call', { name, arguments: args }))) as { result: any }).result;
     const created = await call('create_task', { id: 'shop', body: { title: task.title, type: 'research' } });
     expect(created.content[1].text).toMatch(
-      /^mode: research → research run: writes only docs\/proposals\/\*\*, docs\/research\/\*\*\nhint: a research task goes to a research run/,
+      /^mode: research → dev run \(research rules\): writes only docs\/proposals\/\*\*, docs\/research\/\*\*\nhint: a research task goes to a dev run of research work/,
     );
     expect(created.structuredContent).toEqual(task);
     expect(execute).toHaveBeenCalledWith('getProjectConfig', { params: { id: 'P1' }, query: { effective: '1' } });

@@ -27,7 +27,7 @@ afterEach(async () => {
   mdb.close();
 });
 
-function run(mode: 'research' | 'dev') {
+function run(mode: 'research' | 'dev', taskIds: string[] = []) {
   const r = mdb.repos.runs.create({
     project_id: project.id,
     mode,
@@ -35,6 +35,7 @@ function run(mode: 'research' | 'dev') {
     model: 'm',
     effort: 'low',
     status: 'running',
+    task_ids: taskIds,
   } as never);
   return { id: r.id, token: tokens.create({ scope: `run:${r.id}` }).secret };
 }
@@ -115,5 +116,26 @@ describe('a research run raises its own task limit once (VM-445)', () => {
     mdb.repos.config.put({ guards: { run: { research: { self_raise_max: null } } } } as never);
     const r = run('research');
     expect((await raise(r.id, 20, r.token)).status).toBe(409);
+  });
+});
+
+describe('a dev run of research work counts against task_types.research.guards (VM-1839, VM-1840)', () => {
+  it('raises its task limit like a research run and files other types to the backlog', async () => {
+    const question = mdb.repos.tasks.create({ project_id: project.id, title: 'Audit', type: 'research' } as never);
+    const r = run('dev', [question.id]);
+    const res = await raise(r.id, 12, r.token);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ from: 10, to: 12 });
+    expect((await raise(r.id, 13, r.token)).body.error?.message).toContain('once per run');
+    // Research follow-ups as asked; implementation tasks wait in the backlog (VM-880).
+    expect((await addTask(r.token, 1)).body).toMatchObject({ status: 'ready', type: 'research' });
+    const impl = await call('POST', '/projects/audit/tasks', { title: 'Fix it', type: 'bug' }, r.token);
+    expect(impl.body).toMatchObject({ status: 'backlog', type: 'bug' });
+    // A dev run of dev work: no raise, files as asked.
+    const feature = mdb.repos.tasks.create({ project_id: project.id, title: 'Build' } as never);
+    const dev = run('dev', [feature.id]);
+    expect((await raise(dev.id, 12, dev.token)).body.error?.message).toContain('dev runs cannot raise');
+    const bug = await call('POST', '/projects/audit/tasks', { title: 'Another bug', type: 'bug' }, dev.token);
+    expect(bug.body).toMatchObject({ status: 'ready' });
   });
 });

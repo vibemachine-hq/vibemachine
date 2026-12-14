@@ -256,6 +256,19 @@ describe('runChecks', () => {
     expect(old.get('backups')).toMatchObject({ status: 'warn', detail: expect.stringContaining('9 days') });
   });
 
+  it('backups: none yet on a master younger than its first backup interval → ok (VM-1854)', async () => {
+    const none = fakeFs({ list: () => [] });
+    const at = (setup_at: string | null, interval_hours: number | null = 24) =>
+      byId(deps({ fs: none, backupSchedule: () => ({ interval_hours, setup_at }) })).then((r) => r.get('backups'));
+    expect(await at(new Date(NOW - 5 * 60_000).toISOString())).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('first scheduled one is due within 24 h'),
+    });
+    expect((await at(null))?.status).toBe('ok'); // before the owner setup
+    expect((await at(new Date(NOW - 25 * 3_600_000).toISOString()))?.status).toBe('warn');
+    expect((await at(new Date(NOW - 5 * 60_000).toISOString(), null))?.status).toBe('warn'); // scheduled backups off
+  });
+
   it('backups: full backups count, in the configured directory (task VM-6)', async () => {
     const seen: string[] = [];
     const fs = fakeFs({

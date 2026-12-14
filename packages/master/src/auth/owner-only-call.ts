@@ -7,6 +7,7 @@
  * switches, shells, chat requests) and calls whose body had a secret redacted (the owner would replay `[REDACTED]`).
  */
 import { API_PREFIX, REDACTED, type JsonObject } from '@vibem/shared';
+import { HttpError } from '../errors.js';
 import { Redactor } from '../redact.js';
 import { OWNER_ACTION_REFUSED } from '../runs/chat-owner-actions.js';
 
@@ -42,8 +43,18 @@ const OWNER_PAGES: Readonly<Record<string, string>> = {
   createChatRequest: 'the chat',
   answerChatRequest: 'the chat',
   cancelChatRequest: 'the chat',
+  retryChatRequest: 'the chat',
+  startChatRequestLogin: 'the chat (the login card)',
 };
 const DEFAULT_PAGE = 'the web UI';
+
+/** Config patches: the danger switches under `controllers` in them are never applied from a chat (VM-1767). */
+const CONFIG_PATCHES: ReadonlySet<string> = new Set(['patchConfig', 'patchProjectConfig']);
+const DANGER_WHY = 'danger switches are turned on only with the owner password';
+
+function touchesDangerSwitches(body: unknown): boolean {
+  return !!body && typeof body === 'object' && 'controllers' in body;
+}
 
 function containsRedacted(value: unknown): boolean {
   if (typeof value === 'string') return value.includes(REDACTED);
@@ -70,7 +81,9 @@ export function ownerOnlyDetails(
         ? 'sign-in, tokens, secret values, account logins, danger switches, shells and chat requests keep their own flows'
         : secret
           ? 'its body carries a secret value; the owner enters it themselves'
-          : null;
+          : CONFIG_PATCHES.has(operation) && touchesDangerSwitches(body)
+            ? DANGER_WHY
+            : null;
   return {
     reason: 'owner_only',
     operation,
@@ -78,6 +91,54 @@ export function ownerOnlyDetails(
     path,
     ...(safe !== undefined ? { body: safe as JsonObject } : {}),
     owner_action: why === null,
-    ...(why !== null ? { why, owner_page: OWNER_PAGES[operation] ?? DEFAULT_PAGE } : {}),
+    ...(why !== null
+      ? {
+          why,
+          owner_page: why === DANGER_WHY ? OWNER_PAGES.setDangerSwitch! : (OWNER_PAGES[operation] ?? DEFAULT_PAGE),
+        }
+      : {}),
   };
+}
+
+/** The message of a refusal of owner-only fields or config keys on a route a session may call (VM-1767). */
+const FIELD_REFUSAL = /^only the owner can change /;
+/** Denied fields that carry or route credentials: the owner enters them themselves (VM-1767). */
+const CREDENTIAL_FIELD = /(^|\.)(secrets?|credentials?|password|auth|api_key|tokens?|\w+_(secret|token))$/;
+/** The danger switches (`controllers.*`): turned on only with the owner password, never through a card. */
+const DANGER_FIELD = /^controllers($|\.)/;
+
+/**
+ * A 403 "only the owner can change <keys>" a handler threw for owner-only config keys, node settings or fields of a
+ * route the session may call (task VM-1767) with the refused call added like a route-level refusal (VM-1419): the
+ * session's CLI or the master then offers it to the owner as an `owner_action` card. Credentials and the danger
+ * switches are named but not offerable. Anything else (another error, details that name a reason) is returned as is.
+ */
+export function withOwnerOnlyCall(
+  err: unknown,
+  operation: string,
+  method: string,
+  url: string,
+  body: unknown,
+  redactor?: Pick<Redactor, 'redact'>,
+): unknown {
+  if (!(err instanceof HttpError) || err.statusCode !== 403 || !FIELD_REFUSAL.test(err.message)) return err;
+  const own = (err.details && typeof err.details === 'object' ? err.details : {}) as Record<string, unknown>;
+  if (own.reason !== undefined) return err;
+  const denied = [own.paths, own.fields].flatMap((v) => (Array.isArray(v) ? v.map(String) : []));
+  // A field's last segment names what it is (`security.secret_scan_allow` is a list of paths, not a secret).
+  const call = ownerOnlyDetails(operation, method, url, body, redactor);
+  const keep = denied.some((f) => DANGER_FIELD.test(f))
+    ? { why: DANGER_WHY, page: OWNER_PAGES.setDangerSwitch! }
+    : denied.some((f) => CREDENTIAL_FIELD.test(f))
+      ? {
+          why: 'credentials and secret values keep their own flows; the owner enters them themselves',
+          page: DEFAULT_PAGE,
+        }
+      : null;
+  const details: JsonObject = {
+    ...(own as JsonObject),
+    ...call,
+    ...(keep && call.owner_action === true ? { owner_action: false, why: keep.why, owner_page: keep.page } : {}),
+  };
+  return new HttpError(403, err.code, err.message, details);
 }

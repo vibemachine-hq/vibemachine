@@ -59,6 +59,7 @@ import { NodeDockerLine } from './containers/ContainersPanel.js';
 import { MainProblem, nodeRunsText, nodeState } from './NodesPage.js';
 import { limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { AccountLabel, accountColor } from '../ui/accountColors.js';
+import { PaceLine, accountPaces, useAccountPace } from '../ui/limitPace.js';
 import { useSchedulerStatus } from '../ui/scheduler.js';
 import { Button } from './controls.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
@@ -176,6 +177,10 @@ export function DashboardPage() {
   // No ready node = no capacity: "2/0" read like a bug, say it instead (as the Nodes summary, task 416).
   const noSlots = slots === 0;
   const { used, note: away } = slotUse(kpi, noSlots ? null : slots);
+  // The KPI sub line and the phone line name runs outside the slots short (VM-1817: "3 on unreachable nodes" was cut
+  // at 1280 px); the title spells them out.
+  const awayRuns = running - used + kpi.unreachable + kpi.cordoned;
+  const awayShort = awayRuns ? ` · ${awayRuns} away` : '';
   const openItems = d.inbox.data ?? [];
   // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398).
   const questions = openItems.length;
@@ -198,15 +203,13 @@ export function DashboardPage() {
           {noSlots ? (
             <>
               <b className="font-mono text-[14px] text-tx">{running}</b> running · no node ready
-              {kpi.unreachable + kpi.cordoned ? ` · ${kpi.unreachable + kpi.cordoned} away` : ''}
+              {awayShort}
               {sessions ? ` · ${sessions} sess.` : ''}
             </>
           ) : (
             <>
               <b className="font-mono text-[14px] text-tx">{`${used}/${slots ?? '–'}`}</b> slots
-              {running - used + kpi.unreachable + kpi.cordoned
-                ? ` · ${running - used + kpi.unreachable + kpi.cordoned} away`
-                : ''}
+              {awayShort}
               {sessions ? ` · ${sessions} sess.` : ''}
             </>
           )}
@@ -225,6 +228,7 @@ export function DashboardPage() {
       <div className="grid grid-cols-4 gap-3 max-md:hidden">
         <Kpi
           label="Runs"
+          wrap
           value={
             <>
               {noSlots ? running : used}
@@ -244,13 +248,14 @@ export function DashboardPage() {
                   .join('. ') || undefined
               }
             >
-              {/* Runs outside the slots replace "running / slots", so the line fits at 1280 px (VM-609). */}
+              {/* Runs outside the slots replace "running / slots" and are named short, so the line fits at 1280 px
+                  (VM-609, VM-1817); a longer one wraps to a second line instead of being cut. */}
               {(noSlots
-                ? `running · no node ready${away}`
+                ? `running · no node ready${awayShort}`
                 : waiting
-                  ? `${waiting} starting or queued${away}`
-                  : away
-                    ? away.slice(3)
+                  ? `${waiting} starting or queued${awayShort}`
+                  : awayRuns
+                    ? `${awayRuns} away`
                     : 'running / slots') + sessionsNote(sessions)}
             </span>
           }
@@ -671,6 +676,12 @@ function AccountsCard({
   error: unknown;
 }) {
   const now = useLimitResetNow(accounts);
+  // How long each subscription window lasts at this pace (VM-1810).
+  const pace = useAccountPace(!!accounts?.length);
+  const paceOf = (id: string) => {
+    const u = pace.data?.accounts.find((x) => x.id === id);
+    return u && u.kind === 'subscription' ? accountPaces(u, now) : [];
+  };
   const used = (a: Account) => {
     const w = liveWindow(a);
     return w.input + w.output + w.cache_read + w.cache_write;
@@ -720,6 +731,17 @@ function AccountsCard({
                       }`
                     }
                   />
+                  {paceOf(a.id).length ? (
+                    <p
+                      className="mt-1 flex min-w-0 flex-wrap gap-x-2 text-[11px]"
+                      data-testid="account-pace"
+                      aria-label={`${a.name} pace`}
+                    >
+                      {paceOf(a.id).map((p) => (
+                        <PaceLine key={p.key} label={p.label} pace={p} />
+                      ))}
+                    </p>
+                  ) : null}
                 </li>
               ))}
           </ul>

@@ -269,6 +269,8 @@ describe('modes', () => {
   });
 
   it("run tokens get their run's mode; asking for another mode → 403", async () => {
+    // Real time: the direct-mode dev phase gate (VM-1786) compares the runs' start with the real clock.
+    await restartAtRealTime();
     await create({ title: 'dev work', mode: 'dev' });
     const t = await create({ title: 'test work', mode: 'test' });
     mdb.repos.tasks.update(t.id, { status: 'review' });
@@ -527,5 +529,49 @@ describe('test runs get only merged review work (VM-529)', () => {
     expect(await nextKey('', token)).toBeNull();
     mdb.repos.runs.update(running.id, { status: 'succeeded', ended_at: new Date().toISOString() } as never);
     expect(await nextKey('', token)).toBe(busy.key);
+  });
+});
+
+describe('the atomic take: POST tasks/next (VM-1895, `vibem next --start`)', () => {
+  const take = (bearer: string, body: object = {}) =>
+    call<TaskNext & { code?: string; message?: string }>('POST', '/projects/sync-music/tasks/next', body, bearer);
+
+  it('concurrent takes never get the same task: each started once, the rest answer none', async () => {
+    const created: Task[] = [];
+    for (let i = 0; i < 4; i++) created.push(await create({ title: `t${i}`, status: 'ready' }));
+    const runs = Array.from({ length: 7 }, () => runToken('dev'));
+    const answers = await Promise.all(runs.map((t) => take(t)));
+    for (const a of answers) expect(a.status).toBe(200);
+    const taken = answers.flatMap((a) => (a.body.task ? [a.body.task] : []));
+    expect(taken).toHaveLength(created.length);
+    expect(new Set(taken.map((t) => t.id)).size).toBe(created.length);
+    for (const a of answers.filter((x) => x.body.task)) {
+      expect(a.body.started).toBe(true);
+      expect(a.body.task?.status).toBe('in_progress');
+    }
+    expect(answers.filter((a) => !a.body.task)).toHaveLength(runs.length - created.length);
+    // Each task is held by exactly the run that took it.
+    for (const t of taken) {
+      const holders = mdb.repos.runs.list({ project_id: project.id }).filter((r) => r.task_ids.includes(t.id));
+      expect(holders).toHaveLength(1);
+    }
+  });
+
+  it("a run that holds an unfinished task gets it back, not started again; owners and controllers can't take", async () => {
+    await create({ title: 'one', status: 'ready' });
+    await create({ title: 'two', status: 'ready' });
+    const dev = runToken('dev');
+    const first = await take(dev);
+    expect(first.body.started).toBe(true);
+    const again = await take(dev);
+    expect(again.status).toBe(200);
+    expect(again.body.task?.id).toBe(first.body.task?.id);
+    expect(again.body.started).toBe(false);
+    expect((await take(owner)).status).toBe(403);
+    expect((await take(ctl)).status).toBe(403);
+    // The GET still only reads: nothing started.
+    const peek = await next('', runToken('dev'));
+    expect(peek.task?.status).toBe('ready');
+    expect(peek.started).toBeUndefined();
   });
 });

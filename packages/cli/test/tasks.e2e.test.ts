@@ -126,6 +126,10 @@ describe('vibem task', () => {
     expect((await vibem(['task', 'ls', '--filter', 'priority=0'], { env })).out.map((l) => l.split('  ')[0])).toEqual([
       k2,
     ]);
+    // Types (VM-1766): one or several, a wrong one is a usage error.
+    expect((await vibem(['task', 'ls', '--type', 'bug'], { env })).out.map((l) => l.split('  ')[0])).toEqual([k2]);
+    expect((await vibem(['task', 'ls', '--type', 'bug,feature'], { env })).out).toHaveLength(3);
+    expect((await vibem(['task', 'ls', '--type', 'bogus'], { env })).code).toBe(2);
     const page = await vibem(['task', 'ls', '-n', '2'], { env });
     expect(page.out).toHaveLength(2);
     expect(page.err[0]).toMatch(/^more: --cursor /);
@@ -135,6 +139,13 @@ describe('vibem task', () => {
     const fields = await vibem(['task', 'ls', '--fields', 'key,status', '--json'], { env });
     expect(parse<{ items: object[] }>(fields.out).items[0]).toEqual({ key: k1, status: 'ready' });
 
+    // Priority words (VM-1766): urgent|high|medium|low = 0-3; anything else is a usage error naming them.
+    const high = await vibem(['task', 'add', 'Worded', '--priority', 'high', '--json'], { env });
+    expect(JSON.parse(high.out.join('\n')).priority).toBe(1);
+    const bad = await vibem(['task', 'add', 'Wrong', '--priority', 'soon'], { env });
+    expect(bad.code).toBe(2);
+    expect(bad.err[0]).toContain('urgent|high|medium|low');
+    expect((await vibem(['task', 'rm', JSON.parse(high.out.join('\n')).key])).code).toBe(0);
     const show = await vibem(['task', 'show', k2]);
     expect(show.out[0]).toBe(`task: ${k2} Second`);
     expect(show.out).toContain('labels: ui, api');
@@ -196,6 +207,27 @@ describe('vibem task', () => {
     expect(parse<Task>((await vibem(['task', 'show', k5, '--json'])).out).paths).toEqual([]);
     expect((await vibem(['task', 'add', 'Bad', '--paths', '../etc/**'], { env })).code).not.toBe(0);
     expect((await vibem(['task', 'rm', k5])).code).toBe(0);
+    // VM-1746: verification round-trip on add and set; task show prints it; none clears on set.
+    const k6 = keyOf(
+      (
+        await vibem(['task', 'add', 'Verify', '--verify', '  run `scripts/cluster-it.sh`\ncheck on a 390 px phone  '], {
+          env,
+        })
+      ).out,
+    );
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBe(
+      'run `scripts/cluster-it.sh`\ncheck on a 390 px phone',
+    );
+    expect((await vibem(['task', 'show', k6])).out.join('\n')).toContain(
+      'verification:\n  run `scripts/cluster-it.sh`\n  check on a 390 px phone',
+    );
+    expect((await vibem(['task', 'set', k6, '--verify', 'e2e/screens-settings.spec.ts'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBe(
+      'e2e/screens-settings.spec.ts',
+    );
+    expect((await vibem(['task', 'set', k6, '--verify', 'none'])).code).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', k6, '--json'])).out).verification).toBeNull();
+    expect((await vibem(['task', 'rm', k6])).code).toBe(0);
     const shown = parse<Task>((await vibem(['task', 'show', k1, '--json'])).out);
     expect(shown.acceptance).toEqual(['works, really', 'tested']);
     expect((await vibem(['task', 'show', k1])).out).toContain('acceptance:');
@@ -622,8 +654,8 @@ describe('the mode that takes a task type (VM-1617)', () => {
     );
     expect(audit.code, audit.err.join('\n')).toBe(0);
     expect(audit.out.slice(1)).toEqual([
-      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
-      expect.stringMatching(/^hint: a research task goes to a research run, .* files them as dev tasks/),
+      'mode: research → dev run (research rules): writes only docs/proposals/**, docs/research/**',
+      expect.stringMatching(/^hint: a research task goes to a dev run of research work, .* files them as dev tasks/),
     ]);
     const k = keyOf(audit.out);
     const set = await vibem(['task', 'set', k, '--type', 'chore'], { env });
@@ -635,7 +667,7 @@ describe('the mode that takes a task type (VM-1617)', () => {
       env,
     });
     expect(question.out.slice(1)).toEqual([
-      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
+      'mode: research → dev run (research rules): writes only docs/proposals/**, docs/research/**',
     ]);
   });
 });
@@ -721,5 +753,98 @@ describe('vibem task pre-gate --and (VM-1707)', () => {
     for (const h of holds) expect(m.db.repos.tasks.get(h.id)!.status).toBe('done');
     const reports = m.db.repos.events.list({ type: 'run.pre_gate', project_id: p.id });
     expect(reports.map((e) => e.data?.hold).sort()).toEqual(holds.map((h) => h.key).sort());
+  });
+});
+
+describe('vibem task set --append-description / --append-acc (VM-1769)', () => {
+  it('adds to the stored text without reading it first; refuses mixing with -d/--acc and an empty text', async () => {
+    const p = await project('Append Proj');
+    const env = { VIBEM_PROJECT: p.slug };
+    const key = keyOf((await vibem(['task', 'add', 'Append me', '-d', 'First part.\n', '--acc', 'one'], { env })).out);
+    const a = await vibem(['task', 'set', key, '--append-description', 'Second part.']);
+    expect(a.code, a.err.join('\n')).toBe(0);
+    const b = await vibem(
+      ['task', 'set', key, '--append-description', '@notes.md', '--append-acc', 'two', '--append-acc', 'three'],
+      {
+        files: { 'notes.md': 'From a file.\n' },
+      },
+    );
+    expect(b.code, b.err.join('\n')).toBe(0);
+    const t = parse<Task>((await vibem(['task', 'show', key, '--json'])).out);
+    expect(t.description).toBe('First part.\n\nSecond part.\n\nFrom a file.');
+    expect(t.acceptance).toEqual(['one', 'two', 'three']);
+    // A run appends to its own task the same way (stdin works too).
+    const token = runToken(p);
+    const own = keyOf((await vibem(['task', 'add', 'Run task'], { env: { ...env, VIBEM_TOKEN: token } })).out);
+    const r = await vibem(['task', 'set', own, '--append-description', '-'], {
+      env: { VIBEM_TOKEN: token },
+      stdin: 'found on the way',
+    });
+    expect(r.code, r.err.join('\n')).toBe(0);
+    expect(parse<Task>((await vibem(['task', 'show', own, '--json'])).out).description).toBe('found on the way');
+
+    expect((await vibem(['task', 'set', key, '-d', 'x', '--append-description', 'y'])).code).toBe(2);
+    expect((await vibem(['task', 'set', key, '--acc', 'x', '--append-acc', 'y'])).code).toBe(2);
+    expect((await vibem(['task', 'set', key, '--append-description', '  '])).code).toBe(2);
+    // The API refuses both at once too.
+    const both = await m.app.inject({
+      method: 'PATCH',
+      url: `/api/v1/tasks/${key}`,
+      headers: { authorization: `Bearer ${m.owner}` },
+      payload: { description: 'x', append_description: 'y' },
+    });
+    expect(both.statusCode).toBe(400);
+  });
+});
+
+describe('vibem task start: a task another run holds (VM-1772, VM-1893)', () => {
+  it('exits 4 naming the run that holds it and says to take another task', async () => {
+    const p = await project('Taken Proj');
+    const env = { VIBEM_PROJECT: 'taken-proj' };
+    const key = keyOf((await vibem(['task', 'add', 'One fix'], { env })).out);
+    const task = m.db.repos.tasks.list(p.id).find((t) => t.key === key)!;
+    m.db.repos.tasks.update(task.id, { status: 'ready' } as never);
+    const first = await vibem(['task', 'start', key], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(first.code, first.err.join('\n')).toBe(0);
+    const holder = m.db.repos.runs.list({ project_id: p.id }).find((r) => r.task_ids.length > 0)!;
+    const lost = await vibem(['task', 'start', key], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(lost.code).toBe(4);
+    // VM-1895: the first line names the holder and says what to do.
+    expect(lost.err[0]).toBe(`${key} is held by run ${holder.id} (dev): take another task`);
+    expect(lost.err[1]).toContain(`error: taken_by_run: ${key} is taken by dev run ${holder.id}`);
+    expect(lost.err.join('\n')).toContain('take another with `vibem next --start`');
+  });
+});
+
+describe('vibem next --start: the atomic take (VM-1895)', () => {
+  it('starts the next task for the run in one call; a second run gets another task, then none', async () => {
+    const p = await project('Take Proj');
+    const env = { VIBEM_PROJECT: 'take-proj' };
+    const keys: string[] = [];
+    for (const title of ['First take', 'Second take']) {
+      const key = keyOf((await vibem(['task', 'add', title], { env })).out);
+      const task = m.db.repos.tasks.list(p.id).find((t) => t.key === key)!;
+      m.db.repos.tasks.update(task.id, { status: 'ready' } as never);
+      keys.push(key);
+    }
+    const a = await vibem(['next', '--start', '--json'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(a.code, a.err.join('\n')).toBe(0);
+    const took = parse<{ task: Task; started: boolean }>(a.out);
+    expect(took.started).toBe(true);
+    expect(took.task.status).toBe('in_progress');
+    const b = await vibem(['next', '--start'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(b.code, b.err.join('\n')).toBe(0);
+    const other = keys.find((k) => k !== took.task.key)!;
+    expect(b.out.join('\n')).toContain(other);
+    expect(b.out.join('\n')).toContain('started: in_progress, yours');
+    const c = await vibem(['next', '--start'], { env: { ...env, VIBEM_TOKEN: runToken(p) } });
+    expect(c.code, c.err.join('\n')).toBe(0);
+    expect(c.out.join('\n')).not.toContain(took.task.key);
+    expect(c.out.join('\n')).not.toContain(other);
+    // Outside a run there is nothing to claim for; --mode is the run's own.
+    const owner = await vibem(['next', '--start'], { env });
+    expect(owner.code).toBe(1);
+    expect(owner.err.join('\n')).toContain('error: forbidden');
+    expect((await vibem(['next', '--start', '--mode', 'dev'], { env })).code).toBe(2);
   });
 });

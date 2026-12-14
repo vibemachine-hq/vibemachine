@@ -9,6 +9,12 @@
  * failure delivered again (a webhook retry, the next poll) and files nothing; when that task was cancelled by a run as a
  * duplicate of a task that is still open, later failures of the check are notes on that task instead. A failure at a
  * new commit files a task as before.
+ *
+ * One task per workflow run (VM-1897): a failure names its run (GitHub Actions: the job's `run_id`, the run's id, or
+ * the `/actions/runs/<id>` of its URL). An open task that already names the run — the task another job of the same
+ * run filed, or a bug a controller filed about that run — gets the failure as a note instead of a new task. A new run
+ * whose failing tests an older open task already names is folded into that task once its log is read
+ * (`ci-log-attach.ts`).
  */
 import type { JsonObject, Repo, Task, TaskStatus } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -24,6 +30,29 @@ export interface CiFailure {
   context: string;
   url: string | null;
   description: string;
+  /** The workflow run (GitHub Actions run id) when the payload names it; else read from `url`. */
+  run?: string | null;
+}
+
+/** The workflow run of a failure: its own `run`, else the `/actions/runs/<id>` of its URL (VM-1897). */
+export function ciRunOf(f: Pick<CiFailure, 'run' | 'url'>): string | null {
+  return f.run || /\/actions\/runs\/(\d+)/.exec(f.url ?? '')?.[1] || null;
+}
+
+/** Does the text name this run id (as a whole number: `runs/123`, `run 123`, `#123`)? */
+export function namesRun(text: string, run: string): boolean {
+  return run.length >= 4 && new RegExp(`(?<![0-9])${run}(?![0-9])`).test(text);
+}
+
+const taskText = (t: Task) => `${t.title}\n${t.description}\n${t.handoff ?? ''}`;
+
+/**
+ * The open task that names a failure's workflow run (VM-1897), if any: a CI task of the project first, else any open
+ * task (e.g. a bug a controller filed about that run).
+ */
+export function openRunTask(repos: Pick<Repositories, 'tasks'>, projectId: string, run: string): Task | undefined {
+  const open = repos.tasks.list(projectId, { status: [...OPEN] }).filter((t) => namesRun(taskText(t), run));
+  return open.find((t) => t.labels.includes('ci')) ?? open[0];
 }
 
 /** Title of the task of a CI failure on a merge branch (one open task per repo, branch and check). */
@@ -47,11 +76,16 @@ export interface CiTaskDeps {
 
 /** The note line of a failure: check, branch, short sha, reason and link. */
 export function ciFailureLine(f: CiFailure): string {
+  const run = ciRunOf(f);
   return (
-    `CI check \`${f.context}\` failed on \`${f.branch}\`${f.sha ? ` at ${f.sha.slice(0, 12)}` : ''}` +
+    `${ciFailureHead(f)}${run ? ` in run ${run}` : ''}` +
     `${f.description ? `: ${f.description}` : ''}${f.url ? ` (${f.url})` : ''}`
   );
 }
+
+/** The start of a failure's line: check, branch and commit (the same failure reported twice has the same head). */
+const ciFailureHead = (f: CiFailure) =>
+  `CI check \`${f.context}\` failed on \`${f.branch}\`${f.sha ? ` at ${f.sha.slice(0, 12)}` : ''}`;
 
 /** The open CI task of a repo, branch and check, if any. */
 export function openCiTask(
@@ -96,6 +130,21 @@ export function fileCiFailure(
   opts: { once?: boolean } = {},
 ): { action: 'task_created' | 'task_noted' | 'seen'; task: Task } {
   const line = ciFailureLine(f);
+  // Another job of the same workflow run, or a task someone filed about that run (VM-1897): one task per run.
+  const run = ciRunOf(f);
+  const ofRun = run ? openRunTask(deps.repos, repo.project_id, run) : undefined;
+  if (ofRun) {
+    // The same job's failure again (a webhook retry, the next poll, the run's own event after its job's).
+    if (taskText(ofRun).includes(ciFailureHead(f))) return { action: 'seen', task: ofRun };
+    const ci = ofRun.labels.includes('ci');
+    noteTask(
+      deps,
+      ofRun,
+      `## ${ci ? 'Another job of the same CI run failed' : `CI run ${run} failed (no task filed: this task names the run)`}\n- ${line}`,
+    );
+    publishCiFailed(deps, repo, f, [ofRun.id], `CI ${f.context} failed in run ${run} on ${f.branch} (${ofRun.key})`);
+    return { action: 'task_noted', task: ofRun };
+  }
   const open = openCiTask(deps.repos, repo.project_id, repo, f);
   if (open) {
     const sha = f.sha.slice(0, 12);
@@ -132,7 +181,7 @@ export function fileCiFailure(
       source,
       description:
         `${line}\n\nRepo \`${repo.name}\`, branch \`${f.branch}\`. Find the cause from the CI log, fix it and ` +
-        `make the check pass again.`,
+        `make the check pass again.${run ? ' Other failed jobs of the same run are added to this task.' : ''}`,
       acceptance: [`the \`${f.context}\` check passes on \`${f.branch}\``],
     },
     SYSTEM,

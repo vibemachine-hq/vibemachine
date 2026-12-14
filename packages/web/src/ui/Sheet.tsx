@@ -9,8 +9,11 @@ import { createPortal } from 'react-dom';
 /** One 48 px row of a sheet (DESIGN §2 touch size): icon, label, a count or hint at the end. */
 export const SHEET_ROW =
   'flex min-h-12 w-full items-center gap-3 px-4 text-left text-[14px] text-tx hover:bg-s2 focus-visible:bg-s2';
-/** The current row: a filled background and a bold label (the artboard's `.opt.on`). */
-export const SHEET_ROW_ON = 'bg-s3 font-semibold hover:bg-s3';
+/**
+ * The current row: a filled background, a bold label (the artboard's `.opt.on`) and the accent bar of the active tab
+ * at its start edge, so the current section reads at a glance in light and dark (VM-1776).
+ */
+export const SHEET_ROW_ON = 'bg-s3 font-semibold shadow-[inset_3px_0_0_var(--ac)] hover:bg-s3';
 /** A group label between rows ("Other projects"). */
 export const SHEET_LABEL = 'px-4 pt-2.5 pb-1 text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
 

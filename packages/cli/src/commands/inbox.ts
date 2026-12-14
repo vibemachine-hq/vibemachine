@@ -1,7 +1,7 @@
 // Inbox, ask, propose and approve-request commands (task 196, API.md "Inbox, activity").
 import { loadProjectSlugs, taskKeys } from './slugs.js';
 import type { InboxBulkAction, InboxBulkResult, InboxCreate, InboxItem } from '@vibem/shared';
-import { hideMarkers } from '@vibem/shared/light';
+import { ApiError, hideMarkers } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
@@ -461,11 +461,35 @@ export const inboxCommands: Command[] = [
   },
   {
     path: ['inbox', 'resolve'],
-    summary: 'resolve an item without answering',
+    summary: 'resolve an item without answering (-m: with a reason in its thread)',
     args: [{ name: 'id', required: true }],
     write: true,
+    options: {
+      reason: {
+        type: 'string',
+        short: 'm',
+        value: '<text|-|@file>',
+        description: 'why (a thread note; needed to resolve approvals and owner checks)',
+      },
+    },
     async run(ctx) {
-      const item = await ctx.call('resolveInboxItem', { params: { id: ctx.arg('id') as string } });
+      const id = ctx.arg('id') as string;
+      const reason = (await textArg(ctx, ctx.str('reason')))?.trim();
+      if (reason) {
+        // VM-1768: the reason travels like `inbox bulk resolve <id> -m` (the single route takes none).
+        const res = await ctx.call('bulkInboxItems', { body: { action: 'resolve', ids: [id], reason } });
+        const r = res.results[0];
+        if (r?.outcome !== 'applied' || !r.item) {
+          throw new ApiError(
+            r?.code === 'not_found' ? 404 : 409,
+            r?.code ?? 'not_resolved',
+            `not resolved: ${r?.message ?? r?.outcome ?? 'no result'}`,
+          );
+        }
+        ctx.print(r.item, () => [`resolved ${inboxLine(r.item!)}`]);
+        return;
+      }
+      const item = await ctx.call('resolveInboxItem', { params: { id } });
       ctx.print(item, () => [`resolved ${inboxLine(item)}`]);
     },
   },

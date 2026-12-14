@@ -22,6 +22,7 @@ import {
   redactLoose,
   runLogEntryLines,
   runScanLines,
+  runEnded,
   scanTotalsLines,
   scanTranscript,
   toolCallLine,
@@ -72,7 +73,19 @@ export async function messageOf(
   const attachments = files.length ? await readAttachments(ctx.io, files) : [];
   return { text, ...(attachments.length ? { attachments } : {}) };
 }
-const MODES = ['dev', 'test', 'merge', 'research', 'design'];
+const MODES = ['dev', 'test', 'merge'];
+/**
+ * `--mode research|design` (VM-1841): research and design are task types of dev runs (VM-1727), not run modes. The
+ * refusal says what to type instead.
+ */
+export function sideModeHint(mode: string): string | null {
+  if (mode !== 'research' && mode !== 'design') return null;
+  return (
+    `${mode} is a task type, not a run mode: ${mode} tasks run in dev runs, which follow the task type's rules ` +
+    `(task_types.${mode}). Start one with \`vibem run start --task <KEY>\` (the task's type decides) or ` +
+    '`--mode dev`.'
+  );
+}
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 /** Local `HH:MM` of an ISO time. */
@@ -295,7 +308,7 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' },
       mode: {
         type: 'string',
-        value: '<dev|test|merge|research|design>',
+        value: '<dev|test|merge>',
         description: 'force this mode once (default: merge → due test → dev, SPEC §6.2)',
       },
       node: { type: 'string', value: '<node>', description: 'run on this node' },
@@ -306,12 +319,12 @@ export const runCommands: Command[] = [
     async run(ctx) {
       const mode = ctx.str('mode');
       if (mode !== undefined && !MODES.includes(mode)) {
-        throw new UsageError('--mode must be dev, test, merge, research or design', ctx.command);
+        throw new UsageError(sideModeHint(mode) ?? '--mode must be dev, test or merge', ctx.command);
       }
       const r = await ctx.call('startRun', {
         params: { id: ctx.project() },
         body: {
-          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' | 'research' | 'design' } : {}),
+          ...(mode ? { mode: mode as 'dev' | 'test' | 'merge' } : {}),
           ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
           ...(ctx.str('task') ? { task: ctx.str('task') } : {}),
           ...(ctx.str('lane') ? { lane: ctx.str('lane') } : {}),
@@ -336,9 +349,16 @@ export const runCommands: Command[] = [
           ...(i
             ? [
                 `work: ${(['merge', 'dev', 'test'] as const).filter((m) => i[`${m}_work`]).join(', ') || 'none'}` +
-                  `  cycle: ${i.cycle.in_progress} in progress + ${i.cycle.review} in review of ${i.cycle.size} (room ${Math.max(0, i.cycle.room)})` +
+                  `  cycle: ${i.cycle.in_progress} in progress + ${i.cycle.review} in review` +
                   `  last test: ${lastTest(i.last_test_at, i.ever_tested)}` +
                   `  oldest in review: ${i.cycle.oldest_review_at ?? 'none'} (max ${i.cycle.max_hours} h)`,
+              ]
+            : []),
+          // workflow.mode direct (VM-1785): the phase that chose it.
+          ...(r.phase
+            ? [
+                `phase: ${r.phase.current}` +
+                  (r.phase.dev_since ? `  dev phase since ${r.phase.dev_since} (max ${r.phase.max_hours} h)` : ''),
               ]
             : []),
           ...pauseLines(r.pause),
@@ -385,7 +405,7 @@ export const runCommands: Command[] = [
         type: 'string',
         multiple: true,
         value: '<mode,…>',
-        description: 'dev, test, merge, research, design, controller, chat (a,b)',
+        description: 'dev, test, merge, controller, chat (a,b; older runs also research, design)',
       },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
@@ -443,7 +463,11 @@ export const runCommands: Command[] = [
       project: { type: 'string', short: 'p', value: '<slug>', description: 'only this project' },
       node: { type: 'string', value: '<node>', description: 'only this node' },
       status: { type: 'string', value: '<status>', description: 'only runs with this status' },
-      mode: { type: 'string', value: '<mode>', description: 'dev, test, merge, research, design, controller, chat' },
+      mode: {
+        type: 'string',
+        value: '<mode>',
+        description: 'dev, test, merge, controller, chat (older runs also research, design)',
+      },
       since: { type: 'string', value: '<iso-time>', description: 'created at or after' },
     },
     async run(ctx) {
@@ -827,7 +851,7 @@ export const runCommands: Command[] = [
       project: projectOpt,
       provider: {
         type: 'string',
-        value: '<claude|codex|gemini|openrouter>',
+        value: '<claude|codex>',
         description: 'provider (default: the dev profile)',
       },
       model: { type: 'string', value: '<model>', description: 'model (default: the profile of the provider)' },
@@ -958,7 +982,7 @@ export const runCommands: Command[] = [
     path: ['guard', 'raise'],
     summary:
       "inside a run: raise this run's own tasks_created limit once, to exactly the tasks you will file (research runs, " +
-      'at most guards.run.research.self_raise_max = 50)',
+      'at most task_types.research.guards.self_raise_max = 50)',
     args: [
       { name: 'key', required: true },
       { name: 'n', required: true },
@@ -1259,7 +1283,8 @@ async function systemLog(ctx: Context, id: string): Promise<void> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (;;) {
     const run = await ctx.call('getRun', { params: { id } });
-    const ended = ['succeeded', 'failed', 'stopped', 'limited', 'lost', 'yielded', 'idle'].includes(run.status);
+    // A work run kept idle on a usage limit resumes later (VM-1794): it has not ended.
+    const ended = runEnded(run);
     show((await fetchLog()).items);
     // The end step comes last (merge entries may follow shortly after for merged runs: one more poll).
     if (ended) {

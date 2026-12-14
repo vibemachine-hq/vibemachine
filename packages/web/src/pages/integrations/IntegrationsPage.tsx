@@ -66,6 +66,7 @@ import {
   projectRolesKey,
   providerChoices,
   providerLabel,
+  tokenGuideFor,
   sameSettings,
   secretSources,
   fieldsForMethod,
@@ -88,6 +89,19 @@ import {
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
+
+export function ProviderTokenHelp({ choice, url }: { choice: ProviderChoice; url: string }) {
+  const guide = tokenGuideFor(choice.provider, url);
+  if (!guide) return null;
+  return (
+    <p className="-mt-1 text-[12px] text-tx3">
+      Recommended access: {guide.scopes}.{' '}
+      <a href={guide.href} target="_blank" rel="noreferrer" className="text-blue underline hover:text-tx">
+        Create a token
+      </a>
+    </p>
+  );
+}
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -537,7 +551,7 @@ const OWN_ADD_PANELS: ReadonlySet<string> = new Set(['git', 'ai']);
 const keptMethod = (m: string): AuthChoice =>
   m === 'basic' || m === 'approle' || m === 'app' || m === 'none' ? m : 'token';
 
-function IntegrationDialog({
+export function IntegrationDialog({
   tab,
   entry,
   taken,
@@ -830,37 +844,40 @@ function IntegrationDialog({
             </label>
           ) : null}
           {method !== 'none' ? (
-            <SecretField
-              label={
-                method === 'basic'
-                  ? 'Password'
-                  : method === 'approle'
-                    ? 'Secret ID'
-                    : method === 'app'
-                      ? 'App private key'
-                      : 'Token'
-              }
-              // Remounted when the provider changes whether external refs are offered (its modes change) and when the
-              // secret changes kind (VM-1304), so a value typed for the other kind does not carry over.
-              key={`${extAllowed ? 'ext' : 'local'}:${kindChanges ? 'new' : 'kept'}`}
-              current={kindChanges ? null : entry?.auth.secret}
-              value={secret}
-              onChange={setSecret}
-              {...(method === 'app'
-                ? {
-                    multiline: true,
-                    upload: true,
-                    hint:
-                      "The GitHub App's private key (PEM). Every git call uses a short-lived installation token minted from it; set the App id and the owner it is installed on below." +
-                      (kindChanges && entry?.auth.secret
-                        ? ` Required: the stored token ${entry.auth.secret} is not an App key and is not used with App sign-in.`
-                        : ''),
-                  }
-                : kindChanges && entry?.auth.secret
-                  ? { hint: `Required: the stored App key ${entry.auth.secret} is not a token.` }
-                  : {})}
-              {...(extAllowed ? { external: sources, onProblem: setSecretProblem } : {})}
-            />
+            <>
+              <SecretField
+                label={
+                  method === 'basic'
+                    ? 'Password'
+                    : method === 'approle'
+                      ? 'Secret ID'
+                      : method === 'app'
+                        ? 'App private key'
+                        : 'Token'
+                }
+                // Remounted when the provider changes whether external refs are offered (its modes change) and when the
+                // secret changes kind (VM-1304), so a value typed for the other kind does not carry over.
+                key={`${extAllowed ? 'ext' : 'local'}:${kindChanges ? 'new' : 'kept'}`}
+                current={kindChanges ? null : entry?.auth.secret}
+                value={secret}
+                onChange={setSecret}
+                {...(method === 'app'
+                  ? {
+                      multiline: true,
+                      upload: true,
+                      hint:
+                        "The GitHub App's private key (PEM). Every git call uses a short-lived installation token minted from it; set the App id and the owner it is installed on below." +
+                        (kindChanges && entry?.auth.secret
+                          ? ` Required: the stored token ${entry.auth.secret} is not an App key and is not used with App sign-in.`
+                          : ''),
+                    }
+                  : kindChanges && entry?.auth.secret
+                    ? { hint: `Required: the stored App key ${entry.auth.secret} is not a token.` }
+                    : {})}
+                {...(extAllowed ? { external: sources, onProblem: setSecretProblem } : {})}
+              />
+              {method === 'token' && choice ? <ProviderTokenHelp choice={choice} url={url} /> : null}
+            </>
           ) : null}
           {fields.map((f) => {
             const local = fieldErrs[f.key];
@@ -897,7 +914,7 @@ function IntegrationDialog({
                   {f.required ? <span className="text-tx3"> (required)</span> : null}
                 </span>
                 {f.options ? (
-                  // An enum setting (VM-1340: OpenRouter's harness, data collection): a select, blank = the default.
+                  // An enum setting (VM-1340): a select, blank = the default.
                   <select
                     className={`${field} font-mono`}
                     value={current}
@@ -987,7 +1004,7 @@ function IntegrationDialog({
                   <input
                     className={field}
                     inputMode="numeric"
-                    placeholder="default (Settings: integrations.poll_seconds)"
+                    placeholder="every 5 min (default)"
                     value={pollSeconds}
                     onChange={(e) => setPollSeconds(e.target.value)}
                     aria-invalid={pollErr ? true : undefined}

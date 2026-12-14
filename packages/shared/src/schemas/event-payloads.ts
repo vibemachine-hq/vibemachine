@@ -189,6 +189,17 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  /** A deferred follow-up that can no longer be acted on was cancelled (VM-1792/1793): the follow-up, its task, why. */
+  .define(
+    v1(
+      'followup.cancelled',
+      loose({
+        followup: loose({ id: Ulid, task_id: Ulid }),
+        task: loose({ id: Ulid, key: z.string() }).nullable(),
+        note: z.string(),
+      }),
+    ),
+  )
   /** A failure diagnosis (task VM-1022): opened (sent to a controller or held for the owner), or its outcome recorded. */
   .define(
     v1(
@@ -627,6 +638,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       'run.path_guard',
       loose({
         mode: z.string(),
+        /** The rules applied (VM-1839): research or design (a dev run's kind of work). */
+        kind: z.string().optional(),
         write_paths: z.array(z.string()),
         outside: z.array(z.string()),
         unlisted: z.array(z.string()),
@@ -722,7 +735,10 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(
     v1(
       'job.updated',
-      loose({ job: Job, change: z.enum(['started', 'progress', 'retry_scheduled', 'cancel_requested', 'requeued']) }),
+      loose({
+        job: Job,
+        change: z.enum(['started', 'progress', 'retry_scheduled', 'cancel_requested', 'requeued', 'deferred']),
+      }),
     ),
   )
   .define(v1('job.finished', loose({ job: Job })));

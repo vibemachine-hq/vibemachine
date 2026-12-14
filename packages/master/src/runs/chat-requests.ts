@@ -372,6 +372,25 @@ export class ChatRequests {
   }
 
   /**
+   * Every pending request the owner answers, of every project, with its session ('Needs me', VM-1752): kinds the master
+   * answers (progress, follow-ups, tables, charts, files) are left out; expiry and ended chats are settled first.
+   * Oldest first.
+   */
+  pendingForOwner(): { req: ChatRequest; run: Run }[] {
+    const out: { req: ChatRequest; run: Run }[] = [];
+    for (const kind of CHAT_REQUEST_KINDS) {
+      if (CHAT_REQUEST_UNANSWERABLE.includes(kind)) continue;
+      for (const req of this.deps.repos.chatRequests.listPending(kind)) {
+        const run = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+        if (!run) continue;
+        const settled = this.settle(req, run);
+        if (settled.state === 'pending') out.push({ req: settled, run });
+      }
+    }
+    return out.sort((a, b) => a.req.created_at.localeCompare(b.req.created_at) || a.req.id.localeCompare(b.req.id));
+  }
+
+  /**
    * A message about a request of an ended controller session (VM-1265) goes into the project's current session, which
    * never saw the request: it gets what was asked after the answer.
    */

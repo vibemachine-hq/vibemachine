@@ -1,11 +1,20 @@
 // Model policy (SPEC §17.23, task 175): table-driven rules, override, limit fallback, and the stamped reason.
 import { DEFAULT_CONFIG, type Config, type Provider, type Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { chooseModel, type ModelPolicyInput } from './model-policy.js';
+import { chatModel, chooseModel, variantModel, type ModelPolicyInput } from './model-policy.js';
 
 type T = Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>;
 const task = (t: Partial<T> = {}): T => ({ type: 'feature', labels: [], attempts: 0, model_override: {}, ...t });
 const withConfig = (patch: Partial<Config>): Config => ({ ...DEFAULT_CONFIG, ...patch });
+/** Dev runs on `provider` with `model` in its cell of the model table (VM-1675); the other cells are the defaults. */
+const withCell = (provider: Provider, model: string): Config =>
+  withConfig({
+    modes: { ...DEFAULT_CONFIG.modes, dev: { ...DEFAULT_CONFIG.modes.dev, provider } },
+    models: {
+      ...DEFAULT_CONFIG.models,
+      dev: { ...DEFAULT_CONFIG.models.dev, [provider]: { ...DEFAULT_CONFIG.models.dev[provider], model } },
+    },
+  });
 
 describe('chooseModel (task 175)', () => {
   const cases: [
@@ -14,16 +23,16 @@ describe('chooseModel (task 175)', () => {
     Partial<Omit<ReturnType<typeof chooseModel>, 'reason'>> & { reason?: string | RegExp },
   ][] = [
     [
-      'feature: the mode profile',
+      'feature: the model table cell',
       { task: task() },
-      { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', reason: 'mode profile' },
+      { provider: 'claude', model: 'claude-opus-5-5', effort: 'medium', reason: 'model table (dev, claude)' },
     ],
-    ['no task: the mode profile', { task: null }, { model: 'claude-opus-5-5', reason: 'mode profile' }],
+    ['no task: the mode profile', { task: null }, { model: 'claude-opus-5-5', reason: 'model table (dev, claude)' }],
     // VM-1674: the chore rule is gone (it also caught large chores); size S picks the cheaper model.
     [
       'chore → the mode profile',
       { task: task({ type: 'chore' }) },
-      { model: 'claude-opus-5-5', reason: 'mode profile' },
+      { model: 'claude-opus-5-5', reason: 'model table (dev, claude)' },
     ],
     [
       'size S → cheaper model (VM-1659)',
@@ -36,7 +45,11 @@ describe('chooseModel (task 175)', () => {
     [
       'attempts ≥ 2 → more effort (before the size rules)',
       { task: task({ size: 'S', attempts: 2 }) },
-      { model: 'claude-opus-5-5', effort: 'high', reason: 'attempt 3 or later: more effort' },
+      {
+        model: 'claude-opus-5-5',
+        effort: 'high',
+        reason: /^attempt 3 or later: more effort \(models\.dev\.claude, rule \d+: /i,
+      },
     ],
     ['research → stronger model', { task: task({ type: 'research' }) }, { model: 'claude-opus-5-5', effort: 'high' }],
     ['architecture label → more effort', { task: task({ labels: ['architecture'] }) }, { effort: 'high' }],
@@ -46,7 +59,7 @@ describe('chooseModel (task 175)', () => {
     [
       'test mode: dev rules do not apply',
       { mode: 'test', task: task({ type: 'chore' }) },
-      { model: 'claude-sonnet-5-5', effort: 'low', reason: 'mode profile' },
+      { model: 'claude-sonnet-5-5', effort: 'low', reason: 'model table (test, claude)' },
     ],
     [
       'task model_override wins over rules',
@@ -85,23 +98,73 @@ describe('chooseModel (task 175)', () => {
     expect(chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, task: task(override) }).rule).toBeUndefined();
   });
 
-  it('near the limit: falls back per limits.on_limit, only when the fallback is usable', () => {
+  it("near the limit: falls back to the other provider's cell per limits.on_limit, only when it is usable", () => {
     const usable = (ok: Provider[]) => (p: Provider) => ok.includes(p);
     const fallback = withConfig({ limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' } });
     expect(chooseModel({ mode: 'dev', config: fallback, task: task(), usable: usable(['codex']) })).toEqual({
       provider: 'codex',
       model: 'gpt-6-luna',
       effort: 'medium',
-      reason: 'no usable claude account: fallback to codex (limits.on_limit fallback)',
+      reason: 'no usable claude account: fallback to codex, models.dev.codex (limits.on_limit fallback)',
     });
-    // Fallback unusable too, or the policy waits/asks, or the mode has no fallback: unchanged.
+    // Every mode falls back now (VM-1675: no per-mode fallback provider), to its own row's cell.
+    const test = withConfig({
+      limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' },
+      models: {
+        ...DEFAULT_CONFIG.models,
+        test: { ...DEFAULT_CONFIG.models.test, codex: { model: 'gpt-6', effort: 'low' } },
+      },
+    });
+    expect(chooseModel({ mode: 'test', config: test, usable: usable(['codex']) })).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-6',
+      effort: 'low',
+    });
+    // Fallback unusable too, or the policy waits/asks: unchanged.
     expect(chooseModel({ mode: 'dev', config: fallback, usable: usable([]) }).provider).toBe('claude');
     expect(chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, usable: usable(['codex']) }).provider).toBe('claude');
-    expect(chooseModel({ mode: 'test', config: fallback, usable: usable(['codex']) }).provider).toBe('claude');
     expect(chooseModel({ mode: 'dev', config: fallback, usable: usable(['claude', 'codex']) }).provider).toBe('claude');
+    // The owner allowed the fallback (wait exceeded): the same cell.
+    expect(
+      chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, usable: usable(['codex']), fallbackAllowed: () => true }),
+    ).toMatchObject({ provider: 'codex', model: 'gpt-6-luna' });
   });
 
-  it('rules may switch the provider (its profile from model_policy.providers) and are layered config', () => {
+  it('controller sessions and chats use their own rows; the controller its own provider (VM-1675)', () => {
+    const config = withConfig({
+      controller: { provider: 'codex' },
+      models: {
+        ...DEFAULT_CONFIG.models,
+        controller: {
+          claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+          codex: { model: 'gpt-6', effort: 'high' },
+        },
+        chat: { claude: { model: 'claude-haiku-5-5', effort: 'low' }, codex: { model: 'gpt-6', effort: 'low' } },
+      },
+    });
+    expect(chooseModel({ mode: 'dev', session: 'controller', config })).toEqual({
+      provider: 'codex',
+      model: 'gpt-6',
+      effort: 'high',
+      reason: 'model table (controller, codex)',
+    });
+    expect(chooseModel({ mode: 'dev', session: 'chat', config })).toMatchObject({
+      provider: 'claude',
+      model: 'claude-haiku-5-5',
+      reason: 'model table (chat, claude)',
+    });
+    expect(chatModel(config, { provider: 'codex' })).toMatchObject({ model: 'gpt-6', effort: 'low' });
+    expect(chatModel(config, { provider: 'codex', model: 'gpt-5.5', effort: 'max' })).toMatchObject({
+      model: 'gpt-5.5',
+      effort: 'max',
+    });
+    // A design variant on another provider takes the dev row's cell of that provider.
+    const own = { provider: 'claude' as const, model: 'claude-opus-5-5', effort: 'high' as const };
+    expect(variantModel(config, own, { name: 'b', provider: 'codex' })).toMatchObject({ model: 'gpt-6-luna' });
+    expect(variantModel(config, own, { name: 'a', provider: 'claude' })).toMatchObject({ effort: 'high' });
+  });
+
+  it('rules may switch the provider (its cell of the row) and are layered config', () => {
     const config = withConfig({
       model_policy: {
         ...DEFAULT_CONFIG.model_policy,
@@ -112,26 +175,23 @@ describe('chooseModel (task 175)', () => {
       provider: 'codex',
       model: 'gpt-6-luna',
       effort: 'medium',
-      reason: 'labelled for codex',
+      reason: 'labelled for codex (models.dev.codex, rule 1: labels codex → provider codex)',
       rule: 'rule 1: labels codex → provider codex',
     });
     // A codex project: claude-only default rules do not touch it.
-    const codex = withConfig({
-      modes: { ...DEFAULT_CONFIG.modes, dev: { ...DEFAULT_CONFIG.modes.dev, provider: 'codex', model: 'gpt-6' } },
-    });
+    const codex = withCell('codex', 'gpt-6');
     expect(chooseModel({ mode: 'dev', config: codex, task: task({ type: 'chore' }) })).toMatchObject({
       provider: 'codex',
       model: 'gpt-6',
-      reason: 'mode profile',
+      reason: 'model table (dev, codex)',
     });
   });
 
-  it('a provider switched without a model uses the provider profile model (task 317)', () => {
-    const only = (provider: Provider, model: string) =>
-      withConfig({ modes: { ...DEFAULT_CONFIG.modes, dev: { ...DEFAULT_CONFIG.modes.dev, provider, model } } });
+  it("a model of another provider is replaced by the provider's own cell (task 317)", () => {
+    const only = withCell;
     const c = chooseModel({ mode: 'dev', config: only('codex', 'claude-opus-5-5'), task: task() });
     expect(c).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
-    expect(c.reason).toMatch(/claude-opus-5-5 is a claude model: codex uses model_policy\.providers\.codex/);
+    expect(c.reason).toMatch(/claude-opus-5-5 is a claude model: codex uses the default of models\.dev\.codex/);
     // An explicit codex model or an unknown custom model is kept.
     expect(chooseModel({ mode: 'dev', config: only('codex', 'gpt-6'), task: task() }).model).toBe('gpt-6');
     expect(chooseModel({ mode: 'dev', config: only('codex', 'my-local-model'), task: task() }).model).toBe(
@@ -139,10 +199,10 @@ describe('chooseModel (task 175)', () => {
     );
     // The other way round, and for a task override of the wrong provider.
     expect(chooseModel({ mode: 'test', config: withConfig({}), task: task() }).model).toBe('claude-sonnet-5-5');
-    expect(chooseModel({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-sonnet-5-5');
+    expect(chooseModel({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-opus-5-5');
     expect(
       chooseModel({ mode: 'dev', config: only('codex', 'gpt-6'), task: task({ model_override: { dev: 'opus' } }) })
         .model,
-    ).toBe('gpt-6-luna');
+    ).toBe('gpt-6');
   });
 });

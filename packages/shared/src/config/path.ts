@@ -1,5 +1,5 @@
 // Zod-free (task 227): used by the CLI through `@vibem/shared/light`.
-/** Builds a one-path override document, e.g. `('modes.dev.effort', 'high')` → `{modes: {dev: {effort: 'high'}}}`. */
+/** Builds a one-path override document, e.g. `('modes.dev.provider', 'codex')` → `{modes: {dev: {provider: 'codex'}}}`. */
 export function overrideAtPath(path: string, value: unknown): Record<string, unknown> {
   const keys = path.split('.');
   let doc: unknown = value;

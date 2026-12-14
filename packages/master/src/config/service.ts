@@ -42,7 +42,10 @@ import {
   type ConfigOverrides,
   type JsonObject,
   type Project,
+  NOTIFY_EVENTS,
+  type NotifyEvent,
 } from '@vibem/shared';
+import { isDeepStrictEqual } from 'node:util';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -110,6 +113,8 @@ export interface ConfigServiceOptions {
 /** `?force=1` on a config patch (task VM-117): save run limits no node fits, with a warning. */
 export interface ConfigPatchOptions {
   force?: boolean;
+  /** Optional explanation recorded alongside this layer's history version. */
+  reason?: string;
   /** The owner confirmed dangerous permission grants (task VM-900, `?confirm_danger=1`). */
   confirmDanger?: boolean;
 }
@@ -204,14 +209,14 @@ export const OWNER_ONLY_CONFIG_PATHS = SECURITY_CONFIG_PATHS;
 const DANGER_PATH = 'controllers';
 
 /**
- * Owner-only keys the danger switch does not open either: `parallel.dev_runs` (decision 57 — only the owner decides
+ * Owner-only keys the danger switch does not open either: `workflow.*` (decision 57, VM-1723: was `parallel.dev_runs` — only the owner decides
  * how many dev runs of a project may spend limits at once); `host_root_setup` (decision 66, task VM-35 — it runs as
  * root on the nodes, so no agent may change it); `full_access` (decision 67, task VM-36 — sudo/root for every run);
  * `test_machines` (task VM-534 — privileged machines for runs).
  */
 const STRICT_OWNER_PATHS = [
   DANGER_PATH,
-  'parallel',
+  'workflow',
   'host_root_setup',
   'full_access',
   'test_machines',
@@ -284,6 +289,8 @@ const GATE_PATHS = ['gates', 'gate_hooks'] as const;
 const GLOBAL_CONTROLLER_KEPT = [
   'gates',
   'gate_hooks',
+  'notifications.approvals',
+  // Retired into `notifications.approvals` (VM-1734); kept so raw patches of old clients stay owner-only.
   'notifications.allow_approvals',
   'notifications.allow_approvals_channels',
   // The channels' destinations and credentials live on their integration rows since VM-1693: url, settings and auth
@@ -326,10 +333,10 @@ function effectiveOf(layers: Layers): Config | null {
 }
 
 /** Owner-only keys `allow_all` opens to controllers (task VM-264, owner 2026-12-01: decision 57 opened on request). */
-const ALLOW_ALL_PATHS = ['parallel'] as const;
+const ALLOW_ALL_PATHS = ['workflow'] as const;
 
 /**
- * Who may write which paths: controllers never touch `controllers.*` or `host_root_setup`; `parallel.*` needs the owner
+ * Who may write which paths: controllers never touch `controllers.*` or `host_root_setup`; `workflow.*` needs the owner
  * or `allow_all`; the security keys (and lifting runtime-mapped forbids) need the owner, or `allow_security_changes`
  * or `allow_all` on in the layers being changed (`before`). Returns the switch a controller's change needed (for the
  * audit), else null.
@@ -578,7 +585,7 @@ export class ConfigService {
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
       // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
-      const migrated = deprecatedKeys(patch);
+      const migrated = deprecatedKeys(patch, () => effectiveOf({ global: before as ConfigOverrides }));
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
       if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
@@ -604,7 +611,7 @@ export class ConfigService {
       this.modeProvidersCheck(paths, { global: next as ConfigOverrides });
       const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
       if (paths.length > 0) {
-        this.repos.config.put(next);
+        this.repos.config.put(next, opts.reason);
         this.opts.events?.publish({
           type: 'config.changed',
           actor,
@@ -814,7 +821,9 @@ export class ConfigService {
       const before = current.config_overrides;
       const global = this.globalData();
       // Retired keys are applied as their mapping for one release and named in the answer (VM-1601).
-      const migrated = deprecatedKeys(patch);
+      const migrated = deprecatedKeys(patch, () =>
+        effectiveOf({ global: global as ConfigOverrides, project: before as ConfigOverrides }),
+      );
       patch = migrated.patch;
       patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
       if (this.opts.rolePatch) {
@@ -856,7 +865,7 @@ export class ConfigService {
       ];
       let updated = current;
       if (paths.length > 0) {
-        updated = this.repos.projects.update(project.id, { config_overrides: next }) ?? current;
+        updated = this.repos.projects.update(project.id, { config_overrides: next }, opts.reason) ?? current;
         this.opts.events?.publish({
           type: 'config.changed',
           project_id: project.id,
@@ -1072,13 +1081,45 @@ export class ConfigService {
   }
 }
 
-/** A patch with its retired keys mapped (VM-1601) and what the answer names for them. */
-function deprecatedKeys(patch: JsonObject): {
+/**
+ * A patch with its retired keys mapped (VM-1601) and what the answer names for them. `effective` = the layer's
+ * effective config before the patch: a retired `notifications.channels` in a patch (an older client) narrows the
+ * layer's current notification table, not the defaults (VM-1734), and only the rows it changes are written.
+ */
+function deprecatedKeys(
+  patch: JsonObject,
+  effective?: () => Config | null,
+): {
   patch: JsonObject;
   deprecated: NonNullable<ConfigDocument['deprecated']>;
 } {
-  const { doc, changes } = migrateConfigLayer(patch);
+  const n = isJsonObject(patch.notifications) ? patch.notifications : undefined;
+  const current = n && Array.isArray(n.channels) ? effective?.()?.notifications.routes : undefined;
+  const own = n && isJsonObject(n.routes) ? n.routes : {};
+  let input = patch;
+  if (n && current) {
+    const routes: JsonObject = { ...own };
+    for (const e of NOTIFY_EVENTS) if (!(e in own)) routes[e] = [...current[e]];
+    input = { ...patch, notifications: { ...n, routes } };
+  }
+  const migrated = migrateConfigLayer(input);
+  let doc = migrated.doc as JsonObject;
+  if (current) {
+    // Rows the patch did not set and the narrowing left as they are stay out of the layer.
+    const { routes: all, ...rest } = doc.notifications as JsonObject;
+    const routes = Object.fromEntries(
+      Object.entries((all ?? {}) as JsonObject).filter(
+        ([e, v]) => e in own || !isDeepStrictEqual(v, current[e as NotifyEvent]),
+      ),
+    );
+    doc = { ...doc, notifications: Object.keys(routes).length ? { ...rest, routes } : rest };
+  }
+  const { changes } = migrated;
   return { patch: doc as JsonObject, deprecated: changes.map((c) => ({ key: c.key, use: c.use, note: c.note })) };
+}
+
+function isJsonObject(v: unknown): v is JsonObject {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
 /** A patch answer with its warnings and deprecated keys, each only when there are any. */

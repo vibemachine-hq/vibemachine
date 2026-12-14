@@ -142,11 +142,11 @@ test(
         await shot(page, info, 'integrations-mcp');
         // Notifications: channels here, routing in Settings with a link back.
         await page.goto(`${base()}/integrations/notifications`);
-        // Each built-in channel has a row with its switch and test (VM-1693); its server, credentials and
-        // destination are fields of its integration, e.g. Telegram's chat id and the chat with the Controller.
+        // Each built-in channel has a row with how many events the notification table sends it and a test (VM-1693,
+        // VM-1734); its server, credentials and destination are fields of its integration, e.g. Telegram's chat id.
         const builtin = page.getByRole('list', { name: 'Built-in channels' });
         for (const c of ['Telegram', 'ntfy', 'Discord', 'Slack', 'Matrix', 'Email', 'Webhook'])
-          await expect(builtin.getByRole('checkbox', { name: c, exact: true })).toBeVisible();
+          await expect(builtin.locator(`[data-channel]`).getByText(c, { exact: true }).first()).toBeVisible();
         await expect(builtin.getByRole('button', { name: 'Send test' }).first()).toBeVisible();
         await page.getByRole('button', { name: 'Add', exact: true }).click();
         const add = page.getByRole('dialog');
@@ -157,9 +157,18 @@ test(
         await expect(add).toHaveCount(0);
         await shot(page, info, 'integrations-notifications');
         await page.goto(`${base()}/settings?section=notifications`);
-        await expect(
-          page.getByRole('table', { name: 'Notification routing' }).getByRole('columnheader', { name: 'Discord' }),
-        ).toBeVisible();
+        // The event × channel table (VM-1734); phones get one row per event with a labelled checkbox per channel.
+        if (info.project.name === 'phone')
+          await expect(
+            page
+              .getByRole('list', { name: 'Notification routing' })
+              .getByRole('checkbox', { name: /: web push$/i })
+              .first(),
+          ).toBeVisible();
+        else
+          await expect(
+            page.getByRole('table', { name: 'Notification routing' }).getByRole('columnheader', { name: 'Web push' }),
+          ).toBeVisible();
         await expect(page.getByLabel('Bot token value')).toHaveCount(0);
         await page.getByRole('link', { name: 'Integrations › Notifications' }).click();
         await expect(page).toHaveURL(/\/integrations\/notifications$/);

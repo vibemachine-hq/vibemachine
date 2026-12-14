@@ -581,11 +581,17 @@ function num(v: unknown): number {
 }
 
 /** An error event; login failures carry `reason: 'auth'` (task 41). */
+const INTERRUPTED_RE = /\[ede_diagnostic\][^\n]*\bstop_reason=tool_use\b/;
+
 function errorEvent(message: string, auth = false): AgentEvent {
   if (auth || isAuthFailure(message)) return { kind: 'error', message, reason: 'auth' };
   // `--resume <id>` of a conversation the CLI no longer has (task VM-252; Claude Code 2.1.333: an error result with
   // `errors: ["No conversation found with session ID: <id>"]`, also on stderr).
   if (/No conversation found with session ID/i.test(message))
     return { kind: 'error', message, reason: 'resume_not_found' };
+  // A turn that ended mid tool use (VM-1774; Claude Code 2.1.33x: an `error_during_execution` result with `errors:
+  // ["[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use"]`): the CLI was ended (a signal)
+  // while a tool ran or right after its result, before the model answered it. The session can be resumed.
+  if (INTERRUPTED_RE.test(message)) return { kind: 'error', message, reason: 'interrupted' };
   return { kind: 'error', message };
 }

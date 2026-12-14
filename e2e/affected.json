@@ -9,7 +9,6 @@
     "e2e/screens-board-run.spec.ts",
     "e2e/screens-project.spec.ts",
     "e2e/setup.spec.ts",
-    "e2e/setup-git.spec.ts",
     "e2e/inline-secrets.spec.ts",
     "e2e/pwa.spec.ts",
     "e2e/fixtures.spec.ts",
@@ -41,12 +40,18 @@
         "packages/web/src/pages/InboxPage.tsx",
         "packages/web/src/pages/inbox/",
         "packages/web/src/pages/OwnerCheck.tsx",
-        "packages/web/src/pages/DesignScreens.tsx"
+        "packages/web/src/pages/DesignScreens.tsx",
+        "packages/web/src/pages/NeedsMePage.tsx",
+        "packages/web/src/pages/needs-me/"
       ],
-      "grep": "inbox|owner check"
+      "grep": "inbox|owner check|needs me"
     },
     {
-      "paths": ["packages/web/src/pages/FirstRunChecklist.tsx"],
+      "paths": [
+        "packages/web/src/pages/FirstRunChecklist.tsx",
+        "packages/web/src/pages/ReadyCheck.tsx",
+        "packages/web/src/auth/SetupWizard.tsx"
+      ],
       "grep": "first-run wizard"
     },
     {

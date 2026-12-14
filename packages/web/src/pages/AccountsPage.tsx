@@ -50,7 +50,6 @@ export const WINDOW_MS = { five_hour: 5 * 3_600_000, weekly: 7 * 86_400_000 } as
 
 type LimitsConfig = {
   on_limit?: OnLimit;
-  fallback?: Record<string, string>;
   wait?: { max_hours?: number; then?: string };
   account_order?: string[];
   /** How a run picks among its usable accounts (VM-968); the order breaks ties. */
@@ -65,8 +64,6 @@ const ROLE_LABEL: Record<string, string> = {
   dev: 'dev',
   test: 'test',
   merge: 'merge',
-  research: 'research',
-  design: 'design',
   controller: 'controller',
   global_controller: 'Controller',
   chat: 'chat',
@@ -104,8 +101,6 @@ export function windowUsage(w: UsageWindow, spanMs: number, now = Date.now()) {
 export const PLAN_CHOICES: Record<Account['provider'], string[]> = {
   claude: ['pro', 'max_5x', 'max_20x', 'team', 'enterprise'],
   codex: ['plus', 'pro', 'team', 'business', 'enterprise', 'edu'],
-  gemini: [], // API keys only (VM-1155)
-  openrouter: [], // API keys only (VM-1313)
 };
 
 /** `claude · Max 20x` once the plan is known, else `claude · subscription` / `claude · API key` (VM-970). */
@@ -994,14 +989,13 @@ function DailyTokens({ accounts }: { accounts: Account[] }) {
 
 const POLICY_TEXT: Record<OnLimit, string> = {
   wait: 'Runs wait for the next account reset.',
-  fallback: 'Runs switch to the fallback provider of their mode.',
+  fallback: 'Runs switch to the other provider, with its model from the model table.',
   ask: 'An inbox item asks you whether to wait or fall back.',
 };
 
 function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined; loading: boolean; error: unknown }) {
   const patch = useConfigPatch();
   const limits = limitsOf(doc);
-  const fallback = Object.entries(limits.fallback ?? {});
   return (
     <Card>
       <CardHeader
@@ -1026,17 +1020,10 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
           </div>
           {patch.error ? <p className="text-[12px] text-red">{patchError(patch.error)}</p> : null}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
+            {/* The fallback is the other provider's cell of the model table (VM-1675): no per-mode list. */}
             <dt className="text-tx3">Fallback</dt>
-            <dd className="font-mono text-tx2">
-              {fallback.length ? (
-                <ul className="flex flex-wrap gap-x-3 gap-y-0.5" aria-label="Fallback per mode">
-                  {fallback.map(([m, p]) => (
-                    <li key={m} className="whitespace-nowrap">{`${m} → ${p}`}</li>
-                  ))}
-                </ul>
-              ) : (
-                '—'
-              )}
+            <dd className="text-tx2">
+              the other provider (<span className="font-mono">models.&lt;mode&gt;</span>)
             </dd>
             <dt className="text-tx3">Wait</dt>
             <dd className="font-mono text-tx2">

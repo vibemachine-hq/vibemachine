@@ -10,6 +10,7 @@
 import { ModelPicker } from './ModelPicker.js';
 import { useQuery } from '@tanstack/react-query';
 import {
+  contextShare,
   DEFAULT_CONFIG,
   EFFORTS,
   PROVIDER_EFFORTS,
@@ -18,6 +19,7 @@ import {
   runTimings,
   settingMeta,
   settingNullable,
+  shareText,
   validateSetting,
   valueAtPath,
   type Account,
@@ -26,6 +28,7 @@ import {
   type Secret,
   type SettingControl,
   type SettingMeta,
+  PROVIDER_NAMES,
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Plus, X } from 'lucide-react';
 import { Fragment, useState, type ReactNode } from 'react';
@@ -36,9 +39,11 @@ import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 import { displayValue, editText, isReadOnly, keyLabel, showValue, type ConfigLayer, type ConfigRow } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
 import { Pill } from './kit.js';
+import { GlossaryText } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
+import { FieldChangeLine } from './ConfigChanges.js';
 
 /**
  * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
@@ -233,6 +238,49 @@ function NumberBox({
       onBlur={() => setDraft(null)}
       className={`${FIELD} ${width} font-mono`}
     />
+  );
+}
+
+/**
+ * A context threshold (VM-1730): the number and its unit side by side — tokens, or % of the model's context window
+ * (stored `"40%"`). Switching the unit starts from a usual value of that unit.
+ */
+function ContextBox({
+  value,
+  onChange,
+  label,
+  disabled,
+}: {
+  value: unknown;
+  onChange: (v: unknown) => void;
+  label: string;
+  disabled?: boolean | undefined;
+}) {
+  const share = typeof value === 'number' || typeof value === 'string' ? contextShare(value) : null;
+  const tokens = share === null && typeof value === 'number' ? value : null;
+  return (
+    <span className="flex items-center gap-2">
+      <NumberBox
+        value={share !== null ? Math.round(share * 1000) / 10 : (tokens ?? 0)}
+        onChange={(n) => onChange(share !== null ? shareText(n / 100) : Math.round(n))}
+        label={label}
+        min={share !== null ? 1 : 1000}
+        max={share !== null ? 100 : undefined}
+        step={share !== null ? 1 : 1000}
+        width={share !== null ? 'w-20' : 'w-28'}
+        disabled={disabled}
+      />
+      <select
+        aria-label={`${label} unit`}
+        value={share !== null ? 'share' : 'tokens'}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value === 'share' ? '40%' : 300_000)}
+        className={`${FIELD} w-[150px]`}
+      >
+        <option value="tokens">tokens</option>
+        <option value="share">% of the window</option>
+      </select>
+    </span>
   );
 }
 
@@ -468,13 +516,17 @@ function SelectBox({
   );
 }
 
-/** `select` options: ≤ 4 as a segmented control, more as a dropdown. */
+/**
+ * `select` options: ≤ 4 as a segmented control, more as a dropdown. `hints` (VM-1724): one line per option under the
+ * control, the chosen one in the text colour.
+ */
 function Choice({
   value,
   options,
   onChange,
   label,
   labels,
+  hints,
   disabled,
 }: {
   value: string;
@@ -482,10 +534,11 @@ function Choice({
   onChange: (v: string) => void;
   label: string;
   labels?: Readonly<Record<string, string>>;
+  hints?: Readonly<Record<string, string>> | undefined;
   disabled?: boolean | undefined;
 }) {
-  if (options.length <= 4 && options.includes(value)) {
-    return (
+  const control =
+    options.length <= 4 && options.includes(value) ? (
       <Segmented
         value={value}
         options={options}
@@ -494,10 +547,29 @@ function Choice({
         labels={labels}
         disabled={!!disabled}
       />
+    ) : (
+      <SelectBox
+        value={value}
+        options={options}
+        onChange={onChange}
+        label={label}
+        labels={labels}
+        disabled={disabled}
+      />
     );
-  }
+  const lines = hints ? options.filter((o) => hints[o]) : [];
+  if (!lines.length) return control;
   return (
-    <SelectBox value={value} options={options} onChange={onChange} label={label} labels={labels} disabled={disabled} />
+    <div className="flex min-w-0 flex-col items-start gap-1.5">
+      {control}
+      <ul className="flex max-w-[60ch] min-w-0 flex-col gap-0.5 text-[12px]" data-testid="choice-hints">
+        {lines.map((o) => (
+          <li key={o} className={`break-words ${o === value ? 'text-tx' : 'text-tx3'}`} data-option={o}>
+            <span className="font-medium">{labels?.[o] ?? o}</span>: {hints![o]}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -1182,8 +1254,8 @@ function JsonInput({
 /** The provider a model/effort control belongs to: `providerPath`, else the sibling `provider` key. */
 function providerFor(path: string, control: SettingControl, ctx: SettingContext): Provider | null {
   const named = control.kind === 'model' ? control.providerPath : undefined;
-  // `model_policy.providers.<p>.*`: the provider is the key itself (task VM-100).
-  const fromPath = /^model_policy\.providers\.([^.]+)\./.exec(path)?.[1];
+  // A cell of the model table (`models.<row>.<provider>.*`, VM-1675): the provider is the column itself.
+  const fromPath = /^models\.[^.]+\.([^.]+)\./.exec(path)?.[1];
   const p = named
     ? (PROVIDERS as readonly string[]).includes(named)
       ? named
@@ -1257,6 +1329,7 @@ export function SettingInput({
           label={label}
           disabled={disabled}
           {...(c.labels ? { labels: c.labels } : {})}
+          hints={c.hints}
         />
       );
       break;
@@ -1268,7 +1341,7 @@ export function SettingInput({
           onChange={onChange}
           label={label}
           disabled={disabled}
-          labels={{ claude: 'Claude', codex: 'Codex', none: 'none' }}
+          labels={{ ...PROVIDER_NAMES, none: 'none' }}
         />
       );
       break;
@@ -1475,6 +1548,9 @@ export function SettingInput({
     case 'policy_rules':
       widget = <PolicyRules value={value} onChange={onChange} label={label} disabled={disabled} />;
       break;
+    case 'context':
+      widget = <ContextBox value={value} onChange={onChange} label={label} disabled={disabled} />;
+      break;
     case 'text':
       widget = (
         <TextBox
@@ -1627,7 +1703,9 @@ export function SettingField({
   // button: a button is always inline-block, so a long label would push the help icon to its own line.
   const labelText = (text: string, main: boolean) =>
     !onSelect ? (
-      <span className="text-[13px] break-words text-tx">{text}</span>
+      <span className="text-[13px] break-words text-tx">
+        <GlossaryText>{text}</GlossaryText>
+      </span>
     ) : main ? (
       <span
         role="button"
@@ -1644,7 +1722,7 @@ export function SettingField({
         className="cursor-pointer text-[13px] break-words text-tx hover:underline"
         title={`${row.path} — where the value comes from`}
       >
-        {text}
+        <GlossaryText>{text}</GlossaryText>
       </span>
     ) : (
       <span
@@ -1653,7 +1731,7 @@ export function SettingField({
         className="cursor-pointer text-[13px] text-tx hover:underline"
         title={`${row.path} — where the value comes from`}
       >
-        {text}
+        <GlossaryText>{text}</GlossaryText>
       </span>
     );
   const resetLabel = layer === 'project' ? 'Reset to inherited' : 'Reset to default';
@@ -1766,6 +1844,8 @@ export function SettingField({
       {(hint ?? derivedHint(row.path, value)) ? (
         <p className="max-w-[72ch] text-[12px] text-tx3">{hint ?? derivedHint(row.path, value)}</p>
       ) : null}
+      {/* Who changed it in this layer and when, with Revert (VM-1751; only inside a Settings page's provider). */}
+      <FieldChangeLine path={row.path} />
       {dangling.length ? (
         <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
       ) : null}
@@ -1796,7 +1876,7 @@ export function SettingField({
               <>
                 <dt className="text-tx3">Related</dt>
                 <dd className="flex flex-wrap gap-x-2">
-                  {/* Links to the key on this page (VM-734); a pattern (`limits.fallback.*`) stays text. */}
+                  {/* Links to the key on this page (VM-734); a pattern (`models.*.*.model`) stays text. */}
                   {meta.related.map((r) =>
                     r.includes('*') ? (
                       <span key={r} className="font-mono">

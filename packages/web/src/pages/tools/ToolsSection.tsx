@@ -6,6 +6,7 @@
  */
 import { useMutation } from '@tanstack/react-query';
 import type { PackagesOverview } from '@vibem/shared';
+import { pinsOfKind } from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -16,7 +17,7 @@ import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js
 import { useProjects } from '../../ui/projects.js';
 import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
-import { configValue, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageRecord, stageValue } from '../settings/GeneralSettings.js';
 import { AdvancedNix } from './AdvancedNix.js';
 import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
 import {
@@ -55,11 +56,16 @@ export const DEFAULT_POLICY = 'notify';
 /** The typed config values the Tools pages read (staged edits included). */
 export function toolsConfig(rows: readonly ConfigRow[], editing: ConfigEditing, catalogPreinstall: string[] = []) {
   const v = <T,>(p: string, d: T) => (configValue(rows, editing, p) as T | undefined) ?? d;
+  // Records merge per key: read from their per-key rows, write with `stageRecord` (VM-1866).
+  const pins = recordValue(rows, editing, 'tools.pins') as Record<string, string>;
   return {
     preinstall: v<string[]>('tools.preinstall', catalogPreinstall),
-    exclude: v<Record<string, string[]>>('tools.exclude', {}),
-    policy: v<Record<string, string>>('tools.policy', {}),
-    pins: v<Record<string, string>>('tools.pins', {}),
+    exclude: recordValue(rows, editing, 'tools.exclude') as Record<string, string[]>,
+    policy: recordValue(rows, editing, 'tools.policy') as Record<string, string>,
+    /** The whole pin list (VM-1732: tool versions and nixpkgs commits); stage changes with `stageRecord`. */
+    pins,
+    /** Its tool versions only (the commit pins are the packages', `GET /packages` shows them). */
+    versions: pinsOfKind(pins, 'version'),
   };
 }
 
@@ -411,7 +417,7 @@ function CatalogCard({
                       updates.has(t.name) ||
                       open === t.name ||
                       wanted(t.name) !== stored.includes(t.name) ||
-                      !!cfg.pins[t.name],
+                      !!cfg.versions[t.name],
                   )
                 : { visible: items, hidden: 0 };
               return [
@@ -434,7 +440,7 @@ function CatalogCard({
                     cells={cells.get(t.name)!}
                     wanted={wanted(t.name)}
                     staged={wanted(t.name) !== stored.includes(t.name)}
-                    pinned={!!cfg.pins[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
+                    pinned={!!cfg.versions[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
                     active={open === t.name}
                     onOpen={() => onOpen(t.name)}
                     extra={updates.has(t.name) ? <Pill tone="yellow">update</Pill> : null}
@@ -641,7 +647,7 @@ function VersionMatrix({
                     aria-label={`Update policy of ${t.name}`}
                     value={cfg.policy[t.name] ?? DEFAULT_POLICY}
                     onChange={(e) =>
-                      stageValue(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: e.target.value })
+                      stageRecord(rows, editing, 'tools.policy', { ...cfg.policy, [t.name]: e.target.value })
                     }
                     className={`${INPUT} h-8 w-[110px]!`}
                   >
@@ -655,7 +661,7 @@ function VersionMatrix({
                   <span className="text-[12px] text-tx3">{t.source === 'nix' ? 'with nixpkgs' : '—'}</span>
                 )}
               </td>
-              <td className="px-4 py-1.5 font-mono text-[12px] text-tx3">{cfg.pins[t.name] ?? '–'}</td>
+              <td className="px-4 py-1.5 font-mono text-[12px] text-tx3">{cfg.versions[t.name] ?? '–'}</td>
             </tr>
           ))}
         </tbody>

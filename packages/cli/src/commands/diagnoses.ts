@@ -32,8 +32,9 @@ export const diagnosisCommands: Command[] = [
   {
     path: ['diagnosis', 'done'],
     summary:
-      "record a failure diagnosis' outcome: retry (flaky, retried once), bug (filed), reopen (task problem), fix " +
-      '(config fix proposed to the owner) or none; the owner gets the note as one notice line',
+      "record a failure diagnosis' outcome: retry (flaky, retried once), reopen (task problem), fix (config fix " +
+      'proposed to the owner), report (a platform-level cause: the facts for the owner), none, or bug (filed with ' +
+      'your own bug-filing skill, --ref); the owner gets the note as one notice line',
     args: [{ name: 'id', required: true }],
     options: {
       outcome: { type: 'string', value: '<outcome>', description: DIAGNOSIS_OUTCOMES.join('|') },

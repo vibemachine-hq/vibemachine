@@ -128,24 +128,62 @@ export type SideMode = z.infer<typeof SideMode>;
 export const SCHEDULED_MODES = [...WORK_MODES, ...SIDE_MODES] as const;
 export type ScheduledMode = (typeof SCHEDULED_MODES)[number];
 /**
- * Session modes with per-mode config lists (`mcp.<mode>`, `skills.<mode>`): the scheduled modes plus controller and
- * chat sessions, in display order (VM-262: one list for every per-mode setting in the UI).
+ * Session modes with per-mode config lists (`mcp.<mode>`, `skills.<mode>`): the work modes plus controller and chat
+ * sessions, in display order (VM-262: one list for every per-mode setting in the UI). Research and design are task
+ * types of dev runs (VM-1727/VM-1840): they have no per-mode config of their own.
  */
-export const SESSION_MODES = [...SCHEDULED_MODES, 'controller', 'chat'] as const;
+export const SESSION_MODES = [...WORK_MODES, 'controller', 'chat'] as const;
 export type SessionMode = (typeof SESSION_MODES)[number];
 export const isSideMode = (mode: string): mode is SideMode => (SIDE_MODES as readonly string[]).includes(mode);
+/**
+ * Why a run start names `research` or `design` as its mode (VM-1905, like the CLI's refusal of VM-1841): they are task
+ * types of dev runs (VM-1727), not run modes. Null for any other mode.
+ */
+export function sideModeStartHint(mode: string): string | null {
+  if (!isSideMode(mode)) return null;
+  return (
+    `${mode} is a task type, not a run mode: ${mode} tasks run in dev runs, which follow the task type's rules ` +
+    `(task_types.${mode}). Start the task (\`task: <KEY>\`, its type decides) or a run in mode dev.`
+  );
+}
+/**
+ * The config mode of a run mode (VM-1840): research and design runs recorded before VM-1839 read the dev settings
+ * (research and design have no per-mode config any more); every other mode is its own.
+ */
+export function configModeOf<M extends string>(mode: M): Exclude<M, SideMode> | 'dev' {
+  return (isSideMode(mode) ? 'dev' : mode) as Exclude<M, SideMode> | 'dev';
+}
 
-export const PROVIDERS = ['claude', 'codex', 'gemini', 'openrouter'] as const;
+/** Run providers. Gemini and OpenRouter were removed (VM-1726): see {@link REMOVED_PROVIDERS}. */
+export const PROVIDERS = ['claude', 'codex'] as const;
 export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
 
+/** The other provider (VM-1675: the limit fallback's column of the model table), or null for an unknown one. */
+export function otherProvider(provider: string): Provider | null {
+  if (!(PROVIDERS as readonly string[]).includes(provider)) return null;
+  return PROVIDERS.find((p) => p !== provider) ?? null;
+}
+
 /**
- * Whether an MCP server whose `providers` list is `providers` is configured for a run of `provider` (VM-1156): the list
- * picks between Claude and Codex (the CLIs with their own config formats); providers run through opencode (gemini, openrouter) take
- * every server, as the node renders them all into opencode's inline config (VM-1154).
+ * Provider ids as people read them (VM-734, VM-1832): every UI label and message names a provider through this map
+ * or {@link providerName}, so a new provider gets its name in one place (the `Record<Provider, …>` type insists).
  */
+export const PROVIDER_NAMES: Readonly<Record<Provider, string>> = { claude: 'Claude', codex: 'Codex' };
+/** {@link PROVIDER_NAMES} for any string: unknown ids (a removed provider in run history) show as written. */
+export const providerName = (id: string): string => (PROVIDER_NAMES as Readonly<Record<string, string>>)[id] ?? id;
+
+/**
+ * Providers VibeMachine no longer runs (VM-1726, owner decision 2026-12-13): stored configs, accounts and integrations
+ * naming them are migrated with a notice; run history keeps them as it was.
+ */
+export const REMOVED_PROVIDERS = ['gemini', 'openrouter'] as const;
+export const isRemovedProvider = (value: unknown): boolean =>
+  typeof value === 'string' && (REMOVED_PROVIDERS as readonly string[]).includes(value);
+
+/** Whether an MCP server whose `providers` list is `providers` is configured for a run of `provider`. */
 export function mcpServesProvider(providers: readonly string[], provider: string): boolean {
-  return providers.includes(provider) || (provider !== 'claude' && provider !== 'codex');
+  return providers.includes(provider);
 }
 
 /**
@@ -157,9 +195,6 @@ export function modelProvider(model: string): Provider | null {
   const m = model.trim().toLowerCase();
   if (/^claude-/.test(m) || /^(opus|sonnet|haiku|fable|default)(\[.*\])?$/.test(m)) return 'claude';
   if (/^(gpt-|codex-|o\d)/.test(m)) return 'codex';
-  if (/^(google\/)?gemini-/.test(m)) return 'gemini';
-  // OpenRouter ids as opencode names them (VM-1313): `openrouter/<vendor>/<model>`.
-  if (/^openrouter\//.test(m)) return 'openrouter';
   return null;
 }
 

@@ -8,7 +8,9 @@
  * one item per node instead (task VM-326). Tools not on the list are still installed on first use (task 259).
  * A node without a run image yet (a fresh node: its helper containers start on the image its runs resolved, VM-314,
  * else on its own `vibemachine-run:latest`, which a foreign-arch node does not have) defers the pass quietly — no
- * item — and runs it again after the node's next run ended (task VM-666).
+ * item: the job goes back to `queued` (progress `deferred: …`, never `succeeded`, VM-1851) and tries again with a
+ * growing delay ({@link PREINSTALL_DEFER_MS}), at once when the node connects again or one of its runs ended (task
+ * VM-666), so it runs when the node's run image arrives.
  */
 import { cacheEnvOf, CATALOG_SEED, RECOMMENDED_CATALOG, TOOL_CATALOG, type CatalogEntry } from '@vibem/node';
 import {
@@ -22,12 +24,13 @@ import {
   type Node,
   type ToolCatalog,
   type ToolCatalogCustom,
+  pinsOfKind,
 } from '@vibem/shared';
 import type { ConfigService } from '../config/index.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import type { JobRunner, JobService } from '../jobs/index.js';
+import { JobDeferred, type JobRunner, type JobService } from '../jobs/index.js';
 import type { NodeService } from '../nodes/index.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { HealthItems, toolInstallKey } from '../inbox/health.js';
@@ -172,6 +175,9 @@ export interface ToolPreinstallDeps {
   deferred?: Set<string>;
 }
 
+/** Delay before a deferred pass tries again (VM-1851): doubles per deferral in a row, up to the cap. */
+export const PREINSTALL_DEFER_MS = { base: 60_000, max: 15 * 60_000 };
+
 /** A helper container of the pass could not start: the node has no run image yet (task VM-666). */
 const NO_RUN_IMAGE = /no such image/i;
 
@@ -180,7 +186,8 @@ type Outcome = 'present' | 'installed' | 'failed' | 'unknown' | 'packages' | 'de
 
 /** The `tool_preinstall` job: params `{node_id}`. */
 export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
-  return async ({ params, log, progress, signal }) => {
+  return async (ctx) => {
+    const { params, log, progress, signal } = ctx;
     const node = deps.nodes.load(String(params.node_id));
     const wanted = wantedTools(deps.repos, node);
     const global = deps.repos.config.get()?.data as ConfigOverrides | undefined;
@@ -252,7 +259,7 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         continue;
       }
       // The global pin (if any) instead of the latest: projects without their own pin run that version anyway.
-      const pin = resolveConfig(global ? { global } : {}).config.tools.pins[name];
+      const pin = pinsOfKind(resolveConfig(global ? { global } : {}).config.tools.pins, 'version')[name];
       log(`${name}: installing ${pin ?? 'the latest version'}…`);
       try {
         const change = await deps.nodes.changeTool(
@@ -282,12 +289,18 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
         failures.push({ name, message });
       }
     }
+    // Deferrals in a row so far (VM-1851): the previous attempt's result carries the count.
+    const before = (ctx.job.result as { deferrals?: unknown } | null)?.deferrals;
+    const deferrals = noImage ? (typeof before === 'number' ? before : 0) + 1 : 0;
+    const retryInMs = Math.min(PREINSTALL_DEFER_MS.max, PREINSTALL_DEFER_MS.base * 2 ** (deferrals - 1));
     if (noImage) {
-      // Not the owner's to fix (VM-666): a run resolves the master's run image (VM-298/314), then the pass runs again.
+      // Not the owner's to fix (VM-666): the run image arrives (installer pull, settings, a run resolving the master's,
+      // VM-298/314), then the pass runs again.
       deps.deferred?.add(node.id);
       log(
-        `deferred: ${node.name} has no run image yet (${noImage.slice(0, 300)}); the pass runs again after the ` +
-          "node's next run, which resolves the master's run image. Runs install missing tools on first use.",
+        `deferred: ${node.name} has no run image yet (${noImage.slice(0, 300)}); the pass tries again in ` +
+          `${Math.round(retryInMs / 1000)} s, or when the node connects again or one of its runs ended. Runs install ` +
+          'missing tools on first use.',
       );
     } else {
       deps.deferred?.delete(node.id);
@@ -296,12 +309,15 @@ export function toolPreinstallRunner(deps: ToolPreinstallDeps): JobRunner {
     for (const [name, r] of Object.entries(results)) {
       if (r.outcome === 'installed' || r.outcome === 'present') resolveFailed(deps, node, name);
     }
-    progress(100, noImage ? 'deferred' : 'done');
-    return {
+    const result = {
       node_id: node.id,
       tools: results,
-      ...(noImage ? { deferred: 'no run image yet' } : {}),
+      ...(noImage ? { deferred: 'no run image yet', deferrals } : {}),
     } as unknown as JsonObject;
+    // Queued again, not succeeded (VM-1851): nothing else would run the pass once the image is there.
+    if (noImage) throw new JobDeferred(`${node.name} has no run image yet`, retryInMs, result);
+    progress(100, 'done');
+    return result;
   };
 }
 
@@ -462,8 +478,11 @@ export class ToolPreinstallTrigger {
     } catch {
       return; // invalid global config: the config API reports it
     }
-    // Only a queued pass is reused: a running one may have read the list before this change.
-    if (wanted.length) this.opts.jobs.enqueue(toolPreinstallJob(nodeId, 'system'), { reuseQueued: true });
+    // Only a queued pass is reused: a running one may have read the list before this change. A deferred one waiting
+    // for its next try runs now (VM-1851): the node (re)connected or a run of it ended, its run image may be there.
+    if (wanted.length) {
+      this.opts.jobs.enqueue(toolPreinstallJob(nodeId, 'system'), { reuseQueued: true, wake: true });
+    }
   }
 
   /** `config.changed` of `tools.preinstall` / `tools.exclude` in the global layer: every connected node. */

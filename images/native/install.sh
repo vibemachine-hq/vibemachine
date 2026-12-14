@@ -16,8 +16,10 @@
 # <etc>/vibemachine-node.env (node) — written once, kept on upgrades — the commands vibem, vibem-master and vibem-node
 # in <bin>, and the units vibemachine-master.service / vibemachine-node.service. Running a newer bundle's install.sh
 # upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
-# the units. The bundle carries its own Node.js 22, so nothing else is installed. --memory-max caps each unit (systemd
-# MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a node; kept on upgrades).
+# the units. The bundle carries its own Node.js 22; git, which it needs, is installed with the system's package
+# manager when missing (apt-get, dnf, yum, zypper, apk, pacman; else the install stops naming the command, VM-1849).
+# --memory-max caps each unit (systemd MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a
+# node; kept on upgrades).
 #
 # Service user (VM-1665): a new install runs its services as the system user vibemachine (created here, put in the
 # docker group when Docker is installed); root is needed only for this script. An upgrade keeps the install's user;
@@ -78,6 +80,24 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# --- lan_address: the same in install.sh and images/native/install.sh (VM-1396, VM-1852; scripts/install-lan-address.test.mjs) ---
+# This machine's LAN address: the source address of the default route, else the first of `hostname -I` that is no
+# container bridge's (docker0, br-*, veth*, …: its order is not guaranteed). Prints nothing when there is none.
+lan_address() {
+  _la_addr="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1)"
+  if [ -z "$_la_addr" ]; then
+    _la_bridges="$(ip -4 -o addr show 2>/dev/null |
+      awk '$2 ~ /^(docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr)/ { sub(/\/.*/, "", $4); print $4 }')"
+    for _la_a in $(hostname -I 2>/dev/null); do
+      case "$_la_a" in *:* | 172.17.0.1) continue ;; esac
+      printf '%s\n' "$_la_bridges" | grep -qxF "$_la_a" && continue
+      _la_addr="$_la_a"
+      break
+    done
+  fi
+  printf '%s' "$_la_addr"
+}
+# --- end lan_address ---
 systemd_up() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
 units="vibemachine-master vibemachine-node"
 
@@ -160,6 +180,39 @@ if [ -n "$existing_role" ] && [ "$existing_role" != "$role" ]; then
 fi
 if [ "$role" = node ] && [ ! -f "$data/node/node.json" ] && { [ -z "$master_url" ] || [ -z "$join_token" ]; }; then
   die "role node needs --master <url> --token <join token> for the first install"
+fi
+
+# ── git (VM-1849) ───────────────────────────────────────────────────────────
+# The built-in git provider (master) and every run's clone (node) call git; the bundle does not carry it. Missing:
+# installed with the system's package manager, else the install stops and names the command to run.
+if ! command -v git >/dev/null 2>&1; then
+  git_cmd=""
+  if command -v apt-get >/dev/null 2>&1; then
+    git_cmd="apt-get install -y git"
+    git_install() { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git; }
+  elif command -v dnf >/dev/null 2>&1; then
+    git_cmd="dnf install -y git"
+    git_install() { dnf install -y -q git; }
+  elif command -v yum >/dev/null 2>&1; then
+    git_cmd="yum install -y git"
+    git_install() { yum install -y -q git; }
+  elif command -v zypper >/dev/null 2>&1; then
+    git_cmd="zypper install -y git"
+    git_install() { zypper --non-interactive --quiet install git; }
+  elif command -v apk >/dev/null 2>&1; then
+    git_cmd="apk add git"
+    git_install() { apk add -q git; }
+  elif command -v pacman >/dev/null 2>&1; then
+    git_cmd="pacman -S --noconfirm git"
+    git_install() { pacman -S --noconfirm --needed git; }
+  fi
+  if [ -n "$git_cmd" ] && [ "$(id -u)" = 0 ]; then
+    echo "git is missing (VibeMachine's git provider and the runs' clones need it): installing it ($git_cmd)"
+    git_install >/dev/null 2>&1 || true
+  fi
+  command -v git >/dev/null 2>&1 ||
+    die "git is missing and could not be installed: run ${git_cmd:-your package manager's install of git} as root, then this installer again"
+  echo "installed $(git --version)"
 fi
 
 # ── Service user ────────────────────────────────────────────────────────────
@@ -272,6 +325,7 @@ if [ "$master_role" = 1 ]; then
 # VibeMachine master settings (native install). Kept on upgrades; restart after a change:
 #   systemctl restart vibemachine-master
 VIBEM_ROLE=$role
+VIBEM_INSTALL_KIND=native
 VIBEM_PORT=$port
 VIBEM_HOST=0.0.0.0
 VIBEM_DATA_DIR=$data/master
@@ -286,6 +340,9 @@ EOF
     umask 022
     chown "root:$group" "$etc/vibemachine.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine.env"
+  fi
+  if ! grep -q '^VIBEM_INSTALL_KIND=' "$etc/vibemachine.env"; then
+    echo 'VIBEM_INSTALL_KIND=native' >>"$etc/vibemachine.env"
   fi
 fi
 if [ "$node_role" = 1 ]; then
@@ -376,8 +433,30 @@ fi
 # (EnvironmentFile overrides Environment).
 master_env=""
 if [ -x "$app/bin/gitleaks" ]; then master_env="Environment=VIBEM_GITLEAKS=$app/bin/gitleaks"; fi
+# The run image of this release (VM-1848): run containers, tool installs and the account logins start from it. Without
+# it the node looks for a local vibemachine-run:latest that a native install never has. Published like the compose
+# install's (docker-compose.release.yml): ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z (or vX.Y.Z-rc.N) for a release,
+# :X.Y.Z-nightly.YYYYMMDD for a nightly; a build of another version (a local bundle) has none. The unit is regenerated
+# by every install, so an upgrade moves it; VIBEM_RUN_IMAGE at install time (or in the settings file, which wins over
+# the unit's Environment=) names another one.
+run_image="${VIBEM_RUN_IMAGE:-}"
+if [ -z "$run_image" ]; then
+  v="${version#v}"
+  run_tag=""
+  if printf '%s' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}'; then
+    run_tag="$v"
+  elif printf '%s' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?'; then
+    run_tag="v$v"
+  fi
+  if [ -n "$run_tag" ]; then run_image="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:$run_tag"; fi
+fi
+case "$run_image" in *[!A-Za-z0-9./:@_-]*) die "bad run image '$run_image'" ;; esac
+run_env=""
+if [ -n "$run_image" ]; then run_env="Environment=VIBEM_RUN_IMAGE=$run_image"; fi
+if [ -n "$run_env" ]; then master_env="${master_env:+$master_env
+}$run_env"; fi
 unit() {
-  # unit <name> <description> <env file> <entry> <default memory max> [<Environment= line>]
+  # unit <name> <description> <env file> <entry> <default memory max> [<Environment= lines, newline-separated>]
   mem="${memory_max:-$5}"
   env_line="${6:-}"
   mkdir -p "$unitdir"
@@ -412,8 +491,17 @@ if [ "$master_role" = 1 ]; then
   installed="vibemachine-master"
 fi
 if [ "$node_role" = 1 ]; then
-  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M
+  unit vibemachine-node "VibeMachine node" "$etc/vibemachine-node.env" "$node_entry run" 512M "$run_env"
   installed="$installed vibemachine-node"
+fi
+
+# The run image before the services start (VM-1848): the first tool installs and logins need it at once. Like the
+# compose install's pull; a failed pull is not fatal (runs pull a published run image themselves).
+if [ "$start" = 1 ] && [ -n "$run_image" ] && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 &&
+  ! docker image inspect "$run_image" >/dev/null 2>&1; then
+  echo "pulling the run image $run_image (about 1 GB: runs, tool installs and logins start from it)"
+  docker pull -q "$run_image" >/dev/null 2>&1 ||
+    echo "note: could not pull $run_image now; pull it later with: docker pull $run_image"
 fi
 
 if [ "$start" = 1 ] && systemd_up; then
@@ -456,14 +544,15 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   # A new master (VM-1658): the address to open and its one-time setup code, not placeholders.
   port="${port:-$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)}"
   port="${port:-3100}"
-  # How the other machines on the network reach this one: its first non-loopback address, else its host name.
-  addr="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  # How the other machines on the network reach this one: its LAN address (never a container bridge's), else its host
+  # name.
+  addr="$(lan_address)"
   [ -n "$addr" ] || addr="$(hostname 2>/dev/null || echo localhost)"
   code=""
   if [ "$start" = 1 ] && systemd_up; then
     # The master logs a fresh setup code on every start until the owner password is set.
     for _ in $(seq 10); do
-      code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*setup code \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+      code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*Setup code: \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
       [ -n "$code" ] && break
       sleep 1
     done
@@ -472,6 +561,6 @@ if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   if [ -n "$code" ]; then
     echo "and enter the setup code $code, then choose the owner password."
   else
-    echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'setup code'"
+    echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'Setup code:'"
   fi
 fi

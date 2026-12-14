@@ -15,6 +15,7 @@ import {
   type SettingControlKind,
 } from './meta.js';
 import { DEFAULT_CONFIG, EFFORTS } from './schema.js';
+import { PROVIDERS } from '../schemas/common.js';
 
 const leaves = configLeaves();
 
@@ -31,6 +32,8 @@ function allowed(schema: z.ZodType): SettingControlKind[] {
   if (s instanceof z.ZodEnum) return ['select', 'provider', 'effort'];
   if (s instanceof z.ZodNumber) return ['slider', 'number', 'duration'];
   if (s instanceof z.ZodRecord || s instanceof z.ZodObject) return ['json'];
+  // Tokens or a share of the context window (VM-1730).
+  if (s instanceof z.ZodUnion) return ['context'];
   if (s instanceof z.ZodArray) {
     const el = unwrap(s.element as z.ZodType);
     if (el instanceof z.ZodObject) return ['json', 'policy_rules'];
@@ -59,7 +62,7 @@ describe('setting metadata (task 546)', () => {
   it('walks every leaf of the config schema', () => {
     expect(leaves.length).toBeGreaterThan(150);
     expect(new Set(leaves.map((l) => l.path)).size).toBe(leaves.length);
-    expect(leaves.map((l) => l.path)).toContain('modes.dev.effort');
+    expect(leaves.map((l) => l.path)).toContain('models.dev.codex.effort');
     expect(leaves.map((l) => l.path)).toContain('vibem_mcp.tools.global_controller');
     expect(leaves.map((l) => l.path)).toContain('tools.policy');
   });
@@ -79,7 +82,7 @@ describe('setting metadata (task 546)', () => {
     // The pattern of every leaf, computed once: calling settingPattern per key x leaf took ~20 s under
     // parallel vitest load (VM-718).
     const used = new Set(leaves.map((l) => settingPattern(l.path)));
-    // Keys inside a record leaf are listed per key too (`model_policy.providers.<p>.model`, task VM-100).
+    // Keys inside a record leaf are listed per key too (task VM-100).
     const records = leaves.filter((l) => unwrap(l.schema) instanceof z.ZodRecord).map((l) => `${l.path}.`);
     const stale = Object.keys(SETTINGS_META).filter((k) => !used.has(k) && !records.some((r) => k.startsWith(r)));
     expect(stale).toEqual([]);
@@ -108,10 +111,11 @@ describe('setting metadata (task 546)', () => {
         else expect(el, path).toBeInstanceOf(z.ZodString);
       }
       if (m.control.kind === 'model' && m.control.providerPath) {
-        expect(
-          leaves.some((l) => l.path === (m.control as { providerPath: string }).providerPath),
-          path,
-        ).toBe(true);
+        // A config key holding the provider, or the provider itself (a column of the model table, VM-1675).
+        const named = m.control.providerPath;
+        expect(leaves.some((l) => l.path === named) || (PROVIDERS as readonly string[]).includes(named), path).toBe(
+          true,
+        );
       }
       if (m.nullLabel !== undefined) expect(schema.safeParse(null).success, `${path} nullLabel`).toBe(true);
     }
@@ -124,10 +128,9 @@ describe('setting metadata (task 546)', () => {
       'runtime.test',
       'network.merge.policy',
       'docker_in_run.enabled',
-      'notifications.allow_approvals',
-      'notifications.allow_approvals_channels.telegram',
+      'notifications.approvals.telegram',
       'terminal.network',
-      'packages.agent_policy',
+      'tools.agent_policy',
       'gates',
       'budget.daily_usd',
     ]) {
@@ -177,26 +180,17 @@ describe('setting metadata (task 546)', () => {
     });
   });
 
-  it('shows parallel.tests (VM-183, VM-1608): a select, default beside_dev', () => {
-    const entry = settingsIndex().find((e) => e.path === 'parallel.tests');
-    expect(entry).toMatchObject({ default: 'beside_dev' });
-    expect(settingMeta('parallel.tests')).toMatchObject({
-      group: 'cadence',
-      subgroup: 'tests',
-      control: { kind: 'select' },
-    });
-    expect(DEFAULT_CONFIG.parallel.tests).toBe('beside_dev');
-    expect(settingsIndex().some((e) => e.path === 'parallel.concurrent_test')).toBe(false);
-  });
-
-  it('shows parallel.test_sessions (VM-333): a slider 1–8, default 1', () => {
-    const entry = settingsIndex().find((e) => e.path === 'parallel.test_sessions');
-    expect(entry).toMatchObject({ default: 1 });
-    expect(settingMeta('parallel.test_sessions')).toMatchObject({
-      group: 'cadence',
-      control: { kind: 'slider', min: 1, max: 8 },
-    });
-    expect(DEFAULT_CONFIG.parallel.test_sessions).toBe(1);
+  it('shows the work cycle (VM-1723): a direct/parallel select and two sliders 1–8, no parallel.* keys', () => {
+    expect(settingsIndex().find((e) => e.path === 'workflow.mode')).toMatchObject({ default: 'direct' });
+    expect(settingMeta('workflow.mode')).toMatchObject({ group: 'cadence', control: { kind: 'select' } });
+    for (const [key, def] of [
+      ['workflow.max_dev_runs', 8],
+      ['workflow.max_merge_test_runs', 2],
+    ] as const) {
+      expect(settingsIndex().find((e) => e.path === key)).toMatchObject({ default: def });
+      expect(settingMeta(key)).toMatchObject({ group: 'cadence', control: { kind: 'slider', min: 1, max: 8 } });
+    }
+    expect(settingsIndex().some((e) => e.path.startsWith('parallel.'))).toBe(false);
   });
 
   it('prefers exact patterns and fills placeholders', () => {
@@ -204,13 +198,17 @@ describe('setting metadata (task 546)', () => {
       'question',
       'low',
     ]);
-    expect(matchSettingPattern('modes.*.effort', 'modes.dev.model')).toBeNull();
-    expect(settingPattern('prompt_builder.extra')).toBe('prompt_builder.extra');
-    expect(settingPattern('prompt_builder.dev.extra')).toBe('prompt_builder.*.extra');
+    expect(matchSettingPattern('models.*.*.effort', 'models.dev.claude.model')).toBeNull();
+    expect(settingPattern('models.dev.codex.model')).toBe('models.dev.*.model');
+    expect(settingPattern('models.test.codex.model')).toBe('models.*.*.model');
+    expect(settingPattern('prompt_builder.dev.forbid')).toBe('prompt_builder.*.forbid');
     expect(settingPattern('guards.controller.api_calls')).toBe('guards.controller.api_calls');
-    const m = settingMeta('modes.test.model')!;
-    expect(m.label).toBe('Model (test runs)');
-    expect(m.control).toEqual({ kind: 'model', providerPath: 'modes.test.provider' });
+    const m = settingMeta('models.test.codex.model')!;
+    expect(m.label).toBe('Model (test, Codex)');
+    expect(m.control).toEqual({ kind: 'model', providerPath: 'codex' });
+    expect(m.related).toEqual(['models.test.codex.effort', 'model_policy.rules']);
+    expect(m.basic).toBe(false);
+    expect(settingMeta('models.dev.claude.effort')).toMatchObject({ label: 'Effort (dev, Claude)', basic: true });
     expect(settingMeta('network.dev.policy')!.related).toEqual(['network.dev.allow']);
     expect(settingMeta('inbox.auto_resolve_minutes.blocked.urgent')!.label).toBe('Auto-resolve blocked (urgent)');
     expect(settingMeta('no.such.key')).toBeUndefined();
@@ -219,12 +217,12 @@ describe('setting metadata (task 546)', () => {
 
 describe('human labels (VM-734)', () => {
   it('provider names in labels, option labels for raw enums', () => {
-    expect(settingMeta('model_policy.providers.claude.model')?.label).toBe('Model when switching to Claude');
-    expect(settingMeta('model_policy.providers.codex.effort')?.label).toBe('Effort when switching to Codex');
+    expect(settingMeta('models.controller.claude.model')?.label).toBe('Model (controller, Claude)');
+    expect(settingMeta('models.chat.codex.effort')?.label).toBe('Effort (chat, Codex)');
     expect(settingMeta('ui.send_with')?.control).toMatchObject({
       labels: { enter: 'Enter', ctrl_enter: 'Ctrl+Enter' },
     });
-    expect(settingMeta('notifications.channels')?.control).toMatchObject({
+    expect(settingMeta('notifications.routes.health')?.control).toMatchObject({
       labels: { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' },
     });
   });

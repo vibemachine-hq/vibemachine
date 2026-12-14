@@ -255,7 +255,7 @@ export const ProjectImportResult = named(
     /** The parts the archive holds (VM-1487). */
     parts: z.array(ProjectArchivePart).optional(),
     /**
-     * Import into an existing project (VM-1487): config keys it changes (`modes.dev.effort: "low" → "high"`), and per
+     * Import into an existing project (VM-1487): config keys it changes (`models.dev.claude.effort: "low" → "high"`), and per
      * entity the archived rows it keeps out because the project has them (same name, key or title).
      */
     changes: z

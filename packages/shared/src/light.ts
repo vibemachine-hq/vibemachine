@@ -9,7 +9,9 @@ export * from './constants.js';
 export * from './build-ident.js';
 export * from './native-bundles.js';
 export * from './deprecation.js';
+export * from './suggest.js';
 export * from './wait.js';
+export * from './api/call-context.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
@@ -19,8 +21,9 @@ export {
   type OwnerCheckVerifiedIn,
 } from './schemas/owner-check.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
+export * from './schemas/rules.js';
 export { formatTaskNext, formatTaskNote } from './format/next.js';
-export { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting, type TaskRoute } from './format/task-route.js';
+export { codeChangeHint, taskRoute, taskRouteText, type TaskTypeRouting, type TaskRoute } from './format/task-route.js';
 export { quoteUntrusted, untrustedTaskBlock, untrustedTitle, UNTRUSTED_RULE } from './format/untrusted.js';
 export { DOCTOR_TRIGGER_TEXT, doctorCheckLines, doctorSummary, plural } from './format/doctor.js';
 export { hideMarkers } from './format/markers.js';
@@ -33,11 +36,12 @@ export { preGateCommandsSummary, preGateLine } from './config/merge-gate.js';
 export * from './permissions-catalog.js';
 export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
+export * from './format/ui-shots.js';
 export { genericRemoteInfo, isSshRemoteUrl } from './format/generic-remote.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
 export { ACCOUNT_PLAN_PATTERN, currentUsageWindow, planLabel, planRatio, windowCapacity } from './account-plan.js';
 export { USAGE_GROUPS, type UsageGroup } from './schemas/usage-groups.js';
-export { LIVE_SMOKE_PAID, LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS } from './live-smoke.js';
+export { LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS } from './live-smoke.js';
 export {
   MASTER_LOG_KEEP_LINES,
   NODE_LOG_KEEP_LINES,

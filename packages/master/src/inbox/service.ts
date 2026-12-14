@@ -65,7 +65,12 @@ import {
 import { ISSUE_INTAKE_GATE } from '../integrations/issue-intake.js';
 import { durationText } from './health.js';
 import { NOTICE_LANE_PREFIX, NOTICE_OK } from './notice.js';
+import { controllerCheckMessage, HAND_BACK_AFTER_MS, NEEDS_OWNER_PREFIX } from './owner-check-router.js';
+
+/** The global controller's actor. */
+const GLOBAL_ACTOR = 'controller:global';
 import { staleReason, twinTitle } from './stale.js';
+import { hookOf } from '../gates/service.js';
 import { PermissionService } from '../auth/permissions.js';
 
 export interface InboxServiceOptions {
@@ -217,6 +222,11 @@ export class InboxService {
       } catch (err) {
         this.opts.onError?.(err);
       }
+      try {
+        this.handBackOverdue();
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
     }, this.opts.sweepMs ?? 60_000);
     this.timer.unref();
   }
@@ -249,6 +259,8 @@ export class InboxService {
         const id = answered.get(`${item.project_id ?? ''}|${item.type}|${twinTitle(item.title)}`);
         return id && id !== item.id ? { id } : undefined;
       },
+      gateHook: (item: InboxItem) =>
+        !!item.project_id && !!item.gate && !!hookOf(this.repos, item.project_id, item.gate),
     };
     let marked = 0;
     let resolved = 0;
@@ -408,7 +420,7 @@ export class InboxService {
    * lane of the project) it is shown in the run context of the lane's dev runs until the lane's next merge
    * (`dedup_key` `notice-lane:<lane id>`); with `tasks` it is linked to them and added to each as a task note.
    */
-  notice(projectId: string, input: NoticeCreate, who: TaskActor): InboxItem {
+  notice(projectId: string, input: NoticeCreate, who: TaskActor, opts: { taskNotes?: boolean } = {}): InboxItem {
     const text = input.text.trim();
     const lane = input.lane ? this.noticeLane(projectId, input.lane) : null;
     const tasks = (input.tasks ?? []).map((ref) => {
@@ -443,7 +455,7 @@ export class InboxService {
       this.publish('notice.created', item, who.actor, `notice: ${item.title}`);
       this.publish('inbox.created', item, who.actor, item.title);
       const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.actor;
-      for (const t of tasks.filter((x, i) => ids.indexOf(x.id) === i)) {
+      for (const t of opts.taskNotes === false ? [] : tasks.filter((x, i) => ids.indexOf(x.id) === i)) {
         this.opts.tasks.addNote(t, `Heads-up from ${by}${lane ? ` (lane ${lane.key})` : ''}: ${text}`, who);
       }
       return item;
@@ -863,7 +875,7 @@ export class InboxService {
     // may discuss them (`inbox say`) but its answer would grant what the gate reserves for the owner.
     // The owner's danger switch `controllers.allow_approvals` (decision 51) lets controllers answer them too.
     // A confirmation of a destructive controller call (task 147) is never answered by a controller, danger switch or not.
-    // A design review (VM-218) is the controller's too with `modes.design.approval: controller`.
+    // A design review (VM-218) is the controller's too with `task_types.design.approval: controller`.
     // `inbox.approve` (VM-898): a config layer's explicit value decides for the other gates; confirmations never open.
     if (
       item.type === 'approval' &&
@@ -876,7 +888,7 @@ export class InboxService {
           () =>
             who.kind === 'controller' &&
             (dangerActive(this.config(item.project_id), 'allow_approvals', this.now()) ||
-              (isDesignReview(item) && this.config(item.project_id).modes.design.approval === 'controller')),
+              (isDesignReview(item) && this.config(item.project_id).task_types.design.approval === 'controller')),
         ))
     ) {
       throw new HttpError(403, 'forbidden', `only the owner can answer an approval (gate ${item.gate ?? 'none'})`);
@@ -1069,6 +1081,10 @@ export class InboxService {
       const ok = answer.option === 'done';
       for (const t of linked) this.opts.tasks.ownerChecked(t, item.id, ok, text, system);
       updated = this.resolveSilently(updated, who.actor, ok ? 'owner check passed' : 'owner check failed');
+      // Task VM-1761: a check a controller did reaches the owner as a notice with its evidence.
+      if (!auto && who.actor.startsWith('controller:') && item.project_id) {
+        this.controllerCheckedNotice(item, linked, ok, text, who);
+      }
     } else if (item.blocking || item.type === 'blocked') {
       const why = auto ? `auto-resolved with the default: ${shown}` : `answered: ${shown}`;
       for (const t of linked.filter((x) => x.status === 'blocked')) {
@@ -1628,6 +1644,22 @@ export class InboxService {
    */
   async say(item: InboxItem, text: string, actor: string): Promise<InboxItem> {
     const updated = this.message(item, text, actor);
+    // Task VM-1761: the controller doing an owner check says it needs the owner: the check goes back to the owner.
+    if (
+      item.type === 'owner_task' &&
+      item.handled_by &&
+      actor.startsWith('controller:') &&
+      NEEDS_OWNER_PREFIX.test(text)
+    ) {
+      return this.handBack(
+        updated,
+        actor,
+        text
+          .trim()
+          .replace(NEEDS_OWNER_PREFIX, '')
+          .replace(/^[\s:—-]+/, '') || 'it needs the owner',
+      );
+    }
     if (actor !== 'owner' || !this.opts.discussWith || !isDiscussed(item)) return updated;
     try {
       await this.opts.discussWith(updated, sayMessage(updated, text), actor);
@@ -1735,6 +1767,14 @@ export class InboxService {
         from: item.status,
       });
     }
+    // `inbox.owner_checks: owner` (task VM-1761): every owner check of the project is the owner's.
+    if (item.project_id && this.config(item.project_id).inbox.owner_checks === 'owner') {
+      throw new HttpError(
+        409,
+        'conflict',
+        "this project's owner checks are the owner's (inbox.owner_checks: owner): the Controller takes none",
+      );
+    }
     if (!dangerActive(this.config(null), 'danger_mode', this.now())) {
       throw new HttpError(
         409,
@@ -1760,6 +1800,90 @@ export class InboxService {
     }
     note(TAKEN_NOTE);
     return { run_id };
+  }
+
+  /**
+   * Task VM-1761: sends an owner check marked `handled_by` a controller (classified when it was created) to that
+   * controller — the project's, or the global controller for a project in the trash (`discussWith`). When no session
+   * can take it, it goes back to the owner. Held for the controller's usage limit, it waits (the queue notes it); the
+   * deadline sweep hands it back if nobody answers.
+   */
+  async sendToController(item: InboxItem): Promise<void> {
+    const current = this.repos.inbox.get(item.id) ?? item;
+    if (current.type !== 'owner_task' || current.status !== 'open' || !current.handled_by) return;
+    if (!this.opts.discussWith) {
+      this.handBack(current, 'system', 'no Controller is available on this master');
+      return;
+    }
+    try {
+      await this.opts.discussWith(current, controllerCheckMessage(current, this.takeFacts(current)), 'system');
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err);
+      this.handBack(
+        this.repos.inbox.get(item.id) ?? current,
+        'system',
+        `the Controller could not take it (${why.slice(0, 300)})`,
+      );
+    }
+  }
+
+  /**
+   * Task VM-1761: an owner check the controller was doing goes back to the owner — `handled_by` cleared, the reason in
+   * its thread, announced again (`inbox.created`) so it pushes and shows in "Needs you" like any owner check.
+   */
+  handBack(item: InboxItem, actor: string, why: string): InboxItem {
+    return this.atomic(() => {
+      const current = this.repos.inbox.get(item.id) ?? item;
+      if (current.status !== 'open' || !current.handled_by) return current;
+      const msg = { by: actor, text: `Handed back to you by the Controller: ${why.slice(0, 500)}`, at: this.iso() };
+      const updated =
+        this.repos.inbox.update(item.id, { handled_by: null, handled_at: null, thread: [...current.thread, msg] }) ??
+        current;
+      this.publish('inbox.updated', updated, actor, `${item.title} (handed back to the owner)`);
+      this.publish('inbox.created', updated, actor, updated.title);
+      return updated;
+    });
+  }
+
+  /** Task VM-1761: owner checks the controller left unanswered for {@link HAND_BACK_AFTER_MS} go back to the owner. */
+  handBackOverdue(): number {
+    const limit = this.now() - HAND_BACK_AFTER_MS;
+    let count = 0;
+    for (const item of this.repos.inbox.list({ status: 'open', type: 'owner_task' })) {
+      if (!item.handled_by || !item.handled_at || Date.parse(item.handled_at) > limit) continue;
+      this.handBack(item, 'system', `no answer within ${HAND_BACK_AFTER_MS / 3_600_000} h`);
+      count++;
+    }
+    return count;
+  }
+
+  /** The owner's notice of an owner check a controller answered (task VM-1761): the verdict and the evidence. */
+  private controllerCheckedNotice(
+    item: InboxItem,
+    linked: readonly Task[],
+    ok: boolean,
+    evidence: string | null,
+    who: TaskActor,
+  ): void {
+    const name = linked[0] ? `${linked[0].key} ${linked[0].title}` : item.title.replace(/^Owner check needed:\s*/, '');
+    const verdict = ok ? 'Done' : 'Failed';
+    const text = [
+      `Controller did the owner check: ${name} — ${verdict}`.slice(0, 200),
+      '',
+      `${who.actor === GLOBAL_ACTOR ? 'The global Controller' : 'The Controller'} ran the check (inbox item ${item.id}) and answered ${verdict}${ok ? '' : ': the task went back to ready'}.`,
+      '',
+      '## Evidence',
+      (evidence ?? '').trim() || '(none given)',
+    ].join('\n');
+    this.notice(
+      item.project_id!,
+      { text, tasks: linked.map((t) => t.id) },
+      { kind: 'controller', actor: who.actor },
+      {
+        // The task's history has the answer already (`ownerChecked`).
+        taskNotes: false,
+      },
+    );
   }
 
   /** The linked tasks and the asking run's branches of an owner check, for {@link takeMessage}. */

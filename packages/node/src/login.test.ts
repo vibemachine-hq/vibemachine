@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AccountLocks, NodeDataDir } from './data-dir.js';
+import { ToolManager, type ToolInstaller } from './tools.js';
 import { AccountLogin, parseLoginPrompt, type LoginOutcome } from './login.js';
 
 const PROMPT = [
@@ -13,6 +14,20 @@ const PROMPT = [
   '2. Enter this one-time code \u001b[90m(expires in 15 minutes)\u001b[0m',
   '   \u001b[94mQX7P-4F2K9\u001b[0m',
 ];
+
+/** Fake npm for the first-use install (VM-1851): writes `bin/VERSION`, its smoke prints it. */
+function fakeInstaller(installs: string[]): ToolInstaller {
+  return {
+    async install(pkg, version, dir) {
+      installs.push(`${pkg}@${version}`);
+      await mkdir(join(dir, 'bin'), { recursive: true });
+      await writeFile(join(dir, 'bin', 'VERSION'), version);
+    },
+    async smoke(dir) {
+      return `${await readFile(join(dir, 'bin', 'VERSION'), 'utf8')} (codex-cli)`;
+    },
+  };
+}
 
 let tmp: string;
 let data: NodeDataDir;
@@ -84,4 +99,39 @@ describe('AccountLogin (task 281)', () => {
     await expect(login.start('ACC2', 'codex', () => undefined)).rejects.toMatchObject({ code: 'busy' });
     held.release();
   }, 15_000);
+
+  it('a node without the Codex CLI installs it first, then relays the prompt with it on PATH (VM-1851)', async () => {
+    const installs: string[] = [];
+    const tools = new ToolManager({
+      dataDir: data,
+      registry: { latest: () => Promise.resolve('0.180.0') },
+      installer: fakeInstaller(installs),
+    });
+    const runtime = new FakeRuntime().script({ output: [...PROMPT, 'Successfully logged in'], exitCode: 0 });
+    const login = new AccountLogin({
+      runtime,
+      dataDir: data,
+      locks,
+      image: 'vibemachine-run:dev',
+      ensureCli: (provider) => tools.ensureCurrent(provider),
+    });
+    const outcomes: LoginOutcome[] = [];
+    await expect(login.start('ACC1', 'codex', (o) => outcomes.push(o))).resolves.toMatchObject({ code: 'QX7P-4F2K9' });
+    expect(installs).toEqual(['@openai/codex@0.180.0']);
+    expect(runtime.started[0]!.env.PATH).toContain('/codex/0.180.0/bin');
+    await until(() => outcomes.length > 0);
+    // A failed install is the login's error; no container starts.
+    const failing = new AccountLogin({
+      runtime,
+      dataDir: data,
+      locks,
+      image: 'vibemachine-run:dev',
+      ensureCli: () => Promise.reject(new Error('npm ERR! 404')),
+    });
+    await expect(failing.start('ACC2', 'codex', () => undefined)).rejects.toMatchObject({
+      code: 'failed',
+      message: expect.stringContaining('installing the codex CLI failed'),
+    });
+    expect(runtime.started).toHaveLength(1);
+  });
 });

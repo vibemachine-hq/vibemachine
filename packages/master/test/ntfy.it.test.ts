@@ -63,7 +63,6 @@ describe.skipIf(!url)('ntfy against a real ntfy server (task 289)', () => {
     putConfig(db.repos, {
       schedule: { timezone: 'UTC', quiet_hours: null },
       notifications: {
-        channels: ['ntfy'],
         ntfy: { server: url!, topic },
         ui_url: 'http://vibem.test:3100',
         routes: { inbox_blocking: ['ntfy'], inbox_question: ['ntfy'] },

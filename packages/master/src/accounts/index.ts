@@ -5,8 +5,6 @@ export {
   DEFAULT_LIMIT_BACKOFF_MS,
   modeAccounts,
   nodeLoginProvider,
-  API_KEY_PROVIDERS,
-  type ProviderCredits,
   ACCOUNT_REF_PATHS,
   type AccountMode,
   type AccountQuery,

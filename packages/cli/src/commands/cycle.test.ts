@@ -147,6 +147,33 @@ describe('vibem cycle stats (task VM-1600)', () => {
       'parallel pairs: 9 (3 without a footprint); overlap predicted 4, actual 3, both 2, missed 1, false alarms 2; precision 50 %, recall 67 %',
     );
   });
+
+  it('prints the limited runs and the accounts that hit a limit (VM-1811)', () => {
+    expect(cycleLines(empty).some((l) => l.startsWith('limited runs'))).toBe(false);
+    const out = cycleLines({
+      ...empty,
+      limited_runs: {
+        ended: 20,
+        limited: 3,
+        rate: 0.15,
+        per_day: 0.43,
+        per_week: 3,
+        waits: 2,
+        waited_minutes: 90,
+        waited_minutes_per_day: 12.9,
+        waited_minutes_per_week: 90,
+        by_day: [],
+        by_account: [
+          { account_id: 'acc-1', ended: 12, limited: 3, waited_minutes: 90 },
+          { account_id: null, ended: 8, limited: 0, waited_minutes: 0 },
+        ],
+      },
+    });
+    expect(out).toContain(
+      'limited runs: 3 of 20 ended work runs (15 %), 0.43 per day, 3 per week; kept sessions waited 90 min in 2 waits (12.9 min per day)',
+    );
+    expect(out.at(-1)).toMatch(/^ {2}acc-1\s+3\/12 limited\s+waited 90 min$/);
+  });
 });
 
 describe('vibem cycle show (task VM-1607)', () => {
@@ -174,6 +201,19 @@ describe('vibem cycle show (task VM-1607)', () => {
         tasks: { in_progress: 0, review: 4, verified: 2, total: 6 },
       },
     });
+    // Cycles opened since VM-1786 have no size.
+    expect(
+      cycleShowLines({
+        filling: {
+          ...base,
+          size: 0,
+          seq: 5,
+          state: 'filling',
+          tasks: { in_progress: 1, review: 0, verified: 0, total: 1 },
+        },
+        testing: null,
+      })[0],
+    ).toBe('cycle 5  filling  1 tasks  in progress 1  review 0  verified 0  opened 2026-12-12T01:00:00.000Z');
     expect(out).toEqual([
       'cycle 4  filling  3/10 tasks  in progress 2  review 1  verified 0  opened 2026-12-12T01:00:00.000Z',
       'cycle 3  testing  6/10 tasks  in progress 0  review 4  verified 2  opened 2026-12-12T01:00:00.000Z  closed early: max_hours',

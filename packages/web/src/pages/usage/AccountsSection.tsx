@@ -122,63 +122,119 @@ function atLabel(iso: string, stepS: number): string {
 const W = 600;
 const H = 120;
 
-/** Line points of one series; a gap (unknown bucket) breaks the line. */
+/** The chart's time axis (VM-1821): the selected range, not just the recorded samples; `step` = bucket length (ms). */
+export interface ChartAxis {
+  from: number;
+  to: number;
+  step: number;
+}
+
+/** The axis of a report: its `since` … `until` with its bucket length. */
+export function chartAxis(r: Pick<AccountUsageReport, 'since' | 'until' | 'step_s'>): ChartAxis {
+  const from = Date.parse(r.since);
+  return { from, to: Math.max(from + 1, Date.parse(r.until)), step: r.step_s * 1000 };
+}
+
+/** Plot x of a time, clipped to [0, w]. */
+export function axisX(axis: ChartAxis, t: number, w = W): number {
+  return Math.max(0, Math.min(w, ((t - axis.from) / (axis.to - axis.from)) * w));
+}
+
 /**
- * The at-limit bands of a history (VM-1262): each limited slot covers the half-way points to its neighbours; contiguous
- * limited slots merge into one band (no darker overlaps) and every band is clipped to the plot, [0, w] — the first and
- * last slots get half bands, nothing reaches past the chart.
+ * The at-limit bands of a history (VM-1262, VM-1821): each limited sample covers its bucket on the time axis;
+ * contiguous limited buckets merge into one band (no darker overlaps) and every band is clipped to the plot, [0, w].
  */
-export function limitBands(history: readonly Pick<AccountUsageSample, 'limited_min'>[], w: number): [number, number][] {
-  const slots = history.length;
-  if (!slots) return [];
-  const half = slots <= 1 ? w / 2 : w / (slots - 1) / 2;
-  const at = (i: number) => (slots <= 1 ? w / 2 : (i / (slots - 1)) * w);
+export function limitBands(
+  history: readonly Pick<AccountUsageSample, 'at' | 'limited_min'>[],
+  w: number,
+  axis: ChartAxis,
+): [number, number][] {
   const bands: [number, number][] = [];
-  history.forEach((s, i) => {
-    if (!s.limited_min) return;
-    const from = Math.max(0, at(i) - half);
-    const to = Math.min(w, at(i) + half);
+  for (const s of history) {
+    if (!s.limited_min) continue;
+    const t = Date.parse(s.at);
+    const from = axisX(axis, t, w);
+    const to = axisX(axis, t + axis.step, w);
+    if (to <= from) continue;
     const last = bands.at(-1);
     if (last && from <= last[1] + 1e-9) last[1] = Math.max(last[1], to);
     else bands.push([from, to]);
-  });
+  }
   return bands;
 }
 
+/**
+ * Line paths of one series on the time axis; a gap (unknown bucket) breaks the line, and each run of known samples
+ * holds its last value to the end of that bucket, so a single sample is a visible step up to now (VM-1821).
+ */
 export function linePaths(
   history: readonly AccountUsageSample[],
   key: 'five_hour' | 'weekly',
-  slots: number,
+  axis: ChartAxis,
 ): string[] {
   const out: string[] = [];
   let cur: string[] = [];
-  history.forEach((s, i) => {
+  let end: { t: number; y: number } | null = null;
+  const close = () => {
+    if (end && cur.length) {
+      const x = axisX(axis, end.t + axis.step);
+      cur.push(`L${x.toFixed(1)},${end.y.toFixed(1)}`);
+      out.push(cur.join(' '));
+    }
+    cur = [];
+    end = null;
+  };
+  for (const s of history) {
     const v = s[key];
     if (v === null) {
-      if (cur.length) out.push(cur.join(' '));
-      cur = [];
-      return;
+      close();
+      continue;
     }
-    const x = slots <= 1 ? W / 2 : (i / (slots - 1)) * W;
+    const t = Date.parse(s.at);
     const y = H - Math.min(1, v) * H;
-    cur.push(`${cur.length ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`);
-  });
-  if (cur.length) out.push(cur.join(' '));
+    cur.push(`${cur.length ? 'L' : 'M'}${axisX(axis, t).toFixed(1)},${y.toFixed(1)}`);
+    end = { t, y };
+  }
+  close();
   return out;
 }
 
-function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
+/** Plot point of a series' latest known value, null when it has none. */
+export function latestPoint(
+  history: readonly AccountUsageSample[],
+  key: 'five_hour' | 'weekly',
+  axis: ChartAxis,
+): { x: number; y: number } | null {
+  for (let i = history.length - 1; i >= 0; i--) {
+    const v = history[i]![key];
+    if (v !== null) return { x: axisX(axis, Date.parse(history[i]!.at)), y: H - Math.min(1, v) * H };
+  }
+  return null;
+}
+
+/** Index of the sample nearest to a time (hover). */
+export function nearestSample(history: readonly Pick<AccountUsageSample, 'at'>[], t: number): number {
+  let best = 0;
+  history.forEach((s, i) => {
+    if (Math.abs(Date.parse(s.at) - t) < Math.abs(Date.parse(history[best]!.at) - t)) best = i;
+  });
+  return best;
+}
+
+function HistoryChart({ a, stepS, axis }: { a: AccountUsage; stepS: number; axis: ChartAxis }) {
   const [hover, setHover] = useState<number | null>(null);
   const h = a.history;
   if (!h.length)
     return <p className="text-[12px] text-tx3">No history in this range yet: it fills in every 5 minutes.</p>;
   const shown = hover === null ? null : h[hover];
-  const slots = h.length;
-  const x = (i: number) => (slots <= 1 ? W / 2 : (i / (slots - 1)) * W);
+  const x = (i: number) => axisX(axis, Date.parse(h[i]!.at));
   const latest = h.at(-1)!;
   return (
     <div className="min-w-0">
-      <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] text-tx3" aria-live="polite">
+      <div
+        className="flex h-[18px] min-w-0 items-center justify-between gap-2 text-[11px] leading-[18px] text-tx3"
+        aria-live="polite"
+      >
         {shown ? (
           <span className="truncate">
             {atLabel(shown.at, stepS)} · 5 h <span className="font-mono text-tx">{pct(shown.five_hour) ?? '—'}%</span> ·
@@ -203,8 +259,8 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          const i = Math.round(((e.clientX - r.left) / r.width) * (slots - 1));
-          setHover(Math.max(0, Math.min(slots - 1, i)));
+          const t = axis.from + ((e.clientX - r.left) / r.width) * (axis.to - axis.from);
+          setHover(nearestSample(h, t));
         }}
       >
         <line
@@ -216,7 +272,7 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
-        {limitBands(h, W).map(([from, to]) => (
+        {limitBands(h, W, axis).map(([from, to]) => (
           <rect
             key={from}
             data-limited=""
@@ -228,7 +284,7 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
           />
         ))}
         {(['five_hour', 'weekly'] as const).map((k) =>
-          linePaths(h, k, slots).map((d, j) => (
+          linePaths(h, k, axis).map((d, j) => (
             <path
               key={`${k}-${j}`}
               d={d}
@@ -241,6 +297,21 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
             />
           )),
         )}
+        {(['five_hour', 'weekly'] as const).map((k) => {
+          // The latest value as a dot (VM-1821): one sample on a long range is otherwise a hair-thin step.
+          const last = latestPoint(h, k, axis);
+          return last ? (
+            <path
+              key={`${k}-latest`}
+              data-latest={k}
+              d={`M${last.x.toFixed(1)},${last.y.toFixed(1)} l0,0`}
+              stroke={SERIES[k].color}
+              strokeWidth={6}
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null;
+        })}
         {hover !== null ? (
           <line
             x1={x(hover)}
@@ -254,8 +325,8 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
         ) : null}
       </svg>
       <div className="flex justify-between font-mono text-[11px] text-tx3">
-        <span>{atLabel(h[0]!.at, stepS)}</span>
-        <span>{atLabel(latest.at, stepS)}</span>
+        <span>{atLabel(new Date(axis.from).toISOString(), stepS)}</span>
+        <span>{atLabel(new Date(axis.to).toISOString(), stepS)}</span>
       </div>
       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-tx2" aria-label="Legend">
         {(['five_hour', 'weekly'] as const).map((k) => (
@@ -287,7 +358,7 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
   );
 }
 
-function AccountBlock({ a, stepS, now }: { a: AccountUsage; stepS: number; now: number }) {
+function AccountBlock({ a, stepS, axis, now }: { a: AccountUsage; stepS: number; axis: ChartAxis; now: number }) {
   return (
     <section
       aria-label={`Account ${a.name}`}
@@ -315,7 +386,7 @@ function AccountBlock({ a, stepS, now }: { a: AccountUsage; stepS: number; now: 
           <WindowRow key={w.key} w={w} color={SERIES[w.key].color} now={now} />
         ))}
       </div>
-      <HistoryChart a={a} stepS={stepS} />
+      <HistoryChart a={a} stepS={stepS} axis={axis} />
     </section>
   );
 }
@@ -352,7 +423,7 @@ export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery
       ) : (
         <div className="grid min-w-0 gap-3 p-4 max-md:p-3 min-[1100px]:grid-cols-2">
           {q.data.accounts.map((a) => (
-            <AccountBlock key={a.id} a={a} stepS={q.data.step_s} now={now} />
+            <AccountBlock key={a.id} a={a} stepS={q.data.step_s} axis={chartAxis(q.data)} now={now} />
           ))}
         </div>
       )}

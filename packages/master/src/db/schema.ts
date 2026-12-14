@@ -363,6 +363,8 @@ export const tasks = sqliteTable(
     merged: json<Record<string, TaskMerge>>('merged'),
     /** The pre-merge gate holding the task's work, or its result (VM-1700); null = never held for it. */
     pre_gate: json<TaskPreGate>('pre_gate'),
+    /** Extra checks on top of the standard verification (VM-1746): what runs must also do and report; null = none. */
+    verification: text('verification'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
@@ -675,6 +677,14 @@ export const inboxItems = sqliteTable(
     stale_at: text('stale_at'),
     /** A controller's proposed answer (task VM-932); null = none. Cleared by Ignore and by any answer. */
     suggestion: json<InboxSuggestion>('suggestion'),
+    /**
+     * Owner checks the controller does (task VM-1761, `inbox.owner_checks: controller_first`): the controller actor
+     * working on it (`controller` = the project's, `controller:global`); null = the owner's. While set the item pushes
+     * nothing and is not in the owner's "Needs you"; handed back (needs the owner, no session, too long) it is cleared.
+     */
+    handled_by: text('handled_by'),
+    /** When `handled_by` was set (the hand-back deadline counts from it). */
+    handled_at: text('handled_at'),
     /** The item has an owner-only value in `inbox_secrets` (task VM-437). */
     has_owner_value: bool('has_owner_value').notNull().default(false),
     status: text('status').$type<InboxStatus>().notNull().default('open'),
@@ -1595,6 +1605,7 @@ export const entityHistory = sqliteTable(
     op: text('op').$type<'create' | 'update' | 'delete'>().notNull(),
     data: json<JsonObject>('data').notNull(),
     actor: text('actor').notNull(),
+    reason: text('reason'),
     event_seq: integer('event_seq'),
     at: text('at').notNull(),
   },

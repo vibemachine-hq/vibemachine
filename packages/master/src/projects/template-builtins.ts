@@ -63,12 +63,18 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         prompt_builder: {
           dev: {
             verification: 'targeted',
-            extra:
-              'Node.js + TypeScript project: pnpm for packages (commit pnpm-lock.yaml), strict TypeScript, Vitest ' +
-              'tests next to the code. Run `pnpm test` for the files you changed and `pnpm typecheck` before committing.',
           },
         },
       },
+      // The template's run instructions are the new project's dev rules (VM-1735).
+      prompts: [
+        {
+          name: 'rules.dev',
+          body:
+            'Node.js + TypeScript project: pnpm for packages (commit pnpm-lock.yaml), strict TypeScript, Vitest ' +
+            'tests next to the code. Run `pnpm test` for the files you changed and `pnpm typecheck` before committing.',
+        },
+      ],
       milestones: [
         {
           title: 'Skeleton',
@@ -103,12 +109,18 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         prompt_builder: {
           dev: {
             verification: 'targeted',
-            extra:
-              'Python project managed with uv: `uv add <pkg>` for dependencies (commit uv.lock), `uv run pytest` for ' +
-              'tests, `uv run ruff check` and `uv run ruff format` before committing. Never pip install into the system.',
           },
         },
       },
+      // The template's run instructions are the new project's dev rules (VM-1735).
+      prompts: [
+        {
+          name: 'rules.dev',
+          body:
+            'Python project managed with uv: `uv add <pkg>` for dependencies (commit uv.lock), `uv run pytest` for ' +
+            'tests, `uv run ruff check` and `uv run ruff format` before committing. Never pip install into the system.',
+        },
+      ],
       milestones: [
         {
           title: 'Skeleton',
@@ -149,12 +161,18 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
         prompt_builder: {
           dev: {
             verification: 'targeted',
-            extra:
-              'Rust project: `cargo test` for the crates you changed, `cargo clippy -- -D warnings` and `cargo fmt` ' +
-              'before committing; commit Cargo.lock for binaries. Use the project cache for CARGO_HOME downloads.',
           },
         },
       },
+      // The template's run instructions are the new project's dev rules (VM-1735).
+      prompts: [
+        {
+          name: 'rules.dev',
+          body:
+            'Rust project: `cargo test` for the crates you changed, `cargo clippy -- -D warnings` and `cargo fmt` ' +
+            'before committing; commit Cargo.lock for binaries. Use the project cache for CARGO_HOME downloads.',
+        },
+      ],
       milestones: [
         { title: 'Skeleton', acceptance: ['cargo build, cargo test and cargo clippy pass on a fresh checkout'] },
         { title: 'First feature', acceptance: ['The first user-visible feature works and is covered by tests'] },
@@ -197,12 +215,18 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
           dev: {
             verification: 'targeted',
             ui_checks: 'off',
-            extra:
-              'Android app built with the Gradle wrapper: `./gradlew testDebugUnitTest` and `./gradlew lint` for your ' +
-              'changes, `./gradlew assembleDebug` before finishing. Never commit keystores or local.properties.',
           },
         },
       },
+      // The template's run instructions are the new project's dev rules (VM-1735).
+      prompts: [
+        {
+          name: 'rules.dev',
+          body:
+            'Android app built with the Gradle wrapper: `./gradlew testDebugUnitTest` and `./gradlew lint` for your ' +
+            'changes, `./gradlew assembleDebug` before finishing. Never commit keystores or local.properties.',
+        },
+      ],
       milestones: [
         {
           title: 'Skeleton',
@@ -235,12 +259,18 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
           dev: {
             verification: 'minimal',
             ui_checks: 'off',
-            extra:
-              'Documents project: write Markdown under docs/, keep one topic per file, link related files and cite ' +
-              'sources. There is no code to test; proofread before committing.',
           },
         },
       },
+      // The template's run instructions are the new project's dev rules (VM-1735).
+      prompts: [
+        {
+          name: 'rules.dev',
+          body:
+            'Documents project: write Markdown under docs/, keep one topic per file, link related files and cite ' +
+            'sources. There is no code to test; proofread before committing.',
+        },
+      ],
       milestones: [
         { title: 'Outline', acceptance: ['docs/README.md lists every planned document with a one-line summary'] },
         { title: 'First draft', acceptance: ['Every planned document has a complete first draft'] },

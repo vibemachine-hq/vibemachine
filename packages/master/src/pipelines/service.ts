@@ -33,6 +33,7 @@ import type { Repositories } from '../db/index.js';
 import type { PipelineInput } from '../db/repositories/pipelines.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { matchesWorkflow, WORKFLOW_RUN_EVENT } from '../git/ci-workflow-runs.js';
 import { lineFingerprint } from '../git/ssh.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
@@ -458,6 +459,10 @@ export class PipelineService {
       case 'webhook':
         checkSecret(t.secret, `${where}.secret`);
         break;
+      case 'ci':
+        // The runs come from the project's repos (VM-1845): a global pipeline has none to watch.
+        if (!p.project_id) out.push(`${where}: a ci trigger needs a project pipeline (its repos' CI runs)`);
+        break;
       default:
         break;
     }
@@ -769,7 +774,7 @@ export class PipelineService {
       return { type: event.type, event_seq: seq, matches: false, detail: `event ${seq} belongs to another project` };
     }
     const ctx = contextOf(event);
-    const hit = row.triggers.find((t) => triggerMatches(t, ctx));
+    const hit = row.triggers.find((t) => triggerMatches(t, ctx, (c) => eventMergeTo(this.deps.repos, c)));
     if (!hit) {
       return {
         type: event.type,
@@ -799,8 +804,29 @@ export class PipelineService {
   }
 }
 
-/** Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event). */
-export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext): boolean {
+/**
+ * The `merge_to` of the repo an event names (by `repo_id`, else by name in the event's project), for `merge` triggers
+ * without `branch` on `repo.pushed` (VM-1799: no publisher puts `merge_to` into the event data).
+ */
+export function eventMergeTo(repos: Pick<Repositories, 'repos'>, ctx: AutomationContext): string | undefined {
+  const data = (ctx.data ?? {}) as Record<string, unknown>;
+  const byId = typeof data.repo_id === 'string' ? repos.repos.get(data.repo_id) : undefined;
+  const repo =
+    byId ??
+    (typeof data.repo === 'string' && ctx.project_id ? repos.repos.getByName(ctx.project_id, data.repo) : undefined);
+  return repo?.merge_to ?? undefined;
+}
+
+/**
+ * Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event).
+ * `mergeTo` resolves the pushed repo's `merge_to` (`eventMergeTo`); a push fires a `merge` trigger without `branch`
+ * only on that branch (or `data.merge_to` when the event carries one), never on a hard-coded `main`.
+ */
+export function triggerMatches(
+  t: PipelineTrigger,
+  ctx: AutomationContext,
+  mergeTo?: (ctx: AutomationContext) => string | undefined,
+): boolean {
   const data = (ctx.data ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
   switch (t.type) {
@@ -822,11 +848,10 @@ export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext): bool
       if (t.repo && str(data.repo) !== t.repo) return false;
       if (ctx.type === 'repo.pushed') {
         const branch = str(data.branch);
-        return (
-          branch !== undefined &&
-          data.after !== null &&
-          (t.branch ? branch === t.branch : branch === str(data.merge_to) || branch === 'main')
-        );
+        if (branch === undefined || data.after === null) return false;
+        if (t.branch) return branch === t.branch;
+        const target = str(data.merge_to) ?? mergeTo?.(ctx);
+        return target !== undefined && branch === target;
       }
       return !t.branch || str(data.branch) === t.branch || str(data.base) === t.branch;
     }
@@ -835,6 +860,20 @@ export function triggerMatches(t: PipelineTrigger, ctx: AutomationContext): bool
         ctx.type === 'repo.tagged' &&
         (!t.repo || str(data.repo) === t.repo) &&
         (!t.pattern || globMatch(t.pattern, str(data.tag) ?? ''))
+      );
+    case 'ci':
+      // A completed CI workflow run (VM-1845): by workflow name or file, branch, conclusion.
+      return (
+        ctx.type === WORKFLOW_RUN_EVENT &&
+        matchesWorkflow(
+          {
+            workflow: str(data.workflow) ?? '',
+            branch: str(data.branch) ?? '',
+            ...(str(data.workflow_file) ? { workflow_file: str(data.workflow_file)! } : {}),
+          },
+          { workflow: t.workflow, branch: t.branch },
+        ) &&
+        (!t.conclusion || str(data.conclusion) === t.conclusion)
       );
     default:
       return false;
@@ -919,6 +958,11 @@ export function summary(s: PipelineStep): string {
     if (g.action === 'set_version') {
       const to = g.bump === 'patch' ? `the patch after ${g.version}` : g.version;
       return `git set_version: ${to} on ${g.ref} in ${g.files?.length ?? 0} files (${on}, one commit)`;
+    }
+    if (g.action === 'run_ci') return `git run_ci: start ${g.workflow} on ${g.ref} (${on})`;
+    if (g.action === 'wait_ci') {
+      const which = g.run_id ? `run ${g.run_id}` : `the newest run on ${g.ref}${g.sha ? ` of ${g.sha}` : ''}`;
+      return `git wait_ci: ${g.workflow} ${which} ends green (${on})`;
     }
     return `git check_ci of ${g.ref} (${on})`;
   }

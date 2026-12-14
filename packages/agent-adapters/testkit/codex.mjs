@@ -318,6 +318,10 @@ class CodexStream {
       case 'crash':
         process.stderr.write(`${step.stderr}\n`);
         return step.exit;
+      case 'interrupt':
+        // Codex has no such diagnostic (VM-1774): the process just ends mid work.
+        process.stderr.write('mock: interrupted mid tool use\n');
+        return step.exit;
       case 'hang':
         return hangForever();
     }

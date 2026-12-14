@@ -12,7 +12,7 @@ It downloads the release's bundle for this machine (`vibemachine-<version>-linux
 inside), checks its `.sha256`, installs Docker Engine for the run containers (Debian/Ubuntu `docker.io`; `--no-docker`
 skips it: runs then use the host runtime, systemd units with weaker isolation) and installs and starts
 `vibemachine-master` (the master with its in-process node, port 3100), then prints its address and the one-time setup
-code (later: `journalctl -u vibemachine-master | grep 'setup code'`). Options, paths, upgrades and `vibem self-update`:
+code (later: `journalctl -u vibemachine-master | grep 'Setup code:'`). Options, paths, upgrades and `vibem self-update`:
 [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md). Releases carry bundles since v0.5.1.
 
 **With Docker Compose:** the master and its node as containers.
@@ -44,7 +44,7 @@ This page installs a VibeMachine master with Docker Compose on one Linux machine
 `master+node` role: it is also the first node, so agent runs start on the same machine. More machines join later as
 nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bundle
 ([`INSTALL-NATIVE.md`](INSTALL-NATIVE.md)). Day-two topics — upgrades, backups, troubleshooting — are in
-[`OPERATIONS.md`](OPERATIONS.md); every setting is in [`CONFIG.md`](CONFIG.md).
+[`OPERATIONS.md`](OPERATIONS.md); every setting is in [`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md).
 
 ## Requirements
 
@@ -62,6 +62,10 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
   install; credentials stay on the node's data directory and are never put into images.
 - Your user in the `docker` group (or `sudo` for the docker commands below).
+
+If the installer finds an older Docker Engine or Compose plugin, upgrade from Docker's official packages at
+[`docs.docker.com/engine/install`](https://docs.docker.com/engine/install/) (remove conflicting distro packages such
+as `docker.io` first), then re-run it. Or install the standalone bundle with `--native` as shown above.
 
 ## 1. Released images or the source
 
@@ -147,14 +151,14 @@ Released images (pulls the images of `VIBEM_TAG`, builds nothing):
 
 ```sh
 docker compose -p vibem --profile master up -d
-docker logs vibem-master-1 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'Setup code:'
 ```
 
 From source (builds the `vibemachine:dev` image first):
 
 ```sh
 docker compose -p vibem --profile master up -d --build
-docker logs vibem-master-1 2>&1 | grep 'setup code'
+docker logs vibem-master-1 2>&1 | grep 'Setup code:'
 ```
 
 Either way the container is `vibem-master-1` (memory limit 512 MB, `VIBEM_MEM_LIMIT`). The log line shows the one-time
@@ -172,15 +176,20 @@ If your user id is not 1000, hand the data volume to it once: stop the master, r
 
 Open `http://<this machine>:3100` in a browser (a phone on the same network works too) and follow the setup:
 
-1. Enter the setup code and choose the owner password.
-2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
-3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
-   remotes.
-4. Add a provider account: sign in with a Claude or Codex subscription in the browser, or paste an API key (the
-   wizard's step 5; skippable, later in Integrations › AI).
-5. Create the first project: new, or an existing repository URL with its credential, optionally with the template's
-   sample task (the wizard's step 6; skippable, later in Projects › New › Product). The dashboard's checklist then
-   leads to the first run with **Start the first run** — or the scheduler starts runs when tasks are ready.
+1. **Code and password**: enter the setup code and choose the owner password (the time zone and this address are
+   taken from the browser; the scheduler switch is there too). Tools and git hosting are not asked: every node
+   installs the recommended tools in the background (Settings › Tools changes the list), and projects keep their
+   repositories on the built-in git server (or the provider the installer set; Integrations adds GitHub, Gitea and
+   others later).
+2. **AI account**: sign in with a Claude or Codex subscription in the browser, or paste an API key. Skippable: later
+   in Integrations › AI.
+3. **First project**: from a description (say what it should do; the first run plans it), new and empty, or an
+   existing repository URL with its credential. Skippable: later in Projects.
+4. **First task**: one line, prefilled with a sample task. Skippable: later on the project's board.
+5. **Ready check**: lists what the first run still needs — an AI account, a ready node, working git, the project and
+   task, and whether the run can be placed — each with a fix button, and **Start the first run** starts it at once.
+   **Finish later** goes to the dashboard, whose checklist shows the same steps and ready check until the first run
+   reaches review.
 
 The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
 example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout
@@ -223,7 +232,7 @@ and app previews stay on the master's port. `scripts/proxy-it.sh` checks this se
 ## Environment variables
 
 Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that
-can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md)).
+can change at runtime live in the configuration instead ([`CONFIG.md`](https://github.com/vibemachine-hq/vibemachine/releases/latest/download/CONFIG.md)).
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

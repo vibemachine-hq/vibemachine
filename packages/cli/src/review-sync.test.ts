@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   BEHIND_EXIT,
+  changedUiPaths,
   fileAttempts,
   readPlan,
   REVIEW_ATTEMPTS,
@@ -260,5 +261,31 @@ describe('clone plan (VM-1604)', () => {
       4,
     );
     expect(await readPlan({}, root)).toBeNull();
+  });
+});
+
+describe('changedUiPaths (VM-1777)', () => {
+  it('lists the web UI files the run branch changes against merge_to, prefixed for code repos', async () => {
+    const calls: string[][] = [];
+    const fake: GitRun = async (dir, args) => {
+      calls.push([dir, ...args]);
+      if (args[0] === 'merge-base')
+        return dir === '/gone' ? { code: 1, stdout: '', stderr: 'no ref' } : { code: 0, stdout: 'base\n', stderr: '' };
+      const files =
+        dir === '/ws'
+          ? 'packages/web/src/pages/Board.tsx\npackages/master/src/a.ts\npackages/web/src/pages/Board.test.tsx\n'
+          : 'src/components/Nav.vue\n';
+      return { code: 0, stdout: files, stderr: '' };
+    };
+    const repo = (name: string, role: string, dir: string): PlanRepo => ({ name, role, dir, track: 'develop' });
+    expect(
+      await changedUiPaths(fake, [
+        repo('ws', 'workspace', '/ws'),
+        repo('site', 'code', '/site'),
+        repo('x', 'code', '/gone'),
+      ]),
+    ).toEqual(['packages/web/src/pages/Board.tsx', 'site/src/components/Nav.vue']);
+    expect(calls[0]).toEqual(['/ws', 'merge-base', 'HEAD', 'refs/remotes/origin/develop']);
+    expect(calls[1]).toEqual(['/ws', 'diff', '--name-only', 'base', 'HEAD']);
   });
 });

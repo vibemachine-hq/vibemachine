@@ -13,7 +13,7 @@ import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { ago, fullTime } from '../ui/format.js';
+import { ago, fullTime, until } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
@@ -223,7 +223,8 @@ export function JobsPage() {
               {/* Progress gets the room (VM-432: 'installing playwri…' was cut beside a half-empty Attempts). */}
               <col className="w-[34%]" />
               <col className="w-[72px]" />
-              <col className="w-[120px]" />
+              {/* Fits 'queued 59 min ago' with its padding (VM-1818: 120 px let it touch the card border). */}
+              <col className="w-[144px]" />
             </colgroup>
             <thead>
               {/* Sentence-case headers like the Nodes, Accounts and Usage tables (VM-432). */}
@@ -543,7 +544,7 @@ function JobDrawer({
           {job.next_attempt_at && job.status === 'queued' ? (
             <>
               <dt className="text-tx3">Next attempt</dt>
-              <dd title={fullTime(job.next_attempt_at)}>{new Date(job.next_attempt_at).toLocaleString()}</dd>
+              <dd title={fullTime(job.next_attempt_at)}>{until(job.next_attempt_at)}</dd>
             </>
           ) : null}
         </dl>

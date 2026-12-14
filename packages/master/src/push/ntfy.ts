@@ -4,8 +4,8 @@
  * items, up to three answer buttons. A button is an ntfy `http` action that POSTs to the master's **signed answer
  * URL** `/api/v1/notifications/answer/<token>`: the token names the item and option, expires after 7 days and is
  * signed with an HMAC key the master keeps in the vault (`VIBEM_ANSWER_KEY`). It works once — the item is answered
- * afterwards, so a replay is refused (`AnswerLinks`). Approvals get buttons while `notifications.allow_approvals`
- * allows them for ntfy (decision 66, task 488).
+ * afterwards, so a replay is refused (`AnswerLinks`). Approvals get buttons while `notifications.approvals.ntfy`
+ * allows them (decision 66, task 488).
  */
 import type { IntegrationAdapter, IntegrationConfig, InboxAnswerRequest, InboxItem } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -92,11 +92,11 @@ export class NtfyChannel {
       });
   }
 
-  /** Server, topic and token when the channel is on (`ntfy` in channels and a topic set), else null. */
+  /** Server, topic and token when the channel is set up (its integration enabled, a topic set), else null; the notification table decides which events it gets (VM-1734). */
   configured(): { server: string; topic: string; token: string | null; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
     const ntfy = channelSettings(this.deps.repos, 'ntfy');
-    if (!n.channels.includes('ntfy') || !ntfy.topic) return null;
+    if (!ntfy.topic) return null;
     let token: string | null = null;
     if (ntfy.token_secret) {
       if (!this.deps.vault?.get(ntfy.token_secret)) return null;

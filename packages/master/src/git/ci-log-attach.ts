@@ -5,12 +5,16 @@
  * (Actions: Read) are read through the project's git provider; the log's last lines go to the task as an attachment
  * (`ci-log-<job>.txt`), the annotations and the log's highlights (failed tests, summaries, errors) into the task's
  * handoff, all redacted. Once per job: the handoff names the job it carries.
+ *
+ * Same tests, new run (VM-1897): when the task was filed for this job's run and an older open task already names
+ * every failing test this job reports (annotations, Playwright's failed list, vitest `FAIL` lines), the new task is
+ * folded into the older one: the older one gets the section as a note and the new one is cancelled as its duplicate.
  */
 import type { EventEnvelope, Repo, Task } from '@vibem/shared';
 import type { ArtifactService } from '../artifacts/service.js';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
-import { noteTask } from './ci-failures.js';
+import { namesRun, noteTask } from './ci-failures.js';
 import { actionsJobOf, CI_TAIL_DEFAULT, logHighlights, logTail } from './ci-logs.js';
 import type { CheckAnnotation } from './provider.js';
 import { remoteName } from './provider-sync.js';
@@ -31,7 +35,7 @@ export function annotationLine(a: CheckAnnotation): string {
 export interface CiLogAttachDeps {
   repos: Pick<Repositories, 'repos' | 'tasks'>;
   gitFor: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'handoff'>;
+  tasks: Pick<TaskService, 'handoff' | 'act'>;
   artifacts?: Pick<ArtifactService, 'attachToTask'> | undefined;
   /** The master's redactor (vault values and secret shapes). */
   redact?: (text: string) => string;
@@ -39,7 +43,7 @@ export interface CiLogAttachDeps {
 }
 
 export type CiLogAttachResult =
-  'attached' | 'not_actions' | 'no_task' | 'seen' | 'no_repo' | 'unsupported' | 'no_log' | 'failed';
+  'attached' | 'folded' | 'not_actions' | 'no_task' | 'seen' | 'no_repo' | 'unsupported' | 'no_log' | 'failed';
 
 /** The handoff heading that marks a job's log as carried (and keeps it from being read twice). */
 export const ciLogHeading = (job: string) => `## CI log of job ${job}`;
@@ -152,9 +156,75 @@ export class CiLogAttacher {
         : []),
       ...logLines,
     ].join('\n');
+    const tests = failingTests(annotations, text === null ? [] : logHighlights(text));
+    const older = tests.length ? this.sameTestsTask(fresh, job.run, tests) : undefined;
+    if (older) {
+      noteTask(
+        this.deps,
+        older,
+        `## The same tests failed again in run ${job.run} (${fresh.key} closed as a duplicate of this task)\n` +
+          `Failing: ${tests.map((t) => `\`${t}\``).join(', ')}\n\n${section}`,
+      );
+      try {
+        this.deps.tasks.act(
+          fresh,
+          'cancel',
+          { kind: 'controller', actor: 'system' },
+          `The same tests already fail in ${older.key}; the failure of run ${job.run} is noted there.`,
+        );
+        return 'folded';
+      } catch (err) {
+        this.deps.log?.('CI duplicate could not be cancelled', { task: fresh.key, err: why(err) });
+      }
+    }
     noteTask(this.deps, fresh, section);
     return 'attached';
   }
+
+  /**
+   * An older open task that names every failing test, when `task` is an untouched CI task filed for this run (VM-1897).
+   */
+  private sameTestsTask(task: Task, run: string, tests: readonly string[]): Task | undefined {
+    const untouched = task.labels.includes('ci') && (task.status === 'backlog' || task.status === 'ready');
+    if (!untouched || !namesRun(task.description, run)) return undefined;
+    return this.deps.repos.tasks
+      .list(task.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'] })
+      .filter((t) => t.id !== task.id && t.created_at <= task.created_at)
+      .find((t) => {
+        const text = `${t.title}\n${t.description}\n${t.handoff ?? ''}`;
+        // By file name (and line): a bug filed by hand may leave out the directory.
+        return tests.every((id) => text.includes(id.slice(id.lastIndexOf('/') + 1)));
+      });
+  }
+}
+
+const TEST_FILE = /((?:[\w.@-]+\/)*[\w.@-]+\.(?:spec|test|e2e|it)\.[cm]?[jt]sx?)(?::(\d+))?/;
+
+/**
+ * The failing tests a job reports (VM-1897), as `file[:line]`: failure annotations on a test file, the tests in
+ * Playwright's `N failed` list and vitest's `FAIL` lines. Flaky and skipped tests do not count.
+ */
+export function failingTests(annotations: readonly CheckAnnotation[], highlights: readonly string[]): string[] {
+  const out = new Set<string>();
+  const add = (m: RegExpExecArray | null) => {
+    if (m) out.add(m[2] ? `${m[1]}:${m[2]}` : m[1]!);
+  };
+  for (const a of annotations) {
+    if (a.level !== 'failure' && a.level !== 'error') continue;
+    // A test file's annotation is at the failing test; others may name it in the message (Playwright's reporter).
+    add(TEST_FILE.exec(TEST_FILE.test(a.path) ? `${a.path}${a.line ? `:${a.line}` : ''}` : `${a.title} ${a.message}`));
+  }
+  let section: string | null = null;
+  for (const l of highlights) {
+    const head = /^\s+\d+ (failed|flaky|interrupted|did not run|skipped)$/.exec(l);
+    if (head) {
+      section = head[1]!;
+      continue;
+    }
+    if (/^\s+\d+ passed\b/.test(l) || !/^\s/.test(l)) section = null;
+    if (section === 'failed' || /^\s*(FAIL|✘|×)\s/.test(l)) add(TEST_FILE.exec(l));
+  }
+  return [...out].sort();
 }
 
 /** Does the task already carry this job's log? */

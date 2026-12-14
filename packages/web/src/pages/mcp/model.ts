@@ -20,7 +20,7 @@ export const projectMcpKey = (projectId: string, mode: string) => ['mcp', 'proje
 /** A catalog entry's default modes (`default_modes`): the work modes. */
 export { WORK_MODES };
 export type WorkModeKey = (typeof WORK_MODES)[number];
-/** Session modes with an `mcp.<mode>` list: the scheduled modes (incl. research) plus controller and chat (task 350). */
+/** Session modes with an `mcp.<mode>` list: the scheduled modes plus controller and chat (task 350). */
 export const MCP_MODES = SESSION_MODES;
 export const PROVIDERS = ['claude', 'codex'] as const;
 export const TRANSPORTS = ['stdio', 'http', 'sse'] as const;

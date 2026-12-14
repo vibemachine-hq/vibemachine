@@ -5,12 +5,17 @@
  */
 import { z } from 'zod';
 import { LIVE_SMOKE_PROVIDER_IDS, type LiveSmokeProvider } from '../live-smoke.js';
-import { LINE_CONTROL_CHARS, RUN_MODES, Ulid, Version } from './common.js';
-import type { RunMode } from './run.js';
+import {
+  configModeOf,
+  LINE_CONTROL_CHARS,
+  RUN_MODES,
+  SESSION_MODES,
+  Ulid,
+  Version,
+  type SessionMode,
+} from './common.js';
 import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
 import { named } from './registry.js';
-
-export * from './openrouter.js';
 
 /** Roles an integration can serve (§17.44.2). */
 export const INTEGRATION_KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'] as const;
@@ -43,8 +48,6 @@ export const INTEGRATION_PROVIDER_KINDS: Readonly<Record<string, readonly Integr
   webhook: ['notify'],
   claude: ['ai'],
   codex: ['ai'],
-  gemini: ['ai'],
-  openrouter: ['ai'],
   ollama: ['ai'],
   jira: ['tracker'],
   plane: ['tracker'],
@@ -285,7 +288,7 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
 
 /**
  * Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176); `account_kind` is
- * the account mirror's (VM-819, in the openrouter schema since VM-1314).
+ * the account mirror's (VM-819).
  */
 export const INTEGRATION_RESERVED_SETTINGS: readonly string[] = ['events', 'poll_seconds', 'account_kind'];
 
@@ -479,6 +482,16 @@ export const IntegrationMcpServer = named(
   ]),
 );
 export type IntegrationMcpServer = z.infer<typeof IntegrationMcpServer>;
+
+/**
+ * The session modes an integration's "MCP for agents" server reaches (VM-1903): research and design tasks run as dev
+ * runs since VM-1839/1840, so a stored or written `research`/`design` stands for `dev`; in `SESSION_MODES` order,
+ * deduplicated.
+ */
+export function mcpSessionModes(modes: readonly string[]): SessionMode[] {
+  const wanted = new Set(modes.map((m) => configModeOf(m)));
+  return SESSION_MODES.filter((m) => wanted.has(m));
+}
 
 export const IntegrationMcp = named(
   'IntegrationMcp',
@@ -675,27 +688,39 @@ export const IntegrationTestResult = named(
 export type IntegrationTestResult = z.infer<typeof IntegrationTestResult>;
 
 /**
- * Run modes an ai integration may serve by default (VM-903, VM-823 proposal §5.3): Claude and Codex every mode;
- * Gemini and OpenRouter chat, research and dev (a dev result still goes through a test run on a frontier provider);
- * a local Ollama chat and research; any other ai provider like Gemini. Never controller, test or merge unless the owner
- * adds them (`run_modes`, owner-only).
+ * Run modes an ai integration may serve by default (VM-903, VM-823 proposal §5.3): Claude and Codex every session
+ * mode; a local Ollama chat; any other ai provider chat and dev (a dev result still goes through a test run on a
+ * frontier provider). Never controller, test or merge unless the owner adds them (`run_modes`, owner-only). Research
+ * and design tasks run as dev runs since VM-1839/1840 (VM-1904): no default names them.
  */
-export const AI_DEFAULT_RUN_MODES: Readonly<Record<string, readonly RunMode[]>> = {
-  claude: RUN_MODES,
-  codex: RUN_MODES,
-  gemini: ['chat', 'research', 'dev'],
-  openrouter: ['chat', 'research', 'dev'],
-  ollama: ['chat', 'research'],
+export const AI_DEFAULT_RUN_MODES: Readonly<Record<string, readonly SessionMode[]>> = {
+  claude: SESSION_MODES,
+  codex: SESSION_MODES,
+  ollama: ['chat'],
 };
-const OTHER_AI_RUN_MODES: readonly RunMode[] = ['chat', 'research', 'dev'];
+const OTHER_AI_RUN_MODES: readonly SessionMode[] = ['chat', 'dev'];
 
-/** The run modes an ai integration serves: its own `run_modes`, else (null or empty) the provider's default. */
-export function aiRunModes(provider: string, runModes: readonly RunMode[] | null | undefined): RunMode[] {
-  if (runModes?.length) return [...runModes];
+/**
+ * The run modes an ai integration serves: its own `run_modes`, else (null or empty) the provider's default. A stored
+ * `research`/`design` (written before VM-1904) stands for `dev` (`mcpSessionModes`).
+ */
+export function aiRunModes(provider: string, runModes: readonly string[] | null | undefined): SessionMode[] {
+  if (runModes?.length) return mcpSessionModes(runModes);
   return [...(Object.hasOwn(AI_DEFAULT_RUN_MODES, provider) ? AI_DEFAULT_RUN_MODES[provider]! : OTHER_AI_RUN_MODES)];
 }
 
-/** `run_modes` as written: a list of run modes; null or [] = back to the provider's default. */
+/**
+ * Whether an ai integration serves a run of `mode` (VM-1904): research/design runs recorded before VM-1839 count as
+ * dev runs (`configModeOf`), like the integration's own list.
+ */
+export function aiServesMode(provider: string, runModes: readonly string[] | null | undefined, mode: string): boolean {
+  return (aiRunModes(provider, runModes) as readonly string[]).includes(configModeOf(mode));
+}
+
+/**
+ * `run_modes` as written: a list of run modes; null or [] = back to the provider's default. `research` and `design`
+ * are still accepted from older clients and archives and stored as `dev` (VM-1904).
+ */
 const IntegrationRunModes = z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).nullable();
 
 export const Integration = named(
@@ -717,9 +742,9 @@ export const Integration = named(
     /** "MCP for agents" toggle (§17.44.6, VM-821). */
     mcp: IntegrationMcp,
     /** ai integrations (VM-903): the stored run modes, owner-only; null = the provider's default. */
-    run_modes: z.array(z.enum(RUN_MODES)).nullable(),
+    run_modes: z.array(z.enum(SESSION_MODES)).nullable(),
     /** ai integrations: the run modes it serves now (`run_modes` or the default, `aiRunModes`); null for other kinds. */
-    allowed_modes: z.array(z.enum(RUN_MODES)).nullable(),
+    allowed_modes: z.array(z.enum(SESSION_MODES)).nullable(),
     health: IntegrationHealth,
     /** Webhooks or polling and the API rate-limit budget (git providers that can be polled, VM-859). */
     events: IntegrationEvents.nullable().optional(),
@@ -945,14 +970,8 @@ export type IntegrationOpResult = z.infer<typeof IntegrationOpResult>;
 
 // ── Live smoke tests (SPEC §17.44.9 item 3, task VM-822) ─────────────────────
 
-// The providers and paid APIs live in the zod-free live-smoke.ts (the CLI bundle lists them, VM-1095).
-export {
-  LIVE_SMOKE_PAID,
-  LIVE_SMOKE_PROVIDER_IDS,
-  LIVE_SMOKE_PROVIDERS,
-  type LiveSmokePaidProvider,
-  type LiveSmokeProvider,
-} from '../live-smoke.js';
+// The providers live in the zod-free live-smoke.ts (the CLI bundle lists them, VM-1095).
+export { LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS, type LiveSmokeProvider } from '../live-smoke.js';
 
 export const LiveSmokeRequest = named(
   'LiveSmokeRequest',
@@ -972,24 +991,14 @@ export const LiveSmokeResult = named(
   z.object({
     provider: z.enum(LIVE_SMOKE_PROVIDER_IDS as [LiveSmokeProvider, ...LiveSmokeProvider[]]),
     label: z.string(),
-    /**
-     * `skipped` = a secret is missing (listed); `refused` = a smoke secret holds a main-account credential; `capped` =
-     * a paid API whose test account reached its spend cap (task VM-861), not called.
-     */
-    status: z.enum(['ok', 'failed', 'skipped', 'refused', 'capped']),
+    /** `skipped` = a secret is missing (listed); `refused` = a smoke secret holds a main-account credential. */
+    status: z.enum(['ok', 'failed', 'skipped', 'refused']),
     missing_secrets: z.array(SecretName),
     /** Who the token belongs to (login, bot name, key label), when the provider says. */
     identity: z.string().nullable(),
     detail: z.string().nullable(),
     error: z.string().nullable(),
     ms: z.int().min(0),
-    /**
-     * Paid APIs (task VM-861): what the test account has spent (USD; the provider's meter, else this master's ledger
-     * of smoke costs this month) and its cap; null = unknown.
-     */
-    spend: z.object({ spent_usd: z.number().min(0).nullable(), cap_usd: z.number().min(0) }).optional(),
-    /** What this check cost (USD), counted in the ledger; absent = nothing. */
-    cost_usd: z.number().min(0).optional(),
   }),
 );
 export type LiveSmokeResult = z.infer<typeof LiveSmokeResult>;
@@ -1004,8 +1013,6 @@ export const LiveSmokeReport = named(
     failed: z.int().min(0),
     skipped: z.int().min(0),
     refused: z.int().min(0),
-    /** Paid APIs not called because their spend cap is reached (task VM-861). */
-    capped: z.int().min(0),
     results: z.array(LiveSmokeResult),
   }),
   'Live smoke run over cloud providers with test-account tokens (SPEC §17.44.9): never part of the gate',

@@ -11,7 +11,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { usePageStatus } from '../../ui/StatusStrip.js';
 import { STATUS_ORDER } from '../../ui/status.js';
 import {
+  contextShare,
   contextThresholds,
+  type ContextLimit,
   type ActivityEvent,
   type ControllerPendingList,
   type MessageAttachment,
@@ -377,7 +379,7 @@ export function ControllerChat({
     if (!refreshConfig) return { window, threshold: null, source: null };
     // The controllers' context warning (VM-1679): tokens, or a share of the window when ≤ 1.
     const t = contextThresholds(refreshConfig, window);
-    const source = refreshConfig.warn > 1 ? 'tokens' : window ? 'share' : 'fallback';
+    const source = contextShare(refreshConfig.warn) === null ? 'tokens' : window ? 'share' : 'fallback';
     return { window, threshold: t.warn, source } as const;
   }, [run?.context_window, refreshConfig]);
   const pastThreshold = Boolean(run && open && meter.threshold && used >= meter.threshold);
@@ -479,10 +481,13 @@ export function ControllerChat({
     [open, chat, run, refresh, compact, canCompact, configProject, closed],
   );
   const commands = useMemo(() => slashRegistry(builtins, agentCommands), [builtins, agentCommands]);
+  // The controller row of the model table (VM-1675), in the column of the session's provider (the one the command
+  // checked the value against), else the provider of the next session.
   const setConfig = async (key: 'model' | 'effort', value: string | null) => {
+    const provider = run?.provider || nextModel?.provider || 'claude';
     await api.ops.patchProjectConfig({
       params: { id: configProject! },
-      body: { controller: { [key]: value } } as never,
+      body: { models: { controller: { [provider]: { [key]: value } } } } as never,
     });
     void qc.invalidateQueries({ queryKey: ['projects', configProject, 'config'] });
     void qc.invalidateQueries({ queryKey: ['config'] });
@@ -1027,8 +1032,12 @@ export function refreshAfter(
 ): RefreshConfig | undefined {
   const c = (doc?.effective as { context_limits?: Record<string, { warn?: unknown; critical?: unknown }> } | undefined)
     ?.context_limits?.[kind];
-  if (!c || typeof c.warn !== 'number' || c.warn <= 0) return undefined;
-  return { warn: c.warn, critical: typeof c.critical === 'number' && c.critical > 0 ? c.critical : null };
+  // Tokens or a share like "40%" (VM-1730).
+  const limit = (v: unknown): ContextLimit | null =>
+    (typeof v === 'number' && v > 0) || (typeof v === 'string' && contextShare(v) !== null) ? v : null;
+  const warn = limit(c?.warn);
+  if (warn === null) return undefined;
+  return { warn, critical: limit(c?.critical) };
 }
 
 /** The controller model of the next session (VM-708). */
@@ -1038,22 +1047,32 @@ export interface NextModel {
   effort: string | null;
 }
 
-/** The controller's provider, model and effort in an effective config document (VM-708). */
+/**
+ * The controller's provider (`controller.provider`) and its cell of the model table (`models.controller.<provider>`,
+ * VM-1675) in an effective config document (VM-708).
+ */
 export function controllerModel(doc: { effective?: unknown } | undefined): NextModel | undefined {
-  const c = (doc?.effective as { controller?: { provider?: unknown; model?: unknown; effort?: unknown } } | undefined)
-    ?.controller;
+  const eff = doc?.effective as
+    | {
+        controller?: { provider?: unknown };
+        models?: { controller?: Record<string, { model?: unknown; effort?: unknown }> };
+      }
+    | undefined;
+  const provider = eff?.controller?.provider;
+  if (typeof provider !== 'string' || !provider) return undefined;
+  const c = eff?.models?.controller?.[provider];
   if (!c || typeof c.model !== 'string' || !c.model) return undefined;
   return {
-    provider: typeof c.provider === 'string' ? c.provider : '',
+    provider,
     model: c.model,
     effort: typeof c.effort === 'string' && c.effort ? c.effort : null,
   };
 }
 
-/** The context thresholds of a controller session (VM-1679): tokens, or a share of the window when ≤ 1. */
+/** The context thresholds of a controller session (VM-1679): tokens, or a share of the window (`"40%"`, VM-1730). */
 export interface RefreshConfig {
-  warn: number;
-  critical: number | null;
+  warn: ContextLimit;
+  critical: ContextLimit | null;
 }
 
 /**

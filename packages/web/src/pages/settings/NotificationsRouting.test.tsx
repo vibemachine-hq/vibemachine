@@ -1,5 +1,6 @@
-// Settings › Notifications routing (VM-1353): a column per notify integration the owner added, by its name, beside
-// the built-in channels; a disabled one keeps its column only while it is still routed.
+// Settings › Notifications as one table (VM-1353, VM-1734): rows = events, columns = connected channels — web push,
+// built-in channels once set up, a column per notify integration the owner added, by its name — plus anything a row
+// still names (struck through when nothing is sent), and the owner-only "approve from here" row.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NOTIFY_EVENTS, type ConfigDocument, type Integration } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
@@ -10,7 +11,7 @@ import { GLOBAL_CONFIG_KEY, GlobalSettings } from './GlobalSettings.js';
 
 const now = new Date().toISOString();
 
-function doc(channels: string[], routes: Record<string, string[]>): ConfigDocument {
+function doc(routes: Record<string, string[]>, approvals: Record<string, boolean> = {}): ConfigDocument {
   return {
     layer: 'global',
     project_id: null,
@@ -19,7 +20,12 @@ function doc(channels: string[], routes: Record<string, string[]>): ConfigDocume
     updated_at: now,
     effective: {},
     explain: [
-      { path: 'notifications.channels', value: channels, source: 'global', overridden: [] },
+      ...['webpush', 'ntfy', 'telegram', 'slack'].map((ch) => ({
+        path: `notifications.approvals.${ch}`,
+        value: approvals[ch] ?? true,
+        source: 'default',
+        overridden: [],
+      })),
       ...NOTIFY_EVENTS.map((e) => ({
         path: `notifications.routes.${e}`,
         value: routes[e] ?? [],
@@ -58,7 +64,7 @@ function render(d: ConfigDocument, integrations: Integration[]) {
 
 describe('notification routing by integration name (VM-1353)', () => {
   it('adds a column per added notify integration; mirrored rows stay their channel; routed cells are checked', () => {
-    const html = render(doc(['webpush', 'ntfy-phone'], { inbox_blocking: ['webpush', 'ntfy-phone'] }), [
+    const html = render(doc({ inbox_blocking: ['webpush', 'ntfy-phone'] }), [
       row('ntfy-phone'),
       row('a-very-long-notify-integration-name-for-the-pager'),
       row('ntfy', { source: 'migrated' }),
@@ -79,8 +85,48 @@ describe('notification routing by integration name (VM-1353)', () => {
   });
 
   it('a disabled integration that is still routed keeps its column, struck through', () => {
-    const html = render(doc(['webpush'], { run_failed: ['old-pager'] }), [row('old-pager', { enabled: false })]);
+    const html = render(doc({ run_failed: ['old-pager'] }), [row('old-pager', { enabled: false })]);
     expect(html).toContain('title="Integration old-pager (disabled: nothing is sent)"');
     expect(html).toMatch(/line-through[^"]*">old-pager<\/span>/);
+  });
+
+  it('columns are the connected channels; a built-in one not set up shows only while a row names it', () => {
+    const table = (h: string) => h.slice(h.indexOf('aria-label="Notification routing"'));
+    // Only web push is connected: one column, no Telegram or Discord.
+    const bare = table(render(doc({ inbox_blocking: ['webpush'] }), []));
+    expect(bare).toContain('>Web push</span>');
+    expect(bare).not.toContain('>Telegram</span>');
+    expect(bare).not.toContain('>Discord</span>');
+    // A set-up Telegram integration gets its column; a row naming Discord without an integration strikes it through.
+    const html = table(
+      render(doc({ inbox_blocking: ['webpush'], run_failed: ['discord'] }), [
+        row('telegram', { provider: 'telegram', source: 'migrated' }),
+      ]),
+    );
+    expect(html).toContain('>Telegram</span>');
+    expect(html).toContain('title="Discord (not set up: nothing is sent)"');
+  });
+
+  it('the approve-from-here row: a flag per answering built-in column, added integrations follow their provider', () => {
+    const html = render(doc({ inbox_blocking: ['webpush', 'ntfy-phone'] }, { webpush: false }), [
+      row('ntfy-phone'),
+      row('team-discord', { provider: 'discord' }),
+    ]);
+    const foot = html.slice(html.indexOf('Approve from here'));
+    expect(foot).toMatch(/aria-label="Approve from Web push"(?![^>]*checked)/);
+    // No built-in ntfy column: the added ntfy integration holds the ntfy flag itself.
+    expect(foot).toMatch(/aria-label="Approve from ntfy"[^>]*checked/);
+    expect(foot).not.toContain('as ntfy');
+    expect(foot).toContain('title="No answer buttons in this channel"');
+    // Web push is off, ntfy-phone follows ntfy (on): only it can answer.
+    expect(html).toContain('ntfy-phone can answer approvals.');
+    // With the built-in ntfy set up too, its column holds the flag and the added one follows it.
+    const both = render(doc({ inbox_blocking: ['ntfy-phone'] }), [
+      row('ntfy', { source: 'migrated' }),
+      row('ntfy-phone'),
+    ]);
+    const bothFoot = both.slice(both.indexOf('Approve from here'));
+    expect(bothFoot.match(/aria-label="Approve from ntfy"/g)).toHaveLength(1);
+    expect(bothFoot).toContain('as ntfy');
   });
 });

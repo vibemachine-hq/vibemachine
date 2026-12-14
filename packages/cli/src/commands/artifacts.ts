@@ -1,7 +1,16 @@
 // Artifact commands (SPEC §17.5, API.md "Artifacts"; task 155): upload run outputs, list, show, download, remove.
 // Upload and download move raw bytes, so they use the IO's binary helpers and WHATWG fetch instead of the JSON client.
 import type { Artifact } from '@vibem/shared';
-import { ApiError } from '@vibem/shared/light';
+import {
+  ApiError,
+  UI_PREVIEW_ARTIFACT,
+  UI_SHOT_PHASES,
+  UI_SHOT_WIDTHS,
+  uiPreviewUrl,
+  uiScreenSlug,
+  uiShotName,
+  type UiShotPhase,
+} from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { raw } from '../raw.js';
@@ -44,6 +53,30 @@ function guessKind(name: string): string {
   return 'other';
 }
 
+/** The `ui-<phase>-<width>-<screen>` name of `--shot` (VM-1777), or null without it. */
+function shotName(ctx: Parameters<Command['run']>[0], file: string): string | null {
+  const phase = ctx.str('shot');
+  if (phase === undefined) {
+    if (ctx.str('width') !== undefined || ctx.str('screen') !== undefined) {
+      throw new UsageError('--width and --screen name a --shot before|after|test', ctx.command);
+    }
+    return null;
+  }
+  if (!(UI_SHOT_PHASES as readonly string[]).includes(phase)) {
+    throw new UsageError(`--shot must be one of ${UI_SHOT_PHASES.join(', ')}`, ctx.command);
+  }
+  const width = Number(ctx.str('width'));
+  if (!Number.isInteger(width) || width < 10 || width > 99_999) {
+    throw new UsageError(`--shot needs --width <px> (${UI_SHOT_WIDTHS.join(' or ')})`, ctx.command);
+  }
+  const ext = /\.(png|jpe?g|webp|gif)$/i.exec(file)?.[1];
+  if (!ext) throw new UsageError('--shot takes a png, jpg, webp or gif image', ctx.command);
+  const stem = file.replace(/\.[^.]+$/, '');
+  const screen = uiScreenSlug(ctx.str('screen') ?? stem);
+  if (!screen) throw new UsageError('--screen needs letters or digits', ctx.command);
+  return uiShotName({ phase: phase as UiShotPhase, width, screen }, ext);
+}
+
 const artifactLine = (a: Artifact) =>
   line(a.id, a.kind, oneLine(a.name, 80), bytes(a.size), a.run_id ? `run ${a.run_id}` : '', a.created_at);
 
@@ -58,6 +91,19 @@ export const artifactCommands: Command[] = [
       name: { type: 'string', value: '<name>', description: 'artifact name (default: the file name)' },
       task: { type: 'string', multiple: true, value: '<KEY>', description: 'also link this task (repeatable)' },
       mime: { type: 'string', value: '<type>', description: 'content type (default: from the extension)' },
+      shot: {
+        type: 'string',
+        value: '<phase>',
+        description:
+          'a before/after screenshot of UI work (VM-1777): before (merge target), after (your change), test (test run); ' +
+          'names it ui-<phase>-<width>-<screen>.<ext> so the task page shows it beside its pair',
+      },
+      width: {
+        type: 'string',
+        value: '<px>',
+        description: `with --shot: the viewport width (${UI_SHOT_WIDTHS.join(' or ')})`,
+      },
+      screen: { type: 'string', value: '<name>', description: 'with --shot: the screen (default: the file name)' },
       project: {
         type: 'string',
         short: 'p',
@@ -69,7 +115,8 @@ export const artifactCommands: Command[] = [
       const file = ctx.arg('file') as string;
       const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
       if (!run) throw new UsageError('no run: pass --run <id> (or run inside a run with $VIBEM_RUN_ID)', ctx.command);
-      const name = ctx.str('name') ?? file.split(/[\\/]/).pop() ?? file;
+      const base = file.split(/[\\/]/).pop() ?? file;
+      const name = shotName(ctx, base) ?? ctx.str('name') ?? base;
       const kind = ctx.str('kind') ?? guessKind(name);
       if (!KINDS.includes(kind)) throw new UsageError(`--kind must be one of ${KINDS.join(', ')}`, ctx.command);
       if (!ctx.io.readBytes) throw new UsageError('this CLI build cannot read binary files', ctx.command);
@@ -123,6 +170,29 @@ export const artifactCommands: Command[] = [
       }
       const a = (await res.json()) as Artifact;
       ctx.print(a, () => [`${a.id}  ${a.kind}  ${a.name}  ${bytes(a.size)}  sha256 ${a.sha256.slice(0, 16)}…`]);
+    },
+  },
+  {
+    path: ['artifact', 'preview'],
+    summary: 'record a link where the owner can try the change (a preview deploy) on the task page (VM-1777)',
+    args: [{ name: 'url', required: true }],
+    options: {
+      run: { type: 'string', value: '<run-id>', description: 'the run (default $VIBEM_RUN_ID)' },
+      task: { type: 'string', multiple: true, value: '<KEY>', description: 'also link this task (repeatable)' },
+    },
+    async run(ctx) {
+      const run = ctx.str('run') ?? ctx.io.env.VIBEM_RUN_ID;
+      if (!run) throw new UsageError('no run: pass --run <id> (or run inside a run with $VIBEM_RUN_ID)', ctx.command);
+      const url = uiPreviewUrl(ctx.arg('url') as string);
+      if (!url) throw new UsageError('the preview link must be an http(s) URL', ctx.command);
+      const query = new URLSearchParams({ name: UI_PREVIEW_ARTIFACT, kind: 'other' });
+      for (const t of ctx.strs('task')) query.append('task', t);
+      const res = await raw(ctx, 'POST', `/runs/${encodeURIComponent(run)}/artifacts?${query.toString()}`, {
+        body: new TextEncoder().encode(`${url}\n`),
+        type: 'text/uri-list',
+      });
+      const a = (await res.json()) as Artifact;
+      ctx.print(a, () => [`${a.id}  preview link ${url}`]);
     },
   },
   {

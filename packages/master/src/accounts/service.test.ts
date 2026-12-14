@@ -181,68 +181,16 @@ describe('AccountService credential in one step (task 527)', () => {
 });
 
 describe('AccountService selection (SPEC §9)', () => {
-  it('gemini (VM-1155): an API key only, delivered as GEMINI_API_KEY + GOOGLE_GENERATIVE_AI_API_KEY, selected for gemini', () => {
-    vault.put({ name: 'GEMINI_KEY', value: 'AIza-fake-gemini-0123456789' });
-    expect(() => svc.create({ provider: 'gemini', name: 'g-sub', kind: 'subscription' }, 'owner')).toThrow(/API key/);
-    const g = svc.create({ provider: 'gemini', name: 'gemini-key', kind: 'api_key', secret: 'GEMINI_KEY' }, 'owner');
-    expect(svc.sessionEnv(runOf(g.id))).toEqual({
-      GEMINI_API_KEY: 'AIza-fake-gemini-0123456789',
-      GOOGLE_GENERATIVE_AI_API_KEY: 'AIza-fake-gemini-0123456789',
-    });
-    vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
-    svc.create({ provider: 'claude', name: 'claude-v', kind: 'subscription', secret: 'TOK' }, 'owner');
-    const n = node('pi');
-    // A vault key works on every node; a claude account never serves a gemini run.
-    expect(svc.select({ provider: 'gemini', projectId: project.id, nodeId: n.id })?.name).toBe('gemini-key');
-    expect(svc.select({ provider: 'claude', projectId: project.id, nodeId: n.id })?.name).toBe('claude-v');
-  });
-
-  it('openrouter (VM-1313): an API key only, delivered as OPENROUTER_API_KEY, selected for openrouter', () => {
-    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
-    expect(() => svc.create({ provider: 'openrouter', name: 'or-sub', kind: 'subscription' }, 'owner')).toThrow(
-      /API key/,
-    );
-    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
-    expect(svc.sessionEnv(runOf(o.id))).toEqual({ OPENROUTER_API_KEY: 'sk-or-v1-fake-0123456789' });
-    const n = node('pi');
-    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: n.id })?.name).toBe('or-key');
-    expect(svc.select({ provider: 'gemini', projectId: project.id, nodeId: n.id })).toBeUndefined();
-  });
-
-  it('credits (VM-1313): a credits window, exhausted when used up, ok again when credits are back', () => {
-    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
-    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
-    const reset = '2026-12-01T00:00:00.000Z';
-    svc.recordCredits(o.id, { limit: 10, remaining: 2.5, usage: 7.5, resetsAt: reset });
-    let a = mdb.repos.accounts.get(o.id)!;
-    expect(a.state).toBe('ok');
-    expect(a.provider_limits?.windows).toEqual([
-      { name: 'credits', utilization: 0.75, resets_at: reset, status: 'allowed', window_minutes: null },
-    ]);
-    svc.recordCredits(o.id, { limit: 10, remaining: 0, usage: 10, resetsAt: reset });
-    a = mdb.repos.accounts.get(o.id)!;
-    expect(a).toMatchObject({ state: 'exhausted', limited_until: null });
-    expect(a.state_reason).toContain("credits used up: $0.00 left of the key's $10.00 limit");
-    expect(a.provider_limits?.windows[0]).toMatchObject({ utilization: 1, status: 'rejected' });
-    const n = node('pi');
-    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: n.id })).toBeUndefined();
-    svc.recordCredits(o.id, { limit: 20, remaining: 10, usage: 10, resetsAt: null });
-    expect(mdb.repos.accounts.get(o.id)).toMatchObject({ state: 'ok', state_reason: null });
-    // A key without a credit limit changes nothing.
-    svc.recordCredits(o.id, { limit: null, remaining: null, usage: 99, resetsAt: null });
-    expect(mdb.repos.accounts.get(o.id)!.provider_limits?.windows[0]).toMatchObject({ utilization: 0.5 });
-  });
-
   it('a key refused on an integration Test makes an API-key account invalid; a fresh key makes it ok (VM-1351)', () => {
-    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
-    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
+    vault.put({ name: 'ANT_KEY', value: 'sk-ant-api03-fake-0123456789' }); // secret-scan: allow (fake)
+    const o = svc.create({ provider: 'claude', name: 'ant-key', kind: 'api_key', secret: 'ANT_KEY' }, 'owner');
     svc.recordRefusedKey(o.id, 'the provider refused the API key (HTTP 401)');
     expect(mdb.repos.accounts.get(o.id)).toMatchObject({
       state: 'invalid',
       state_reason: 'the provider refused the API key (HTTP 401) (integration Test)',
     });
-    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: node('pi').id })).toBeUndefined();
-    svc.update(mdb.repos.accounts.get(o.id)!, { credential: 'sk-or-v1-fake-9876543210' }, 'owner');
+    expect(svc.select({ provider: 'claude', projectId: project.id, nodeId: node('pi').id })).toBeUndefined();
+    svc.update(mdb.repos.accounts.get(o.id)!, { credential: 'sk-ant-api03-fake-9876543210' }, 'owner');
     expect(mdb.repos.accounts.get(o.id)).toMatchObject({ state: 'ok', state_reason: null });
     // A subscription (no key of the master's) is never touched.
     const sub = svc.create({ provider: 'claude', name: 'max-x', kind: 'subscription' }, 'owner');
@@ -925,27 +873,27 @@ describe('accounts per role (VM-503)', () => {
     const b = claude('claude-b');
     claude('claude-c');
     mdb.repos.config.put({
-      limits: { account_order: ['claude-a', 'claude-c', 'claude-b'], accounts: { design: ['claude-b'] } },
+      limits: { account_order: ['claude-a', 'claude-c', 'claude-b'], accounts: { merge: ['claude-b'] } },
     });
     const q = { provider: 'claude' as const, projectId: project.id, nodeId: pi.id };
-    expect(svc.select({ ...q, mode: 'design' })?.name).toBe('claude-b');
+    expect(svc.select({ ...q, mode: 'merge' })?.name).toBe('claude-b');
     expect(svc.select({ ...q, mode: 'dev' })?.name).toBe('claude-a');
     expect(svc.select({ ...q, mode: 'test' })?.name).toBe('claude-a');
-    expect(svc.forMode(project.id, 'claude', 'design').map((x) => x.name)).toEqual(['claude-b']);
+    expect(svc.forMode(project.id, 'claude', 'merge').map((x) => x.name)).toEqual(['claude-b']);
     expect(svc.forMode(project.id, 'claude', 'dev').map((x) => x.name)).toEqual(['claude-a', 'claude-c', 'claude-b']);
-    // Every account of the design list limited: design waits (no account), dev and test go on.
+    // Every account of the merge list limited: merge waits (no account), dev and test go on.
     limit(b.id);
-    expect(svc.select({ ...q, mode: 'design' })).toBeUndefined();
-    expect(svc.explain({ ...q, mode: 'design' })).toBe(
-      'design runs use only claude-b (limits.accounts.design): claude-b limited until 2026-11-25T18:00:00.000Z',
+    expect(svc.select({ ...q, mode: 'merge' })).toBeUndefined();
+    expect(svc.explain({ ...q, mode: 'merge' })).toBe(
+      'merge runs use only claude-b (limits.accounts.merge): claude-b limited until 2026-11-25T18:00:00.000Z',
     );
     expect(svc.select({ ...q, mode: 'dev' })?.id).toBe(a.id);
-    // A project layer gives its design runs another list.
-    mdb.repos.projects.update(project.id, { config_overrides: { limits: { accounts: { design: ['claude-c'] } } } });
-    expect(svc.select({ ...q, mode: 'design' })?.name).toBe('claude-c');
-    expect(svc.select({ ...q, projectId: other.id, mode: 'design' })).toBeUndefined();
+    // A project layer gives its merge runs another list.
+    mdb.repos.projects.update(project.id, { config_overrides: { limits: { accounts: { merge: ['claude-c'] } } } });
+    expect(svc.select({ ...q, mode: 'merge' })?.name).toBe('claude-c');
+    expect(svc.select({ ...q, projectId: other.id, mode: 'merge' })).toBeUndefined();
     // A list without accounts of the run's provider (a Codex fallback of dev) leaves that provider's common order.
-    expect(svc.select({ ...q, provider: 'codex', mode: 'design' })).toBeUndefined();
+    expect(svc.select({ ...q, provider: 'codex', mode: 'merge' })).toBeUndefined();
   });
 
   it('a reserved account is never picked by modes outside its list: a dev run with only the reserved account free waits', () => {
@@ -995,8 +943,8 @@ describe('accounts per role (VM-503)', () => {
     expect(
       svc.modeAccountProblems(
         cfg(
-          { accounts: { ...DEFAULT_CONFIG.limits.accounts, research: ['codex-a'] } },
-          { modes: { ...DEFAULT_CONFIG.modes, research: { ...DEFAULT_CONFIG.modes.research, provider: 'codex' } } },
+          { accounts: { ...DEFAULT_CONFIG.limits.accounts, test: ['codex-a'] } },
+          { modes: { ...DEFAULT_CONFIG.modes, test: { ...DEFAULT_CONFIG.modes.test, provider: 'codex' } } },
         ),
       ),
     ).toEqual([]);
@@ -1109,14 +1057,14 @@ describe('account strategy (VM-968)', () => {
     report(b.id, 0.5, 0.5);
     report(c.id, 0.1, 0.1);
     mdb.repos.config.put({
-      limits: { account_order: [], accounts: { design: ['claude-a', 'claude-b'] }, reserved_accounts: ['claude-c'] },
+      limits: { account_order: [], accounts: { merge: ['claude-a', 'claude-b'] }, reserved_accounts: ['claude-c'] },
     });
-    // Design: only a and b, balanced between them → b. Dev: c is reserved → b (a is fuller).
-    expect(svc.select({ ...q(), mode: 'design' })?.id).toBe(b.id);
+    // Merge: only a and b, balanced between them → b. Dev: c is reserved → b (a is fuller).
+    expect(svc.select({ ...q(), mode: 'merge' })?.id).toBe(b.id);
     expect(svc.select({ ...q(), mode: 'dev' })?.id).toBe(b.id);
     expect(svc.choose({ ...q(), mode: 'dev' })?.reason).not.toContain('claude-c');
     // A design variant naming a: pinned, whatever its use.
-    expect(svc.choose({ ...q(), mode: 'design', names: ['claude-a'] })).toMatchObject({
+    expect(svc.choose({ ...q(), mode: 'dev', names: ['claude-a'] })).toMatchObject({
       account: { id: a.id },
       reason: 'claude-a: pinned by the design variant',
       strategy: 'order',
@@ -1489,5 +1437,61 @@ describe('limit-aware placement (VM-1655)', () => {
     svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.9, resetsAt: iso(NOW + H) }]);
     for (const cost of [5, 5, 5]) ended(acc.id, cost);
     expect(svc.select(q())?.id).toBe(acc.id);
+  });
+});
+
+describe('a limit learnt by one run is not undone by a sibling run (VM-1796, bug hunt VM-1721)', () => {
+  const H = 3_600_000;
+  const q = () => ({ provider: 'claude' as const, projectId: project.id, nodeId: 'n1', mode: 'dev' as const });
+  const hitLimit = (run: Run) => {
+    // Claude's 5 h limit: rate_limit_event rejected, no unifiedWindows, reset in 3 h.
+    const adapter = new ClaudeCodeAdapter({ now: () => new Date(clock) } as never);
+    const line = JSON.stringify({
+      type: 'rate_limit_event',
+      rate_limit_info: { status: 'rejected', resetsAt: (clock + 3 * H) / 1000, rateLimitType: 'five_hour' },
+    });
+    for (const ev of adapter.parse(line)) svc.observe(run, ev);
+  };
+
+  it("a sibling run's successful result (its turn ended before the limit) does not clear a fresh limit", () => {
+    const acc = vaultAccount('claude-a');
+    const a = runOf(acc.id);
+    const b = runOf(acc.id);
+    hitLimit(a);
+    expect(svc.load(acc.id).state).toBe('limited');
+    // 20 s later run B (a parallel dev run on the same account) ends its last turn: its result arrives ok.
+    clock += 20_000;
+    svc.observe(b, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(svc.load(acc.id).state).toBe('limited');
+    // The scheduler does not place the next run on the account.
+    expect(svc.select(q())).toBeUndefined();
+  });
+
+  it('a run that started after the limit, or the run that hit it, proves it gone', () => {
+    const acc = vaultAccount('claude-a');
+    const a = runOf(acc.id);
+    hitLimit(a);
+    clock += 60_000;
+    const later = runOf(acc.id);
+    mdb.repos.runs.update(later.id, { started_at: new Date(clock).toISOString() } as never);
+    svc.observe(later, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(svc.load(acc.id).state).toBe('ok');
+    // Limited again by run A; A's own later success clears it.
+    clock += 60_000;
+    hitLimit(a);
+    expect(svc.load(acc.id).state).toBe('limited');
+    svc.observe(a, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(svc.load(acc.id).state).toBe('ok');
+  });
+
+  it('after a restart no result clears a limit learnt before it; the reset still does', () => {
+    const acc = vaultAccount('claude-a');
+    const a = runOf(acc.id);
+    hitLimit(a);
+    const restarted = new AccountService({ db: mdb, repos: mdb.repos, vault, events, now: () => clock });
+    restarted.observe(a, { kind: 'result', ok: true, summary: 'done' } as never);
+    expect(restarted.load(acc.id).state).toBe('limited');
+    clock += 3 * H;
+    expect(restarted.load(acc.id).state).toBe('ok');
   });
 });

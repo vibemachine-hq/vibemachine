@@ -2,7 +2,9 @@
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 1`] = `
 "## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 3. Implement it with tests; its test strategy is its acceptance. Before each commit verify the minimum: typecheck
    (or build) the packages you touched, lint the changed files and run only the tests you added or changed, one test
@@ -24,14 +26,16 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
-6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
-   over what you have and end the run: a test pass verifies the cycle first."
+6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
+   hand over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 2`] = `
 "## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 3. Implement it with tests; its test strategy is its acceptance. Before each commit verify only what your change
    needs: typecheck, the tests covering your change (the files and packages you touched, never the whole suite) and
@@ -54,14 +58,16 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
-6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
-   over what you have and end the run: a test pass verifies the cycle first."
+6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
+   hand over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 3`] = `
 "## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 3. Implement it with tests; its test strategy is its acceptance. Before each commit verify only what your change
    needs: typecheck, the tests covering your change (the files and packages you touched, never the whole suite) and
@@ -84,9 +90,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
    Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
    A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
    \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
-6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
-   ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task, hand
-   over what you have and end the run: a test pass verifies the cycle first."
+6. Then take the next task with \`vibem next --start\` and repeat from step 2; a task whose dependencies are in review
+   is ready too. Finish only when \`vibem next\` has nothing for you. If it answers \`cycle_full\`, take no new task,
+   hand over what you have and end the run: a test pass verifies the cycle first."
 `;
 
 exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 4`] = `
@@ -94,10 +100,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 You verify the work of development runs; you do not build features.
 1. Check only the tasks you verify, no full suites: for each its acceptance, the tests covering its changed files,
    the e2e specs its handoff names plus the e2e tests its changes affect, and its own integration tests.
-2. Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`,
-   check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or
-   the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the
-   queue.
+2. Verify the tasks of the work cycle (at most 20, oldest first) in a loop: take a task with \`vibem next\`, check its
+   acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is
+   not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
@@ -106,8 +111,8 @@ You verify the work of development runs; you do not build features.
    this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
    (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
    Never leave a task in review with only "needs the owner/host" in the handoff.
-4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
-   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
+   holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
 5. You may add or fix tests; product code changes belong to development runs (file a task).
 6. End the loop only when \`vibem next\` has no task for you, the cycle's tasks are verified or rejected, or \`vibem
    next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the
@@ -122,6 +127,8 @@ each and look at it like a demanding user: overlapping or cut-off text, broken l
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.
 Check only the pages the tasks you verify changed, not the whole app.
+A task you verify that changed web UI code gets your own after shots (the dev run's screen names):
+\`vibem artifact add <file> --task <KEY> --shot test --width 1280|390 --screen <screen>\`.
 A project without a web UI skips these checks; say so in the run summary."
 `;
 
@@ -129,10 +136,9 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 "## This run
 You verify the work of development runs; you do not build features.
 1. Run the project's full test suites (unit, integration) and its quality gate with its default e2e selection.
-2. Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`,
-   check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or
-   the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the
-   queue.
+2. Verify the tasks of the work cycle (at most 20, oldest first) in a loop: take a task with \`vibem next\`, check its
+   acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is
+   not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
    Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
@@ -141,8 +147,8 @@ You verify the work of development runs; you do not build features.
    this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
    (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
    Never leave a task in review with only "needs the owner/host" in the handoff.
-4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
-   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
+   holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
 5. You may add or fix tests; product code changes belong to development runs (file a task).
 6. End the loop only when \`vibem next\` has no task for you, the cycle's tasks are verified or rejected, or \`vibem
    next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the
@@ -156,6 +162,8 @@ Checking an API is not testing a UI. Open each page in a real browser (Playwrigh
 each and look at it like a demanding user: overlapping or cut-off text, broken layout, unreadable elements, raw keys
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.
+A task you verify that changed web UI code gets your own after shots (the dev run's screen names):
+\`vibem artifact add <file> --task <KEY> --shot test --width 1280|390 --screen <screen>\`.
 A project without a web UI skips these checks; say so in the run summary."
 `;
 
@@ -169,7 +177,7 @@ it may be killed at any moment.
 ## Protocol
 - \`vibem\` talks to VibeMachine for this run (credentials are set; \`--json\` for machine-readable output):
   \`vibem next\` (your next task in this mode, with acceptance, handoff and answers), \`vibem task show <KEY>\`,
-  \`vibem task add "<title>" -d "<details>" --type bug --priority high\`, \`vibem handoff <KEY> "<text>"\`,
+  \`vibem task add "<title>" -d "<details>" --type bug --priority 1\`, \`vibem handoff <KEY> "<text>"\`,
   \`vibem assume <KEY> "<text>"\`, \`vibem memory search <words>\`, \`vibem memory add "<title>" --kind decision\`,
   \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`, \`vibem inbox mine\`,
   \`vibem artifact add <file> --task <KEY>\`.
@@ -240,7 +248,7 @@ You investigate and propose; you change no product code. This run works beside t
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).
 - A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
-- Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; past it
+- Your run may file a limited number of tasks (\`task_types.research.guards.tasks_created\`, 10 by default; past it
   \`vibem task add\` answers \`guard_exceeded\` and files nothing, the run goes on). Count your findings before you
   file any: if there are more, raise the limit once to exactly that number (at most \`self_raise_max\`, 50 by
   default) with \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a
@@ -260,13 +268,5 @@ You investigate and propose; you change no product code. This run works beside t
 
 Hand the task over with the proposal's path and the recommendation in two sentences, then \`vibem task review\`.
 Then take the next one with \`vibem next\`: at most 3 tasks in this run; finish when it has nothing for you.
-
-## Not allowed in this run
-Do not:
-- add new dependencies (package manifests, lock files); file a task instead
-- add or change database migrations
-- start Docker containers
-- call real AI provider APIs or CLIs; use the mock providers and recorded fixtures
-If the task needs one of them, write the handoff and ask with \`vibem ask\`.
 "
 `;

@@ -11,6 +11,7 @@ const LIMITS = {
   title: 200,
   description: 700,
   acceptance: 200,
+  verification: 1500,
   acceptanceItems: 12,
   handoff: 500,
   answer: 200,
@@ -95,6 +96,8 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
   const untrusted = t.untrusted === true;
   const title = untrusted ? '(untrusted external content, quoted below)' : cut(oneLine(t.title), LIMITS.title);
   lines.push(`${t.key} ${title} (${meta.join(' · ')})`);
+  // The atomic take (VM-1895): the task is this run's now, no `vibem task start` needed.
+  if (next.started === true) lines.push('started: in_progress, yours — work on it (no `vibem task start` needed).');
   if (t.attempts > 0) lines.push(`Attempt ${t.attempts + 1} of ${t.max_attempts}.`);
   if (untrusted) {
     lines.push(
@@ -112,6 +115,14 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
     if (t.acceptance.length > LIMITS.acceptanceItems) {
       lines.push(`- … ${t.acceptance.length - LIMITS.acceptanceItems} more`);
     }
+  }
+  // Extra checks on top of the standard verification (VM-1746).
+  if (t.verification?.trim()) {
+    lines.push(
+      '',
+      'Verification (also do these; report each in the handoff: done, or not possible and why):',
+      cut(t.verification.trim(), LIMITS.verification),
+    );
   }
   if (next.designs?.length) lines.push('', formatApprovedDesigns(next.designs));
   if (t.handoff?.trim()) lines.push('', `Handoff: ${cut(t.handoff, LIMITS.handoff)}`);
@@ -134,8 +145,11 @@ function formatTask(next: TaskNext, opts: { mode?: string }): string {
     t.description.trim().length > LIMITS.description ||
     (t.handoff?.trim().length ?? 0) > LIMITS.handoff ||
     t.acceptance.length > LIMITS.acceptanceItems ||
+    (t.verification?.trim().length ?? 0) > LIMITS.verification ||
     (next.notes_total ?? 0) > (next.notes?.length ?? 0) ||
     (next.notes ?? []).some((n) => n.text.trim().length > LIMITS.note);
   if (truncated) lines.push('', `(cut; full task: vibem task show ${t.key} --json)`);
+  // A dev run's first research or design task (VM-1839): the rules of that kind of work, in full.
+  if (next.rules?.trim()) lines.push('', next.rules.trim());
   return lines.join('\n');
 }

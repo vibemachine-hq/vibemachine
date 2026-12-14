@@ -32,11 +32,11 @@ export class MatrixChannel {
     this.adapter = deps.adapter?.facets?.notify ? deps.adapter : new MatrixIntegrationAdapter();
   }
 
-  /** Homeserver, token and room while the channel is on (`matrix` in channels, all three set, the secret readable). */
+  /** Homeserver, token and room while the channel is set up (all three set, the secret readable). */
   configured(): { homeserver: string; token: string; room: string; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
     const m = channelSettings(this.deps.repos, 'matrix');
-    if (!n.channels.includes('matrix') || !m.homeserver || !m.token_secret || !m.room) return null;
+    if (!m.homeserver || !m.token_secret || !m.room) return null;
     if (!this.deps.vault?.get(m.token_secret)) return null;
     try {
       const token = this.deps.vault.reveal(m.token_secret);

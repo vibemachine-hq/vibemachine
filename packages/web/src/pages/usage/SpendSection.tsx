@@ -273,7 +273,7 @@ function SpendCard({
                 return (
                   <tr key={g.key ?? '(none)'} className="border-b border-bd last:border-b-0" data-spend-group="">
                     <td className={`${TD} min-w-0`}>
-                      <div className="flex min-w-0 items-center gap-1.5 truncate" title={g.label}>
+                      <div className="flex min-w-0 items-center gap-1.5" title={g.label}>
                         {href ? (
                           <Link to={href} className="min-w-0 truncate hover:underline">
                             {name}
@@ -532,9 +532,14 @@ function TopRuns({ win, slug, project }: PeriodProps) {
             const base = p ? `/projects/${encodeURIComponent(p.slug)}` : null;
             const name = p ? (p.internal ? 'Controller' : p.name) : 'Deleted run';
             return (
-              <li key={g.key} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[13px]">
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <span className="flex min-w-0 items-center gap-2">
+              <li
+                key={g.key}
+                className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[13px] max-md:py-0"
+              >
+                {/* Phones: each line is 44 px tall, so the run link and the task, lane and account links under it keep
+                    their whole hit areas instead of covering each other (VM-1872). */}
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5 max-md:gap-0">
+                  <span className="flex min-w-0 items-center gap-2 max-md:min-h-11">
                     {c?.mode ? <ModePill mode={c.mode} /> : null}
                     {href ? (
                       <Link to={href} className="min-w-0 truncate hover:underline">
@@ -545,11 +550,11 @@ function TopRuns({ win, slug, project }: PeriodProps) {
                       <span className="min-w-0 truncate">{name}</span>
                     )}
                   </span>
-                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] text-tx3">
+                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] text-tx3 max-md:min-h-11 max-md:gap-x-4">
                     {c?.task && base ? (
                       <Link
                         to={`${base}/board?task=${encodeURIComponent(c.task.key)}`}
-                        className="font-mono hover:underline"
+                        className={`font-mono ${META_LINK}`}
                       >
                         {c.task.key}
                         {c.tasks && c.tasks > 1 ? ` +${c.tasks - 1}` : ''}
@@ -558,13 +563,13 @@ function TopRuns({ win, slug, project }: PeriodProps) {
                     {c?.lane && base ? (
                       <Link
                         to={`${base}/board?view=lanes&lane=${encodeURIComponent(c.lane.key)}`}
-                        className="hover:underline"
+                        className={META_LINK}
                       >
                         lane {c.lane.key}
                       </Link>
                     ) : null}
                     {c?.account ? (
-                      <Link to="/integrations/ai" className="hover:underline">
+                      <Link to="/integrations/ai" className={META_LINK}>
                         {c.account.name}
                       </Link>
                     ) : null}
@@ -589,5 +594,8 @@ function TopRuns({ win, slug, project }: PeriodProps) {
 }
 
 const TH = 'px-3 py-2 text-left text-[12px] font-medium text-tx3';
-const TD = 'px-3 py-2 align-middle';
+// Phones: 44 px rows, so each row's link keeps its whole VM-367 hit area (VM-1872).
+const TD = 'px-3 py-2 align-middle max-md:py-3.5';
 const NUM = 'text-right font-mono tabular-nums';
+/** The task, lane and account links under a top run: a whole 44 px line each on phones, also once the line wraps. */
+const META_LINK = 'hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center';

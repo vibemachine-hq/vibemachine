@@ -126,12 +126,28 @@ const LINE_MARKERS = /^([ \t]*…?[\uE000\uE001]?)[ \t]*(?:#{1,6}|>|[-*+]|\d{1,3
 
 /** Snippet text without Markdown block markers, so memory snippets read as plain text. */
 export function plainMarkdown(snippet: string): string {
-  // `[label](/inbox?item=…)` reads as its label (VM-572: phone snippets showed the raw link target).
-  return snippet.replace(LINE_MARKERS, '$1').replace(/\[([^\]\n]*)\]\([^()\s]*\)/g, '$1');
+  return (
+    snippet
+      .replace(LINE_MARKERS, '$1')
+      // `[label](/inbox?item=…)` reads as its label (VM-572: phone snippets showed the raw link target); a link the
+      // snippet cuts inside its target (`[label](/projects/sy…`) too, its cut kept as `…` (VM-1823).
+      .replace(/\[([^\]\n]*)\]\(([^()\s]*)(\)|$)/g, (_, label: string, target: string, close: string) =>
+        close ? label : `${label}${target.endsWith('…') ? '…' : ''}`,
+      )
+      // The snippet starts inside a link (`…export](/projects/x)`): the target goes, the label's text stays.
+      .replace(/\]\([^()\s]*\)/g, '')
+      // It ends inside the label (`… [milestone M1 do…`): the opening bracket goes.
+      .replace(/\[(?=[^\]\n]*$)/, '')
+  );
 }
 
 /** A Markdown bold pair (`**text**`, no space inside the markers); hit delimiters count as text. */
 const BOLD = /\*\*(?=[^\s*])([^*]*?[^\s*])\*\*/g;
+/**
+ * The half of a bold pair the snippet cut off (VM-1823): a closing `**` glued to the end of a word (`…done** (1)`) or
+ * an opening one glued to the start of one. Globs (`src/**`) and spaced asterisks (`2 ** 3`) are not markers.
+ */
+const CUT_BOLD = /(?<=[^\s*/])\*\*(?=[\s.,;:!?)\]\uE000\uE001]|$)|(?<=^|[\s([…\uE000\uE001])\*\*(?=[^\s*/])/g;
 
 export interface SnippetPart {
   text: string;
@@ -140,8 +156,8 @@ export interface SnippetPart {
 
 /**
  * Splits an API snippet (each hit between U+E000 and U+E001, task VM-359) into plain and marked parts. Markdown
- * `**bold**` of the content is never a hit: its paired markers are dropped and the text shown plain (a pair cut off by
- * the snippet keeps its `**`). Rendered as React text nodes, so nothing in the snippet is ever interpreted as HTML; an
+ * `**bold**` of the content is never a hit: its paired markers are dropped and the text shown plain, and so is the half
+ * of a pair the snippet cut off (VM-1823). Rendered as React text nodes, so nothing in the snippet is ever interpreted as HTML; an
  * unclosed or stray delimiter is dropped and its text kept plain.
  */
 export function splitHighlights(snippet: string): SnippetPart[] {
@@ -152,7 +168,7 @@ export function splitHighlights(snippet: string): SnippetPart[] {
     if (last && last.mark === mark) last.text += text;
     else parts.push({ text, mark });
   };
-  let rest = plainMarkdown(snippet).replace(BOLD, '$1');
+  let rest = plainMarkdown(snippet).replace(BOLD, '$1').replace(CUT_BOLD, '');
   while (rest) {
     const open = rest.indexOf(SEARCH_MARK_START);
     const close = open < 0 ? -1 : rest.indexOf(SEARCH_MARK_END, open + 1);

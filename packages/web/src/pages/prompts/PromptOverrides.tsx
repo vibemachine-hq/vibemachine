@@ -5,7 +5,7 @@
  * follows it again), else "Delete" (the project then runs without it). Both confirmed, `DELETE /projects/:id/prompts/:name`.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Project, Prompt } from '@vibem/shared';
+import { ruleModeOf, type Project, type Prompt } from '@vibem/shared';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
@@ -27,17 +27,20 @@ export interface PromptOverride {
 /** The project's own prompts (scope `project`) by name, each with whether a global prompt of that name exists. */
 export function overridesOf(project: readonly Prompt[], global: readonly Prompt[] | undefined): PromptOverride[] {
   const globals = new Set((global ?? []).map((p) => p.name));
-  return project
-    .filter((p) => p.scope === 'project')
-    .map((p) => ({
-      name: p.name,
-      version: p.version,
-      updated_at: p.updated_at,
-      agent_editable: p.agent_editable,
-      hasGlobal: globals.has(p.name),
-      builderMode: (BUILDER_MODES as readonly string[]).includes(p.name),
-    }))
-    .sort((a, b) => a.name.localeCompare(b.name));
+  return (
+    project
+      // Rules (VM-1735) have their own section.
+      .filter((p) => p.scope === 'project' && ruleModeOf(p.name) === undefined)
+      .map((p) => ({
+        name: p.name,
+        version: p.version,
+        updated_at: p.updated_at,
+        agent_editable: p.agent_editable,
+        hasGlobal: globals.has(p.name),
+        builderMode: (BUILDER_MODES as readonly string[]).includes(p.name),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  );
 }
 
 export const promptsKey = (projectId: string) => ['prompts', 'project', projectId] as const;

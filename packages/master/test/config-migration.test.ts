@@ -2,7 +2,7 @@
 // as a new version with `config.migrated` and one notice per layer naming each change (idempotent); patches with old
 // keys are applied as their mapping and answer `deprecated`.
 import { readFileSync } from 'node:fs';
-import { resolveConfig, type ConfigDocument } from '@vibem/shared';
+import { pinsOfKind, resolveConfig, type ConfigDocument } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -10,6 +10,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { sweepConfigLayers } from '../src/config/migrate.js';
 import type { MasterDatabase } from '../src/db/index.js';
+import { agentPolicy, desiredPackages } from '../src/packages/service.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
 import { memoryDb } from './db.js';
@@ -32,7 +33,9 @@ describe('sweepConfigLayers (VM-1601)', () => {
     const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     db.repos.projects.update(shop.id, { config_overrides: OLD_PROJECT } as never);
     const clean = db.repos.projects.create({ slug: 'clean', name: 'Clean' });
-    db.repos.projects.update(clean.id, { config_overrides: { modes: { dev: { effort: 'high' } } } } as never);
+    db.repos.projects.update(clean.id, {
+      config_overrides: { models: { dev: { claude: { effort: 'high' } } } },
+    } as never);
     const cleanVersion = db.repos.projects.get(clean.id)!.version;
     const globalVersion = db.repos.config.get()!.version;
     const deps = { repos: db.repos, events: bus, transaction: db.transaction, now: () => Date.now() };
@@ -52,7 +55,7 @@ describe('sweepConfigLayers (VM-1601)', () => {
     ]);
     // New versions with the history entry; the clean project is untouched.
     expect(db.repos.config.get()).toMatchObject({
-      data: { cycle: { size: 20 } },
+      data: {},
       version: globalVersion + 1,
     });
     expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
@@ -64,8 +67,14 @@ describe('sweepConfigLayers (VM-1601)', () => {
     expect(notices).toHaveLength(2);
     const global = notices.find((n) => n.project_id === null)!;
     expect(global).toMatchObject({ urgency: 'low', title: 'Settings of the global config were migrated (3 changes)' });
-    expect(global.context).toContain('- `alternation.review_gate` false dropped: dev runs always stop at a full cycle');
+    expect(global.context).toContain(
+      '- `alternation.review_gate` false dropped: the review gate is gone; `workflow.mode` decides when test runs start',
+    );
     expect(global.context).toContain('- `runs.background_hold_minutes` 20 dropped: now fixed at 10');
+    // `cycle.size`, which the threshold had become, is gone too (VM-1786).
+    expect(global.context).toContain(
+      '- `alternation.test_review_threshold` 20 dropped: the cycle size is gone: `workflow.mode` decides',
+    );
     const project = notices.find((n) => n.project_id === shop.id)!;
     expect(project.title).toBe('Settings of project Shop were migrated (3 changes)');
     expect(project.context).toContain(
@@ -122,10 +131,10 @@ describe('sweepConfigLayers (VM-1601)', () => {
       'alternation.test_review_threshold',
       'alternation.test_max_hours',
     ]);
-    // vibe-machine's layer (VM-1606): size 20, max_hours 2; the per-run task caps are gone.
+    // vibe-machine's layer (VM-1606): max_hours 2; the per-run task caps and the cycle size (VM-1786) are gone.
     expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
       prompt_builder: { dev: { verification: 'targeted' }, test: { verification: 'full' } },
-      cycle: { size: 20, max_hours: 2 },
+      cycle: { max_hours: 2 },
     });
     const [notice] = db.repos.inbox.list({ type: 'notice' });
     expect(notice!.context).toContain(
@@ -139,7 +148,7 @@ describe('sweepConfigLayers (VM-1601)', () => {
 describe('Settings v2: only differences are stored (VM-1683)', () => {
   it('a group set the same for every mode becomes its default once, with a notice; the effective config is unchanged', () => {
     const db = memoryDb();
-    const all = (v: unknown) => Object.fromEntries(['dev', 'test', 'merge', 'research', 'design'].map((m) => [m, v]));
+    const all = (v: unknown) => Object.fromEntries(['dev', 'test', 'merge'].map((m) => [m, v]));
     db.repos.config.put({ run_as: all('root'), network: all({ policy: 'none' }), runtime: { dev: 'host' } } as never);
     const before = resolveConfig({ global: db.repos.config.get()!.data as never }).config;
     const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
@@ -164,20 +173,34 @@ describe('Settings v2: only differences are stored (VM-1683)', () => {
   });
 });
 
-describe('parallel.max_lanes → parallel.dev_runs (VM-1642)', () => {
-  it('a project layer with max_lanes keeps its value as dev_runs and its notice names the change', () => {
+describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
+  it("vibe-machine's layer (dev_runs 4, 2 test sessions, cycle 30 / 2 h) ends up in parallel with both kept, and its notice names each change", () => {
     const db = memoryDb();
     const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
-    db.repos.projects.update(vm.id, { config_overrides: { parallel: { max_lanes: 8, tests: 'beside_dev' } } } as never);
+    // The project layer as stored on 2026-12-13 (`vibem config get`), plus the old tests key.
+    db.repos.projects.update(vm.id, {
+      config_overrides: {
+        parallel: { dev_runs: 4, tests: 'beside_dev', test_sessions: 2 },
+        cycle: { size: 30, max_hours: 2 },
+      },
+    } as never);
     const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
     expect(sweep().flatMap((l) => l.changes.map((c) => [c.key, c.use]))).toEqual([
-      ['parallel.max_lanes', 'parallel.dev_runs'],
+      ['cycle.size', 'workflow.mode'],
+      ['parallel.dev_runs', 'workflow.mode'],
+      ['parallel.dev_runs', 'workflow.max_dev_runs'],
+      ['parallel.test_sessions', 'workflow.max_merge_test_runs'],
+      ['parallel.tests', 'workflow.mode'],
     ]);
-    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({ parallel: { dev_runs: 8, tests: 'beside_dev' } });
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      cycle: { max_hours: 2 },
+      workflow: { mode: 'parallel', max_dev_runs: 4, max_merge_test_runs: 2 },
+    });
     const [notice] = db.repos.inbox.list({ type: 'notice' });
-    expect(notice!.context).toContain(
-      '- `parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
-    );
+    expect(notice!.context).toMatch(/`parallel.dev_runs` 4 → `workflow.mode` .*parallel/);
+    expect(notice!.context).toContain('`parallel.test_sessions` 2 → `workflow.max_merge_test_runs` 2');
+    expect(notice!.context).toMatch(/`parallel.tests` .*beside_dev.* dropped: `workflow.mode` decides it/);
+    expect(notice!.context).toContain('`cycle.size` 30 dropped: the cycle size is gone: `workflow.mode` decides');
     expect(sweep()).toEqual([]);
     db.close();
   });
@@ -213,7 +236,7 @@ describe('at master start and in patches (VM-1601)', () => {
   };
 
   it('the start sweeps stored layers', () => {
-    expect(db.repos.config.get()!.data).toEqual({ cycle: { size: 20 } });
+    expect(db.repos.config.get()!.data).toEqual({});
     expect(db.repos.projects.get(shopId)!.config_overrides).toEqual({ failures: { auto_diagnose: 'notify' } });
     expect(db.repos.events.list({ type: 'config.migrated' })).toHaveLength(2);
   });
@@ -226,14 +249,13 @@ describe('at master start and in patches (VM-1601)', () => {
     expect(r.status, JSON.stringify(r.body)).toBe(200);
     expect(r.body.data).toEqual({
       failures: { auto_diagnose: 'notify' },
-      cycle: { size: 3 },
       modes: { dev: { max_run_minutes: 60 } },
     });
     expect(r.body.deprecated).toEqual([
       {
         key: 'alternation.review_gate',
         use: null,
-        note: '`alternation.review_gate` false dropped: dev runs always stop at a full cycle',
+        note: '`alternation.review_gate` false dropped: the review gate is gone; `workflow.mode` decides when test runs start',
       },
       {
         key: 'modes.dev.warn_before_minutes',
@@ -242,8 +264,8 @@ describe('at master start and in patches (VM-1601)', () => {
       },
       {
         key: 'alternation.test_review_threshold',
-        use: 'cycle.size',
-        note: '`alternation.test_review_threshold` 3 → `cycle.size` (the tasks one cycle holds and one test pass verifies)',
+        use: 'workflow.mode',
+        note: expect.stringMatching(/^`alternation.test_review_threshold` 3 dropped: the cycle size is gone: /),
       },
     ]);
     const g = await patch('/config', { schedule: { mode_windows: { dev: ['09:00-17:00'] } } });
@@ -251,7 +273,7 @@ describe('at master start and in patches (VM-1601)', () => {
     expect(g.body.deprecated).toEqual([
       expect.objectContaining({ key: 'schedule.mode_windows.dev', use: 'schedule.work_windows' }),
     ]);
-    expect(g.body.data).toEqual({ cycle: { size: 20 } });
+    expect(g.body.data).toEqual({});
     // Only old keys: nothing changes, still answered. A patch without them has no `deprecated`.
     const plain = await patch('/projects/shop/config', { cycle: { max_hours: 2 } });
     expect(plain.status).toBe(200);
@@ -351,5 +373,131 @@ describe('built-in model rules removed (VM-1674, migration 0138)', () => {
       expect(notices(db)).toEqual([]);
       db.close();
     }
+  });
+});
+
+describe('skills.controller without the built-in file-bug (VM-1733)', () => {
+  const OLD = [
+    'roadmap-planning',
+    'project-config',
+    'inbox-triage',
+    'troubleshoot-runs',
+    'file-bug',
+    'pipeline-planning',
+    'chat-files',
+  ];
+  const NEW = OLD.filter((n) => n !== 'file-bug');
+  const fileBug = (db: MasterDatabase, projectId: string | null) =>
+    db.repos.skills.create({
+      project_id: projectId,
+      name: 'file-bug',
+      description: 'File a VibeMachine bug',
+      content: '---\nname: file-bug\ndescription: File a VibeMachine bug\n---\n',
+      files: {},
+    });
+
+  it('a list equal to the old default loses file-bug with a notice; explicit lists stay; it runs once', () => {
+    const db = memoryDb();
+    db.repos.config.put({ skills: { controller: OLD, dev: ['vibem-protocol'] } } as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const own = ['roadmap-planning', 'file-bug'];
+    db.repos.projects.update(shop.id, { config_overrides: { skills: { controller: own } } } as never);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(sweep().map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([['global', ['skills.controller']]]);
+    expect(db.repos.config.get()!.data).toEqual({ skills: { controller: NEW, dev: ['vibem-protocol'] } });
+    expect(resolveConfig({}).config.skills.controller).toEqual(NEW);
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ skills: { controller: own } });
+    const [notice] = db.repos.inbox.list({ type: 'notice' });
+    expect(notice!.context).toContain('the built-in skill `file-bug` was removed from VibeMachine (VM-1733)');
+    expect(sweep()).toEqual([]);
+    db.close();
+  });
+
+  it('a custom file-bug skill keeps the pinned list (global skill for every layer, a project skill for its project)', () => {
+    const db = memoryDb();
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const other = db.repos.projects.create({ slug: 'other', name: 'Other' });
+    for (const p of [shop, other]) {
+      db.repos.projects.update(p.id, { config_overrides: { skills: { controller: OLD } } } as never);
+    }
+    fileBug(db, shop.id);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(sweep().map((l) => l.project_id)).toEqual([other.id]);
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({ skills: { controller: OLD } });
+
+    // The owner's instance: a custom global skill and the pinned global list.
+    const db2 = memoryDb();
+    db2.repos.config.put({ skills: { controller: OLD } } as never);
+    fileBug(db2, null);
+    expect(sweepConfigLayers({ repos: db2.repos, transaction: db2.transaction, now: () => Date.now() })).toEqual([]);
+    expect(db2.repos.config.get()!.data).toEqual({ skills: { controller: OLD } });
+    db.close();
+    db2.close();
+  });
+});
+
+describe('one agent policy and one pin list (VM-1732)', () => {
+  const C1 = '1'.repeat(40); // nixpkgs commits
+  const C2 = '2'.repeat(40);
+  // vibe-machine's layers (its legacy package list and the docker-client custom entry) plus a pin and a policy of
+  // each older kind.
+  const GLOBAL = {
+    tools: {
+      custom: { 'docker-client': { attr: 'docker-client', category: 'containers', description: 'Docker CLI' } },
+      pins: { claude: '2.1.325' },
+    },
+    packages: { pins: { ripgrep: C1 }, shared: ['ripgrep'] },
+  };
+  const PROJECT = {
+    packages: { project: ['docker-client', 'crane', 'gdb'], pins: { gdb: C2 }, agent_policy: 'ask' },
+  };
+
+  it("vibe-machine's runs get the same tools and packages after the sweep, and each layer gets a notice", () => {
+    const db = memoryDb();
+    db.repos.config.put(GLOBAL as never);
+    const vm = db.repos.projects.create({ slug: 'vibe-machine', name: 'VibeMachine' });
+    db.repos.projects.update(vm.id, { config_overrides: PROJECT } as never);
+    const what = () => {
+      const project = db.repos.projects.get(vm.id)!;
+      const eff = resolveConfig({
+        global: db.repos.config.get()!.data as never,
+        project: project.config_overrides as never,
+      }).config;
+      return {
+        profiles: desiredPackages(db.repos).profiles.map((p) => ({ ...p, attrs: [...p.attrs].sort() })),
+        policy: agentPolicy(db.repos, project),
+        toolVersions: pinsOfKind(eff.tools.pins, 'version'),
+      };
+    };
+    const before = what();
+    expect(before).toEqual({
+      profiles: [
+        { scope: 'shared', attrs: [`ripgrep@${C1}`] },
+        { scope: 'project', project_id: vm.id, attrs: ['crane', 'docker-client', `gdb@${C2}`] },
+      ],
+      policy: 'ask',
+      toolVersions: { claude: '2.1.325' },
+    });
+    const swept = sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(swept.map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([
+      ['global', ['packages.pins']],
+      ['project', ['packages.agent_policy', 'packages.pins']],
+    ]);
+    expect(db.repos.config.get()!.data).toEqual({
+      tools: { ...GLOBAL.tools, pins: { claude: '2.1.325', ripgrep: C1 } },
+      packages: { shared: ['ripgrep'] },
+    });
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      packages: { project: ['docker-client', 'crane', 'gdb'] },
+      tools: { agent_policy: 'ask', pins: { gdb: C2 } },
+    });
+    expect(what()).toEqual(before);
+    expect(
+      db.repos.inbox
+        .list({ type: 'notice' })
+        .map((i) => i.context)
+        .join('\n'),
+    ).toContain('`packages.agent_policy` ask → `tools.agent_policy`');
+    db.close();
   });
 });

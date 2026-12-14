@@ -54,7 +54,7 @@ describe('show commands: --fields and --field (task VM-808)', () => {
     // Unknown field: usage error (exit 2) naming the valid fields.
     const bad = await vibem(['task', 'show', t.key, '--field', 'stauts']);
     expect(bad.code).toBe(2);
-    expect(bad.err.join('\n')).toMatch(/unknown field stauts; valid fields: .*\bstatus\b/);
+    expect(bad.err.join('\n')).toMatch(/unknown field stauts \(did you mean status\?\); valid fields: .*\bstatus\b/);
     expect(bad.out).toEqual([]);
     const both = await vibem(['task', 'show', t.key, '--field', 'key', '--fields', 'key']);
     expect(both.code).toBe(2);
@@ -79,22 +79,22 @@ describe('show commands: --fields and --field (task VM-808)', () => {
     ]);
     const bad = await vibem(['run', 'show', run.id, '--fields', 'mode,nope']);
     expect(bad.code).toBe(2);
-    expect(bad.err.join('\n')).toMatch(/unknown field nope; valid fields: .*\bmode\b/);
+    expect(bad.err.join('\n')).toMatch(/unknown field nope( \(did you mean [^)]*\))?; valid fields: .*\bmode\b/);
   });
 
   it('config get: --field value / --raw print the bare value of the path; dotted --field paths', async () => {
     expect((await vibem(['project', 'new', 'Fields Config'])).code).toBe(0);
     const p = ['-p', 'fields-config'];
-    expect(
-      (await vibem(['config', 'set', 'prompt_builder.test.extra', 'Check the "UI".\nThen merge.', ...p])).code,
-    ).toBe(0);
+    expect((await vibem(['config', 'set', 'controllers.danger_host_rules', 'docs/"HOST" RULES.md', ...p])).code).toBe(
+      0,
+    );
     expect((await vibem(['config', 'set', 'cluster.max_parallel_runs', '2', ...p])).code).toBe(0);
 
-    const raw = await vibem(['config', 'get', 'prompt_builder.test.extra', '--field', 'value', ...p]);
+    const raw = await vibem(['config', 'get', 'controllers.danger_host_rules', '--field', 'value', ...p]);
     expect(raw.code, raw.err.join('\n')).toBe(0);
-    expect(raw.out).toEqual(['Check the "UI".\nThen merge.']);
-    expect((await vibem(['config', 'get', 'prompt_builder.test.extra', '--raw', ...p])).out).toEqual([
-      'Check the "UI".\nThen merge.',
+    expect(raw.out).toEqual(['docs/"HOST" RULES.md']);
+    expect((await vibem(['config', 'get', 'controllers.danger_host_rules', '--raw', ...p])).out).toEqual([
+      'docs/"HOST" RULES.md',
     ]);
     expect((await vibem(['config', 'get', 'cluster.max_parallel_runs', '--raw', ...p])).out).toEqual(['2']);
     // An object path: JSON.
@@ -102,8 +102,8 @@ describe('show commands: --fields and --field (task VM-808)', () => {
       max_parallel_runs: 2,
     });
     // The same through a dotted --field into the document; --fields mixes document fields and the value.
-    expect((await vibem(['config', 'get', '--field', 'data.prompt_builder.test.extra', ...p])).out).toEqual([
-      'Check the "UI".\nThen merge.',
+    expect((await vibem(['config', 'get', '--field', 'data.controllers.danger_host_rules', ...p])).out).toEqual([
+      'docs/"HOST" RULES.md',
     ]);
     expect((await vibem(['config', 'get', 'cluster.max_parallel_runs', '--fields', 'layer,value', ...p])).out).toEqual([
       'project  2',

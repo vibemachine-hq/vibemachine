@@ -27,7 +27,19 @@ import {
   NOTIFY_CHANNELS_MIGRATION_ID,
 } from '../integrations/notify-channels-migration.js';
 import { migrateRegistry, registryMigrationNeeded, REGISTRY_MIGRATION_ID } from '../integrations/registry-migration.js';
+import {
+  migrateRemovedProviders,
+  removedProvidersNeeded,
+  REMOVED_PROVIDERS_MIGRATION_ID,
+} from '../integrations/removed-providers-migration.js';
+import {
+  AI_RUN_MODES_MIGRATION_ID,
+  aiRunModesNeeded,
+  migrateAiRunModes,
+} from '../integrations/ai-run-modes-migration.js';
+import { MCP_MODES_MIGRATION_ID, mcpModesNeeded, migrateMcpModes } from '../integrations/mcp-modes-migration.js';
 import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
+import { migrateRules, rulesMigrationNeeded, RULES_MIGRATION_ID } from '../prompts/rules-migration.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -130,6 +142,56 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: registryMigrationNeeded,
     up: (db) => {
       migrateRegistry(db);
+    },
+  },
+  {
+    // VM-1726: Gemini and OpenRouter are gone. Their accounts and integration rows are deleted (run history stays),
+    // their names leave the stored account and ai role lists, and the owner gets a notice; the config sweep then
+    // drops the settings that name the providers with its own notice.
+    id: REMOVED_PROVIDERS_MIGRATION_ID,
+    title: 'Gemini and OpenRouter accounts and integrations are removed',
+    infrastructure: true,
+    tables: ['accounts', 'integrations', 'integration_legacy_state', 'config', 'projects'],
+    needed: removedProvidersNeeded,
+    up: (db) => {
+      migrateRemovedProviders(db);
+    },
+  },
+  {
+    // VM-1735 (SPEC §6.3.2): the additional instructions (`prompt_builder.extra`, `prompt_builder.<mode>.extra`) of every
+    // stored layer move into that layer's versioned rules prompts (`rules`, `rules.<mode>`) with one notice. Reads the
+    // raw stored layers, so it runs before the app (and its config sweep, which would drop the keys) starts.
+    id: RULES_MIGRATION_ID,
+    title: 'Additional instructions of the prompt builder move to the Rules page',
+    infrastructure: false,
+    tables: ['prompts', 'prompt_versions', 'config', 'projects'],
+    needed: rulesMigrationNeeded,
+    up: (db) => {
+      migrateRules(db);
+    },
+  },
+  {
+    // VM-1903: research and design tasks run as dev runs (VM-1839/1840), so the "MCP for agents" modes of every
+    // integration row lose `research`/`design` in favour of `dev`, with one notice naming the changed integrations.
+    id: MCP_MODES_MIGRATION_ID,
+    title: 'MCP for agents: the research and design run modes of integrations become dev',
+    infrastructure: false,
+    tables: ['integrations'],
+    needed: mcpModesNeeded,
+    up: (db) => {
+      migrateMcpModes(db);
+    },
+  },
+  {
+    // VM-1904: research and design tasks run as dev runs (VM-1839/1840), so the owner-only `run_modes` of ai
+    // integrations lose `research`/`design` in favour of `dev`, with one notice naming the changed integrations.
+    id: AI_RUN_MODES_MIGRATION_ID,
+    title: 'AI integrations: the research and design run modes become dev',
+    infrastructure: false,
+    tables: ['integrations'],
+    needed: aiRunModesNeeded,
+    up: (db) => {
+      migrateAiRunModes(db);
     },
   },
 ];

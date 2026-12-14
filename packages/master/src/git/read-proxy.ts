@@ -922,6 +922,11 @@ export async function forwardUploadPack(
         const status = ures.statusCode === 401 ? 502 : (ures.statusCode ?? 502);
         const chunks: Buffer[] = [];
         let size = 0;
+        // Down counts what goes to the client (VM-1797): a cut try's spooled bytes are dropped, never sent.
+        const sent = (n: number) => {
+          watch.view.wrote(n);
+          slot?.bytes('down', n);
+        };
         const onData = (chunk: Buffer) => {
           chunks.push(chunk);
           size += chunk.length;
@@ -934,16 +939,13 @@ export async function forwardUploadPack(
           ures.off('data', onData);
           res.writeHead(status, out);
           for (const c of chunks.splice(0)) {
-            watch.view.wrote(c.length);
+            sent(c.length);
             res.write(c);
           }
-          ures.on('data', (chunk: Buffer) => watch.view.wrote(chunk.length));
+          ures.on('data', (chunk: Buffer) => sent(chunk.length));
           ures.pipe(res);
         };
-        ures.on('data', (chunk: Buffer) => {
-          slot?.bytes('down', chunk.length);
-          watch.view.read(chunk.length);
-        });
+        ures.on('data', (chunk: Buffer) => watch.view.read(chunk.length));
         ures.on('data', onData);
         timer = setTimeout(startStreaming, Math.max(0, deadline - Date.now()));
         timer.unref?.();
@@ -955,7 +957,7 @@ export async function forwardUploadPack(
           watch.stop();
           if (!streaming) {
             const body = Buffer.concat(chunks);
-            watch.view.wrote(body.length);
+            sent(body.length);
             res.writeHead(status, { ...out, 'content-length': String(body.length) });
             res.end(body);
           }

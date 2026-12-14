@@ -14,12 +14,18 @@ import { remoteName } from './provider-sync.js';
 export const WORKFLOW_RUN_EVENT = 'git.workflow_run';
 /** How often waiting `ci:` follow-ups poll the host (the acceptance: within ~5 min without a webhook). */
 export const CI_POLL_MS = 2.5 * 60_000;
+/**
+ * How far back a project with a `ci` pipeline trigger is polled (VM-1845): runs completed since the pipeline's last
+ * change, at most this long ago — a master that was down that long misses older runs (the trigger's cron fallback).
+ */
+export const CI_TRIGGER_LOOKBACK_MS = 6 * 3_600_000;
 
 export interface CiWorkflowRunsDeps {
-  repos: Pick<Repositories, 'repos' | 'events' | 'chatRequests' | 'runs'>;
+  repos: Pick<Repositories, 'repos' | 'events' | 'chatRequests' | 'runs'> & Partial<Pick<Repositories, 'pipelines'>>;
   events?: Pick<EventBus, 'publish'>;
   gitFor: Pick<ProjectGit, 'forProject'>;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  now?: () => number;
 }
 
 /** The stored data of a `git.workflow_run` event. */
@@ -101,15 +107,17 @@ export class CiWorkflowRuns {
     return null;
   }
 
-  /** Publishes a completed run once (a run already recorded for the project is skipped); returns whether it did. */
+  /**
+   * Publishes a completed run once (a run already recorded for the project is skipped); returns whether it did. A run
+   * recorded without its workflow file (by a master before VM-1710) is recorded again once the host reports the file
+   * (VM-1791): events are not edited, and `ci:<file>` follow-ups match only a stored file.
+   */
   record(repo: Pick<Repo, 'id' | 'name' | 'project_id'>, run: WorkflowRunInfo, source: 'webhook' | 'poll'): boolean {
-    const seen = this.deps.repos.events
+    const stored = this.deps.repos.events
       .list({ type: WORKFLOW_RUN_EVENT, project_id: repo.project_id, limit: 500 })
-      .some((e) => {
-        const d = e.data as Partial<WorkflowRunEventData> | null;
-        return d?.host_run_id === run.id && d.repo_id === repo.id;
-      });
-    if (seen) return false;
+      .map((e) => e.data as Partial<WorkflowRunEventData> | null)
+      .filter((d) => d?.host_run_id === run.id && d.repo_id === repo.id);
+    if (stored.length && (!run.file || stored.some((d) => d?.workflow_file))) return false;
     const data: WorkflowRunEventData = {
       repo_id: repo.id,
       repo: repo.name,
@@ -152,8 +160,9 @@ export class CiWorkflowRuns {
   /**
    * Polls the host for every waiting `ci:` follow-up (once per project, repo and branch): completed runs since the
    * follow-up was set are recorded — also ones queued or running when it was set (VM-1710) — and, for a follow-up
-   * pinned to one run, since a day earlier; the follow-ups' own check then fires them. Returns how many runs were
-   * recorded.
+   * pinned to one run, since a day earlier; the follow-ups' own check then fires them. Also for every enabled project
+   * pipeline with a `ci` trigger (VM-1845): runs since its last change, at most {@link CI_TRIGGER_LOOKBACK_MS} ago; the
+   * pipelines' event consumer then starts them. Returns how many runs were recorded.
    */
   async poll(): Promise<number> {
     if (this.polling) return 0;
@@ -170,6 +179,17 @@ export class CiWorkflowRuns {
         const prev = wanted.get(key);
         const since = w.ci_run ? new Date(Date.parse(req.created_at) - 86_400_000).toISOString() : req.created_at;
         if (!prev || since < prev.since) wanted.set(key, { projectId, branch: w.branch, since });
+      }
+      const earliest = new Date((this.deps.now ?? Date.now)() - CI_TRIGGER_LOOKBACK_MS).toISOString();
+      for (const p of this.deps.repos.pipelines?.list() ?? []) {
+        if (!p.enabled || !p.project_id) continue;
+        for (const t of p.triggers) {
+          if (t.type !== 'ci') continue;
+          const key = `${p.project_id} ${t.branch ?? ''}`;
+          const prev = wanted.get(key);
+          const since = p.updated_at > earliest ? p.updated_at : earliest;
+          if (!prev || since < prev.since) wanted.set(key, { projectId: p.project_id, branch: t.branch, since });
+        }
       }
       for (const { projectId, branch, since } of wanted.values()) {
         const git = this.deps.gitFor.forProject(projectId);

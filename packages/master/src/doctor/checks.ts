@@ -24,6 +24,11 @@ export interface DoctorDeps {
   dataDir: string | null;
   /** The backup directory (config `backups.path`, task VM-6); default `<data dir>/backups`. */
   backupsDir?: () => string;
+  /**
+   * Hours between scheduled backups (config `backups.interval_hours`, null = off) and the owner's setup time (null
+   * before setup): a master younger than its first backup interval has no backup to miss yet (VM-1854).
+   */
+  backupSchedule?: () => { interval_hours: number | null; setup_at: string | null };
   /** The database file (`VIBEM_DB_PATH`, default `<data dir>/vibemachine.db`; null for an in-memory database). */
   dbPath?: string | null;
   fs?: DoctorFs;
@@ -67,6 +72,7 @@ export interface DoctorCheckDef {
 
 const GB = 1024 ** 3;
 const DAY = 86_400_000;
+const HOUR = 3_600_000;
 
 /** Free space below which the data disk warns / fails (fraction of the filesystem, and absolute). */
 export const DISK_WARN = { fraction: 0.15, bytes: 5 * GB };
@@ -184,7 +190,7 @@ const disk: DoctorCheckDef = {
 const backups: DoctorCheckDef = {
   id: 'backups',
   title: 'Backups',
-  run: ({ dataDir, backupsDir, fs, now }) => {
+  run: ({ dataDir, backupsDir, backupSchedule, fs, now }) => {
     if (!dataDir || !fs) return [];
     const dir = backupsDir?.() ?? `${dataDir}/backups`;
     // Full backups (task VM-6) and the database copies taken before migrations.
@@ -192,7 +198,17 @@ const backups: DoctorCheckDef = {
     const fix =
       'Take one now with `vibem backup` (or `vibem-master backup` in the master container); scheduled backups follow ' +
       'config `backups.interval_hours`. Keep a copy off the data disk (`backups.path`).';
-    if (!files.length) return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix)];
+    if (!files.length) {
+      // A new master (VM-1854): fine until its first scheduled backup is due, not a warning on day one.
+      const schedule = backupSchedule?.();
+      const hours = schedule?.interval_hours ?? null;
+      const since = schedule ? (schedule.setup_at ? Date.parse(schedule.setup_at) : now()) : null;
+      if (hours !== null && since !== null && now() - since < hours * HOUR)
+        return [
+          ok('backups', backups.title, `no backup in ${dir} yet; the first scheduled one is due within ${hours} h`),
+        ];
+      return [bad('warn', 'backups', backups.title, `no backup in ${dir} yet`, fix)];
+    }
     const newest = files.reduce((a, b) => (b.mtime_ms > a.mtime_ms ? b : a));
     const age = now() - newest.mtime_ms;
     const detail = `newest backup ${newest.name}, ${ago(age)} old (${files.length} in total)`;
@@ -351,7 +367,7 @@ const tls: DoctorCheckDef = {
       const fix =
         c.name === 'server'
           ? 'Restart the master: it re-issues its server certificate from the internal CA when it expires soon.'
-          : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node join-token`).';
+          : 'The internal CA must be replaced: move <data dir>/tls aside, restart the master and re-join every node (`vibem node token create`).';
       if (left <= 0) return bad('fail', id, title, `expired on ${day(c.not_after)}`, fix);
       if (left < CERT_WARN_DAYS * DAY)
         return bad('warn', id, title, `expires in ${ago(left)} (${day(c.not_after)})`, fix);

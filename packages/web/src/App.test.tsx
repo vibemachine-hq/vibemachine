@@ -58,18 +58,34 @@ describe('shell (task 60)', () => {
     expect(html).toContain('Ctrl K');
   });
 
-  it('the Controller is the first menu entry on desktop and on the phone More page, not nested (VM-1599)', () => {
+  it('the Controller is the first menu entry on desktop, not nested (VM-1599)', () => {
     const labels = (html: string) => [...html.matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
-    // Desktop sidebar: right after the logo (a link to /) come the entries, the Controller first.
+    // Desktop sidebar: right after the logo (a link to /) come the entries, 'Needs me' (VM-1752) then the Controller.
     const inbox = render('/inbox');
     const sidebar = labels(inbox.slice(0, inbox.indexOf('<main')));
-    expect(sidebar.slice(0, 5)).toEqual(['/', '/controller', '/', '/inbox', '/projects']);
+    expect(sidebar.slice(0, 6)).toEqual(['/', '/needs-me', '/controller', '/', '/inbox', '/projects']);
     expect(inbox).not.toMatch(/Global controller/i);
-    // Phone: More lists the entries that are not tabs, the Controller first, as a plain top-level row.
+  });
+
+  it('the phone tab bar: Controller first with its icon, one tap to /controller and active there; Nodes in More (VM-1720)', () => {
+    const tabBar = (html: string) => html.slice(html.lastIndexOf('<nav aria-label="Main"'));
+    const tabs = (html: string) => [...tabBar(html).matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
+    // 'Needs me' is the first tab (VM-1752), the Inbox a More row.
+    expect(tabs(render('/inbox'))).toEqual(['/needs-me', '/controller', '/', '/projects', '/more']);
+    const chat = tabBar(render('/controller'));
+    expect(chat).toMatch(
+      /<a aria-current="page"[^>]*href="\/controller"[^>]*>[\s\S]*?lucide-bot[\s\S]*?Controller<\/a>/,
+    );
+    expect(chat.match(/aria-current="page"/g)).toHaveLength(1);
+    // Nodes left the bar for More (its first row now); More is active on it, like on the other screens it lists.
     const more = render('/more');
-    const rows = labels(more.slice(more.indexOf('<main')));
-    expect(rows[0]).toBe('/controller');
-    expect(more).toMatch(/<a [^>]*href="\/controller"[^>]*>(?:<svg[\s\S]*?<\/svg>)?Controller<\/a>/);
+    const rows = [
+      ...more.slice(more.indexOf('<main'), more.indexOf('</main>')).matchAll(/<a [^>]*href="(\/[^"?]*)"/g),
+    ].map((m) => m[1]);
+    // The Inbox left the bar for 'Needs me' (VM-1752): it heads More, Nodes next.
+    expect(rows.slice(0, 2)).toEqual(['/inbox', '/nodes']);
+    expect(rows).not.toContain('/controller');
+    expect(tabBar(render('/nodes'))).toMatch(/<a [^>]*aria-current="page"[^>]*href="\/more"/);
   });
 
   it('shows the red danger banner while a switch is on, nothing otherwise (task 319)', () => {
@@ -106,6 +122,13 @@ describe('shell (task 60)', () => {
     expect(render('/no/such/page')).toContain('Page not found');
     // Signing in on a bookmarked /login goes home instead of "Page not found" (task 465).
     expect(render('/login')).not.toContain('Page not found');
+  });
+
+  it('the glossary route lists the shared plain-language definitions', () => {
+    const html = render('/glossary');
+    expect(html).toContain('VibeMachine glossary');
+    expect(html).toContain('A lane groups tasks that can be worked on in parallel.');
+    expect(html).toContain('id="work-cycle-mode"');
   });
 
   it('sidebar projects: live first, then priority; truncation keeps the open project (tasks 378, 391)', () => {
@@ -198,9 +221,9 @@ describe('auth screens (task 60, 225, 239)', () => {
     expect(login).toContain('48 h after your last visit');
     const setup = wrap(<SetupPage />);
     expect(setup).toContain('Setup code');
-    // One log command per install kind (VM-1658): Docker Compose and native.
-    expect(setup).toContain('docker logs vibem-master-1');
-    expect(setup).toContain('journalctl -u vibemachine-master');
+    expect(setup).toContain('Checking the install type…');
+    expect(setup).not.toContain('docker logs vibem-master-1');
+    expect(setup).not.toContain('journalctl -u vibemachine-master');
   });
 
   it('login errors say how many attempts are left and how long a lock-out lasts (task 387)', () => {
@@ -224,7 +247,9 @@ describe('auth screens (task 60, 225, 239)', () => {
 describe('live events (task 60, 179)', () => {
   it('back-off doubles from 1 s to 30 s; events invalidate their domain and activity; URL keeps the last seq', () => {
     expect([0, 1, 2, 5, 10].map(backoffMs)).toEqual([1000, 2000, 4000, 30000, 30000]);
-    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'activity']);
+    expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'needs-me', 'activity']);
+    // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
+    expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
     expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'activity']);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).

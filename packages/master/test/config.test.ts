@@ -2,6 +2,8 @@
 // explain, If-Match, audit events, history, retention in the gc job.
 import {
   DEFAULT_CONFIG,
+  CALL_CONTEXT_HEADER,
+  encodeCallContext,
   type ConfigDocument,
   type HistoryEntry,
   type JobAccepted,
@@ -82,7 +84,7 @@ describe('global config', () => {
     expect(eff.body.effective).toEqual(DEFAULT_CONFIG);
     expect(eff.body.explain).toBeUndefined();
     const explained = await call('GET', '/config?explain=1');
-    expect(explained.body.explain?.find((e) => e.path === 'modes.dev.effort')).toMatchObject({
+    expect(explained.body.explain?.find((e) => e.path === 'models.dev.claude.effort')).toMatchObject({
       source: 'default',
       overridden: [],
     });
@@ -97,33 +99,47 @@ describe('global config', () => {
   });
 
   it('PATCH merges, validates, versions, records history and announces the changed paths', async () => {
-    const res = await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, gates: ['push'] }, owner, {
-      'if-match': '"0"',
-    });
+    const res = await call(
+      'PATCH',
+      '/config',
+      { models: { dev: { claude: { effort: 'high' } } }, gates: ['push'] },
+      owner,
+      {
+        'if-match': '"0"',
+        [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use high effort for this difficult work.' })!,
+      },
+    );
     expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ data: { modes: { dev: { effort: 'high' } }, gates: ['push'] }, version: 1 });
+    expect(res.body).toMatchObject({
+      data: { models: { dev: { claude: { effort: 'high' } } }, gates: ['push'] },
+      version: 1,
+    });
     expect(res.headers.etag).toBe('"1"');
-    const second = await call('PATCH', '/config', { modes: { test: { model: 'cheap' } } });
-    expect(second.body.data).toEqual({ modes: { dev: { effort: 'high' }, test: { model: 'cheap' } }, gates: ['push'] });
+    const second = await call('PATCH', '/config', { models: { test: { claude: { model: 'cheap' } } } });
+    expect(second.body.data).toEqual({
+      models: { dev: { claude: { effort: 'high' } }, test: { claude: { model: 'cheap' } } },
+      gates: ['push'],
+    });
     const explained = await call('GET', '/config?explain=1');
-    expect(explained.body.explain?.find((e) => e.path === 'modes.dev.effort')).toMatchObject({
+    expect(explained.body.explain?.find((e) => e.path === 'models.dev.claude.effort')).toMatchObject({
       value: 'high',
       source: 'global',
-      overridden: [{ source: 'default', value: DEFAULT_CONFIG.modes.dev.effort }],
+      overridden: [{ source: 'default', value: DEFAULT_CONFIG.models.dev.claude.effort }],
     });
     const events = mdb.repos.events.list({ types: ['config.changed'], limit: 10 }).reverse();
     expect(events.map((e) => (e.data as { paths: string[] }).paths)).toEqual([
-      ['modes.dev.effort', 'gates'],
-      ['modes.test.model'],
+      ['models.dev.claude.effort', 'gates'],
+      ['models.test.claude.model'],
     ]);
     expect(events[0]?.actor).toBe('owner');
     const history = await call<{ items: HistoryEntry[] }>('GET', '/history?entity=config&id=global');
     expect(history.body.items.map((h) => h.version)).toEqual([2, 1]);
+    expect(history.body.items[1]?.reason).toBe('Use high effort for this difficult work.');
   });
 
   it('null removes a key (back to the default) and empty objects are pruned; a no-op changes nothing', async () => {
-    await call('PATCH', '/config', { modes: { dev: { effort: 'high' } }, budget: { daily_usd: 5 } });
-    const res = await call('PATCH', '/config', { modes: { dev: { effort: null } } });
+    await call('PATCH', '/config', { models: { dev: { claude: { effort: 'high' } } }, budget: { daily_usd: 5 } });
+    const res = await call('PATCH', '/config', { models: { dev: { claude: { effort: null } } } });
     expect(res.body.data).toEqual({ budget: { daily_usd: 5 } });
     expect(res.body.version).toBe(2);
     const noop = await call('PATCH', '/config', { budget: { daily_usd: 5 } });
@@ -151,23 +167,21 @@ describe('global config', () => {
   });
 
   it('a per-mode group takes a default plus exceptions; stored as written, effective flat (VM-1664)', async () => {
-    const res = await call('PATCH', '/config', { run_as: { default: 'root', research: 'user' } });
+    const res = await call('PATCH', '/config', { run_as: { default: 'root', merge: 'user' } });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.data).toEqual({ run_as: { default: 'root', research: 'user' } });
+    expect(res.body.data).toEqual({ run_as: { default: 'root', merge: 'user' } });
     const eff = await call('GET', '/config?effective=1');
     expect((eff.body.effective as { run_as: unknown }).run_as).toEqual({
       dev: 'root',
       test: 'root',
-      merge: 'root',
-      research: 'user',
-      design: 'root',
+      merge: 'user',
     });
     // ?form=flat (VM-1683, for one release): the stored layer with its defaults expanded.
     const flat = await call('GET', '/config?form=flat');
     expect(flat.body.data).toEqual({
-      run_as: { dev: 'root', test: 'root', merge: 'root', research: 'user', design: 'root' },
+      run_as: { dev: 'root', test: 'root', merge: 'user' },
     });
-    expect((await call('GET', '/config')).body.data).toEqual({ run_as: { default: 'root', research: 'user' } });
+    expect((await call('GET', '/config')).body.data).toEqual({ run_as: { default: 'root', merge: 'user' } });
     expect((await call('GET', '/projects/sync-music/config?form=flat', undefined, owner)).status).toBe(200);
     // A bad default is named through the modes it fills.
     const bad = await call<ErrorBody>('PATCH', '/config', { runtime: { default: 'vm' } });
@@ -185,28 +199,45 @@ describe('global config', () => {
 
 describe('project config', () => {
   it('layers defaults → global → project with provenance', async () => {
-    await call('PATCH', '/config', { modes: { dev: { effort: 'high', model: 'big' } } });
-    const res = await call('PATCH', '/projects/sync-music/config', { modes: { dev: { effort: 'low' } } }, ctl);
+    await call('PATCH', '/config', { models: { dev: { claude: { effort: 'high', model: 'big' } } } });
+    const res = await call(
+      'PATCH',
+      '/projects/sync-music/config',
+      { models: { dev: { claude: { effort: 'low' } } } },
+      ctl,
+      {
+        [CALL_CONTEXT_HEADER]: encodeCallContext({ why: 'Use the project-specific run policy.' })!,
+      },
+    );
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       layer: 'project',
       project_id: project.id,
-      data: { modes: { dev: { effort: 'low' } } },
+      data: { models: { dev: { claude: { effort: 'low' } } } },
     });
     const view = await call('GET', '/projects/sync-music/config?explain=1', undefined, ctl);
     const leaf = (p: string) => view.body.explain?.find((e) => e.path === p);
-    expect(leaf('modes.dev.effort')).toMatchObject({
+    expect(leaf('models.dev.claude.effort')).toMatchObject({
       value: 'low',
       source: 'project',
       overridden: [
-        { source: 'default', value: DEFAULT_CONFIG.modes.dev.effort },
+        { source: 'default', value: DEFAULT_CONFIG.models.dev.claude.effort },
         { source: 'global', value: 'high' },
       ],
     });
-    expect(leaf('modes.dev.model')).toMatchObject({ value: 'big', source: 'global' });
-    expect((view.body.effective as { modes: { dev: { effort: string } } }).modes.dev.effort).toBe('low');
+    expect(leaf('models.dev.claude.model')).toMatchObject({ value: 'big', source: 'global' });
+    expect((view.body.effective as { models: { dev: { claude: { effort: string } } } }).models.dev.claude.effort).toBe(
+      'low',
+    );
     const ev = mdb.repos.events.list({ types: ['config.changed'], limit: 1 })[0];
     expect(ev).toMatchObject({ project_id: project.id, actor: `controller:${project.id}` });
+    const history = await call<{ items: HistoryEntry[] }>(
+      'GET',
+      `/history?entity=project&id=${project.id}`,
+      undefined,
+      ctl,
+    );
+    expect(history.body.items[0]?.reason).toBe('Use the project-specific run policy.');
   });
 
   it('If-Match uses the project version; runs read but cannot write; invalid overrides → 400', async () => {

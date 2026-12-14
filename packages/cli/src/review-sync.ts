@@ -18,6 +18,7 @@ import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import type { TaskIntegration } from '@vibem/shared';
+import { uiPaths } from '@vibem/shared/light';
 
 /** Exit code of a review stopped because `merge_to` moved under the run (`behind_merge_to`). */
 export const BEHIND_EXIT = 3;
@@ -136,6 +137,23 @@ export async function syncRepo(git: GitRun, repo: PlanRepo, branch: string): Pro
   await must(git, dir, ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`], `git push origin ${branch}`);
   const sha = (await must(git, dir, ['rev-parse', 'HEAD'], 'git rev-parse')).trim();
   return { repo: repo.name, status: 'ready', sha, merged };
+}
+
+/**
+ * The web UI files the run branch changes against `merge_to` in its writable repos (VM-1777): `vibem task review`
+ * reminds a dev run of the before/after screenshots when there are any and the task has none. Best effort: a repo
+ * whose `merge_to` is unknown locally is skipped.
+ */
+export async function changedUiPaths(git: GitRun, repos: readonly PlanRepo[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const repo of repos) {
+    const base = await git(repo.dir, ['merge-base', 'HEAD', `refs/remotes/origin/${repo.track}`]);
+    if (base.code !== 0) continue;
+    const diff = await git(repo.dir, ['diff', '--name-only', base.stdout.trim(), 'HEAD']);
+    if (diff.code === 0)
+      out.push(...uiPaths(lines(diff.stdout)).map((f) => (repo.role === 'workspace' ? f : `${repo.name}/${f}`)));
+  }
+  return out;
 }
 
 /** Failed attempts per task key, in the workspace's git dir (survives the agent's retries, not the session). */

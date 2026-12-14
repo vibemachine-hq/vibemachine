@@ -59,10 +59,11 @@ describe('master-down watchdog (task VM-144)', () => {
     const db = memoryDb();
     const tokens = new TokenService({ repos: db.repos });
     const owner = tokens.create({ scope: 'owner' }).secret;
-    // The ntfy channel's own settings live on its integration (VM-1693).
+    // The ntfy channel's own settings live on its integration (VM-1693); it is on where the notification table names
+    // it (VM-1734).
     putConfig(db.repos, {
       notifications: {
-        channels: ['ntfy'],
+        routes: { node_offline: ['ntfy'], health: ['ntfy'] },
         ntfy: { server: 'https://ntfy.example.com', topic: 'vibem-alerts' },
         ui_url: 'http://10.0.1.5:3100',
       },

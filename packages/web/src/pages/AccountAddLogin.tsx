@@ -10,6 +10,7 @@ import type { Account, SetupTokenFinish, SetupTokenPrompt } from '@vibem/shared'
 import { Check, Copy, ExternalLink, Loader2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../lib/api.js';
 import { copyText } from '../ui/clipboard.js';
 import { fullTime } from '../ui/format.js';
@@ -32,11 +33,60 @@ export function finishBody(code: string, target: SetupTarget): SetupTokenFinish 
   return { code: code.trim(), ...target };
 }
 
-export type LoginProblem = { message: string; fallback?: boolean; restart: boolean };
+export type LoginProblem = {
+  message: string;
+  fallback?: boolean;
+  restart: boolean;
+  /** The node's own error text (marker lines removed), shown only under "Details" (VM-1853). */
+  details?: string;
+  /** The node the failure happened on: the fix links to its page. */
+  node?: { id: string; name: string };
+};
+
+/** Run-image entrypoint markers (`vibem: pids: …`, `vibem: oom-kill: …`) are bookkeeping, never part of a message. */
+const MARKER_RE = /vibem: (?:pids|oom-kill): [^|\n]*/g;
+
+/** The raw node error without marker lines and the separators they leave behind. */
+export function cleanNodeError(raw: string): string {
+  return raw
+    .replace(MARKER_RE, '')
+    .split(/\s*\|\s*|\n/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .join(' | ')
+    .replace(/[:\s]+$/, '');
+}
+
+/**
+ * A plain sentence for a node's failure to start `claude setup-token` (VM-1853): no run image, no Claude CLI, the
+ * node offline; null for anything else.
+ */
+export function knownStartCause(raw: string, reason: string | undefined, node: string): string | null {
+  const on = node ? ` on ${node}` : '';
+  const here = node || 'the node';
+  if (/no such image|pull access denied|manifest unknown|image .* not found/i.test(raw)) {
+    return `${node ? `${node} has` : 'This node has'} no run image yet, so it cannot run the login. Open the node and use Update node: it pulls the run image (about a minute on a fast line). Then start again.`;
+  }
+  if (/installing the claude cli failed/i.test(raw)) {
+    return `Installing Claude Code${on} failed. Check that ${here} can reach the internet, then start again — or paste a setup token instead.`;
+  }
+  if (/claude: (?:command )?not found|exec: claude|claude: no such file/i.test(raw)) {
+    return `Claude Code is not installed${on} yet. Start again: the node installs it on first use (about a minute). An older node may need Update node first.`;
+  }
+  if (
+    reason === 'node_disconnected' ||
+    reason === 'node_timeout' ||
+    /node disconnected|did not answer in time/i.test(raw)
+  ) {
+    return `${node ? node : 'The node'} went offline or did not answer during the login. Check it on the Nodes page and start again.`;
+  }
+  return null;
+}
 
 /** What to tell the owner about a failed start or finish (and whether "Start again" / the paste fallback helps). */
 export function loginProblem(err: unknown, phase: 'start' | 'finish'): LoginProblem {
-  const reason = err instanceof ApiError ? (err.details as { reason?: string } | undefined)?.reason : undefined;
+  const det = err instanceof ApiError ? (err.details as LoginErrorDetails | undefined) : undefined;
+  const reason = det?.reason;
   const status = err instanceof ApiError ? err.status : -1;
   if (phase === 'start' && status === 409 && reason === 'node_unavailable') {
     return {
@@ -58,8 +108,28 @@ export function loginProblem(err: unknown, phase: 'start' | 'finish'): LoginProb
   }
   // 409 name taken (finish): fix the name and press Finish again — the login is still pending.
   if (phase === 'finish' && status === 409) return { message: errorMessage(err), restart: false };
+  // The node's own failure (502 failed/no_prompt, 503/504 lost node): a plain cause, the raw text under Details.
+  if (status === 502 || status === 503 || status === 504) {
+    const raw = cleanNodeError(err instanceof Error ? err.message : String(err));
+    const node = det?.node_id && det.node_name ? { id: det.node_id, name: det.node_name } : undefined;
+    const known = phase === 'start' ? knownStartCause(raw, reason, node?.name ?? '') : null;
+    const message =
+      known ??
+      (reason === 'no_prompt'
+        ? 'Claude Code started but showed no sign-in link in time. Start again, or paste a setup token instead.'
+        : `${node ? node.name : 'The node'} could not ${phase === 'start' ? 'start' : 'finish'} the login. Start again, or paste a setup token instead.`);
+    return {
+      message,
+      restart: true,
+      fallback: phase === 'start',
+      ...(raw ? { details: raw } : {}),
+      ...(node ? { node } : {}),
+    };
+  }
   return { message: errorMessage(err), restart: true };
 }
+
+type LoginErrorDetails = { reason?: string; node_id?: string; node_name?: string };
 
 /**
  * The whole step: Start → spinner → the sign-in link, node, expiry and the code input → Finish. `target` null keeps
@@ -173,7 +243,7 @@ export function SetupTokenLogin({
       {start.isPending ? (
         <p role="status" className="flex items-center gap-1.5">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-          Starting the login on a node… (up to a minute)
+          Starting the login on a node… (up to a minute; the first login on a node also installs Claude Code)
         </p>
       ) : null}
       {prompt ? (
@@ -187,14 +257,41 @@ export function SetupTokenLogin({
           onFinish={() => finish.mutate(prompt)}
         />
       ) : null}
-      {problem ? (
-        <div role="alert" className="flex flex-col gap-2">
-          <p className="text-[12px] break-words text-red">{problem.message}</p>
-          <div className="flex flex-wrap gap-2">
-            {problem.restart ? <Button onClick={restart}>Start again</Button> : null}
-            {problem.fallback && onFallback ? <Button onClick={onFallback}>Paste a setup token</Button> : null}
-          </div>
-        </div>
+      {problem ? <LoginProblemView problem={problem} onRestart={restart} onFallback={onFallback} /> : null}
+    </div>
+  );
+}
+
+/** A failed login (VM-1853): the plain cause, its fixes, and the node's own text only under "Details". */
+export function LoginProblemView({
+  problem,
+  onRestart,
+  onFallback,
+}: {
+  problem: LoginProblem;
+  onRestart: () => void;
+  onFallback?: (() => void) | undefined;
+}) {
+  return (
+    <div role="alert" className="flex flex-col gap-2">
+      <p className="text-[12px] break-words text-red">{problem.message}</p>
+      <div className="flex flex-wrap gap-2">
+        {problem.restart ? <Button onClick={onRestart}>Start again</Button> : null}
+        {problem.node ? (
+          <Link
+            to={`/nodes/${problem.node.id}`}
+            className="inline-flex h-9 items-center rounded-md border border-bd bg-s2 px-3.5 text-[13px] text-tx hover:bg-s3 max-md:h-11"
+          >
+            {`Open ${problem.node.name}`}
+          </Link>
+        ) : null}
+        {problem.fallback && onFallback ? <Button onClick={onFallback}>Paste a setup token</Button> : null}
+      </div>
+      {problem.details ? (
+        <details className="text-[12px] text-tx3">
+          <summary className="cursor-pointer select-none">Details</summary>
+          <pre className="mt-1 font-mono text-[11px] break-words whitespace-pre-wrap">{problem.details}</pre>
+        </details>
       ) : null}
     </div>
   );

@@ -30,7 +30,7 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
   {
     key: 'models',
     label: 'Modes & models',
-    prefixes: ['modes', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'parallel'],
+    prefixes: ['modes', 'models', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'workflow'],
   },
   { key: 'limits', label: 'Limits & budget', prefixes: ['limits', 'budget', 'stall', 'resources', 'guards'] },
   {
@@ -55,11 +55,11 @@ export const PROJECT_CONFIG_SECTIONS: readonly ConfigSection[] = [
 
 /** Global settings sections with config rows (DESIGN §5 Settings · General). */
 export const GLOBAL_CONFIG_SECTIONS: readonly ConfigSection[] = [
-  { key: 'general', label: 'General', prefixes: ['schedule', 'inbox', 'cluster', 'parallel', 'history'] },
+  { key: 'general', label: 'General', prefixes: ['schedule', 'inbox', 'cluster', 'workflow', 'history'] },
   {
     key: 'models',
     label: 'Models & policy',
-    prefixes: ['modes', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'stall'],
+    prefixes: ['modes', 'models', 'controller', 'model_policy', 'cycle', 'require_test_verification', 'stall'],
   },
   { key: 'limits', label: 'Limits & budgets', prefixes: ['limits', 'budget', 'resources', 'guards'] },
   { key: 'notifications', label: 'Notifications', prefixes: ['notifications'] },
@@ -223,7 +223,14 @@ export function displayValue(path: string, v: unknown): string {
   }
   if (typeof v === 'boolean') return v ? 'on' : 'off';
   if (typeof v === 'number') return withUnit(v, keyUnit(path));
-  if (typeof v === 'string') return v === '' ? 'empty' : v;
+  if (typeof v === 'string') {
+    if (v === '') return 'empty';
+    const control = settingMeta(path)?.control;
+    if (control?.kind === 'select' && control.options.includes(v)) return control.labels?.[v] ?? v;
+    // The built-in git integration is exposed by id in config but by this label in pickers.
+    if (v === 'builtin') return 'Built-in';
+    return v;
+  }
   if (Array.isArray(v)) {
     if (v.length === 0) return 'none';
     if (v.every((x) => x === null || typeof x !== 'object')) return v.map((x) => String(x)).join(', ');
@@ -336,6 +343,23 @@ export function configFieldErrors(details: unknown): Map<string, string> {
     if (!out.has(key)) out.set(key, message);
   }
   return out;
+}
+
+/** Guard numbers the level stands for (VM-1729): run guards per mode and the controller's. */
+const GUARD_NUMBER = /^guards\.(run\.[^.]+|controller)\.[^.]+$/;
+
+/**
+ * Guards show as a level plus exceptions (VM-1729): a run or controller guard number no layer sets follows the level
+ * and is left out (the CLI sets one); a number some layer sets, a pending edit or a deep-linked row stays.
+ */
+export function guardExceptionRows(
+  rows: readonly ConfigRow[],
+  pending: ReadonlyMap<string, PendingEdit> = new Map(),
+  reveal: string | null = null,
+): ConfigRow[] {
+  return rows.filter(
+    (r) => !GUARD_NUMBER.test(r.path) || r.source !== 'default' || pending.has(r.path) || r.path === reveal,
+  );
 }
 
 /** A per-mode key folded into its default (VM-1682): the modes that equal it, offered as "+ exception". */

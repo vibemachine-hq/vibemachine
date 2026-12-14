@@ -17,14 +17,7 @@ import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
-import {
-  harnessOf,
-  openrouterClaudeSpec,
-  openrouterOptions,
-  renderMcpConfig,
-  type McpFormat,
-  type RenderedMcpConfig,
-} from '@vibem/agent-adapters';
+import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
 import type {
   RunLogState,
   RunLogStep,
@@ -150,7 +143,7 @@ export function plainMasterUrl(masterUrl: string, ca: string | undefined): strin
  * servers.
  */
 export function runMcpConfig(
-  run: Pick<RunStart, 'provider' | 'mcp_servers' | 'harness'>,
+  run: Pick<RunStart, 'provider' | 'mcp_servers'>,
   runEnv: Readonly<Record<string, string | undefined>>,
 ): RenderedMcpConfig | null {
   if (!run.mcp_servers?.length) return null;
@@ -162,21 +155,20 @@ export function runMcpConfig(
 }
 
 /**
- * The CLI that runs a provider's models (its harness, VM-1153/VM-1154): `claude`, `codex` or `opencode` (Gemini,
- * OpenRouter), or the run's own (`run.start.harness`: Claude Code for OpenRouter's anthropic/* models, VM-1316). Tools,
- * skills, MCP config and the version stamp follow the CLI, accounts the provider.
+ * The CLI that runs a provider's models (its harness, VM-1153): `claude` or `codex`. Tools, skills, MCP config and the
+ * version stamp follow the CLI, accounts the provider.
  */
-export function runCli(run: Pick<RunStart, 'provider' | 'harness'> | string): string {
-  if (typeof run === 'string') return harnessOf(run) ?? run;
-  return run.harness ?? harnessOf(run.provider) ?? run.provider;
+export function runCli(run: Pick<RunStart, 'provider'> | string): string {
+  const provider = typeof run === 'string' ? run : run.provider;
+  return harnessOf(provider) ?? provider;
 }
 
-/** The adapter of a run: its harness's for a run with one of its own (VM-1316), else its provider's. */
+/** The adapter of a run: its provider's. */
 function runAdapter(
   adapters: Readonly<Record<string, ProviderAdapter | undefined>>,
-  run: Pick<RunStart, 'provider' | 'harness'>,
+  run: Pick<RunStart, 'provider'>,
 ): ProviderAdapter | undefined {
-  return run.harness ? adapters[run.harness] : adapters[run.provider];
+  return adapters[run.provider];
 }
 
 /** Prefix of a server URL the master serves itself ("MCP for agents" proxy, VM-821): the run's `VIBEM_API` goes there. */
@@ -560,6 +552,8 @@ export interface Tally {
   limit?: string;
   error?: string;
   auth?: boolean;
+  /** The last turn ended mid tool use (VM-1774): the session was ended while it worked; a later ok result clears it. */
+  interrupted?: boolean;
 }
 
 export class RunExecutor {
@@ -2380,11 +2374,7 @@ export class RunExecutor {
     if (!this.channel) return Promise.reject(new Error('the node channel is not ready'));
     if (this.active.has(run.id)) return Promise.reject(new Error(`run ${run.id} is already active on this node`));
     if (!runAdapter(this.opts.adapters, run)) {
-      return Promise.reject(
-        new Error(
-          `no ${run.harness ? `${run.harness} adapter for ${run.provider}` : `${run.provider} adapter`} on this node`,
-        ),
-      );
+      return Promise.reject(new Error(`no ${run.provider} adapter on this node`));
     }
     if (run.runtime === 'host' && !this.opts.hostRuntime) {
       return Promise.reject(new Error('this node has no host runtime (systemd as root, VIBEM_HOST_RUNTIME)'));
@@ -3095,8 +3085,6 @@ export class RunExecutor {
   private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel, adoption?: Adoption): Promise<void> {
     const adapter = runAdapter(this.opts.adapters, run)!;
     const cli = runCli(run);
-    /** An openrouter run of an anthropic/* model through Claude Code (VM-1316). */
-    const onOpenrouterClaude = run.provider === 'openrouter' && cli === 'claude';
     let lease: AccountLease | undefined;
     /** Host path of the session's CODEX_HOME (task 540), when the node knows it. */
     let codexHome: string | undefined;
@@ -3423,7 +3411,7 @@ export class RunExecutor {
           });
           // A limited session moved to this account (VM-1677): its CLI state is copied over from the old account's dir
           // (only read there), so the resume finds it and no two accounts write one session dir (SPEC §17.30).
-          if (run.resume_from_account && run.resume_session && this.opts.dataDir.accountDir && cli !== 'opencode') {
+          if (run.resume_from_account && run.resume_session && this.opts.dataDir.accountDir) {
             const from = await this.accountKey(run.resume_from_account);
             if (from !== key) {
               const copied = await copyProviderSession(
@@ -3482,7 +3470,7 @@ export class RunExecutor {
         });
         const session = await this.opts.dataDir.sessionData({
           ...(lease ? { account: lease } : {}),
-          // Node logins are Claude's and Codex's (an opencode provider's key comes with the session env).
+          // Node logins are Claude's and Codex's.
           ...(cli === 'claude' || cli === 'codex' ? { provider: cli } : {}),
           projectId: run.project_id,
           ...(Object.keys(pins).length ? { pins } : {}),
@@ -3491,17 +3479,9 @@ export class RunExecutor {
         // An interactive session without a node login (vault token/API key, task 404): the CLI keeps its conversation
         // history in its config dir, which would die with the container — give it one in the kept session dir, so a
         // resume after idle finds it (removed with the session).
-        if (cli === 'opencode') {
-          // opencode keeps its sessions (and log) under XDG_DATA_HOME (VM-1154): in the kept session dir, so
-          // `--session` of a later run of this session finds the conversation (an unknown id would start an empty one).
-          const dir = join(dirname(ws.metaDir), 'opencode-data');
-          await mkdir(dir, { recursive: true, mode: 0o700 });
-          session.mounts.push({ source: dir, target: dir, readonly: false });
-          session.env.XDG_DATA_HOME = dir;
-        } else if ((run.interactive || run.limit_keep) && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
+        if ((run.interactive || run.limit_keep) && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
           // A work run that may keep its session on a usage limit (VM-1677) too: its resume, on this or another vault
           // account, finds the conversation there.
-          // By the CLI: an openrouter run through Claude Code (VM-1316) keeps a Claude config dir.
           const dir = join(dirname(ws.metaDir), `${cli}-config`);
           await mkdir(dir, { recursive: true, mode: 0o700 });
           session.mounts.push({ source: dir, target: dir, readonly: false });
@@ -3526,10 +3506,6 @@ export class RunExecutor {
         });
         const visibleSecrets = {
           ...containerSecrets(secrets),
-          // Claude Code on OpenRouter (VM-1316) sends the OpenRouter key as its ANTHROPIC_AUTH_TOKEN (a Bearer token).
-          ...(onOpenrouterClaude && secrets.OPENROUTER_API_KEY
-            ? { ANTHROPIC_AUTH_TOKEN: secrets.OPENROUTER_API_KEY }
-            : {}),
           ...(browser ? { [BROWSER_CDP_HEADER_ENV]: browser.header } : {}),
         };
         const mcp = runMcpConfig(browser ? attachBrowserMcp(run) : run, {
@@ -3562,23 +3538,16 @@ export class RunExecutor {
           cwd: ws.dir,
           root: run.as_root,
           ...(run.resume_session ? { resumeSessionId: run.resume_session } : {}),
-          ...(withMcp?.format === 'json' && !withMcp.opencode ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
+          ...(withMcp?.format === 'json' ? { mcpConfigPath: RUN_MCP_CONFIG_PATH } : {}),
           ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
           ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
-          ...(withMcp?.opencode ? { opencodeConfig: { ...withMcp.opencode } } : {}),
-          // OpenRouter routing (VM-1314): the account's provider order or preset and data collection (deny by default);
-          // opencode's only: Claude Code takes none (VM-1316, refused with harness claude by the integration's settings).
-          ...(run.provider === 'openrouter' && !onOpenrouterClaude
-            ? { providerOptions: openrouterOptions(run.openrouter) }
-            : {}),
           ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
         };
-        // Claude Code on OpenRouter (VM-1316): the model as Claude Code names it, OpenRouter's Anthropic API as its base.
-        const command = adapter.command(onOpenrouterClaude ? openrouterClaudeSpec(commandSpec) : commandSpec);
+        const command = adapter.command(commandSpec);
         const files = {
           ...skills.files,
           ...command.files,
-          ...(withMcp?.format === 'json' && !withMcp.opencode ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
+          ...(withMcp?.format === 'json' ? { [RUN_MCP_CONFIG_PATH]: withMcp.content } : {}),
           ...(this.sessionCa() ? { [RUN_MASTER_CA_PATH]: this.sessionCa()! } : {}),
         };
         if (entry.abort.signal.aborted) {
@@ -3826,6 +3795,7 @@ export class RunExecutor {
       let threadId: string | undefined = run.resume_session ?? undefined;
       let ended: RuntimeExit;
       let continuations = 0;
+      let interruptResumes = 0;
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
       const cloneStep = new CloneStepTracker((state, extra) => report('workspace', state, extra));
       for (;;) {
@@ -3890,6 +3860,59 @@ export class RunExecutor {
         // VM-527: steer messages that came while the session took no live input resume it as its next input — the
         // same workspace and conversation in a new process (Claude `--resume`), before post-run.
         const queued = entry.queuedSteers ?? [];
+        // VM-1774: a session ended mid tool use (the CLI's `[ede_diagnostic] … stop_reason=tool_use`: killed or
+        // aborted while it worked, not stopped by the owner or the time limit) resumes with a note instead of failing.
+        const message = adapter.userMessage?.bind(adapter);
+        if (
+          queued.length === 0 &&
+          tally.interrupted &&
+          !tally.limit &&
+          !entry.stopReason &&
+          !run.interactive &&
+          threadId &&
+          message &&
+          launched &&
+          interruptResumes < MAX_INTERRUPT_RESUMES
+        ) {
+          interruptResumes++;
+          report('session', 'warn', {
+            detail:
+              `the session ended mid tool use (${oneLine(tally.error ?? 'interrupted').slice(0, 200)}): ` +
+              `resuming it (${interruptResumes} of ${MAX_INTERRUPT_RESUMES})`,
+          });
+          const resume = adapter.command({
+            ...launched.commandSpec,
+            prompt: '',
+            images: undefined,
+            resumeSessionId: threadId,
+          });
+          try {
+            handle = await launched.runtime.start({
+              ...launched.spec,
+              argv: resume.argv,
+              stdin: message(INTERRUPTED_NOTE),
+              stdinOpen: true,
+            });
+          } catch (err) {
+            report('session', 'warn', {
+              detail: `could not resume the interrupted session: ${err instanceof Error ? err.message : String(err)}`,
+            });
+            break;
+          }
+          // The resumed session is judged by its own turns; the node's exit timers of the ended one are gone.
+          delete tally.result;
+          delete tally.error;
+          tally.interrupted = false;
+          entry.jobsAbandoned = false;
+          entry.leftover = undefined;
+          entry.handle = handle;
+          exited = false;
+          entry.exited = false;
+          entry.input = liveInput(1);
+          this.arm(entry, entry.control.max_run_minutes ?? run.max_run_minutes);
+          if (entry.stopReason) void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
+          continue;
+        }
         const write = adapter.steer?.bind(adapter);
         if (
           queued.length === 0 ||
@@ -4720,11 +4743,14 @@ export function autoCommitArgv(
 }
 
 function tallyEvent(t: Tally, ev: AgentEvent): void {
-  if (ev.kind === 'result') t.result = ev.ok;
-  else if (ev.kind === 'limit') t.limit = ev.message;
+  if (ev.kind === 'result') {
+    t.result = ev.ok;
+    if (ev.ok) t.interrupted = false;
+  } else if (ev.kind === 'limit') t.limit = ev.message;
   else if (ev.kind === 'error') {
     t.error = ev.message;
     if (ev.reason === 'auth') t.auth = true;
+    if (ev.reason === 'interrupted') t.interrupted = true;
   }
 }
 
@@ -5047,6 +5073,15 @@ const QUEUED_NOTE = '(queued: the session takes no live input right now; deliver
 
 /** A run resumes its session for queued steer messages at most this often (VM-527). */
 export const MAX_STEER_CONTINUATIONS = 10;
+
+/** A session ended mid tool use resumes at most this often per run (VM-1774). */
+export const MAX_INTERRUPT_RESUMES = 2;
+
+/** The first input of a session resumed after it ended mid tool use (VM-1774). */
+export const INTERRUPTED_NOTE =
+  '[VibeMachine] Your session was interrupted in the middle of a tool call (the process ended before it finished) ' +
+  'and has been resumed in the same workspace. The interrupted step may not have completed: check its effect ' +
+  '(git status, files, background jobs) before you rely on it, then continue the task where you left off.';
 
 /** Slack after a scheduled wake-up before a holding session's stdin closes (VM-213). */
 export const WAKE_SLACK_MS = 5 * 60_000;

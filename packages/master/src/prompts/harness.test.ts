@@ -3,32 +3,13 @@
 import { HARNESS_PROMPTS } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { COMMANDS } from '../../../cli/src/commands/index.js';
-import { optionsOf } from '../../../cli/src/command.js';
+import { lintText, vibemSpans } from '../../../cli/src/command-lint.js';
+import { resolveCommand } from '../../../cli/src/resolve.js';
 import { memoryDb } from '../../test/db.js';
 import { GLOBAL_CONTROLLER_HARNESS } from '../runs/global-controller.js';
 import { BUILTIN_SKILLS } from '../skills/builtin.js';
 import { HARNESS_DEFAULTS, HARNESS_PREVIOUS, estimateTokens, harnessHash } from './harness.js';
 import { PromptService } from './service.js';
-
-/** `vibem …` spans in backticks, alternatives (`get|set`) expanded. */
-function vibemCalls(text: string): string[][] {
-  const calls: string[][] = [];
-  for (const m of text.matchAll(/`vibem ([^`]+)`/g)) {
-    const words = m[1]!.split(/\s+/);
-    const alt = words.findIndex((w) => w.includes('|') && !w.startsWith('<'));
-    if (alt >= 0) for (const w of words[alt]!.split('|')) calls.push(words.with(alt, w));
-    else calls.push(words);
-  }
-  return calls;
-}
-
-function resolve(words: string[]) {
-  let best: (typeof COMMANDS)[number] | undefined;
-  for (const c of COMMANDS) {
-    if (c.path.every((p, i) => words[i] === p) && c.path.length > (best?.path.length ?? 0)) best = c;
-  }
-  return best;
-}
 
 describe('harness prompts (task 44)', () => {
   it('interactive sessions ask for credentials through a chat request, never in plain text (VM-1078)', () => {
@@ -52,20 +33,15 @@ describe('harness prompts (task 44)', () => {
       ...HARNESS_PROMPTS.map((n) => [n, HARNESS_DEFAULTS[n]] as [string, string]),
       ['global controller', GLOBAL_CONTROLLER_HARNESS],
     ];
-    for (const [name, body] of prompts) {
-      for (const words of vibemCalls(body)) {
-        const cmd = resolve(words);
-        expect(cmd, `${name}: vibem ${words.join(' ')}`).toBeDefined();
-        seen.add(cmd!.path.join(' '));
-        const opts = optionsOf(cmd!);
-        const shorts = new Set(Object.values(opts).flatMap((o) => (o.short ? [o.short] : [])));
-        for (const w of words.slice(cmd!.path.length)) {
-          if (w === '--') break; // the rest is the command's operand (e.g. `vibem diag inspect … -- journalctl`)
-          if (!w.startsWith('-')) continue;
-          const flag = w.replace(/=.*$/, '');
-          const known = flag.startsWith('--') ? flag.slice(2) in opts : shorts.has(flag.slice(1));
-          expect(known, `${name}: ${flag} of vibem ${cmd!.path.join(' ')}`).toBe(true);
-        }
+    // The rendered prompts and skills (`${…}` resolved) against the CLI's parser rules (VM-1766: the CLI lint of
+    // packages/cli/src/command-lint.ts checks aliases, argument counts and closed option values; the older check
+    // knew option names only and let `--priority high` through while the CLI took 0-3 only).
+    for (const [name, body] of [...prompts, ...BUILTIN_SKILLS.map((sk) => [`skill ${sk.name}`, sk.content] as const)]) {
+      expect(lintText(COMMANDS, body).map((p) => `${name}: ${p.message} — ${p.command}`)).toEqual([]);
+      if (name.startsWith('skill ')) continue;
+      for (const { command } of vibemSpans(body)) {
+        const cmd = resolveCommand(COMMANDS, command.split(' ').slice(1)).command;
+        if (cmd) seen.add(cmd.path.join(' '));
       }
     }
     // The run protocol's core commands are all taught.
@@ -170,15 +146,16 @@ describe('harness prompts (task 44)', () => {
     // parallel.* is opened by allow_all (config/service.ts ALLOW_ALL_PATHS), not the owner's alone.
     const owners = /\*\*The owner's\*\*:([^\n]|\n {2})*/.exec(GLOBAL_CONTROLLER_HARNESS)![0];
     expect(owners).not.toContain('parallel.*');
-    expect(GLOBAL_CONTROLLER_HARNESS).toMatch(/`parallel\.\*`[^.]*yours while the owner's\s+`allow_all` is on/);
-    expect(HARNESS_DEFAULTS.controller).toMatch(/`parallel\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
+    expect(GLOBAL_CONTROLLER_HARNESS).toMatch(/`workflow\.\*`[^.]*yours while the owner's\s+`allow_all` is on/);
+    expect(HARNESS_DEFAULTS.controller).toMatch(/`workflow\.\*`[^)]*\)[^.]*yours only while[^.]*`allow_all`/s);
   });
 
-  it('global controller: finding and filing VibeMachine bugs, and who creates join tokens (VM-890)', () => {
+  it("global controller: tasks for projects and other projects' code, and who creates join tokens (VM-890, VM-1733)", () => {
     const g = GLOBAL_CONTROLLER_HARNESS;
-    const section = /^## Finding and filing VibeMachine bugs$([\s\S]*?)^## /m.exec(g)?.[1] ?? '';
+    const section = /^## Tasks for projects and other projects' code$([\s\S]*?)^## /m.exec(g)?.[1] ?? '';
     expect(section).not.toBe('');
-    expect(section).toContain('`file-bug` skill');
+    // VM-1733: filing VibeMachine bugs is not the product's job (the owner's instance has its own skill for it).
+    expect(g).not.toMatch(/file-bug|VibeMachine bugs?\b/);
     expect(section).toMatch(/Source of any project, read-only/);
     // VM-1427: tasks from owner requests come from what is visible; no required code step.
     expect(section.replace(/\s+/g, ' ')).toContain(
@@ -236,10 +213,10 @@ describe('harness prompts (task 44)', () => {
 
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
-    expect(tokens.dev).toBeLessThanOrEqual(2130); // VM-1662: owner checks need run evidence; VM-1604: review merges per task (exit 3, --no-merge); VM-1310: fake test values marked; VM-1309: guard_exceeded refuses one call; VM-1074: read state before asking; VM-1046: subtasks join the parent's lane; VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
-    expect(tokens.test).toBeLessThanOrEqual(1940); // VM-1662: owner checks need run evidence; VM-1606: a pass verifies its work cycle; VM-1602: projects without a web UI skip browser checks; VM-1437: the gate's default e2e selection; VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
+    expect(tokens.dev).toBeLessThanOrEqual(2290); // VM-1895: vibem next --start, a refused start; VM-1777: before/after screenshots of UI diffs; VM-1662: owner checks need run evidence; VM-1604: review merges per task (exit 3, --no-merge); VM-1310: fake test values marked; VM-1309: guard_exceeded refuses one call; VM-1074: read state before asking; VM-1046: subtasks join the parent's lane; VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
+    expect(tokens.test).toBeLessThanOrEqual(1985); // VM-1777: test runs' own after shots; VM-1662: owner checks need run evidence; VM-1606: a pass verifies its work cycle; VM-1602: projects without a web UI skip browser checks; VM-1437: the gate's default e2e selection; VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.merge).toBeLessThanOrEqual(1590); // VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
-    expect(tokens.controller).toBeLessThanOrEqual(1295); // VM-1413: follow-up ls/rm; VM-992: pipelines; VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
+    expect(tokens.controller).toBeLessThanOrEqual(1390); // VM-1769: provider reads, repo cat/heads, appends, run steps; VM-1413: follow-up ls/rm; VM-992: pipelines; VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {

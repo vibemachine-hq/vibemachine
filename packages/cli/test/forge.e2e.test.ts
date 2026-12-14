@@ -277,3 +277,139 @@ describe('vibem ci (VM-1470)', () => {
     expect(none).toMatchObject({ code: 1, err: 'vibem: no CI run found (forge)' });
   });
 });
+
+describe('vibem ci jobs / ci checks / repo rulesets (VM-1769)', () => {
+  it("ci jobs: a run's jobs with state, duration and failed step; --failed; an unknown run → exit 1", async () => {
+    git.ciRunList.set('shop-app', [
+      {
+        id: '9',
+        workflow: 'CI',
+        path: '.github/workflows/ci.yml',
+        title: 'feat: x',
+        branch: 'main',
+        sha: 'e'.repeat(40),
+        event: 'push',
+        status: 'completed',
+        conclusion: 'failure',
+        url: 'https://forge.example.com/acme/shop-app/actions/runs/9',
+        created_at: '2026-12-10T01:00:00Z',
+        started_at: '2026-12-10T01:00:10Z',
+        updated_at: '2026-12-10T01:10:10Z',
+        duration_s: 600,
+        attempt: 1,
+        failed_jobs: [],
+      },
+    ]);
+    const job = (id: string, name: string, conclusion: string | null, failed_step: string | null = null) => ({
+      id,
+      name,
+      status: conclusion ? 'completed' : 'in_progress',
+      conclusion,
+      url: '',
+      started_at: '2026-12-10T01:00:10Z',
+      completed_at: conclusion ? '2026-12-10T01:02:15Z' : null,
+      failed_step,
+    });
+    git.ciJobList.set('9', [
+      job('91', 'Static checks', 'success'),
+      job('92', 'Unit tests', 'failure', 'pnpm test'),
+      job('93', 'Build', null),
+    ]);
+    const jobs = await run(runToken, ['ci', 'jobs', '9']);
+    expect(jobs, jobs.err).toMatchObject({ code: 0 });
+    expect(jobs.out.split('\n')).toEqual([
+      `CI #9 on main at ${'e'.repeat(12)}: failure after 10m 0s`,
+      'url: https://forge.example.com/acme/shop-app/actions/runs/9',
+      'success  Static checks  2m 5s',
+      'failure  Unit tests  2m 5s  step: pnpm test',
+      'in_progress  Build  -',
+    ]);
+    const failed = await run(runToken, ['ci', 'jobs', '9', '--failed', '--json']);
+    expect(JSON.parse(failed.out)).toMatchObject({
+      op: 'ci.jobs',
+      untrusted: false,
+      result: { run: { id: '9' }, jobs: [{ name: 'Unit tests' }] },
+    });
+    expect(await run(runToken, ['ci', 'jobs', '404'])).toMatchObject({
+      code: 1,
+      err: 'vibem: CI run 404 not found (forge)',
+    });
+  });
+
+  it('ci checks: the checks of a branch, tag or sha, failing first; an unknown ref → exit 1', async () => {
+    const sha = 'f'.repeat(40);
+    git.heads.set('shop-app:main', sha);
+    git.checks.set(`shop-app:${sha}`, [
+      { name: 'Gate', state: 'success', url: 'https://ci/1', description: '' },
+      { name: 'e2e', state: 'failure', url: 'https://ci/2', description: '2 failed' },
+      { name: 'Images', state: 'pending', url: null, description: '' },
+    ]);
+    const checks = await run(runToken, ['ci', 'checks', 'main']);
+    expect(checks, checks.err).toMatchObject({ code: 0 });
+    expect(checks.out.split('\n')).toEqual([
+      `main at ${'f'.repeat(12)}: 3 checks — 1 success, 1 failure, 1 pending`,
+      'failure  e2e  2 failed  https://ci/2',
+      'pending  Images',
+      'success  Gate  https://ci/1',
+    ]);
+    // A ref that is not protected: its check texts are untrusted.
+    git.heads.set('shop-app:feat/x', sha);
+    const other = await run(runToken, ['ci', 'checks', 'feat/x', '--json']);
+    expect(JSON.parse(other.out)).toMatchObject({ untrusted: true, result: { ref: 'feat/x', sha } });
+    expect(await run(runToken, ['ci', 'checks', 'nope'])).toMatchObject({
+      code: 1,
+      err: 'vibem: no branch, tag or commit nope (forge)',
+    });
+  });
+
+  it('repo rulesets: rules with their settings and bypass actors, by branch', async () => {
+    git.rulesetList.set('shop-app', [
+      {
+        id: '1',
+        name: 'develop',
+        target: 'branch',
+        enforcement: 'active',
+        source: 'Repository acme/shop-app',
+        include: ['refs/heads/develop'],
+        exclude: [],
+        rules: [
+          { type: 'deletion' },
+          {
+            type: 'required_status_checks',
+            parameters: {
+              strict_required_status_checks_policy: false,
+              required_status_checks: [{ context: 'Gate' }, { context: 'e2e' }],
+            },
+          },
+        ],
+        bypass: ['Integration 42 (always)'],
+        branches: ['develop'],
+      },
+      {
+        id: '2',
+        name: 'tags',
+        target: 'tag',
+        enforcement: 'evaluate',
+        source: 'Organization acme',
+        include: ['~ALL'],
+        exclude: ['refs/tags/tmp-*'],
+        rules: [{ type: 'non_fast_forward' }],
+        bypass: [],
+        branches: [],
+      },
+    ]);
+    const all = await run(runToken, ['repo', 'rulesets']);
+    expect(all, all.err).toMatchObject({ code: 0 });
+    expect(all.out.split('\n')).toEqual([
+      'develop  active  branch  on: refs/heads/develop  Repository acme/shop-app',
+      '  - deletion',
+      '  - required_status_checks: strict_required_status_checks_policy=false required_status_checks=Gate,e2e',
+      '  bypass: Integration 42 (always)',
+      'tags  evaluate  tag  on: ~ALL  not: refs/tags/tmp-*  Organization acme',
+      '  - non_fast_forward',
+    ]);
+    const dev = await run(runToken, ['repo', 'rulesets', 'app', '--branch', 'develop', '--json']);
+    expect(JSON.parse(dev.out)).toMatchObject({ op: 'repo.rulesets', result: [{ id: '1' }] });
+    expect((await run(runToken, ['repo', 'rulesets', '--branch', 'main'])).out).toBe('no rulesets for main (forge)');
+  });
+});

@@ -4004,7 +4004,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in a `diff` window, then `vibem pipeline set <name> --enable` on approval, or `vibem pipeline rm` on a rejection.
   The draft is visible on the Pipelines page as disabled meanwhile. A dry-run endpoint for unsaved YAML was not added:
   the saved draft also gives the owner the editor's view and history. The skill is a `skills.controller` default and a
-  global controller skill (kept when the owner's own list drops it, like `file-bug`).
+  global controller skill (kept when the owner's own list drops it).
 - **2026-12-07 — VibeMachine updates itself through a pipeline that survives its own restart (task VM-1025).** The
   master that runs the pipeline is the one being replaced, and a run interrupted by a restart failed (a deploy step
   must never run twice unasked). Steps now take `resume_after_restart`: only a step that is safe to repeat (a wait,
@@ -5097,3 +5097,290 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   first byte in time. The view line reads the kernel queues from `/proc/net/tcp` instead of running `ss`: no extra
   tool in the image, no process per stall, and it is read while the client's connection is still open (a slow client
   is recorded after 60 s, before the node gives up), because after the client closed its queue says nothing.
+- 2026-12-13 (task VM-1767): **the master, not the CLI, files the `owner_action` card of an owner-only refusal.** The
+  CLI-only offer of VM-1419 missed every refusal of owner-only config keys or fields on routes a controller may call
+  (`parallel.dev_runs`, `test_machines.enabled`, `mirrors`, `security.secret_scan_allow`, git provider fields): those
+  403s carried no refused call, and vibem-mcp offered nothing at all. Such 403s now carry the call like route-level
+  ones, and the master files the card for a live controller or chat session (the session is the token's run, or the
+  run a controller token was minted for), with a diff and one card per pending call; the session's why travels in the
+  `X-Vibem-Call-Context` header (CLI `--why`, the MCP tools' `why`). Filing at the source keeps one rule for every
+  client. Credential fields and danger switches (`controllers.*`, also inside a config patch refused at route level)
+  stay `owner_action: false`. A controller token the owner made by hand has no session, so it keeps the plain 403;
+  so does a session without a chat (no inbox fallback: an inbox item cannot apply a call).
+- 2026-12-13 (task VM-1742): **`docs/CONFIG.md` is generated and never committed; every release carries it.** It was
+  the top merge-conflict file (18 % of run-end merges, 35 % in lanes): every settings branch committed its own
+  regenerated copy, and two copies of a generated table always conflicted. Of the two options (stop committing it, or a
+  `.gitattributes` merge driver that regenerates plus a staleness check) the first was taken: a merge driver lives in
+  each clone's git config, so the master's per-task merges, merge runs and every developer's clone would need it set
+  up, and regenerating needs the workspace's dependencies, which a merge does not have; a "take either side" driver
+  would leave a stale copy that fails the staleness check after the merge. Instead the file is in `.gitignore`, the
+  gate's tree files check fails on a committed copy, `pnpm docs:config` writes it locally, and `release.yml` and the
+  nightly pre-release job of `images.yml` generate it from the tag and attach it as the release file `CONFIG.md`
+  (in SHA256SUMS) — current by construction. README, INSTALL and OPERATIONS link the latest release's copy (the
+  in-app Settings pages show the same descriptions). Lockfiles, vitest snapshots, the migration journal and
+  `perf/baseline.json` stay committed (the tree needs them to install, test and build); AGENTS.md and the merge rules
+  prompt say how each is regenerated in a merge instead.
+- 2026-12-13 (owner request, task VM-1752): **'Needs me' is one queue of every open owner action and the first entry
+  of the navigation.** Owner actions were spread over the inbox (questions, decisions, approvals, assumptions), owner
+  checks, chat request windows and health items. One screen (`/needs-me`, `GET /needs-me`) lists them across projects,
+  most blocking first, each with what it blocks, the recommended answer and its answer in place; *Accept all
+  recommended* reuses the inbox's bulk `accept_recommended` rules, so it never takes approvals, owner checks or chat
+  requests. It is the first sidebar entry and the first phone tab with a count badge; to keep five phone tabs the Inbox
+  moved to More (it stays as it was, with its own badge in the sidebar). Chat requests are not accepted in bulk: none
+  of their kinds has a single recommended answer that is safe to send unseen.
+- 2026-12-13 (task VM-1746): **a task's extra verification checks count as reported by text, not by a checklist.**
+  The owner asked for a `verification` field whose checks dev and test runs must report in the handoff, and for test
+  runs not to verify a task whose checks are unreported. A structured per-check result (a list of done/not-possible
+  records) would need a new API, CLI and UI for each check and would break every time someone rewords a check. The
+  handoff is already where runs report, so the master matches it: a check counts as reported when the handoff or the
+  verify note repeats it (whitespace, case and backticks aside) or names all its anchors — the backticked parts and
+  the words that look like a path, file, command or measure. That keeps runs free to write "cluster-it.sh: green" or
+  "390 px: not possible, no browser" while a forgotten check still stops `verify` with 409 `verification_unreported`
+  naming it. A check without anchors must be repeated. Only test runs are gated; the owner and controllers verify as
+  they see fit.
+- 2026-12-13 (task VM-1784, part 1 of VM-1723, owner plan 2026-12-13): **`workflow.mode: direct | parallel` with
+  `workflow.max_dev_runs` (default 8) and `workflow.max_merge_test_runs` (default 2) replaces `parallel.dev_runs`,
+  `parallel.tests` and `parallel.test_sessions`; all owner-only.** Choices made here: the owner named one "max
+  merge/test instances" number, so it is one key that caps merge runs and test runs each. Direct mode allows lanes up
+  to `max_dev_runs` (the owner's direct mode runs one dev run per open lane), so lanes are no longer off by default;
+  a project that wants none sets `max_dev_runs` 1. The migration maps `dev_runs` above 1 to mode parallel with that
+  maximum (vibe-machine: 4 dev runs, 2 test sessions) and 1 to direct, renames `test_sessions` and drops `tests` with
+  a notice (no silent change); old keys in a patch keep working through the same migration. Every reader goes through
+  `workCycle(config)` (`@vibem/shared`). Until VM-1785/VM-1786 land, direct means today's one stream with tests
+  exclusive and no automatic parallel runs, parallel today's automatic parallelism with tests beside dev; the strict
+  dev → merge → test phases and merge runs beside dev come with them. `cycle.*` stays until VM-1785.
+- 2026-12-13 (task VM-1733, owner decision 2026-12-13): **No platform-bug filing in the product.** The built-in
+  `file-bug` skill, its `skills.controller` default and global controller entry, and the global controller harness
+  section "Finding and filing VibeMachine bugs" are gone (its read-only source and duplicate-search lines stay as
+  "Tasks for projects and other projects' code"). Failure diagnosis no longer says "a platform or code bug → file
+  it": a platform-level cause ends with outcome `report` (the owner's notice with the cause and the facts); `bug`
+  with `--ref` stays accepted for a controller that has a custom bug-filing skill. Choice made here: the migration
+  of a stored `skills.controller` equal to the old default runs only in the master's startup sweep, and leaves the
+  list alone when a custom `file-bug` skill answers for that layer: the owner's instance pins exactly the old default
+  next to its custom `file-bug`, and stripping it there would undo the owner's setup. Patches are taken as written
+  (the shared `migrateConfigLayer` also runs on reads and patches, where it cannot see the skills table).
+- 2026-12-13 (task VM-1785): **Direct mode phases are read from the runs; `cycle.size` stays until parallel mode
+  drops it.** `workflow.mode` direct chooses by phase (SPEC §6.2): the current phase is derived from the project's active runs and
+  the mode of the last started work run, the dev phase's start from its first dev run after the last merge or test run
+  — nothing is stored, like the cycle. A test phase is one batch of test runs (review left over waits for the next test
+  phase) so a test that cannot settle its tasks never starves dev; a merge phase is one merge run at a time, as before.
+  The task asked to retire `cycle.size` here, but `parallel` mode still chooses test by the cycle until VM-1786 gives
+  it its own trigger: `cycle.size` and its migration move to VM-1786.
+- 2026-12-13 (task VM-1807): **An approval whose gate has a hook never goes stale by its run ending.** The stale rule
+  "no linked task and the run that asked ended" (VM-934) resolved such approvals an hour later, while GateHooks told the
+  owner that approving still calls the hook (task 314): after that the hook could never run. The rule now skips
+  approvals whose gate has a `gate_hooks` entry in the project's effective config (SPEC Stale items). Gated approvals
+  without a hook still go stale: approving them would only record the decision.
+- 2026-12-13 (task VM-1726, owner decision, plan 01M9QSTD23Q55DE41YN5VA2ARD): **Gemini and OpenRouter are removed,
+  and the opencode harness with them.** This supersedes the provider decisions of VM-1155, VM-1168, VM-1313..VM-1316
+  and the paid live smoke checks of VM-861. `PROVIDERS` is `claude`, `codex` again (Ollama stays an ai integration on
+  Claude Code); the model catalog, prices, egress hosts, the `opencode` tool, the opencode MCP and skills formats,
+  `run.start.openrouter` / `run.start.harness` and `integrations.smoke_spend_cap_usd` are gone (the protocol version
+  is not bumped: the fields were optional and only sent for the removed providers). Choices made here: stored config
+  layers lose every setting that names them on the next read and in the startup sweep, with a notice line each
+  (a profile's provider/model, a design variant, a fallback, model rules that can no longer match or would switch to
+  them, `model_policy.providers.<p>`); the data migration `VM-1726-removed-providers` (infrastructure: backup first)
+  deletes their accounts and integration rows, prunes their names from stored account lists and `integrations.roles.ai`,
+  and keeps the vault secrets (the notice names them for the owner to delete). Run history keeps its provider values.
+  VM-1522..VM-1526 (Google subscription / Antigravity) are cancelled.
+- 2026-12-13 (task VM-1786): **Parallel mode starts every mode as soon as its work is ready; `cycle.size` is gone.**
+  `workflow.mode` parallel plans merge, test and dev starts independently per pass (SPEC §17.35 "Parallel mode"): merge
+  runs up to `workflow.max_merge_test_runs` (a further one only while the active ones hold their tasks, since a merge
+  run claims every ready merge task at dispatch), test sessions as soon as a task can be verified (more up to the same
+  limit while the queue feeds them), dev runs up to `workflow.max_dev_runs`. Merge and test now run beside each other
+  and dev starts beside a merge run: the owner asked for "everything at once", a test session verifies `merge_to` as of
+  its start either way (dev review merges already land beside it), and only in-flight merges of ended runs still hold
+  merge and test back (VM-195, VM-1141). With tests no longer waiting for a cycle to fill, the cycle size had no job
+  left: `cycle.size` (and `alternation.test_review_threshold`, which had become it) is dropped with a notice; the
+  `cycle_full` gate remains only as the end of the direct-mode dev phase (`cycle.max_hours`, while review or merge
+  work waits for the next phases — without that the phase just goes on, since nothing could follow it). A test run's
+  queue cap, which `cycle.size` set, is a fixed 20 (`TEST_RUN_MAX_TASKS`). Stored cycles keep their table; new ones get
+  size 0 and close when a test pass starts. vibe-machine's project layer (`parallel {dev_runs 4, test_sessions 2}`,
+  `cycle {size 30, max_hours 2}`) migrates to `workflow {parallel, 4, 2}` + `cycle {max_hours 2}` with a notice.
+- 2026-12-13 (task VM-1732, owner request, plan 01M9QSTD23Q55DE41YN5VA2ARD): **one agent policy and one pin list for
+  tools and packages.** `packages.agent_policy` is migrated into `tools.agent_policy` (no longer nullable, default
+  `catalog`) and `packages.pins` into `tools.pins`, whose value tells what it pins: an exact version pins a tool, a
+  40-hex nixpkgs commit pins a package's attribute (`pinKind`). The startup sweep rewrites each layer with a notice;
+  the effective policy and pins do not change, so runs get the same tools and packages. One merged tools-and-packages
+  list was declined by the owner the same day (memory 01M9QSY9), so the Tools section keeps its views (Tools /
+  Projects / Advanced (Nix), VM-875) with the duplicated knobs made one; `tools.require` already was the only require
+  list, and the legacy `packages.shared`/`packages.project` lists keep their owner-run migration (`vibem tool migrate`,
+  VM-873).
+- 2026-12-13 (task VM-1839, part 1 of VM-1727, owner plan 01M9QSTD23Q55DE41YN5VA2ARD): **Research and design tasks
+  run in dev runs; a dev run keeps one kind of work.** The scheduler no longer starts research/design runs: dev runs
+  take those tasks, and the task's type picks the rules (harness steps, `write_paths`, guards, filing, design review)
+  from the existing `modes.research` / `modes.design` entries until VM-1840 moves them. Choices made here: a dev run's
+  kind is its first task's, and it takes and starts only tasks of that kind, so the path guard can judge the whole
+  run branch at its end like a side run's; for the same reason its review does not merge per task (`skipped`), the
+  run end merges after the guard. A dev run started for such a task gets the kind's model (until the model table has
+  type rows); one that picks it up later keeps its own. Design variants keep their slot (`modes.design.concurrency`)
+  and start dev runs with the variant's profile. Runs recorded in mode research/design keep their mode and rules.
+- 2026-12-13 (task VM-1734, owner request, plan 01M9QTSKPQF564SDM6Y9Q358YV): **notifications are one event × channel
+  table.** `notifications.routes` is the table (rows = events, columns = channels and added notify integrations by
+  name); `notifications.channels` is retired — a channel is on where a row names it, and a sender counts as set up
+  when its integration is enabled and configured (the table alone picks its events, so the "Send test" buttons and the
+  Telegram chat no longer need a channel switch). `notifications.allow_approvals` + `allow_approvals_channels.*`
+  become one owner-only flag per column, `notifications.approvals.{webpush,ntfy,telegram,slack}` (default on; an added
+  integration follows its provider's flag). Migration per layer with a notice: each row keeps only the channels that
+  were on (a row the layer does not set is read from the defaults — exact for the global layer, which alone drives
+  delivery; project layers only feed the notify role's display), and an override wins over the general switch. A patch
+  from an older client that sets `notifications.channels` narrows the layer's current table instead. Choices made
+  here: a channel that was on but routed nowhere sent nothing and now is off — it also leaves the master-down watchdog,
+  which takes the channels the table names; the notify role rewrites the layer's rows (a target left out leaves every
+  row, null leaves the table), since there is no switch list left to set. `urgent_bypass_quiet`, `digest_inbox` and
+  `watchdog` stay separate keys ("Other notification keys" on the same page): they are not per channel. Settings ›
+  Notifications shows a table at ≥ 768 px and one card per event below; Integrations › Notifications lists each
+  built-in channel with the number of events it gets instead of a switch.
+- 2026-12-13 (task VM-1857): **The first-run wizard identifies the installation kind and prints one usable setup-code command.**
+  `/auth/setup` returns `install_kind` (`compose` or `native`), set by each installer. The master writes generated codes
+  as one plain `Setup code: …` line to stderr, while keeping the structured startup warning; the wizard and installer
+  instructions filter that line. Configured setup codes are never printed.
+- 2026-12-13 (task VM-1883): **The task start the master makes at dispatch is not the run's progress.** Since VM-1606
+  the master starts a dev run's first task (and, since VM-195, a merge run's task) in the run's name, so every such run
+  had a `task.updated` event by itself and never counted as a run without progress: projects stopped stalling. That
+  start is now published with `at_dispatch: true` and the stall monitor skips it; the agent's own `vibem task start`
+  still counts.
+- 2026-12-13 (task VM-1874): **A test run takes every review task that reached review before it started, whatever its
+  work cycle.** VM-1608 held back review tasks of a cycle later than the testing one; a testing cycle left over from a
+  missed pass end then hid the full cycle's 30 review tasks from every test run while the full cycle stopped dev runs
+  (prod deadlock 2026-12-13). The cycle record now only names batches; a test session starting with no other active
+  test session ends a leftover testing cycle first.
+- 2026-12-13 (task VM-1840, part 2 of VM-1727): **Research and design leave every per-mode config section; their
+  rules live in `task_types.<type>`.** `task_types.research` {`write_paths`, `max_tasks`, `guards`} and
+  `task_types.design` (+ `approval`, `concurrency`, `variants`) replace `modes.research|design` and
+  `guards.run.research|design`; `run_as`, `runtime`, `network`, `placement`, `limits.fallback`, `limits.accounts`,
+  `context_limits`, `mcp`, `skills`, `vibem_mcp.tools` and `prompt_builder` have no research/design entries, and a
+  model rule's `when.modes` names only real modes (research/design become `dev` + `types`). `migrateConfigLayer`
+  rewrites stored layers with a notice per change. Choices made here: a stored research/design
+  provider/model/effort becomes a `model_policy` rule for dev runs of that type (the only per-type exception the
+  config has); the other copies (network, MCP, skills, accounts, run user, …) are dropped, not kept as type
+  exceptions, because no other section has per-type rows — dev runs of such tasks use the dev values (research's
+  former default network `full` and MCP `context7` are in dev's defaults; design's former `playwright` MCP is not — dev
+  runs have taken design tasks with the dev lists since VM-1839, and a project adds it to `mcp.dev` if it wants it). The prompt builder keeps
+  the research and design harness prompts (edit, preview, project override) without options of their own: the dev
+  options apply. Permission roles `research`/`design` stay for now (runs recorded in those modes); dev runs of such
+  tasks use the dev role.
+- 2026-12-13 (task VM-1761, owner request): **Owner checks the controller can do go to the controller first.** New
+  per-project setting `inbox.owner_checks` = `controller_first` (default) | `owner` | `off`. The classification is
+  rule-based on the check's words (no LLM call when a check is created): a deterministic, testable split, and a wrong
+  "controller" guess costs little because the controller hands back what needs the owner (`needs the owner: …`) and
+  a check nobody answered returns after 24 h. The routed item keeps type `owner_task` and its options; a new
+  `handled_by`/`handled_at` pair (migration 0142) hides it from pushes and "Needs you" instead of a new type or
+  status, so every existing owner-check path (task waiting, evidence rule, answer flow) stays one. Choices made here
+  (the plan was not readable from the run): `owner` = "always owner" also refuses Take this check for the project;
+  `off` only switches the routing off; only checks raised by runs are classified.
+- **2026-12-14 — Commands instead of agent workarounds (task VM-1769, owner request 2026-12-13).** Transcripts
+  showed curl to the GitHub API, `--json | node -e` rewrites of task text, `until … grep; sleep` loops and clones to
+  read one file. New: `vibem ci jobs <run>` and `vibem ci checks <ref>` (git ops `ci.jobs`, `ci.checks`; checks are
+  trusted only for a protected branch or release tag, like CI runs, VM-1538), `vibem repo rulesets` (op
+  `repo.rulesets`, GitHub rulesets with the organisation's), `vibem repo heads` / `vibem repo cat <repo>
+  <ref>:<path>`, `vibem task set --append-description|--append-acc` and `vibem run wait <id> --step <step>`. Choices:
+  `repo cat`/`heads` run in the CLI through the git read proxy (`git ls-remote`; a cached bare copy per repo) instead
+  of a new master endpoint — the proxy already enforces each session's read scope and audits every fetch, and it works
+  for built-in, hosted and SSH repos alike; appends are applied by the master to the stored text in the same write
+  (`append_description`/`append_acceptance` on `PATCH /tasks/:id`), so two writers cannot lose each other's text and
+  MCP's `update_task` gets them too. The controller prompts and the `vibem-protocol` and `troubleshoot-runs` skills
+  name the commands and say no curl to a provider's API; API.md has the before/after example.
+- **2026-12-14 — Exclusive task claims for every run (task VM-1772, owner plan 2026-12-13).** Test runs failed with
+  "cannot verify a task that is done" and dev runs built a task another run had started (the start refusal was lost in
+  their output, the handoff and review of the foreign task were accepted). Now a task one active run holds is refused
+  to the others with 409 `taken_by_run` naming the holder: start/review/handoff of in-progress work, verify/reject of a
+  review task another test run took (the old 409 `claimed_by_test_session`, which applied only with several test
+  sessions, is folded into it). Every test run's `vibem next` claims its task. Choices: a run's own tasks and tasks it
+  filed stay exempt; a `ready` task counts as held only by a run started for it that has not begun (queued/starting) —
+  a running run that still lists a rejected or released task was steered off it and must not lock it; review and
+  verify repeated by the holder answer the task as it is, and a repeated review with `integrate` merges what the first
+  one did not (VM-1721's "review before the first push"), so "review again" works as the message says. `vibem next`
+  does not start a dev task in the same call: the refusal at `start` now says who took it and to take another task.
+- **2026-12-14 — Rules in one place instead of `prompt_builder.*.extra` (task VM-1735, owner request 2026-12-13, plan
+  01M9QTSKPQF564SDM6Y9Q358YV).** Run instructions lived in four places (prompts, config additional instructions per
+  layer and mode, `.vibemachine/rules.md`, the repo's AGENTS.md/CLAUDE.md). Now a layer's instructions are its rules:
+  the prompts `rules` and `rules.<dev|test|merge>` of the prompt store, edited on Settings › Rules and Project ›
+  Settings › Rules or with `vibem rules`, versioned and revertible; the config keys are gone and a data migration moved
+  every stored text with one owner notice (SPEC §6.3.2). Choices: rules reuse the prompt store under reserved names
+  instead of a new table — versions, diffs, revert, templates, exports and the run guard `prompt_edits` come with it;
+  layers add up (global, then project) rather than the project replacing the global text, as the global and project
+  additional instructions did; the blocks keep the old headings (`## Additional instructions (…)`) so a migrated
+  project's prompt is byte for byte what it was (prompt hashes unchanged); research and design read the dev rules
+  like the dev builder options (VM-1840); clearing writes an empty version instead of deleting, so the history stays.
+  `.vibemachine/rules.md` stays the repository's own source of the CLAUDE.md/AGENTS.md each checkout gets — versioned
+  with the code and read by the provider CLIs — and is not generated from the Rules page or the other way round; the
+  Rules page says so.
+- **2026-12-14 — One CI task per workflow run (task VM-1897, owner request 2026-12-14).** One red Nightly made one
+  task per failed job plus a controller's own "Nightly red" bug. Now failures are grouped by their workflow run id and
+  any open task naming the run takes them as notes; a new run failing the same tests is folded into the open task once
+  its log is read (SPEC §17.13). Choices: the run id, not the workflow name, is the key — GitHub's job checks do not
+  carry the workflow's name, and the per-check title stays so "the check passes again" still closes the task; the
+  failing tests are known only from the log and annotations, which arrive after the task is filed, so the duplicate is
+  filed and then cancelled with its section moved to the older task, instead of holding back the filing; test ids match
+  by file name and line so a bug written by hand without the directory still counts.
+- 2026-12-14 (VM-1774): a Claude session that ends mid tool use (`[ede_diagnostic] … stop_reason=tool_use`) is resumed
+  by the node (at most twice per run) instead of failing the run. The four runs that failed this way (2026-12-08/10)
+  all predate VM-1501's fix of the exit timer that killed working sessions; the resume is the safety net for any other
+  cause (an external kill, a CLI abort), since the conversation is intact and the work would otherwise be lost.
+- **2026-12-14 — One Schedule block; an unset timezone is UTC (task VM-1736, owner request 2026-12-13, plan
+  01M9QTSKPQF564SDM6Y9Q358YV).** The timezone, work windows, quiet hours, the urgent bypass, the auto-resolve pause and
+  the morning digest time sat in three places (General's Schedule and Notifications groups, Notifications › Other
+  notification keys). They are now one "Times of day" subgroup leading the Schedule group (global and project
+  settings), the timezone first; the Notifications page no longer lists them. Each time says its zone. Choices: a
+  null `schedule.timezone` now means UTC on the master too (it was the master host's zone): the UI states it as UTC,
+  and a native install with a host `TZ` would otherwise apply times in a zone the UI never names. The browser's zone
+  is offered as a button and staged by itself with the first time set while none is set or staged (the owner sees it
+  in the pending changes before saving); nothing is changed without a save.
+- 2026-12-14 (VM-1903): the "MCP for agents" run modes of an integration are the session modes (dev, test, merge,
+  controller, chat). Research and design tasks run as dev runs since VM-1839/1840, so a toggle on only for `research`
+  would never reach a session: reads and writes map `research`/`design` to `dev` (`mcpSessionModes`) and the data
+  migration `VM-1903-mcp-modes` rewrites stored rows with one owner notice, instead of dropping the server silently.
+  `RUN_MODES` keeps both for the history of older runs.
+- 2026-12-14 (task VM-1841, part 3 of VM-1727): **No screen or CLI list offers research or design as a run mode;
+  their rules are a Task types block in Settings.** Settings › How agents work is split into Models, Model policy,
+  Context limits and Task types (the subgroups VM-1646 introduced, with a note per subgroup in the metadata); the
+  Task types block edits `task_types.research|design`. Run now ▾ / Start a run offer Auto, Dev, Test, Merge, and dev's
+  task picker lists research and design tasks. Choices: the runs list keeps reading `?mode=research|design` (old
+  runs keep their mode; a saved link still works) but the select offers them only while one is chosen; a task's
+  `model_override.research|design` entry is kept on save rather than deleted, since a dev run reads `dev` and the old
+  value does no harm; the prompt builder keeps the two harness tabs — the harness texts still exist — but names them
+  "research tasks" / "design tasks"; `vibem run start --mode research|design` is a usage error with a hint instead
+  of passing them on, while the API still accepts them because the pipeline `agent` step starts `research` runs
+  (moving it to dev runs is VM-1905).
+- 2026-12-14 (VM-1904): the `run_modes` of ai integrations are the session modes too (dev, test, merge, controller,
+  chat), like VM-1903's MCP modes: an integration listing only `research` never served those tasks once they ran as dev
+  runs. Writes and reads map `research`/`design` to `dev` (`mcpSessionModes`), the run-mode check maps the asked mode
+  (`aiServesMode`, `configModeOf`), and the data migration `VM-1904-ai-run-modes` rewrites stored rows with one owner
+  notice. Writes still accept the two modes from older clients and archives; the CLI no longer offers them. Defaults:
+  Ollama serves chat only (its old research default would otherwise widen to every dev run), other ai providers chat
+  and dev.
+- 2026-12-14 (VM-1750): onboarding v2 implements the approved VM-1749 proposal: the setup wizard has five screens
+  (code and password, AI account, first project, first task, ready check) and no longer asks the tool list or the git
+  provider — setup keeps the recommended preinstall list and the installer's provider; `POST /auth/setup` still takes
+  `tools` and `git` for scripted setups, so `setup-git.spec.ts` went with the wizard's git step (the API keeps its
+  master tests). Choices: the ready check is composed in the browser from existing APIs (accounts, nodes, the last
+  self-test, the start's dry run `POST /projects/:id/runs/preview`) instead of a new endpoint; "run image present"
+  has no node report of its own, so a missing image shows through the start's refusal and the tools row. "From a
+  description" creates the project with its description and prefills the first task "Plan <name> and build its first
+  step" — the first dev run plans and files the rest — rather than starting a controller chat run before any account
+  is confirmed. The dashboard checklist hides once the first run reached review (a task in review counts, not only the
+  recorded succeeded run).
+- 2026-12-14 (VM-1675, part 1 of the owner's 2026-12-13 model table): `models.<mode>.<provider> {model, effort}` for
+  the session modes dev, test, merge, controller and chat is the only place a model and effort live;
+  `modes.<m>.model|effort`, `controller.model|effort`, `model_policy.providers` and `limits.fallback` are gone and
+  migrate with a notice per key (stored layers through the config sweep). `modes.<m>.provider` and
+  `controller.provider` stay until VM-1906 lets the account pick the provider. Choices: a layer's `model`/`effort`
+  without a provider in the same layer goes into the column of the model's provider, else both columns (the provider
+  below is unknown when a layer is read alone); `modes.dev.*` also fills the chat row, since chats ran on the dev
+  profile; `model_policy.providers.<p>` fills the `<p>` cells of rows whose provider is another (where a run switched
+  to it). The limit fallback is the other provider's cell for every mode, so a `limits.fallback.<m>: none` no longer
+  holds that mode back (its note says so) — the owner's table has no per-mode fallback. Controller sessions now take
+  `models.controller` with `controller.provider` (they used the dev profile before; `controller.model` was a setting no
+  run read). A cell holding another provider's model falls back to the shipped cell default, since the cell itself is
+  the provider's own profile now. The stamped reason names the cell (`model table (dev, claude)`); Start run still
+  hides the plain cell line.
+- 2026-12-14 (VM-1905, follow-up of VM-1841): **the runs API and the pipeline `agent` step stop starting research or
+  design runs.** `RunStart.mode` is a work mode (`dev|test|merge`); `research|design` answer 400 `validation_failed`
+  with the CLI's hint in `details` (body.mode), and `RunService.start` refuses them for callers that build the body
+  themselves. An agent step keeps its stored `mode: research` (no pipeline rewrite, the editor still offers
+  test/research) but starts a **dev** run carrying `pipeline_step.kind: research`, which the side rules read like a
+  research task: `task_types.research` guards, path guard and filing gate stay as they were for research steps — a
+  separate `research` step kind was rejected as churn for the same behaviour. Old research/design runs stay readable
+  (`RUN_MODES`); their OOM retry and the stuck-placement "start now" fix start dev runs. The editor's typical-usage hint
+  for a research step still reads old research-mode runs (fades out; dev runs would overstate a step's cost).

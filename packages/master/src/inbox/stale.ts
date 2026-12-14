@@ -4,6 +4,7 @@
  * - every linked task is done or cancelled ("VM-12 is done");
  * - no linked task, and the run that asked ended (dev/test/merge/side runs; not a controller or chat that went idle)
  *   — "the run that asked ended"; a controller request (Done / Declined) stays: the controller still acts on it;
+ *   an approval whose gate has a hook stays too: approving it still calls the hook (VM-1807, task 314);
  * - a question or decision that repeats one already answered in the same project ("answered in <id>").
  *
  * System items (health, node, limit, update, digest) have their own lifecycles and are never stale. The inbox sweep
@@ -34,6 +35,8 @@ export interface StaleLookups {
   run: (id: string) => Pick<Run, 'status'> | undefined;
   /** An answered (or auto-resolved) item of the project with the same type and title, other than this one. */
   answeredTwin: (item: InboxItem) => Pick<InboxItem, 'id'> | undefined;
+  /** Whether the approval's gate has a hook (`gate_hooks.<gate>` of its project); absent: none has. */
+  gateHook?: (item: InboxItem) => boolean;
 }
 
 const isRequest = (item: InboxItem) =>
@@ -51,7 +54,8 @@ export function staleReason(item: InboxItem, look: StaleLookups): string | null 
     const keys = tasks.map((t) => t.key).join(', ');
     return tasks.every((t) => t.status === 'done') ? `${keys} are done` : `${keys} are done or cancelled`;
   }
-  if (item.run_id && item.task_ids.length === 0 && !isRequest(item)) {
+  const hooked = item.type === 'approval' && item.gate !== null && !!look.gateHook?.(item);
+  if (item.run_id && item.task_ids.length === 0 && !isRequest(item) && !hooked) {
     const run = look.run(item.run_id);
     if (run && ENDED_RUN.has(run.status)) return 'the run that asked ended without the answer';
   }

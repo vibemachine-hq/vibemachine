@@ -46,7 +46,8 @@ import { SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useLiveSearchParams } from '../ui/searchParams.js';
-import { api, errorMessage } from '../lib/api.js';
+import { GlossaryTerm } from '../ui/Glossary.js';
+import { api, ApiError, errorMessage } from '../lib/api.js';
 import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
 import { Markdown } from '../transcript/markdown.js';
@@ -63,6 +64,7 @@ import { Button, Segmented } from './controls.js';
 import { OwnerCheckAnswer, OwnerChecklist, ownerCheckParts } from './OwnerCheck.js';
 import { CommandBlock } from './provisions/AddNodeDialog.js';
 import { DesignScreens, DesignVariants, isDesignReview, isVariantsReview, VARIANT_PICK } from './DesignScreens.js';
+import { UiShots } from './board/UiShots.js';
 import { ProvisionInboxLink } from './provisions/ProvisionPages.js';
 import { groupRows, QuestionGroup } from './inbox/QuestionGroup.js';
 import { FyiBundle, OkAll, ProjectGroupView, TaskGroupView } from './inbox/InboxGroups.js';
@@ -141,6 +143,11 @@ export const inboxListKey = (view: InboxView, type: InboxType | null, project: P
  */
 export const INBOX_HISTORY_PAGE = 200;
 export const inboxItemKey = (id: string) => ['inbox', 'item', id] as const;
+
+/** A deep link can outlive its inbox item; malformed ids are rejected the same way by the API. */
+export function isMissingInboxItem(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 400 || error.status === 404);
+}
 
 export function parseView(v: string | null): InboxView {
   return v === 'answered' || v === 'archive' ? v : 'open';
@@ -316,7 +323,7 @@ export function answerDestination(
     const who = controllersMayApprove
       ? 'Controllers can answer approvals too while the danger switch is on.'
       : 'Only you can answer approvals.';
-    // A design's review (VM-218): who answers follows `modes.design.approval`; the item says so in its context.
+    // A design's review (VM-218): who answers follows `task_types.design.approval`; the item says so in its context.
     if (item.options && isVariantsReview({ ...item, options: item.options })) {
       return 'Pick makes that variant the design: its implementation starts and its dev runs get this variant to match; the other variants are kept as not chosen. Request changes sends every variant (or the one you name) back to its design run with your text.';
     }
@@ -703,8 +710,10 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   // The project the owner filtered by (the filter line, Clear filters); a scope is no filter.
   const projectFilter = scope ? null : project;
   const selectedId = f.item;
+  const [missingLinkedItem, setMissingLinkedItem] = useState(false);
 
-  const set = (key: string, value: string | null) =>
+  const set = (key: string, value: string | null) => {
+    if (key === 'item' && value) setMissingLinkedItem(false);
     setParams(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -726,6 +735,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
       },
       { replace: key !== 'item' },
     );
+  };
 
   // Load more of Answered / Archive (task VM-690); back to one page when the view or a filter changes. The Open
   // status loads every open item and filters by type here, so the type chips can count.
@@ -801,6 +811,18 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     enabled: !!selectedId && !!list.data && !live.items.some((i) => i.id === selectedId),
     staleTime: 15_000,
   });
+  useEffect(() => {
+    if (!selectedId || !linked.isError || !isMissingInboxItem(linked.error)) return;
+    setMissingLinkedItem(true);
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('item');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [selectedId, linked.isError, linked.error, setParams]);
   const lifted =
     !!selectedId &&
     !!list.data &&
@@ -1038,7 +1060,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                 <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
               ) : null}
               {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
-              <span className="whitespace-nowrap">{typeChipLabel(t)}</span>
+              <span className="whitespace-nowrap">
+                {t === 'owner_task' ? <GlossaryTerm term="owner check">Owner checks</GlossaryTerm> : typeChipLabel(t)}
+              </span>
             </Chip>
           ))}
         </Fragment>
@@ -1308,6 +1332,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         }
       >
         <div className={discussId ? 'flex min-w-0 flex-col gap-3' : 'contents'}>
+          {missingLinkedItem ? <Note tone="red">This inbox item no longer exists</Note> : null}
           {list.isPending ? (
             <Card>
               <Note>Loading the inbox…</Note>
@@ -1717,6 +1742,14 @@ function Pills({ item, project }: { item: InboxItem; project?: string }) {
       {item.status === 'open' && item.stale_reason ? (
         <Pill tone="gray" title={`Stale: ${item.stale_reason}`}>
           stale
+        </Pill>
+      ) : null}
+      {item.status === 'open' && item.handled_by ? (
+        <Pill
+          tone="tx2"
+          title="The Controller is doing this check (inbox.owner_checks: controller first); it comes back to you only if it needs you"
+        >
+          with the Controller
         </Pill>
       ) : null}
       {outcome?.kind === 'recovered' ? (
@@ -2448,6 +2481,9 @@ function DetailCard({
         <Section label="Screenshots">
           <DesignScreens taskId={item.task_ids[0]} />
         </Section>
+      ) : item.task_ids[0] ? (
+        // A task's review or owner check (VM-1777): its before/after screenshots and preview link, when it has any.
+        <UiShots taskId={item.task_ids[0]} section={(title, body) => <Section label={title}>{body}</Section>} />
       ) : null}
 
       {item.answer ? (

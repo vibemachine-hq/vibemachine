@@ -36,6 +36,8 @@ export {
   type ProtectBranchesInput,
   type ReadFileInput,
   type RepoFile,
+  type RepoRule,
+  type RepoRuleset,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,

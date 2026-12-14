@@ -37,6 +37,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router';
 import { ME_KEY } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
+import { useNeedsMeCount } from '../pages/needs-me/query.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { listenForWorkerNavigation, promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
@@ -49,10 +50,10 @@ import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
-import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
+import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavCounts, type NavItem } from './nav.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
-import { useScrollChrome } from '../ui/scrollChrome.js';
+import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
@@ -137,6 +138,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
   const rail = railPref ?? defaultRail();
   const inbox = useOpenInboxCount();
+  // The 'Needs me' queue's count (VM-1752): the first phone tab's and the sidebar entry's badge.
+  const needs = useNeedsMeCount();
+  const counts: NavCounts = { inbox, needs };
   const live = useLiveState();
   const title = titleOf(pathname);
   // A deploy since this page loaded (task VM-343): reload by itself, or the banner while the owner is mid-edit.
@@ -146,6 +150,22 @@ export function Shell({ children }: { children: ReactNode }) {
   useEffect(() => listenForWorkerNavigation((url) => void navigate(url)), [navigate]);
 
   const [pageTitle, setPageTitle] = useState<string | null>(null);
+
+  // The command palette (task 72) lives here, outside the top bar: the bar switches between its desktop and phone
+  // forms when the phone frame starts or ends (a resize, a rotation, a full-page capture), and an open palette
+  // inside it closed with its query (VM-1882). Ctrl+K opens it in the phone frame too.
+  const [palette, setPalette] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPalette(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   useEffect(() => {
     const t = pageTitle ?? title;
     document.title = t === 'Dashboard' ? 'VibeMachine' : `${t} · VibeMachine`;
@@ -157,8 +177,9 @@ export function Shell({ children }: { children: ReactNode }) {
   const [barSlot, setBarSlot] = useState<HTMLElement | null>(null);
   const keyboard = useKeyboardUp();
   const [statusRegistry, pageStatus] = useStatusRegistry();
-  const chromeHidden = useScrollChrome(frame && !keyboard, pathname);
   const [chromeRef, chromeHeight] = useHeight<HTMLDivElement>();
+  const chromeHidden = useScrollChrome(frame && !keyboard, pathname, chromeHeight);
+  const chromeSliding = useChromeSliding(chromeHidden);
 
   const toggleRail = () => {
     const next = !rail;
@@ -177,6 +198,8 @@ export function Shell({ children }: { children: ReactNode }) {
       title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
       live={live}
       frame={frame}
+      q={searchText}
+      setQ={setSearchText}
       back={
         inboxOf
           ? {
@@ -191,18 +214,19 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-full min-h-0 bg-bg text-tx">
-      <Sidebar rail={rail} onToggle={toggleRail} inbox={inbox} pathname={pathname} />
+      <Sidebar rail={rail} onToggle={toggleRail} counts={counts} pathname={pathname} />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {frame ? (
           // The phone frame: one top bar (VM-1625) and one status strip instead of the banners (VM-1626); both slide
-          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays.
+          // away while #main scrolls down and come back on the way up (VM-1627). The danger strip always stays. Only a
+          // change of the hidden state slides; a height change of the hidden chrome moves it at once (VM-1838).
           <>
             <div
               ref={chromeRef}
               data-testid="phone-chrome"
               data-hidden={chromeHidden ? '' : undefined}
               inert={chromeHidden || undefined}
-              className="relative z-10 flex shrink-0 flex-col transition-[margin-top] duration-200 ease-out motion-reduce:transition-none"
+              className={`relative z-10 flex shrink-0 flex-col ${chromeSliding ? 'transition-[margin-top] duration-200 ease-out motion-reduce:transition-none' : ''}`}
               style={{ marginTop: chromeHidden ? -chromeHeight : 0 }}
             >
               {topBar}
@@ -236,7 +260,8 @@ export function Shell({ children }: { children: ReactNode }) {
           </PhoneBarSlot.Provider>
         </main>
       </div>
-      <BottomTabs inbox={inbox} pathname={pathname} hidden={keyboard} />
+      <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
     </div>
   );
 }
@@ -244,12 +269,12 @@ export function Shell({ children }: { children: ReactNode }) {
 function Sidebar({
   rail,
   onToggle,
-  inbox,
+  counts,
   pathname,
 }: {
   rail: boolean;
   onToggle: () => void;
-  inbox: number | undefined;
+  counts: NavCounts;
   pathname: string;
 }) {
   const [listRef, listHeight] = useHeight<HTMLUListElement>();
@@ -267,14 +292,14 @@ function Sidebar({
       >
         {NAV.map((item) => (
           <li key={item.to}>
-            <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} inbox={inbox} />
+            <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} counts={counts} />
           </li>
         ))}
         <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={NAV.length} />
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         {/* Activity, Jobs and History: one entry at the bottom (VM-1006). */}
-        <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} inbox={inbox} />
+        <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} counts={counts} />
         <AboutLink rail={rail} />
         <InstallButton rail={rail} />
         <ThemeButton rail={rail} />
@@ -318,15 +343,15 @@ function NavEntry({
   item,
   rail,
   active,
-  inbox,
+  counts,
 }: {
   item: NavItem;
   rail: boolean;
   active: boolean;
-  inbox: number | undefined;
+  counts: NavCounts;
 }) {
   const Icon = item.icon;
-  const count = item.badge === 'inbox' ? inbox : undefined;
+  const count = item.badge ? counts[item.badge] : undefined;
   return (
     <NavLink
       to={item.to}
@@ -456,31 +481,24 @@ function TopBar({
   title,
   live,
   frame,
+  q,
+  setQ,
   back = null,
 }: {
   title: string;
   live: LiveState;
   frame: boolean;
+  /** The desktop search field's text; Ctrl+K opens the palette with it (the palette lives in the Shell). */
+  q: string;
+  setQ: (q: string) => void;
   /** Phones: a project page's sub-view on a global page (its inbox, VM-1631) — back to the project, its name above. */
   back?: { to: string; label: string; name: string } | null;
 }) {
   const navigate = useNavigate();
-  const [q, setQ] = useState('');
-  const [palette, setPalette] = useState(false);
   const submit = (e: FormEvent) => {
     e.preventDefault();
     navigate(q.trim() ? `/search?q=${encodeURIComponent(q.trim())}` : '/search');
   };
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        setPalette(true);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
   if (frame) {
     // Global pages on phones (design VM-1598): title · search · health (a dot) · ⋮; no live pill (the reconnecting
     // banner says when it is not live).
@@ -552,7 +570,6 @@ function TopBar({
           <LivePill state={live} />
         </div>
       </div>
-      <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={q} />
     </header>
   );
 }
@@ -796,7 +813,7 @@ export function UpdateBanner({ state, onReload }: { state: Exclude<UpdateState, 
   );
 }
 
-function BottomTabs({ inbox, pathname, hidden }: { inbox: number | undefined; pathname: string; hidden: boolean }) {
+function BottomTabs({ counts, pathname, hidden }: { counts: NavCounts; pathname: string; hidden: boolean }) {
   const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
   // More is active on /more and the screens it lists — not on search or an unknown path (task 349).
   // Activity · Jobs · History is a More row too (VM-380).
@@ -826,13 +843,13 @@ function BottomTabs({ inbox, pathname, hidden }: { inbox: number | undefined; pa
             {active && <span className="absolute top-0 h-0.5 w-8 rounded bg-ac" aria-hidden="true" />}
             <span className="relative">
               <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
-              {t.badge === 'inbox' && (
+              {t.badge && (
                 <span className="absolute -top-1.5 left-3">
-                  <Badge n={inbox} small />
+                  <Badge n={counts[t.badge]} small />
                 </span>
               )}
             </span>
-            {/* The page's own name (DESIGN §3: Dashboard, Inbox, Projects, Nodes, More; VM-1245). */}
+            {/* The page's own name (DESIGN §3: Needs me, Controller, Dashboard, Projects, More; VM-1245, VM-1720, VM-1752). */}
             {t.label}
           </NavLink>
         );

@@ -176,6 +176,7 @@ import {
   DbSqlRequest,
   DbSqlResult,
 } from '../schemas/dbmaint.js';
+import { NeedsMeList } from '../schemas/needs-me.js';
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
 import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
 import { DIAGNOSIS_KINDS, DIAGNOSIS_STATUSES, Diagnosis, DiagnosisOutcomeRequest } from '../schemas/diagnosis.js';
@@ -411,6 +412,7 @@ import {
   TaskListQuery,
   TaskNext,
   TaskNextQuery,
+  TaskTakeBody,
   TaskPatch,
   TextBody,
   AssumptionBody,
@@ -1429,6 +1431,16 @@ const coreRoutes = defineRoutes({
     query: TaskNextQuery,
     response: TaskNext,
   },
+  takeNextTask: {
+    method: 'POST',
+    path: '/projects/:id/tasks/next',
+    summary: "A run's atomic take (vibem next --start): its next task, started in the same call",
+    tags: ['tasks'],
+    scopes: [R],
+    params: ProjectParams,
+    body: TaskTakeBody,
+    response: TaskNext,
+  },
   createTask: {
     method: 'POST',
     path: '/projects/:id/tasks',
@@ -1781,7 +1793,7 @@ const coreRoutes = defineRoutes({
   openLane: {
     method: 'POST',
     path: '/projects/:id/lanes',
-    summary: 'Open a parallel lane (needs parallel.dev_runs > 1; disjoint tasks and paths)',
+    summary: 'Open a parallel lane (needs workflow.max_dev_runs > 1; disjoint tasks and paths)',
     tags: ['lanes'],
     scopes: [O, C],
     params: ProjectParams,
@@ -1828,6 +1840,20 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     query: InboxListQuery,
     response: listOf(InboxItem),
+  },
+  getNeedsMe: {
+    method: 'GET',
+    path: '/needs-me',
+    summary:
+      "The 'Needs me' queue (task VM-1752): every open owner action across projects — inbox items that wait for the " +
+      'owner (questions, decisions, approvals, assumptions, owner checks, proposals, blocked, health, limits, nodes; ' +
+      'not stale, not muted) and pending chat requests the owner answers (plans, diffs, owner actions, sign-ins, ' +
+      'secrets, forms) — most blocking first, then most urgent, then newest, each with what it blocks, the ' +
+      'recommended answer and whether accept-all takes it (never approvals, owner checks or chat requests: they are ' +
+      'answered one by one; accept-all = POST /inbox/bulk accept_recommended with the accepted ids)',
+    tags: ['inbox'],
+    scopes: [O],
+    response: NeedsMeList,
   },
   createInboxItem: {
     method: 'POST',
@@ -4629,7 +4655,7 @@ const nodeRoutes = defineRoutes({
     method: 'POST',
     path: '/packages/requests',
     summary:
-      'An agent asks for packages for its project: packages.agent_policy decides — added at once (allow, catalog ' +
+      'An agent asks for packages for its project: tools.agent_policy decides — added at once (allow, catalog ' +
       'packages) or an approval inbox item (gate package_install) whose approval adds them (task 305)',
     tags: ['nodes'],
     scopes: [O, C, R],
@@ -4690,7 +4716,7 @@ const nodeRoutes = defineRoutes({
   pinPackage: {
     method: 'POST',
     path: '/packages/pins',
-    summary: 'Keep a package at a nixpkgs commit (config packages.pins), or unpin it with revision null',
+    summary: 'Keep a package at a nixpkgs commit (config tools.pins, VM-1732), or unpin it with revision null',
     tags: ['nodes'],
     scopes: [O, CG],
     body: PackagePinRequest,

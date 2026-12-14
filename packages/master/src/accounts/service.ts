@@ -1,6 +1,6 @@
 import {
   AccountPlan,
-  aiRunModes,
+  aiServesMode,
   planLabel,
   accountLimitedUntil,
   BLOCKING_PROVIDER_WINDOWS,
@@ -10,6 +10,8 @@ import {
   USAGE_WINDOWS,
   WINDOW_ALIGN_TOLERANCE_MS,
   type UsageWindowKey,
+  TASK_SIZES,
+  type TaskSize,
   resolveConfig,
   type Account,
   type Config,
@@ -44,25 +46,7 @@ export const ACCOUNT_SECRET_PREFIX = 'VIBEM_ACCOUNT_';
 export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly string[]>> = {
   claude: { subscription: ['CLAUDE_CODE_OAUTH_TOKEN'], api_key: ['ANTHROPIC_API_KEY'] },
   codex: { subscription: [], api_key: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
-  // opencode's google provider (VM-1155; 2.4.5 sends either as `x-goog-api-key`). No subscription form.
-  gemini: { subscription: [], api_key: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'] },
-  // opencode's openrouter provider reads OPENROUTER_API_KEY and sends it as a Bearer token (2.4.5, VM-1313).
-  openrouter: { subscription: [], api_key: ['OPENROUTER_API_KEY'] },
 };
-
-/** Providers whose accounts are API keys only (no subscription, no node login): opencode's (VM-1155, VM-1313). */
-export const API_KEY_PROVIDERS: ReadonlySet<Provider> = new Set(['gemini', 'openrouter']);
-
-/**
- * OpenRouter's answer to `GET /api/v1/key` (VM-1313), in USD: `limit` null = the key has no credit limit;
- * `remaining` = `limit_remaining`; `resetsAt` = when a key limit with `limit_reset` (daily/weekly/monthly) starts again.
- */
-export interface ProviderCredits {
-  limit: number | null;
-  remaining: number | null;
-  usage: number;
-  resetsAt: string | null;
-}
 
 /**
  * A provider report that shows the account free (VM-1459): it carries every 5 h / weekly window the account has (the
@@ -80,12 +64,9 @@ export function reportsFreeWindows(
     .every((w) => reported.has(w.name) && w.utilization < 1 && w.status !== 'rejected');
 }
 
-/** Providers with node logins (a CLI login dir on the node): Claude and Codex; gemini is an API key only (VM-1155). */
+/** The provider of a node login (a CLI login dir on the node): every provider has one (Claude and Codex). */
 export function nodeLoginProvider(provider: Provider): 'claude' | 'codex' {
-  if (provider === 'claude' || provider === 'codex') return provider;
-  throw HttpError.badRequest(`a ${provider} account has no node login: it is an API key in the vault`, {
-    reason: 'invalid_spec',
-  });
+  return provider;
 }
 
 const EMPTY_WINDOW: UsageWindow = {
@@ -130,7 +111,7 @@ function sameCounts(a: UsageWindow, b: UsageWindow): boolean {
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations' | 'tasks'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
@@ -164,6 +145,19 @@ function narrowed<A extends Pick<Account, 'name'>>(accounts: A[], names: readonl
 
 /** Keys of `limits.accounts` (VM-503): the session modes plus the global controller's sessions. */
 export type AccountMode = keyof Config['limits']['accounts'];
+
+/** Past dev runs of a task size that price it by themselves (VM-1808); fewer use the run median × {@link SIZE_FACTOR}. */
+const SIZE_SAMPLES_MIN = 3;
+const SIZE_FACTOR: Record<TaskSize, number> = { S: 0.5, M: 1, L: 2 };
+
+function median(xs: readonly number[]): number {
+  const list = [...xs].sort((a, b) => a - b);
+  const mid = Math.floor(list.length / 2);
+  return list.length % 2 ? list[mid]! : (list[mid - 1]! + list[mid]!) / 2;
+}
+
+/** Run states whose expected spend is still to come on their account (VM-1808); a sleeping session (idle) spends none. */
+const IN_FLIGHT_STATUSES = ['queued', 'starting', 'running'] as const;
 
 /** Config paths that name accounts (VM-120, VM-503): unknown names refused, renames and deletions followed. */
 export const ACCOUNT_REF_PATHS = ['limits.account_order', 'limits.accounts.*', 'limits.reserved_accounts'] as const;
@@ -258,6 +252,15 @@ export class AccountService {
     }
   }
 
+  /** Whether run `runId`'s success can prove `account`'s limit gone: it hit the limit itself or started after it. */
+  private ranAfterLimit(account: Account, runId: string): boolean {
+    const since = this.limitedSince.get(account.id);
+    if (!since) return false;
+    if (since.runId === runId) return true;
+    const started = this.opts.repos.runs.get(runId)?.started_at;
+    return !!started && Date.parse(started) >= since.at;
+  }
+
   /** `limited` → `ok` with `limited_until` cleared and an `account.state` event (task VM-452). */
   private clearLimit(
     account: Account,
@@ -265,6 +268,7 @@ export class AccountService {
     run?: Pick<Run, 'id' | 'project_id'>,
     previous: 'limited' | 'exhausted' = 'limited',
   ): void {
+    this.limitedSince.delete(account.id);
     this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, {
         state: 'ok',
@@ -823,12 +827,12 @@ export class AccountService {
 
   /**
    * The account's ai integration (same id, VM-819) serves runs of `mode` (VM-903): its `run_modes`, else the
-   * provider's default. Without an integration row (before the integrations migration) every mode is fine.
+   * provider's default; research/design runs count as dev runs (VM-1904). Without an integration row (before the integrations migration) every mode is fine.
    */
   servesMode(account: Pick<Account, 'id' | 'provider'>, mode: AccountMode): boolean {
     const row = this.opts.repos.integrations?.get(account.id);
     if (!row || !row.kinds.includes('ai')) return true;
-    return aiRunModes(row.provider, row.run_modes).includes(mode === 'global_controller' ? 'controller' : mode);
+    return aiServesMode(row.provider, row.run_modes, mode === 'global_controller' ? 'controller' : mode);
   }
 
   /**
@@ -930,17 +934,104 @@ export class AccountService {
     if (!cost) return usable;
     const { scores } = rankAccounts(usable, 'order', this.now(), cost);
     const usd = (x: number) => `$${x.toFixed(2)}`;
+    const expected = new Map<string, number | null>();
     return usable.filter((a, i) => {
       const five = scores[i]!.five_hour;
       if (a.kind !== 'subscription' || five.utilization === null || five.capacity_usd === null) return true;
-      const left = five.capacity_usd * (1 - five.utilization);
+      // Runs in flight on the account (VM-1808) have spent little of what they will: their expected rest is reserved,
+      // or every parallel start lands on the same window and all of them hit the limit together.
+      const reserved = this.inFlightUsd(a.id, expected);
+      const left = five.capacity_usd * (1 - five.utilization) - reserved;
       if (left >= cost) return true;
+      const busy = reserved > 0 ? `, ${usd(reserved)} reserved for runs in flight` : '';
       this.roomShort.set(
         a.id,
-        `5h window too full for the run (about ${usd(left)} of ${usd(five.capacity_usd)} left, run about ${usd(cost)})`,
+        `5h window too full for the run (about ${usd(Math.max(0, left))} of ${usd(five.capacity_usd)} left${busy}, run about ${usd(cost)})`,
       );
       return false;
     });
+  }
+
+  /**
+   * What the account's runs in flight are still expected to spend (VM-1808): per active run (queued with the account,
+   * starting, running) its project's and mode's expected run cost minus what it has spent so far, at least 0. A
+   * sleeping session (idle) spends nothing until it wakes and is not counted. 0 without cost history.
+   */
+  inFlightUsd(accountId: string, expected = new Map<string, number | null>()): number {
+    let total = 0;
+    for (const status of IN_FLIGHT_STATUSES) {
+      for (const r of this.opts.repos.runs.list({ account_id: accountId, status })) {
+        const key = `${r.project_id}/${r.mode}`;
+        if (!expected.has(key)) expected.set(key, this.expectedRunCost(r.project_id, r.mode as AccountMode));
+        const cost = expected.get(key);
+        if (cost) total += Math.max(0, cost - r.usage.cost_usd);
+      }
+    }
+    return total;
+  }
+
+  /**
+   * The work an account may get (VM-1808): its runs in flight (see {@link inFlightUsd}) and the ready tasks of the
+   * active projects whose dev runs may use it, each at {@link expectedTaskCost}. `queue_usd` is null when no cost
+   * history exists to price the queue; `run_usd` is the usual dev run's cost (the first such project's).
+   */
+  outlookInputs(account: Pick<Account, 'id' | 'provider'>): {
+    in_flight_usd: number;
+    queue_usd: number | null;
+    queue_tasks: number;
+    run_usd: number | null;
+  } {
+    const expected = new Map<string, number | null>();
+    const in_flight_usd = this.inFlightUsd(account.id, expected);
+    let queue_usd: number | null = 0;
+    let queue_tasks = 0;
+    let run_usd: number | null = null;
+    const tasks = this.opts.repos.tasks;
+    for (const project of this.opts.repos.projects.list()) {
+      if (project.status !== 'active') continue;
+      if (!this.forMode(project.id, account.provider, 'dev').some((a) => a.id === account.id)) continue;
+      run_usd ??= this.expectedRunCost(project.id, 'dev');
+      const ready = tasks ? tasks.list(project.id, { status: 'ready' }) : [];
+      if (!ready.length) continue;
+      const bySize = this.taskCosts(project.id);
+      for (const t of ready) {
+        queue_tasks++;
+        const c = bySize[t.size ?? 'M'];
+        queue_usd = c === null || queue_usd === null ? null : queue_usd + c;
+      }
+    }
+    return { in_flight_usd, queue_usd, queue_tasks, run_usd };
+  }
+
+  /**
+   * A task's expected dev cost by size (VM-1808): the median cost of the project's last ended dev runs whose task had
+   * that size, with at least {@link SIZE_SAMPLES_MIN} of them; else the usual dev run's cost times the size's default
+   * factor (S ½, M 1, L 2). Null without any cost history.
+   */
+  expectedTaskCost(projectId: string, size: TaskSize = 'M'): number | null {
+    return this.taskCosts(projectId)[size];
+  }
+
+  private taskCosts(projectId: string): Record<TaskSize, number | null> {
+    const base = this.expectedRunCost(projectId, 'dev');
+    const samples: Record<TaskSize, number[]> = { S: [], M: [], L: [] };
+    const tasks = this.opts.repos.tasks;
+    if (tasks) {
+      const runs = this.opts.repos.runs
+        .list({ project_id: projectId, mode: 'dev', limit: 120 })
+        .filter((r) => r.ended_at && r.usage.cost_usd > 0 && r.task_ids.length > 0);
+      const sizes = new Map(tasks.getMany([...new Set(runs.map((r) => r.task_ids[0]!))]).map((t) => [t.id, t.size]));
+      for (const r of runs) {
+        const size = sizes.get(r.task_ids[0]!);
+        if (size) samples[size].push(r.usage.cost_usd);
+      }
+    }
+    const out = {} as Record<TaskSize, number | null>;
+    for (const size of TASK_SIZES) {
+      const own = samples[size].slice(0, 20);
+      out[size] = own.length >= SIZE_SAMPLES_MIN ? median(own) : base === null ? null : base * SIZE_FACTOR[size];
+    }
+    return out;
   }
 
   /**
@@ -1120,6 +1211,12 @@ export class AccountService {
 
   /** When each account's windows were last summed again (VM-1163). */
   private readonly resynced = new Map<string, number>();
+  /**
+   * When an account became `limited` and from which run (VM-1796): a successful result clears the limit only when it
+   * comes from that run or from a run that started after it. Kept in memory; after a restart no result clears a limit
+   * learnt before it (the reset time or the provider's free windows still do).
+   */
+  private readonly limitedSince = new Map<string, { runId: string | null; at: number }>();
   /** Why an account was skipped for want of 5-hour room at the last choice (VM-1655), for explain(). */
   private readonly roomShort = new Map<string, string>();
 
@@ -1166,8 +1263,14 @@ export class AccountService {
       this.nodeLoginOk(run);
       // A successful result proves the limit is gone (task VM-452); an error result says nothing about it. Not while
       // the provider still reports a full window (VM-738): a late result of a run that finished before the limit.
+      // A sibling run's result proves nothing either (VM-1796): its turn may have ended just before the limit.
       const account = this.opts.repos.accounts.get(run.account_id);
-      if (account?.state === 'limited' && ev.ok && !providerLimitUntil(account.provider_limits, this.now())) {
+      if (
+        account?.state === 'limited' &&
+        ev.ok &&
+        !providerLimitUntil(account.provider_limits, this.now()) &&
+        this.ranAfterLimit(account, run.id)
+      ) {
         this.clearLimit(account, `run ${run.id} succeeded`, run);
       }
       return;
@@ -1252,12 +1355,6 @@ export class AccountService {
   }
 
   /**
-   * A key's credits as the provider reports them (OpenRouter `GET /api/v1/key`, VM-1313): a key with a credit limit
-   * gets a `credits` provider window (used share of the limit, reset of a periodic limit) for the limit bars; used-up
-   * credits (remaining <= 0) make the account `exhausted` (reason credits, like a 402 in a run), and credits back
-   * (topped up, raised limit, a new period) make an exhausted account `ok` again. A key without a limit changes nothing.
-   */
-  /**
    * The provider refused an API-key account's key on an integration Test (VM-1351): the account turns `invalid` as
    * after a run's refused authentication, so runs skip it and its integration health stays failing; a fresh key
    * (Replace token) or `vibem account set <name> --state ok` brings it back.
@@ -1266,36 +1363,6 @@ export class AccountService {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account || !account.secret || account.state === 'invalid') return;
     this.setState({ account_id: accountId }, 'invalid', null, `${reason} (integration Test)`);
-  }
-
-  recordCredits(accountId: string, credits: ProviderCredits): void {
-    const account = this.opts.repos.accounts.get(accountId);
-    if (!account || credits.limit === null || credits.limit <= 0) return;
-    const limit = credits.limit;
-    const remaining = credits.remaining ?? Math.max(0, limit - credits.usage);
-    const used = Math.min(1, Math.max(0, (limit - remaining) / limit));
-    this.recordProviderLimits(accountId, [
-      {
-        name: 'credits',
-        utilization: used,
-        ...(credits.resetsAt ? { resetsAt: credits.resetsAt } : {}),
-        status: remaining <= 0 ? 'rejected' : 'allowed',
-      },
-    ]);
-    const usd = (n: number) => '$' + n.toFixed(2);
-    if (remaining <= 0) {
-      if (account.state !== 'invalid') {
-        this.setState(
-          { account_id: accountId },
-          'exhausted',
-          null,
-          `credits used up: ${usd(remaining)} left of the key's ${usd(limit)} limit` +
-            (credits.resetsAt ? ` (resets ${credits.resetsAt})` : ''),
-        );
-      }
-    } else if (account.state === 'exhausted') {
-      this.clearLimit(account, `credits back: ${usd(remaining)} left of ${usd(limit)}`, undefined, 'exhausted');
-    }
   }
 
   /**
@@ -1410,6 +1477,9 @@ export class AccountService {
     }
     const reason = message.slice(0, 500);
     const stored = state === 'limited' ? null : reason;
+    if (state === 'limited' && (account.state !== 'limited' || !this.limitedSince.has(account.id))) {
+      this.limitedSince.set(account.id, { runId: run.id ?? null, at: this.now() });
+    }
     if (account.state === state && account.limited_until === limitedUntil && account.state_reason === stored) return;
     this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, {
@@ -1486,11 +1556,6 @@ export class AccountService {
   private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null, created = false): void {
     if (kind === 'api_key' && !secret) {
       throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
-    }
-    if (API_KEY_PROVIDERS.has(provider) && kind !== 'api_key') {
-      throw HttpError.badRequest(
-        `a ${provider} account is an API key (kind api_key with the key in the vault, VM-1155/VM-1313)`,
-      );
     }
     if (provider === 'codex' && kind === 'subscription' && secret) {
       throw HttpError.badRequest(

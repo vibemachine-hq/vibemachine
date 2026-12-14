@@ -573,12 +573,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
   });
   // Run, node and join tokens are minted by the system; the owner manages owner and controller tokens here.
   const shown = (q.data ?? []).filter((t) => t.scope === 'owner' || t.scope.startsWith('controller:'));
-  const scopeLabel = (s: string) => {
-    if (!s.startsWith('controller:')) return s;
-    const subject = s.slice('controller:'.length);
-    if (subject === 'global') return 'Controller';
-    return `controller · ${(projects.data ?? []).find((p) => p.id === subject)?.slug ?? subject.slice(-6)}`;
-  };
+  const scopeLabel = (s: string) => tokenScopeLabel(s, projects.data ?? []);
   return (
     <div className="flex flex-col gap-3">
       <Card>
@@ -639,10 +634,10 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                     >
                       {t.name}
                     </td>
-                    {/* A controller scope names its project ("controller · <slug>"): it wraps in a narrow cell so a long
-                        slug never pushes the row's actions past the card (VM-1201). */}
+                    {/* A controller scope names its project ("Controller of <name>"): it wraps in a narrow cell so a long
+                        name never pushes the row's actions past the card (VM-1201). */}
                     <td className="max-w-[180px] px-2 py-2 max-md:max-w-none max-md:pr-0 max-md:pl-4">
-                      <Pill tone={t.scope === 'owner' ? 'ac' : 'blue'} mono wrap title={scopeLabel(t.scope)}>
+                      <Pill tone={t.scope === 'owner' ? 'ac' : 'blue'} wrap title={scopeLabel(t.scope)}>
                         {scopeLabel(t.scope)}
                       </Pill>
                     </td>
@@ -762,6 +757,18 @@ function RenameTokenDialog({ token, onClose }: { token: ApiToken; onClose: () =>
   );
 }
 
+/**
+ * Readable label of an owner or controller token scope (VM-1829): 'Owner', 'Controller' (the global one, VM-1599),
+ * 'Controller of <project name>' — the same words in the token table and the Create token scope picker.
+ */
+export function tokenScopeLabel(scope: string, projects: readonly Pick<Project, 'id' | 'name'>[]): string {
+  if (scope === 'owner') return 'Owner';
+  if (!scope.startsWith('controller:')) return scope;
+  const subject = scope.slice('controller:'.length);
+  if (subject === 'global') return 'Controller';
+  return `Controller of ${projects.find((p) => p.id === subject)?.name ?? subject.slice(-6)}`;
+}
+
 function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (t: ApiTokenCreated) => void }) {
   const qc = useQueryClient();
   const projects = useProjects();
@@ -818,10 +825,10 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
           <label className="flex flex-col gap-1">
             <span className="text-[12px] text-tx3">Scope</span>
             <select aria-label="Token scope" value={scope} onChange={(e) => setScope(e.target.value)} className={field}>
-              <option value="owner">owner</option>
-              <option value="controller:global">Controller</option>
-              {(projects.data ?? []).map((p) => (
-                <option key={p.id} value={`controller:${p.id}`}>{`controller · ${p.slug}`}</option>
+              {['owner', 'controller:global', ...(projects.data ?? []).map((p) => `controller:${p.id}`)].map((s) => (
+                <option key={s} value={s}>
+                  {tokenScopeLabel(s, projects.data ?? [])}
+                </option>
               ))}
             </select>
           </label>

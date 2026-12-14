@@ -7,6 +7,7 @@ import {
   type Task,
   type TaskAction,
   type TaskIntegration,
+  type TaskNextQuery,
 } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
@@ -18,7 +19,8 @@ import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkFinishRequest, checkRunDeadline } from '../tasks/deadline.js';
-import { projectConfigOf } from '../runs/side-modes.js';
+import { kindOfType, projectConfigOf, runSideRules, sideKindRules, sideRoutes } from '../runs/side-modes.js';
+import { checkVerificationReported } from '../tasks/verification-gate.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { approvedDesigns } from '../tasks/design-review.js';
@@ -134,8 +136,13 @@ export function registerTaskRoutes(
       sort: (t) => [keyNumber(t.key), t.id],
     });
   });
-  registerRoute(api, routes.getNextTask, deps, ({ params, query, principal }) => {
-    const p = project(params.id);
+  /** What `next` gives the caller (`tasks/next`, and the atomic take of VM-1895 inside its transaction). */
+  const nextAnswer = (
+    projectRef: string,
+    query: TaskNextQuery,
+    principal: RouteCall<typeof routes.getNextTask>['principal'],
+  ) => {
+    const p = project(projectRef);
     const grant = principal?.grant;
     let mode = query.mode ?? 'dev';
     let runId: string | undefined;
@@ -183,7 +190,7 @@ export function registerTaskRoutes(
     // A dev run at a full review queue only finishes its own tasks (task VM-88).
     if (runId && mode === 'dev') {
       const run = deps.repos.runs.get(runId) ?? undefined;
-      checkReviewGate(deps.repos, p, run, next.task?.id ?? null);
+      checkReviewGate(deps.repos, p, run, next.task?.id ?? null, now());
       // A session deep into its context window takes no new task (VM-1607).
       checkContextGuard(deps.repos, run, next.task?.id ?? null);
     }
@@ -201,12 +208,44 @@ export function registerTaskRoutes(
       const gates = pendingPreGates(all, p.id, projectConfigOf(all, p.id).merge.pre_gate.commands);
       if (gates.length) return { ...withNotes, pre_gates: gates };
     }
+    // A dev run's first research or design task (VM-1839): the rules of that kind of work come with it (a run that
+    // holds a task has them in its prompt or got them here).
+    let answer: typeof withNotes & { rules?: string } = withNotes;
+    if (mode === 'dev' && runId && next.task && config) {
+      const run = deps.repos.runs.get(runId);
+      const cfg = projectConfigOf({ ...deps.repos, config }, p.id);
+      const kind = kindOfType(sideRoutes(cfg), next.task.type);
+      if (kind && run && run.task_ids.length === 0) {
+        answer = { ...answer, rules: sideKindRules(kind, cfg) };
+      }
+    }
     // The approved designs the task depends on (VM-218): a dev run matches them.
     if (mode === 'dev' && next.task) {
       const designs = approvedDesigns(deps.repos, next.task);
-      if (designs.length) return { ...withNotes, designs };
+      if (designs.length) return { ...answer, designs };
     }
-    return withNotes;
+    return answer;
+  };
+  registerRoute(api, routes.getNextTask, deps, ({ params, query, principal }) =>
+    nextAnswer(params.id, query, principal),
+  );
+  // The atomic take (VM-1895, `vibem next --start`): choosing the task and starting it are one transaction, so a
+  // second run asking at the same moment gets another task (or none), never the same one.
+  registerRoute(api, routes.takeNextTask, deps, ({ params, body, principal }) => {
+    if (principal?.grant?.kind !== 'run') {
+      throw new HttpError(
+        403,
+        'forbidden',
+        'only a run takes its next task; others use `vibem next` and `vibem task start`',
+      );
+    }
+    return service.claimAtomically(() => {
+      const answer = nextAnswer(params.id, body.lane ? { lane: body.lane } : {}, principal);
+      if (!answer.task || answer.task.status !== 'ready') return { ...answer, started: false };
+      // `next` already applied the run's start guards (finish request, review gate, context, deadline).
+      const task = service.act(answer.task, 'start', who(principal));
+      return { ...answer, task, started: true };
+    });
   });
   registerRoute(api, routes.createTask, deps, ({ params, body, principal }) =>
     withLane(service.create(project(params.id).id, body, who(principal), undefined, { checkDuplicates: true })),
@@ -238,6 +277,9 @@ export function registerTaskRoutes(
   ): Task => {
     const task = loaded ?? expectVersion(service.load(params.id));
     const grant = principal?.grant;
+    // A repeated review or verify by the run holding the task (VM-1772) answers the task as it is.
+    const repeated = service.repeatedAction(task, name, who(principal));
+    if (repeated) return repeated;
     // A dev run at a full review queue (task VM-88) or near its deadline (task VM-84) starts no new task; its own
     // ones it finishes.
     if (name === 'start' && grant?.kind === 'run') {
@@ -245,7 +287,7 @@ export function registerTaskRoutes(
       checkFinishRequest(run ?? undefined, task.id);
       const project = deps.repos.projects.get(task.project_id);
       if (project) {
-        checkReviewGate(deps.repos, project, run ?? undefined, task.id);
+        checkReviewGate(deps.repos, project, run ?? undefined, task.id, now());
         checkRunDeadline(deps.repos, project, run ?? undefined, task.id, now());
       }
     }
@@ -260,6 +302,8 @@ export function registerTaskRoutes(
           note,
         });
       }
+      // Extra checks of the task (VM-1746): each one reported in the handoff or the note before it is verified.
+      checkVerificationReported(deps.repos.runs.get(grant.run) ?? undefined, task, note);
       if (noBrowser && note) note = `${NO_BROWSER_PREFIX}${note.trim()}`;
     }
     // Only `cancel` takes duplicate_of (task VM-243).
@@ -270,7 +314,7 @@ export function registerTaskRoutes(
       const run = deps.repos.runs.get(grant.run);
       const project = deps.repos.projects.get(task.project_id);
       if (run?.mode === 'dev' && task.created_by === `run:${run.id}` && project) {
-        checkReviewGate(deps.repos, project, run, task.id);
+        checkReviewGate(deps.repos, project, run, task.id, now());
         const started = service.act(task, 'start', who(principal));
         return service.act(started, 'review', who(principal), note);
       }
@@ -295,15 +339,25 @@ export function registerTaskRoutes(
       });
     }
     const task = call.expectVersion(service.load(call.params.id));
+    // A task another run holds merges nothing of this run's branch for it (VM-1893): 409 `taken_by_run` first.
+    service.checkClaim(task, who(call.principal), 'review');
     // Only work that may go to review merges now; the review below answers the transition error otherwise.
     const own = task.status === 'ready' && task.created_by === `run:${run.id}`;
-    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own)) return review(call);
+    // A review repeated by the run that holds the task (VM-1772) merges what is not merged yet: a first review that
+    // moved the task on without its merge (no push seen yet, an error) is retried as the run was told to.
+    const retry =
+      task.status === 'review' && run.task_ids.includes(task.id) && items.some((i) => !task.merged?.[i.repo]);
+    if (task.project_id !== run.project_id || (task.status !== 'in_progress' && !own && !retry)) return review(call);
     let integration: TaskIntegration[];
-    if (!deps.merges) {
+    // Research and design work (VM-1839) merges when the run ends, after its path guard (`write_paths`).
+    const kind = runSideRules(deps.repos, run);
+    if (!deps.merges || kind) {
       integration = items.map((i) => ({
         repo: i.repo,
         status: 'skipped' as const,
-        message: 'per-task merge is not available here; the work merges when the run ends',
+        message: kind
+          ? `${kind} work merges when the run ends, once its path guard passed (only ${kind} write_paths)`
+          : 'per-task merge is not available here; the work merges when the run ends',
       }));
     } else {
       integration = await within(

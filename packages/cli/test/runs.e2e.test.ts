@@ -333,13 +333,17 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     expect(none.code, none.err.join('\n')).toBe(0);
     expect(none.out).toEqual([
       'none  no work in any mode',
-      'work: none  cycle: 0 in progress + 0 in review of 10 (room 10)  last test: never  oldest in review: none (max 4 h)',
+      'work: none  cycle: 0 in progress + 0 in review  last test: never  oldest in review: none (max 4 h)',
+      // workflow.mode direct (the default, VM-1785): the phase that chose it.
+      'phase: idle',
     ]);
     for (const title of ['A', 'B', 'C', 'D', 'E']) {
       m.db.repos.tasks.create({ project_id: project.id, title, status: 'review' } as never);
     }
-    // A test pass (the template database's clock is far behind: the cycle may also count as closed early).
-    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toMatch(/^test {2}(no dev task|cycle closed)/);
+    // A test pass: no dev task, tasks to verify (direct mode's test phase, VM-1785).
+    expect((await vibem(['run', 'mode', '--project', 'modes'])).out[0]).toBe(
+      'test  test phase: no dev task, tasks to verify',
+    );
     // No usable node here: the start fails at placement, after the mode was chosen (RunService tests cover the run).
     expect((await vibem(['run', 'start', '--project', 'modes'])).err.join('\n')).toMatch(
       /no node can take the run|no nodes/,
@@ -353,8 +357,8 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     const sched = await vibem(['run', 'scheduler']);
     expect(sched.code, sched.err.join('\n')).toBe(0);
     expect(sched.out[0]).toMatch(/^scheduler off {2}setting: on {2}— this master runs without a scheduler/);
-    // The side slot of each project (VM-224): research beside the work run.
-    expect(sched.out.join('\n')).toMatch(/\n {2}research: (idle|waiting|ready) — /);
+    // Research work is the work slot's (VM-1839): no side slot without design variants.
+    expect(sched.out.join('\n')).not.toMatch(/\n {2}research: /);
   });
 
   it('vibem summary writes the run summary as memory; only the run itself may (task 54)', async () => {

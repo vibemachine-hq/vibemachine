@@ -5,7 +5,12 @@ such a node use the `host` runtime (systemd transient units, weaker isolation th
 too. Requirements: Linux `amd64` or `arm64` with systemd and glibc 2.36 or newer (Debian 12, Ubuntu 22.04 or newer).
 The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix>/current/bin/gitleaks`: the master
 unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
-nothing else is installed.
+the units also set `VIBEM_RUN_IMAGE` to the release's run image (`ghcr.io/vibemachine-hq/vibemachine-run:vX.Y.Z`, a
+nightly's own tag; VM-1848), which install.sh pulls before it starts them when Docker is there; `VIBEM_RUN_IMAGE` at
+install time or in the settings file names another one.
+It needs `git` (the built-in git provider and the runs' clones): install.sh installs it with the system's package
+manager when it is missing (`apt-get`, `dnf`, `yum`, `zypper`, `apk`, `pacman`) or stops and names the command to run
+(VM-1849); nothing else is installed.
 
 ## One line (recommended)
 
@@ -86,7 +91,7 @@ runtime as it was. To move it to the system user, run the newer bundle's `instal
 chowned to it, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
 host-runtime runs stop, as a service user cannot start them.
 
-The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'setup code'`. Change a setting in the
+The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'Setup code:'`. Change a setting in the
 `.env` file, then `systemctl restart vibemachine-master` (or `vibemachine-node`).
 
 ## Upgrade

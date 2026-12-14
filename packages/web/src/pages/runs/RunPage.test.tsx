@@ -15,6 +15,7 @@ import {
   runGpusText,
   runKey,
   runReasonText,
+  setupRetryLines,
   softStopText,
 } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
@@ -488,5 +489,40 @@ describe('Details › Setup: why this model (VM-1674)', () => {
     const html = details(withStamps({ model_reason: 'mode profile', model_rule: null }));
     expect(html).toContain('Why this model');
     expect(html).not.toContain('data-testid="model-rule"');
+  });
+});
+
+describe('Details › Setup retries (VM-1744)', () => {
+  it('lists each automatic retry with its cause and the next dispatch', () => {
+    const attempts = [
+      {
+        at: '2026-12-13T15:00:10.000Z',
+        reason: 'clone failed: stalled',
+        node_id: 'n',
+        retry_at: '2026-12-13T15:01:10.000Z',
+      },
+      {
+        at: '2026-12-13T15:01:40.000Z',
+        reason: 'clone failed: exit 143',
+        node_id: 'n',
+        retry_at: '2026-12-13T15:06:40.000Z',
+      },
+    ];
+    expect(setupRetryLines(attempts)).toEqual([
+      '1. 15:00 UTC: clone failed: stalled → again at 15:01',
+      '2. 15:01 UTC: clone failed: exit 143 → again at 15:06',
+    ]);
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunDetails
+            run={{ ...ended, stamps: { ...ended.stamps, setup_retry: { attempts, next_at: null } } } as unknown as Run}
+            project={project}
+          />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('Setup retries');
+    expect(html).toContain('2. 15:01 UTC: clone failed: exit 143 → again at 15:06');
   });
 });

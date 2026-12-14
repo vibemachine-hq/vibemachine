@@ -5,6 +5,7 @@
  * once through `POST /tools/list`) and the agent request policy (`tools.agent_policy`, owner-only).
  */
 import type { Project } from '@vibem/shared';
+import { pinsOfKind } from '@vibem/shared';
 import { Plus, Search, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -13,7 +14,7 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Chip, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { Button, INPUT, Segmented, Tag } from '../controls.js';
-import { configValue, stageValue } from '../settings/GeneralSettings.js';
+import { configValue, recordValue, stageValue } from '../settings/GeneralSettings.js';
 import {
   AGENT_POLICY_HINT,
   AGENT_POLICY_LABEL,
@@ -71,10 +72,9 @@ export function ProjectTools({
   const stored = (rows.find((r) => r.path === 'tools.project')?.value as string[] | undefined) ?? [];
   const source = rows.find((r) => r.path === 'tools.project')?.source;
   const platform = (configValue(rows, editing, 'tools.preinstall') as string[] | undefined) ?? [];
-  const exclude = (configValue(rows, editing, 'tools.exclude') as Record<string, string[]> | undefined) ?? {};
-  const pins = (configValue(rows, editing, 'tools.pins') as Record<string, string> | undefined) ?? {};
+  const exclude = recordValue(rows, editing, 'tools.exclude') as Record<string, string[]>;
+  const pins = pinsOfKind(recordValue(rows, editing, 'tools.pins') as Record<string, string>, 'version');
   const policy = configValue(rows, editing, 'tools.agent_policy') as string | null | undefined;
-  const legacyPolicy = configValue(rows, editing, 'packages.agent_policy') as string | undefined;
   const policyRow = rows.find((r) => r.path === 'tools.agent_policy');
   const tools = catalog.data?.tools ?? [];
   const set = (next: string[]) => stageValue(rows, editing, 'tools.project', next);
@@ -305,7 +305,7 @@ export function ProjectTools({
             </span>
             <Segmented
               label="When an agent asks for a tool"
-              value={policy ?? legacyPolicy ?? 'catalog'}
+              value={policy ?? 'catalog'}
               options={['catalog', 'ask', 'allow'] as const}
               labels={AGENT_POLICY_LABEL}
               onChange={(v) => stageValue(rows, editing, 'tools.agent_policy', v)}

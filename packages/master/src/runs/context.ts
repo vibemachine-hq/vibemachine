@@ -145,6 +145,10 @@ function truncate(text: string, tokens: number): string {
   return `${(nl > max / 2 ? cut.slice(0, nl) : cut).trimEnd()}\n… (truncated)`;
 }
 
+/** The heading of a task's extra checks (VM-1746) in the run's task block. */
+export const VERIFICATION_HEADING =
+  'Verification (on top of the standard checks; report each one in the handoff: done, or not possible and why):';
+
 function taskBlock(task: Task, designs: NonNullable<ContextInput['designs']> = []): string {
   // Untrusted external content (VM-844): the title and description only as quoted data under a notice.
   const title = task.untrusted ? '(untrusted external content, quoted below)' : task.title;
@@ -152,6 +156,8 @@ function taskBlock(task: Task, designs: NonNullable<ContextInput['designs']> = [
   if (task.untrusted) lines.push('', untrustedTaskBlock(task));
   else if (task.description.trim()) lines.push('', task.description.trim());
   if (task.acceptance.length) lines.push('', 'Acceptance:', ...task.acceptance.map((a) => `- ${a}`));
+  // Extra checks on top of the standard verification (VM-1746): each one is reported in the handoff.
+  if (task.verification?.trim()) lines.push('', VERIFICATION_HEADING, task.verification.trim());
   if (designs.length) lines.push('', formatApprovedDesigns(designs));
   if (task.handoff?.trim()) lines.push('', 'Handoff from the previous run:', task.handoff.trim());
   const open = task.assumptions.filter(isOpenAssumption);
@@ -234,6 +240,16 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
 function queueLine(t: Task, answers: readonly InboxItem[] = []): string {
   const acc = t.acceptance.map((a) => `  - ${clip(a, 200)}`);
   const lines = [`- ${t.key} — ${t.untrusted ? untrustedTitle(t.title) : t.title}`, ...acc.slice(0, 5)];
+  // Extra checks (VM-1746): the test run checks them, and their report in the handoff, before it verifies.
+  const verification = t.verification?.trim();
+  if (verification) {
+    lines.push(
+      '  Verification (also check these; verify refuses checks the handoff does not report):',
+      ...clip(verification, QUEUE_HANDOFF_CHARS)
+        .split('\n')
+        .map((l) => `    ${l}`),
+    );
+  }
   const handoff = t.handoff?.trim();
   if (handoff) {
     lines.push(

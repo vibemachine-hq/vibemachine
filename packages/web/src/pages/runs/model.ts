@@ -28,9 +28,20 @@ export const STATUS_GROUPS = [
 ] as const;
 export type StatusGroup = (typeof STATUS_GROUPS)[number]['key'];
 
-/** Modes a run can have (the mode select of the list). */
-export const LIST_MODES = ['dev', 'test', 'merge', 'research', 'design', 'controller', 'chat'] as const;
-export type ListMode = (typeof LIST_MODES)[number];
+/**
+ * Modes the list's mode select offers. Research and design are task types of dev runs (VM-1727/VM-1841): runs
+ * recorded before keep their mode and a saved `?mode=research|design` link still filters them
+ * ({@link LEGACY_LIST_MODES}), but the select no longer offers them.
+ */
+export const LIST_MODES = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
+/** Run modes of old runs only (VM-1841): accepted from the URL, shown in the select only while selected. */
+export const LEGACY_LIST_MODES = ['research', 'design'] as const;
+export type ListMode = (typeof LIST_MODES)[number] | (typeof LEGACY_LIST_MODES)[number];
+
+/** The modes the select lists: the offered ones, plus a legacy mode while a saved link filters by it. */
+export function listModeOptions(current: ListMode | null): ListMode[] {
+  return current && !(LIST_MODES as readonly string[]).includes(current) ? [...LIST_MODES, current] : [...LIST_MODES];
+}
 
 export interface RunFilter {
   group: StatusGroup;
@@ -47,7 +58,7 @@ export function parseRunFilter(params: URLSearchParams): RunFilter {
   const m = params.get('mode');
   return {
     group: STATUS_GROUPS.some((s) => s.key === g) ? (g as StatusGroup) : 'all',
-    mode: (LIST_MODES as readonly string[]).includes(m ?? '') ? (m as ListMode) : null,
+    mode: ([...LIST_MODES, ...LEGACY_LIST_MODES] as readonly string[]).includes(m ?? '') ? (m as ListMode) : null,
   };
 }
 
@@ -230,7 +241,7 @@ export function runLimits(run: Pick<Run, 'control' | 'resources'>): { cpus: numb
   };
 }
 
-/** Active test sessions among the listed runs (task VM-333: several with `parallel.test_sessions`). */
+/** Active test sessions among the listed runs (task VM-333: several with `workflow.max_merge_test_runs`). */
 export function activeTestSessions(runs: readonly Pick<Run, 'mode' | 'status'>[]): number {
   const active: readonly string[] = STATUS_GROUPS.find((g) => g.key === 'active')!.statuses;
   return runs.filter((r) => r.mode === 'test' && active.includes(r.status)).length;

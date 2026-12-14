@@ -48,6 +48,8 @@ export const PromptName = z.string().regex(PROMPT_NAME_PATTERN, 'lower-case lett
 /** Default harness prompts seeded as global prompts on first start (content refined by task 44). */
 export const HARNESS_PROMPTS = ['dev', 'test', 'merge', 'research', 'design', 'controller', 'chat'] as const;
 
+export * from './rules.js';
+
 /** `PUT /projects/:id/prompts/:name`, `PUT /prompts/:name` — creates the prompt or appends a version. */
 export const PromptPut = named(
   'PromptPut',
@@ -128,6 +130,8 @@ export const PromptPreview = named(
         sources: z.array(
           z.object({ path: z.string(), source: z.enum(['default', 'global', 'project', 'mode', 'task']) }),
         ),
+        /** A rules block (VM-1735): the rules prompt it shows, its layer and version. */
+        rule: z.object({ name: z.string(), scope: PromptScope, version: z.int().min(1) }).optional(),
       }),
     ),
     /**

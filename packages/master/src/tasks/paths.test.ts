@@ -109,10 +109,12 @@ describe('the auto stream filter of tasks/next (VM-1644)', () => {
 
   beforeAll(() => {
     auto = mdb.repos.projects.create({ slug: 'auto', name: 'Auto' });
-    mdb.repos.projects.update(auto.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    mdb.repos.projects.update(auto.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } },
+    } as never);
   });
 
-  it('skips tasks overlapping or linked to another run’s task in progress and says why; dev_runs 1 does not', () => {
+  it('skips tasks overlapping or linked to another run’s task in progress and says why; max_dev_runs 1 does not', () => {
     const web = make('Web', 0, { paths: ['packages/web/**'] });
     const child = make('Web part', 1, { parent_id: web.id });
     const overlap = make('Fix packages/web/src/pages/board/BoardPage.tsx', 2);
@@ -139,15 +141,17 @@ describe('the auto stream filter of tasks/next (VM-1644)', () => {
       `${overlap.key} overlaps ${web.key} in progress (packages/web/src/pages/** / packages/web/**)`,
     );
     expect(why.reason).toContain(`${prereq.key} is linked to ${later.key} in progress in another run (depends_on)`);
-    // The owner's unscoped `vibem next` and dev_runs 1 apply no filter.
+    // The owner's unscoped `vibem next` and max_dev_runs 1 apply no filter.
     expect(svc().next(auto.id, 'dev').task?.id).toBe(child.id);
-    mdb.repos.projects.update(auto.id, { config_overrides: { parallel: { dev_runs: 1 } } } as never);
+    mdb.repos.projects.update(auto.id, { config_overrides: { workflow: { max_dev_runs: 1 } } } as never);
     expect(svc().next(auto.id, 'dev', { runId: run.id }).task?.id).toBe(child.id);
   });
 
   it('learns a footprint from related merged tasks and leaves hot files out (VM-1610)', () => {
     const proj = mdb.repos.projects.create({ slug: 'learn', name: 'Learn' });
-    mdb.repos.projects.update(proj.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
+    mdb.repos.projects.update(proj.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } },
+    } as never);
     const add = (title: string, priority: number, extra: object = {}) =>
       mdb.repos.tasks.create({ project_id: proj.id, title, status: 'ready', priority, ...extra } as never);
     const rec = (paths: string[], at: string) => ({ workspace: { sha: 'a', at, run_id: null, base: 'b', paths } });
@@ -184,7 +188,35 @@ describe('the auto stream filter of tasks/next (VM-1644)', () => {
     const none = svc().next(proj.id, 'dev', { runId: run.id, explain: true });
     expect(none.task).toBeNull();
     expect(none.reason).toContain(
-      `${learned.key} overlaps ${held.key} in progress (packages/web/src/pages/**, learned from merged tasks)`,
+      `${learned.key} overlaps ${held.key} in progress (packages/web/src/pages/board/Lanes.tsx, learned from merged tasks)`,
     );
+  });
+
+  it('the skip reason names every P0–P1 task, then five others (VM-1899)', () => {
+    const proj = mdb.repos.projects.create({ slug: 'skips', name: 'Skips' });
+    mdb.repos.projects.update(proj.id, {
+      config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } },
+    } as never);
+    const add = (title: string, priority: number) =>
+      mdb.repos.tasks.create({
+        project_id: proj.id,
+        title,
+        status: 'ready',
+        priority,
+        paths: ['src/shared.ts'],
+      } as never);
+    const held = add('Held', 2);
+    const low = Array.from({ length: 8 }, (_, i) => add(`Low ${i}`, 3));
+    const urgent = Array.from({ length: 7 }, (_, i) => add(`Urgent ${i}`, i % 2));
+    const runOf = () =>
+      mdb.repos.runs.create({ project_id: proj.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    const other = runOf();
+    mdb.repos.tasks.update(held.id, { status: 'in_progress' } as never);
+    mdb.repos.runs.update(other.id, { task_ids: [held.id], status: 'running' } as never);
+    const why = svc().next(proj.id, 'dev', { runId: runOf().id, explain: true });
+    expect(why.task).toBeNull();
+    for (const t of urgent) expect(why.reason).toContain(`${t.key} overlaps ${held.key} in progress`);
+    expect(low.filter((t) => why.reason?.includes(`${t.key} overlaps`))).toHaveLength(5);
+    expect(why.reason).toMatch(/; 3 more$/);
   });
 });

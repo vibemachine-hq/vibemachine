@@ -236,7 +236,9 @@ describe('DashboardPage (task 61)', () => {
       ]);
     });
     // The two runs sit on the unreachable node: named apart, not counted as running in slots (VM-609).
-    expect(html).toContain('running · no node ready · 2 on unreachable nodes</span>');
+    // Short, and the line wraps instead of being cut at 1280 px (VM-1817); the title names them in full.
+    expect(html).toContain('running · no node ready · 2 away</span>');
+    expect(html).toMatch(/line-clamp-2[^"]*"><span title="Work runs outside/);
     expect(html).toContain('title="Work runs outside the counted slots: 2 on unreachable nodes"');
     expect(html).not.toContain('/0');
   });

@@ -1,6 +1,7 @@
-// Work cycle gate (tasks VM-88, VM-1606): without room in the cycle (`cycle.size` − dev tasks in progress or review) a
-// dev run gets 409 cycle_full for new tasks from `task next` and `task start`, keeps finishing its own, and the next run
-// the scheduler chooses is a test pass. Concurrent starts never overshoot; other modes and the owner are unaffected.
+// Work cycle gate (tasks VM-88, VM-1606; the cycle size went with VM-1786): in workflow.mode direct, once the dev phase
+// is cycle.max_hours old and a following phase has work, a dev run gets 409 cycle_full for new tasks from `task next`
+// and `task start`, keeps finishing its own, and the next run is a test pass. Parallel mode has no gate; other modes
+// and the owner are never gated.
 import type { NextModeView, Project, Task, TaskNext } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -25,8 +26,10 @@ beforeEach(async () => {
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   project = mdb.repos.projects.create({ slug: 'gate', name: 'Gate' });
-  // Cycle size 2 for this project (the template database's clock is far behind: no early close here).
-  mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 2, max_hours: 100_000 } } } as never);
+  // Direct mode with a dev phase of at most 2 h.
+  mdb.repos.projects.update(project.id, {
+    config_overrides: { workflow: { mode: 'direct' }, cycle: { max_hours: 2 } },
+  } as never);
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
@@ -40,7 +43,26 @@ afterEach(async () => {
   mdb.close();
 });
 
-function runToken(mode: 'dev' | 'test'): { id: string; token: string } {
+/**
+ * A running run started now; `hours` > 0: the dev phase began that long ago (an earlier dev run of the phase, ended
+ * — the run itself stays young, so its own deadline does not refuse it).
+ */
+function runToken(mode: 'dev' | 'test', hours = 0): { id: string; token: string } {
+  if (hours > 0) {
+    const opener = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+    mdb.repos.runs.update(opener.id, {
+      status: 'succeeded',
+      started_at: at(hours),
+      ended_at: at(hours - 0.5),
+    } as never);
+  }
   const run = mdb.repos.runs.create({
     project_id: project.id,
     mode,
@@ -49,6 +71,7 @@ function runToken(mode: 'dev' | 'test'): { id: string; token: string } {
     effort: 'low',
     status: 'running',
   });
+  mdb.repos.runs.update(run.id, { started_at: new Date().toISOString() } as never);
   return { id: run.id, token: tokens.create({ scope: `run:${run.id}` }).secret };
 }
 async function call<T>(method: 'GET' | 'POST', url: string, payload?: object, bearer = owner) {
@@ -63,74 +86,52 @@ async function call<T>(method: 'GET' | 'POST', url: string, payload?: object, be
 const create = async (title: string) => (await call<Task>('POST', '/projects/gate/tasks', { title })).body;
 const toReview = (t: Task) => mdb.repos.tasks.update(t.id, { status: 'review' });
 
-describe('the work cycle gate for dev runs (VM-88, VM-1606)', () => {
+describe('the work cycle gate for dev runs (VM-88, VM-1606, VM-1786)', () => {
   type Err = { error: { code: string; details: unknown; message: string } };
-  it('without room a dev run gets 409 cycle_full for new tasks, finishes its own; a test pass is next', async () => {
+  it('direct: after max_hours of dev phase with a task in review a dev run gets 409 cycle_full; it finishes its own', async () => {
     const [a, b, c] = [await create('A'), await create('B'), await create('C')];
+    const dev = runToken('dev', 1);
+    const opener = mdb.repos.runs.list({ project_id: project.id }).find((r) => r.id !== dev.id)!;
+    // 1 h into the phase: tasks are handed out, however many wait in review.
     toReview(await create('R1'));
-    const dev = runToken('dev');
-
-    // Room 1 of 2: the dev run takes and starts its first task; that fills the cycle.
-    const first = await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token);
-    expect(first.body.task?.id).toBe(a.id);
-    expect((await call('POST', `/tasks/${a.id}/start`, {}, dev.token)).status).toBe(200);
-    // Its own task in progress stays its next task: it is finished, not abandoned.
+    toReview(await create('R2'));
     expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token)).body.task?.id).toBe(a.id);
-    // A new one is refused, from `next` once its own is in review, and from `start` at any time.
+    expect((await call('POST', `/tasks/${a.id}/start`, {}, dev.token)).status).toBe(200);
+    // 3 h into the phase (max 2 h): its own task stays its next task, a new one is refused.
+    mdb.repos.runs.update(opener.id, { started_at: new Date(Date.now() - 3 * 3_600_000).toISOString() } as never);
+    expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token)).body.task?.id).toBe(a.id);
     const refused = await call<Err>('POST', `/tasks/${b.id}/start`, {}, dev.token);
     expect(refused.status).toBe(409);
-    expect(refused.body.error).toMatchObject({
-      code: 'cycle_full',
-      details: { size: 2, room: 0, in_progress: 1, review: 1, alias: 'review_queue_full', threshold: 2 },
-    });
-    expect(refused.body.error.message).toMatch(/end the run/);
-    // The mode choice waits for the task in progress, then a test pass verifies the cycle.
-    expect((await call<NextModeView>('GET', '/projects/gate/next-mode')).body).toMatchObject({
-      mode: null,
-      reason: 'cycle full (2/2 tasks): waiting for 1 task in progress',
-      inputs: { cycle: { size: 2, in_progress: 1, review: 1, room: 0 } },
-    });
+    expect(refused.body.error).toMatchObject({ code: 'cycle_full', details: { hours: 3, max_hours: 2 } });
+    expect(refused.body.error.message).toMatch(/the dev phase is over .*end the run/);
     expect((await call('POST', `/tasks/${a.id}/review`, {}, dev.token)).status).toBe(200);
     const none = await call<Err>('GET', '/projects/gate/tasks/next', undefined, dev.token);
     expect(none.status).toBe(409);
     expect(none.body.error.code).toBe('cycle_full');
     expect(mdb.repos.tasks.get(b.id)?.status).toBe('ready');
-    const mode = await call<NextModeView>('GET', '/projects/gate/next-mode');
-    expect(mode.body).toMatchObject({ mode: 'test', reason: 'cycle full (2/2 tasks), nothing in progress' });
-
-    // A fresh dev run gets no room either; test runs and the owner are not gated.
-    const fresh = runToken('dev');
-    expect((await call<Err>('GET', '/projects/gate/tasks/next', undefined, fresh.token)).status).toBe(409);
+    // Test runs and the owner are not gated.
     const test = runToken('test');
     expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, test.token)).status).toBe(200);
     expect((await call('POST', `/tasks/${c.id}/start`, {})).status).toBe(200);
   });
 
-  it('size 3 and two parallel dev runs: concurrent starts never overshoot the cycle', async () => {
-    mdb.repos.projects.update(project.id, { config_overrides: { cycle: { size: 3 } } } as never);
-    const tasks = await Promise.all(['A', 'B', 'C', 'D', 'E', 'F'].map((t) => create(t)));
-    const [r1, r2] = [runToken('dev'), runToken('dev')];
-    // Both runs race for every task at once.
-    const starts = await Promise.all(
-      tasks.flatMap((t, i) => [
-        call<Err>('POST', `/tasks/${t.id}/start`, {}, (i % 2 ? r1 : r2).token),
-        call<Err>('POST', `/tasks/${t.id}/start`, {}, (i % 2 ? r2 : r1).token),
-      ]),
-    );
-    expect(starts.filter((s) => s.status === 200)).toHaveLength(3);
-    expect(mdb.repos.tasks.list(project.id, { status: 'in_progress' })).toHaveLength(3);
-    // Both now get cycle_full for anything new, even after handing over.
-    for (const r of [r1, r2]) {
-      const next = await call<Err>('GET', '/projects/gate/tasks/next', undefined, r.token);
-      if (next.status === 409) expect(next.body.error.code).toBe('cycle_full');
-    }
-    for (const t of mdb.repos.tasks.list(project.id, { status: 'in_progress' })) toReview(t);
-    for (const r of [r1, r2]) {
-      const next = await call<Err>('GET', '/projects/gate/tasks/next', undefined, r.token);
-      expect(next.status).toBe(409);
-      expect(next.body.error.code).toBe('cycle_full');
-    }
-    expect(mdb.repos.tasks.list(project.id, { status: ['in_progress', 'review'] })).toHaveLength(3);
+  it('direct: nothing waits for the next phases (no review, no merge task): the dev phase goes on', async () => {
+    const a = await create('A');
+    const dev = runToken('dev', 3);
+    expect((await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token)).body.task?.id).toBe(a.id);
+    // A ready merge task closes it.
+    mdb.repos.tasks.create({ project_id: project.id, title: 'merge', type: 'merge', status: 'ready' } as never);
+    expect((await call<Err>('GET', '/projects/gate/tasks/next', undefined, dev.token)).status).toBe(409);
+  });
+
+  it('parallel: no gate however old the dev runs and however many tasks wait in review', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { workflow: { mode: 'parallel' }, cycle: { max_hours: 2 } },
+    } as never);
+    const tasks = await Promise.all(['A', 'B', 'C'].map((t) => create(t)));
+    for (let i = 0; i < 12; i += 1) toReview(await create(`R${i}`));
+    const dev = runToken('dev', 10);
+    for (const t of tasks) expect((await call('POST', `/tasks/${t.id}/start`, {}, dev.token)).status).toBe(200);
   });
 
   it('the dev prompt tells the run to end at a full cycle', () => {
@@ -142,21 +143,30 @@ describe('the work cycle gate for dev runs (VM-88, VM-1606)', () => {
   });
 });
 
-describe('old gate settings migrate to the cycle (VM-1601, VM-1606)', () => {
-  it('a stored review_gate false is dropped and the threshold becomes the cycle size', async () => {
+describe('old gate settings migrate (VM-1601, VM-1606, VM-1786)', () => {
+  it('a stored review_gate, review threshold and cycle size are dropped; the dev prompt keeps the cycle_full rule', async () => {
     mdb.repos.projects.update(project.id, {
-      config_overrides: { alternation: { test_review_threshold: 2, review_gate: false, test_max_hours: 100_000 } },
+      config_overrides: {
+        workflow: { mode: 'direct' },
+        alternation: { test_review_threshold: 2, review_gate: false, test_max_hours: 2 },
+        cycle: { size: 2 },
+      },
     } as never);
     const [a, b] = [await create('A'), await create('B')];
     toReview(await create('R1'));
-    const dev = runToken('dev');
+    const dev = runToken('dev', 3);
     mdb.repos.runs.update(dev.id, { task_ids: [a.id] });
     mdb.repos.tasks.update(a.id, { status: 'review' });
-    const next = await call<TaskNext>('GET', '/projects/gate/tasks/next', undefined, dev.token);
-    expect(next.status).toBe(409);
+    // test_max_hours became cycle.max_hours (2 h): the 3 h old dev phase is over.
+    expect((await call('GET', '/projects/gate/tasks/next', undefined, dev.token)).status).toBe(409);
     expect((await call('POST', `/tasks/${b.id}/start`, {}, dev.token)).status).toBe(409);
     const mode = await call<NextModeView>('GET', '/projects/gate/next-mode');
-    expect(mode.body).toMatchObject({ mode: 'test', inputs: { cycle: { size: 2 } } });
+    expect(mode.body.inputs?.cycle).toEqual({
+      max_hours: 2,
+      in_progress: 0,
+      review: 2,
+      oldest_review_at: expect.any(String),
+    });
     const preview = await call<{ text: string; blocks: { sources: { path: string }[] }[] }>(
       'GET',
       `/projects/${project.id}/harness?mode=dev`,
@@ -171,7 +181,8 @@ describe('tasks a dev run filed itself pass the review gate (VM-881)', () => {
   async function fullQueueWithClaim() {
     const a = await create('A');
     toReview(await create('R1'));
-    const dev = runToken('dev');
+    // The direct-mode dev phase is past its 2 h.
+    const dev = runToken('dev', 3);
     mdb.repos.runs.update(dev.id, { task_ids: [a.id] });
     mdb.repos.tasks.update(a.id, { status: 'review' });
     return dev;

@@ -3,7 +3,6 @@ import {
   nodeSecretRefs,
   effectivePermissions,
   INTERACTIVE_IDLE_MINUTES,
-  isSideMode,
   mcpServesProvider,
   pathInGlobs,
   MCP_COMMAND_TOOLS,
@@ -12,6 +11,7 @@ import {
   withFullAccess,
   FULL_ACCESS_NOTE,
   taskAttachmentDir,
+  configModeOf,
   type ConfigOverrides,
   type JsonObject,
   type Node,
@@ -29,12 +29,12 @@ import {
   type Task,
   PUSH_FILE_LIMIT_BYTES,
   PUSH_REFUSED,
-  openrouterHarness,
-  openrouterRouting,
   runTimings,
   RUN_BACKGROUND_HOLD_MINUTES,
   RUN_LEFTOVER_GRACE_MINUTES,
+  TEST_RUN_MAX_TASKS,
   FINISHED_ON_REQUEST_REASON,
+  pinsOfKind,
 } from '@vibem/shared';
 import type {
   GitProvider,
@@ -61,7 +61,7 @@ import { ENDED_RUN_STATUSES, runLabel, type RunDispatcher, type RunService } fro
 import { assembleContext, taskTerms, type AssembledContext, type ContextInput } from './context.js';
 import { pipelineStepHarness } from '../pipelines/agent-prompt.js';
 import { approvedDesigns, awaitingDesignReview, dependencySatisfied } from '../tasks/design-review.js';
-import { fullCycle } from '../tasks/review-gate.js';
+import { closedDevPhase } from '../tasks/review-gate.js';
 
 const REVIEW_OR_DONE: ReadonlySet<string> = new Set(['done', 'review']);
 import { stampHash } from './stamps.js';
@@ -70,7 +70,14 @@ import { runTag } from './summary.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
-import { outsideWritePaths, projectConfigOf } from './side-modes.js';
+import {
+  kindOfType,
+  outsideWritePaths,
+  projectConfigOf,
+  runSideRules as sideRulesOf,
+  sideKindRules,
+  sideRoutes,
+} from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
 import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
@@ -94,6 +101,7 @@ import {
   unmergedDependency,
   unmergedReview,
 } from '../tasks/test-scope.js';
+import { afterRetriesReason } from './setup-retry.js';
 
 /** `record` with every value mapped by `fn`. */
 const mapValues = (record: Readonly<Record<string, string>>, fn: (v: string) => string): Record<string, string> =>
@@ -125,7 +133,7 @@ export interface NodeRunDispatcherOptions {
     Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
-  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested'>>;
+  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup'>>;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -464,6 +472,15 @@ export class NodeRunDispatcher implements RunDispatcher {
     payload.prompt = text;
     if (attachments?.length) payload.attachments = attachments;
     payload.resume_session = run.session_ref;
+    // The run's time limit, not today's config (VM-1804, the runDeadline rule): the owner's live change, else the limit
+    // fixed at start (VM-171).
+    const limit = run.control?.max_run_minutes ?? run.stamps?.max_run_minutes;
+    if (payload.max_run_minutes !== null && typeof limit === 'number') {
+      payload.max_run_minutes = limit;
+      const warn = warnBefore({ max_run_minutes: limit });
+      if (warn) payload.warn_before_minutes = warn;
+      else delete payload.warn_before_minutes;
+    }
     if (fromAccount && fromAccount.id !== run.account_id) payload.resume_from_account = fromAccount;
     delete payload.context;
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
@@ -671,6 +688,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   onExit(nodeId: string, msg: NodeRunExitMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
+    // A run waiting for its setup retry (VM-1744) already handled this attempt's exit: a repeated one changes nothing.
+    if (run.status === 'queued' && run.stamps?.setup_retry?.next_at) return;
     // A stop this master asked for keeps its reason (`stopped by owner`; the node may say just "interrupted"). Only a
     // pending request counts (VM-1424): a stored reason from before (an idle note, an earlier request) is no stop. The
     // request is stored on the run, so a master restart before the exit keeps it (VM-1456).
@@ -754,31 +773,42 @@ export class NodeRunDispatcher implements RunDispatcher {
       if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
       return;
     }
+    // A transient setup failure (VM-1744): the same run is dispatched again after a backoff, its tasks keep it.
+    if (msg.outcome === 'failed' && !requested && this.opts.runs.retrySetup?.(run, why || 'failed', `node:${nodeId}`)) {
+      if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
+      return;
+    }
     const status = msg.outcome === 'idle' ? 'stopped' : msg.outcome;
-    const ended = this.opts.runs.end(run, status, why || msg.outcome, `node:${nodeId}`);
+    // After its automatic setup retries, the reason says how many it had.
+    const retries = !run.started_at ? (run.stamps?.setup_retry?.attempts.length ?? 0) : 0;
+    const final = status === 'failed' ? afterRetriesReason(why || msg.outcome, retries) : why || msg.outcome;
+    const ended = this.opts.runs.end(run, status, final, `node:${nodeId}`);
     // Merge what the node pushed into merge_to (task 52); conflicts become merge tasks.
     if (msg.branches && Object.keys(msg.branches).length > 0) this.mergeEnded(ended);
     if (msg.tool_failure) this.toolFailure(run, nodeId, msg.tool_failure);
   }
 
   /**
-   * The path guard of a side run (VM-112, SPEC §6.2.1): the reason to refuse it when it pushed changes outside its
-   * mode's `write_paths` — or pushed a repo whose changed paths the node could not list (unverifiable = refused) —
-   * else null. A refused run's branch stays on the provider for the owner to look at; nothing is merged.
+   * The path guard of research and design work (VM-112, SPEC §6.2.1; VM-1839: a dev run of that kind, or a run
+   * recorded in mode research/design): the reason to refuse it when it pushed changes outside the kind's
+   * `write_paths` — or pushed a repo whose changed paths the node could not list (unverifiable = refused) — else null.
+   * A refused run's branch stays on the provider for the owner to look at; nothing is merged.
    */
   private pathGuard(
     run: Run,
     msg: { branches?: Record<string, string>; changed_paths?: Record<string, string[]> },
   ): string | null {
-    if (!isSideMode(run.mode) || !msg.branches || Object.keys(msg.branches).length === 0) return null;
-    const paths = projectConfigOf(this.opts.repos, run.project_id).modes[run.mode].write_paths;
+    if (!msg.branches || Object.keys(msg.branches).length === 0) return null;
+    const kind = sideRulesOf(this.opts.repos, run);
+    if (!kind) return null;
+    const paths = projectConfigOf(this.opts.repos, run.project_id).task_types[kind].write_paths;
     const changed = msg.changed_paths ?? {};
     const unlisted = Object.keys(msg.branches).filter((repo) => !changed[repo]);
     const outside = outsideWritePaths(changed, paths);
     if (unlisted.length === 0 && outside.length === 0) return null;
     const shown = outside.slice(0, 10).join(', ') + (outside.length > 10 ? `, … ${outside.length - 10} more` : '');
     const reason =
-      `${run.mode} run refused: it may only change ${paths.join(', ')}` +
+      `${run.mode === kind ? `${kind} run` : `dev run of ${kind} work`} refused: it may only change ${paths.join(', ')}` +
       (outside.length ? `; it changed ${shown}` : '') +
       (unlisted.length ? `; changed paths of ${unlisted.join(', ')} unknown` : '') +
       ' — not merged (the branch stays for review)';
@@ -788,7 +818,7 @@ export class NodeRunDispatcher implements RunDispatcher {
       project_id: run.project_id,
       run_id: run.id,
       summary: reason,
-      data: { mode: run.mode, write_paths: paths, outside: outside.slice(0, 200), unlisted },
+      data: { mode: run.mode, kind, write_paths: paths, outside: outside.slice(0, 200), unlisted },
     });
     return reason;
   }
@@ -1417,8 +1447,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       run,
       project,
       config.context.dynamic_budget_tokens,
-      // A test pass verifies at most one work cycle (VM-1606).
-      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : config.cycle.size,
+      // A test pass verifies at most TEST_RUN_MAX_TASKS of its cycle (VM-1606, fixed since VM-1786).
+      run.mode === 'merge' ? config.prompt_builder.merge.max_tasks : TEST_RUN_MAX_TASKS,
       INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode],
       // The danger session's "Host admin" rules (task VM-474).
       danger
@@ -1508,36 +1538,33 @@ export class NodeRunDispatcher implements RunDispatcher {
         ? { docker_in_run: dockerInRunBudget(config.docker_in_run.mem_limit_mb, run.resources?.services) }
         : {}),
       account: account ? { id: account.id, name: account.name, node_login: account.secret === null } : null,
-      // OpenRouter routing (VM-1314): the account's integration settings (same id, VM-819); `deny` without any. Its
-      // harness (VM-1316): Claude Code for an anthropic/* model when the integration says `harness: claude`.
-      ...((settings) =>
-        run.provider === 'openrouter'
-          ? {
-              openrouter: openrouterRouting(settings),
-              ...(openrouterHarness(settings, run.model) ? { harness: 'claude' as const } : {}),
-            }
-          : {})(account ? repos.integrations?.get(account.id)?.settings : undefined),
-      // Tool versions the project pins (task 280).
-      ...(Object.keys(config.tools.pins).length ? { tools: { ...config.tools.pins } } : {}),
+      // Tool versions the project pins (task 280); its nixpkgs-commit pins are the packages' (VM-1732).
+      ...((pins) => (Object.keys(pins).length ? { tools: pins } : {}))(pinsOfKind(config.tools.pins, 'version')),
       ...((needs) => (needs.length ? { needs } : {}))(
         this.needs(
           run,
           [...config.tools.require, ...listed.tools],
-          [...this.mcpServers(run, project.id, config.mcp[run.mode]), ...this.listedMcp(project.id, listed.mcp)],
+          [
+            ...this.mcpServers(run, project.id, config.mcp[configModeOf(run.mode)]),
+            ...this.listedMcp(project.id, listed.mcp),
+          ],
         ),
       ),
       // MCP servers a node installs (task 257): installed when missing, on the session PATH at their pinned version;
       // also the `mcp` entries of the project's tool list (VM-896), configured for the session or not.
       ...((installs) => (installs.length ? { mcp_installs: installs } : {}))([
         ...new Map(
-          [...this.mcpServers(run, project.id, config.mcp[run.mode]), ...this.listedMcp(project.id, listed.mcp)]
+          [
+            ...this.mcpServers(run, project.id, config.mcp[configModeOf(run.mode)]),
+            ...this.listedMcp(project.id, listed.mcp),
+          ]
             .filter(nodeInstallable)
             .map((e) => [e.name, { name: e.name, command: e.command, install: e.install }] as const),
         ).values(),
       ]),
       // What the provider CLI is told (task 292): the node resolves the references and renders the config.
       ...((servers) => (servers.length ? { mcp_servers: servers } : {}))(
-        this.mcpServers(run, project.id, config.mcp[run.mode]).map((e) => ({
+        this.mcpServers(run, project.id, config.mcp[configModeOf(run.mode)]).map((e) => ({
           name: e.name,
           transport: e.transport,
           command: e.command,
@@ -1712,8 +1739,7 @@ export class NodeRunDispatcher implements RunDispatcher {
             ? HARNESS_DEFAULTS.chat
             : null));
     const stepHarness = step ? pipelineStepHarness(step, run.mode) : null;
-    const harnessText =
-      stepHarness ?? (hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness);
+    let harnessText = stepHarness ?? (hostAdmin ? `${(harness ?? '').trimEnd()}\n\n${hostAdmin}`.trimStart() : harness);
     // Merge runs follow the project's agent-editable merge rules (task 52).
     const mergeRules =
       run.mode === 'merge' ? repos.prompts?.list(project.id).find((p) => p.name === MERGE_RULES_PROMPT)?.body : null;
@@ -1721,12 +1747,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     let answers: InboxItem[] = [];
     if (work && this.opts.nextTask) ({ task, answers } = this.opts.nextTask(project.id, work, run.id));
     else if (run.task_ids[0] && !step) task = repos.tasks.get(run.task_ids[0]) ?? null;
-    // A merge run's task is started at dispatch (VM-195); so is a dev run's first task while the work cycle has room
-    // (VM-1606): a queued run holds its slot, and parallel runs never overshoot the cycle.
+    // A merge run's task is started at dispatch (VM-195); so is a dev run's first task (VM-1606) unless the direct-mode
+    // dev phase closed (VM-1786): a queued run holds its task, and parallel runs never take the same one.
     const startNow =
       task?.status === 'ready' &&
       (run.mode === 'merge' ||
-        (run.mode === 'dev' && !step && run.task_ids.length === 0 && fullCycle(repos, project) === null));
+        (run.mode === 'dev' && !step && run.task_ids.length === 0 && closedDevPhase(repos, project) === null));
     if (task && startNow && this.opts.startTask) {
       try {
         task = this.opts.startTask(task, run);
@@ -1737,6 +1763,12 @@ export class NodeRunDispatcher implements RunDispatcher {
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
+    // A dev run's research or design task (VM-1839): that kind's rules follow the dev harness.
+    if (run.mode === 'dev' && task && !step && harnessText) {
+      const config = projectConfigOf(repos, project.id);
+      const kind = kindOfType(sideRoutes(config), task.type);
+      if (kind) harnessText = `${harnessText.trimEnd()}\n\n${sideKindRules(kind, config)}`;
     }
     // Entries whose subject is over (or whose expiry passed) go stale first and stay out of the prompt (VM-1595).
     if (repos.memory && repos.lanes) {

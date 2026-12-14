@@ -71,6 +71,7 @@ import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import { FollowupService } from './tasks/followups.js';
+import { cycleFullReason } from './tasks/review-gate.js';
 import { DiagnosisService } from './runs/diagnoses.js';
 import { registerDiagnosisRoutes } from './api/diagnoses.js';
 import { registerFlakyTestRoutes } from './api/flaky-tests.js';
@@ -144,6 +145,7 @@ import { registerMilestoneRoutes } from './api/milestones.js';
 import { registerPausePointRoutes } from './api/pause-points.js';
 import { PausePointService, pauseState } from './projects/pause-points.js';
 import { ControllerRequests } from './inbox/controller-requests.js';
+import { OwnerOnlyCards } from './runs/owner-only-cards.js';
 import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
@@ -184,6 +186,8 @@ import {
 import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
+import { registerNeedsMeRoutes } from './api/needs-me.js';
+import { needsMe } from './inbox/needs-me.js';
 import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
 import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
@@ -353,6 +357,7 @@ import {
 import { Redactor, redactUrl } from './redact.js';
 import { TaskService, type TaskActor } from './tasks/index.js';
 import { unclaimedReview } from './tasks/test-scope.js';
+import { isVariant } from './tasks/design-variants.js';
 import {
   InlineSecrets,
   redactExceptSecretInputs,
@@ -601,6 +606,8 @@ declare module 'fastify' {
     provisions: ProvisionSessionService | undefined;
     /** Owner confirmations of destructive controller calls (task 147); undefined until the inbox exists. */
     confirmations?: ConfirmationService | undefined;
+    /** Owner-only refusals of sessions filed as owner_action cards (task VM-1767); absent without chat requests. */
+    ownerOnlyCards?: OwnerOnlyCards | undefined;
     /** `controllers.allow_all` for owner-only routes and actions (task VM-290); undefined without a database. */
     allowAll: AllowAll | undefined;
     /** `permissions.<role>` enforcement (task VM-898); undefined without a database. */
@@ -786,6 +793,7 @@ export async function buildApp({
   if (authService?.setupRequired()) {
     // A fresh master can only be claimed with this code (task 239); it is printed once per start, never a configured one.
     if (authService.setupCodeGenerated) {
+      process.stderr.write(`Setup code: ${authService.setupCodeDisplay}\n`);
       app.log.warn(
         `first-run setup pending: setup code ${authService.setupCodeDisplay} ` +
           '(POST /api/v1/auth/setup {password, setup_code}; a new code is generated on every start until setup)',
@@ -822,6 +830,7 @@ export async function buildApp({
         events: bus,
         now,
         masterCommit: masterBuildInfo.commit,
+        setupAt: () => db.repos.owner.firstRun()?.setup_at ?? null,
         master: () => {
           const release = releaseCheck?.available();
           if (!release) return null;
@@ -907,6 +916,7 @@ export async function buildApp({
         app.log.warn({ err }, 'updates digest');
       }
     });
+    app.addHook('onClose', async () => updateDigest.stop());
   }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
   app.decorate('redactor', redactor);
@@ -1116,15 +1126,6 @@ export async function buildApp({
           ...(inlineSecrets ? { usedSecrets: () => inlineSecrets.uses() } : {}),
           redact: (text) => redactor.redactString(text),
           now,
-          // Paid APIs stop at their test account's spend cap (VM-861).
-          spendCaps: () => {
-            try {
-              return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
-                .integrations.smoke_spend_cap_usd;
-            } catch {
-              return DEFAULT_CONFIG.integrations.smoke_spend_cap_usd; // invalid global config: the defaults
-            }
-          },
         })
       : undefined;
   if (integrationService) {
@@ -1629,6 +1630,9 @@ export async function buildApp({
     ? new AccountHistory({
         repos: db.repos,
         now,
+        // Runs in flight and the ready queue per account (VM-1808).
+        // accountService is created further down; asked only when a report is made.
+        outlook: (a) => accountService?.outlookInputs(a),
         onError: (err) => app.log.warn({ err }, 'account history sample failed'),
       })
     : undefined;
@@ -1712,6 +1716,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  /** Chat requests (VM-994), built with the run routes below; the 'Needs me' queue (VM-1752) lists their pending ones. */
+  let chatRequestsRef: ChatRequests | undefined;
   /** Auto mirror pushes after merges and pipeline-written refs (VM-1389: the pipeline git target reports to it). */
   let mirrorTriggersRef: MirrorTriggers | undefined;
   // The Telegram channel (task VM-842): the inbox asks it whether a chat turn from Telegram runs.
@@ -2036,20 +2042,14 @@ export async function buildApp({
       }
     });
   }
-  // Claude, Codex, Gemini and OpenRouter accounts as AI integrations (VM-824, VM-1155, VM-1313): Test and health
-  // report on the account; OpenRouter's Test also hands the key's credits to the account.
+  // Claude and Codex accounts as AI integrations (VM-824): Test and health report on the account.
   if (db) {
-    for (const provider of ['claude', 'codex', 'gemini', 'openrouter'] as const) {
+    for (const provider of ['claude', 'codex'] as const) {
       registry.registerBuiltin(
         'adapter',
         new AccountIntegrationAdapter(provider, {
           account: (id) => db.repos.accounts.get(id),
-          ...(accountService
-            ? {
-                credits: (id, c) => accountService.recordCredits(id, c),
-                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
-              }
-            : {}),
+          ...(accountService ? { refused: (id, reason) => accountService.recordRefusedKey(id, reason) } : {}),
         }),
       );
     }
@@ -2673,12 +2673,7 @@ export async function buildApp({
           : {}),
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
-        ...(nodeService
-          ? {
-              connectedNodes: () => nodeService.connectedNodes(),
-              protocolOf: (id) => nodeService.protocolOf(id) ?? undefined,
-            }
-          : {}),
+        ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
         // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);
@@ -2757,6 +2752,8 @@ export async function buildApp({
   // with the reason) before anything — the scheduler, a node's hello — looks at active runs.
   if (db && runService) {
     for (const run of db.repos.runs.list({ status: 'queued' })) {
+      // A run waiting for its setup retry (VM-1744) is queued on purpose: the wake-up tick dispatches it when due.
+      if (run.stamps?.setup_retry?.next_at) continue;
       try {
         runService.end(run, 'lost', 'the master restarted before the run was sent to its node', 'system');
         app.log.info({ run: run.id }, 'ended a run left queued by a master restart');
@@ -2912,6 +2909,7 @@ export async function buildApp({
               'start',
               { kind: 'run', actor: `run:${run.id}`, runId: run.id, mode: run.mode },
               `started by the master when the ${run.mode} run was dispatched`,
+              { atDispatch: true },
             ),
           nodes: nodeService,
           runs: runService,
@@ -3084,6 +3082,8 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
+      cycleFull: (project) => cycleFullReason(db.repos, project, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
       deviceTask: (project, lane, mode) => {
         // Test sessions (VM-502): a review task that requires hardware a ready node can give now.
@@ -3100,8 +3100,11 @@ export async function buildApp({
       // (VM-1540: not those behind a held merge or a pending dependency).
       testBacklog: (projectId: string) =>
         Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
-      // Side modes (VM-112): a side run starts only when a task of its types is ready.
-      sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
+      // Dev runs working on a design variant (VM-504, VM-1839): the variant slot's `task_types.design.concurrency`.
+      variantRuns: (project) =>
+        (['queued', 'starting', 'running', 'idle'] as const)
+          .flatMap((status) => db.repos.runs.list({ project_id: project.id, status, mode: 'dev' }))
+          .filter((r) => r.task_ids.some((id) => [db.repos.tasks.get(id)].some((t) => t && isVariant(t)))).length,
       // Design variants (VM-504): splits designs into variant subtasks and lists those to start, one run each.
       designVariants: (project, preview) =>
         new TaskService({ db, ...(bus ? { events: bus } : {}) })
@@ -3161,8 +3164,8 @@ export async function buildApp({
       sideStuck: {
         raise: (project, mode, reason, since) => {
           const tasks = new TaskService({ db, laneScope });
-          const config = projectConfigOf(db.repos, project.id);
-          const types = config.modes[mode].task_types as readonly string[];
+          // Research and design tasks have their own type rules (VM-1840): the mode names the type.
+          const types: readonly string[] = [mode];
           const waiting = db.repos.tasks
             .list(project.id)
             .filter((t) => t.status === 'ready' && types.includes(t.type))
@@ -3191,9 +3194,7 @@ export async function buildApp({
       placementWait: {
         raise: (project, stream, reason, since, forceNode) => {
           const nodes = db.repos.nodes.list();
-          const types = isSideMode(stream.mode)
-            ? (projectConfigOf(db.repos, project.id).modes[stream.mode].task_types as readonly string[])
-            : null;
+          const types: readonly string[] | null = isSideMode(stream.mode) ? [stream.mode] : null;
           const waiting = types
             ? db.repos.tasks
                 .list(project.id)
@@ -3287,7 +3288,16 @@ export async function buildApp({
           now,
           version: VERSION,
           dataDir: env.dataDir,
-          ...(backups ? { backupsDir: () => backups.dir() } : {}),
+          ...(backups
+            ? {
+                backupsDir: () => backups.dir(),
+                // Without the scheduler no backup comes by itself: the warning stays (VM-1854).
+                backupSchedule: () => ({
+                  interval_hours: schedulerEnabled ? backups.config().interval_hours : null,
+                  setup_at: db.repos.owner.firstRun()?.setup_at ?? null,
+                }),
+              }
+            : {}),
           dbPath: env.dbPath === ':memory:' ? null : env.dbPath,
           fs: nodeFs,
           uid: process.getuid?.() ?? null,
@@ -3782,6 +3792,10 @@ export async function buildApp({
         void runService
           ?.finishSoftStops()
           .catch((err: unknown) => app.log.warn({ err }, 'finishing soft stops failed'));
+        // Runs waiting for their automatic setup retry (VM-1744) whose backoff is over go to their node again.
+        void runService
+          ?.dispatchSetupRetries()
+          .catch((err: unknown) => app.log.warn({ err }, 'dispatching setup retries failed'));
       }, WAKEUP_TICK_MS);
       wakeTimer.unref();
     });
@@ -3952,6 +3966,7 @@ export async function buildApp({
                 ),
               info: () => ({
                 tools: toolCatalog(db.repos).tools,
+                install_kind: env.installKind,
                 default_tools: preinstallList(env.setupTools ?? 'recommended'),
                 scheduler: resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
                   .cluster.scheduler,
@@ -4277,7 +4292,19 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => void off());
         }
-        // Controller design review (VM-218): with `modes.design.approval: controller` a new design review item goes to
+        // Owner checks the controller does (task VM-1761): a new check marked `handled_by` goes to its controller.
+        if (bus) {
+          const off = bus.subscribe((event) => {
+            if (event.type !== 'inbox.created') return;
+            const item = event.data as unknown as InboxItem;
+            if (item?.type !== 'owner_task' || !item.handled_by) return;
+            void inbox
+              .sendToController(item)
+              .catch((err: unknown) => app.log.warn({ err }, 'owner check routing failed'));
+          });
+          app.addHook('onClose', async () => void off());
+        }
+        // Controller design review (VM-218): with `task_types.design.approval: controller` a new design review item goes to
         // the project controller.
         if (bus && runService) {
           const designReviews = new DesignReviewRouter({
@@ -4366,6 +4393,15 @@ export async function buildApp({
         }
         // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
         runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
+        // The 'Needs me' queue (VM-1752): open owner actions of every project, chat requests included.
+        registerNeedsMeRoutes(api, { repos: db.repos }, () =>
+          needsMe({
+            repos: db.repos,
+            openInbox: () => inbox.list({ status: 'open' }, null, 'owner'),
+            pendingRequests: () => chatRequestsRef?.pendingForOwner() ?? [],
+            now,
+          }),
+        );
         registerInboxRoutes(
           api,
           { repos: db.repos },
@@ -5743,6 +5779,8 @@ export async function buildApp({
           },
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        chatRequestsRef = chatRequests;
+        app.decorate('ownerOnlyCards', new OwnerOnlyCards({ repos: db.repos, requests: chatRequests }));
         // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
         if (artifactService) {
           registerChatFileRoutes(

@@ -1,7 +1,7 @@
 /**
  * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
  * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
- * troubleshoot-runs; VM-460: owner-checks; VM-890: file-bug; VM-992: pipeline-planning; VM-1414: chat-files) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
+ * troubleshoot-runs; VM-460: owner-checks; VM-992: pipeline-planning; VM-1414: chat-files) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
  * skill and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
@@ -16,14 +16,21 @@ export interface BuiltinSkill {
 /** Task VM-460: the global controller runs owner checks in danger mode and answers with evidence. */
 const OWNER_CHECKS = `---
 name: owner-checks
-description: Run "Owner check needed" items yourself in danger mode - worktree of the run branch, build, host-only IT scripts, throwaway test machines, dev deploys - then answer Done or Failed with evidence, file bugs and clean up. Use when the owner hands you an owner check (Take this check) or asks you to work through the open owner checks.
+description: Do "Owner check needed" items yourself - ones sent to you (they need nothing only the owner has) or handed over in danger mode - with worktrees, builds, IT scripts, test machines, CI logs, dev deploys; answer Done/Failed with evidence, hand back what needs the owner, file bugs, clean up. Use when you get "Owner check for you", Take this check, or work through open owner checks.
 ---
 
-# Owner checks in danger mode
+# Owner checks
 
 An owner check (\`owner_task\` item) is an acceptance step a run could not do: the host, host-only scripts, a fresh
-machine, a deploy. In danger mode you have the owner's hands on the host, so you run it and answer it - with
-evidence. Without danger mode (\`vibem danger\` shows it) you only discuss checks; never answer one.
+machine, a deploy, CI. Two ways reach you:
+- **Owner check for you** (task VM-1761, \`inbox.owner_checks: controller_first\`): the master read the check and found
+  nothing only the owner has in it (their device, a browser login, their credentials, real hardware), so it is yours
+  and the owner does not see it. Do it with what you have - fixtures, Docker, a test machine through a run, CI logs,
+  the API - and answer it with evidence; the owner gets a notice. What you cannot do (it needs the owner after all,
+  or the host and danger mode is off): \`vibem inbox say <id> "needs the owner: <why; what you checked>"\` hands it back
+  to the owner at once. Unanswered after 24 h it goes back by itself.
+- **Take this check** in danger mode: you have the owner's hands on the host, so you run it and answer it - with
+  evidence. Without danger mode (\`vibem danger\` shows it) a check not sent to you is only discussed; never answer it.
 
 ## 0. Pick up
 - One item: it arrives as "Take this check" (\`vibem inbox take <id>\`). A batch: \`vibem inbox ls -s open --type owner_task\`,
@@ -58,7 +65,7 @@ evidence. Without danger mode (\`vibem danger\` shows it) you only discuss check
 
 ## 3. Answer - only what you ran
 - Passed: \`vibem inbox answer <id> done -m "<evidence>"\` - the task is done.
-- Failed: file the bug first - \`vibem task add "<what is broken>" --type bug --priority high -d "<steps, output, root cause>"\`
+- Failed: file the bug first - \`vibem task add "<what is broken>" --type bug --priority 1 -d "<steps, output, root cause>"\`
   (find the root cause when you can: logs, code, \`vibem node logs <node>\`) - then
   \`vibem inbox answer <id> failed -m "<evidence + the bug key>"\`; the task goes back to ready with your note.
 - Evidence (the master refuses an answer without it) in this shape:
@@ -137,6 +144,15 @@ The run's credentials are set; every command takes \`--json\` for machine-readab
 - \`vibem tool add <name|attr>\` asks for a tool or system package (catalog name or nixpkgs attribute) instead of
   installing it yourself; it waits until it is on PATH.
 - End of run: \`vibem summary "<what moved, what is open, what comes next>"\`.
+
+## Reads without curl, clones or loops
+- CI of the project's repo: \`vibem ci ls\`, \`vibem ci jobs <run>\`, \`vibem ci logs [<run>]\`, \`vibem ci checks <ref>\`,
+  \`vibem ci wait <run>\`; rulesets: \`vibem repo rulesets [--branch b]\`. Never curl a provider's API.
+- Another repo's file or branch heads: \`vibem repo cat <repo> <ref>:<path>\`, \`vibem repo heads <repo> [pattern]\`
+  (a clone only to work in it).
+- Add to a task's text: \`vibem task set <KEY> --append-description @f\` / \`--append-acc "<text>"\` (no reading and
+  rewriting \`--json\`); one field: \`--field <name>\`.
+- Wait for a run's step: \`vibem run wait <id> --step push|merge\`, never \`until … grep\` loops.
 
 ## Errors
 - Exit code 2 = usage error (read \`--help\`); 1 = the API refused or failed - the message says why (not found,
@@ -253,9 +269,9 @@ description: Read and change VibeMachine settings for a project - config layers 
 - Model/effort per mode: \`model_policy.*\`; check \`vibem run mode\` and the effective \`model_policy\` first.
 - Gates (deploy, publish, ...): \`gates.*\`; schedule/work windows: \`schedule.*\`.
 - Prompts: \`vibem prompt preview -m dev --blocks\` shows the harness blocks, their tokens and the options that
-  shaped them; adjust with \`prompt_builder.<mode>.*\` (forbidden actions, subagents, test focus, extra
-  instructions). Replacing a whole mode prompt (\`vibem prompt edit\`) drops future default improvements - prefer
-  options and additional instructions.
+  shaped them; adjust with \`prompt_builder.<mode>.*\` (forbidden actions, subagents, test focus). Run instructions
+  in plain words are rules: \`vibem rules set [--mode dev|test|merge] -f -\` (versioned; \`vibem rules show\`).
+  Replacing a whole mode prompt (\`vibem prompt edit\`) drops future default improvements - prefer options and rules.
 - MCP servers per mode: \`vibem mcp ls --mode dev\`; \`mcp.<mode>\` lists the servers. Every server costs context
   tokens in every session (\`vibem mcp check\` measures them): enable only what the mode uses.
 - Skills per mode: \`vibem skill ls -p <slug>\` (modes and token cost), \`vibem skill enable <name> --mode dev,test\`,
@@ -357,6 +373,11 @@ description: Diagnose VibeMachine runs that failed, stalled, looped, hit usage l
   provider output lines when the normalised log is unclear.
 - \`vibem task show <KEY>\` - attempts, handoffs and rejections; \`vibem history task <KEY>\` for state changes.
 - Live runs: \`vibem run top <id>\` (processes, ports, child containers).
+- System log steps (placement, container, push, merge): \`vibem run log <id> --system\`; wait for one with
+  \`vibem run wait <id> --step merge\`.
+- CI failures: \`vibem ci jobs <run>\` (each job's state and failed step), \`vibem ci logs <run>\` (highlights and
+  tails), \`vibem ci checks <ref>\` (checks of a branch or commit); code at a ref: \`vibem repo cat <repo> <ref>:<path>\`.
+  No curl to the provider's API.
 
 ## Typical causes
 - **Usage limit** - reason names the limit and reset time; the scheduler waits or falls back. Nothing to fix.
@@ -481,56 +502,6 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 `;
 
 /**
- * Task VM-890 (proposal VM-802 §4.1): one precise, deduplicated bug instead of the same investigation by hand. It
- * names only commands this CLI has (VM-926: the source through `vibem repo clone`/`fetch`, VM-804). VM-891: the
- * duplicate step uses `task similar` and `search --open --any`. VM-1427: reading the code is optional (only when the
- * evidence does not show the cause); the run on the bug finds the code.
- */
-const FILE_BUG = `---
-name: file-bug
-description: Turn a VibeMachine problem into one precise, deduplicated bug - reproduce, collect evidence, search for duplicates, file it in the right project and tell the owner in two lines. Use when the owner reports a problem, when you find one while diagnosing, or before filing any bug.
----
-
-# Filing a bug
-
-## 1. Reproduce and pin down
-- The symptom in one line: what happened, what was expected, since when.
-- Reproduce with the smallest command or click path; note the exact command, ids and time (UTC).
-- It does not reproduce: say so and collect what is there anyway.
-
-## 2. Evidence (ids, not prose)
-- Runs: \`vibem run show <id>\`, \`vibem run log <id> --errors\`, \`vibem run log <id> --tail 50\`,
-  \`vibem run log <id> --system\` (setup and lifecycle steps), \`vibem history task <KEY>\`.
-- Jobs and nodes: \`vibem job logs <id>\`, \`vibem node logs <node>\`, \`vibem node history <node> --since 2h\`.
-- Master: \`vibem doctor --last\` (the self-test); its own log through the machine it runs on.
-- Machine: \`vibem diag inspect --node <n> -- <reading command>\`, \`vibem node exec <n> -- <command>\`.
-- Copy only the lines that matter; never secrets or tokens.
-
-## 3. Code (only when the evidence does not show the cause)
-- Usually skip this: the run on the bug finds the code. Do not clone or read code just to name a file:line.
-- Read it only to diagnose a failure whose cause the logs, ids and transcripts do not show: a read-only clone
-  (\`vibem repo ls -p <project>\`, \`vibem repo clone -p <project> <repo> /var/tmp/src/<project>-<repo>\`,
-  \`vibem repo fetch --dir <dir>\`). Give the likely cause as a hypothesis.
-
-## 4. Duplicates
-- \`vibem task similar "<draft title>" -p <project>\` (add \`-d @<file>\` with the draft body; \`--all\` also shows done
-  and cancelled tasks), then \`vibem search "<key words>" --open --any -p <project>\` for inbox items and memory.
-- A match: add the new evidence to it (\`vibem task show <KEY>\`, then \`vibem task set <KEY> -d @<file>\` with its text
-  plus yours, or attach a file) instead of filing a second bug. A done task that broke again: a new bug naming it.
-
-## 5. File
-- Write the body to a file, then \`vibem task add "<symptom in one line>" -p <project> --type bug --priority <0-3>
-  -d @<file> --acc "<observable fix>"\`. Sections: Symptom, Repro, Evidence (ids, lines), Likely cause (if known),
-  Acceptance. Give it the milestone of the area (\`vibem milestone ls -p <project>\`).
-- Priority: 0 = data loss, security or everything stuck; 1 = a main flow broken; 2 = a workaround exists;
-  3 = cosmetic.
-- Files and screenshots: \`vibem task attach <KEY> <file> -p <project>\` (works across projects).
-
-## 6. Tell the owner
-- Two lines: what is broken, the key of the bug, and whether anything needs them now.
-`;
-
-/**
  * Task VM-992 (SPEC §17.45): the controller designs a pipeline with the owner - asks only what is missing, drafts the
  * §17.45.1 YAML with command steps, dry-runs it as a disabled draft, shows the plan, enables it after the owner's OK
  * and offers a manual first run.
@@ -650,7 +621,6 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'inbox-triage', content: INBOX_TRIAGE },
   { name: 'node-and-accounts', content: NODE_AND_ACCOUNTS },
   { name: 'troubleshoot-runs', content: TROUBLESHOOT_RUNS },
-  { name: 'file-bug', content: FILE_BUG },
   { name: 'pipeline-planning', content: PIPELINE_PLANNING },
   { name: 'ui-testing', content: UI_TESTING },
   { name: 'merge-resolution', content: MERGE_RESOLUTION },

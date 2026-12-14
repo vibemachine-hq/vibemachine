@@ -19,6 +19,7 @@ import {
   providerBaseUrl,
   serverMessage,
   type JsonResponse,
+  notOnHead,
 } from './provider-http.js';
 import {
   GitProviderError,
@@ -51,6 +52,7 @@ import {
   type ListPullRequestsOptions,
   type ReadFileInput,
   type RepoFile,
+  type RepoRuleset,
   pullListLimit,
   type RemoteRepo,
   type ScopedToken,
@@ -93,6 +95,8 @@ export const GITHUB_DEGRADED = [
 ];
 
 const RULESET_NAME = 'VibeMachine protected branches';
+/** Annotated tags `tagsAt` dereferences at most (one request each; release tags are annotated, nightly ones not). */
+const ANNOTATED_DEREF = 30;
 
 interface GhRepo {
   name: string;
@@ -523,6 +527,12 @@ export class GitHubProvider implements GitProvider {
     // VM-1405: a given commit of `head` (what a gate tested) instead of its tip; the ref moves and merges use the sha.
     const headSha = input.sha ? await this.commitSha(input.repo, input.sha) : tip;
     if (headSha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+    // VM-1788: only a commit of `head` (its tip or an ancestor: the tip is ahead of it), never one of another branch.
+    if (headSha !== tip) {
+      const onHead = await this.compare(repo, headSha, tip);
+      if (onHead?.status !== 'ahead' && onHead?.status !== 'identical')
+        return { status: 'missing', message: notOnHead(input.sha!, input.head, input.repo) };
+    }
     const headRef = input.sha ? headSha : input.head;
     const baseSha = await this.branchHead(input.repo, input.base);
     const drop = async () => {
@@ -840,6 +850,46 @@ export class GitHubProvider implements GitProvider {
     }));
   }
 
+  /**
+   * The repository rulesets (VM-1769), the organisation's that apply included, each read with its rules (at most
+   * {@link RULESETS_MAX}); with `branch` only those that apply to it (GitHub's `rules/branches/<branch>` names them).
+   */
+  async rulesets(name: string, opts: { branch?: string } = {}): Promise<RepoRuleset[]> {
+    const repo = await this.repoPath(name);
+    const denied = () =>
+      new GitProviderError(
+        'unauthorized',
+        "GitHub refused to read the repository rulesets: the GitHub App needs the repository permission 'Administration: " +
+          "Read' (a personal token: the fine-grained permission Administration read, or the classic scope repo)",
+        403,
+      );
+    const list = await this.request<GhRulesetSummary[]>('GET', `${repo}/rulesets?includes_parents=true&per_page=100`, {
+      allow: [403, 404],
+    });
+    if (list.status === 403) throw denied();
+    if (list.status === 404) return [];
+    let ids = (list.body ?? []).map((r) => r.id);
+    if (opts.branch) {
+      const applied = await this.request<{ ruleset_id?: number }[]>(
+        'GET',
+        `${repo}/rules/branches/${encPath(opts.branch)}?per_page=100`,
+        { allow: [403, 404] },
+      );
+      if (applied.status === 403) throw denied();
+      const on = new Set((applied.body ?? []).map((r) => r.ruleset_id));
+      ids = ids.filter((id) => on.has(id));
+    }
+    const out: RepoRuleset[] = [];
+    for (const id of ids.slice(0, RULESETS_MAX)) {
+      const r = await this.request<GhRuleset>('GET', `${repo}/rulesets/${id}?includes_parents=true`, {
+        allow: [403, 404],
+      });
+      if (r.status === 403) throw denied();
+      if (r.status === 200 && r.body) out.push(rulesetOf(r.body));
+    }
+    return out;
+  }
+
   /** A check run's annotations (VM-1469): the `::error`/`::warning` lines of its steps, at most 50. */
   async checkAnnotations(name: string, checkRunId: string): Promise<CheckAnnotation[]> {
     const repo = await this.repoPath(name);
@@ -1016,6 +1066,32 @@ export class GitHubProvider implements GitProvider {
       allow: [404],
     });
     return t.body?.object?.sha ?? null;
+  }
+
+  /**
+   * The tags at a commit (VM-1846): every tag ref (at most 1000), lightweight ones by their commit, annotated ones (at
+   * most {@link ANNOTATED_DEREF} of them, the newest names last) dereferenced; sorted by name.
+   */
+  async tagsAt(name: string, sha: string): Promise<string[]> {
+    const repo = await this.repoPath(name);
+    const refs = await this.pages<{ ref?: string; object?: { sha?: string; type?: string } }>(
+      `${repo}/git/matching-refs/tags`,
+    );
+    const out: string[] = [];
+    const annotated: { tag: string; object: string }[] = [];
+    for (const r of refs) {
+      const tag = r.ref?.replace(/^refs\/tags\//, '');
+      if (!tag || !r.object?.sha) continue;
+      if (r.object.type === 'tag') annotated.push({ tag, object: r.object.sha });
+      else if (r.object.sha === sha) out.push(tag);
+    }
+    for (const a of annotated.slice(-ANNOTATED_DEREF)) {
+      const t = await this.request<{ object?: { sha?: string } }>('GET', `${repo}/git/tags/${a.object}`, {
+        allow: [404],
+      });
+      if (t.body?.object?.sha === sha) out.push(a.tag);
+    }
+    return out.sort();
   }
 
   /**
@@ -1287,6 +1363,46 @@ function workflowFile(workflow: string): string {
 }
 
 /** GitHub refused an Actions call: name the permission the owner adds (VM-1470). */
+/** Rulesets read with their rules by `rulesets` (one call each). */
+const RULESETS_MAX = 30;
+
+interface GhRulesetSummary {
+  id: number;
+}
+
+/** A ruleset as `GET /repos/:o/:r/rulesets/:id` answers it (the fields VM-1769 reads). */
+interface GhRuleset {
+  id: number;
+  name?: string | null;
+  target?: string | null;
+  enforcement?: string | null;
+  source_type?: string | null;
+  source?: string | null;
+  conditions?: { ref_name?: { include?: string[] | null; exclude?: string[] | null } | null } | null;
+  rules?: { type?: string | null; parameters?: Record<string, unknown> | null }[] | null;
+  bypass_actors?: { actor_id?: number | null; actor_type?: string | null; bypass_mode?: string | null }[] | null;
+}
+
+export function rulesetOf(r: GhRuleset): RepoRuleset {
+  return {
+    id: String(r.id),
+    name: r.name ?? '',
+    target: r.target ?? 'branch',
+    enforcement: r.enforcement ?? 'unknown',
+    source: [r.source_type, r.source].filter(Boolean).join(' '),
+    include: r.conditions?.ref_name?.include ?? [],
+    exclude: r.conditions?.ref_name?.exclude ?? [],
+    rules: (r.rules ?? []).map((x) => ({
+      type: x.type ?? 'unknown',
+      ...(x.parameters && Object.keys(x.parameters).length ? { parameters: x.parameters } : {}),
+    })),
+    bypass: (r.bypass_actors ?? []).map(
+      (a) =>
+        `${a.actor_type ?? 'actor'}${a.actor_id != null ? ` ${a.actor_id}` : ''}${a.bypass_mode ? ` (${a.bypass_mode})` : ''}`,
+    ),
+  };
+}
+
 function actionsDenied(what: string, level: 'read' | 'write'): GitProviderError {
   const perm = level === 'write' ? 'Actions: Read and write' : 'Actions: Read';
   return new GitProviderError(

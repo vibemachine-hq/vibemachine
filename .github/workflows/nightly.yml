@@ -15,9 +15,9 @@ name: Nightly
 on:
   # GitHub's schedule is best effort (VM-1563): top-of-the-hour crons are delayed under load or dropped (the 2026-12-10
   # 01:00 run came at 14:59, the 2026-12-11 one never). The night's run is at an odd minute; the second cron is a
-  # fallback (scripts/nightly.mjs FALLBACK_CRON) that tests only when no Nightly started tonight, as does a run with
-  # `fallback` (the master's nightly-dispatch pipeline, docs/pipelines/nightly-dispatch.yaml). Keep both in step with
-  # NIGHTLY_CRON / FALLBACK_CRON.
+  # fallback (scripts/nightly.mjs FALLBACK_CRON) that tests only when no Nightly started tonight on the same develop head
+  # (a moved head is tested, VM-1837), as does a run with `fallback` (the master's nightly-dispatch pipeline,
+  # docs/pipelines/nightly-dispatch.yaml). Keep both in step with NIGHTLY_CRON / FALLBACK_CRON.
   schedule:
     - cron: '17 1 * * *'
     - cron: '47 2 * * *'

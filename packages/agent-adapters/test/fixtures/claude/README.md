@@ -11,6 +11,9 @@
 - `weekly-limit.jsonl` — **synthetic** (task VM-738), same shapes as `usage-limit.jsonl` for a weekly limit days away:
   the `rate_limit_event` also carries `unifiedWindows` (`seven_day` at 100 %, `rejected`) and the message gives a
   calendar date (`resets Dec 6, 9am (UTC)`), as Claude Code prints it when the reset is not today.
+- `five-hour-limit.jsonl` — **synthetic** (task VM-1795), the shape of 14 live dev runs (2026-12-09/10): Claude
+  Code's current wording `You've hit your 5-hour limit · resets 7pm (UTC)` in the `rate_limit` assistant message and
+  the error result, with no `rate_limit_event`, so the text is the only source of the reset.
 - `compaction.jsonl` — **synthetic** (task VM-77; a compaction needs a ~150k-token session, too costly to record on
   demand), built from the recorded `init`/`assistant`/`result` lines plus the Claude Code SDK's documented system
   events: `status` (`status: "compacting"`, then `null`) around a `compact_boundary` with
@@ -32,3 +35,9 @@
   `claude -p --resume 00000000-0000-4000-8000-000000000000 --output-format stream-json --verbose "hi"` — the CLI finds
   no conversation and answers with one error `result` (`errors: ["No conversation found with session ID: …"]`, also
   on stderr), exit 1, before any model call. The session id is a dummy.
+- `interrupted.jsonl` — **synthetic** (task VM-1774), in the shape of run 01M9GB0D's raw transcript as task VM-1501
+  read it (Claude Code 2.1.337): an `Agent` call backgrounded by default (`system` `task_started` with
+  `is_backgrounded: true`), the turn's `success` result, the `task_notification` that wakes the CLI, the new turn's
+  text and a `Bash` call, then the CLI ended mid tool use: an `error_during_execution` result with
+  `stop_reason: "tool_use"` and `errors: ["[ede_diagnostic] result_type=user last_content_type=n/a
+  stop_reason=tool_use"]` (verbatim from the four failed runs). The session id is a dummy.

@@ -74,4 +74,50 @@ describe('vibem artifact (task 155)', () => {
     expect((await vibem(['artifact', 'rm', id])).out).toEqual([`removed ${id}`]);
     expect((await vibem(['artifact', 'show', id])).code).toBe(1);
   });
+
+  it('names before/after shots and records a preview link (VM-1777)', async () => {
+    const project = m.db.repos.projects.create({ slug: 'shots', name: 'Shots' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    const env = { VIBEM_RUN_ID: run.id };
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+    const put = (io: FakeIO) => io.bytes.set('/tmp/Board view.png', png);
+    const before = await vibem(
+      ['artifact', 'add', '/tmp/Board view.png', '--shot', 'before', '--width', '1280'],
+      put,
+      env,
+    );
+    expect(before.code, before.err.join('\n')).toBe(0);
+    expect(before.out[0]).toContain('screenshot  ui-before-1280-board-view.png');
+    const after = await vibem(
+      ['artifact', 'add', '/tmp/Board view.png', '--shot', 'after', '--width', '390', '--screen', 'Task drawer'],
+      put,
+      env,
+    );
+    expect(after.out[0]).toContain('ui-after-390-task-drawer.png');
+    const noWidth = await vibem(['artifact', 'add', '/tmp/Board view.png', '--shot', 'after'], put, env);
+    expect(noWidth.code).toBe(2);
+    expect(noWidth.err.join('\n')).toMatch(/--width/);
+    const badPhase = await vibem(
+      ['artifact', 'add', '/tmp/Board view.png', '--shot', 'later', '--width', '390'],
+      put,
+      env,
+    );
+    expect(badPhase.err.join('\n')).toMatch(/--shot must be one of before, after, test/);
+    expect((await vibem(['artifact', 'add', '/tmp/Board view.png', '--width', '390'], put, env)).code).toBe(2);
+
+    const preview = await vibem(['artifact', 'preview', 'https://pr-1.preview.example.com/'], () => undefined, env);
+    expect(preview.code, preview.err.join('\n')).toBe(0);
+    const id = preview.out[0]!.split('  ')[0]!;
+    const got = await vibem(['artifact', 'get', id, '-o', '-']);
+    expect(new TextDecoder().decode(got.io.stdoutBytes[0]!)).toBe('https://pr-1.preview.example.com/\n');
+    expect((await vibem(['artifact', 'show', id])).out).toContain('mime: text/uri-list');
+    expect((await vibem(['artifact', 'preview', 'javascript:alert(1)'], () => undefined, env)).code).toBe(2);
+  });
 });

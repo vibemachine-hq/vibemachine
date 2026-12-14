@@ -41,6 +41,8 @@ describe('route capabilities (VM-898)', () => {
     // calls, routes whose finer rule a service resolves, reads every token needs).
     const scopeOnly = new Set([
       'getNextTask',
+      // The atomic take (VM-1895): `next` + `start`, whose service resolves the start capability.
+      'takeNextTask',
       'requestController',
       'raiseRunGuard',
       'writeRunSummary',

@@ -49,7 +49,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   },
   { words: ['chat'], load: async () => (await import('./chat-requests.js')).chatRequestCommands },
   {
-    words: ['memory', 'state', 'prompt', 'search', 'task'],
+    words: ['memory', 'state', 'prompt', 'rules', 'search', 'task'],
     load: async () => (await import('./knowledge.js')).knowledgeCommands,
   },
   {
@@ -72,7 +72,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   { words: ['pkg'], load: async () => (await import('./packages.js')).packageCommands },
   { words: ['mcp'], load: async () => (await import('./mcp.js')).mcpCommands },
   { words: ['integration'], load: async () => (await import('./integrations.js')).integrationCommands },
-  { words: ['pr', 'issue', 'ci'], load: async () => (await import('./forge.js')).forgeCommands },
+  { words: ['pr', 'issue', 'ci', 'repo'], load: async () => (await import('./forge.js')).forgeCommands },
   { words: ['artifact', 'task'], load: async () => (await import('./artifacts.js')).artifactCommands },
   { words: ['automation'], load: async () => (await import('./automations.js')).automationCommands },
   { words: ['schedule'], load: async () => (await import('./schedules.js')).scheduleCommands },
@@ -115,7 +115,8 @@ export function loadCommandsFor(argv: readonly string[]): Promise<Command[]> {
   if (first === '--version' || first === '-V') words.add('version');
   else if (first !== undefined && first !== 'help' && !first.startsWith('-')) {
     words.add(first);
-    for (const a of COMMAND_ALIASES) if (a.from[0] === first) words.add(a.to[0]!);
+    // An alias's target module only when the line starts with the whole alias (`inbox search`, not `inbox mine`).
+    for (const a of COMMAND_ALIASES) if (a.from.every((w, i) => argv[i] === w)) words.add(a.to[0]!);
   }
   const modules = COMMAND_MODULES.filter((m) => m.words.some((w) => words.has(w)));
   return loadModules(modules.length > 0 ? modules : COMMAND_MODULES);

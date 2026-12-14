@@ -11,6 +11,7 @@ import { ControllerPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pa
 import { ActivityHub, ActivityRedirect } from './pages/ActivityHub.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { InboxPage } from './pages/InboxPage.js';
+import { NeedsMePage } from './pages/NeedsMePage.js';
 import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
 import { GlobalPipelinesTitle, PipelinesPage } from './pages/pipelines/PipelinesPage.js';
 import { NodesPage } from './pages/NodesPage.js';
@@ -18,6 +19,7 @@ import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
 import { SearchPage } from './pages/SearchPage.js';
 import { UsagePage } from './pages/UsagePage.js';
+import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
 
 export function makeQueryClient(): QueryClient {
@@ -38,6 +40,7 @@ export function AppRoutes() {
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/inbox" element={<InboxPage />} />
+        <Route path="/needs-me" element={<NeedsMePage />} />
         <Route path="/activity" element={<ActivityHub tab="activity" />} />
         <Route path="/activity/jobs" element={<ActivityHub tab="jobs" />} />
         <Route path="/activity/history" element={<ActivityHub tab="history" />} />
@@ -53,6 +56,7 @@ export function AppRoutes() {
         <Route path="/integrations/:tab" element={<IntegrationsPage />} />
         <Route path="/accounts" element={<AccountsRedirect />} />
         <Route path="/usage" element={<UsagePage />} />
+        <Route path="/glossary" element={<GlossaryPage />} />
         <Route path="/settings/*" element={<SettingsPage />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/more" element={<MorePage />} />

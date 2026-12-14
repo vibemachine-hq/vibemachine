@@ -8,9 +8,12 @@ import type { OperationId, RouteOutput, RouteParamsInput, Routes } from '@vibem/
 type CallInput<R> = RouteParamsInput<R> & { query?: object; body?: object };
 import {
   ApiError,
+  CALL_CONTEXT_HEADER,
   createClient,
+  encodeCallContext,
   deprecationNotice,
   ROUTE_MANIFEST,
+  suggestNames,
   type RequestOptions,
   type VibemClient,
 } from '@vibem/shared/light';
@@ -32,6 +35,9 @@ function confirmHeader(id: string | undefined): Record<string, string> {
  * How long a controller's call that needs the owner's approval waits for it by default (task VM-1035): the master
  * executes the call itself when the owner approves, the CLI prints the result as the call's own.
  */
+/** Priority words `--priority` takes beside 0-3 (VM-1766). */
+export const PRIORITY_WORDS: Readonly<Record<string, number>> = { urgent: 0, high: 1, medium: 2, low: 3 };
+
 export const APPROVAL_WAIT_S = 120;
 /** Longest server-side wait of one `GET /confirmations/:id?wait=` (CONFIRMATION_WAIT_MAX_S). */
 const APPROVAL_POLL_S = 60;
@@ -54,6 +60,8 @@ export interface OwnerOnlyDetails {
   why?: string;
   owner_page?: string;
   actor?: string;
+  /** The owner_action card the master filed for it (task VM-1767). */
+  owner_action_request?: string;
 }
 
 function ownerOnly(err: ApiError): OwnerOnlyDetails | undefined {
@@ -94,8 +102,22 @@ export class Context {
         'user-agent': 'vibem-cli',
         // Task 147: a controller repeats a destructive call with the owner's approval (inbox item id).
         ...confirmHeader(typeof values.confirm === 'string' ? values.confirm : io.env.VIBEM_CONFIRM),
+        // VM-1767: in a session, what the owner reads on the owner_action card the master files for an owner-only call.
+        ...(typeof values.why === 'string' || (io.env.VIBEM_RUN_ID && !command.list && !isShow(command))
+          ? this.callContextHeader()
+          : {}),
       },
     });
+  }
+
+  /** {@link CALL_CONTEXT_HEADER} with `--why`, the command line and the command's name (task VM-1767). */
+  private callContextHeader(): Record<string, string> {
+    const v = encodeCallContext({
+      ...(typeof this.values.why === 'string' ? { why: this.values.why } : {}),
+      command: this.commandLine(),
+      title: this.command.path.join(' '),
+    });
+    return v ? { [CALL_CONTEXT_HEADER]: v } : {};
   }
 
   get json(): boolean {
@@ -153,6 +175,19 @@ export class Context {
   arg(name: string): string | undefined {
     const v = this.args[name];
     return typeof v === 'string' ? v : undefined;
+  }
+
+  /**
+   * A task priority (VM-1766): 0-3 or its word, urgent|high|medium|low (agents write `--priority high`). Usage error
+   * otherwise.
+   */
+  priority(name = 'priority'): number | undefined {
+    const raw = this.str(name);
+    if (raw === undefined) return undefined;
+    const word = PRIORITY_WORDS[raw.trim().toLowerCase()];
+    if (word !== undefined) return word;
+    if (/^[0-3]$/.test(raw.trim())) return Number(raw.trim());
+    throw new UsageError(`--${name} must be 0-3 or urgent|high|medium|low (0 = urgent; got ${raw})`, this.command);
   }
 
   int(name: string, opts: { min?: number; max?: number } = {}): number | undefined {
@@ -358,25 +393,28 @@ export class Context {
     if (!runId || d.owner_action !== true || !OFFERABLE_METHODS.has(d.method)) throw err;
     const line = this.commandLine();
     let req: { id: string };
-    try {
-      req = await this.call('createChatRequest', {
-        params: { id: runId },
-        body: {
-          kind: 'owner_action',
-          spec: {
-            title: `${this.command.path.join(' ')}: ${d.method} ${d.path}`.slice(0, 200),
-            method: d.method,
-            path: d.path,
-            ...(d.body !== undefined ? { body: d.body } : {}),
-            what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
-            why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
+    // The master filed the card itself (VM-1767): wait for that one.
+    if (typeof d.owner_action_request === 'string') req = { id: d.owner_action_request };
+    else
+      try {
+        req = await this.call('createChatRequest', {
+          params: { id: runId },
+          body: {
+            kind: 'owner_action',
+            spec: {
+              title: `${this.command.path.join(' ')}: ${d.method} ${d.path}`.slice(0, 200),
+              method: d.method,
+              path: d.path,
+              ...(d.body !== undefined ? { body: d.body } : {}),
+              what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
+              why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
+            },
           },
-        },
-      });
-    } catch {
-      // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
-      throw err;
-    }
+        });
+      } catch {
+        // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
+        throw err;
+      }
     this.io.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
     const waitS = this.approvalWait(d.actor);
     const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -438,6 +476,30 @@ export class Context {
     }
   }
 
+  /**
+   * One list page; a 429 (the per-token rate limit, 300/min by default) waits and tries again up to
+   * {@link RATE_LIMIT_RETRIES} times (VM-1768: `--all --json` exports of big lists hit it), with a note on stderr.
+   */
+  private async backoff429<T>(fetchPage: () => Promise<T>, done: number): Promise<T> {
+    const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetchPage();
+      } catch (err) {
+        if (!(err instanceof ApiError) || err.status !== 429 || attempt >= RATE_LIMIT_RETRIES) throw err;
+        const after = Number((err.details as { retry_after_s?: unknown } | undefined)?.retry_after_s);
+        const waitS = Math.min(
+          RATE_LIMIT_MAX_WAIT_S,
+          Math.max(Number.isFinite(after) && after > 0 ? Math.ceil(after) : 0, 2 ** attempt),
+        );
+        this.io.err(
+          `vibem: rate limited after ${done} item${done === 1 ? '' : 's'}; waiting ${waitS}s (try ${attempt + 1} of ${RATE_LIMIT_RETRIES})`,
+        );
+        await sleep(waitS * 1000);
+      }
+    }
+  }
+
   /** List query from the list flags (`filter[field][op]=value`, `fields=a,b`, limit, cursor). */
   listQuery(): Record<string, unknown> {
     const filter: Record<string, Record<string, string>> = {};
@@ -469,7 +531,7 @@ export class Context {
     const items: T[] = [];
     let next: string | null = null;
     for (let page = 0; page < 1000; page++) {
-      const res = await fetchPage(next ? { ...query, cursor: next } : query);
+      const res = await this.backoff429(() => fetchPage(next ? { ...query, cursor: next } : query), items.length);
       items.push(...res.items);
       next = res.next_cursor;
       if (!this.flag('all') || !next) break;
@@ -494,6 +556,10 @@ export class Context {
     return items;
   }
 }
+
+/** Waits before the next try of a list page refused with 429 (VM-1768): Retry-After, at least 2^n s, at most 60 s. */
+const RATE_LIMIT_RETRIES = 6;
+const RATE_LIMIT_MAX_WAIT_S = 60;
 
 /**
  * Shorthand query + the list flags' query; `filter` objects are merged (a multi-value shorthand is a filter, task
@@ -557,8 +623,9 @@ export function pickField(
     const keys = cur !== null && typeof cur === 'object' ? Object.keys(cur) : [];
     const valid = i === 0 ? [...Object.keys(virtual), ...keys] : keys.map((k) => `${at}.${k}`);
     const where = i === 0 ? '' : ` (${at} is ${keys.length ? 'an object without it' : 'not an object'})`;
+    const near = suggestNames(i === 0 ? name : `${at}.${part}`, valid);
     throw new UsageError(
-      `unknown field ${name}${where}${valid.length ? `; valid fields: ${valid.join(', ')}` : ''}`,
+      `unknown field ${name}${where}${near.length ? ` (did you mean ${near.join(', ')}?)` : ''}${valid.length ? `; valid fields: ${valid.join(', ')}` : ''}`,
       command,
     );
   }
@@ -571,6 +638,9 @@ export function rawValue(v: unknown): string {
   if (typeof v === 'object') return json(v);
   return clean(v);
 }
+
+/** Exit code of a call refused because another run holds the task (409 `taken_by_run`, VM-1893). */
+export const TAKEN_EXIT = 4;
 
 /** Human error lines for an API error (validation paths, current version on conflicts, auth hints). */
 export function describeError(err: ApiError): string[] {
@@ -629,6 +699,16 @@ export function describeError(err: ApiError): string[] {
         `  hint: only the allocatable resources are taken; add --force to start it anyway on ${String(d.force_node)} (overcommit, may be OOM-killed)`,
       );
     }
+  }
+  // Another run holds the task (VM-1893): leave it, whatever the agent planned to do with it.
+  if (err.code === 'taken_by_run') {
+    const held = (details ?? {}) as { key?: unknown; run_id?: unknown; mode?: unknown; action?: unknown };
+    // A refused start (VM-1895): one line that names the holder and says what to do, first, so `2>&1 | head` shows it.
+    if (held.action === 'start' && typeof held.run_id === 'string') {
+      const key = typeof held.key === 'string' ? held.key : 'the task';
+      lines.unshift(`${key} is held by run ${held.run_id} (${String(held.mode ?? 'run')}): take another task`);
+    }
+    lines.push('  hint: do not work on this task, hand it over or review it; take another with `vibem next --start`');
   }
   if (err.status === 401) lines.push('  hint: set VIBEM_TOKEN or run `vibem login`');
   if (err.status === 0) lines.push('  hint: is the master running? check VIBEM_API or --api');

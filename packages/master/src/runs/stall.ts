@@ -2,11 +2,11 @@
  * Progress and stall detection (SPEC §6.4, task 49).
  *
  * Progress of a run = it recorded commits, or it changed tasks (status, handoff, new tasks) or wrote memory — events
- * whose actor is the run itself (`run:<id>`); its own run summary and what the master writes after the run
- * (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
+ * whose actor is the run itself (`run:<id>`); its own run summary, the task start the master makes for it at dispatch
+ * (VM-1883) and what the master writes after the run (generated summaries and handoffs, task 54) do not count. `run.progress` is set when the run ends.
  *
  * A project stalls when its last `stall.limit` runs that ended on their own (succeeded/failed; stopped and limited runs
- * say nothing about the agent) all made no progress — counting only runs since the previous stall. Runs that failed in
+ * say nothing about the agent) all made no progress — counting only runs since the previous stall or setup hold. Runs that failed in
  * setup (never started, task VM-49) count too: they made no progress either.
  * Then the master publishes `project.stalled {until, item_id, runs}` and opens one `blocked` inbox item with a cheap
  * diagnosis (the runs' summaries, no model call). The scheduler skips the project until `until`, or until the owner
@@ -25,6 +25,7 @@ import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { runTag } from './summary.js';
 import { utcTime } from './limit-drift.js';
+import { SETUP_HOLD_EVENT } from './setup-hold.js';
 
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 /** Ended statuses that say something about the agent's progress. */
@@ -48,6 +49,15 @@ function isOwnSummary(data: unknown): boolean {
   return d?.kind === 'run_summary' || d?.memory?.kind === 'run_summary';
 }
 
+/**
+ * The master starts a merge run's task and a dev run's first task when it dispatches the run (VM-195, VM-1606), in the
+ * run's name so the run holds it. That is the master's step, not the agent's: a run that only got its task started
+ * made no progress (VM-1883).
+ */
+function isDispatchStart(data: unknown): boolean {
+  return (data as { at_dispatch?: unknown } | null)?.at_dispatch === true;
+}
+
 export class StallMonitor {
   constructor(private readonly opts: StallMonitorOptions) {}
 
@@ -60,11 +70,16 @@ export class StallMonitor {
     const run = (this.opts.repos.runs.get(ended.id) as Run | undefined) ?? ended;
     if (!run.started_at) return false;
     const actor = `run:${run.id}`;
+    // Since the run was made, not its last start: a session kept on a usage limit and resumed (VM-1677) gets a new
+    // `started_at` per segment, yet it is the same run and what it did before the limit counts (VM-1805). Only the
+    // run's own events count, and it acts only once started.
     const acted =
       (run.commits ?? []).length > 0 ||
       this.opts.repos.events
-        .list({ project_id: run.project_id, types: ['task', 'memory'], since: run.started_at, limit: 5000 })
-        .some((e) => e.actor === actor && e.type !== 'memory.exported' && !isOwnSummary(e.data));
+        .list({ project_id: run.project_id, types: ['task', 'memory'], actor, since: run.created_at, limit: 5000 })
+        .some(
+          (e) => e.actor === actor && e.type !== 'memory.exported' && !isOwnSummary(e.data) && !isDispatchStart(e.data),
+        );
     if (acted !== run.progress) this.opts.repos.runs.update(run.id, { progress: acted } as never);
     return acted;
   }
@@ -99,7 +114,11 @@ export class StallMonitor {
       project: project.config_overrides as ConfigOverrides,
     }).config;
     const limit = config.stall.limit;
-    const since = this.lastStall(project.id)?.at;
+    // Runs a stall or a setup hold (VM-49) already reported do not count again (VM-1806): after the owner's Resume
+    // on a setup hold, the held runs must not add up to a stall pause.
+    const lastHold = repos.events.list({ project_id: project.id, type: SETUP_HOLD_EVENT, limit: 1 })[0]?.ts;
+    const lastStall = this.lastStall(project.id)?.at;
+    const since = lastHold && (!lastStall || lastHold > lastStall) ? lastHold : lastStall;
     const at = (r: Pick<Run, 'started_at' | 'created_at'>) => r.started_at ?? r.created_at;
     const counted = repos.runs
       .list({ project_id: project.id })

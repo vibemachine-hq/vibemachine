@@ -1,42 +1,42 @@
 /**
- * Which run mode takes a task type (VM-1596/VM-1617, SPEC §6.2.1): an enabled side mode (`research`, `design`) whose
- * `task_types` list it, else `merge` for merge tasks, else `dev`. Pure and zod-free (the CLI's light entry uses it):
- * clients pass the effective `modes` config (`GET /projects/:id/config?effective=1`) and print or show
- * {@link taskRouteText} next to a task's type, plus {@link codeChangeHint} for side-mode tasks whose text asks for code.
+ * Which run takes a task type (VM-1596/VM-1617, SPEC §6.2.1): merge tasks a merge run, every other type a dev run —
+ * research and design tasks too since VM-1839, by the rules of their type (`task_types.<type>`, VM-1840: its
+ * `write_paths`). Pure and zod-free (the CLI's light entry uses it): clients pass the effective `task_types` config
+ * (`GET /projects/:id/config?effective=1`) and print or show {@link taskRouteText} next to a task's type, plus
+ * {@link codeChangeHint} for research/design tasks whose text asks for code.
  */
 
-/** The parts of a side mode's config that route task types. */
-export interface SideModeRouting {
-  enabled: boolean;
-  task_types: readonly string[];
+/** The parts of a task type's rules that route it. */
+export interface TaskTypeRouting {
   write_paths: readonly string[];
 }
 
 export interface TaskRoute {
+  /** The run mode: `merge` or `dev`. */
   mode: string;
-  /** The side mode's `write_paths`: all such a run may change; null for dev and merge runs. */
+  /** The rules of research or design work (VM-1839); null for other dev work and merge tasks. */
+  kind: string | null;
+  /** The kind's `write_paths`: all such a run may change; null for other work. */
   write_paths: readonly string[] | null;
 }
 
-/** The side modes in routing order (as `SIDE_MODES`, kept here so this file stays zod-free). */
-const ROUTED_SIDE_MODES = ['research', 'design'] as const;
+/** The task types with rules of their own (as `SIDE_MODES`, kept here so this file stays zod-free). */
+const ROUTED_TYPES: readonly string[] = ['research', 'design'];
 
-/** The mode that takes tasks of `type` under `modes` (a project's effective `modes` config, or a part of it). */
+/** The mode that takes tasks of `type` under `types` (a project's effective `task_types` config, or a part of it). */
 export function taskRoute(
   type: string,
-  modes: Partial<Record<string, Partial<SideModeRouting>>> | undefined,
+  types: Partial<Record<string, Partial<TaskTypeRouting>>> | undefined,
 ): TaskRoute {
-  for (const mode of ROUTED_SIDE_MODES) {
-    const m = modes?.[mode];
-    if (m?.enabled && m.task_types?.includes(type)) return { mode, write_paths: m.write_paths ?? [] };
-  }
-  return { mode: type === 'merge' ? 'merge' : 'dev', write_paths: null };
+  const rules = ROUTED_TYPES.includes(type) ? types?.[type] : undefined;
+  if (rules) return { mode: 'dev', kind: type, write_paths: rules.write_paths ?? [] };
+  return { mode: type === 'merge' ? 'merge' : 'dev', kind: null, write_paths: null };
 }
 
-/** `research → research run: writes only docs/proposals/**, docs/research/**` / `chore → dev run`. */
+/** `research → dev run (research rules): writes only docs/proposals/**, docs/research/**` / `chore → dev run`. */
 export function taskRouteText(type: string, route: TaskRoute): string {
   const paths = route.write_paths?.length ? `: writes only ${route.write_paths.join(', ')}` : '';
-  return `${type} → ${route.mode} run${paths}`;
+  return `${type} → ${route.mode} run${route.kind ? ` (${route.kind} rules)` : ''}${paths}`;
 }
 
 /**
@@ -54,7 +54,8 @@ const CODE_CHANGE =
 export function codeChangeHint(type: string, text: string, route: TaskRoute): string | null {
   if (!route.write_paths || !CODE_CHANGE.test(text)) return null;
   return (
-    `hint: a ${type} task goes to a ${route.mode} run, which writes only ${route.write_paths.join(', ')}; the ` +
+    `hint: a ${type} task goes to a ${route.mode} run${route.kind ? ` of ${route.kind} work` : ''}, which writes only ` +
+    `${route.write_paths.join(', ')}; the ` +
     'text asks for code changes, removals or migrations — that run files them as dev tasks; for the change itself ' +
     'use the type feature, bug or chore.'
   );

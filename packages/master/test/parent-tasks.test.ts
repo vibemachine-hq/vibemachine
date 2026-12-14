@@ -22,6 +22,8 @@ beforeEach(async () => {
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   project = mdb.repos.projects.create({ slug: 'sync-music', name: 'Sync Music' });
+  // One test session (the default is 2 since VM-1723): test runs keep the role test and claim nothing.
+  mdb.repos.projects.update(project.id, { config_overrides: { workflow: { max_merge_test_runs: 1 } } } as never);
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db: mdb, tokens });
 });
 afterEach(async () => {
@@ -234,8 +236,10 @@ describe('parent tasks with open subtasks (task VM-108)', () => {
     expect(status(mid.key)).toBe('review');
     expect(status(top.key)).toBe('ready');
     // The test run verifies the middle task's own acceptance; then the top completes.
-    expect(await next(runToken('test'), 'test')).toBe(mid.key);
-    expect((await act(mid.key, 'verify', runToken('test'))).status).toBe(200);
+    // One test run takes it and verifies it (VM-1772: next claims it for that run).
+    const tester = runToken('test');
+    expect(await next(tester, 'test')).toBe(mid.key);
+    expect((await act(mid.key, 'verify', tester)).status).toBe(200);
     expect(status(mid.key)).toBe('done');
     expect(status(top.key)).toBe('done');
   });

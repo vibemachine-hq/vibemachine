@@ -1,6 +1,6 @@
 /**
  * Notifications routed by integration name (task VM-1352, SPEC §17.44.5): an owner-added notify integration (a second
- * ntfy server) delivers when `notifications.channels` and a route name it, with the ntfy answer buttons; unknown
+ * ntfy server) delivers when a row of the notification table names it (VM-1734), with the ntfy answer buttons; unknown
  * names are refused; a rename and a removal of the integration follow in the config. The ntfy adapter publishes
  * through a fake transport: nothing leaves the test.
  */
@@ -73,7 +73,7 @@ describe('notifications by integration name (VM-1352)', () => {
   };
   const settle = () => new Promise((r) => setTimeout(r, 50));
   const channels = () =>
-    (db.repos.config.get()?.data as { notifications: { channels: string[]; routes: Record<string, string[]> } })
+    (db.repos.config.get()?.data as { notifications: { channels?: string[]; routes: Record<string, string[]> } })
       .notifications;
 
   async function addPhone(): Promise<void> {
@@ -91,7 +91,6 @@ describe('notifications by integration name (VM-1352)', () => {
     await addPhone();
     const patch = await call('PATCH', '/config', {
       notifications: {
-        channels: ['webpush', 'ntfy-phone'],
         ui_url: 'http://vibem.example.com:3100',
         routes: { inbox_question: ['ntfy-phone'] },
       },
@@ -121,19 +120,20 @@ describe('notifications by integration name (VM-1352)', () => {
   });
 
   it('refuses unknown names; a rename follows in the routes and a removal leaves them', async () => {
-    const unknown = await call('PATCH', '/config', { notifications: { channels: ['webpush', 'ntfy-phone'] } });
+    const unknown = await call('PATCH', '/config', {
+      notifications: { routes: { inbox_blocking: ['webpush', 'ntfy-phone'] } },
+    });
     expect(unknown.status).toBe(400);
     expect(JSON.stringify(unknown.body)).toContain('ntfy-phone');
     await addPhone();
     const ok = await call('PATCH', '/config', {
-      notifications: { channels: ['webpush', 'ntfy-phone'], routes: { inbox_blocking: ['webpush', 'ntfy-phone'] } },
+      notifications: { routes: { inbox_blocking: ['webpush', 'ntfy-phone'] } },
     });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect((await call('PATCH', '/integrations/ntfy-phone', { name: 'ntfy-pocket' })).status).toBe(200);
-    expect(channels().channels).toEqual(['webpush', 'ntfy-pocket']);
+    expect(channels().channels).toBeUndefined();
     expect(channels().routes.inbox_blocking).toEqual(['webpush', 'ntfy-pocket']);
     expect((await call('DELETE', '/integrations/ntfy-pocket')).status).toBe(200);
-    expect(channels().channels).toEqual(['webpush']);
     expect(channels().routes.inbox_blocking).toEqual(['webpush']);
   });
 });

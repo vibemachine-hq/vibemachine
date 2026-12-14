@@ -1,7 +1,7 @@
 import { ApiError } from '@vibem/shared/light';
 import { deprecationWarnings, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
 import { loadAllCommands, loadCommandsFor } from './commands/registry.js';
-import { Context, describeError } from './context.js';
+import { Context, describeError, TAKEN_EXIT } from './context.js';
 import type { CliIO } from './io.js';
 import { closest, didYouMean, groupOf, resolveCommand } from './resolve.js';
 import { loadSettings } from './settings.js';
@@ -53,6 +53,8 @@ export async function main(argv: readonly string[], io: CliIO, given?: readonly 
     }
     // Deprecated commands and options warn on stderr (task VM-862): stdout and --json stay clean for scripts.
     for (const w of deprecationWarnings(parsed)) io.err(w);
+    // Options accepted and ignored say so (VM-1768: `-p` on a command without projects).
+    for (const n of parsed.notes ?? []) io.err(n);
     const api = typeof parsed.values.api === 'string' ? parsed.values.api : undefined;
     const settings = await loadSettings(io, api);
     const ctx = new Context(io, settings, command, parsed.values, parsed.args);
@@ -65,7 +67,8 @@ export async function main(argv: readonly string[], io: CliIO, given?: readonly 
     }
     if (err instanceof ApiError) {
       for (const l of describeError(err)) io.err(l);
-      return 1;
+      // Another run holds the task (VM-1893): its own exit code, so a script (`vibem task start X && …`) stops.
+      return err.code === 'taken_by_run' ? TAKEN_EXIT : 1;
     }
     io.err(`vibem: ${(err as Error).message ?? String(err)}`);
     return 1;

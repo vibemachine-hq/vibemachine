@@ -1,0 +1,34 @@
+# Scripted replay (VM-1774): a Claude dev session ended mid tool use — the CLI's "[ede_diagnostic] result_type=user
+# last_content_type=n/a stop_reason=tool_use" error result, as in the four runs that failed with it. Turn 1 takes the
+# run's task, commits and pushes one file, then is interrupted in a Bash call; the node resumes the same session, which
+# plays turn 2: it finds its own commit in the worktree, sends the task to review and ends. The task key is kept in the
+# worktree's git dir (each session process gets a fresh HOME).
+name: replay-dev-interrupted
+turns:
+  - steps:
+      - text: Taking the run's task (scripted replay, interrupted mid tool use).
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key'
+          > "$(git rev-parse --git-dir)/vibem-task"
+          && (vibem task start "$(cat "$(git rev-parse --git-dir)/vibem-task")" || true)
+          && cat "$(git rev-parse --git-dir)/vibem-task"
+      - shell: >-
+          mkdir -p .vibem-replay
+          && printf 'Scripted replay change of %s in run %s (before the interruption).\n'
+          "$(cat "$(git rev-parse --git-dir)/vibem-task")" "$VIBEM_RUN_ID" > ".vibem-replay/$VIBEM_RUN_ID.md"
+          && git add .vibem-replay && git commit -q -m "test: scripted replay change before the interruption"
+          && git push -q origin HEAD && echo pushed
+      - text: Writing the proposal now.
+      - interrupt: sleep 600
+  - steps:
+      - text: Resumed after the interruption; continuing where I stopped.
+      - shell: >-
+          test -f ".vibem-replay/$VIBEM_RUN_ID.md" && git log --oneline -1
+          && printf 'Finished after the interruption.\n' >> ".vibem-replay/$VIBEM_RUN_ID.md"
+          && git commit -qam "test: scripted replay change after the interruption" && git push -q origin HEAD
+          && echo pushed
+      - shell: >-
+          vibem handoff "$(cat "$(git rev-parse --git-dir)/vibem-task")" "Scripted replay: finished after the interruption."
+          && vibem task review "$(cat "$(git rev-parse --git-dir)/vibem-task")" -m "Scripted replay change pushed."
+      - text: Finished the task after the interruption and sent it to review.
+    usage: { input: 1000, output: 200, cost_usd: 0 }

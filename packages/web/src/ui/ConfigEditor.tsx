@@ -14,6 +14,7 @@ import {
   buildPatch,
   displayValue,
   foldModeRows,
+  guardExceptionRows,
   keyLabel,
   configFieldErrors,
   invalidEdits,
@@ -153,8 +154,9 @@ export function ConfigTable({
   saving?: boolean;
 }) {
   if (rows.length === 0) return <p className="px-4 py-3 text-[13px] text-tx3">No keys in this section.</p>;
-  // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ.
-  const { rows: shown, folded } = foldModeRows(rows, pending, reveal);
+  // Settings v2 (VM-1682): a per-mode group shows its default and only the modes that differ; guard numbers show only
+  // where a layer sets them (VM-1729: the level stands for the rest).
+  const { rows: shown, folded } = foldModeRows(guardExceptionRows(rows, pending, reveal), pending, reveal);
   const editRow = (path: string, edit: PendingEdit) => {
     const f = folded.get(path);
     onEdit(path, edit);

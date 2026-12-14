@@ -1,7 +1,16 @@
 // Schema-driven setting controls (task 547): every registry key renders its control, never a raw text field unless
 // the metadata says text; help, reset, provenance and the pure helpers.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { DEFAULT_CONFIG, settingNullable, settingsIndex, validateSetting, valueAtPath } from '@vibem/shared';
+import {
+  DEFAULT_CONFIG,
+  PROVIDER_NAMES,
+  providerOptions,
+  settingMeta,
+  settingNullable,
+  settingsIndex,
+  validateSetting,
+  valueAtPath,
+} from '@vibem/shared';
 import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
@@ -35,6 +44,33 @@ function rawTextInputs(html: string): string[] {
   });
 }
 
+describe('select hints (VM-1724)', () => {
+  const mode = settingMeta('workflow.mode')!;
+  const render = (value: string) =>
+    wrap(<SettingInput path="workflow.mode" meta={mode} value={value} onChange={() => undefined} />);
+
+  it('the work cycle switch: Direct / Parallel segments with one line explaining each, the chosen one stressed', () => {
+    const html = render('direct');
+    expect(html).toContain('role="radiogroup"');
+    expect(html).toMatch(/>Direct</);
+    expect(html).toMatch(/>Parallel</);
+    expect(html).toContain('data-testid="choice-hints"');
+    expect(html).toMatch(/<li class="[^"]*text-tx"[^>]*data-option="direct"/);
+    expect(html).toMatch(/<li class="[^"]*text-tx3"[^>]*data-option="parallel"/);
+    expect(html).toContain('Dev, merge and test take turns');
+    expect(html).toContain('Everything at once');
+    expect(render('parallel')).toMatch(/<li class="[^"]*text-tx"[^>]*data-option="parallel"/);
+  });
+
+  it('a select without hints renders no hint list', () => {
+    const meta = settingMeta('task_types.design.approval')!;
+    const html = wrap(
+      <SettingInput path="task_types.design.approval" meta={meta} value="owner" onChange={() => undefined} />,
+    );
+    expect(html).not.toContain('choice-hints');
+  });
+});
+
 describe('SettingInput over the metadata registry', () => {
   it('renders the metadata control for every key; free text and JSON only where the metadata says so', () => {
     const ctx = { valueOf: (p: string) => valueAtPath(DEFAULT_CONFIG, p) };
@@ -66,20 +102,50 @@ describe('SettingInput over the metadata registry', () => {
       );
     expect(at('require_test_verification')).toContain('role="switch"');
     expect(at('limits.on_limit')).toMatch(/role="radiogroup"|<select/);
-    expect(at('cycle.size')).toContain('type="range"');
+    expect(at('context.code_search_tokens')).toContain('type="range"');
     expect(at('context_limits.dev.warn')).toContain('type="number"');
     expect(at('modes.dev.max_run_minutes')).toMatch(/aria-label="Max run length \(dev runs\) unit"|unit"/);
     expect(at('notifications.digest')).toContain('type="time"');
     expect(at('schedule.quiet_hours')).toContain('type="time"');
-    const effort = at('modes.dev.effort');
+    const effort = at('models.dev.claude.effort');
     expect(effort).toContain('>max</option>');
     expect(effort).not.toContain('>ultra</option>');
-    expect(at('modes.dev.effort', 'medium', 'codex')).toContain('>ultra</option>');
-    expect(at('modes.dev.model')).toContain('role="combobox"');
-    expect(at('modes.dev.model', 'claude-sonnet-5-5')).toContain('Claude Sonnet 5.5');
+    // The column of the model table is the provider (VM-1675).
+    expect(at('models.dev.codex.effort', 'medium')).toContain('>ultra</option>');
+    expect(at('models.dev.claude.model')).toContain('role="combobox"');
+    expect(at('models.dev.claude.model', 'claude-sonnet-5-5')).toContain('Claude Sonnet 5.5');
     expect(at('model_policy.rules')).toContain('Edit as JSON');
     // A nullable number: an explicit on/off in front, "off" shows the null label.
     expect(at('budget.daily_usd', null)).toMatch(/role="switch" aria-checked="false"/);
+  });
+});
+
+describe('provider choice (VM-1832)', () => {
+  it('names every provider as people read it, never by its raw id', () => {
+    const paths = settingsIndex()
+      .map((e) => e.path)
+      .filter((path) => settingMeta(path)?.control.kind === 'provider');
+    expect(paths).toContain('modes.dev.provider');
+    for (const path of paths) {
+      const meta = resolveSetting(path, 'claude');
+      if (meta.control.kind !== 'provider') continue;
+      const html = wrap(
+        <SettingInput
+          path={path}
+          meta={meta}
+          value="claude"
+          onChange={() => undefined}
+          ctx={{ valueOf: () => undefined }}
+        />,
+      );
+      for (const id of providerOptions(meta.control)) {
+        if (id === 'none') continue;
+        const name = (PROVIDER_NAMES as Record<string, string>)[id];
+        expect(name, `${path}: ${id} has a display name`).toBeTruthy();
+        expect(html, path).toContain(`>${name}<`);
+        expect(html, path).not.toContain(`>${id}<`);
+      }
+    }
   });
 });
 
@@ -147,8 +213,8 @@ describe('SettingField', () => {
     expect(derivedHint('modes.test.max_run_minutes', 3)).toBe(
       'Derived: new tasks until the end (too short for a margin) · no time-left warning',
     );
-    expect(derivedHint('modes.dev.effort', 'high')).toBeNull();
-    expect(field(row({ path: 'modes.dev.effort', value: 'high' }))).not.toContain('Derived:');
+    expect(derivedHint('models.dev.claude.effort', 'high')).toBeNull();
+    expect(field(row({ path: 'models.dev.claude.effort', value: 'high' }))).not.toContain('Derived:');
   });
 
   it('an invalid staged value stays in its box with the message and Undo (VM-282)', () => {
@@ -169,15 +235,15 @@ describe('SettingField', () => {
   });
 
   it('human label, mono key, help button, provenance; Reset only for this layer’s override', () => {
-    const html = field(row({ path: 'modes.dev.effort', value: 'medium' }));
-    expect(html).toContain('Effort (dev runs)');
-    expect(html).toContain('modes.dev.effort');
-    expect(html).toContain('aria-label="Help: Effort (dev runs)"');
+    const html = field(row({ path: 'models.dev.claude.effort', value: 'medium' }));
+    expect(html).toContain('Effort (dev, Claude)');
+    expect(html).toContain('models.dev.claude.effort');
+    expect(html).toContain('aria-label="Help: Effort (dev, Claude)"');
     expect(html).toContain('>default</span>');
     expect(html).not.toContain('>Reset</button>');
     const own = field(
       row({
-        path: 'modes.dev.effort',
+        path: 'models.dev.claude.effort',
         value: 'high',
         source: 'project',
         overridden: [{ source: 'default', value: 'medium' }],
@@ -288,32 +354,26 @@ describe('nullable settings switched on (task 558)', () => {
 });
 
 describe('nullable switches (VM-406)', () => {
-  const path = 'notifications.allow_approvals_channels.webpush';
-  const meta = resolveSetting(path, null);
-  const render = (value: unknown, general: boolean, onChange: (v: unknown) => void = () => undefined) =>
-    wrap(
-      <SettingInput
-        path={path}
-        meta={meta}
-        value={value}
-        onChange={onChange}
-        ctx={{ valueOf: (p) => (p === 'notifications.allow_approvals' ? general : undefined) }}
-      />,
-    );
-  const checked = (html: string) => /role="radio" aria-checked="true"[^>]*>([^<]*)</.exec(html)?.[1];
-
-  it('null shows the state it follows, not off', () => {
-    expect(meta.inherits).toBe('notifications.allow_approvals');
-    expect(checked(render(null, true))).toBe('Default (on)');
-    expect(checked(render(null, false))).toBe('Default (off)');
-    expect(render(null, true)).not.toContain('role="switch"');
-    expect(checked(render(true, false))).toBe('On');
-    expect(checked(render(false, true))).toBe('Off');
-  });
-
+  // VM-1734 retired the last nullable switch (the per-channel approval overrides): only the value mapping is left.
   it('Default stores null again (the way back from an explicit on/off)', () => {
     expect(triStateValue('')).toBeNull();
     expect(triStateValue('on')).toBe(true);
     expect(triStateValue('off')).toBe(false);
+  });
+});
+
+describe('context thresholds (VM-1730)', () => {
+  const meta = resolveSetting('context_limits.dev.warn', 300_000);
+  it('shows the number with its unit: tokens, or % of the window', () => {
+    const tokens = wrap(
+      <SettingInput path="context_limits.dev.warn" meta={meta} value={300_000} onChange={() => undefined} />,
+    );
+    expect(tokens).toContain('value="300000"');
+    expect(tokens).toMatch(/<option value="tokens" selected="">tokens<\/option>/);
+    const share = wrap(
+      <SettingInput path="context_limits.dev.warn" meta={meta} value="40%" onChange={() => undefined} />,
+    );
+    expect(share).toContain('value="40"');
+    expect(share).toMatch(/<option value="share" selected="">% of the window<\/option>/);
   });
 });

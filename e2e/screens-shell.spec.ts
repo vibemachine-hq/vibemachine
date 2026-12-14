@@ -62,7 +62,7 @@ const SWITCHERS: Record<string, number> = {
   'settings-general': 1,
   'settings-limits': 1,
   'settings-prompts': 1,
-  'settings-notifications': 1,
+  'settings-notifications': 0, // one event × channel table since VM-1734 (646b79cf): switches and checkboxes, no switcher
   'settings-preview-dns': 1,
   'settings-registry': 0,
   'settings-mcp': 0,
@@ -193,7 +193,55 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
       }
     },
   );
+  if (info.project.name === 'phone') {
+    await step(
+      page,
+      'phones: Needs me and the Controller are the first bottom tabs, one tap away; Inbox and Nodes sit in More (VM-1720, VM-1752)',
+      async () => {
+        const tabs = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('link');
+        try {
+          for (const size of [PHONE, { width: 448, height: 998 }]) {
+            await page.setViewportSize(size);
+            await page.goto(`${base()}/inbox`);
+            await settle(page);
+            await expect(tabs).toHaveText([/Needs me$/, 'Controller', 'Dashboard', 'Projects', 'More']);
+            await tabs.nth(1).click();
+            await expect(page).toHaveURL(/\/controller$/);
+            await expect(tabs.nth(1)).toHaveAttribute('aria-current', 'page');
+            await check(page, w, info, `vm1720-controller-tab-${size.width}`);
+          }
+          await tabs.first().click();
+          await expect(page).toHaveURL(/\/needs-me$/);
+          await tabs.last().click();
+          await expect(page.locator('#main').getByRole('link', { name: /^Inbox/ })).toBeVisible();
+          await page.locator('#main').getByRole('link', { name: 'Nodes', exact: true }).click();
+          await expect(page).toHaveURL(/\/nodes$/);
+          await expect(tabs.last()).toHaveAttribute('aria-current', 'page');
+        } finally {
+          await page.setViewportSize(PHONE);
+        }
+      },
+    );
+  }
   expect(w.problems).toEqual([]);
+});
+
+test('glossary term hints open on hover and tap, then link to their entry', async ({ page }) => {
+  await page.setViewportSize(DESKTOP);
+  await page.goto(`${base()}/settings?section=general`);
+  const term = page.getByRole('button', { name: 'cycle', exact: true });
+  await term.hover();
+  const hint = page.getByRole('tooltip');
+  await expect(hint).toContainText('A cycle is one pass through development, merge and test work.');
+  await expect(hint.getByRole('link', { name: 'Read in glossary' })).toHaveAttribute('href', '/glossary#cycle');
+
+  await page.setViewportSize(PHONE);
+  await page.goto(`${base()}/settings?section=general`);
+  const phoneTerm = page.getByRole('button', { name: 'cycle', exact: true });
+  await phoneTerm.click();
+  await expect(page.getByRole('tooltip')).toBeVisible();
+  await page.getByRole('tooltip').getByRole('link', { name: 'Read in glossary' }).click();
+  await expect(page).toHaveURL(/\/glossary#cycle$/);
 });
 
 test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
@@ -282,7 +330,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         }
         await check(page, w, info, 'vm1625-project-menu');
         await menu.getByRole('button', { name: /^Run now/ }).click();
-        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design', 'Choose task, node…']) {
+        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Choose task, node…']) {
           await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
         }
         await menu.getByRole('button', { name: 'Run now' }).click();

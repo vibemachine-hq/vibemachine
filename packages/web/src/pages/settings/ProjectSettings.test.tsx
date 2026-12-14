@@ -27,18 +27,18 @@ const project = {
 const doc = {
   layer: 'project',
   project_id: P,
-  data: { modes: { dev: { model: 'claude-sonnet-5-5' } } },
+  data: { models: { dev: { claude: { model: 'claude-sonnet-5-5' } } } },
   version: 3,
   updated_at: new Date().toISOString(),
   effective: { controllers: { allow_approvals: false, allow_approvals_until: null } },
   explain: [
     {
-      path: 'modes.dev.model',
+      path: 'models.dev.claude.model',
       value: 'claude-sonnet-5-5',
       source: 'project',
       overridden: [{ source: 'default', value: 'claude-opus-5-5' }],
     },
-    { path: 'modes.dev.effort', value: 'medium', source: 'default', overridden: [] },
+    { path: 'models.dev.claude.effort', value: 'medium', source: 'default', overridden: [] },
     { path: 'budget.daily_usd', value: 5, source: 'global', overridden: [{ source: 'default', value: null }] },
     { path: 'controllers.allow_approvals', value: false, source: 'default', overridden: [] },
     { path: 'mcp.dev', value: ['context7', 'linear'], source: 'project', overridden: [] },
@@ -46,10 +46,10 @@ const doc = {
     { path: 'mcp.merge', value: [], source: 'default', overridden: [] },
     { path: 'tools.project', value: ['nix:ffmpeg'], source: 'project', overridden: [{ source: 'default', value: [] }] },
     { path: 'tools.preinstall', value: ['claude'], source: 'global', overridden: [] },
-    { path: 'tools.agent_policy', value: null, source: 'default', overridden: [] },
-    { path: 'packages.agent_policy', value: 'catalog', source: 'default', overridden: [] },
+    { path: 'tools.agent_policy', value: 'catalog', source: 'default', overridden: [] },
     { path: 'integrations.roles.repo_host', value: 'gitea-lab', source: 'project', overridden: [] },
     { path: 'integrations.roles.notify', value: ['webpush'], source: 'global', overridden: [] },
+    { path: 'context.repo_map_tokens', value: 2000, source: 'default', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 
@@ -90,7 +90,7 @@ function render(path: string, extra: (c: QueryClient) => void = () => undefined)
   } as never);
   c.setQueryData(projectMcpKey(P, 'merge'), { servers: [], schema_tokens: 0, unchecked: [], failing: [] } as never);
   // Every server on unchecked: the total is unknown (VM-731), not a green ~0.
-  c.setQueryData(projectMcpKey(P, 'research'), {
+  c.setQueryData(projectMcpKey(P, 'controller'), {
     servers: on('linear'),
     schema_tokens: 0,
     unchecked: ['linear'],
@@ -209,7 +209,7 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('~9.1k');
     expect(html).toContain('1 unchecked');
     expect(html).toContain('1 failing');
-    expect(html).toContain('title="No server of this mode has been checked yet">?</span>'); // research (VM-731)
+    expect(html).toContain('title="No server of this mode has been checked yet">?</span>'); // controller (VM-731)
     expect(html).toContain('>Reset</button>'); // dev is a project override
     expect(html).not.toContain('coming soon');
   });
@@ -221,7 +221,7 @@ describe('project settings (task 70)', () => {
     expect(html).not.toContain('Modes &amp; models'); // the old config sections are General's groups now
     expect(html).toContain('Danger zone');
     expect(html).toContain('SH');
-    expect(html).toContain('href="/projects/shop/settings?setting=modes.dev.model"');
+    expect(html).toContain('href="/projects/shop/settings?setting=models.dev.claude.model"');
     expect(html).toContain('title="Project overrides">1</span>');
   });
 
@@ -238,7 +238,7 @@ describe('project settings (task 70)', () => {
   it('settings in intent groups: overridden here with Reset to inherited, inherited from platform links (task 550)', () => {
     const html = render('/projects/shop/settings');
     expect(html).toContain('How agents work');
-    expect(html).toContain('Model (dev runs)');
+    expect(html).toContain('Model (dev, Claude)');
     expect(html).toMatch(/role="combobox"[^>]*value="claude-sonnet-5-5"|value="claude-sonnet-5-5"[^>]*role="combobox"/);
     expect(html).toMatch(/line-through[^>]*>claude-opus-5-5/);
     expect(html).toContain('overridden here');
@@ -250,6 +250,22 @@ describe('project settings (task 70)', () => {
     expect(adv).toContain('href="/settings?setting=budget.daily_usd"');
     expect(adv).toContain('inherited from platform');
     expect(adv).not.toContain('mcp.dev'); // the MCP matrix has its own section
+  });
+
+  it('internal tuning sits only in the collapsed Advanced section; a link to one of its keys opens it (VM-1731)', () => {
+    for (const path of ['/projects/shop/settings', '/projects/shop/settings?advanced=1']) {
+      const html = render(path);
+      expect(html).toMatch(/aria-expanded="false"[^>]*aria-controls="settings-advanced-body"/);
+      expect(html).toContain('for internal tuning');
+      expect(html).not.toContain('data-setting="context.repo_map_tokens"');
+    }
+    expect(render('/projects/shop/settings?advanced=1')).toContain('data-setting="tools.agent_policy"');
+    const open = render('/projects/shop/settings?setting=context.repo_map_tokens');
+    expect(open).toMatch(/aria-expanded="true"[^>]*aria-controls="settings-advanced-body"/);
+    expect(open).toContain('data-setting="context.repo_map_tokens"');
+    // The deep link opens the section, not the Advanced view: other non-basic keys stay hidden.
+    expect(open).toContain('data-setting="budget.daily_usd"');
+    expect(open).not.toContain('data-setting="tools.agent_policy"');
   });
 
   it('the danger zone: switches with the warning and archive', () => {

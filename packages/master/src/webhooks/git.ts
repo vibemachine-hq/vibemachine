@@ -174,6 +174,7 @@ export function validToken(secret: string, token: string | undefined): boolean {
 /** The CI failure a Gitea `status` / `workflow_job` / `workflow_run` payload reports, or null. */
 export function ciFailureOf(event: string, payload: Record<string, unknown>): CiFailure | null {
   const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const num = (v: unknown) => (typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v)) ? String(v) : null);
   if (event === 'status') {
     if (!['failure', 'error'].includes(str(payload.state))) return null;
     // GitHub-style payloads name the branches; Gitea's do not (`branch: ''` → resolved from the branch heads).
@@ -198,6 +199,8 @@ export function ciFailureOf(event: string, payload: Record<string, unknown>): Ci
       context: str(job.name) || str(job.display_title) || 'workflow',
       url: str(job.html_url) || null,
       description: '',
+      // The workflow run the job belongs to (VM-1897): its jobs and the run itself share one task.
+      run: num(event === 'workflow_job' ? job.run_id : job.id),
     };
   }
   return null;

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { SCHEDULED_MODES, SESSION_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
-import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
+import { SESSION_MODES, WORK_MODES } from '../schemas/common.js';
+import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS, type Provider } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
@@ -17,8 +17,12 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
-/** `parallel.tests` (VM-1608): test passes beside dev runs, or alone (dev waits while one runs). */
-export const PARALLEL_TESTS = ['beside_dev', 'exclusive'] as const;
+/**
+ * `workflow.mode` (VM-1723): `direct` = dev, merge and test take turns (phases never overlap); `parallel` = everything
+ * at once up to the limits.
+ */
+export const WORKFLOW_MODES = ['direct', 'parallel'] as const;
+export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
@@ -89,17 +93,44 @@ const AutoSleepMinutes = z
 const ToolEntry = z.string().regex(TOOL_ENTRY, 'expected a catalog tool name or nix:<nixpkgs attribute>');
 /** A nixpkgs git commit. */
 export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
+/** An exact tool version (`2.1.325`, `1.0.0-beta.2`). */
+export const TOOL_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/;
+/** A `tools.pins` value (VM-1732): an exact tool version or a 40-hex nixpkgs commit. */
+export const PIN_VALUE = /^(?:\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?|[0-9a-f]{40})$/;
+
+/** What a `tools.pins` value pins (VM-1732): a tool `version` or a package's nixpkgs `commit`. */
+export function pinKind(value: string): 'version' | 'commit' | null {
+  if (NIXPKGS_REVISION.test(value)) return 'commit';
+  return TOOL_VERSION.test(value) ? 'version' : null;
+}
+
+/** The entries of a pin list of one kind (`version`: tool versions, `commit`: nixpkgs commits). */
+export function pinsOfKind(
+  pins: Readonly<Record<string, string>> | undefined,
+  kind: 'version' | 'commit',
+): Record<string, string> {
+  return Object.fromEntries(Object.entries(pins ?? {}).filter(([, v]) => pinKind(v) === kind));
+}
 /** nixos-26.05 on 2026-11-26 (channels.nixos.org/nixos-26.05/git-revision); `vibem pkg update-nixpkgs` moves it. */
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
-/** Guard levels (VM-1684): the built-in run guards, or the strict table. */
-export const GUARD_LEVELS = ['normal', 'strict'] as const;
+/** Guard levels (VM-1684, VM-1729): the built-in run guards, the strict table, or the loose one (trusted projects). */
+export const GUARD_LEVELS = ['normal', 'strict', 'loose'] as const;
 /** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
 export const GPU_ENFORCE_VRAM = ['warn', 'stop'] as const;
-/** Who approves a design run's finished design (VM-218): `modes.design.approval`. */
+/**
+ * Who does a new owner check (task VM-1761): `inbox.owner_checks`. `controller_first` (default) = each check is
+ * classified from its text; one that needs nothing only the owner has goes to the controller, which answers it with
+ * evidence (the owner gets a notice). `owner` = every check is the owner's, and the controller takes none. `off` = no
+ * routing (every check is the owner's; "Take this check" in danger mode still hands one over).
+ */
+export const OWNER_CHECK_ROUTES = ['controller_first', 'owner', 'off'] as const;
+export type OwnerCheckRoute = (typeof OWNER_CHECK_ROUTES)[number];
+
+/** Who approves a finished design (VM-218): `task_types.design.approval`. */
 export const DESIGN_APPROVALS = ['owner', 'controller', 'none'] as const;
 export type DesignApproval = (typeof DESIGN_APPROVALS)[number];
 export type GpuEnforceVram = (typeof GPU_ENFORCE_VRAM)[number];
@@ -164,7 +195,6 @@ export const NotificationTarget = z
   );
 const channelList = z.array(NotificationTarget);
 /** Free-text prompt block ("additional instructions"), null = none. */
-const extraText = z.string().max(8000).nullable();
 /** Actions the prompt builder can forbid (SPEC §6.3.1 "allowed actions"). */
 export const PROMPT_FORBIDDABLE = [
   'system_packages',
@@ -190,13 +220,25 @@ export const RUNTIME_MAPPED_FORBID = [
 /** The session kinds with context thresholds (task VM-1679): every session mode plus the global controller. */
 export const CONTEXT_KINDS = [...SESSION_MODES, 'global_controller'] as const;
 /** One kind's context thresholds (task VM-1679): tokens, or a share of the context window when ≤ 1. */
-const contextThreshold = z.strictObject({ warn: z.number().positive(), critical: z.number().positive().nullable() });
-/** Object keyed by unattended mode (dev, test, merge and the side modes), every mode required in the effective config. */
+/**
+ * A context threshold (VM-1730: the unit is explicit): a number = tokens of the session's context, a string `"40%"` =
+ * that share of the model's context window.
+ */
+export const CONTEXT_SHARE = /^(?:100|[1-9]?\d)(?:\.\d+)?%$/;
+const contextValue = z.union([
+  z.number().int().min(1000).max(100_000_000),
+  z
+    .string()
+    .regex(CONTEXT_SHARE, 'tokens (a number) or a share of the context window like "40%"')
+    .refine((v) => parseFloat(v) > 0, 'a share above 0%'),
+]);
+const contextThreshold = z.strictObject({ warn: contextValue, critical: contextValue.nullable() });
+/**
+ * Object keyed by work mode (dev, test, merge), every mode required in the effective config. Research and design are
+ * task types of dev runs (VM-1840): their rules are `task_types.<type>`.
+ */
 const byMode = <T extends z.ZodType>(value: T) =>
-  z.strictObject({ dev: value, test: value, merge: value, research: value, design: value } satisfies Record<
-    (typeof SCHEDULED_MODES)[number],
-    T
-  >);
+  z.strictObject({ dev: value, test: value, merge: value } satisfies Record<(typeof WORK_MODES)[number], T>);
 /** Every session mode, the work modes plus `controller` and `chat` (keys that also apply to interactive sessions). */
 /**
  * The default vibem MCP tools of controllers and chats (task VM-854): sessions with a shell use the CLI and keep MCP
@@ -241,9 +283,7 @@ const byRunMode = <T extends z.ZodType>(value: T) =>
     merge: value,
     controller: value,
     chat: value,
-    research: value,
-    design: value,
-  } satisfies Record<(typeof RUN_MODES)[number], T>);
+  } satisfies Record<(typeof SESSION_MODES)[number], T>);
 
 /**
  * Builds the effective config schema (SPEC §5). Objects are strict, so typos in keys are validation errors with a
@@ -251,10 +291,11 @@ const byRunMode = <T extends z.ZodType>(value: T) =>
  */
 function build() {
   const provider = z.enum(PROVIDERS);
+  /** One cell of the model table (VM-1675): the model and effort a provider's runs of a mode use. */
+  const modelCell = obj({ model: z.string().min(1), effort: z.enum(EFFORTS) });
   const runProfile = obj({
+    /** The provider runs of the mode use; its model and effort are the `models.<mode>.<provider>` cell (VM-1675). */
     provider,
-    model: z.string().min(1),
-    effort: z.enum(EFFORTS),
     /**
      * The run's limit. Derived from it (VM-1601, `runTimings`): no new task in the last `min(30, ⌊limit / 4⌋)` minutes
      * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
@@ -286,35 +327,44 @@ function build() {
   const autoResolve = obj({ low: minutesOrNever, normal: minutesOrNever, urgent: minutesOrNever });
 
   /**
-   * A side mode (VM-112, SPEC §6.2.1): runs beside the work slot when tasks of its types are ready (never idle runs).
-   * `enabled: false` hands its task types back to dev runs. `write_paths`: globs the run may change; a run that changed
-   * anything else is refused at its end (no merge).
+   * Rules of a task type that dev runs follow while they hold such a task (VM-1840; the research and design modes
+   * before, VM-112/VM-521, SPEC §6.2.1). `write_paths`: globs the run may change; a run that changed anything else is
+   * refused at its end (no merge). `max_tasks`: tasks of the type one dev run takes. `guards`: the run guards of a dev
+   * run working on the type (in place of `guards.run.dev`).
    */
-  const sideProfile = runProfile.extend({
-    enabled: z.boolean(),
-    /** Side runs of this mode at once per project. */
-    concurrency: z.number().int().min(1).max(8),
-    /** Tasks one side run may take before it finishes. */
-    max_tasks: z.number().int().min(1).max(50),
-    task_types: z.array(z.enum(TASK_TYPES)).min(1),
+  const typeRules = obj({
     write_paths: z.array(z.string().min(1).max(200)).min(1).max(50),
+    max_tasks: z.number().int().min(1).max(50),
+    guards: runGuardLimits,
   });
 
   return obj({
-    modes: byMode(runProfile).extend({
-      research: sideProfile,
+    modes: byMode(runProfile),
+    /**
+     * The model table (VM-1675, owner 2026-12-13): per session mode and provider the model and effort its runs use.
+     * The run's provider picks the column (`modes.<mode>.provider`, `controller.provider`; a chat names its own); a
+     * model rule or a task's `model_override` adjusts one run; the limit fallback uses the other provider's cell.
+     */
+    models: byRunMode(
+      z.strictObject({ claude: modelCell, codex: modelCell } satisfies Record<Provider, typeof modelCell>),
+    ),
+    /** Rules by task type (VM-1840): research and design tasks are dev work with their own paths and guards. */
+    task_types: obj({
+      research: typeRules,
       /**
-       * Design review (VM-218, SPEC §6.2.1): who approves a design run's finished design before its implementation
-       * starts — `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it
-       * against DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
+       * Design review (VM-218, SPEC §6.2.1): who approves a finished design before its implementation starts —
+       * `owner` (default; an approval item in the inbox), `controller` (the project controller reviews it against
+       * DESIGN.md and may leave it to the owner) or `none` (done at once; the item is only a record).
        */
-      design: sideProfile.extend({
+      design: typeRules.extend({
         approval: z.enum(DESIGN_APPROVALS),
+        /** Design variant runs (VM-504) of a project at once. */
+        concurrency: z.number().int().min(1).max(8),
         /**
          * Design variants (VM-504): with two or more profiles each design task is drawn once per profile (a design
          * subtask per variant, each run with that provider/model/effort and, when listed, only those accounts) and the
-         * reviewer picks one. Empty or one profile = one design run as before. A task's label `variants:<n>` takes the
-         * first n profiles (`variants:1` = no variants).
+         * reviewer picks one. Empty or one profile = one design run. A task's label `variants:<n>` takes the first n
+         * profiles (`variants:1` = no variants).
          */
         variants: z
           .array(
@@ -325,24 +375,23 @@ function build() {
                 .regex(/^[a-z0-9][a-z0-9-]{0,30}$/)
                 .optional(),
               provider,
-              /** Default: the mode's model when the provider is the mode's, else `model_policy.providers.<provider>`. */
+              /** Default: the `models.dev.<provider>` cell (the design task's own model when it is that provider's). */
               model: z.string().min(1).optional(),
               effort: z.enum(EFFORTS).optional(),
-              /** Account names this variant's runs may use (in order); empty = the design accounts. */
+              /** Account names this variant's runs may use (in order); empty = the dev accounts. */
               accounts: z.array(z.string().min(1)).max(20).optional(),
             }),
           )
           .max(4),
       }),
     }),
+    /** The provider of controller sessions (project and global); model and effort: `models.controller.<provider>`. */
     controller: obj({
       provider,
-      model: z.string().min(1),
-      effort: z.enum(EFFORTS),
     }),
     /**
      * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
-     * context, or a share of its context window when ≤ 1. A work run past `warn` is told to finish its step, hand
+     * context (a number), or a share of its context window written `"40%"` (VM-1730; a bare fraction ≤ 1 migrates). A work run past `warn` is told to finish its step, hand
      * over and end (no new task; it ends succeeded "context limit"); past `critical` it gets a soft stop. A
      * controller is refreshed past `warn` once idle and right after the turn past `critical`. An absolute threshold
      * never exceeds 80 % (`warn`) / 95 % (`critical`) of a known window; `critical` null = none. See
@@ -352,20 +401,16 @@ function build() {
       dev: contextThreshold,
       test: contextThreshold,
       merge: contextThreshold,
-      research: contextThreshold,
-      design: contextThreshold,
       controller: contextThreshold,
       chat: contextThreshold,
       global_controller: contextThreshold,
     } satisfies Record<ContextKind, typeof contextThreshold>),
     /**
-     * Work cycles (task VM-1606, proposal VM-1592 §4.5): a cycle is a batch of at most `size` tasks dev runs take and
-     * one test pass verifies. Room = `size` − the tasks in the filling cycle (dev tasks in progress or in review, not
-     * verified yet); without room `tasks/next` and `start` answer 409 `cycle_full` and the next work run is a test
-     * run. A cycle closes early `max_hours` after its oldest task reached review.
+     * Work cycles (task VM-1606; `size` retired by VM-1786): `max_hours` is the longest dev phase of `workflow.mode`
+     * direct — after it dev runs get 409 `cycle_full` for new tasks and the merge and test phases follow. A cycle (the
+     * batch one test pass verifies) closes when a test pass starts.
      */
     cycle: obj({
-      size: z.number().int().min(1).max(100),
       max_hours: z.number().positive(),
     }),
     require_test_verification: z.boolean(),
@@ -424,9 +469,8 @@ function build() {
       auto_diagnose: z.enum(AUTO_DIAGNOSE_MODES),
     }),
     limits: obj({
+      /** `fallback`: a run whose provider has no usable account uses the other provider's `models` cell (VM-1675). */
       on_limit: z.enum(ON_LIMIT_POLICIES),
-      /** Fallback provider per mode (`none` = no fallback). */
-      fallback: byMode(z.enum([...PROVIDERS, 'none'])),
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
       /** Account names in selection order. */
       account_order: z.array(z.string().min(1)),
@@ -448,9 +492,9 @@ function build() {
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     /**
-     * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the mode profile's provider/model/effort
-     * for one run; a task's `model_override` wins; a provider without a usable account switches to
-     * `limits.fallback.<mode>` (with `providers.<p>` as its profile) when `limits.on_limit` is `fallback`.
+     * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the `models` cell's provider/model/effort
+     * for one run (a rule's `provider` without `model` takes that provider's cell); a task's `model_override` wins; a
+     * provider without a usable account switches to the other provider's cell when `limits.on_limit` is `fallback`.
      */
     model_policy: obj({
       rules: z
@@ -458,7 +502,7 @@ function build() {
           obj({
             /** All given conditions must hold (lists: any of). */
             when: obj({
-              modes: z.array(z.enum(SCHEDULED_MODES)).optional(),
+              modes: z.array(z.enum(WORK_MODES)).optional(),
               providers: z.array(provider).optional(),
               types: z.array(z.string().min(1)).optional(),
               labels: z.array(z.string().min(1)).optional(),
@@ -477,8 +521,6 @@ function build() {
           }),
         )
         .max(50),
-      /** Profile of a provider the policy switches to (fallback or a rule's `provider` without `model`). */
-      providers: z.record(provider, obj({ model: z.string().min(1), effort: z.enum(EFFORTS) })),
     }),
     /**
      * Node labels per mode, and how placement counts the memory of a node's active runs (VM-1311): `reserved` (their
@@ -596,12 +638,14 @@ function build() {
       policy: z.record(z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'), z.enum(TOOL_POLICIES)),
       check_interval_hours: z.number().positive().max(720),
       /**
-       * Exact tool versions a project's runs use instead of the node's `current` (task 280), e.g. `{claude:
-       * "2.1.325"}`; installed on the node when missing and kept by updates while pinned.
+       * The one pin list (VM-1732; `packages.pins` merged into it): a tool name → an exact version a project's runs use
+       * instead of the node's `current` (task 280), e.g. `{claude: "2.1.325"}`, installed when missing and kept by
+       * updates while pinned; a nixpkgs attribute → the 40-hex nixpkgs commit its package is kept at instead of
+       * `packages.nixpkgs` (task 298), e.g. `{postgresql: "<commit>"}`. The value tells which (`pinKind`).
        */
       pins: z.record(
-        z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'),
-        z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected an exact version such as 2.1.325'),
+        z.string().regex(NIX_ATTR, 'expected a tool name or a nixpkgs attribute'),
+        z.string().regex(PIN_VALUE, 'expected an exact version such as 2.1.325 or a 40-hex nixpkgs commit'),
       ),
       /**
        * Tools every run of the project needs besides its provider CLI (task 288), e.g. `[playwright]` for a project's
@@ -620,10 +664,10 @@ function build() {
        */
       project: z.array(ToolEntry).max(500),
       /**
-       * Which packages agents may add during runs without asking (SPEC §17.32.1); null = `packages.agent_policy`
-       * (the legacy name, still honoured). Owner-only like it.
+       * Which tools and packages agents may add during runs without asking (SPEC §17.32.1); the one agent policy
+       * (VM-1732: `packages.agent_policy` migrated into it). Owner-only.
        */
-      agent_policy: z.enum(PACKAGE_AGENT_POLICIES).nullable(),
+      agent_policy: z.enum(PACKAGE_AGENT_POLICIES),
       /**
        * Format-drift conformance (task 217, SPEC §17.31): after an update of claude/codex the node makes one cheap real
        * call with a node login of the provider (none → skipped) and compares its output with the mock's schema;
@@ -661,8 +705,8 @@ function build() {
     }),
     /**
      * Nix packages (SPEC §17.32, task 298): declarative lists every node converges to. `shared` (global layer) goes
-     * into every node's shared profile, `project` (effective per project) into the project's profile; `pins` keep a
-     * package at another nixpkgs commit than `nixpkgs` (global).
+     * into every node's shared profile, `project` (effective per project) into the project's profile; pins live in
+     * `tools.pins` (a 40-hex commit keeps a package at another nixpkgs commit than `nixpkgs`, VM-1732).
      */
     packages: obj({
       nixpkgs: z.string().regex(NIXPKGS_REVISION, 'expected a 40-hex nixpkgs commit'),
@@ -670,13 +714,8 @@ function build() {
       channel: z.string().regex(/^(nixos|nixpkgs)-[a-z0-9.-]{1,40}$/, 'expected a channel such as nixos-26.05'),
       shared: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute such as ripgrep')).max(500),
       project: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute such as ripgrep')).max(500),
-      pins: z.record(
-        z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute'),
-        z.string().regex(NIXPKGS_REVISION, 'expected a 40-hex nixpkgs commit'),
-      ),
-      /** Packages agents may add during runs without approval under `agent_policy: catalog`. */
+      /** Packages agents may add during runs without approval under `tools.agent_policy: catalog`. */
       catalog: z.array(z.string().regex(NIX_ATTR, 'expected a nixpkgs attribute')).max(1000),
-      agent_policy: z.enum(PACKAGE_AGENT_POLICIES),
     }),
     /** MCP catalog names enabled per session mode (controller/chat sessions too, task 350). */
     mcp: byRunMode(z.array(z.string().min(1))),
@@ -741,12 +780,11 @@ function build() {
       code_search_tokens: z.number().int().min(0).max(50_000),
     }),
     /**
-     * Prompt builder (SPEC §6.3.1, task 142): structured options that pick the harness blocks of each run mode, plus
-     * free-text "additional instructions" (`extra`) per layer (global, project) and per mode. Defaults render the
-     * built-in harness unchanged.
+     * Prompt builder (SPEC §6.3.1, task 142): structured options that pick the harness blocks of each run mode.
+     * Defaults render the built-in harness unchanged. The free-text additional instructions (`extra`) left the config
+     * for the Rules page (VM-1735: the versioned prompts `rules` and `rules.<mode>`).
      */
     prompt_builder: obj({
-      extra: extraText,
       dev: obj({
         /**
          * What a dev run verifies before each task goes to review (tasks VM-1031, VM-1602, proposal VM-1592 §4.6):
@@ -762,7 +800,6 @@ function build() {
         subagents: z.number().int().min(0).max(8).nullable(),
         /** Actions the agent must not take. */
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
       }),
       test: obj({
         /**
@@ -777,7 +814,6 @@ function build() {
         /** Areas for exploratory testing. */
         focus: z.array(z.string().min(1).max(200)).max(20),
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
       }),
       merge: obj({
         /** Most merge tasks one merge run claims and merges in one pass (VM-327). */
@@ -785,17 +821,6 @@ function build() {
         /** When a conflict goes to the owner: product decisions only, every non-trivial conflict, or never. */
         ask_owner: z.enum(['product_decisions', 'always', 'never']),
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
-      }),
-      /** Research runs (VM-112): the harness is built in; only forbidden actions and extra text are set here. */
-      research: obj({
-        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
-      }),
-      /** Design runs (VM-521): like research, the harness is built in. */
-      design: obj({
-        forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
-        extra: extraText,
       }),
     }),
     /** Owner UI preferences (task 529). */
@@ -819,7 +844,7 @@ function build() {
       file_types: z.array(z.string().min(1).max(200)),
     }),
     schedule: obj({
-      /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = the master host's zone (SPEC §17.24). */
+      /** Owner timezone (IANA, e.g. `Europe/Lisbon`); null = UTC (SPEC §17.24, VM-1736). */
       timezone: z.string().refine(isValidTimeZone, 'expected an IANA timezone such as Europe/Lisbon').nullable(),
       /** Allowed work windows (`HH:MM-HH:MM`); empty = always. */
       work_windows: z.array(z.string().regex(TIME_RANGE, 'expected HH:MM-HH:MM')),
@@ -847,6 +872,12 @@ function build() {
        * (Archive, reviewable), on the task and in the daily digest.
        */
       assumption_cards: z.enum(['off', 'risky_only', 'all']),
+      /**
+       * Who does a new owner check (task VM-1761, {@link OWNER_CHECK_ROUTES}): `controller_first` (default) sends the
+       * checks that need no owner device, login, credential or hardware to the controller, `owner` keeps every one
+       * with the owner (the controller takes none), `off` routes nothing.
+       */
+      owner_checks: z.enum(OWNER_CHECK_ROUTES),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
       /**
@@ -859,20 +890,19 @@ function build() {
       stale_resolve_minutes: z.int().min(0).max(AUTO_RESOLVE_MAX_MINUTES),
     }),
     notifications: obj({
-      channels: channelList,
       urgent_bypass_quiet: z.boolean(),
       /**
-       * Approvals answered from notifications (decision 66, task 488): approval items get their Approve/Reject
-       * buttons in every channel (one-time signed answers, like other inbox items). Default on; a compromised
-       * channel (a hijacked Telegram account, a readable ntfy topic) could then approve deploys or package installs.
+       * Approvals answered from notifications (decision 66, task 488; one flag per channel column since VM-1734, which
+       * replaced `allow_approvals` and `allow_approvals_channels`): approval items get their Approve/Reject buttons in
+       * a channel whose flag is on (one-time signed answers, like other inbox items). A notify integration the owner
+       * added follows the flag of its provider (an added ntfy server: `ntfy`). Owner-only: a compromised channel (a
+       * hijacked Telegram account, a readable ntfy topic) could approve deploys or package installs.
        */
-      allow_approvals: z.boolean(),
-      /** Per-channel override of `allow_approvals`; null = follow it. */
-      allow_approvals_channels: obj({
-        webpush: z.boolean().nullable(),
-        ntfy: z.boolean().nullable(),
-        telegram: z.boolean().nullable(),
-        slack: z.boolean().nullable(),
+      approvals: obj({
+        webpush: z.boolean(),
+        ntfy: z.boolean(),
+        telegram: z.boolean(),
+        slack: z.boolean(),
       } satisfies Record<(typeof ANSWERING_CHANNELS)[number], z.ZodType>),
       /**
        * Time of the morning digest (owner timezone): notifications held during quiet hours go out as one push, and the
@@ -900,7 +930,11 @@ function build() {
         enabled: z.boolean(),
         after_minutes: z.number().int().min(1).max(1440),
       }),
-      /** Channels per event kind (task 86); a channel also has to be in `channels`. */
+      /**
+       * The notification table (VM-1734): the channels each event kind goes to (task 86) — built-in channels and notify
+       * integrations the owner added, by name. A channel is on where the table names it; one no event names sends
+       * nothing (`notifications.channels` was retired into this table, VM-1734).
+       */
       routes: obj({
         inbox_blocking: channelList,
         inbox_approval: channelList,
@@ -927,7 +961,7 @@ function build() {
       allow_security_changes_until: z.iso.datetime({ offset: true }).nullable(),
       /**
        * Allow everything (task VM-264, owner 2026-12-01): controllers may change every owner-only config key —
-       * `parallel.*` and the security keys — but never `controllers.*` or `host_root_setup`.
+       * `workflow.*` and the security keys — but never `controllers.*` or `host_root_setup`.
        */
       allow_all: z.boolean(),
       allow_all_until: z.iso.datetime({ offset: true }).nullable(),
@@ -1014,15 +1048,6 @@ function build() {
        * after it was read; a rotated value is picked up within this time. 0 = read on every use. Owner-only.
        */
       secret_cache_seconds: z.number().int().min(0).max(3600),
-      /**
-       * Spend caps (USD) of the paid APIs' live smoke test accounts (task VM-861, SPEC §17.44.9): a smoke run skips the
-       * provider as `capped` once its test account has spent this much (the provider's own meter, else the master's
-       * ledger of smoke costs this month). 0 = never call it. Owner-only.
-       */
-      smoke_spend_cap_usd: obj({
-        gemini: z.number().min(0).max(1000),
-        openrouter: z.number().min(0).max(1000),
-      }),
       /**
        * Project roles (SPEC §17.44.5, task VM-818): the integration (by name) a project uses per role; global default →
        * project override. Owner-only. Null/empty = not set (the platform's behaviour without integrations).
@@ -1233,24 +1258,15 @@ function build() {
         typeof PermissionUntilDoc
       >,
     ),
-    parallel: obj({
-      /**
-       * Dev runs of the project at once, lanes included (VM-1642, was `dev_runs`, decision 57; proposal VM-1592 §4.2):
-       * 1 (default) = one stream of work; more = open lanes and automatic parallel runs up to this many. Owner-only.
-       */
-      dev_runs: z.number().int().min(1).max(8),
-      /**
-       * Test passes beside dev (VM-1608, was `concurrent_test`, VM-183): `beside_dev` (default) = the next work cycle
-       * fills while the previous one is tested; `exclusive` = a test pass runs alone, dev waits until it ends.
-       * Owner-only.
-       */
-      tests: z.enum(PARALLEL_TESTS),
-      /**
-       * Test sessions of the project at once (VM-1608, was `max_test_sessions`, VM-333): 1 (default) = one; more split
-       * the cycle's review tasks between concurrent test runs, each started only when enough unclaimed tasks wait.
-       * Owner-only.
-       */
-      test_sessions: z.number().int().min(1).max(8),
+    /**
+     * The work cycle (VM-1723, replaces `parallel.dev_runs|tests|test_sessions`): `mode` direct (default) = one dev
+     * run, or one per open lane, then merge, then test, then dev again; parallel = dev runs up to `max_dev_runs` with
+     * merge and test runs beside them. `max_merge_test_runs` = merge runs and test runs at once (each). Owner-only.
+     */
+    workflow: obj({
+      mode: z.enum(WORKFLOW_MODES),
+      max_dev_runs: z.number().int().min(1).max(8),
+      max_merge_test_runs: z.number().int().min(1).max(8),
     }),
     cluster: obj({
       max_parallel_runs: z.number().int().positive(),
@@ -1273,7 +1289,8 @@ function build() {
     guards: obj({
       /**
        * Guard level (VM-1684, Settings v2): `strict` takes {@link STRICT_RUN_GUARDS} for every run guard no layer sets
-       * (about half the creations and calls, no own raise); `normal` the built-in numbers. A value a layer sets wins.
+       * (about half the creations and calls, no own raise), `loose` {@link LOOSE_RUN_GUARDS} (twice the built-in
+       * numbers, VM-1729: trusted projects); `normal` the built-in numbers. A value a layer sets wins.
        */
       level: z.enum(GUARD_LEVELS),
       /** Work runs by mode. */
@@ -1312,7 +1329,7 @@ function deepPartial(schema: z.ZodType): z.ZodType {
     );
     return z.strictObject(shape);
   }
-  // A record keyed by an enum (`model_policy.providers`) merges key by key: a layer may set any subset of the keys
+  // A record keyed by an enum merges key by key: a layer may set any subset of the keys
   // and part of a value (task VM-100: one provider's model alone was refused).
   if (schema instanceof z.ZodRecord && schema.keyType instanceof z.ZodEnum) {
     return z.partialRecord(schema.keyType, deepPartial(schema.valueType as z.ZodType));
@@ -1356,69 +1373,87 @@ export const DEFAULT_CONFIG: Config = {
   modes: {
     dev: {
       provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'medium',
       max_run_minutes: 120,
       finish_timeout_minutes: 30,
     },
     test: {
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'low',
       max_run_minutes: 60,
       finish_timeout_minutes: 30,
     },
     merge: {
       provider: 'claude',
-      model: 'claude-sonnet-5-5',
-      effort: 'low',
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     },
-    research: {
-      enabled: true,
-      provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'high',
-      max_run_minutes: 90,
-      finish_timeout_minutes: 30,
-      concurrency: 1,
-      max_tasks: 3,
-      task_types: ['research'],
-      write_paths: ['docs/proposals/**', 'docs/research/**'],
+  },
+  // The model table (VM-1675): the Claude column as the mode profiles had it, the OpenAI column as
+  // `model_policy.providers.codex` had it (the profile a run switched to) for every mode.
+  models: {
+    dev: {
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
     },
-    // Design runs (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
-    design: {
-      enabled: true,
-      provider: 'claude',
-      model: 'claude-opus-5-5',
-      effort: 'high',
-      max_run_minutes: 90,
-      finish_timeout_minutes: 30,
-      concurrency: 1,
+    test: {
+      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    merge: {
+      claude: { model: 'claude-sonnet-5-5', effort: 'low' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    controller: {
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+    chat: {
+      claude: { model: 'claude-opus-5-5', effort: 'medium' },
+      codex: { model: 'gpt-6-luna', effort: 'medium' },
+    },
+  },
+  task_types: {
+    research: {
+      write_paths: ['docs/proposals/**', 'docs/research/**'],
       max_tasks: 3,
-      task_types: ['design'],
+      // A research task's run may raise its own task limit once, to at most 50 (owner decision 2026-12-02, VM-445).
+      guards: {
+        api_calls: 2000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 1,
+        memory_entries: 50,
+        self_raise_max: 50,
+      },
+    },
+    // Design tasks (VM-521): mockups of pages/screens as standalone HTML plus screenshots, under docs/design/ only.
+    design: {
       write_paths: ['docs/design/**'],
+      max_tasks: 3,
+      guards: {
+        api_calls: 2000,
+        tasks_created: 10,
+        inbox_items: 5,
+        prompt_edits: 1,
+        memory_entries: 50,
+        self_raise_max: null,
+      },
       approval: 'owner',
+      concurrency: 1,
       variants: [],
     },
   },
   controller: {
     provider: 'claude',
-    model: 'claude-opus-5-5',
-    effort: 'medium',
   },
   context_limits: {
     dev: { warn: 300_000, critical: 600_000 },
     test: { warn: 300_000, critical: 600_000 },
     merge: { warn: 300_000, critical: 600_000 },
-    research: { warn: 400_000, critical: 700_000 },
-    design: { warn: 400_000, critical: 700_000 },
     controller: { warn: 400_000, critical: 700_000 },
     chat: { warn: 400_000, critical: 700_000 },
     global_controller: { warn: 400_000, critical: 700_000 },
   },
-  cycle: { size: 10, max_hours: 4 },
+  cycle: { max_hours: 4 },
   require_test_verification: true,
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
@@ -1428,7 +1463,6 @@ export const DEFAULT_CONFIG: Config = {
   failures: { auto_diagnose: 'act' },
   limits: {
     on_limit: 'wait',
-    fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },
     wait: { max_hours: 6, then: 'ask' },
     account_order: [],
     account_strategy: 'balanced',
@@ -1438,8 +1472,6 @@ export const DEFAULT_CONFIG: Config = {
       merge: [],
       controller: [],
       chat: [],
-      research: [],
-      design: [],
       global_controller: [],
     },
     reserved_accounts: [],
@@ -1479,19 +1511,11 @@ export const DEFAULT_CONFIG: Config = {
         reason: 'size L: more effort',
       },
     ],
-    providers: {
-      claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
-      codex: { model: 'gpt-6-luna', effort: 'medium' },
-      gemini: { model: 'gemini-4-hydrogen', effort: 'medium' },
-      openrouter: { model: 'openrouter/anthropic/claude-sonnet-5.5', effort: 'medium' },
-    },
   },
   placement: {
     dev: { require: {}, prefer: {} },
     test: { require: {}, prefer: {} },
     merge: { require: {}, prefer: {} },
-    research: { require: {}, prefer: {} },
-    design: { require: {}, prefer: {} },
     memory_mode: 'reserved',
     memory_headroom_pct: 30,
     memory_floor_mb: 512,
@@ -1512,15 +1536,13 @@ export const DEFAULT_CONFIG: Config = {
   host_root_setup: null,
   full_access: false,
   test_machines: { enabled: false },
-  run_as: { dev: 'user', test: 'user', merge: 'user', research: 'user', design: 'user' },
-  runtime: { dev: 'docker', test: 'docker', merge: 'docker', research: 'docker', design: 'docker' },
+  run_as: { dev: 'user', test: 'user', merge: 'user' },
+  runtime: { dev: 'docker', test: 'docker', merge: 'docker' },
   docker_in_run: { enabled: false, mem_limit_mb: 2048 },
   network: {
     dev: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     test: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
     merge: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
-    research: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
-    design: { policy: 'full', allow: [...DEFAULT_EGRESS_ALLOW] },
   },
   tools: {
     policy: { claude: 'auto', codex: 'auto' },
@@ -1529,7 +1551,7 @@ export const DEFAULT_CONFIG: Config = {
     require: [],
     preinstall: [],
     project: [],
-    agent_policy: null,
+    agent_policy: 'catalog',
     conformance: 'on',
     custom: {},
     skip: {},
@@ -1540,7 +1562,6 @@ export const DEFAULT_CONFIG: Config = {
     channel: 'nixos-26.05',
     shared: [],
     project: [],
-    pins: {},
     catalog: [
       'ripgrep',
       'fd',
@@ -1563,7 +1584,6 @@ export const DEFAULT_CONFIG: Config = {
       'gnumake',
       'protobuf',
     ],
-    agent_policy: 'catalog',
   },
   mcp: {
     dev: ['context7', 'gitea'],
@@ -1571,12 +1591,9 @@ export const DEFAULT_CONFIG: Config = {
     merge: [],
     controller: ['vibem'],
     chat: ['vibem'],
-    research: ['context7'],
-    // Design runs screenshot their mockups (and the current page as reference) in a browser (VM-521).
-    design: ['playwright'],
   },
   // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup,
-  // node-and-accounts, owner-checks, file-bug and pipeline-planning (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
+  // node-and-accounts, owner-checks, pipeline-planning and chat-files (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
   skills: {
     dev: ['vibem-protocol', 'ui-testing'],
     test: ['vibem-protocol', 'ui-testing', 'test-session'],
@@ -1586,13 +1603,10 @@ export const DEFAULT_CONFIG: Config = {
       'project-config',
       'inbox-triage',
       'troubleshoot-runs',
-      'file-bug',
       'pipeline-planning',
       'chat-files',
     ],
     chat: ['chat-files'],
-    research: ['vibem-protocol'],
-    design: ['vibem-protocol', 'ui-testing'],
   },
   // Lean defaults instead of all ~160 tools (task 350). Runs also get push on demand (`push_run`, task VM-154).
   // Controllers and chats have a shell: the vibem CLI is their primary interface (decision VM-801, task VM-854), so
@@ -1602,8 +1616,6 @@ export const DEFAULT_CONFIG: Config = {
       dev: ['tasks', 'memory', 'inbox', 'push_run'],
       test: ['tasks', 'memory', 'inbox', 'push_run'],
       merge: ['tasks', 'memory', 'inbox', 'push_run'],
-      research: ['tasks', 'memory', 'inbox', 'push_run', 'raise_run_guard'],
-      design: ['tasks', 'memory', 'inbox', 'push_run'],
       controller: [...CONTROLLER_MCP_TOOLS],
       chat: [...CHAT_MCP_TOOLS],
       global_controller: [...CONTROLLER_MCP_TOOLS],
@@ -1614,24 +1626,19 @@ export const DEFAULT_CONFIG: Config = {
   gate_hooks: {},
   context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 },
   prompt_builder: {
-    extra: null,
     dev: {
       verification: 'targeted',
       ui_checks: 'changed_pages',
       subagents: null,
       forbid: [],
-      extra: null,
     },
     test: {
       verification: 'full',
       may_write_tests: true,
       focus: [],
       forbid: [],
-      extra: null,
     },
-    merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [], extra: null },
-    research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
-    design: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
+    merge: { max_tasks: 20, ask_owner: 'product_decisions', forbid: [] },
   },
 
   ui: { send_with: 'enter' },
@@ -1658,15 +1665,14 @@ export const DEFAULT_CONFIG: Config = {
       assumption: 2880,
     },
     assumption_cards: 'risky_only',
+    owner_checks: 'controller_first',
     pause_in_quiet_hours: false,
     stale: 'auto',
     stale_resolve_minutes: 60,
   },
   notifications: {
-    channels: ['webpush'],
     urgent_bypass_quiet: true,
-    allow_approvals: true,
-    allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null },
+    approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
     digest: '08:30',
     digest_inbox: true,
     ui_url: null,
@@ -1715,7 +1721,6 @@ export const DEFAULT_CONFIG: Config = {
     health_minutes: 15,
     poll_seconds: 300,
     secret_cache_seconds: 60,
-    smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
     roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], ai: [], deploy: null },
     issue_intake: {
       // Owner decision in VM-843: the owner and collaborators get a backlog task, everyone else an inbox card first.
@@ -1776,7 +1781,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  parallel: { dev_runs: 1, tests: 'beside_dev', test_sessions: 1 },
+  workflow: { mode: 'direct', max_dev_runs: 8, max_merge_test_runs: 2 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {
@@ -1806,23 +1811,6 @@ export const DEFAULT_CONFIG: Config = {
         memory_entries: 30,
         self_raise_max: null,
       },
-      // A research run may raise its own task limit once, to at most 50 (owner decision 2026-12-02, VM-445).
-      research: {
-        api_calls: 2000,
-        tasks_created: 10,
-        inbox_items: 5,
-        prompt_edits: 1,
-        memory_entries: 50,
-        self_raise_max: 50,
-      },
-      design: {
-        api_calls: 2000,
-        tasks_created: 10,
-        inbox_items: 5,
-        prompt_edits: 1,
-        memory_entries: 50,
-        self_raise_max: null,
-      },
     },
     controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
     rate: {
@@ -1849,37 +1837,85 @@ export function contextKind(mode: string, internal = false): ContextKind {
   return (CONTEXT_KINDS as readonly string[]).includes(mode) ? (mode as ContextKind) : 'chat';
 }
 
+/** A context threshold: tokens (a number) or a share of the window (`"40%"`, VM-1730). */
+export type ContextLimit = number | string;
+
+/** The share of the window a threshold names (`"40%"` → 0.4; a bare fraction ≤ 1 as stored before VM-1730), else null. */
+export function contextShare(v: ContextLimit): number | null {
+  if (typeof v === 'string') return CONTEXT_SHARE.test(v.trim()) ? parseFloat(v) / 100 : null;
+  return v > 0 && v <= 1 ? v : null;
+}
+
+/** A share as written in the config: 0.4 → `"40%"`. */
+export function shareText(share: number): string {
+  return `${Math.round(share * 1000) / 10}%`;
+}
+
 /**
- * A session's context thresholds in tokens (task VM-1679): a value ≤ 1 is a share of `window` (of
+ * A session's context thresholds in tokens (task VM-1679): a share (`"40%"`) is of `window` (of
  * {@link CONTEXT_FALLBACK_WINDOW} when unknown), above 1 absolute tokens capped at {@link CONTEXT_CAP} of a known
  * window, so a 400k threshold still applies to a 200k session. `critical` is never below `warn`; null = none.
  */
 export function contextThresholds(
-  t: { warn: number; critical: number | null },
+  t: { warn: ContextLimit; critical: ContextLimit | null },
   window: number | null | undefined,
 ): { warn: number; critical: number | null } {
   const known = window && window > 0 ? window : null;
-  const at = (v: number, cap: number): number =>
-    v <= 1 ? Math.round((known ?? CONTEXT_FALLBACK_WINDOW) * v) : Math.round(known ? Math.min(v, known * cap) : v);
+  const at = (v: ContextLimit, cap: number): number => {
+    const share = contextShare(v);
+    if (share !== null) return Math.round((known ?? CONTEXT_FALLBACK_WINDOW) * share);
+    const n = Number(v);
+    return Math.round(known ? Math.min(n, known * cap) : n);
+  };
   const warn = at(t.warn, CONTEXT_CAP.warn);
   const critical = t.critical === null ? null : Math.max(warn, at(t.critical, CONTEXT_CAP.critical));
   return { warn, critical };
 }
 
+type RunGuards = Config['guards']['run']['dev'];
+type GuardLevel = (typeof GUARD_LEVELS)[number];
+
 /**
- * The run guards of `guards.level: strict` (VM-1684): half the built-in limits of each mode (at least 1) and no own
- * task-limit raise.
+ * One mode's (or task type's) guards under a level: `strict` (VM-1684) halves each limit (at least 1) and takes the
+ * own task-limit raise away; `loose` (VM-1729, trusted projects) doubles them and keeps the raise (at least the
+ * doubled task limit where there is one). Keys the input lacks stay absent.
  */
+function levelGuards<G extends Partial<RunGuards>>(g: G, level: 'strict' | 'loose'): G {
+  const out: Partial<RunGuards> = {};
+  for (const key of ['api_calls', 'tasks_created', 'inbox_items', 'prompt_edits', 'memory_entries'] as const) {
+    const v = g[key];
+    if (v !== undefined) out[key] = level === 'strict' ? Math.max(1, Math.floor(v / 2)) : v * 2;
+  }
+  if (level === 'strict') out.self_raise_max = null;
+  else if (g.self_raise_max !== undefined)
+    out.self_raise_max =
+      g.self_raise_max === null ? null : Math.min(1000, Math.max(g.self_raise_max, (g.tasks_created ?? 0) * 2));
+  return out as G;
+}
+
+/** The run guards of `guards.level: strict` (VM-1684): half the built-in limits of each mode, no own raise. */
 export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
-  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
-    mode,
-    {
-      api_calls: Math.max(1, Math.floor(g.api_calls / 2)),
-      tasks_created: Math.max(1, Math.floor(g.tasks_created / 2)),
-      inbox_items: Math.max(1, Math.floor(g.inbox_items / 2)),
-      prompt_edits: Math.max(1, Math.floor(g.prompt_edits / 2)),
-      memory_entries: Math.max(1, Math.floor(g.memory_entries / 2)),
-      self_raise_max: null,
-    },
-  ]),
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [mode, levelGuards(g, 'strict')]),
 ) as Config['guards']['run'];
+
+/** The run guards of `guards.level: loose` (VM-1729): twice the built-in limits of each mode. */
+export const LOOSE_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [mode, levelGuards(g, 'loose')]),
+) as Config['guards']['run'];
+
+/** The run guards a guard level puts in place of the built-in ones; `normal`: none. */
+export function guardLevelTable(level: GuardLevel): Config['guards']['run'] | null {
+  return level === 'strict' ? STRICT_RUN_GUARDS : level === 'loose' ? LOOSE_RUN_GUARDS : null;
+}
+
+/**
+ * The task-type guards (`task_types.<type>.guards`, VM-1840) a guard level puts in place of the built-in ones, scaled
+ * like the run guards; `normal`: none.
+ */
+export function guardLevelTypes(level: GuardLevel): Record<'research' | 'design', RunGuards> | null {
+  if (level === 'normal') return null;
+  return {
+    research: levelGuards(DEFAULT_CONFIG.task_types.research.guards, level),
+    design: levelGuards(DEFAULT_CONFIG.task_types.design.guards, level),
+  };
+}

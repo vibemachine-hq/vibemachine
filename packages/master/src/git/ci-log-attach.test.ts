@@ -7,7 +7,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { TaskService } from '../tasks/service.js';
 import { fileCiFailure, type CiFailure } from './ci-failures.js';
-import { annotationLine, CiLogAttacher, ciLogHeading } from './ci-log-attach.js';
+import { annotationLine, CiLogAttacher, ciLogHeading, failingTests } from './ci-log-attach.js';
 import { FakeGitProvider } from './fake.js';
 import { GitProviderError } from './provider.js';
 
@@ -192,5 +192,116 @@ describe('CI log attachment (VM-1382)', () => {
     expect(annotationLine({ level: 'notice', path: '', line: null, title: 't', message: 'a\n  b' })).toBe(
       'notice — t: a b',
     );
+  });
+});
+
+describe('one task per CI run (VM-1897)', () => {
+  const RUN = '48481306909';
+  const job = (run: string, id: string) => `https://github.com/acme/shop-app/actions/runs/${run}/job/${id}`;
+  const fail = (context: string, url: string, sha = 'a'.repeat(40)): CiFailure => ({
+    branch: 'develop',
+    sha,
+    context,
+    url,
+    description: '',
+  });
+  const open = () =>
+    mdb.repos.tasks.list(repo.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] });
+  const deps = () => ({ repos: mdb.repos, tasks, events });
+  const settle = async () => {
+    while (pending.length) await Promise.all(pending.splice(0));
+  };
+
+  it('a Nightly with 3 failed jobs creates exactly one task listing all three; repeats are seen', async () => {
+    const jobs = [
+      ['Nightly gate', '1001'],
+      ['Nightly unit tests', '1002'],
+      ['Nightly build and e2e', '1003'],
+    ] as const;
+    const results = jobs.map(([name, id]) => fileCiFailure(deps(), repo, fail(name, job(RUN, id)), 'external:github'));
+    expect(results.map((r) => r.action)).toEqual(['task_created', 'task_noted', 'task_noted']);
+    expect(open()).toHaveLength(1);
+    const task = mdb.repos.tasks.get(results[0]!.task.id)!;
+    const text = `${task.description}\n${task.handoff}`;
+    for (const [name] of jobs) expect(text).toContain(`CI check \`${name}\` failed on \`develop\``);
+    expect(task.handoff).toContain('## Another job of the same CI run failed');
+    // The same job again (the poller, a webhook retry) and the run's own event (its id from the payload).
+    expect(fileCiFailure(deps(), repo, fail('Nightly unit tests', job(RUN, '1002')), 'external:github').action).toBe(
+      'seen',
+    );
+    const runEvent = { ...fail('Nightly', `https://github.com/acme/shop-app/actions/runs/${RUN}`), run: RUN };
+    expect(fileCiFailure(deps(), repo, runEvent, 'external:github')).toMatchObject({
+      action: 'task_noted',
+      task: { id: task.id },
+    });
+    expect(open()).toHaveLength(1);
+  });
+
+  it('an open task that names the run gets the failure instead of a new task', () => {
+    const bug = tasks.create(
+      repo.project_id,
+      { title: 'Nightly red', type: 'bug', description: `Run ${job(RUN, '9')} failed in the e2e job.` },
+      { kind: 'controller', actor: 'controller:shop' },
+    );
+    const r = fileCiFailure(deps(), repo, fail('Nightly gate', job(RUN, '1001')), 'external:github');
+    expect(r).toMatchObject({ action: 'task_noted', task: { id: bug.id } });
+    expect(mdb.repos.tasks.get(bug.id)!.handoff).toContain(
+      `## CI run ${RUN} failed (no task filed: this task names the run)`,
+    );
+    expect(open()).toHaveLength(1);
+    // Another run id does not match by digits inside a longer number.
+    expect(fileCiFailure(deps(), repo, fail('Nightly gate', job('4848130690', '7')), 'external:github').action).toBe(
+      'task_created',
+    );
+  });
+
+  it('a new run with the same failing tests is folded into the open task once its log is read', async () => {
+    git.ciLogs.set('1001', LOG);
+    git.ciLogs.set('2002', LOG);
+    const first = fileCiFailure(deps(), repo, fail('Nightly build and e2e', job(RUN, '1001')), 'external:github');
+    await settle();
+    expect(mdb.repos.tasks.get(first.task.id)!.handoff).toContain(ciLogHeading('1001'));
+    // The next night: another job name first (no title match), the same failing test.
+    const next = fileCiFailure(
+      deps(),
+      repo,
+      fail('Nightly e2e (phone)', job('48500000001', '2002'), 'b'.repeat(40)),
+      'external:github',
+    );
+    expect(next.action).toBe('task_created');
+    await settle();
+    expect(mdb.repos.tasks.get(next.task.id)!.status).toBe('cancelled');
+    const kept = mdb.repos.tasks.get(first.task.id)!;
+    expect(kept.status).toBe('ready');
+    expect(kept.handoff).toContain(
+      `## The same tests failed again in run 48500000001 (${next.task.key} closed as a duplicate of this task)`,
+    );
+    expect(kept.handoff).toContain('`e2e/screens-chat.spec.ts:24`');
+    expect(open()).toHaveLength(1);
+  });
+
+  it('failingTests reads failure annotations, Playwright failed lists and vitest FAIL lines', () => {
+    expect(
+      failingTests(
+        [
+          { level: 'failure', path: 'e2e/screens-chat.spec.ts', line: 24, title: 'e2e failed', message: 'timeout' },
+          { level: 'warning', path: 'e2e/other.spec.ts', line: 3, title: '', message: '' },
+          { level: 'failure', path: '.github', line: null, title: 'packages/a/x.test.ts failed', message: '' },
+        ],
+        [
+          '  2 failed',
+          '    [desktop] › e2e/screens-inbox.spec.ts:40:3 › inbox',
+          '  1 flaky',
+          '    [phone] › e2e/flaky.spec.ts:9:1 › flaky one',
+          '  70 passed (20m)',
+          ' FAIL  packages/master/src/runs/service.test.ts > runs > starts',
+        ],
+      ),
+    ).toEqual([
+      'e2e/screens-chat.spec.ts:24',
+      'e2e/screens-inbox.spec.ts:40',
+      'packages/a/x.test.ts',
+      'packages/master/src/runs/service.test.ts',
+    ]);
   });
 });

@@ -120,6 +120,21 @@ describe('the fallback Nightly (VM-1563)', () => {
     expect(decideFallback({ runs: undefined, since }).go).toBe(true);
   });
 
+  it('a run of the night on an older develop head does not count: the moved head is tested (VM-1837)', () => {
+    const A = 'a'.repeat(40);
+    // 2026-12-13: the delayed 01:17 schedule tested ced420c4 at 14:27, develop moved, the 02:47 fallback came at 16:42.
+    const runs = [
+      { ...run(7, '2026-12-11T01:21:44Z', 'schedule', 'failure'), head_sha: A },
+      run(8, '2026-12-11T02:47:10Z'),
+    ];
+    expect(decideFallback({ runs, ownId: 8, since, head: B })).toEqual({ go: true });
+    // The same head ran tonight already: no second gate, whatever that one's result.
+    expect(decideFallback({ runs, ownId: 8, since, head: A })).toEqual({
+      go: false,
+      reason: "fallback: tonight's Nightly ran already on develop aaaaaaaa (run 7, schedule, 2026-12-11T01:21:44Z)",
+    });
+  });
+
   it('a fallback is the fallback schedule or the fallback input; nightly.yml has both crons and the input', () => {
     expect(isFallback({ fallback: 'true', event: 'workflow_dispatch', schedule: '' })).toBe(true);
     expect(isFallback({ fallback: 'false', event: 'schedule', schedule: FALLBACK_CRON })).toBe(true);

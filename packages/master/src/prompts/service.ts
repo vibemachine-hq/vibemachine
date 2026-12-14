@@ -2,7 +2,15 @@
  * Prompts (SPEC §4.11, §6.3): global and per-project, versioned with diff and author, revert as a new version, an
  * `agent_editable` flag that lets runs edit a project prompt. Every change is a `prompt.changed` event.
  */
-import { HARNESS_PROMPTS, type Prompt, type PromptDeleted, type PromptGetQuery, type PromptPut } from '@vibem/shared';
+import {
+  HARNESS_PROMPTS,
+  ruleModeOf,
+  RULES_MAX_CHARS,
+  type Prompt,
+  type PromptDeleted,
+  type PromptGetQuery,
+  type PromptPut,
+} from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -94,6 +102,11 @@ export class PromptService {
       if (input.agent_editable !== undefined && input.agent_editable !== current.agent_editable) {
         throw new HttpError(403, 'forbidden', 'a run cannot change agent_editable', { field: 'agent_editable' });
       }
+    }
+    if (ruleModeOf(name) !== undefined && input.body.length > RULES_MAX_CHARS) {
+      throw new HttpError(400, 'validation_failed', `rules are at most ${RULES_MAX_CHARS} characters`, {
+        field: 'body',
+      });
     }
     if (projectId === null && input.agent_editable) {
       throw new HttpError(

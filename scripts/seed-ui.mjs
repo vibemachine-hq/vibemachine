@@ -36,6 +36,9 @@ const long = r.projects.create({
   name: 'Квартирна бухгалтерія — облік комунальних платежів і лічильників',
 });
 
+// Lanes off for the long-named project (VM-1259 flow; the default workflow.max_dev_runs 8 allows lanes, VM-1723).
+r.projects.update(long.id, { config_overrides: { workflow: { max_dev_runs: 1 } } });
+
 // Pinned sidebar projects (task 539): Sync Music is pinned, so the sidebar shows the Pinned group.
 r.preferences.put({ pinned_projects: [music.id] });
 
@@ -1037,6 +1040,17 @@ health(
       },
     },
   });
+  // The e2e owner is set up at seed time, inside the first day whose new updates item waits (VM-1869); an open item
+  // still follows the digest, so the master rewrites this one at start from the node's OS updates and tool check.
+  r.inbox.create({
+    project_id: null,
+    type: 'update',
+    title: 'Updates available',
+    context: 'Seeded: the master writes the digest at start.',
+    urgency: 'low',
+    dedup_key: 'updates',
+    created_by: 'system',
+  });
   const applied = r.inbox.create({
     project_id: null,
     type: 'update',
@@ -1309,7 +1323,7 @@ await shots(musicTest.id, [252, 228, 214], 3);
 
 // Parallel lanes (task 476): Sync Music allows 3, all open; lane A has a live dev run, lane B paused by a conflict,
 // lane C idle: its task waits for an owner check (VM-505 idle reason).
-r.projects.update(music.id, { config_overrides: { parallel: { dev_runs: 3 } } });
+r.projects.update(music.id, { config_overrides: { workflow: { mode: 'parallel', max_dev_runs: 3 } } });
 const laneTask = (title, status = 'ready', priority = 2) =>
   r.tasks.create({ project_id: music.id, title, status, priority });
 const la1 = laneTask('Playlist sync: resume after network loss', 'in_progress', 1);

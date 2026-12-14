@@ -419,6 +419,8 @@ class ClaudeStream {
       case 'crash':
         process.stderr.write(`${step.stderr}\n`);
         return step.exit;
+      case 'interrupt':
+        return this.interrupted(step, parent);
       case 'hang':
         return hangForever();
     }
@@ -504,6 +506,31 @@ class ClaudeStream {
   }
 
   /** An API error as the CLI renders it: a synthetic assistant message with `error`, then an error result. */
+  /**
+   * Ended mid tool use (VM-1774): the tool call, no tool result, then the error result Claude Code 2.1.33x writes
+   * (verbatim from runs 01M9GB0D/01M9GJN6/01M9BT1W/01M9BT1R); the session stays resumable.
+   */
+  async interrupted(step, parent) {
+    await this.toolUse('Bash', { command: step.command, description: 'Run a command' }, parent);
+    await this.emit({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      duration_ms: 400,
+      duration_api_ms: 0,
+      num_turns: 1,
+      stop_reason: 'tool_use',
+      session_id: this.session.id,
+      total_cost_usd: 0,
+      usage: { input_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: [],
+      errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'],
+      uuid: randomUUID(),
+    });
+    return step.exit;
+  }
+
   async apiError(error, text, status) {
     await this.emit({
       type: 'assistant',

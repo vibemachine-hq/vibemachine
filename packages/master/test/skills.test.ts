@@ -43,7 +43,7 @@ describe('SkillService (task 145)', () => {
     expect(listed).toMatchObject({
       scope: 'project',
       shadows: ['builtin'],
-      modes: ['dev', 'test', 'merge', 'research', 'design'],
+      modes: ['dev', 'test', 'merge'],
     });
     expect(listed.tokens_always).toBeGreaterThan(0);
     // Removing the override brings the built-in back.
@@ -85,33 +85,35 @@ describe('SkillService (task 145)', () => {
     expect(names(own, 'controller')).toEqual(['project-setup']);
   });
 
-  it('the shipped file-bug skill reaches project controllers and the global controller, once (VM-890)', () => {
+  it('no built-in file-bug; a custom global skill of that name still reaches controllers (VM-1733, was VM-890)', () => {
     const shipped = new SkillService({ repos: db.repos, builtins: BUILTIN_SKILLS });
     const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
-    const internal = { ...db.repos.projects.create({ slug: 'global-controller', name: 'Global controller' }) };
-    const project = shipped.forRun(shop, 'controller');
-    const global = shipped.forRun({ ...internal, internal: true }, 'controller');
-    expect(project.missing).toEqual([]);
-    expect(global.missing).toEqual([]);
-    expect(project.skills.map((s) => s.name)).toContain('file-bug');
-    expect(global.skills.filter((s) => s.name === 'file-bug')).toHaveLength(1);
-    const body = global.skills.find((s) => s.name === 'file-bug')!.content;
-    for (const step of ['Reproduce', 'Evidence', 'Code', 'Duplicates', 'File', 'Tell the owner']) {
-      expect(body).toMatch(new RegExp(`^## \\d\\. ${step}`, 'm'));
+    const internal = {
+      ...db.repos.projects.create({ slug: 'global-controller', name: 'Global controller' }),
+      internal: true,
+    };
+    expect(BUILTIN_SKILLS.map((s) => s.name)).not.toContain('file-bug');
+    for (const p of [shop, internal]) {
+      const run = shipped.forRun(p, 'controller');
+      expect(run.missing).toEqual([]);
+      expect(run.skills.map((s) => s.name)).not.toContain('file-bug');
     }
-    // VM-1427: the code step is optional, the run on the bug finds the code.
-    expect(body).toMatch(/^## 3\. Code \(only when the evidence does not show the cause\)$/m);
-    expect(body).not.toContain('read the code');
-    expect(body).toContain('-d @<file>');
-    expect(body).toContain('vibem task attach <KEY> <file> -p <project>');
-    // Dev runs do not carry it.
+    // The owner's instance: a custom global skill and a pinned global skills.controller list naming it.
+    const content = '---\nname: file-bug\ndescription: File a VibeMachine bug\n---\n\n# Filing a bug\n';
+    db.repos.skills.create({
+      project_id: null,
+      name: 'file-bug',
+      description: 'File a VibeMachine bug',
+      content,
+      files: {},
+    });
+    db.repos.config.put({ skills: { controller: ['roadmap-planning', 'file-bug'] } });
+    for (const p of [shop, internal]) {
+      const run = shipped.forRun(p, 'controller');
+      expect(run.missing).toEqual([]);
+      expect(run.skills.filter((s) => s.name === 'file-bug').map((s) => s.content)).toEqual([content]);
+    }
     expect(shipped.forRun(shop, 'dev').skills.map((s) => s.name)).not.toContain('file-bug');
-    // The global controller keeps it when the owner's global skills.controller list leaves it out.
-    db.repos.config.put({ skills: { controller: ['roadmap-planning'] } });
-    expect(shipped.forRun(shop, 'controller').skills.map((s) => s.name)).toEqual(['roadmap-planning']);
-    expect(shipped.forRun({ ...internal, internal: true }, 'controller').skills.map((s) => s.name)).toContain(
-      'file-bug',
-    );
   });
 
   it('the shipped pipeline-planning skill reaches project controllers and the global controller (VM-992)', () => {
@@ -244,13 +246,7 @@ describe('skills API (task 145)', () => {
     const history = await api('GET', `/history?entity=skill&id=${skill.id}`, 'owner');
     expect(history.json().items).toHaveLength(2);
     const project = (await api('GET', '/projects/shop/skills', 'owner')).json().items as ProjectSkill[];
-    expect(project.find((s) => s.name === 'vibem-protocol')?.modes).toEqual([
-      'dev',
-      'test',
-      'merge',
-      'research',
-      'design',
-    ]);
+    expect(project.find((s) => s.name === 'vibem-protocol')?.modes).toEqual(['dev', 'test', 'merge']);
     expect(project.find((s) => s.name === 'notes')?.modes).toEqual([]);
     expect((await api('DELETE', `/skills/${skill.id}`, 'owner')).statusCode).toBe(200);
     expect((await api('GET', `/skills/${skill.id}`, 'owner')).statusCode).toBe(404);

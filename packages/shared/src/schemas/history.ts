@@ -20,6 +20,8 @@ export const HistoryEntry = named(
     /** The entity after the change (before it for `delete`). */
     data: JsonObject,
     actor: z.string(),
+    /** Optional explanation supplied with the change. */
+    reason: z.string().nullable().optional(),
     /** Activity event that announced the change, when there was one. */
     event_seq: z.int().nullable(),
     at: Timestamp,

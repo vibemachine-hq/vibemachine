@@ -24,15 +24,32 @@ The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested
   the 2026-12-10 01:00 run started at 14:59, the 2026-12-11 one never ran), so the crons sit off the top of the hour
   and a **fallback** — the second cron, and the master's pipeline **`nightly-dispatch`**
   (`docs/pipelines/nightly-dispatch.yaml`, 05:20 owner time, starts nightly.yml with `fallback: true`) — tests only
-  when no Nightly started that night (UTC) yet.
+  when no Nightly started that night (UTC) on the same develop head yet (a head that moved after the night's run is
+  tested, VM-1837).
 - `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
-  `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges into `main` the newest
+  `docs/pipelines/nightly-promote.yaml`, no approval) runs as soon as a Nightly on `develop` ends green (its `ci`
+  trigger, VM-1845: the `workflow_run` webhook or the master's poll of the Actions API, within ~3 min) and every
+  morning at 07:00 owner time as a fallback; it merges into `main` the newest
   of the last 50 `develop` commits whose `Nightly gate` check is green: a fast-forward where `main` has nothing of its
   own, else a merge commit; exactly the checked commit, also when `develop` moved on since the gate (VM-1405: runs
   merge into `develop` all day; the newer commits wait for the next night). No green gate among them leaves `main`
   alone and is no failure (VM-1563): the run succeeds with `promote` skipped, its reason naming the head's gate and
   linking its newest run. A green gate counts while a second Nightly on the same commit still runs. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
   App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
+- A nightly pre-release **by hand** (VM-1846): the pipeline **`release-nightly`** (`docs/pipelines/release-nightly.yaml`,
+  manual, no approval) runs the night's chain at once: it starts nightly.yml on `develop` with `force: true`, waits for
+  that run (`wait_ci`, at most 180 min), promotes as `nightly-promote` does (the same gate search and fast-forward) and
+  waits for the Images run of `main`'s new head (at most 120 min). It ends with the pre-release tag
+  `X.Y.Z-nightly.YYYYMMDD` (the `images` step's output `tags`, also in its log) or fails at the step whose CI run is
+  not green, with that run's URL (a red Nightly leaves `main` alone). A day that has its pre-release already gets the
+  images but no second tag (images.yml never moves one): the step then logs that the commit has no tag. The forced
+  Nightly's green end also starts `nightly-promote` (its `ci` trigger); both merge the same commit, so the second finds
+  it in `main` already and changes nothing. No deploy step: prod is updated by hand.
+
+  ```sh
+  vibem pipeline add -f docs/pipelines/release-nightly.yaml -p <project>   # once; the controller applies it after deploy
+  vibem pipeline run release-nightly -p <project> --wait
+  ```
 - A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
   merged) and is the tested main build of that commit, not rebuilt (VM-1589): the tag's Images run copies the
   commit's `sha-<short>` images of both packages to `vX.Y.Z` (+ `latest` for a stable version) byte for byte

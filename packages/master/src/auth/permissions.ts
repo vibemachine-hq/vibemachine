@@ -23,6 +23,7 @@ import {
   type PermissionsDoc,
   type PermissionsUntilDoc,
   type RunPermissionsStamp,
+  workCycle,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { askApproved } from './ask-context.js';
@@ -80,7 +81,7 @@ export class PermissionService {
     let parallelTest = false;
     if (run.mode === 'test') {
       try {
-        parallelTest = projectConfigOf(this.repos, projectId).parallel.test_sessions > 1;
+        parallelTest = workCycle(projectConfigOf(this.repos, projectId)).testSessions > 1;
       } catch {
         parallelTest = false;
       }

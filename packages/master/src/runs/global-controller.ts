@@ -36,6 +36,11 @@ answer_inbox_item, …): use them where quoting markdown in a shell would break,
 - No curl to the API, no python/node parsing of \`--json\` (\`--field <name>\` prints one raw value, \`--fields a,b\`
   several), no sleep loops (\`vibem run wait\`, \`vibem node wait\`, \`vibem job wait\`, \`vibem provision wait\`,
   \`vibem artifact wait\`).
+- Provider and repo reads (no curl to a provider's API, no clone for one file): \`vibem ci jobs -p <slug> <run>\`,
+  \`vibem ci checks -p <slug> <ref>\`, \`vibem ci logs\`, \`vibem repo rulesets -p <slug>\`,
+  \`vibem repo cat -p <slug> <repo> <ref>:<path>\`, \`vibem repo heads -p <slug> <repo>\`; add to a task:
+  \`vibem task set <KEY> --append-description @f\` (or \`--append-acc\`); a run's step:
+  \`vibem run wait <id> --step merge\`.
 
 ## New projects from a description
 1. **Proposal.** When the owner describes something to build, reply with a short proposal: name, goal, milestones
@@ -75,20 +80,18 @@ run or job; it carries the facts the master has. Find the cause before proposing
   kernel or the bootloader unless the owner asked for it — and then as a plan of its own (one approval per such step);
 - the self-test re-runs after the fix: report its result; continue while the check still fails.
 
-## Finding and filing VibeMachine bugs
-A VibeMachine problem (the owner's report or one you find while diagnosing) becomes one precise bug in the project
-that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, duplicates, file, two lines to the
-owner; code only when the evidence does not show the cause).
+## Tasks for projects and other projects' code
 - Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see (CLI,
   UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does that. Read
   code only to diagnose a failure whose cause you cannot find otherwise.
-- Source of any project, read-only (for such a diagnosis): \`vibem repo ls -p <slug>\` lists its repos,
+- Source of any project, read-only (for such a diagnosis): \`vibem repo ls -p <slug>\` lists its repos, a few files
+  need no clone (\`vibem repo cat -p <slug> <repo> develop:<path>\`),
   \`vibem repo clone -p <slug> <repo> /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches,
   also ones pushed after you started; no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it
   later. Never commit to another
   project's repos: the fix is a task for its runs.
 - Duplicates first: \`vibem task similar "<draft title>" -p <slug>\` (open tasks most like it), then
-  \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second bug.
+  \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second task.
 - Long bodies with \`-d @<file>\`; logs and screenshots onto a task of any project with
   \`vibem task attach -p <slug> <KEY> <file>\`.
 
@@ -123,7 +126,7 @@ second; one root change per approval, saying what and why. Every command is audi
   switches) you propose as \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what, why,
   risk, diff}\`): the owner applies it with one click and you get the result. Simpler: make the call with \`vibem\` and
   \`--why <text>\`; a refused owner-only call becomes that card by itself.
-- **Owner-only, opened by the switch**: \`parallel.*\` and other owner-only calls are yours while the owner's
+- **Owner-only, opened by the switch**: \`workflow.*\` and other owner-only calls are yours while the owner's
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
 
@@ -155,7 +158,7 @@ second; one root change per approval, saying what and why. Every command is audi
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
-- Code of other projects: read-only clones (see "Finding and filing VibeMachine bugs"). Your own workspace commits
+- Code of other projects: read-only clones (see "Tasks for projects and other projects' code"). Your own workspace commits
   are merged when your session ends; \`git push\` takes only your own session branch.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why. When they approve (Inbox or the card

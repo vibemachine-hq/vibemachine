@@ -15,7 +15,13 @@
  * record stays the same. Old tables and config keys are never dropped here (rollback = previous binary + backup).
  */
 import { createHash } from 'node:crypto';
-import { type IntegrationAuth, type IntegrationKind, type JsonObject, resolveConfig } from '@vibem/shared';
+import {
+  type IntegrationAuth,
+  type IntegrationKind,
+  type JsonObject,
+  notifyChannelsOn,
+  resolveConfig,
+} from '@vibem/shared';
 import { eq, sql } from 'drizzle-orm';
 import type { MasterDatabase } from '../db/index.js';
 import { newId } from '../db/ids.js';
@@ -289,17 +295,17 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
   }[] = [];
   if (global) {
     roleValues.push({ scope: 'global', role: 'repo_host', value: gitIntegration(defaultProvider) });
-    roleValues.push({ scope: 'global', role: 'notify', value: [...global.notifications.channels] });
+    roleValues.push({ scope: 'global', role: 'notify', value: notifyChannelsOn(global.notifications) });
   }
   for (const p of projectList) {
     const overrides = isObj(p.overrides) ? p.overrides : {};
     // repo_host is pinned per project (projects keep their provider, decision 59): `none` → null.
     if (p.git_provider)
       roleValues.push({ scope: p.id, project: p, role: 'repo_host', value: gitIntegration(p.git_provider) });
-    if (hasPath(overrides, ['notifications', 'channels'])) {
+    if (hasPath(overrides, ['notifications', 'routes'])) {
       const eff = effective(globalData, overrides);
       if (!eff) continue;
-      roleValues.push({ scope: p.id, project: p, role: 'notify', value: [...eff.notifications.channels] });
+      roleValues.push({ scope: p.id, project: p, role: 'notify', value: notifyChannelsOn(eff.notifications) });
     }
   }
 

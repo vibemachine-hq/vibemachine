@@ -26,6 +26,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { GitProvider } from '../git/provider.js';
 import { providerRepoName } from '../git/protect.js';
+import { splitRuleExtras } from '../prompts/rules-migration.js';
 import { configProblems, projectSections } from './config-sync.js';
 import { BUILTIN_TEMPLATE_LIST } from './template-builtins.js';
 import { templateFiles, type TemplateContext } from './template.js';
@@ -322,7 +323,16 @@ export class TemplateService {
         ),
       );
     }
-    for (const p of b.prompts) {
+    // A template saved before VM-1735 holds its run instructions in the config: they become the project's rules.
+    const split = splitRuleExtras(b.config);
+    const config = split.layer ?? b.config;
+    const prompts = [
+      ...b.prompts,
+      ...split.rules
+        .filter((r) => !b.prompts.some((p) => p.name === r.name))
+        .map((r) => ({ name: r.name, body: r.body })),
+    ];
+    for (const p of prompts) {
       if (!a.prompts) {
         notes.push('prompts skipped: unavailable');
         break;
@@ -331,15 +341,15 @@ export class TemplateService {
         a.prompts!.put(project.id, p.name, { body: p.body } as never, { kind: 'owner', actor } as never),
       );
     }
-    if (Object.keys(b.config).length) {
+    if (Object.keys(config).length) {
       const current = this.deps.db.repos.projects.get(project.id) ?? project;
       try {
-        a.config.patchProject(current, b.config as JsonObject, actor, undefined, {}, { owner: true });
+        a.config.patchProject(current, config as JsonObject, actor, undefined, {}, { owner: true });
       } catch (err) {
         // Unknown MCP servers or skills on this master: the rest of the config still applies.
-        const { mcp: _mcp, skills: _skills, ...rest } = b.config;
+        const { mcp: _mcp, skills: _skills, ...rest } = config;
         const why = err instanceof Error ? err.message : String(err);
-        if (Object.keys(rest).length < Object.keys(b.config).length) {
+        if (Object.keys(rest).length < Object.keys(config).length) {
           attempt('config', () =>
             a.config.patchProject(
               this.deps.db.repos.projects.get(project.id) ?? project,

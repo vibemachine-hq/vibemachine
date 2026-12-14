@@ -15,6 +15,14 @@ export const COMMAND_ALIASES: readonly { from: readonly string[]; to: readonly s
   { from: ['revert'], to: ['history', 'revert'] },
   { from: ['health'], to: ['status'] },
   { from: ['run', 'transcript'], to: ['run', 'log'] },
+  // VM-1768: guesses from controller and run transcripts.
+  { from: ['account', 'limits'], to: ['usage', 'limits'] },
+  { from: ['account', 'usage'], to: ['usage', 'limits'] },
+  { from: ['task', 'edit'], to: ['task', 'set'] },
+  { from: ['task', 'update'], to: ['task', 'set'] },
+  { from: ['task', 'search'], to: ['search', '--type', 'task'] },
+  { from: ['memory', 'search'], to: ['search', '--type', 'memory'] },
+  { from: ['inbox', 'search'], to: ['search', '--type', 'inbox'] },
 ];
 
 const startsWith = (path: readonly string[], prefix: readonly string[]) => prefix.every((w, i) => path[i] === w);

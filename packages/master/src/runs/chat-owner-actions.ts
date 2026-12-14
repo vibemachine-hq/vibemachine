@@ -57,6 +57,9 @@ export const OWNER_ACTION_REFUSED: ReadonlySet<string> = new Set([
   'createChatRequest',
   'answerChatRequest',
   'cancelChatRequest',
+  'retryChatRequest',
+  // A login card's sign-in is the owner's own flow (VM-1835): the card is already in the chat.
+  'startChatRequestLogin',
 ]);
 
 interface Matcher {

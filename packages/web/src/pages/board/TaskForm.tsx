@@ -12,7 +12,7 @@ import {
   taskRouteText,
   type MilestoneView,
   type Project,
-  type SideModeRouting,
+  type TaskTypeRouting,
   type Task,
 } from '@vibem/shared';
 import { X } from 'lucide-react';
@@ -76,21 +76,21 @@ function Row({
 }
 
 /**
- * The project's effective `modes` (VM-1618): which run mode takes a task type. Shares the effective project config
- * query of the other project views (same key and answer).
+ * The project's effective `task_types` (VM-1618, VM-1840): the rules research and design tasks follow in dev runs.
+ * Shares the effective project config query of the other project views (same key and answer).
  */
-function useProjectModes(projectId: string): Record<string, Partial<SideModeRouting>> | undefined {
+function useProjectModes(projectId: string): Record<string, Partial<TaskTypeRouting>> | undefined {
   const config = useQuery({
     queryKey: ['config', 'project', projectId, 'effective'],
     queryFn: async () =>
       (
         (await api.ops.getProjectConfig({ params: { id: projectId }, query: { effective: true } as never })) as {
-          effective?: { modes?: unknown };
+          effective?: { task_types?: unknown };
         }
       ).effective ?? null,
     staleTime: 60_000,
   });
-  return (config.data as { modes?: Record<string, Partial<SideModeRouting>> } | null | undefined)?.modes;
+  return (config.data as { task_types?: Record<string, Partial<TaskTypeRouting>> } | null | undefined)?.task_types;
 }
 
 /** The mode line under the type and the code-change hint of a side-mode type (VM-1618); nothing until it is known. */
@@ -101,7 +101,7 @@ export function TaskRouteNote({
 }: {
   type: string;
   text: string;
-  modes: Record<string, Partial<SideModeRouting>> | undefined;
+  modes: Record<string, Partial<TaskTypeRouting>> | undefined;
 }) {
   if (!modes) return null;
   const route = taskRoute(type, modes);
@@ -111,7 +111,7 @@ export function TaskRouteNote({
       <p className="break-words text-[11px] text-tx3">{taskRouteText(type, route)}</p>
       {hint ? (
         <p role="note" className="break-words text-[12px] text-yellow">
-          {`The text asks for code changes, removals or migrations: a ${route.mode} run only files them as dev tasks. ` +
+          {`The text asks for code changes, removals or migrations: ${route.kind ?? route.mode} work only files them as dev tasks. ` +
             'For the change itself, pick feature, bug or chore.'}
         </p>
       ) : null}
@@ -347,6 +347,20 @@ export function TaskFormDialog({
             />
           </Row>
           <Row
+            label="Verification"
+            htmlFor={f('verification')}
+            hint="Extra checks on top of the standard verification, one per line; runs report each one in the handoff."
+          >
+            <textarea
+              id={f('verification')}
+              value={form.verification}
+              onChange={(e) => set('verification', e.target.value)}
+              rows={3}
+              placeholder="run scripts/cluster-it.sh"
+              className={`${textarea} resize-y`}
+            />
+          </Row>
+          <Row
             label="Paths"
             htmlFor={f('paths')}
             hint="Repo paths it will change, one per line; globs work. Parallel dev runs keep overlapping tasks apart."
@@ -356,8 +370,8 @@ export function TaskFormDialog({
               value={form.paths}
               onChange={(e) => set('paths', e.target.value)}
               rows={2}
-              placeholder="packages/web/src/pages/**"
-              className={`${input} resize-y font-mono`}
+              placeholder="src/**, docs/*.md"
+              className={`${textarea} resize-y font-mono`}
             />
           </Row>
           <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">

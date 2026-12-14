@@ -62,6 +62,8 @@ export type RunUpdate = Partial<Omit<RunRecord, 'id' | 'project_id' | 'created_a
 export interface RunListFilter {
   project_id?: string;
   node_id?: string;
+  /** Runs on this account (VM-1808). */
+  account_id?: string;
   status?: RunStatus;
   mode?: RunMode;
   /** Created at or after this timestamp. */
@@ -129,6 +131,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
           and(
             filter.project_id ? eq(runs.project_id, filter.project_id) : undefined,
             filter.node_id ? eq(runs.node_id, filter.node_id) : undefined,
+            filter.account_id ? eq(runs.account_id, filter.account_id) : undefined,
             filter.status ? eq(runs.status, filter.status) : undefined,
             filter.mode ? eq(runs.mode, filter.mode) : undefined,
             filter.since ? gte(runs.created_at, filter.since) : undefined,

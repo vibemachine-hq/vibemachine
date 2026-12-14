@@ -1,23 +1,27 @@
 /**
- * First-run checklist (VM-1657, guided first run): on the dashboard until the install's first run succeeded — an AI
- * account → a project → a task → the first run, with a progress line and **Start the first run** once the first three
- * are there. Owner only (the first run comes from `GET /auth/me`); hidden once done, and on installs that had a
- * succeeded run before it existed (recorded by the migration).
+ * First-run checklist (VM-1657; onboarding v2, VM-1750): on the dashboard until the first run reached review. It mirrors
+ * the setup wizard's five steps — code and password (done: the owner is signed in) → an AI account → a project → a task
+ * → the ready check, which names what the first run still needs with a fix each and starts it (`ReadyCheck`). Owner
+ * only (the first run comes from `GET /auth/me`); hidden once done, and on installs that had a succeeded run before it
+ * existed (recorded by the migration).
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Account, Project, Run, Task } from '@vibem/shared';
-import { Check, Play } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useMe } from '../auth/AuthGate.js';
-import { api, errorMessage } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
-import { AddAccountDialog } from './AccountAdd.js';
-import { Button } from './controls.js';
+import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
+import { DeviceLoginDialog, loginConfirmed } from './AccountLogins.js';
+import { Button, Dialog } from './controls.js';
+import { useNodeList } from './NodesPage.js';
 import { NewProjectDialog } from './ProjectsPage.js';
+import { ReadyCheck } from './ReadyCheck.js';
 
-export type ChecklistKey = 'account' | 'project' | 'task' | 'run';
+export type ChecklistKey = 'setup' | 'account' | 'project' | 'task' | 'run';
 
 export interface ChecklistStep {
   key: ChecklistKey;
@@ -28,54 +32,56 @@ export interface ChecklistStep {
 }
 
 export interface ChecklistInput {
+  /** Accounts with a confirmed login (VM-1855: {@link loginConfirmed}). */
   accounts: number;
+  /** An account whose login is not finished yet (the step offers Log in for it), if any. */
+  pending?: string | null;
   /** The newest product project (the one the checklist works on), if any. */
   project: Pick<Project, 'name'> | null;
   tasks: number;
   /** An active run in that project. */
   running: boolean;
-  /** The install's first succeeded run is recorded. */
+  /** The first run reached review: a succeeded work run, or a task of the project in review or done. */
   firstRun: boolean;
 }
 
-/** The checklist's four steps, in order (VM-1657). */
+/** The checklist's steps, in the wizard's order (VM-1750). */
 export function checklistSteps(i: ChecklistInput): ChecklistStep[] {
   return [
+    { key: 'setup', label: 'Code and password', done: true, note: 'Signed in as the owner.' },
     {
       key: 'account',
-      label: 'Add an AI account',
+      label: 'AI account',
       done: i.accounts > 0,
-      note: 'A Claude or Codex subscription, or an API key.',
+      note:
+        i.accounts === 0 && i.pending
+          ? `Login not finished: ${i.pending}`
+          : 'A Claude or Codex sign-in, or an API key.',
     },
     {
       key: 'project',
-      label: 'Create a project',
+      label: 'First project',
       done: i.project !== null,
-      note: i.project ? i.project.name : 'New, or an existing repository.',
+      note: i.project ? i.project.name : 'From a description, new, or an existing repository.',
     },
     {
       key: 'task',
-      label: 'Add a task',
+      label: 'First task',
       done: i.tasks > 0,
-      note: i.tasks ? `${i.tasks} in ${i.project?.name ?? 'the project'}` : 'Something small for the first run.',
+      note: i.tasks ? `${i.tasks} in ${i.project?.name ?? 'the project'}` : 'One line is enough.',
     },
     {
       key: 'run',
-      label: 'Finish the first run',
+      label: 'Ready check and first run',
       done: i.firstRun,
-      note: i.running ? 'running…' : 'An agent works on the task and hands it over.',
+      note: i.running ? 'running…' : 'An agent works on the task and hands it over for review.',
     },
   ];
 }
 
-/** `2 of 4 done`. */
+/** `2 of 5 done`. */
 export function progressText(steps: readonly ChecklistStep[]): string {
   return `${steps.filter((s) => s.done).length} of ${steps.length} done`;
-}
-
-/** Whether "Start the first run" can be pressed: account, project and task are there and nothing runs yet. */
-export function canStartFirstRun(steps: readonly ChecklistStep[], running: boolean): boolean {
-  return !running && steps.slice(0, 3).every((s) => s.done) && !steps[3]!.done;
 }
 
 export function FirstRunChecklist() {
@@ -89,11 +95,15 @@ export function FirstRunChecklist() {
 function Checklist() {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [dialog, setDialog] = useState<'account' | 'project' | null>(null);
+  const [dialog, setDialog] = useState<'account' | 'login' | 'project' | null>(null);
   const accounts = useQuery({
     queryKey: ['accounts', 'first-run'],
-    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 1 } })).items as Account[],
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+    // A device login finishes on the node: the step ticks once the node reported it.
+    refetchInterval: (q) => ((q.state.data ?? []).some((a) => !loginConfirmed(a)) ? 10_000 : false),
   });
+  const confirmed = (accounts.data ?? []).filter(loginConfirmed);
+  const pending = confirmed.length ? undefined : (accounts.data ?? []).find((a) => !loginConfirmed(a));
   const projects = useProjects();
   const project =
     (projects.data ?? [])
@@ -104,6 +114,7 @@ function Checklist() {
     queryFn: async () =>
       (await api.ops.listTasks({ params: { id: project!.id }, query: { limit: 50 } as never })).items as Task[],
     enabled: project !== null,
+    refetchInterval: 15_000,
   });
   const runs = useQuery({
     queryKey: ['runs', 'first-run', project?.id],
@@ -113,22 +124,22 @@ function Checklist() {
     refetchInterval: 15_000,
   });
   const active = (runs.data ?? []).find((r) => ['queued', 'starting', 'running'].includes(r.status));
+  const taskList = tasks.data ?? [];
   const steps = checklistSteps({
-    accounts: accounts.data?.length ?? 0,
+    accounts: confirmed.length,
+    pending: pending?.name ?? null,
     project,
-    tasks: tasks.data?.length ?? 0,
+    tasks: taskList.length,
     running: active !== undefined,
-    // `/auth/me` is cached for a minute: a succeeded run in the list already counts.
-    firstRun: (runs.data ?? []).some((r) => r.status === 'succeeded'),
+    // `/auth/me` is cached for a minute: a succeeded run or a task in review already counts.
+    firstRun:
+      (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
+      taskList.some((t) => t.status === 'review' || t.status === 'done'),
   });
-  const start = useMutation({
-    mutationFn: () => api.ops.startRun({ params: { id: project!.id }, body: {} }) as Promise<Run>,
-    onSuccess: (run) => {
-      void client.invalidateQueries({ queryKey: ['runs'] });
-      void navigate(`/projects/${encodeURIComponent(project!.slug)}/runs/${run.id}`);
-    },
-  });
+  const readyTask = taskList.find((t) => t.status === 'ready') ?? null;
   const next = steps.find((s) => !s.done);
+  // Reached review: the card goes (the owner's `first_run` follows with the next `/auth/me`).
+  if (!next) return null;
   return (
     <Card>
       <CardHeader
@@ -157,7 +168,9 @@ function Checklist() {
               </span>
               <span className="truncate text-[12px] text-tx3">{s.note}</span>
             </span>
-            {s === next && s.key === 'account' ? (
+            {s === next && s.key === 'account' && pending ? (
+              <Button onClick={() => setDialog('login')}>Log in</Button>
+            ) : s === next && s.key === 'account' ? (
               <Button onClick={() => setDialog('account')}>Add account</Button>
             ) : s === next && s.key === 'project' ? (
               <Button onClick={() => setDialog('project')}>New project</Button>
@@ -179,12 +192,15 @@ function Checklist() {
           </li>
         ))}
       </ol>
-      {canStartFirstRun(steps, active !== undefined) ? (
-        <div className="flex flex-wrap items-center gap-3 border-t border-bd px-4 py-3">
-          <Button kind="primary" disabled={start.isPending} onClick={() => start.mutate()}>
-            <Play size={14} aria-hidden /> {start.isPending ? 'Starting…' : 'Start the first run'}
-          </Button>
-          {start.error ? <span className="text-[13px] text-red">{errorMessage(start.error)}</span> : null}
+      {project && readyTask && !active ? (
+        <div className="border-t border-bd px-4 py-3">
+          <ReadyCheck
+            project={project}
+            task={readyTask}
+            hide={['account', 'project', 'task']}
+            onLink={(href) => void navigate(href)}
+            onStarted={(run, p) => void navigate(`/projects/${encodeURIComponent(p.slug)}/runs/${run.id}`)}
+          />
         </div>
       ) : null}
       {dialog === 'account' ? (
@@ -192,9 +208,29 @@ function Checklist() {
           onClose={() => setDialog(null)}
           onCreated={() => void client.invalidateQueries({ queryKey: ['accounts'] })}
         />
+      ) : dialog === 'login' && pending ? (
+        <FinishLoginDialog account={pending} onClose={() => setDialog(null)} />
       ) : dialog === 'project' ? (
         <NewProjectDialog onClose={() => setDialog(null)} />
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * Log in for an account whose login is not finished (VM-1855): a vault account gets the credential dialog, a node
+ * login the device login on a ready node (the first one; Accounts › Logins per node picks another).
+ */
+export function FinishLoginDialog({ account, onClose }: { account: Account; onClose: () => void }) {
+  const nodes = useNodeList();
+  if (account.secret) return <CredentialDialog account={account} onClose={onClose} />;
+  const node = (nodes.data ?? []).find((n) => n.status === 'ready');
+  if (node) return <DeviceLoginDialog account={account} node={node} onClose={onClose} />;
+  return (
+    <Dialog title={`Log in ${account.name}`} onClose={onClose} actions={<Button onClick={onClose}>Close</Button>}>
+      <p className="text-[13px] text-tx2">
+        {nodes.isPending ? 'Loading nodes…' : 'No node is ready: a node runs the login. Add or start a node first.'}
+      </p>
+    </Dialog>
   );
 }

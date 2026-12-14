@@ -18,7 +18,7 @@ export type StatusAction =
   | { kind: 'button'; label: string; onClick: () => void };
 
 /** A page component that shows the item in full in the sheet, with its own controls (Cancel, the lane lines…). */
-export type StatusDetail = 'scheduler' | 'draining' | 'blocker' | 'secrets' | 'pause-points';
+export type StatusDetail = 'scheduler' | 'draining' | 'blocker' | 'secrets' | 'pause-points' | 'limits';
 
 export interface StatusItem {
   key: string;
@@ -47,6 +47,9 @@ export const STATUS_ORDER = {
   waiting: 9,
   running: 10,
   pause: 11,
+  limits: 12,
+  /** Information only (VM-1787): after what may need the owner. */
+  phase: 13,
 } as const;
 
 export function schedulerIsOff(s: Pick<SchedulerStatus, 'setting' | 'locked_by'> | undefined): boolean {
@@ -122,6 +125,8 @@ export function projectStatusItems(input: {
   held: string | null;
   /** Pending pause points (not the draining one). */
   pausePoints: number;
+  /** The work cycle phase of `workflow.mode` direct (VM-1787; `phaseText`), null in parallel mode or while loading. */
+  phase?: { phase: 'dev' | 'merge' | 'test' | 'idle'; head: string; reason: string } | null;
   now?: number;
 }): StatusItem[] {
   const base = `/projects/${encodeURIComponent(input.slug)}`;
@@ -208,6 +213,16 @@ export function projectStatusItems(input: {
       text: `Waiting: ${entry.reason}`,
       order: STATUS_ORDER.waiting,
       detail: 'scheduler',
+    });
+  }
+  // Idle says nothing the waiting item does not; a running phase is the work cycle's place (dev → merge → test).
+  if (input.phase && input.phase.phase !== 'idle') {
+    out.push({
+      key: 'phase',
+      tone: 'gray',
+      short: `${input.phase.phase} phase`,
+      text: `${input.phase.head}: ${input.phase.reason}`,
+      order: STATUS_ORDER.phase,
     });
   }
   if (input.pausePoints > 0) {

@@ -8,9 +8,7 @@ import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { loadProjectSlugs } from './slugs.js';
 
-const PROVIDERS = ['claude', 'codex', 'gemini', 'openrouter'];
-/** API keys only (VM-1155, VM-1313). */
-const API_KEY_ONLY = ['gemini', 'openrouter'];
+const PROVIDERS = ['claude', 'codex'];
 const KINDS = ['subscription', 'api_key'];
 
 /** `Max 20x (from the login; 20× the base plan)` (VM-970); undefined while the plan is unknown. */
@@ -306,7 +304,7 @@ export const accountCommands: Command[] = [
       'none for a node-local login (Codex device login)',
     args: [{ name: 'name', required: true }],
     options: {
-      provider: { type: 'string', value: '<claude|codex|gemini|openrouter>', description: 'provider (required)' },
+      provider: { type: 'string', value: '<claude|codex>', description: 'provider (required)' },
       kind: { type: 'string', value: '<subscription|api_key>', description: 'default subscription' },
       secret: { type: 'string', value: '<NAME>', description: 'vault secret holding the token/key' },
       priority: { type: 'string', value: '<n>', description: 'pool order, lower first (default 0)' },
@@ -315,9 +313,9 @@ export const accountCommands: Command[] = [
     async run(ctx) {
       const provider = ctx.str('provider');
       if (!provider || !PROVIDERS.includes(provider)) {
-        throw new UsageError('--provider claude|codex|gemini|openrouter is required', ctx.command);
+        throw new UsageError('--provider claude|codex is required', ctx.command);
       }
-      const kind = ctx.str('kind') ?? (API_KEY_ONLY.includes(provider) ? 'api_key' : 'subscription');
+      const kind = ctx.str('kind') ?? 'subscription';
       if (!KINDS.includes(kind)) throw new UsageError('--kind must be subscription or api_key', ctx.command);
       const priority = ctx.int('priority');
       const projects = projectList(ctx);

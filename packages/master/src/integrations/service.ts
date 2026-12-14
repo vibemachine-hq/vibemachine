@@ -8,8 +8,9 @@
  */
 import {
   aiRunModes,
-  RUN_MODES,
-  SCHEDULED_MODES,
+  aiServesMode,
+  mcpSessionModes,
+  WORK_MODES,
   type Config,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_RESERVED_SETTINGS,
@@ -43,6 +44,7 @@ import {
   type IntegrationMcpInput,
   type IntegrationPatch,
   type RunMode,
+  type SessionMode,
   type IntegrationProviderInfo,
   type IntegrationTestOutcome,
   type IntegrationTestResult,
@@ -120,7 +122,7 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
 }
 
 /** Run modes that get an integration's MCP server when the toggle names none (§17.44.6). */
-export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
+export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'controller', 'chat'];
 
 /** What a toggle write needs to know besides the input (VM-1205). */
 export interface McpToggleContext {
@@ -200,7 +202,7 @@ export function mcpToggle(
     ...(confirmed ? { token_in_runs: confirmed } : {}),
     enabled: input.enabled,
     server: server ?? null,
-    modes: [...new Set(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES)],
+    modes: mcpSessionModes(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES),
     tool_allowlist: [...(input.tool_allowlist ?? (current.tool_allowlist as string[] | undefined) ?? [])],
     write_tools: input.write_tools ?? (current.write_tools as boolean | undefined) ?? false,
     trusted_answers: input.trusted_answers ?? (current.trusted_answers as boolean | undefined) ?? false,
@@ -256,13 +258,14 @@ function mcpServerDefaults(server: IntegrationMcpServer): IntegrationMcpServer {
 }
 
 /**
- * `run_modes` of a write (VM-903): only ai integrations have them; the modes in `RUN_MODES` order, null for none
- * (= the provider's default). undefined = not given.
+ * `run_modes` of a write (VM-903): only ai integrations have them; the session modes in `SESSION_MODES` order with
+ * `research`/`design` stored as `dev` (VM-1904: those tasks run as dev runs), null for none (= the provider's default).
+ * undefined = not given.
  */
 export function checkRunModes(
   kinds: readonly IntegrationKind[],
   input: readonly RunMode[] | null | undefined,
-): RunMode[] | null | undefined {
+): SessionMode[] | null | undefined {
   if (input === undefined) return undefined;
   if (input !== null && input.length > 0 && !kinds.includes('ai')) {
     throw HttpError.badRequest('run_modes applies to ai integrations only', {
@@ -271,7 +274,7 @@ export function checkRunModes(
     });
   }
   if (!input?.length) return null;
-  return RUN_MODES.filter((m) => input.includes(m));
+  return mcpSessionModes(input);
 }
 
 /** Legacy tables whose records report their own secret uses (`InlineSecrets` sources); their mirrors do not. */
@@ -321,7 +324,7 @@ export function settingsFields(
       help: typeof prop.description === 'string' ? prop.description : null,
       placeholder: null,
       required: required.includes(key),
-      // An enum (OpenRouter's harness, data_collection) is a select, not a free-text field (VM-1340).
+      // An enum is a select, not a free-text field (VM-1340).
       ...(Array.isArray(prop.enum) && prop.enum.length && prop.enum.every((v) => typeof v === 'string')
         ? { options: prop.enum as string[] }
         : {}),
@@ -511,7 +514,7 @@ export class IntegrationService {
       allowed_projects: row.allowed_projects,
       enabled: row.enabled,
       mcp: row.mcp,
-      run_modes: row.run_modes ?? null,
+      run_modes: row.run_modes?.length ? mcpSessionModes(row.run_modes) : null,
       allowed_modes: row.kinds.includes('ai') ? aiRunModes(row.provider, row.run_modes) : null,
       health: row.health,
       ...(this.eventsView ? { events: this.eventsView(row) } : {}),
@@ -556,12 +559,12 @@ export class IntegrationService {
    */
   providerServesMode(provider: string, mode: RunMode): boolean {
     const rows = this.repo.list().filter((r) => r.enabled && r.provider === provider && r.kinds.includes('ai'));
-    return rows.length === 0 || rows.some((r) => aiRunModes(r.provider, r.run_modes).includes(mode));
+    return rows.length === 0 || rows.some((r) => aiServesMode(r.provider, r.run_modes, mode));
   }
 
   /**
    * Config paths that point a mode at a provider whose ai integrations do not serve it (VM-903, SPEC §17.44):
-   * `modes.<m>.provider`, `controller.provider`, `limits.fallback.<m>`, `modes.design.variants` and
+   * `modes.<m>.provider`, `controller.provider`, `task_types.design.variants` and
    * `model_policy.rules` (`set.provider` for `when.modes`, every scheduled mode when absent).
    */
   modeProviderProblems(config: Config): { path: string; message: string }[] {
@@ -581,14 +584,11 @@ export class IntegrationService {
       check(`modes.${mode}.provider`, profile.provider, mode as RunMode);
     }
     check('controller.provider', config.controller.provider, 'controller');
-    for (const [mode, provider] of Object.entries(config.limits.fallback)) {
-      if (provider !== 'none') check(`limits.fallback.${mode}`, provider, mode as RunMode);
-    }
-    for (const v of config.modes.design.variants) check('modes.design.variants', v.provider, 'design');
+    for (const v of config.task_types.design.variants) check('task_types.design.variants', v.provider, 'dev');
     for (const rule of config.model_policy.rules) {
       const provider = rule.set.provider;
       if (!provider) continue;
-      for (const mode of rule.when.modes ?? SCHEDULED_MODES) check('model_policy.rules', provider, mode);
+      for (const mode of rule.when.modes ?? WORK_MODES) check('model_policy.rules', provider, mode);
     }
     return out;
   }
@@ -1044,7 +1044,7 @@ export class IntegrationService {
     kinds: IntegrationKind[] | undefined,
     settings: Record<string, unknown> | undefined,
     mcp: IntegrationRow['mcp'] | undefined,
-    runModes: RunMode[] | null | undefined,
+    runModes: SessionMode[] | null | undefined,
     allowed: string[] | undefined,
   ): Integration {
     this.legacy!.patch(row, body, actor);
@@ -1053,8 +1053,7 @@ export class IntegrationService {
     const rest = {
       ...(recordAuth ? { auth: recordAuth } : {}),
       ...(kinds ? { kinds } : {}),
-      // Settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner or OpenRouter
-      // routing (VM-1314) goes too. Account rows keep what their record derives (`account_kind`) under the patch.
+      // Settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner goes too. Account rows keep what their record derives (`account_kind`) under the patch.
       ...(settings
         ? {
             settings:

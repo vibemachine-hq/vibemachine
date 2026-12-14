@@ -4,6 +4,8 @@ import {
   Provider,
   RUN_MODES,
   SCHEDULED_MODES,
+  sideModeStartHint,
+  WORK_MODES,
   TASK_TYPES,
   Timestamp,
   Ulid,
@@ -148,7 +150,7 @@ export const RunStamps = named(
     model_reason: z.string().nullable().optional(),
     /**
      * The `model_policy.rules` entry that decided the model (VM-1674): `rule 4: modes dev · sizes S · providers claude →
-     * model claude-sonnet-5-5`; absent when the mode profile, a lane model, a task override or the fallback decided.
+     * model claude-sonnet-5-5`; absent when the model table's cell, a lane model, a task override or the fallback decided.
      */
     model_rule: z.string().nullable().optional(),
     /**
@@ -230,6 +232,25 @@ export const RunStamps = named(
         at: z.string(),
         /** False when the session takes no live input (Codex exec, VM-1681): only the 409 tells it. */
         delivered: z.literal(false).optional(),
+      })
+      .optional(),
+    /**
+     * Automatic retries of setup failures (VM-1744, SPEC §6.4): each time the run failed before its agent started
+     * with a transient cause (clone stall or cut, 5xx, timeout), when, why, on which node and when it is dispatched
+     * again (`retry_at`). `next_at` is set while the run waits `queued` for its next dispatch, null otherwise. Absent
+     * when it had none.
+     */
+    /**
+     * The start named the run's node (by hand, the lane's node or a danger session's, VM-1813): automatic setup retries
+     * keep it instead of trying another node. Absent otherwise.
+     */
+    node_pinned: z.boolean().optional(),
+    setup_retry: z
+      .object({
+        attempts: z.array(
+          z.object({ at: z.string(), reason: z.string(), node_id: z.string().nullable(), retry_at: z.string() }),
+        ),
+        next_at: z.string().nullable(),
       })
       .optional(),
     /**
@@ -468,6 +489,11 @@ export const RunPipelineStep = named(
     instruction: z.string(),
     /** Input name (a var, or `step.key` of an earlier step's output) → its value. */
     inputs: z.record(z.string(), z.string()),
+    /**
+     * A `research` step's dev run (VM-1905): the task type whose rules it follows (`task_types.research`: guards, path
+     * guard, filing). Absent = the run's mode's rules (a `test` step, and research-mode runs recorded before).
+     */
+    kind: z.enum(['research']).optional(),
   }),
 );
 export type RunPipelineStep = z.infer<typeof RunPipelineStep>;
@@ -684,8 +710,8 @@ export type RunCompactRequest = z.infer<typeof RunCompactRequest>;
 
 /**
  * `POST /projects/:id/chats` (SPEC §10, task 80): a manual chat — a free interactive session in the project, opened
- * with its first message. Without `provider`/`model`/`effort` the project's dev profile decides (model policy); a
- * provider other than the dev profile's takes `model_policy.providers.<provider>` unless `model` is given.
+ * with its first message. Without `provider`/`model`/`effort` the `models.chat` cell of the dev provider decides (model policy); a
+ * provider other than the dev profile's takes the `models.chat.<provider>` cell unless `model` is given.
  */
 export const ChatStart = named(
   'ChatStart',
@@ -989,8 +1015,17 @@ export type RunStats = z.infer<typeof RunStats>;
 export const RunStart = named(
   'RunStart',
   z.object({
-    /** A work mode, or a side mode (VM-112: `research`). */
-    mode: z.enum(SCHEDULED_MODES).optional(),
+    /**
+     * A work mode. Research and design are task types of dev runs (VM-1727): naming them is refused with a hint (VM-1905;
+     * runs recorded in those modes stay readable, {@link RunMode}).
+     */
+    mode: z
+      .enum(WORK_MODES, {
+        error: (iss) =>
+          (typeof iss.input === 'string' ? sideModeStartHint(iss.input) : null) ??
+          `mode must be one of ${WORK_MODES.join(', ')}`,
+      })
+      .optional(),
     node: z.string().optional(),
     task: z.string().optional(),
     /** A dev run in this open lane (key or ULID, SPEC §17.35); a task of an open lane implies its lane. */
@@ -1018,7 +1053,7 @@ export const RunPreview = named(
     provider: Provider,
     model: z.string(),
     effort: z.enum(EFFORTS),
-    /** Why this model (`mode profile`, a policy rule, a task override, the lane model). */
+    /** Why this model (`model table (dev, claude)`, a policy rule, a task override, the lane model). */
     model_reason: z.string(),
     node: z.object({ id: Ulid, name: z.string() }),
     /** The lane the run belongs to (dev runs of a lane task), null = the main stream. */
@@ -1059,6 +1094,19 @@ export const NextModeView = named(
     pause: PauseState.optional(),
     /** The stored work cycles (VM-1607): the filling one and the one a test pass verifies. */
     cycles: ProjectCycles.optional(),
+    /**
+     * `workflow.mode` direct (VM-1785): the project's current phase — dev, merge and test take turns and never overlap;
+     * `idle` = nothing runs and nothing is due. Absent in parallel mode.
+     */
+    phase: z
+      .object({
+        current: z.enum(['dev', 'merge', 'test', 'idle']),
+        /** When the current dev phase began (its first dev run's start); null outside a dev phase. */
+        dev_since: Timestamp.nullable(),
+        /** The dev phase's limit (`cycle.max_hours`): no new dev run starts after it, the merge and test phases follow. */
+        max_hours: z.number(),
+      })
+      .optional(),
     inputs: z
       .object({
         /** Actionable work per mode (`vibem next` would find a task). */
@@ -1082,15 +1130,13 @@ export const NextModeView = named(
         untested_since: Timestamp.nullable().optional(),
         ever_tested: z.boolean().optional(),
         /**
-         * The filling work cycle (VM-1606): `size`, `max_hours`, dev tasks `in_progress` and in `review`, `room` =
-         * size − both (≤ 0: full), when the oldest of those review tasks moved into review.
+         * The filling work cycle (VM-1606; its size went with VM-1786): `max_hours` (the longest direct-mode dev
+         * phase), dev tasks `in_progress` and in `review`, when the oldest of those review tasks moved into review.
          */
         cycle: z.object({
-          size: z.int(),
           max_hours: z.number(),
           in_progress: z.int().min(0),
           review: z.int().min(0),
-          room: z.int(),
           oldest_review_at: Timestamp.nullable(),
         }),
       })

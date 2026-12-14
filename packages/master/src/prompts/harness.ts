@@ -36,6 +36,10 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   \`vibem inbox answer <id> <option> -m "<why>"\`; \`--help\` on any group lists its commands.
 - No curl to the API, no python/node parsing of \`--json\` (\`--field <name>\` prints one raw value, \`--fields a,b\`
   several), no sleep loops (\`vibem run wait\`, \`vibem node wait\`, \`vibem job wait\`, \`vibem artifact wait\`).
+- Provider and repo reads (no curl to a provider's API, no clone for one file): \`vibem ci jobs <run>\`,
+  \`vibem ci checks <ref>\`, \`vibem ci logs\`, \`vibem repo rulesets\`, \`vibem repo cat <repo> <ref>:<path>\`,
+  \`vibem repo heads <repo>\`; add to a task: \`vibem task set <KEY> --append-description @f\` (or \`--append-acc\`);
+  a run's step: \`vibem run wait <id> --step merge\`.
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
@@ -74,9 +78,9 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   your workspace: \`vibem repo clone <name>\` (read-only). \`git fetch\` sees branches runs pushed after you started:
   read a run's work there (\`origin/vibem/run-<id>\`), not from artifacts.
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
-- **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
+- **Owner-only settings and calls** (\`workflow.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
-  Otherwise propose the call as \`owner_action\` (\`{title, method, path, body, what, why, risk, diff}\`).
+  Otherwise make the call with \`--why <text>\`: the refusal becomes an \`owner_action\` card; Apply sends the result.
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -157,6 +161,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'c68e710605373d131b1fef1c8c3f86eaf5b64bc1ce368306330947912faa049a', // task VM-1606 (cycle_full ends the run; no per-run task cap)
     '5e4061b7679da95193e62dc8d341b30efa746a47e857b6344d9c2334d7a439a0', // task VM-1644 (new tasks carry --paths)
     'c7d6b8e0e9fd83dff8d8b3978da2c88fcf2ac65bd65dcbdfc32b8c9bc71d9fbd', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
+    '79df8b353e45a7c6a6cccf5a734657796d9e4310ed816e3dae9f3d9340f9ec5c', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    'ec0626e05982b6bcec3be391fd3a00ca8da75b74233616ba12af827ea99fd6c0', // task VM-1777 (before/after screenshots of UI diffs)
+    '2f3200dbacfeceea8299d6db9467fd99ca7931535ad96847a7e128ca4b566c04', // VM-1895 (vibem next --start, a refused start: take another task)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -193,6 +200,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'e79a6cd836091719675e552a917f5d44354bd48652b29bc7da510e5c548bb218', // task VM-1602 (verification levels; projects without a web UI skip browser checks)
     '25aa436ed3b970d0faa16e83255e4621058ddb81e5dd7fd49da113a3592c1afb', // task VM-1606 (a test pass verifies its work cycle)
     '8ddd651280281db515e14da1d5eedf6347dfaf2ba3b8003a95767e6fecd071e2', // task VM-1662 (owner checks need run evidence: --verified-in, --evidence, --left)
+    '07fc5d78fbe1e3dbeb4a5d7697e0d69c0a062912ef6f455e881cf31585685875', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    '2358cd9922c4c44be583e3aaad97d3d6da582494733a694660e5b9d2e4e83d68', // task VM-1786 (a test pass verifies at most 20 tasks)
+    '2f89128be817423edd5a67b289bcdc3006e7fdaa7a6e943c1e465ed66a70a68e', // task VM-1777 (test runs add their own after shots of UI tasks)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -222,6 +232,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'cca8ba1fb71d9af07f3ba5a10d29630b5debbab42ad400dc9f9b4681f4bba480', // task VM-1074 (read an item's or task's state before asking the owner)
     'a1a8952de178eda41e8f184c37825f0e158c2da2ba3b063529a62bf4a4d90b71', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '84548e944a99d9be470adae19b481e613b9149dc818594a64a768acb63221365', // task VM-1310 (secret-scan: allow marker on fake test values)
+    'c0c0a9a3e616c64b330f986e45668cd0b55825d97365219f4031b701cdbf3962', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -244,6 +255,8 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '9e79541f3287145e1763579ede7f71438dca16a491dbe6cb4fdd0e2d1233be8f', // task VM-1310 (secret-scan: allow marker on fake test values)
     'eb6baa10b180df247a904e6204076a202404bcfbc48c80929bef448fbcb25c18', // task VM-1617 (code a task asks for: file dev tasks)
     '1093b5262d0858d0cc41edbef2b1521b8c602dcf1739888261b829d12c288c05', // task VM-1656 (commit the proposal before filing its follow-ups)
+    '703da8b05d359aef3ae79b9c1458e3c5e0b0141cb71306a6baa598ac30971951', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    '1ea8e277d8bfbc8ed2c12c20e0f14d1ef4ac9cf697d3f2e3bd84a30a1cd87aa0', // task VM-1840 (task_types.research.guards; the dev builder options apply)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -267,6 +280,8 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '06dd9e42f064a61e2a8565269153328bcbb3b2de3feb7ee56e9349829d548180', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '9f061c78fe181253418288ea4679cf54a8d88ed24711a49fab684024e2a15417', // task VM-1310 (secret-scan: allow marker on fake test values)
     '3839a71aa920295aa319fe893d4c1ee1292de513b5b8fc2d544a3507eae443fc', // task VM-1617 (code a task asks for: file dev tasks)
+    'e21707fda720e20eb6f717558c5ad4ae9b4315f28ba069b15fc4ce980ca86e43', // task VM-1766 (--priority 1, not high; test rules name 1/2/3)
+    '55bcc2829e9e67f64d71299a83fd20dbd2aa3c1baf4f8583f05fa7efa2f0e307', // task VM-1840 (the dev builder options apply)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',
@@ -295,6 +310,9 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2a40040452747506cbf3c735eca35442b6039d7440ae65de7ceef32c1b21b3dc', // task VM-1003 (tables and charts)
     '838c9558090def9ea4c5bdefb013790f9b916d361e42e8b360848c0186869f41', // task VM-992 (deploys and commands on servers are pipelines)
     '637699a1db24c7e222710b08858bda3536edba1e54a3ec92c7f12455af70b2d2', // task VM-1413 (follow-up ls and rm)
+    'ee7d1ed68711101926bc28152ae1c0879087f94a2455339dcda722d201cc23bf', // task VM-1767 (owner-only refusals become cards)
+    '7b947ff80a6b1687e7cc3b9451116b0da53e04ade416f458768374bd1be511b0', // VM-1723 (owner-only workflow.*)
+    'f9092dc501fc5bfb598ec4fa7561fa2a6e934befb5dab952382aa466e8b3122d', // VM-1769 (provider reads, repo cat/heads, appends, run steps: no curl)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

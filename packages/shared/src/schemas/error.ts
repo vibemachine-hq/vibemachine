@@ -34,8 +34,9 @@ export const ERROR_CODES = [
   'confirmation_rejected',
   'confirmation_invalid',
   /**
-   * A dev run asked for a task that is not its own while the work cycle has no room (409, task VM-1606):
-   * `details {size, room, in_progress, review, alias, threshold}`; finish the current task, hand it over and end the run.
+   * A dev run asked for a task that is not its own after the dev phase of `workflow.mode` direct reached
+   * `cycle.max_hours` (409, tasks VM-1606, VM-1786): `details {hours, max_hours}`; finish the current task, hand it
+   * over and end the run.
    */
   'cycle_full',
   /**
@@ -78,6 +79,11 @@ export const ERROR_CODES = [
    */
   'browser_check_missing',
   /**
+   * A test run verified a task with extra verification checks (409, task VM-1746) whose handoff does not report each
+   * one: `details {task, missing[]}`. Report every check in the handoff (done, or not possible and why) first.
+   */
+  'verification_unreported',
+  /**
    * A dev run's review with `integrate` (409, task VM-1603): a named commit does not merge cleanly into its merge
    * branch. `details {repo, files, conflicts[{repo, files}], integration[]}`; the task stays in progress: merge the
    * merge branch into the run branch, resolve, test, commit, push and review again (merged repos are kept).
@@ -111,6 +117,12 @@ export const ERROR_CODES = [
    * approves it.
    */
   'untrusted_needs_approval',
+  /**
+   * A run acted on a task another active run holds (409, task VM-1772): start, review, release or handoff of work
+   * another run started, verify or reject of a review task another test run took. `details {reason, run_id, mode,
+   * action, status}`; leave the task and take the next one with `vibem next`.
+   */
+  'taken_by_run',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

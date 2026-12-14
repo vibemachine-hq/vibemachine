@@ -925,6 +925,47 @@ describe('GitHubProvider (VM-16)', () => {
       expect(s.calls.at(-1)!.path).toBe('/repos/octo/shop/actions/runs/11/jobs?filter=latest&per_page=100');
     });
 
+    it('rulesets reads each ruleset with its rules; --branch keeps those GitHub applies to it; 403 → the permission (VM-1769)', async () => {
+      const detail = (id: number, name: string) => ({
+        id,
+        name,
+        target: 'branch',
+        enforcement: 'active',
+        source_type: id === 2 ? 'Organization' : 'Repository',
+        source: id === 2 ? 'octo' : 'octo/shop',
+        conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+        rules: [{ type: 'deletion' }, { type: 'pull_request', parameters: { required_approving_review_count: 1 } }],
+        bypass_actors: [{ actor_id: 5, actor_type: 'RepositoryRole', bypass_mode: 'always' }],
+      });
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/rulesets': () => [200, [{ id: 1 }, { id: 2 }]],
+        'GET /repos/octo/shop/rulesets/1': () => [200, detail(1, 'main')],
+        'GET /repos/octo/shop/rulesets/2': () => [200, detail(2, 'org')],
+        'GET /repos/octo/shop/rules/branches/develop': () => [200, [{ type: 'deletion', ruleset_id: 2 }]],
+      });
+      const all = await provider(s.fetchFn).rulesets('shop');
+      expect(all[0]).toEqual({
+        id: '1',
+        name: 'main',
+        target: 'branch',
+        enforcement: 'active',
+        source: 'Repository octo/shop',
+        include: ['~DEFAULT_BRANCH'],
+        exclude: [],
+        rules: [{ type: 'deletion' }, { type: 'pull_request', parameters: { required_approving_review_count: 1 } }],
+        bypass: ['RepositoryRole 5 (always)'],
+      });
+      expect(all.map((r) => r.id)).toEqual(['1', '2']);
+      expect(s.calls.find((c) => c.path.startsWith('/repos/octo/shop/rulesets?'))!.path).toBe(
+        '/repos/octo/shop/rulesets?includes_parents=true&per_page=100',
+      );
+      const dev = await provider(s.fetchFn).rulesets('shop', { branch: 'develop' });
+      expect(dev.map((r) => r.name)).toEqual(['org']);
+      const denied = scripted({ ...me, 'GET /repos/octo/shop/rulesets': () => [403, { message: 'no' }] });
+      await expect(provider(denied.fetchFn).rulesets('shop')).rejects.toThrow(/Administration: Read/);
+    });
+
     it('ciJobLog follows the redirect to the log without the token; none → null; refused → the permission', async () => {
       const calls: { url: string; auth: string | undefined; redirect: string | undefined }[] = [];
       const fetchFn: FetchLike = async (url, init) => {
@@ -1060,12 +1101,17 @@ describe('GitHubProvider (VM-16)', () => {
 
     it('mergeBranch with sha merges the tested commit, not the moved tip; recentCommits lists the branch (VM-1405)', async () => {
       const TESTED = '3333333333333333333333333333333333333333';
+      const FOREIGN = '4'.repeat(40);
       const s = scripted({
         ...me,
         'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: MAIN } }],
         'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
         [`GET /repos/octo/app/commits/${TESTED.slice(0, 12)}`]: () => [200, { sha: TESTED }],
         [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'ahead', ahead_by: 2, files: [] }],
+        // VM-1788: the tip is ahead of a commit of the branch; another branch's commit has diverged from it.
+        [`GET /repos/octo/app/compare/${TESTED}...tip9`]: () => [200, { status: 'ahead', ahead_by: 1, files: [] }],
+        [`GET /repos/octo/app/commits/${FOREIGN}`]: () => [200, { sha: FOREIGN }],
+        [`GET /repos/octo/app/compare/${FOREIGN}...tip9`]: () => [200, { status: 'diverged', ahead_by: 1, files: [] }],
         'PATCH /repos/octo/app/git/refs/heads/main': () => [200, { object: { sha: TESTED } }],
         'GET /repos/octo/app/commits': () => [200, [{ sha: 'tip9' }, { sha: TESTED }]],
       });
@@ -1087,6 +1133,7 @@ describe('GitHubProvider (VM-16)', () => {
         'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
         [`GET /repos/octo/app/commits/${TESTED}`]: () => [200, { sha: TESTED }],
         [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'diverged', ahead_by: 2, files: [] }],
+        [`GET /repos/octo/app/compare/${TESTED}...tip9`]: () => [200, { status: 'ahead', ahead_by: 1, files: [] }],
         'POST /repos/octo/app/merges': () => [201, { sha: 'merge9' }],
       });
       expect(
@@ -1109,6 +1156,13 @@ describe('GitHubProvider (VM-16)', () => {
       expect(
         await gh.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: 'f'.repeat(40) }),
       ).toEqual({ status: 'missing', message: `commit ${'f'.repeat(40)} not found in app` });
+      // VM-1788: a commit that is not on the branch (another branch's) is refused; the ref does not move.
+      const patches = s.calls.filter((c) => c.method === 'PATCH').length;
+      expect(await gh.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: FOREIGN })).toEqual({
+        status: 'missing',
+        message: `commit ${FOREIGN} is not on branch develop of app: only a commit of the branch is merged`,
+      });
+      expect(s.calls.filter((c) => c.method !== 'GET').length).toBe(patches);
     });
 
     it('createTag: an annotated tag object, then the ref; lightweight without a message; never moved', async () => {
@@ -1158,6 +1212,26 @@ describe('GitHubProvider (VM-16)', () => {
         status: 'missing',
         message: 'ref gone not found in app',
       });
+    });
+
+    it('tagsAt: lightweight tags at the commit and annotated ones dereferenced, sorted (VM-1846)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/matching-refs/tags': () => [
+          200,
+          [
+            { ref: 'refs/tags/0.5.1-nightly.20261213', object: { sha: MAIN, type: 'commit' } },
+            { ref: 'refs/tags/0.5.1-nightly.20261212', object: { sha: 'f'.repeat(40), type: 'commit' } },
+            { ref: 'refs/tags/v0.5.0', object: { sha: TAGOBJ, type: 'tag' } },
+          ],
+        ],
+        [`GET /repos/octo/app/git/tags/${TAGOBJ}`]: () => [200, { object: { sha: MAIN, type: 'commit' } }],
+      });
+      expect(await provider(s.fetchFn).tagsAt('app', MAIN)).toEqual(['0.5.1-nightly.20261213', 'v0.5.0']);
+      expect(s.calls.find((c) => c.path.includes('matching-refs'))!.path).toBe(
+        '/repos/octo/app/git/matching-refs/tags?per_page=100&page=1',
+      );
+      expect(await provider(s.fetchFn).tagsAt('app', 'e'.repeat(40))).toEqual([]);
     });
 
     it("createTag: a ruleset refusing the tag is an error with GitHub's message", async () => {

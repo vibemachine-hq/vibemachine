@@ -4,8 +4,9 @@
  * becomes a merge task) become a diagnosis: the facts (run, mode,
  * status, reason, tasks, node, the last steps of the system log, the merge) go to the project controller — to the
  * global controller when the failure is the platform's (a lost run, a failed controller, a placement, dispatch, image
- * or container step) — which classifies it (flaky → retry once, platform bug → file it, task problem → reopen it with
- * a note, config → propose a fix to the owner, else none) and reports the outcome with `vibem diagnosis done`. The
+ * or container step) — which classifies it (flaky → retry once, task problem → reopen it with a note, config → propose
+ * a fix to the owner, a platform-level cause → report the facts to the owner, else none; VM-1733: no instruction to file
+ * VibeMachine bugs, `bug` stays for a controller with its own bug-filing skill) and reports the outcome with `vibem diagnosis done`. The
  * owner gets one notice line per cause: the outcome, or the facts when the controller is not asked.
  *
  * `failures.auto_diagnose`: `act` (default) as above · `notify` the owner gets the facts as a notice, no controller
@@ -47,10 +48,11 @@ const PLATFORM_STEPS = new Set(['placement', 'dispatch', 'secrets', 'tools', 'im
 
 export const OUTCOME_LABELS: Record<NonNullable<Diagnosis['outcome']>, string> = {
   retry: 'retried',
-  bug: 'bug filed',
   reopen: 'task reopened',
   fix: 'fix proposed',
+  report: 'reported to the owner',
   none: 'nothing to do',
+  bug: 'bug filed',
 };
 
 export interface DiagnosisServiceOptions {
@@ -469,12 +471,12 @@ export function requestMessage(d: Diagnosis, project: Project): string {
       ? 'Diagnose it: read the job (`vibem job show <job>`, `vibem job logs <job>`, the one before it) and classify the cause:'
       : 'Diagnose it: read the run (`vibem run show <run>`, `vibem run log <run>`, its tasks) and classify the cause:',
     '- flaky or transient (a test that passes alone, a lost connection, a busy node) → retry it once;',
-    '- a platform or code bug → file it (`vibem task add "<title>" --type bug -d "<steps, run, log>"`);',
     "- the task's own problem (unclear acceptance, wrong approach) → reopen the task with a note;",
     '- configuration (limits, image, credentials, settings) → propose the fix to the owner (an owner action);',
+    '- a platform-level cause (VibeMachine itself, the node, the runtime) → report it: the cause and the facts for the owner;',
     '- already handled or nothing to do → none.',
-    'Repeats of the same cause within a day are grouped into this diagnosis: do not file them twice.',
-    `Then report it, one line for the owner: \`vibem diagnosis done ${d.id} --outcome retry|bug|reopen|fix|none ` +
+    'Repeats of the same cause within a day are grouped into this diagnosis: do not handle them twice.',
+    `Then report it, one line for the owner: \`vibem diagnosis done ${d.id} --outcome retry|reopen|fix|report|none ` +
       '-m "<cause and what you did>" [--ref <task key>]`.',
   ].join('\n');
 }

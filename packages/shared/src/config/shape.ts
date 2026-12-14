@@ -42,56 +42,103 @@ export const CONFIG_SHAPE: ConfigShape = {
   "modes": {
     "dev": {
       "provider": true,
-      "model": true,
-      "effort": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "test": {
       "provider": true,
-      "model": true,
-      "effort": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "merge": {
       "provider": true,
-      "model": true,
-      "effort": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
+    }
+  },
+  "models": {
+    "dev": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
     },
+    "test": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "merge": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "controller": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    },
+    "chat": {
+      "claude": {
+        "model": true,
+        "effort": true
+      },
+      "codex": {
+        "model": true,
+        "effort": true
+      }
+    }
+  },
+  "task_types": {
     "research": {
-      "provider": true,
-      "model": true,
-      "effort": true,
-      "max_run_minutes": true,
-      "finish_timeout_minutes": true,
-      "enabled": true,
-      "concurrency": true,
+      "write_paths": true,
       "max_tasks": true,
-      "task_types": true,
-      "write_paths": true
+      "guards": {
+        "api_calls": true,
+        "tasks_created": true,
+        "inbox_items": true,
+        "prompt_edits": true,
+        "memory_entries": true,
+        "self_raise_max": true
+      }
     },
     "design": {
-      "provider": true,
-      "model": true,
-      "effort": true,
-      "max_run_minutes": true,
-      "finish_timeout_minutes": true,
-      "enabled": true,
-      "concurrency": true,
-      "max_tasks": true,
-      "task_types": true,
       "write_paths": true,
+      "max_tasks": true,
+      "guards": {
+        "api_calls": true,
+        "tasks_created": true,
+        "inbox_items": true,
+        "prompt_edits": true,
+        "memory_entries": true,
+        "self_raise_max": true
+      },
       "approval": true,
+      "concurrency": true,
       "variants": true
     }
   },
   "controller": {
-    "provider": true,
-    "model": true,
-    "effort": true
+    "provider": true
   },
   "context_limits": {
     "dev": {
@@ -103,14 +150,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "critical": true
     },
     "merge": {
-      "warn": true,
-      "critical": true
-    },
-    "research": {
-      "warn": true,
-      "critical": true
-    },
-    "design": {
       "warn": true,
       "critical": true
     },
@@ -128,7 +167,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "cycle": {
-    "size": true,
     "max_hours": true
   },
   "require_test_verification": true,
@@ -160,13 +198,6 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "limits": {
     "on_limit": true,
-    "fallback": {
-      "dev": true,
-      "test": true,
-      "merge": true,
-      "research": true,
-      "design": true
-    },
     "wait": {
       "max_hours": true,
       "then": true
@@ -179,8 +210,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "merge": true,
       "controller": true,
       "chat": true,
-      "research": true,
-      "design": true,
       "global_controller": true
     },
     "reserved_accounts": true
@@ -190,13 +219,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "per_run_usd": true
   },
   "model_policy": {
-    "rules": true,
-    "providers": {
-      "*": {
-        "model": true,
-        "effort": true
-      }
-    }
+    "rules": true
   },
   "placement": {
     "dev": {
@@ -216,22 +239,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       }
     },
     "merge": {
-      "require": {
-        "*": true
-      },
-      "prefer": {
-        "*": true
-      }
-    },
-    "research": {
-      "require": {
-        "*": true
-      },
-      "prefer": {
-        "*": true
-      }
-    },
-    "design": {
       "require": {
         "*": true
       },
@@ -274,16 +281,12 @@ export const CONFIG_SHAPE: ConfigShape = {
   "run_as": {
     "dev": true,
     "test": true,
-    "merge": true,
-    "research": true,
-    "design": true
+    "merge": true
   },
   "runtime": {
     "dev": true,
     "test": true,
-    "merge": true,
-    "research": true,
-    "design": true
+    "merge": true
   },
   "host_setup": true,
   "host_root_setup": true,
@@ -305,14 +308,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "allow": true
     },
     "merge": {
-      "policy": true,
-      "allow": true
-    },
-    "research": {
-      "policy": true,
-      "allow": true
-    },
-    "design": {
       "policy": true,
       "allow": true
     }
@@ -352,29 +347,21 @@ export const CONFIG_SHAPE: ConfigShape = {
     "channel": true,
     "shared": true,
     "project": true,
-    "pins": {
-      "*": true
-    },
-    "catalog": true,
-    "agent_policy": true
+    "catalog": true
   },
   "mcp": {
     "dev": true,
     "test": true,
     "merge": true,
     "controller": true,
-    "chat": true,
-    "research": true,
-    "design": true
+    "chat": true
   },
   "skills": {
     "dev": true,
     "test": true,
     "merge": true,
     "controller": true,
-    "chat": true,
-    "research": true,
-    "design": true
+    "chat": true
   },
   "vibem_mcp": {
     "tools": {
@@ -383,8 +370,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "merge": true,
       "controller": true,
       "chat": true,
-      "research": true,
-      "design": true,
       "global_controller": true
     }
   },
@@ -406,34 +391,22 @@ export const CONFIG_SHAPE: ConfigShape = {
     "code_search_tokens": true
   },
   "prompt_builder": {
-    "extra": true,
     "dev": {
       "verification": true,
       "ui_checks": true,
       "subagents": true,
-      "forbid": true,
-      "extra": true
+      "forbid": true
     },
     "test": {
       "verification": true,
       "may_write_tests": true,
       "focus": true,
-      "forbid": true,
-      "extra": true
+      "forbid": true
     },
     "merge": {
       "max_tasks": true,
       "ask_owner": true,
-      "forbid": true,
-      "extra": true
-    },
-    "research": {
-      "forbid": true,
-      "extra": true
-    },
-    "design": {
-      "forbid": true,
-      "extra": true
+      "forbid": true
     }
   },
   "ui": {
@@ -478,15 +451,14 @@ export const CONFIG_SHAPE: ConfigShape = {
       "assumption": true
     },
     "assumption_cards": true,
+    "owner_checks": true,
     "pause_in_quiet_hours": true,
     "stale": true,
     "stale_resolve_minutes": true
   },
   "notifications": {
-    "channels": true,
     "urgent_bypass_quiet": true,
-    "allow_approvals": true,
-    "allow_approvals_channels": {
+    "approvals": {
       "webpush": true,
       "ntfy": true,
       "telegram": true,
@@ -546,10 +518,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     "health_minutes": true,
     "poll_seconds": true,
     "secret_cache_seconds": true,
-    "smoke_spend_cap_usd": {
-      "gemini": true,
-      "openrouter": true
-    },
     "roles": {
       "repo_host": true,
       "registry": true,
@@ -700,10 +668,10 @@ export const CONFIG_SHAPE: ConfigShape = {
       "*": true
     }
   },
-  "parallel": {
-    "dev_runs": true,
-    "tests": true,
-    "test_sessions": true
+  "workflow": {
+    "mode": true,
+    "max_dev_runs": true,
+    "max_merge_test_runs": true
   },
   "cluster": {
     "max_parallel_runs": true,
@@ -737,22 +705,6 @@ export const CONFIG_SHAPE: ConfigShape = {
         "self_raise_max": true
       },
       "merge": {
-        "api_calls": true,
-        "tasks_created": true,
-        "inbox_items": true,
-        "prompt_edits": true,
-        "memory_entries": true,
-        "self_raise_max": true
-      },
-      "research": {
-        "api_calls": true,
-        "tasks_created": true,
-        "inbox_items": true,
-        "prompt_edits": true,
-        "memory_entries": true,
-        "self_raise_max": true
-      },
-      "design": {
         "api_calls": true,
         "tasks_created": true,
         "inbox_items": true,

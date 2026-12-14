@@ -143,12 +143,12 @@ describe('config as code', () => {
     const before = db.repos.projects.get(project.id)!.version;
     push((doc) => {
       (doc.config as any).prompt_builder.dev.verification = 'targeted';
-      (doc.config as any).prompt_builder.dev.extra = 'Keep the changelog current.';
+      (doc.config as any).prompt_builder.dev.subagents = 2;
     });
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'ok', action: 'applied' });
     const cfg = await config();
-    expect(cfg.prompt_builder.dev).toEqual({ verification: 'targeted', extra: 'Keep the changelog current.' });
+    expect(cfg.prompt_builder.dev).toEqual({ verification: 'targeted', subagents: 2 });
     expect(cfg.config_sync).toEqual({ enabled: true });
     expect(db.repos.projects.get(project.id)!.version).toBeGreaterThan(before);
     const history = await call<{ items: { actor: string }[] }>('GET', `/history?entity=project&id=shop`);
@@ -159,7 +159,7 @@ describe('config as code', () => {
     expect(events.find((e) => e.type === 'config.synced' && (e.data as any).direction === 'from_git')).toBeTruthy();
     // Removing a key in the file removes the override.
     push((doc) => {
-      delete (doc.config as any).prompt_builder.dev.extra;
+      delete (doc.config as any).prompt_builder.dev.subagents;
     });
     expect((await sync()).body.action).toBe('applied');
     expect((await config()).prompt_builder.dev).toEqual({ verification: 'targeted' });

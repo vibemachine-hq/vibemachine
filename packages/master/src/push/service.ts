@@ -23,6 +23,7 @@ import {
   type PushSubscribeRequest,
   type PushSubscription,
   type Run,
+  notifyChannelsOn,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { answerable, type AnswerLinks } from './answer-links.js';
@@ -293,10 +294,9 @@ export class PushService {
     return this.settings().notifications;
   }
 
-  /** Whether an event kind goes to Web Push (`notifications.channels` and `.routes`). */
+  /** Whether an event kind goes to a channel (its row of the notification table `notifications.routes`, VM-1734). */
   routed(kind: NotifyEvent, channel: string = 'webpush'): boolean {
-    const n = this.routes();
-    return n.channels.includes(channel) && (n.routes[kind] ?? []).includes(channel);
+    return (this.routes().routes[kind] ?? []).includes(channel);
   }
 
   /** The Telegram channel (task 88), set by the app once the inbox can answer. */
@@ -357,11 +357,11 @@ export class PushService {
     };
   }
 
-  /** Added notify integrations (VM-1352) that are enabled in `channels` and pass `pick`, deliverable now. */
+  /** Added notify integrations (VM-1352) the notification table names that pass `pick`, deliverable now. */
   private integrationTargets(pick: (name: string) => boolean): string[] {
     const channel = this.integrations;
     if (!channel) return [];
-    return this.routes().channels.filter(
+    return notifyChannelsOn(this.routes()).filter(
       (name) => IntegrationChannel.isIntegration(name) && pick(name) && channel.configured(name),
     );
   }
@@ -411,6 +411,8 @@ export class PushService {
         if (item.type === 'digest') return null;
         // A notice (task VM-882) is information nobody answers: it shows in the inbox, it does not push.
         if (item.type === 'notice') return null;
+        // An owner check the controller does (task VM-1761) pushes only when the controller hands it back.
+        if (item.type === 'owner_task' && item.handled_by) return null;
         // Health items push on their own (owner decision 2026-11-29, VM-166) through their own route
         // `notifications.routes.health` (task VM-145); low-urgency ones route like non-blocking questions.
         // Agent decisions (task VM-97) have their own route `inbox_assumption` (no channel by default).

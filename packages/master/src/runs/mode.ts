@@ -1,18 +1,19 @@
 /**
- * Mode choice at run start (SPEC §6.2; mode choice v2 since VM-1606, proposal VM-1592 §4.5): `merge` when a merge task
- * is actionable → the owner's forced mode (`vibem run start --mode …`, once) → `test` when a work cycle is ready to
- * test: full (`cycle.size` tasks in progress or review) with nothing in progress, closed early because its oldest
- * review task waited `cycle.max_hours`, or no dev work left → `dev` while the cycle has room and a dev task is
- * actionable → nothing. The cycle is computed from task states (`tasks/review-gate.ts`); nothing extra is stored.
- * Tasks in review that no test run can take (VM-1540: behind a merge held for the owner's review, unmerged, waiting
- * for a dependency) make no test due: the choice says why test waits instead. A pending pre-merge gate (VM-1706, a
- * hold task of `merge.pre_gate`) makes a test due right after merges: its branches and review tasks wait for it.
+ * Mode choice at run start (SPEC §6.2) by `workflow.mode` (VM-1723):
+ * - direct ({@link directChoice}, VM-1785): dev, then merge, then test, then the next dev phase; phases never overlap.
+ *   The phase is read from the project's runs; nothing extra is stored.
+ * - parallel ({@link parallelChoice}, VM-1786): no phases — the scheduler starts every mode as soon as its work is
+ *   ready; the choice is what a start without a mode takes.
+ * Both keep the forced-mode rule of {@link chooseMode} (a waiting merge task still goes first). Tasks in review that no
+ * test run can take (VM-1540: behind a merge held for the owner's review, unmerged, waiting for a dependency) make no
+ * test due: the choice says why test waits instead. A pending pre-merge gate (VM-1706, a hold task of
+ * `merge.pre_gate`) makes a test due right after merges. The work cycle size went with VM-1786.
  */
 import { type Config, type NextModeView, type ScheduledMode, type WorkMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
-import { cycleState, isMergeHold, type CycleState } from '../tasks/review-gate.js';
+import { cycleState, devPhaseStart, isMergeHold, type CycleState } from '../tasks/review-gate.js';
 import { projectCycles } from '../tasks/cycles.js';
 import { gateHoldRun } from './merge.js';
 
@@ -42,9 +43,12 @@ export interface ModeInput {
   /** When the oldest of those dev runs ended: the age of the oldest untested work (VM-771); null without one. */
   untestedSince: string | null;
   now: number;
-  /** The filling work cycle (VM-1606). */
+  /** The filling work cycle (VM-1606), shown by the next-mode view. */
   cycle: CycleState;
 }
+
+/** A direct-mode phase (VM-1785). */
+export type DirectPhase = NonNullable<NextModeView['phase']>;
 
 export interface ModeChoice<M extends ScheduledMode = WorkMode> {
   /** A work mode; a side mode only for an explicit or task-implied start (`ModeChoice<ScheduledMode>`, VM-112). */
@@ -53,60 +57,146 @@ export interface ModeChoice<M extends ScheduledMode = WorkMode> {
   reason: string;
   /** The inputs of the choice (`GET /projects/:id/next-mode`). */
   inputs?: NextModeView['inputs'];
+  /** `workflow.mode` direct (VM-1785): the current phase. */
+  phase?: DirectPhase;
 }
 
-/** The pure rule table of SPEC §6.2. */
+/** The project's runs as {@link directChoice} reads them. */
+export interface DirectRuns {
+  /** Active (queued, starting, running) work runs per mode. */
+  active: { dev: number; merge: number; test: number };
+  /** Mode of the work run started last (active or ended); null before the first. */
+  last: WorkMode | null;
+  /** Start of the current dev phase: the first dev run started after the last merge or test run; null without one. */
+  devSince: string | null;
+}
+
+/**
+ * The direct-mode rule (VM-1785, SPEC §6.2): dev, merge and test take turns and never overlap.
+ * - A test or merge run is active: that phase runs alone (more test sessions are the scheduler's, nothing else starts).
+ * - Dev runs are active: the dev phase. More dev runs (lanes) start while dev work is left and the phase is younger than
+ *   `cycle.max_hours`; after that it waits for its runs.
+ * - Nothing active: merge work first (leftovers the review handoff could not merge), then a pending pre-merge gate;
+ *   after a dev phase that ended (no dev task left or `max_hours` reached) or after a merge phase the test phase; else
+ *   dev, else test when only verification is left. A test phase is one batch of test runs: the next dev phase follows.
+ */
+export function directChoice(
+  i: Pick<ModeInput, 'forced' | 'merge' | 'dev' | 'test' | 'preGates' | 'testHeld' | 'now'>,
+  runs: DirectRuns,
+  maxHours: number,
+): ModeChoice {
+  const at = (current: DirectPhase['current'], devSince: string | null = null): DirectPhase => ({
+    current,
+    dev_since: devSince,
+    max_hours: maxHours,
+  });
+  const choice = (mode: WorkMode | null, reason: string, phase: DirectPhase): ModeChoice => ({ mode, reason, phase });
+  const forced = i.forced ? chooseMode({ ...emptyInput(i.now), ...i, cycle: EMPTY_CYCLE }) : null;
+  const hours = runs.devSince ? (i.now - Date.parse(runs.devSince)) / 3_600_000 : 0;
+  const expired = runs.devSince !== null && hours >= maxHours;
+  const { active } = runs;
+  if (active.test > 0) {
+    const phase = at('test');
+    return forced ? { ...forced, phase } : choice(null, `test phase: ${plural(active.test, 'test run')} active`, phase);
+  }
+  if (active.merge > 0) {
+    const phase = at('merge');
+    return forced
+      ? { ...forced, phase }
+      : choice(null, `merge phase: ${plural(active.merge, 'merge run')} active, then the test phase`, phase);
+  }
+  if (active.dev > 0) {
+    const phase = at('dev', runs.devSince);
+    if (forced) return { ...forced, phase };
+    if (expired) {
+      return choice(
+        null,
+        `dev phase closed after ${Math.floor(hours)} h (max ${maxHours} h): waits for ${plural(active.dev, 'dev run')}, then merge and test`,
+        phase,
+      );
+    }
+    if (i.dev) return choice('dev', 'dev phase: more dev work', phase);
+    return choice(null, `dev phase: waiting for ${plural(active.dev, 'dev run')}, then merge and test`, phase);
+  }
+  if (forced) return { ...forced, phase: at(forced.mode ?? 'idle', forced.mode === 'dev' ? runs.devSince : null) };
+  const testOk = i.test && !i.testHeld;
+  const held = i.test || !i.testHeld ? '' : `; test waits: ${i.testHeld}`;
+  if (i.merge) return choice('merge', 'merge phase: a merge task is waiting', at('merge'));
+  if ((i.preGates ?? 0) > 0) {
+    return choice('test', `test phase: ${plural(i.preGates!, 'pre-merge gate')} waiting (held merges)`, at('test'));
+  }
+  if (testOk && runs.last === 'merge') return choice('test', 'test phase: after the merge phase', at('test'));
+  if (testOk && runs.last === 'dev' && (!i.dev || expired)) {
+    const why = i.dev ? `the dev phase reached ${maxHours} h` : 'no dev task left';
+    return choice('test', `test phase: ${why}`, at('test'));
+  }
+  if (i.dev) {
+    const continues = runs.last === 'dev' && runs.devSince !== null;
+    return choice(
+      'dev',
+      continues
+        ? `dev phase: next dev task (since ${Math.floor(hours)} h, max ${maxHours} h)`
+        : 'dev phase: dev task ready',
+      at('dev', continues ? runs.devSince : null),
+    );
+  }
+  if (testOk) return choice('test', 'test phase: no dev task, tasks to verify', at('test'));
+  return choice(null, `no work in any mode${held}`, at('idle'));
+}
+
+const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+const EMPTY_CYCLE: CycleState = { max_hours: 1, in_progress: 0, review: 0, oldest_review_at: null };
+const emptyInput = (now: number): Omit<ModeInput, 'cycle'> => ({
+  forced: null,
+  merge: false,
+  dev: false,
+  test: false,
+  review: 0,
+  devRunsSinceTest: 0,
+  lastTestAt: null,
+  untestedSince: null,
+  now,
+});
+
+/** The project's runs for {@link directChoice} (runs listed newest first). */
+export function directRuns(repos: Pick<Repositories, 'runs'>, projectId: string): DirectRuns {
+  const work = repos.runs
+    .list({ project_id: projectId })
+    .filter((r) => r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test');
+  const active = { dev: 0, merge: 0, test: 0 };
+  for (const r of work) {
+    if (r.status === 'queued' || r.status === 'starting' || r.status === 'running') active[r.mode as WorkMode] += 1;
+  }
+  return { active, last: (work[0]?.mode as WorkMode | undefined) ?? null, devSince: devPhaseStart(work) };
+}
+
+/**
+ * The `workflow.mode` parallel rule (VM-1786, SPEC §6.2): no phases and no cycle — merge, test and dev runs run at
+ * once, each as soon as its work is ready (the scheduler plans every mode up to its limit from the inputs). The chosen
+ * mode is the one a start without a mode takes: a forced mode (a waiting merge still first, as in
+ * {@link chooseMode}), else merge work, a pending pre-merge gate, tasks to verify, dev work.
+ */
+export function parallelChoice(i: Omit<ModeInput, 'cycle'>): ModeChoice {
+  if (i.forced) return chooseMode({ ...i, cycle: EMPTY_CYCLE });
+  if (i.merge) return { mode: 'merge', reason: 'a merge task is waiting' };
+  const gates = i.preGates ?? 0;
+  if (gates > 0) return { mode: 'test', reason: `${plural(gates, 'pre-merge gate')} waiting (held merges)` };
+  if (i.test && !i.testHeld) return { mode: 'test', reason: 'tasks to verify' };
+  const held = i.testHeld ? `; test waits: ${i.testHeld}` : '';
+  if (i.dev) return { mode: 'dev', reason: `dev task ready${held}` };
+  return { mode: null, reason: `no work in any mode${held}` };
+}
+
+/**
+ * The forced-mode rule of SPEC §6.2: a waiting merge task goes before a forced dev or test start, else the forced
+ * mode; without one {@link parallelChoice}.
+ */
 export function chooseMode(i: ModeInput): ModeChoice {
   if (i.forced && i.forced !== 'merge' && i.merge) {
     return { mode: 'merge', reason: 'a merge task is waiting' };
   }
   if (i.forced) return { mode: i.forced, reason: `forced ${i.forced}` };
-  if (!i.merge && (i.preGates ?? 0) > 0) {
-    const n = i.preGates!;
-    return { mode: 'test', reason: `${n} pre-merge gate${n === 1 ? '' : 's'} waiting (held merges)` };
-  }
-  return chooseOpen(i);
-}
-
-/** {@link chooseMode} without a forced mode. */
-function chooseOpen(i: ModeInput): ModeChoice {
-  const choice = chooseUnheld(i);
-  // VM-1540: say why the tasks in review are not verified (`vibem run scheduler`, the next-mode view).
-  if (!i.testHeld || choice.mode === 'test') return choice;
-  return { ...choice, reason: `${choice.reason}; test waits: ${i.testHeld}` };
-}
-
-function chooseUnheld(i: ModeInput): ModeChoice {
-  if (i.merge) return { mode: 'merge', reason: 'a merge task is waiting' };
-  const c = i.cycle;
-  const filled = c.in_progress + c.review;
-  // A cycle ready to test (VM-1606) — not when every task in review waits for something a test run cannot do
-  // (VM-1540): such a run would end at once.
-  if (!i.testHeld && i.test) {
-    if (c.room <= 0 && c.in_progress === 0) {
-      return { mode: 'test', reason: `cycle full (${filled}/${c.size} tasks), nothing in progress` };
-    }
-    // Closed early: counted from the oldest task in review, so untested work is never older than max_hours.
-    if (c.oldest_review_at) {
-      const hours = (i.now - Date.parse(c.oldest_review_at)) / 3_600_000;
-      if (hours >= c.max_hours) {
-        return {
-          mode: 'test',
-          reason: `cycle closed: the oldest review task waits ${Math.floor(hours)} h (max ${c.max_hours} h)`,
-        };
-      }
-    }
-    if (!i.dev) return { mode: 'test', reason: 'no dev task, tasks to verify' };
-  }
-  if (i.dev && c.room > 0) return { mode: 'dev', reason: `dev task ready (cycle room ${c.room} of ${c.size})` };
-  if (i.dev) {
-    const waiting = c.in_progress
-      ? `: waiting for ${c.in_progress} task${c.in_progress === 1 ? '' : 's'} in progress`
-      : ', waiting for a test pass';
-    return { mode: null, reason: `cycle full (${filled}/${c.size} tasks)${waiting}` };
-  }
-  if (i.test) return { mode: 'test', reason: 'no dev task, tasks to verify' };
-  return { mode: null, reason: 'no work in any mode' };
+  return parallelChoice(i);
 }
 
 /** Run history counters of a project for {@link chooseMode}. */
@@ -138,7 +228,7 @@ export function selectMode(
     tasks: Pick<TaskService, 'next'>;
   },
   projectId: string,
-  config: Pick<Config, 'cycle'>,
+  config: Pick<Config, 'cycle'> & Partial<Pick<Config, 'workflow'>>,
   forced: WorkMode | null,
   now: number,
 ): ModeChoice {
@@ -157,10 +247,13 @@ export function selectMode(
   const preGates = deps.repos.tasks.list(projectId, { status: 'backlog' }).filter((t) => gateHoldRun(t)).length;
   if (preGates) input.preGates = preGates;
   if (input.review > 0 && !input.test && !preGates) input.testHeld = heldReview(deps, projectId);
-  const choice = chooseMode(input);
+  const choice =
+    config.workflow?.mode === 'parallel'
+      ? parallelChoice(input)
+      : directChoice(input, directRuns(deps.repos, projectId), config.cycle.max_hours);
   // No work: say what the ready dev tasks wait for (a device, a GPU, a dependency — VM-398), else it reads like an
   // empty backlog. Only then: the explanation costs a pass over the project's tasks.
-  if (choice.mode === null && !input.merge && !input.dev && !input.test) {
+  if (choice.mode === null && !input.merge && !input.dev && !input.test && choice.phase?.current !== 'dev') {
     const why = deps.tasks.next(projectId, 'dev', { explain: true }).reason;
     const blockers = why?.match(/^no actionable dev task[^:]*: (.+)$/s)?.[1];
     if (blockers) choice.reason = `no work in any mode; ready dev tasks wait: ${blockers}`;

@@ -1141,8 +1141,8 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
     expect(packed.status()).toBe(400);
     expect(await packed.text()).toContain('one question/decision item per question');
 
-    const q1 = await ask(`Gemini: API key or OAuth? (${tag})`);
-    const q2 = await ask(`OpenRouter: one shared key? (${tag})`);
+    const q1 = await ask(`Vault: token or AppRole? (${tag})`);
+    const q2 = await ask(`Registry: one shared key? (${tag})`);
     const q3 = await ask(`Trials: capped test keys? (${tag})`, { auto_resolve_after: 1 });
     await page.goto(`${base()}/inbox?project=${project.id}`);
     const head = page.getByTestId('question-group').filter({ hasText: group });
@@ -1155,7 +1155,7 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
     await shot(page, info, 'inbox-question-group');
 
     // Answer one question from its detail: only that one closes; the head counts it.
-    await head.getByText(`OpenRouter: one shared key? (${tag})`).click();
+    await head.getByText(`Registry: one shared key? (${tag})`).click();
     await page
       .getByRole('group', { name: 'Options' })
       .last()
@@ -1346,7 +1346,7 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
 });
 
 test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
-  test.setTimeout(360_000);
+  test.setTimeout(420_000);
   await part(
     page,
     'inbox: agent decisions — filter, low urgency last, OK / Change / Discuss, states in the task drawer (VM-97)',
@@ -1893,6 +1893,116 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       }
       expect((await get(page, other.id)).status).toBe('open');
       expect(problems).toEqual([]);
+    },
+  );
+  await part(
+    page,
+    'needs me: every owner action in one queue, what it blocks, answer in place, accept all recommended, nav badge (VM-1752)',
+    async () => {
+      const w = watch(page);
+      const post = async <T>(path: string, data: object): Promise<T> => {
+        const res = await page.request.post(`${base()}/api/v1${path}`, { data });
+        expect(res.ok(), `POST ${path}: ${res.status()} ${await res.text()}`).toBe(true);
+        return (await res.json()) as T;
+      };
+      const tag = info.project.name;
+      const project = await post<{ id: string; slug: string }>('/projects', { name: `Needs me ${tag}` });
+      const task = await post<{ key: string }>(`/projects/${project.slug}/tasks`, {
+        title: 'Checkout webhooks',
+        allow_duplicate: true,
+      });
+      const ask = (extra: object) => post<Item>('/inbox', { project_id: project.id, ...extra });
+      const question = await ask({
+        type: 'question',
+        title: `Which signing secret should checkout use? (${tag})`,
+        options: [
+          { key: 'a', label: 'Vault secret per environment' },
+          { key: 'b', label: 'One shared secret' },
+        ],
+        default: 'a',
+        recommended: 'b',
+        blocking: true,
+        task_ids: [task.key],
+      });
+      const decision = await ask({
+        type: 'decision',
+        title: `Keep the old webhook path for a week? (${tag})`,
+        options: [
+          { key: 'a', label: 'Yes, a week' },
+          { key: 'b', label: 'Drop it now' },
+        ],
+        default: 'a',
+      });
+      const approval = await ask({
+        type: 'approval',
+        gate: 'publish',
+        title: `Publish the checkout release? (${tag})`,
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+      });
+      const ownerCheck = await ask({
+        type: 'owner_task',
+        title: `Owner check: pay with a real card (${tag})`,
+        context: '## Steps for the owner\n1. Open the shop\n2. Pay with a real card',
+        options: [
+          { key: 'done', label: 'Done — it works' },
+          { key: 'failed', label: 'Failed' },
+        ],
+      });
+
+      await page.goto(`${base()}/needs-me?project=${encodeURIComponent(project.slug)}`);
+      await settle(page);
+      const cards = page.getByTestId('needs-me-item');
+      await expect(cards).toHaveCount(4);
+      // Blocking first: the question, with the task it holds up and its recommended answer.
+      const first = cards.first();
+      await expect(first).toContainText(`Which signing secret should checkout use? (${tag})`);
+      await expect(first).toContainText('Blocks');
+      await expect(first.getByText(task.key, { exact: false })).toBeVisible();
+      await expect(first).toContainText('Recommended One shared secret');
+      // The nav badge counts the whole queue (every project): the sidebar entry on desktops, the first tab on phones.
+      const nav = page.getByRole('navigation', { name: 'Main' }).locator('a[href="/needs-me"]:visible');
+      await expect(nav).toHaveCount(1);
+      await expect
+        .poll(async () => {
+          const { count } = await api<{ count: number }>(page, '/needs-me');
+          const text = (await nav.innerText()).replace(/\s+/g, ' ');
+          return text.includes(count > 99 ? '99+' : String(count));
+        })
+        .toBe(true);
+      if (tag === 'phone') {
+        const tabs = page.getByRole('navigation', { name: 'Main' }).last().locator('a');
+        await expect(tabs.first()).toHaveAttribute('href', '/needs-me');
+      }
+      const checkCard = cards.filter({ hasText: 'Owner check: pay with a real card' });
+      await checkCard.getByRole('button', { name: 'Show steps' }).click();
+      await expect(checkCard).toContainText('Pay with a real card');
+      await check(page, w, info, 'needs-me');
+
+      // Answer in place: the decision's option sends at once and the card leaves the queue.
+      const decisionCard = cards.filter({ hasText: 'Keep the old webhook path' });
+      await decisionCard.locator('[data-answer-key="b"]').click();
+      await expect(decisionCard).toHaveCount(0);
+      await expect
+        .poll(
+          async () => (await api<{ answer: { option: string } | null }>(page, `/inbox/${decision.id}`)).answer?.option,
+        )
+        .toBe('b');
+
+      // Accept all recommended: only the question; the gated approval and the owner check stay.
+      await page.getByRole('button', { name: 'Accept all recommended (1)' }).click();
+      await page.getByRole('button', { name: 'Accept 1', exact: true }).click();
+      await expect(page.getByRole('status')).toContainText('Accepted 1 recommended answer');
+      await expect(cards).toHaveCount(2);
+      const after = async (id: string) =>
+        api<{ status: string; answer: { option: string } | null }>(page, `/inbox/${id}`);
+      expect((await after(question.id)).answer?.option).toBe('b');
+      expect((await after(approval.id)).status).toBe('open');
+      expect((await after(ownerCheck.id)).status).toBe('open');
+      await expect(page.getByRole('button', { name: /Accept all recommended/ })).toHaveCount(0);
+      await check(page, w, info, 'needs-me-after-accept');
     },
   );
 });

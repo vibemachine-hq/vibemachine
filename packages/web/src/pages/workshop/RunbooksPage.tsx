@@ -103,6 +103,15 @@ export function RunbooksPage({
           <span>Runbook</span>
         </Button>
       }
+      dialog={
+        editing ? (
+          <RunbookDialog
+            project={project}
+            runbook={editing === 'new' ? null : editing}
+            onClose={() => setEditing(null)}
+          />
+        ) : null
+      }
     >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
@@ -121,13 +130,6 @@ export function RunbooksPage({
           ))}
         </AutomationRows>
       )}
-      {editing ? (
-        <RunbookDialog
-          project={project}
-          runbook={editing === 'new' ? null : editing}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
     </AutomationSection>
   );
 }
@@ -151,6 +153,7 @@ function RunbookRow({
   const qc = useQueryClient();
   const [scheduling, setScheduling] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [runError, setRunError] = useState<string | null>(null);
   const done = () => void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
   const remove = useMutation({
     mutationFn: () => api.ops.deleteRunbook({ params: { id: rb.id } }),
@@ -174,7 +177,7 @@ function RunbookRow({
       summary={<span title={rb.prompt}>{rb.prompt.split('\n')[0]}</span>}
       trigger={trigger.length ? trigger.join(' · ') : 'on demand only'}
       last={<RunbookLastRun project={project} runbook={rb} />}
-      actions={<RunbookRunNow project={project} runbook={rb} row />}
+      actions={<RunbookRunNow project={project} runbook={rb} row onError={setRunError} />}
       menuLabel={`${rb.name}: edit, schedule, delete`}
       menu={[
         { label: 'Edit…', aria: `Edit ${rb.name}`, onSelect: onEdit },
@@ -182,18 +185,23 @@ function RunbookRow({
         { label: 'Delete…', aria: `Delete ${rb.name}`, danger: true, onSelect: () => setRemoving(true) },
       ]}
       extra={
-        details.length || schedules.length || rb.trigger ? (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-tx3">
-            {details.length ? <span className="min-w-0 break-words">{details.join(' · ')}</span> : null}
-            {/* The policy only matters for scheduled or triggered runs (VM-429, VM-31). */}
-            {schedules.length || rb.trigger ? (
-              <span className="flex items-center gap-2">
-                {schedules.length && rb.trigger
-                  ? 'When scheduled or triggered'
-                  : schedules.length
-                    ? 'When scheduled'
-                    : 'When triggered'}
-                <RunbookPolicy project={project} runbook={rb} />
+        runError || details.length || schedules.length || rb.trigger ? (
+          <span className="flex min-w-0 flex-col gap-1">
+            {runError ? <span className="text-red">{runError}</span> : null}
+            {details.length || schedules.length || rb.trigger ? (
+              <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-tx3">
+                {details.length ? <span className="min-w-0 break-words">{details.join(' · ')}</span> : null}
+                {/* The policy only matters for scheduled or triggered runs (VM-429, VM-31). */}
+                {schedules.length || rb.trigger ? (
+                  <span className="flex items-center gap-2">
+                    {schedules.length && rb.trigger
+                      ? 'When scheduled or triggered'
+                      : schedules.length
+                        ? 'When scheduled'
+                        : 'When triggered'}
+                    <RunbookPolicy project={project} runbook={rb} />
+                  </span>
+                ) : null}
               </span>
             ) : null}
           </span>
@@ -243,6 +251,7 @@ export function RunbookRunNow({
   runbook: rb,
   small = false,
   row = false,
+  onError,
 }: {
   project: Project;
   runbook: Runbook;
@@ -250,6 +259,8 @@ export function RunbookRunNow({
   small?: boolean;
   /** An Automation row's secondary Run button (VM-1445). */
   row?: boolean;
+  /** Keeps a row action's error below the row instead of inside its grid cell. */
+  onError?: (message: string | null) => void;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -261,12 +272,17 @@ export function RunbookRunNow({
         body: Object.keys(inputs).length ? { inputs } : {},
       })) as Run,
     onSuccess: (r) => {
+      onError?.(null);
       void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
       void qc.invalidateQueries({ queryKey: ['runs'] });
       void navigate(chatHref(project, r.id));
     },
+    onError: (error) => onError?.(errorMessage(error)),
   });
-  const start = () => (rb.inputs.length ? setRunning(true) : run.mutate({}));
+  const start = () => {
+    onError?.(null);
+    return rb.inputs.length ? setRunning(true) : run.mutate({});
+  };
   return (
     <>
       {row ? (
@@ -295,7 +311,9 @@ export function RunbookRunNow({
           <Play size={13} aria-hidden="true" /> Run now
         </Button>
       )}
-      {run.error && !running ? <p className="basis-full text-[12px] text-red">{errorMessage(run.error)}</p> : null}
+      {run.error && !running && !row ? (
+        <p className="basis-full text-[12px] text-red">{errorMessage(run.error)}</p>
+      ) : null}
       {running ? (
         <RunDialog
           runbook={rb}

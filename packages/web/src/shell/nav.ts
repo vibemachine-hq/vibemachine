@@ -1,6 +1,7 @@
 /** Global navigation (DESIGN §3, second batch): sidebar/rail items, phone tab bar, dense routes that use the rail. */
 import {
   Activity,
+  BellDot,
   Bot,
   FolderKanban,
   History,
@@ -19,15 +20,21 @@ export interface NavItem {
   to: string;
   label: string;
   icon: LucideIcon;
-  /** Shows the open-inbox counter. */
-  badge?: 'inbox';
+  /** Shows a counter: open inbox items, or the 'Needs me' queue (VM-1752). */
+  badge?: NavBadge;
 }
 
+export type NavBadge = 'inbox' | 'needs';
+/** The counters the shell shows on its entries. */
+export type NavCounts = Partial<Record<NavBadge, number | undefined>>;
+
 /**
- * The Controller (role `global_controller`, VM-1599) comes first: on a phone the More page lists the entries that are not
- * tabs in this order, so it is the menu's first row; the sidebar shows it on top too.
+ * 'Needs me' (VM-1752: every open owner action in one queue) comes first, then the Controller (role
+ * `global_controller`, VM-1599; VM-1720): the sidebar shows them on top and the phone tab bar as its first tabs. The
+ * More page lists the entries that are not tabs in this order.
  */
 export const NAV: NavItem[] = [
+  { to: '/needs-me', label: 'Needs me', icon: BellDot, badge: 'needs' },
   { to: '/controller', label: 'Controller', icon: Bot },
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox' },
@@ -54,8 +61,12 @@ export const NAV_TARGETS: NavItem[] = [
   { to: '/activity/history', label: 'History', icon: History },
 ];
 
-/** Phone bottom tab bar: four destinations + More. */
-export const PHONE_TABS = ['/', '/inbox', '/projects', '/nodes'] as const;
+/**
+ * Phone bottom tab bar: four destinations + More. 'Needs me' is the first tab (VM-1752: what waits for the owner, one
+ * tap from every page), the Controller the second (VM-1720); the Inbox moved to More (Needs me lists what it holds
+ * that waits), as Nodes did before (the dashboard has its card), to keep five entries.
+ */
+export const PHONE_TABS = ['/needs-me', '/controller', '/', '/projects'] as const;
 
 /** Whether a nav item is the current section (`/` only matches itself). */
 export function isActive(to: string, pathname: string): boolean {

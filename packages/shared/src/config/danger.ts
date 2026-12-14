@@ -1,7 +1,7 @@
 /**
  * Danger switches (decision 51, task 319): owner-only toggles that let controllers answer approvals of gated actions
  * (`controllers.allow_approvals`), change the security keys (`controllers.allow_security_changes`) or every owner-only
- * key — `parallel.*` included, the switches and `host_root_setup` never (`controllers.allow_all`, task VM-264). Default off;
+ * key — `workflow.*` included, the switches and `host_root_setup` never (`controllers.allow_all`, task VM-264). Default off;
  * a switch counts only while on and before its `*_until` auto-revert time.
  */
 import type { Config } from './schema.js';
@@ -13,9 +13,10 @@ export type DangerSwitch = (typeof DANGER_SWITCHES)[number];
 export const SECURITY_CONFIG_PATHS = [
   'gates',
   'gate_hooks',
-  'packages.agent_policy',
-  /** Its new name (SPEC §17.32.1, task VM-872). */
+  /** The one agent policy (SPEC §17.32.1, VM-872/VM-1732). */
   'tools.agent_policy',
+  /** Retired into `tools.agent_policy` (VM-1732); kept so older history entries and raw patches stay owner-only. */
+  'packages.agent_policy',
   'network',
   'run_as',
   /** `host` runs have weaker isolation than containers (task 467). */
@@ -33,14 +34,26 @@ export const SECURITY_CONFIG_PATHS = [
 ] as const;
 
 /**
- * Whether approval items get answer buttons in a notification channel (decision 66, task 488):
- * `notifications.allow_approvals`, overridden per channel by `notifications.allow_approvals_channels.<channel>`.
+ * Whether approval items get answer buttons in a notification channel (decision 66, task 488): the channel's column
+ * flag `notifications.approvals.<channel>` (VM-1734).
  */
 export function approvalsAllowed(
-  notifications: Pick<Config['notifications'], 'allow_approvals' | 'allow_approvals_channels'>,
-  channel: keyof Config['notifications']['allow_approvals_channels'],
+  notifications: Pick<Config['notifications'], 'approvals'>,
+  channel: keyof Config['notifications']['approvals'],
 ): boolean {
-  return notifications.allow_approvals_channels[channel] ?? notifications.allow_approvals;
+  return notifications.approvals[channel];
+}
+
+/**
+ * The notification channels that are on (VM-1734): every channel or added notify integration some event of the
+ * notification table (`notifications.routes`) names, in event order, each once.
+ */
+export function notifyChannelsOn(notifications: Pick<Config['notifications'], 'routes'>): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(notifications.routes)) {
+    for (const name of list ?? []) if (!out.includes(name)) out.push(name);
+  }
+  return out;
 }
 
 /** Warning shown wherever a switch is turned on (UI Danger zone, CLI). */

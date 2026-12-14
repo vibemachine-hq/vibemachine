@@ -671,7 +671,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   sets `VIBEM_GIT_PROXY_URL` (the proxy as the container reaches it, with the master's CA in the session git config)
   and the session credential helper answers for any URL under the proxy with the read token, read from the env at
   call time. `vibem repo clone -p <slug> <repo> [dir]` and `vibem repo fetch` use it: a read-only clone (dead
-  push URL, the env helper in its config, no secret on disk). Each fetch is audited in the master log (run, project,
+  push URL, the env helper in its config, no secret on disk). Reads without a clone (VM-1769): `vibem repo heads
+  <repo> [pattern…] [--tags]` (`git ls-remote`) and `vibem repo cat <repo> [<ref>:]<path>` (a file, or a directory's
+  entries, at a branch, tag or commit; a bare copy per repo under `$VIBEM_REPO_CACHE`, default `~/.cache/vibem/repos`,
+  fetches all branches and tags, then only what is new; the token stays in the env). Each fetch is audited in the master log (run, project,
   repo, scope); the token is revoked at run end (a resumed session gets a new one). `permissions.<role>` `git.clone` /
   `git.fetch` deny it (403). Commits: every run type gets the project's repos writable on its own run branch; the node
   pushes the branch after the run (or on `vibem run push`) and the post-run merge merges it, as for dev runs.
@@ -728,7 +731,8 @@ id, key, project_id, title, description, acceptance (list of strings), type (fea
 status, source (owner|controller|agent|test|project:<id>|external:<kind>), priority (0..3, 0 = urgent), milestone_id,
 parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks (bool, §6.2.1), depends_on[] (task
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
-parallelism — VM-1643, §17.35), mode (dev|test|any), requirements (placement constraints, devices),
+parallelism — VM-1643, §17.35), verification (text, optional: extra checks on top of the standard verification,
+VM-1746), mode (dev|test|any), requirements (placement constraints, devices),
 size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
@@ -796,7 +800,11 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
-  and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
+  and the project controller gets a message (held for its usage limit like any) to do it and close the task (only
+  while the task is still in the backlog). A follow-up that can no longer be acted on is `cancelled` (VM-1792/1793,
+  event `followup.cancelled {followup, task, note}`): its own task was cancelled, done or deleted, or its trigger can
+  never hold — the trigger task was cancelled or deleted, the inbox item is gone or closed without an answer (then its
+  task stays in the backlog with a note "Follow-up cancelled: …"). Unknown
   tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
@@ -836,6 +844,16 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
   `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
   rejected.
+- **Extra verification checks** (task VM-1746, owner 2026-12-13): a task's `verification` field (set by the owner,
+  controllers and runs: `vibem task add|set --verify <text>`, MCP, the task form) lists checks on top of the standard
+  verification (project rules, verification level, path map), one per line. Empty: the run verifies the standard
+  way and its prompt is unchanged. Filled: dev and test runs see it in their task block ("Verification (on top of the
+  standard checks; report each one in the handoff…)"), the test queue and `vibem next`, and report each check in the
+  handoff — done, or not possible and why. A test run's `verify` of such a task needs every check reported in the
+  task's handoff or the verify note: the check repeated (whitespace, case and backticks aside) or all its anchors
+  named (backticked parts, words that look like a path, file, command or measure — `scripts/cluster-it.sh`, `390`);
+  else 409 `verification_unreported` `{task, missing}`. The owner, controllers and other run modes are not gated.
+  The task drawer shows the field below the acceptance criteria.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
   (`source: project:<from>`) and sets the calling task to `waiting` on it. When the request is `done`, its delivery
   note is attached and the waiting task returns to `ready`.
@@ -847,7 +865,8 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   scheduler on, the master also releases `in_progress` tasks no active run holds at startup and every 10 minutes
   (30-minute grace for tasks moved by hand). **Unmerged review work (VM-632):** a branch is merged only after a
   succeeded, stopped or limited run, so when a `dev` or `merge` run ends `lost` or `failed`, its tasks in `review`
-  (held by no other active run) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
+  (held by no other active run, and not merged on review by that run — those are in the merge branch already and stay
+  test work, VM-1789) also go back to `ready`, no attempt counted, with a first handoff line naming the run,
   why it ended and the branch it pushed, if any (`task.updated`, `data.action: released`, `from: review`). A merge task
   is then picked by the next merge run, whose merged branch unpauses the lanes as usual.
 
@@ -883,7 +902,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   Approve / Done / OK (twice within 2 s on gated approvals and owner checks), `u` undo.
 - **Stale items** (task VM-934): an open item nobody needs any more is marked by the inbox sweep (`stale_reason`,
   `stale_at`): every linked task is done or cancelled; no linked task and the run that asked ended (not idle
-  controller/chat sessions, not controller requests); or a question/decision repeats one answered in the project.
+  controller/chat sessions, not controller requests, not approvals whose gate has a `gate_hooks` entry: approving
+  them still calls the hook, VM-1807); or a question/decision repeats one answered in the project.
   The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
   `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
   Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.
@@ -951,7 +971,8 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   `dedup_key` `notice-lane:<lane id>`): the run context of the lane's dev runs lists it under "Heads-ups for lane <K>"
   until a run of the lane is merged (`run.merged` after the notice). Events `notice.created` (audit) and
   `inbox.created`. Heads-ups and information are notices, not controller requests (the run protocol says so).
-- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day, built by code
+- **Morning digest** (task VM-200): type `digest` ("morning digest", blue — information). Once a day (not on the day
+  of the owner setup, VM-1854), built by code
   from stored state (event log, tasks, inbox, usage; no provider usage, so it works while limits or the controller are
   down): one **global** item with a section per project — tasks done, branches merged into their merge branch, merge
   conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
@@ -991,6 +1012,24 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   "Verified in a test machine; left: real Pi" (`none`: "Not verified in a run", flagged) with the reference or reason.
   Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
   the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
+  *Controller first* (task VM-1761, `inbox.owner_checks`, per project): `controller_first` (default) classifies each
+  owner check a run raises from its title, steps and "left for the owner" line (not from what the run already
+  verified): words for the owner's device (phone, tablet, PWA, push to their phone), a browser login (OAuth, 2FA,
+  signing in to their account), their credentials (their/production tokens, passwords, keys), real hardware (Pi, USB,
+  GPU, physical), their own eyes or their mail/chat keep it with the owner (thread note "Kept for the owner: needs
+  …"). Any other check is the controller's: created with `handled_by` = `controller:<project id>` and `handled_at`
+  (thread note "Sent to the Controller…"), so it pushes nothing and is not in "Needs you", and sent to the project
+  controller (the global controller for a project in the trash) with the check, its task, run and branches and how
+  to answer — through the skill `owner-checks`, with fixtures, Docker, test machines, CI logs and the API. Its answer
+  needs evidence like any controller answer (§17.24 rules, ≥ 40 characters); Done finishes the task, Failed rejects
+  it, and the owner gets a `notice` "Controller did the owner check: <key> <title> — Done|Failed" with the evidence
+  (linked to the task, no push). It goes back to the owner — `handled_by` cleared, the reason in the thread
+  ("Handed back to you by the Controller: …"), announced again as `inbox.created` so it pushes — when the controller
+  says `vibem inbox say <id> "needs the owner: <why>"`, when no controller session can take it, and when nobody
+  answered within 24 h (the inbox sweep). Checks the owner or a controller raise themselves are not classified.
+  `owner` = always the owner: nothing is classified and **Take this check** is refused (409) for the project's checks;
+  `off` = nothing is classified (every check is the owner's; Take this check in danger mode still works).
+  Tests: `packages/master/test/owner-check-route.test.ts`, `packages/master/src/inbox/owner-check-router.test.ts`.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
@@ -1563,28 +1602,35 @@ it never removes an entity's newest record, its current version, which revert an
 
 ```yaml
 modes:
-  dev:   { provider: claude, model: claude-opus-5-5,   effort: medium, max_run_minutes: 120 }
-  test:  { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 60 }
-  merge: { provider: claude, model: claude-sonnet-5-5, effort: low,    max_run_minutes: 30 }
-  research: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,   # side mode §6.2.1
-              concurrency: 1, max_tasks: 3, task_types: [research],
-              write_paths: ["docs/proposals/**", "docs/research/**"] }
-  design: { enabled: true, provider: claude, model: claude-opus-5-5, effort: high, max_run_minutes: 90,     # side mode §6.2.1
-            concurrency: 1, max_tasks: 3, task_types: [design],
-            write_paths: ["docs/design/**"] }
-# every per-mode key below (placement, run_as, runtime, network, limits.fallback, guards.run, mcp, skills,
-#   vibem_mcp.tools, model_policy `when.modes`) has a `research` and a `design` entry too (defaults: dev's; mcp
-#   research [context7], design [playwright]; skills research [vibem-protocol], design [vibem-protocol, ui-testing]);
-#   prompt_builder.research / .design: { forbid, extra } — the steps are built in (§6.2.1)
+  dev:   { provider: claude, max_run_minutes: 120 }
+  test:  { provider: claude, max_run_minutes: 60 }
+  merge: { provider: claude, max_run_minutes: 30 }
+models:   # the model table (VM-1675, §17.23): per session mode and provider the model and effort; the only place they live
+  dev:        { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  test:       { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
+  controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+  chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
+# the run's provider picks the column (modes.<mode>.provider, controller.provider; a chat may name its own); a layer
+#   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
+#   limits.fallback migrate into it with a notice (VM-1675)
+# research and design are task types of dev runs (VM-1839), not modes: no per-mode key has a research or design entry
+#   (VM-1840); their rules live in task_types (§6.2.1), dev runs of such tasks use every other dev setting
+task_types:
+  research: { write_paths: ["docs/proposals/**", "docs/research/**"], max_tasks: 3,
+              guards: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50,
+                        self_raise_max: 50 } }
+  design:   { write_paths: ["docs/design/**"], max_tasks: 3, guards: { …, self_raise_max: null },
+              approval: owner, concurrency: 1, variants: [] }
 # max_run_minutes: work runs only — controller and chat sessions have no wall-clock limit (task VM-87)
 # derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
 #   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
-controller: { provider: claude, model: claude-opus-5-5, effort: medium }
+controller: { provider: claude }   # its model and effort: models.controller.<provider> (VM-1675)
 context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
   dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
-cycle: { size: 10, max_hours: 4 }   # work cycles (§6.2, VM-1606): dev room, the cycle_full gate and when a test pass starts
+cycle: { max_hours: 4 }   # the longest dev phase of workflow.mode direct (§6.2, VM-1785; `size` retired by VM-1786)
 require_test_verification: true
 merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } }   # pre-merge gate (§6.5, VM-1696): no commands = off
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
@@ -1592,8 +1638,7 @@ review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review i
 stall: { limit: 3, cooldown_minutes: 60 }
 sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/chat sessions sleep after this long without a message, 0 = never, else >= 5 (VM-957)
 limits:
-  on_limit: wait                 # wait | fallback | ask
-  fallback: { dev: codex, test: none, merge: none }
+  on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
   account_order: []                  # existing account names only; the first account added goes here (VM-120)
   account_strategy: balanced         # order | balanced | pace: how a run picks among its usable accounts (VM-968)
@@ -1601,12 +1646,10 @@ limits:
                                      # accounts per role (VM-503): names in order; [] = the common order
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
-model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
+model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
         set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
-  providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-                                # a layer may set one provider or one field of it (VM-100: merged key by key)
 placement:
   dev:   { require: {}, prefer: {} }
   test:  { require: {}, prefer: {} }
@@ -1615,7 +1658,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
-# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.fallback, limits.accounts; per item kind
+# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.accounts; per item kind
 # inbox.auto_resolve_minutes without assumption, VM-1685) take a
 # `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
 # not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
@@ -1629,12 +1672,12 @@ full_access: false                                  # owner-only full machine ac
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
   dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
-packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }; planned (§17.32.1): shared/project derived from tools.*, agent_policy → tools.agent_policy
-tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: null, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
+packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], catalog: [ripgrep, fd, jq, …] }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile; pins and the agent policy are tools.pins / tools.agent_policy (VM-1732: packages.pins and packages.agent_policy migrate into them)
+tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: catalog, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins = the one pin list (VM-1732): a tool version e.g. { claude: "2.1.325" } or a nixpkgs commit per attribute e.g. { postgresql: <40-hex> }; agent_policy = the one agent policy (catalog | ask | allow); require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
 vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, send_chat_files, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message], chat: [create_task, update_task, add_task_attachments, send_chat_files, create_memory, create_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854; chats hold a run token: only what it may call, VM-813)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
-gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
+gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { publish: { webhook: https://ci.lan/hooks/publish, secret: PUBLISH_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
 controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
@@ -1646,7 +1689,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693)
+notifications: { urgent_bypass_quiet: true, approvals: { webpush: true, ntfy: true, telegram: true, slack: true }, digest: "08:30", digest_inbox: true, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200; the channels' own settings are on their integrations, VM-1693; routes = the notification table, a channel is on where a row names it, VM-1734)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -1654,7 +1697,7 @@ terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = com
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
 parallel: { dev_runs: 1, tests: beside_dev, test_sessions: 1 }   # §17.35 dev runs per project at once, lanes included (VM-1642, was max_lanes); 1 = one stream; tests = beside_dev | exclusive (VM-1608, was concurrent_test, VM-183); test_sessions = parallel test sessions splitting a work cycle (VM-1608, was max_test_sessions, VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
-  level: normal                               # VM-1684: strict = half of each run guard no layer sets (min 1), no own raise
+  level: normal                               # VM-1684: strict = half of each run guard no layer sets (min 1), no own raise; loose (VM-1729) = twice them; Settings shows the level and the limits a layer sets (exceptions), the CLI sets the numbers
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100, self_raise_max: null },
          research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50, self_raise_max: 50 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },
@@ -1662,7 +1705,8 @@ guards: {                                     # §17.19 runaway guards (per run)
 ```
 Merge rules: objects merge key by key; arrays and label maps (`placement.*.require|prefer`) are replaced whole;
 `null` replaces (e.g. removes a budget). Keys are strict: unknown keys are validation errors with their dotted path.
-Per-mode maps (`modes`, `limits.fallback`, `placement`, `mcp`) have exactly the work modes `dev`, `test`, `merge`.
+Per-mode maps (`modes`, `placement`) have exactly the work modes `dev`, `test`, `merge`; the model table `models` has
+the session modes `dev`, `test`, `merge`, `controller`, `chat`, each with exactly the providers `claude` and `codex`.
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
@@ -1710,7 +1754,8 @@ registry key and fails if a key whose control is not `text` shows a free-text fi
 **Settings pages (tasks 548–550).** Platform and project Settings › General list the keys in the intent groups,
 Basic by default and every key under Advanced (`?advanced=1`); a project row says "overridden here" (Reset to
 inherited) or "inherited from platform" (link to the platform value). `?setting=<key>` jumps to a key (opening
-Advanced when needed). A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
+Advanced when needed). The Advanced group (internal tuning, VM-1731) is a closed section at the end in both views;
+`?setting=` to one of its keys opens it. A search box on both pages and the Ctrl K palette search labels, keys, descriptions and values
 of all settings plus the settings sections, and jump to the platform or project value (DESIGN.md § Settings); on a
 project's page the box finds only what the project can set, inherited values marked, with a link that continues the
 search on the platform page (VM-1020).
@@ -1738,7 +1783,8 @@ merges `prompt_builder.dev.targeted_tests|full_gate|allow_e2e` into `prompt_buil
 `prompt_builder.test.full_suite|browser_checks` into `prompt_builder.test.verification` (§6.3.1 "Verification
 levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` and `alternation.test_max_hours` →
 `cycle.max_hours` (the whole `alternation` namespace goes; an `alternation` stored empty is removed silently) and drops
-`prompt_builder.dev.max_tasks` and `prompt_builder.test.max_tasks` (§6.2 "Mode choice v2 with work cycles").
+`prompt_builder.dev.max_tasks` and `prompt_builder.test.max_tasks` (§6.2 "Mode choice v2 with work cycles"). VM-1786
+drops `cycle.size` and with it `alternation.test_review_threshold` (`workflow.mode` decides when test runs start).
 
 ## 6. Runs
 
@@ -1944,18 +1990,29 @@ controller has the `projects` group).
 **Pre-merge gates (task VM-1706):** after `merge`, a pending pre-merge gate hold (§6.5) chooses `test` (`N pre-merge
 gates waiting (held merges)`) before the cycle rules below: its branches are unmerged and its review tasks wait for
 it, so the VM-1540 "test waits" note does not apply to them; a forced mode still wins.
-**Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5):** `merge` if a merge task exists (a due test
-then waits for the merge run, which starts beside dev runs — §17.35, VM-506) → `test` if forced, or when a **work cycle**
-is ready to test: full (`cycle.size` dev tasks in progress or in review, default 10) with nothing in progress, closed
-early because its oldest review task waited `cycle.max_hours` (default 4; counted per task from its move into review:
-"untested work is never older than max_hours", VM-771), or no dev task left but review tasks exist → `dev` while the
-cycle has room and a dev task is actionable → nothing (`cycle full (10/10 tasks): waiting for 2 tasks in progress`).
-Owner can force a mode once (`vibem run start --mode test`). The cycle is computed from task states (the stored cycle
-record comes with workflow v2 T8): **room** = `cycle.size` − dev tasks `in_progress` − dev tasks in `review`; merge,
-design and research tasks ride along with a test pass but take no room, designs waiting for their review item and
-tasks behind an owner's merge hold (VM-856) count for neither. Run counters (dev runs since the last test, VM-771)
-stay in the inputs for information only; a start without a mode and without work runs `dev`; `vibem run mode` (`GET
-/projects/:id/next-mode`, `inputs.cycle {size, max_hours, in_progress, review, room, oldest_review_at}`) shows
+**Direct mode phases (task VM-1785, `workflow.mode` direct, the default):** dev, merge and test take turns and never
+overlap; the phase is read from the project's runs (nothing extra is stored) and replaces the cycle rules below in that
+mode. A **dev phase** is one dev run, or one per unpaused lane with dev work (at most `workflow.max_dev_runs`); more dev
+runs start only beside dev runs, while dev work is left and the phase (from its first dev run's start, after the last
+merge or test run) is younger than `cycle.max_hours`. It ends when no dev task is left or at `max_hours` (`dev phase
+closed after 5 h (max 4 h): waits for 2 dev runs, then merge and test`). With nothing active: a merge task first (the
+**merge phase**: one merge run, leftovers the review handoff could not merge), a pending pre-merge gate, then the
+**test phase** after a dev phase that ended or after a merge phase (one batch of test runs, up to
+`workflow.max_merge_test_runs`), then the next dev phase; with no dev work, tasks to verify go to test. An active merge
+or test run is its phase alone (only further test sessions join a running one). A forced mode keeps its rule. `GET
+/projects/:id/next-mode` (`vibem run mode`) carries `phase {current: dev|merge|test|idle, dev_since, max_hours}` in
+direct mode; the scheduler's lane streams say which phase they wait for. The project header shows it under the
+scheduler line (VM-1787: "Dev phase · 35 min of 4 h: more dev work", the reason without its phase prefix; the phone
+status strip has a "dev phase" item after the limits, its line in the sheet); parallel mode shows none.
+**`workflow.mode` parallel (task VM-1786):** no phases and no cycle size: every mode starts as soon as its work is
+ready, each up to its limit, beside the others (§17.35 "Parallel mode"). The choice (what a start without a mode takes,
+and the next-mode view) is `merge` if a merge task waits → `test` for a pending pre-merge gate or a task in review a
+test run can take (`tasks to verify`) → `dev` → nothing. The work cycle size (`cycle.size`, before: `alternation.
+test_review_threshold`) is gone in both modes; stored values are dropped with a notice (§5 "Retired settings").
+Owner can force a mode once (`vibem run start --mode test`; a waiting merge task still goes first). Run counters (dev
+runs since the last test, VM-771) stay in the inputs for information only; `vibem run mode` (`GET
+/projects/:id/next-mode`, `inputs.cycle {max_hours, in_progress, review, oldest_review_at}`: dev tasks in progress and
+in review, merge, design and research tasks and tasks behind an owner's merge hold not counted) shows
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
@@ -1970,42 +2027,47 @@ can take. An owner-forced test (`--mode test`) still runs.
 **Mode windows** (task VM-188, `schedule.mode_windows.{dev,test,merge}`) were removed by workflow v2 (VM-1601):
 `schedule.work_windows` holds every mode of a project; stored values are dropped with a notice (§5 "Retired settings").
 **Batching (task 532, owner M5.5 feedback; cycles VM-1606):** fewer, fuller runs. A dev run keeps taking tasks
-(`vibem next`, a task whose dependencies are in review and merged is ready, VM-923) while the work cycle has room and
-time is left (no per-run cap; `prompt_builder.dev.max_tasks` is gone); a test pass verifies its cycle — its prompt lists
-the tasks in review, oldest first, up to `cycle.size` (`prompt_builder.test.max_tasks` is gone), each with its latest
+(`vibem next`, a task whose dependencies are in review and merged is ready, VM-923) while dev work and time are left
+(no per-run cap; `prompt_builder.dev.max_tasks` is gone; in direct mode until the dev phase closes, below); a test pass
+verifies its cycle — its prompt lists the tasks in review, oldest first, up to 20 (`TEST_RUN_MAX_TASKS`, VM-1786;
+`prompt_builder.test.max_tasks` and then `cycle.size` set it before), each with its latest
 handoff (≤ 800 chars) and the owner's answered inbox items linked to it (≤ 300 chars each; task VM-140) — instead of
 only the task the run started for. The test prompt states the loop (task VM-511): take a task with `vibem next`, verify
 or reject it, call `vibem next` again; end only when it has no task, the cycle's tasks are settled or it answers
 `too_late_in_run`, and say which in the summary. A test run that writes its summary while tasks still wait for it and
 time is left is told once to continue (the `continue` answer of `POST /runs/:id/summary`, event `run.continue_nudge`;
-not after `cycle.size` settled); run stats count the tasks per test run (`test_tasks`). One work run per project at a
+not after 20 settled); run stats count the tasks per test run (`test_tasks`). One work run per project at a
 time, so no second test run is queued beside one. The run list (UI, `vibem run ls`) shows how many tasks each run
-worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606):** without room, a dev run asking for a task that is
-not its own — `tasks/next` (unless it returns the run's own unfinished task) and `tasks/:id/start` — gets 409
-`cycle_full {size, room, in_progress, review, alias: review_queue_full, threshold}` (`review_queue_full` was its name;
-kept in the error list for one release) and its prompt tells it to finish the current task, hand it over and end the
-run, so the scheduler's next choice is a test pass. This holds for a run's first task too: the scheduler **starts a dev
-run's first task at dispatch** while the cycle has room (as merge runs do, VM-195), so a queued run holds its slot, and
-`start` of a task the master already started for the run is a no-op. The room check and the start run in one
-synchronous step on the master (one SQLite transaction), so parallel runs never overshoot (with room 1 and three idle
-streams one run gets the task; the others end at `cycle_full`). Test runs and the owner are not gated. A task the run
+worked on (`run.task_ids`). **Cycle gate (tasks VM-88, VM-1606; since VM-1786 the end of the direct-mode dev phase):** in `workflow.mode`
+direct, once the dev phase is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge
+task), a dev run asking for a task that is not its own — `tasks/next` (unless it returns the run's own unfinished task)
+and `tasks/:id/start` — gets 409 `cycle_full {hours, max_hours}` ("the dev phase is over") and its prompt tells it to
+finish the current task, hand it over and end the run, so the merge and test phases follow. Parallel mode has no gate
+(before VM-1786 a full cycle of `cycle.size` tasks gated both). While the gate is closed the scheduler starts no dev
+run in any start path (lanes, the main/auto stream, direct, parallel; VM-1873): it would get `cycle_full` and end
+empty; the project and its streams wait with `work cycle full: … waits for the merge and test pass` until a test pass
+frees the cycle. The scheduler **starts a dev run's first task at
+dispatch** (unless the dev phase closed; as merge runs do, VM-195), so a queued run holds its task, and `start` of a
+task the master already started for the run is a no-op. Test runs and the owner are not gated. A task the run
 filed itself (`created_by` `run:<id>`) counts as its own (VM-881): it may start, review and be handed that task, and
 `tasks/:id/review` of such a task in `ready` starts and reviews it in one step (its fix is already committed). The gate
-is always on (VM-1601; its switch `alternation.review_gate`, VM-305, is gone).
+has no switch (VM-1601; `alternation.review_gate`, VM-305, is gone).
 **Stored work cycles (task VM-1607, proposal VM-1592 §4.5):** the master numbers the batches in a `cycles` table
 (`seq` per project, `state` filling → full → testing → done, `size`, `opened_at`, `full_at`, `test_started_at`,
 `done_at`, `closed_by`: `max_hours` | `no_dev_work` | `pause` when closed before its size) and `tasks.cycle_seq`. A dev
 task joins the filling cycle when a dev run starts it (the first start opens cycle 1); owner starts and merge, design
-and research tasks join none. The cycle is full at `size` tasks; while it fills, a task that goes back to ready,
+and research tasks join none. Cycles opened since VM-1786 have no size (`size` 0; before, a cycle was full at `size`
+tasks) and close when a test pass starts; while it fills, a task that goes back to ready,
 blocked, waiting, backlog or is cancelled leaves it, and a rejected task (review → ready) leaves its cycle in any state
 and joins a later one when a dev run takes it again. A test pass (the project's first active test session, `run.started`)
 tests the oldest full cycle, or closes the filling cycle early when it has tasks in review (`max_hours` when its
 oldest review task waited that long, else `no_dev_work`); the pass ends with its last test session (`run.ended`): the
-cycle is done and its tasks still in review or in progress move on to the filling cycle. The room gate stays computed
-from task states (above); the record names the batches for the view, pause after this cycle and the measures. `GET
+cycle is done and its tasks still in review or in progress move on to the filling cycle. A testing cycle that no
+active test session holds when one starts is left over from a missed pass end (master restart, lost run; VM-1874): it
+is done first and the session starts a pass of its own. The record names the batches for the view, pause after this cycle and the measures. `GET
 /projects/:id/cycle` (`vibem cycle show`) answers `{filling, testing}` with each cycle's task counts; `next-mode`
-carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3/10 · cycle 3 testing 6/10`),
-and the project header shows a pill (`cycle 4 · 3/10`, `· testing 3`). **Context guard:** an internal safety net, not a
+carries it as `cycles`, `GET /scheduler` as the project's `cycle` line (`cycle 4 filling 3 tasks · cycle 3 testing 6/10`; `n/size` only for cycles with a size),
+and the project header shows a pill (`cycle 4 · 3`, `· testing 3`). **Context guard:** an internal safety net, not a
 setting — a dev run whose last reported context (`context_tokens / context_window`) is above 60 % gets 409
 `context_full {context_tokens, context_window, share}` from `tasks/next` for any task that is not its own: it finishes,
 hands over and ends; a fresh run takes the next task.
@@ -2042,6 +2104,57 @@ still runs and Cancel; resuming a draining project (`vibem project resume`, Canc
 {id, since, fixups, waiting[]}` in `next-mode` / `GET /scheduler`, whose reason appends "draining (pause after cycle)".
 
 #### 6.2.1 Side modes (VM-112, owner 2026-11-29/30)
+**Since VM-1839 (owner 2026-12-13, part 1 of VM-1727) research and design are kinds of dev work, not run modes.** Dev
+runs take `ready` research and design tasks like any other (no side slot, no routing to side runs; `taskRoute` says
+`research → dev run (research rules): writes only …`). The task's type picks the rules, read from
+`task_types.<type>` (VM-1840; `write_paths`, `max_tasks`, `guards`, and for design `approval`, `concurrency`,
+`variants`); everything else (provider/model/effort, network, MCP, skills, accounts, placement, prompt builder options)
+is the dev run's. A different model for such tasks is a `model_policy` rule `when: {modes: [dev], types: [design]}`.
+**Migration (VM-1840):** `migrateConfigLayer` rewrites a stored layer that still has the old mode keys, each change
+with a notice: `modes.<kind>.write_paths|max_tasks` (design also `approval|concurrency|variants`) move to
+`task_types.<kind>`, `guards.run.<kind>` to `task_types.<kind>.guards`, a `modes.<kind>` provider/model/effort becomes a
+model rule for dev runs of that type (first in the layer's rules), a model rule's `when.modes` research/design becomes
+dev with that type, and every other research/design copy (`enabled`, `task_types`, `max_run_minutes`, `run_as`,
+`runtime`, `network`, `placement`, `limits.fallback`, `limits.accounts`, `context_limits`, `mcp`, `skills`,
+`vibem_mcp.tools`, `prompt_builder`) is dropped: dev runs use the dev value. A value already set under `task_types` in
+the same layer wins. Runs recorded as `research`/`design` read the dev settings (`configModeOf`). The rules:
+- **One kind per dev run.** A dev run's kind is its first task's (dev, research or design): `tasks/next` hands it only
+  tasks of that kind (any while it holds none; the reason names the others), and `task start` of another kind
+  answers 403 (`a dev run of research work starts only research tasks …` / `a dev run that works on dev tasks starts
+  no research task …`, with the research/design `hint` below).
+- **Rules.** The kind's harness steps (below, with its `write_paths` and `max_tasks`) follow the dev harness in the
+  prompt of a dev run whose task is of that kind (`# Research work` / `# Design work`), and come as `rules` with
+  `tasks/next` when a dev run without tasks gets such a task. A dev run started for such a task (`vibem run start
+  --task`) gets the model the model policy picks for its task. Its run guards are `task_types.<kind>.guards` (`vibem
+  guard raise`), and
+  its filing rules are the kind's (other types to `backlog` unless a task allows tasks).
+- **Path guard and merge.** Its review merges nothing per task (`integrate` answers `skipped`): the work merges when
+  the run ends, after the path guard below (reason `dev run of research work refused: …`, `run.path_guard` data
+  `kind`).
+- **Design review and variants** are unchanged: a dev run's finished design goes to its reviewer (with the design
+  rules off a design task is plain dev work), and the scheduler still starts one dev run per ready design variant
+  with the variant's profile while fewer than `task_types.design.concurrency` variant runs are active (`GET /scheduler`
+  `side` lists `design` only while variants run or wait).
+- Runs recorded with mode `research` / `design` keep their mode in history and its rules while they run.
+- **Settings, start and CLI (VM-1841).** No screen offers research or design as a mode. Settings › General › How
+  agents work is split into blocks (Models, Model policy, Context limits, **Task types**); the Task types block edits
+  `task_types.research|design` (write paths, tasks per run, design approval, variants; a note says the guards are
+  under Safety and isolation and the variant runs' concurrency under Work cycle). The prompt builder keeps the
+  research and design harnesses, named "research tasks" / "design tasks", with no options of their own. Run now ▾
+  and the Start a run dialog offer Auto, Dev, Test and Merge; a research or design task preselects Dev and is in
+  Dev's task picker. The runs list's mode filter offers dev, test, merge, controller and chat; a saved
+  `?mode=research|design` link still filters the old runs (the select shows that mode while it is chosen). A task's
+  model override is edited per work mode (`dev` applies to its research/design tasks; an old research/design entry is
+  kept, not offered). `vibem run start --mode research|design` exits 2 with a hint (`<mode> is a task type, not a run
+  mode: … vibem run start --task <KEY> … or --mode dev`); `vibem run ls --mode` still filters old runs by them. Since
+  VM-1905 `POST /projects/:id/runs` (and `/runs/preview`) refuse `mode: research|design` too: 400 `validation_failed`
+  whose `details[{path: body.mode, message}]` carries the same hint; nothing starts. The pipeline `agent` step's
+  `research` mode starts a dev run that follows the research rules (§17.45.10). Runs recorded in those modes stay
+  readable (`RunMode`); an OOM retry of one, or a stuck-placement fix of an old item, starts a dev run.
+The rest of this section describes side runs as they were; where it says "side run", read "a dev run of research or
+design work" for the rules above, and for `modes.research|design.<key>` read `task_types.<kind>.<key>` (the keys that
+moved) or the dev setting (the rest).
+
 Side modes are unattended modes that run **beside** the project's work run: they investigate or propose and never
 change product code, so they must not block or slow down development: `research` and `design` (VM-521), both in the
 same list (`SIDE_MODES`) with their own config, task type, paths and harness.
@@ -2074,21 +2187,20 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   (or when the node could not list a pushed repo's paths) the run ends `failed` with the paths in its reason, a
   `run.path_guard` event is published, nothing is merged and the branch stays for review. Docs-only branches merge
   as usual (new files, no conflicts with dev).
-- **Design (VM-521, of VM-217).** Task type `design`; `modes.design` (default Opus, effort high, `write_paths`
-  `docs/design/**`, `task_types` [design]); the model policy gives a design task a dev run takes (design off) Opus
-  with high effort. Its built-in harness (`# Design run`, seeded as the global `design` prompt) reads
+- **Design (VM-521, of VM-217).** Task type `design`; `task_types.design` (`write_paths` `docs/design/**`, VM-1840);
+  the model policy gives a design task Opus with high effort. Its built-in harness (`# Design run`, seeded as the global `design` prompt) reads
   `docs/DESIGN.md` and the mockups first, uses the task, the task it was filed for and their artifacts, may build and
   start the app on a 3101–3119 port to screenshot the current page, and draws every state (empty, loading, filled,
   error, dialogs, long and non-Latin text) at 1280 and 390 px as standalone HTML in `docs/design/proposals/<KEY>/`
   with a `README.md` (intent, states, responsive notes, components reused/new, open questions); screenshots go to the
   task (and its for-task) as artifacts; the run hands the task to review, never done. MCP `playwright`, skills
-  `vibem-protocol` and `ui-testing`; `prompt_builder.design` like research. With two side modes, a side slot without a ready task
+  `vibem-protocol` and `ui-testing` (since VM-1840 the dev lists); the dev builder options like research. With two side modes, a side slot without a ready task
   is `idle` in `GET /scheduler` before any reason to wait (scheduler off, paused), and the project header shows only
   side slots that are not idle. **Finish (VM-523):** when a design run sends its design task to
   review, the owner gets one `approval` item (gate `design`, options Approve / Request changes, linked to the design
   task and its asking task and the run) with the proposal folder, links to the task's screenshots and the run's
   handoff. A design task filed `--for <KEY>` (on create, or `for_task_id`/`type: design` set later — VM-544) makes `<KEY>` depend on it, so the
-  implementation waits for the design (the dev harness says so). **Review (VM-218):** `modes.design.approval`
+  implementation waits for the design (the dev harness says so). **Review (VM-218):** `task_types.design.approval`
   `owner` (default) | `controller` | `none` says who approves a design run's finished design. Every finished design
   gets the item; while it is open the design is the reviewer's: no test run takes it (`tasks/next` reason
   `<KEY> is a design waiting for its review item`), it does not count toward the review queue (mode choice,
@@ -2106,15 +2218,16 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   then; when no controller session can take it, the item's thread says it is the owner's. `none`: the design is done
   at once and the item is created already resolved, as a record. Headless design runs cannot read claude.ai artifact
   comments (no `ArtifactComments`, VM-536): the reviewer's feedback is the answer text and the item's thread.
-  **Variants (VM-504):** `modes.design.variants` (list of `{name?, provider, model?, effort?, accounts?}`, at most 4;
+  **Variants (VM-504):** `task_types.design.variants` (list of `{name?, provider, model?, effort?, accounts?}`, at most 4;
   empty or one = one design run) draws each design once per profile; a design task's label `variants:<n>` takes the
   first n (`variants:1` = none). The scheduler's design side pass first splits every ready design task whose
   dependencies are met and that has no subtasks into one design subtask per variant (label `design-variant:<name>`;
   name = the profile's, else its provider, numbered on repeats; the parent's dependencies, priority, milestone and
   acceptance; a description naming the folder `docs/design/proposals/<parent KEY>/<name>/`), then starts a design run
   for each ready variant no active run was started for (`{task}`) with the variant's provider/model/effort — the
-  rest from `modes.design` for its provider, else `model_policy.providers.<provider>` — and, when its `accounts`
-  name accounts of the provider, only those (else `limits.accounts.design`), while `modes.design.concurrency`
+  rest from the dev model choice for the design task when it is of the variant's provider, else
+  the `models.dev.<provider>` cell (VM-1675) — and, when its `accounts` name accounts of the provider, only those (else
+  `limits.accounts.dev`), while `task_types.design.concurrency`
   allows: in parallel, or one after another. A refused variant does not hold the others. A variant its design run sends to review makes no item of its own; when the last live variant is in review the design gets one `approval` item (gate `design`, title `Pick a design for <KEY>: …`) with a section per variant (provider/model/effort of its latest run, the cost of its runs, its folder, screenshots, handoff) and the options `pick:<name>` per variant, `changes` (all) and `changes:<name>`; it lives while every variant it shows is in review, and while it is open the variants are the reviewer's (no test run, not in the review queue). **Pick** → the other live variants are cancelled with the label `not-chosen` (their files stay on the merge branch, their screenshots on their subtasks), the picked one is done and the design itself done (also when it has acceptance of its own) with a handoff naming the variant; its dependants' dev runs get the variant's folder and screenshots as the approved design. **Request changes** → each variant concerned goes back to `ready` with the feedback and its own folder in the handoff, gets a new variant run, and a new item comes when all are in review again. With `approval: controller` the controller gets the pick commands; with `none` the pick is still the owner's (nothing to choose by). `tasks/next` gives a variant
   only to its own run and no design run takes a design still to be split (reasons `<KEY> is a design variant: only
   the run started for it takes it` / `<KEY> is drawn in variants: …`); the parent is a container while its variants
@@ -2140,13 +2253,13 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
 - **Harness.** Built in (`# Research run`): the shared protocol, read before writing, cite sources, write only under
   `write_paths`, memory for non-document findings, no implementation tasks unless the task allows it (then
   `backlog`), the proposal format (question, current state, options and trade-offs, recommendation, phased plan, open
-  questions, sources), at most `max_tasks` tasks. `prompt_builder.research` adds forbidden actions (default
-  add_dependencies, db_migrations, docker, real_provider_calls) and extra text. The built-in text is seeded as the
+  questions, sources), at most `max_tasks` tasks. Since VM-1840 the dev builder options (forbidden actions, extra
+  text) apply; the prompt builder still shows the research and design harness (preview, edit, project override)
+  without options of its own. The built-in text is seeded as the
   global `research` prompt like dev/test/merge (VM-262); an edited one (global or project) replaces the built-in
   steps, an unedited one follows the built-in text and `write_paths`/`max_tasks`. Settings show
-  `modes.research.provider/model/effort` like the work modes, and the prompt builder lists research beside
-  dev/test/merge (forbidden actions, additional instructions, preview, history, project override); the UI takes its
-  mode lists from shared `SCHEDULED_MODES` / `SESSION_MODES` (MCP and skills per mode, task model override). Network per `network.research` (default full: web search and docs are part of research).
+  `task_types.research.*`; the prompt builder lists the research harness beside dev/test/merge (preview, history,
+  project override); MCP and skills lists are per session mode (`SESSION_MODES`: dev, test, merge, controller, chat).
 - **Asking task (VM-225).** Any run (or the owner, a controller) files a question as
   `vibem task add "<question>" --type research --for <KEY>` (`for_task_id`, same project); the dev harness says so.
   When the research task goes to review, its handoff (the proposal's path and recommendation) is put in front of the
@@ -2212,21 +2325,22 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   every N sessions | only when tasks in review), e2e/browser checks (always | daily | never), exploratory testing
   focus areas, may write tests (yes/no), bug filing rules (priority mapping), hardware tests, load-test caution.
   For **merge**: strategy preferences, when to ask the owner.
-- **Free-text blocks**: "Additional instructions" per layer (global/project/mode/task), inserted at fixed positions.
+- **Free-text blocks**: the rules of each layer (global, project; common and per mode), inserted at fixed positions
+  (§6.3.2; until VM-1735 the config `prompt_builder.*.extra`).
 - **Preview**: the assembled prompt with block provenance and token count; versions + diff + revert (prompts table).
 - Agent-editable blocks (e.g. merge rules) keep working as in §6.5.
 - Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
 - Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
-  history and provenance like every key): `extra` (all modes), `dev {verification minimal|targeted|full (default
-  targeted), ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[],
-  extra}`, `test {max_tasks (review tasks per run, default 10), verification queue|full (default full),
-  may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
-  product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
+  history and provenance like every key): `dev {verification minimal|targeted|full (default
+  targeted), ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[]}`,
+  `test {max_tasks (review tasks per run, default 10), verification queue|full (default full),
+  may_write_tests, focus[], forbid[]}`, `merge {ask_owner
+  product_decisions|always|never, forbid[]}` (the free-text `extra` keys became the rules of §6.3.2, VM-1735); `forbid` takes system_packages, sudo, add_dependencies,
   ci_config, docs_spec, db_migrations, network, docker, hardware, real_provider_calls. The block library is
   `packages/master/src/prompts/builder.ts`; the default options render task 44's harness byte for byte. A mode
   prompt edited in the prompt store (hash not a known default) replaces the built-in blocks, the adding blocks (not
-  allowed, subagents, focus, additional instructions global → project → mode) are still appended. The task layer is
+  allowed, subagents, focus, rules global → project → mode) are still appended. The task layer is
   the task's own description in the run context (§6.3). Preview: `GET /projects/:id/harness?mode=` / `GET
   /harness?mode=` (`vibem prompt preview [-m mode] [--blocks]`) with tokens and each block's option sources, plus
   the generated permissions section of the mode's role (`permissions {role, text, tokens}`, task VM-922: live, from
@@ -2272,14 +2386,42 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
     `*.spec.*` / `*.cy.*` file named in the whole handoff of the run's task and its review queue, with the naming
     tasks (`handoffSpecs`, `packages/master/src/runs/context.ts`).
 
+#### 6.3.2 Rules (task VM-1735, owner request 2026-12-13)
+What runs are told besides the built-in prompt lives in one place per layer: **Settings › Rules** (global, every
+project) and **Project › Settings › Rules** (one project), and `vibem rules show|set|clear|history|revert [--mode
+dev|test|merge] [--global]`.
+- **Storage**: rules are prompts of the prompt store (§4.11) with reserved names: `rules` (every run) and
+  `rules.dev`, `rules.test`, `rules.merge` (runs of that mode; research and design runs read the dev rules, like
+  the dev builder options). So they are versioned with diff and author, revertible, and part of project templates
+  and exports like every prompt; the prompt routes serve them (`PUT /projects/:id/prompts/rules.test`, …). A text is
+  at most 8000 characters; clearing it is an empty version (history kept), not a delete.
+- **Layers add up**: unlike a mode prompt, a project's rules do not replace the global ones. The harness appends,
+  after the builder's option blocks: global `rules`, project `rules`, global `rules.<mode>`, project
+  `rules.<mode>`, each a block `## Additional instructions (<global|project|<mode> runs>)` (both mode layers set:
+  `(<mode> runs, global)` / `(<mode> runs, project)`). Empty texts add no block.
+- **Preview**: each rule block of `GET …/harness` has `sources [{path: prompts/<name>, source: global|project}]`
+  and `rule {name, scope, version}`; the Prompt builder's preview names the prompt, layer and version and links to
+  the Rules page.
+- **Migration**: the config keys `prompt_builder.extra` and `prompt_builder.<mode>.extra` are gone. The data
+  migration `VM-1735-rules` moves every stored layer's texts (global config, each project's overrides) into that
+  layer's rules prompts (author `system:config-migration`), removes the keys and leaves the owner one notice; runs get
+  the same text, because the blocks keep the order and headings of the former additional instructions. A layer that
+  later brings the keys back (an old settings import, a project's config file) has them dropped by the config sweep
+  with the text in the note; a project template saved before turns them into the new project's rules.
+- **`.vibemachine/rules.md`** stays the repository's own file: versioned with the code, it is what the node writes
+  into each run's checkout as `CLAUDE.md` and `AGENTS.md` (the provider CLIs read those). The Rules page is
+  VibeMachine's, per layer and mode, in the run prompt. Neither is generated from the other; the Rules page says so.
+
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
   cooldown + inbox `blocked` (diagnosis from last transcripts).
 - Task 49 (`packages/master/src/runs/stall.ts`): `run.progress` is set at the run's end — commits, or `task.*` /
   `memory.*` events whose actor is the run (`run:<id>`); the run's own summary (`vibem summary`, the report every
-  run writes; task 56) and the master's generated summaries/handoffs do not count.
+  run writes; task 56), the task start the master makes in the run's name when it dispatches a merge run or a dev
+  run's first task (`task.updated` with `at_dispatch: true`, VM-195/VM-1606; VM-1883) and the master's generated
+  summaries/handoffs do not count.
   Stall = the last `stall.limit` started runs that ended `succeeded`/`failed` (stopped and limited runs are not
-  counted), since the previous stall, all without progress → event `project.stalled {until, item_id, runs}` + one
+  counted), since the previous stall or setup hold (VM-1806), all without progress → event `project.stalled {until, item_id, runs}` + one
   `blocked` inbox item (non-blocking; options `resume` / `wait`; diagnosis = each run's outcome and summary, no model
   call). The scheduler skips the project until `until` (now + `stall.cooldown_minutes`) or until the owner answers
   (anything but `wait`) or dismisses the item. Runs that failed in setup (ended `failed` without `started_at`) count as
@@ -2290,8 +2432,27 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `project.setup_held {reason, item_id, runs}` + one `blocked` inbox item (non-blocking; the error, a fix hint; options
   `resume` / `wait`) instead of a new failing run every few seconds. The hold ends when the owner answers (anything but
   `wait`) or dismisses the item, resumes the project, or a run of the project gets past setup (a manual run after the
-  fix); only failures after the last hold count again. `GET /scheduler` (and the project page line) shows the project
+  fix); only failures after the last hold count again. A setup failure while a hold is active is covered by it: no
+  stall item for the same runs (one item per cause, VM-1806). `GET /scheduler` (and the project page line) shows the project
   as `waiting` with "waiting after setup failure: <error>".
+- Automatic setup retries (task VM-1744, `packages/master/src/runs/setup-retry.ts`): a dev/test/merge/research/design
+  run that fails before its agent started with a **transient** cause — a clone that stalled or was cut, a git or
+  registry 5xx/429, a network timeout or reset, a clone container stopped from outside (exit 143/137), a node not
+  connected at dispatch — does not end: the same run goes back to `queued` (reason `setup failed, retry <n> of 3 at
+  HH:MM UTC: <error>`, `stamps.setup_retry {attempts [{at, reason, node_id, retry_at}], next_at}`, event
+  `run.setup_retry {attempt, max, cause, key, retry_at, node_id}`, a `queued` line in its system log) and the master's
+  30-second tick dispatches it again to its node after 1, 5 and 15 minutes (a master restart keeps the wait: such a run
+  is not ended `lost` as a leftover queued run). Its tasks stay with it, so no attempt is counted, and nothing counts
+  towards the setup hold or a stall while it waits. At most 3 retries per run, and per project and cause (the
+  error key of the setup hold) at most 3 within an hour; then the run fails as before with `(after <n> automatic
+  retries)` in its reason — one failed run, one diagnosis, the setup hold. A cause that cannot be transient (repository
+  not found, authentication, a missing secret, an invalid config or Dockerfile, an OOM kill) fails at once. A stop
+  while it waits ends it like any queued run. Before each retry (VM-1813) the run is placed again on the nodes where
+  its setup has not failed yet — its provider, its resources (automatic limits are the new node's again), runtime,
+  the mode's and task's labels, devices and GPUs, the scheduler's per-node caps, and a fresh account there — and moves
+  when one fits (system log `setup retry moves from <a> to node <b>`); else, or when the start named the node (by hand,
+  the lane's node, a danger session: `stamps.node_pinned`), it stays on its node (`no other node fits the setup
+  retry, it stays on <a>: <why per node>`).
 - Usage-limit detection from adapter output (structured where available, text fallback for
   `seconds_until_reset`; never match the agent's own prose). → account `limited_until`, run `limited`, then
   `limits.on_limit` policy: wait (requeue at reset), fallback (next account / provider for that mode), ask (inbox).
@@ -2312,14 +2473,15 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
   queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
-  ends `lost` with the node's other runs. Stopping it ends it like any idle run. Quick ends (under
+  ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
+  (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
+  window is over (VM-1803). Quick ends (under
   5 min, VM-1655) still end `limited`: a new run loses little there.
 - Spend/credit exhaustion → account `exhausted`, inbox item.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
   usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`
-  away, `wait.then` applies (`fallback`: runs may use `limits.fallback.<mode>`; `ask`: as below). `ask` = one open
-  `limit` inbox item per project and provider (options `wait`, default, and `fallback` when a fallback provider is
-  configured); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
+  away, `wait.then` applies (`fallback`: runs may use the other provider's cell of `models`, VM-1675; `ask`: as below). `ask` = one open
+  `limit` inbox item per project and provider (options `wait`, default, and `fallback`); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
   `limits.account_order` (names), then priority, then name. **Account strategy (VM-968, VM-946):** among the
   usable accounts of that pool, `limits.account_strategy` picks: `order` = the first one (spend one account before the
   next); `balanced` (default) = the lowest expected utilization after the run, `max(u5h + share5h, u7d + share7d)` from
@@ -2355,7 +2517,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   controllers; chats are not checked): a patch breaking that — also by changing the provider — is refused with 400
   `validation_failed` `details.reason: account_provider_mismatch`. When every account of a mode is limited, that mode
   waits or falls back per `limits.on_limit` (placement finds no account for it) while other modes keep running; the
-  placement refusal names why: `no usable claude account (design runs use only claude-b (limits.accounts.design):
+  placement refusal names why: `no usable claude account (merge runs use only claude-b (limits.accounts.merge):
   claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
   Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
   usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account strategy divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
@@ -2402,10 +2564,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   - `act`: a new cause goes to the project controller as a message (queued for its usage limit like any controller
     message). Platform-level failures go to the global controller: a lost run, a failed controller session, a
     failure in an internal project, or a failed `placement`, `dispatch`, `secrets`, `tools`, `image` or `container`
-    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; a
-    platform or code bug → file it; the task's own problem → reopen it with a note; configuration → propose the fix
-    to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
-    "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
+    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; the
+    task's own problem → reopen it with a note; configuration → propose the fix to the owner; a platform-level cause
+    (VibeMachine itself, the node, the runtime) → report it, which ends as the owner's notice with the cause and the
+    facts; else none (VM-1733: the message no longer tells controllers to file VibeMachine bugs). It then reports with
+    `vibem diagnosis done <id> --outcome retry|reopen|fix|report|none -m "<one line>" [--ref <KEY>]`; `bug` (with
+    `--ref`) stays accepted for a controller that files bugs with a custom skill of its own (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
     owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
     failed run's tasks and the ref. At most 6 (`DIAGNOSES_PER_HOUR`) new causes per project go to a controller
     in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
@@ -2471,7 +2635,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
   reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
   `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
-  `error` naming `vibem run push`. A merged repo is recorded on the task
+  `error` naming `vibem run push`. The named commit must be a commit of that branch — its tip or an ancestor (VM-1788:
+  the secret scan and the untrusted hold look at the run's own branch, so a commit of another branch would land
+  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
@@ -2813,7 +2979,9 @@ event's `data.placement`.
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
   → `limited` until the reported reset (default +1 h when unknown) — it goes back to `ok` (event `account.state`
   `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
-  account ends with a successful `result` (task VM-452) —; a limit reports itself several times per run (rate-limit
+  account ends with a successful `result` (task VM-452) — only the run that hit the limit or one started after it
+  (VM-1796: a sibling run's turn may have ended just before the limit; after a master restart only the reset or the
+  provider's free windows clear it) —; a limit reports itself several times per run (rate-limit
   event, error message, result), so a `limit` event never shortens a stored future `limited_until`: the later reset
   wins, and an event without a reset takes the provider-reported full window's reset before the +1 h default
   (VM-738). A provider-reported 5 h or weekly window (task 528; Claude `five_hour`/`seven_day`, Codex
@@ -2832,10 +3000,25 @@ event's `data.placement`.
   utilization), VM-969; an implausible estimate gives way to its peers' or plan's, VM-1163; expected cost = median of
   the last runs of the project and mode, VM-968) is skipped (`<name> 5h window too full for the run (about $x of $y
   left, run about $z)`); without a reported utilization, a measured capacity or a cost history nothing is skipped.
+  Runs in flight on the account (queued with it, starting, running; VM-1808) reserve their expected cost minus what
+  they spent so far: the room left is the capacity left minus those reservations (`…, $r reserved for runs in
+  flight, …`), so parallel starts stop at the window's room instead of all hitting the limit together; a sleeping
+  session reserves nothing. Each subscription window of `GET /usage/accounts` also carries an **outlook** (VM-1808):
+  `room_usd` (capacity left minus the reservations), `in_flight_usd`, `queue_usd` (the ready tasks of the active
+  projects whose dev runs may use the account, each at its expected cost by size: the median of the project's last dev
+  runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
+  `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
+  without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
+  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
+  one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
+  (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the
+  hour, yellow within three hours.
   The run's row is written in the same transaction that checks its account's limit once more, so a limit reported
   between the choice and the write refuses the start (409 `no_placement`) instead of a run that ends `limited` at
   once. Run stats count `quick_ends {runs, limited}`: unattended runs that ended within a minute of their start.
-  Settings › Limits warns when a fallback provider (`limits.fallback.<mode>`) can run on fewer than half of the nodes
+  Settings › Limits warns when a fallback provider (the other provider of a mode's, while `limits.on_limit` or
+  `wait.then` is `fallback`; VM-1675) can run on fewer than half of the nodes
   (a vault account runs everywhere, a node login only where it is logged in). Resuming a limited session (change 3)
   is a later task.
 - On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
@@ -3113,7 +3296,11 @@ event's `data.placement`.
   **From a refused call** (task VM-1419): the session need not build the proposal by hand — an owner-only call from
   the CLI in a controller or chat session answers 403 `owner_only` with the exact call (API.md "Owner-only routes"),
   and the CLI posts it as this card (`what` = the command line, `why` from `--why`) and waits for the answer like an
-  approval; calls the card may not carry name the owner's page instead.
+  approval; calls the card may not carry name the owner's page instead. Since task VM-1767 the **master** files that
+  card for every offerable owner-only refusal of a live controller or chat session — owner-only routes and owner-only
+  config keys or fields of routes it may call alike, from the CLI and from vibem-mcp (a write tool's `why`) — with a
+  diff, one card per call, and names it in the 403 (`owner_action_request`); credentials, secret values, tokens,
+  logins and danger switches stay excluded.
 - **Plans with checkboxes** (owner 2026-12-06, task VM-999): several proposed items in one window — `vibem chat
   request plan '{"title": "…", "items": [{"id": "api", "kind": "task", "title": "…", "details": "…", "fields":
   [{"key": "priority", "value": 1}, {"key": "type", "value": "feature", "options": ["feature", "bug"]},
@@ -3165,8 +3352,9 @@ event's `data.placement`.
   tz?}`, fires once at the next match (the master stores it as `at`); `pushed:<run>` / `ended:<run>` → `run_pushed`
   (a `run.pushed`, or a `run.agent_push` with result ok, after it was registered) / `run_ended`; `review:` /
   `verified:` / `done:<KEY>` → `task_review|task_verified|task_done` (the task is at that status or past it; review <
-  verified < done); `merged:<KEY>` → `task_merged` (a `run.merged` after it was registered of a run working on the
-  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
+  verified < done); `merged:<KEY>` → `task_merged` (after it was registered: the task's own `task.merged` — the
+  per-task merge on review, VM-1603/VM-1790 — or a `run.merged` of a run working on the task; or the task is verified
+  or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
   `project_id`), else the session's, and for the global controller without one its **global** pipelines);
@@ -3258,7 +3446,7 @@ event's `data.placement`.
   provider/account, model, effort, context used/window, cost, node), `/fresh` (Fresh context, with its dialog),
   `/compact [what to keep]` (Compact, VM-79), `/stop` (controllers: stop the session after a confirmation, no summary;
   chats: End chat), `/model [model]` and `/effort [level]` (controllers: without an argument the current value and the
-  choices; with one the project's `controller.model`/`controller.effort` override — the global controller's internal
+  choices; with one the project's `models.controller.<provider>` model/effort override (VM-1675) — the global controller's internal
   project for the global one — applying from the next controller session, `default` removes the override; a manual
   chat keeps the model and effort it started with and says so), `/attach` (the file picker). Unavailable commands are
   listed dimmed with the reason. Results and errors show as local system lines at the end of the chat ("only you see
@@ -3321,8 +3509,8 @@ event's `data.placement`.
 - **Runs group**: read-only transcripts under each project (live stream for running ones).
 - **Manual chats**: free sessions in the project (claude or codex), on a `vibem/chat-<id>` branch if a run is active.
   Implemented (task 80): `POST /projects/:id/chats` opens an interactive `chat` session with its first message;
-  provider/model/effort/node are optional (the dev profile, or `model_policy.providers.<provider>` for the other
-  provider). Every chat works on its own `vibem/chat-<run id>` branch (not only while a run is active — decision in
+  provider/model/effort/node are optional (the dev provider and the `models.chat.<provider>` cell, VM-1675; a named
+  provider takes its own cell of the chat row). Every chat works on its own `vibem/chat-<run id>` branch (not only while a run is active — decision in
   DECISIONS.md) and is merged into `merge_to` like a run when it ends (also when an idle chat is stopped: the branch it
   pushed when it went idle). Nothing an interactive session (chat, controller) leaves uncommitted is lost (task 501):
   when it goes idle, and when it is stopped (not killed, not taken over), the node first commits the leftovers of every
@@ -3391,6 +3579,17 @@ routing stays in Settings.
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
   and opens that chat; the controller explains and answers the item only when the owner tells it to.
+- **Needs me** (task VM-1752): one screen for every open owner action of every project, first in the navigation and
+  the first phone tab, with a count badge — the inbox items that wait for the owner (questions, decisions, approvals,
+  assumptions, owner checks, proposals, blocked, health, limits, nodes; not notices, digests, updates, stale or muted
+  items) and the pending chat requests the owner answers (text, secret, questions, form, owner action, plan, diff,
+  login). Most blocking first (the asker's `blocking`, or a live dev/test/merge run waiting on it), then urgent, then
+  newest. Each card names what it blocks (its open tasks, the live run or the chat session, the node, else the
+  project's work for blocking and health items), the recommended answer (the asker's, else the default) and its answer
+  controls in place (an inbox card's options and ReasonDialog; a chat request's own window); filters by project and
+  kind. **Accept all recommended** answers the shown items `accept_recommended` takes in bulk (questions, decisions,
+  assumptions with a recommended or default answer that is not a no) after one confirmation — never approvals, owner
+  checks or chat requests. The Inbox and the chats stay; every card opens its item there. API `GET /needs-me`.
 - **Activity** menu: tasks done, milestones, failed tests, run results, limits, node up/down, prompt edits, config
   changes (audit).
 - **Push**: Web Push (VAPID, PWA) built-in; Telegram bot optional (send + answer options via inline buttons).
@@ -3414,11 +3613,11 @@ routing stays in Settings.
   retired `notifications.<channel>` settings (data migration `VM-1693-notify-channels` moved them onto the rows once;
   a value still found under the old key is dropped with an owner notice that never echoes it). Its server is the
   row's `url`, its credential the row's `auth` (vault secrets), its destination the row's `settings`; Settings ›
-  Notifications keeps the switches (`notifications.channels`), routing, quiet hours and approvals. Editing a row's
+  Notifications keeps the notification table (routing and approvals per channel, VM-1734). Editing a row's
   url, settings or credential is owner-only (integrations API), so a controller still cannot redirect a channel.
   *Telegram (task 88):* the owner's own bot (integration `telegram`: auth `token` = the bot token, settings `chat_id`,
   `controller_chat`), links via `notifications.ui_url`, channel
-  `telegram` in `notifications.channels`, routed per kind like web push, same quiet hours/digest). Inbox items arrive
+  `telegram` in the rows of the notification table, routed per kind like web push, same quiet hours/digest). Inbox items arrive
   with one inline button per option and an "Open in VibeMachine" link (`notifications.ui_url`); the master long-polls `getUpdates`
   (no inbound webhook needed on a LAN): a button press answers the item with that option, a text reply to the item's
   message answers it with the text — both as the owner, only from the configured chat.
@@ -3431,13 +3630,14 @@ routing stays in Settings.
   controller cannot answer any approval itself, even with `controllers.allow_approvals` on. So a stolen Telegram
   session can talk to the controller but never grant what it asks for. Messages and button presses from other chats
   are ignored and recorded as activity `telegram.ignored {kind: message|button, chat_id}`.
-  *Approvals from notifications (decision 66, task 488):* `notifications.allow_approvals` (default **on**) with
-  per-channel overrides `notifications.allow_approvals_channels.{webpush,ntfy,telegram}` (null = follow it): approval
-  items get their option buttons in every allowed channel — Telegram inline buttons (a text reply never answers an
+  *Approvals from notifications (decision 66, task 488; one flag per column since VM-1734):*
+  `notifications.approvals.{webpush,ntfy,telegram,slack}` (default **on**; an added notify integration follows its
+  provider's flag, e.g. a second ntfy server `ntfy`'s): approval items get their option buttons in every allowed
+  channel — Telegram inline buttons (a text reply never answers an
   approval), ntfy `http` actions, and web push notification actions (at most two; the service worker POSTs the signed
   answer link and shows the result). The switch is checked again when a button is pressed, so turning a channel off
-  disables buttons already sent. Settings › Notifications › "Approvals from notifications" shows the switch, the
-  overrides and a warning while any channel may approve (a hijacked Telegram account or a readable ntfy topic could
+  disables buttons already sent. Settings › Notifications shows the flags as the "Approve from here" row of the
+  notification table and a warning while any channel may approve (a hijacked Telegram account or a readable ntfy topic could
   approve deploys). All of `notifications.*` is owner-only config (security keys, task 306) and so are the channel integrations' url,
   settings and credentials: a controller that could redirect a channel could approve its own gated actions.
   *ntfy (task 289, decision 48):* integration `ntfy` (url = the server, default https://ntfy.sh; setting `topic`; auth `token`), channel
@@ -3461,7 +3661,7 @@ routing stays in Settings.
   app-level token (`xapp-…`, scope `connections:write`) of the same Slack app with Socket Mode and Interactivity on: the
   master keeps a Socket Mode WebSocket open (`apps.connections.open`) and presses arrive over it, so no public
   interactions endpoint is needed (like Telegram's long poll). A press is acknowledged, answers the item as the owner
-  (activity `(via slack)`; approvals only while `allow_approvals_channels.slack` allows it, checked again on the press)
+  (activity `(via slack)`; approvals only while `notifications.approvals.slack` allows it, checked again on the press)
   and replaces the message through the payload's `response_url` (Slack's hooks host only) without its buttons, with
   who answered what; already answered items, unknown items and presses from another channel than `channel_id` get an
   ephemeral reason. Without the app token items list their options and are answered in VibeMachine.
@@ -3489,25 +3689,38 @@ routing stays in Settings.
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
   is set on first run (`POST /auth/setup {password, setup_code}`, allowed only while none exists). The **one-time
-  setup code** (16 base32 characters, printed as a warning in the master log on every start while no password exists, or
+  setup code** (16 base32 characters, printed as a plain `Setup code: …` line to stderr and as a warning in the master log on every start while no password exists, or
   fixed with `VIBEM_SETUP_CODE`) is required, so a LAN device or run container cannot claim a fresh master first
-  (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
-  new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
-  `GITEA_TOKEN_<host>`, checked before setup with `POST /auth/setup/git-test`, which needs the same setup code) or a
-  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **First-run defaults** (VM-1658): the
-  same step shows, editable, the browser's time zone (→ `schedule.timezone`: quiet hours and the digest) and the address
-  the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
-  on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
-  when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
-  'setup code'` (Compose) and `journalctl -u vibemachine-master | grep 'setup code'` (native, whose installer prints the
-  machine's address and the code itself). **Guided first run** (VM-1657, owner
-  decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
-  5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
-  existing repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key; a template
-  and its sample task, checked by default). A session flag keeps the wizard open across a reload until it is finished
-  or skipped. The dashboard then shows a checklist (owner only) — AI account → project → task → first run — with a
-  progress line ("3 of 4 done") and **Start the first run** (`POST /projects/:id/runs`) once the first three are done
-  and nothing runs; it hides once the install's first run succeeded. That run is recorded once on the owner row
+  (wrong code → 403, guesses rate limited like logins; task 239). **Setup wizard, onboarding v2** (VM-1750, the approved proposal of VM-1749:
+  install to the first run in about 5 minutes): five screens, every one after the first skippable with a default —
+  1 "Code and password" (the setup code and the owner password on one screen with the **first-run defaults**, VM-1658:
+  the browser's time zone → `schedule.timezone`, the address the wizard was opened at → `notifications.ui_url`, and a
+  one-line scheduler note with an on/off switch → `cluster.scheduler`, which starts at the master's value that
+  `VIBEM_SCHEDULER` seeds and is sent only when changed; one `POST /auth/setup` signs the owner in), 2 "AI account"
+  (the Accounts page's add dialog with its login flows and key paste; only a confirmed login counts, VM-1855), 3 "First
+  project" (from a description — a new project carrying it as its description —, new and empty, or an existing
+  repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key), 4 "First task"
+  (one line, prefilled with the template's sample task, or "Plan <name> and build its first step" with the description
+  for a described project, filed `ready`), 5 "Ready check": AI account signed in, a ready node with its container
+  runtime, git working (the last self-test's `git.*` results; **Check again** runs it), tools (never blocking: the
+  recommended list installs in the background, anything else on first use), the project, the task, and whether a start
+  would be placed now (the start's dry run, `POST /projects/:id/runs/preview` with the task: its refusal is shown as
+  is) — each missing item with a fix (add or finish an account, Open Nodes, Open Diagnostics, Check again, back to the
+  project or task screen) and **Start the first run** (`POST /projects/:id/runs {task}`: at once, not on the next
+  scheduler pass), which ends the wizard on the run page; **Finish later** ends it on the dashboard. Skipping the
+  project skips the task. The wizard asks no tool list and no git provider: setup keeps the master's recommended
+  preinstall list and the provider the installer set (`VIBEM_GIT_PROVIDER`, the built-in server by default); Settings ›
+  Tools and Integrations change them later, notifications are offered after the first run. The setup API still takes
+  `tools` and `git` (task VM-44: built-in, a Gitea checked with `POST /auth/setup/git-test`, or `none`) for scripted
+  setups. The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
+  'Setup code:'` (Compose) and `journalctl -u vibemachine-master | grep 'Setup code:'` (native, whose installer prints the
+  machine's address and the code itself). A reload keeps the code and the defaults (never the password) before setup,
+  and the screen, project and task after it (session storage) until the wizard is finished or skipped. The dashboard
+  then shows a checklist (owner only, VM-1657) that mirrors the five screens — code and password (done) → AI account →
+  first project → first task → ready check and first run — with a progress line ("4 of 5 done"), a fix per open step
+  and, once there is a ready task and nothing runs, the same ready check with **Start the first run**; it hides once
+  the first run reached review (a succeeded work run or a task in review) and for good once the install's first run
+  succeeded. That run is recorded once on the owner row
   (`first_run_id`, `first_run_at`; local, never sent anywhere; the migration records it from the runs table on
   installs that had one), `GET /auth/me` gives the owner `first_run {setup_at, run_id, run_at, seconds}` and
   Settings › About shows "First run: 42 min after setup". **Login is always required** (owner
@@ -3619,7 +3832,7 @@ routing stays in Settings.
   can reach is mapped to one capability (`packages/master/src/auth/permission-routes.ts`; the master's internals and
   the owner's own session — sign-in, devices, backups, database admin, terminals, provisioning — and a run's own
   protocol calls stay scope-only). The caller's role comes from its token (a run's mode; a test run in a project with
-  `parallel.test_sessions` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
+  `workflow.max_merge_test_runs` > 1 is `parallel_test`, a chat in a workshop `workshop_chat`); the project layer is the
   caller's own project (the global controller: the target project). A layer's explicit `allow` opens the route even
   where its scope did not list the caller (the owner may grant anyone anything, up to `{"*": "allow"}`), an explicit
   `deny` refuses it with 403 `details.reason: permission_denied` (capability, role, value, source layer, key), and
@@ -3862,7 +4075,7 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   tool allowlist (e.g. only tasks + inbox + memory). Since the CLI became the controllers' primary interface
   (decision VM-801, task VM-854), controllers and chats — sessions with a shell — get only the small set for long
   structured writes by default (`CONTROLLER_MCP_TOOLS`: create/update/bulk tasks, task attachments, memory and inbox
-  writes, ≈ 3.7k tokens); everything else is the `vibem` CLI.
+  writes, ≈ 4.4k tokens); everything else is the `vibem` CLI.
 - **Parity with the CLI** (task VM-854): the tools are generated from the route table the CLI calls, and
   `packages/cli/src/mcp-parity.test.ts` fails when a CLI command calls an operation without an MCP tool that is not
   on its explicit exclusion list (auth/tokens/secrets groups, public health/version, danger switches, raw artifact
@@ -3895,7 +4108,7 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   like any server — `mcp` has keys for every session mode (`dev`, `test`, `merge`, `controller`, `chat`); defaults
   `controller: [vibem]`, `chat: [vibem]`, off for work runs. `vibem_mcp.tools.<mode>` is the allowlist the dispatcher
   passes as `VIBEM_MCP_TOOLS` (default for project controllers and the global controller
-  (`vibem_mcp.tools.global_controller`) the structured-write set above, ≈ 3.7k tokens (task VM-854; before: decision
+  (`vibem_mcp.tools.global_controller`) the structured-write set above, ≈ 4.4k tokens (task VM-854; before: decision
   61's groups, ≈ 12–16k); chats hold a run token, so theirs is the part of that set a run token may call — create/update
   task, task attachments, create memory, create inbox item, inbox message — and their context cost is computed as a
   run token's (VM-813); dev/test/merge `tasks, memory, inbox` when enabled; `[]` = every tool of the token's scope). The project MCP
@@ -3910,12 +4123,15 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
 - **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (skill
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
-  `file-bug` (task VM-890: reproduce, evidence with ids, duplicate search, file, two lines to the owner; code only
-  when the evidence does not show the cause, VM-1427; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
   `pipeline-planning` (task VM-992, §17.45: read what exists, ask only the missing target, trigger and secrets in one
   window, draft the §17.45.1 YAML with command steps, add it disabled and dry-run it, show the plan as a `diff` window,
   enable it after the owner's OK, offer a first manual run);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
+  No built-in skill files VibeMachine bugs (owner 2026-12-13, task VM-1733; it was `file-bug`, VM-890): an instance
+  that wants one keeps a custom skill of its own, which resolves by name like any custom skill. At master start a
+  stored `skills.controller` equal to the old default (with `file-bug`) loses that name with a notice, unless a
+  custom `file-bug` skill answers for the layer; other lists stay, and a name no skill answers to shows in
+  `GET /config/check`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
   `owner-checks` (global controller, task VM-460) is how the danger session runs "Owner check needed" items and
@@ -3936,8 +4152,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`, `file-bug`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
-  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug`, `pipeline-planning` and `chat-files` (the last three kept when the owner's global `skills.controller` list drops them)
+  `troubleshoot-runs`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
+  `project-setup`, `node-and-accounts`, `owner-checks`, `pipeline-planning` and `chat-files` (the last two kept when the owner's global `skills.controller` list drops them)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -3995,7 +4211,7 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
    Duplicate search (task VM-891): `GET /search` also takes `open=true` / `status=<list>` (tasks and inbox items) and
    `match=any` (a hit shares at least about half the distinct words, stop words out, more shared words first);
    `vibem task similar "<draft title>" [-d @draft.md]` lists a project's open tasks most like a draft before a bug is
-   filed (skill `file-bug`).
+   filed.
 Desktop + phone (390 px) layouts; dark/light; English only.
 
 ### 14.1 Workbench: built-in browser, file viewer, terminals (owner 2026-11-25)
@@ -4125,7 +4341,8 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   holds state unless `--force` (then that state moves to `<data>/pre-restore-<stamp>/`), copies everything back
   (the in-process node keeps its tools and workspaces) and the next start applies pending migrations as usual. The
   `backups.*` keys are owner-only. The doctor's `backups` check counts full backups and pre-migration copies in the
-  configured directory.
+  configured directory; with none yet it stays ok while the master is younger (since the owner setup) than its first
+  scheduled backup interval, so a new install has no backups warning on day one (VM-1854).
   **Parts** (VM-1530, manifest format 2): a backup may hold a subset of the parts `database` (with `doctor.json`),
   `vault_key`, `tls`, `git` (all repos, or chosen ones: then only `git/repos/<name>.git`, without the shared token
   file), `artifacts`, `transcripts`, `registry`, `node`. `POST /backup {parts?, repos?}` / `vibem backup --only
@@ -4242,7 +4459,9 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
   table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
   result merged or fast-forward). Periods are whole hours (a start inside an hour counts it). CLI: `vibem usage
-  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. Task, run, lane and milestone groups carry a
+  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`; `vibem usage limits` (VM-1811) lists per account the
+  work runs that ended `limited` per day and week, the time kept sessions waited on a limit and the minutes at the
+  limit (`GET /usage/accounts` `limited_runs`; per project in `vibem cycle stats`). Task, run, lane and milestone groups carry a
   `context` for links (their project; a task its title; a run its mode, status, first task and task count, lane and
   account). The Usage page's **Where the money goes** section (task VM-1009) shows them for the range: the cost split
   between worker runs and controller/chat sessions (a stacked bar with both amounts), a bar table by project, mode,
@@ -4715,7 +4934,16 @@ repeat adds a note; `source` `external:<kind>`); other branches are ignored. Clo
 commit a cancelled or done CI task of that check already names is the same failure again and files nothing (webhook
 action `ignored`); when a run cancelled that task as a duplicate of a task that is still open (its duplicate notice,
 VM-885), later failures of the check are notes on that task (once per commit); a failure at a new commit files as
-before. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+before. One task per workflow run (VM-1897, owner request 2026-12-14): a failure names its run (GitHub Actions: the
+job's `run_id`, the `workflow_run` id, or `/actions/runs/<id>` in its URL; the line says `in run <id>`). An open task
+whose title, description or handoff names that run id — the CI task another job of the run filed (`## Another job of
+the same CI run failed`) or a bug someone filed about the run (`## CI run <id> failed (no task filed: …)`) — gets the
+failure as a note and nothing is filed; the same job reported again (webhook retry, poll, the run's own event) is
+`seen`. A new run whose failing tests an older open task already names is folded once its log is read (VM-1382
+attacher): the failing tests are the failure annotations on test files, Playwright's `N failed` list and vitest's
+`FAIL` lines (`file[:line]`, matched by file name), and when every one appears in an older open task, an untouched
+(backlog/ready) CI task filed for this run is cancelled and its log section noted on the older task (`## The same
+tests failed again in run <id> (…)`). Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 **CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
 (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
 `merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the
@@ -4887,17 +5115,22 @@ preview --blocks` / `PromptPreview.context` list the providers with their budget
 
 ### 17.18 Entity history and undo (owner 2026-11-25)
 Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations
-and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
+and project settings is kept (`entity_history {entity, id, version, data, actor, reason?, event_seq, at}`,
 written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
 version** (a new version, never destructive; a task's status is not written back directly but moved through the
 state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
 `If-Match` applies) and **undo by actor/time range** (e.g. "undo everything controller X
 changed in the last 10 minutes", with preview). Retention configurable (default keep all for config/prompts, 90 days
 for tasks).
+A config PATCH may carry `why` in `X-Vibem-Call-Context`; the master stores it as the optional `reason` on that config history version.
 A revert of a config layer or of a project's `config_overrides` follows the rules of `PATCH /config` (VM-603): owner-only
 keys stay the owner's (403 for a controller, its standing rights and the danger switches it holds apply as for a patch),
 and a revert never turns a danger switch on — not even the owner's (403: switches go on only with the password through
 `POST /config/danger`, with their auto-revert); turning switches off by a revert is fine.
+Settings › Recent changes (VM-1751): the global and project Settings pages list the layer's per-key changes between
+consecutive versions (key, before → after, who, when, optional reason; newest first) with a Revert on each key's newest change, and
+a "Changed <when> by <who> · Revert" line under each changed field. That Revert sets one key back with an ordinary
+config PATCH (If-Match), not a layer revert, so it has the rights of an edit.
 
 ### 17.19 Runaway guards and rate limits
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
@@ -4990,7 +5223,9 @@ on the What's new card; a failure also opens an urgent one-shot `health` item `w
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,
 default 600 s), print the final state line and exit 0 when reached, 1 on timeout or when it can no longer be reached
-(a run waited for `running` that ended, a failed provisioning step). The same waits are `POST /wait` (MCP `wait_for`)
+(a run waited for `running` that ended, a failed provisioning step). `ended` counts `idle` only for controller, chat
+and taken-over sessions: a work run kept `idle` on a usage limit (VM-1677) resumes after the reset, so waits (and
+`vibem run log -f`) keep waiting for it (VM-1794). The same waits are `POST /wait` (MCP `wait_for`)
 for sessions without a shell: server-side, at most 120 s per call, each check a normal API read with the caller's own
 credentials (shared logic: `packages/shared/src/wait.ts`).
 
@@ -5012,10 +5247,22 @@ effort (+ reason recorded on the run, §17.7). Default rules (configurable, laye
 cheaper model; architecture/research or `attempts ≥ 2` → stronger model/effort; near limits → fallback per
 `limits.on_limit`. Task-level `model_override` still wins.
 Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `model_policy {rules[{when {modes?,
-providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}], providers}`
-(rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
-be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
-`limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
+providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
+(rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
+**Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = `modes.<mode>.provider`
+(controller sessions: `controller.provider`; a chat may name its provider, model and effort, the rest from its cell).
+A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be
+placed (no usable account) switches to the other provider's cell of the same row when `limits.on_limit` is `fallback`
+(or `wait.then` fallback past `wait.max_hours`, or the owner's fallback answer) — every mode may fall back, there is no
+per-mode fallback provider. The reason names the cell (`model table (dev, claude)`; a rule: `<reason> (models.dev.claude,
+rule <n>: …)`; the fallback: `… fallback to codex, models.dev.codex (…)`). Old layers migrate when read and are rewritten
+by the config sweep with one notice per key: `modes.<m>.model|effort` → the `<m>` row (`dev` also the `chat` row: chats
+ran on the dev profile) in the column of the provider the layer names, else the model's provider, else both;
+`controller.model|effort` → the `controller` row; `model_policy.providers.<p>` → the `<p>` cells of the rows whose
+provider is another; `limits.fallback` is dropped (a `none` entry's note says that mode now falls back too). A cell
+the layer sets wins. Settings show the table as `Model (<row>, <provider>)` / `Effort (…)` rows; the dev and controller
+rows are Basic. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
 `Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
 (VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
 VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)
@@ -5024,8 +5271,9 @@ migration sweep drops stored copies of them (exact match) with a notice; an inst
 rules gets one notice (migration 0138). A budget rule is still a condition a project can use (`min_budget_pct`).
 A model that evidently belongs to another provider than the chosen one (Claude names
 `claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
-by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
-project runs `gpt-6-luna`, not the Claude default (task 317).
+by the provider's own cell of the row (VM-1675; the cell's shipped default when the cell itself holds another
+provider's model), with the reason appended — e.g. a `models.dev.codex.model` of `claude-opus-5-5` runs `gpt-6-luna`
+(task 317).
 
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
@@ -5047,7 +5295,7 @@ Inbox items with a default may set `auto_resolve_after` (per type/urgency defaul
 of gated actions): when it expires the default is applied (`answered_by: auto`), linked tasks continue, and the
 item stays visible as auto-resolved for review. Owner timezone (global setting) drives work windows, quiet hours,
 digests and auto-resolve clocks (quiet hours pause the countdown if configured).
-The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = the master host's zone). An auto-resolved item has status
+The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = UTC, VM-1736: the UI says so next to every time and offers the browser's zone). An auto-resolved item has status
 `expired` and `answer.by = "auto"`; the owner reviews it later (confirm → resolved, another answer → "Revisit
 assumption" task, since the work already continued with the default — one per item, none when all linked tasks are
 cancelled, VM-1425). Agent decisions (`assumption` items, §4.5,
@@ -5258,7 +5506,13 @@ The owner can see **everything a run has started right now** and control it by h
   messages as its stdin, live input open again (run-log `session` step "resuming the session for N steer message(s)…";
   at most 10 per run). Steer is refused only once post-run started: 409 `post_run` "the session ended and post-run
   started (commit, push, merge)…". Steers still queued when the run ends otherwise (stopped, failed, limited) are
-  reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. An interactive session
+  reported: a run-log `session` warn step and an owner event `steer_not_delivered` per message. **VM-1774:** a work
+  session ended mid tool use — Claude's `error_during_execution` result with `[ede_diagnostic] … stop_reason=tool_use`
+  (the CLI was ended while a tool ran; adapter `error` event with reason `interrupted`) — is not a failed run: when no
+  stop is pending (owner, controller, time limit) and no limit was hit, the node resumes the same session the same way
+  with a note ("your session was interrupted in the middle of a tool call … check its effect, then continue") as its
+  input (run-log `session` warn step "the session ended mid tool use (…): resuming it (n of 2)"; at most 2 per run, then
+  the run fails with the diagnostic as before). An interactive session
   that went idle answers 409 "the session finished its last turn and the run is ending (post-run: commit, push,
   merge)". Codex exec takes no live input → 409 "codex sessions take no live input". Steer messages and every control
   action are **owner events** in the run's transcript (`{kind: owner, action, text, by?}`, written by the node in seq
@@ -5404,7 +5658,8 @@ OAuth subscription logins rotate refresh tokens, so one login must never be copi
   a connected node (protocol ≥ 23, over TLS or loopback unless `VIBEM_NODE_SECRETS_INSECURE=1`) to run `claude
   setup-token` in a throwaway run-image container — inside a pty from util-linux `script` (the CLI is an Ink app),
   `HOME=/tmp`, no account mounted, 512 MB, at most 3 per node, stopped after 15 min — and relays the authorize URL it
-  prints. The owner signs in in a new tab and pastes the code shown; the master checks the target first (a new Claude
+  prints. A node without the Claude CLI installs the latest into its data dir first, like a run's first use (task
+  259; the Codex device login below does the same for `codex`; the master waits up to 8 minutes, VM-1851). The owner signs in in a new tab and pastes the code shown; the master checks the target first (a new Claude
   subscription account's name is free, or an existing account is a Claude subscription — the code works only once),
   the node types the code into the CLI and returns the long-lived token **to the master only**, which stores it with
   the `credential` semantics above (new `VIBEM_ACCOUNT_<NAME>`, or the re-login account's own secret keeping its
@@ -5537,7 +5792,7 @@ System-level packages (what one would `apt install`) are installed **without roo
   so a new node or a project moved to another node gets the same packages.
 - **Who installs**: owner (UI/CLI), controllers (vibem-mcp), and agents during a run via `vibem tool add <attr>`
   (since VM-874; `vibem pkg install` is its deprecated alias; the run waits for the job). **Policy for agents**
-  (config `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
+  (config `tools.agent_policy`, VM-1732; formerly `packages.agent_policy`): `catalog` (packages from the tool catalog install automatically, others need
   approval — default), `ask` (everything needs approval), `allow`.
   Approvals are inbox items with package name, version, size, and the requesting task.
 - **Visibility and control** — **Packages UI**, since VM-875 part of the one **Tools** section (§17.32.1: Settings →
@@ -5574,8 +5829,8 @@ System-level packages (what one would `apt install`) are installed **without roo
   project's then the shared profile's `bin` on PATH (after data-dir tools) and `MANPATH`; no `LD_LIBRARY_PATH`. The
   store counts as `disk_usage.nix_mb` and the disk GC's first step `nix_store` collects unreferenced paths.
 - Implemented on the master (task 298): the lists are **config** (`packages.shared` global, `packages.project`
-  effective per project, `packages.pins`, `packages.nixpkgs`, `packages.channel`, `packages.catalog`,
-  `packages.agent_policy`; config §5), so changes have history, undo and `config.changed` audit. A `package_sync` job
+  effective per project, the commit pins of `tools.pins`, `packages.nixpkgs`, `packages.channel`, `packages.catalog`,
+  `tools.agent_policy`; config §5), so changes have history, undo and `config.changed` audit. A `package_sync` job
   per connected node (protocol ≥ 11) runs on node connect (only when anything is wanted — no Nix bootstrap for
   nothing) and on every `packages.*` change; it converges the shared profile and every live project's profile and
   empties profiles of projects that no longer want packages. Failed packages → one `node` inbox item per node and
@@ -5585,7 +5840,7 @@ System-level packages (what one would `apt install`) are installed **without roo
 - Agent requests (task 305; since VM-874 `vibem tool add <attr>`, `POST /tools/requests`): `vibem pkg install <attr>`
   inside a run (`VIBEM_RUN_ID` set) calls `POST /packages/requests` and waits (default 30 min) until the packages are
   on the run's node — the session already has the project profile on PATH and `/nix` live, so the run continues
-  with them. `packages.agent_policy`: `catalog` (default; packages in
+  with them. `tools.agent_policy`: `catalog` (default; packages in
   `packages.catalog` are added at once), `ask`, `allow`; everything else becomes an `approval` inbox item (gate
   `package_install`) whose approval adds the packages to the project list (audited as the answering owner); a
   rejection ends the wait with exit 1. The vibem-mcp tools (`pkg_search`, `pkg_list`, `pkg_install`) come with the
@@ -5627,16 +5882,17 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   the derived profiles, so an upgrade never removes a package.
 - **Agent requests.** `vibem tool add <name|attr…>` inside a run (and `vibem pkg install`, its alias) calls
   `POST /tools/requests` (alias `POST /packages/requests`) and waits as today. The policy key is
-  `tools.agent_policy` (null = `packages.agent_policy`, owner-only like before): `catalog` adds the packages on the
+  `tools.agent_policy` (owner-only like before; since VM-1732 the only one: `packages.agent_policy` migrated into it): `catalog` adds the packages on the
   agent allowlist `packages.catalog` at once and asks for the rest; `ask`; `allow`. The allowlist stays a list of its
   own and is not the tool catalog: the seed catalog has tools (scanners, SDKs) that agents should not add unasked, so
   the auto-allowed set does not change. An added or approved request lists the packages in the project's
   `tools.project` (as catalog names where a `nix` entry has the attribute, else `nix:<attr>`).
 - **What stays Nix machinery** (shown under Tools → Advanced (Nix), keys unchanged): `packages.nixpkgs`,
-  `packages.channel`, `packages.pins` (per-attribute commit), the agent allowlist `packages.catalog`, update nixpkgs
-  with the version diff, `package_sync`,
-  `package_gc`, store usage. A tool's pin in the UI writes `tools.pins` for `tool` entries and `packages.pins` for
-  `nix` entries.
+  `packages.channel`, the agent allowlist `packages.catalog`, update nixpkgs with the version diff, `package_sync`,
+  `package_gc`, store usage, and the list of pinned packages. **One pin list** (VM-1732): `tools.pins` holds a tool
+  version for `tool` entries and a 40-hex nixpkgs commit for a package's attribute (the value tells which,
+  `pinKind`); readers of tool versions ignore commits and the Nix profiles read only commits. `packages.pins` is
+  migrated into it.
 - **Rights do not change.** Who may patch `packages.shared`/`packages.project` today may edit `tools.preinstall` /
   `tools.project`. Custom catalog entries stay owner-only (`POST /tools/catalog/custom`). `tools.agent_policy` joins
   the owner-only security keys (§5, task 306) in place of `packages.agent_policy`.
@@ -5667,8 +5923,15 @@ scope and one way to add a tool**. Nix stays as the install machinery underneath
   tool add`.
 - Split: contract VM-871 → config model VM-872 → migration VM-873, CLI VM-874, UI VM-875 (design VM-877) → prompts
   and docs VM-876.
-- Implemented so far (task VM-872): config `tools.project`, `tools.agent_policy` (nullable; resolved per layer before
-  `packages.agent_policy`, so a project's stricter legacy value is not overridden by a global new one), `nix:<attr>`
+- **One agent policy and one pin list (VM-1732).** The startup config sweep (and every patch) migrates per layer:
+  `packages.agent_policy` → that layer's `tools.agent_policy` (a value the layer already has there wins; a stored
+  `tools.agent_policy: null`, which meant "the older setting", goes, so the layer inherits), `packages.pins` → that
+  layer's `tools.pins` (a key it already pins there keeps its value); each change is in the layer's migration notice.
+  The effective policy and pins are what they were, so runs get the same tools and packages. `tools.agent_policy` is
+  no longer nullable (default `catalog`). `tools.require` stays the only require list (Nix packages have none). The
+  legacy package lists keep their owner-run migration below.
+- Implemented so far (task VM-872): config `tools.project`, `tools.agent_policy` (then nullable and resolved per
+  layer before `packages.agent_policy`; one key since VM-1732), `nix:<attr>`
   entries and 500 entries in `tools.preinstall`; derived shared/project profiles (unioned with the legacy lists) and
   `package_sync` on `tools.project` changes; the `tool_preinstall` job reports `nix:` entries as `packages`;
   `GET`/`POST /tools/list` (`packages/master/src/tools/list.ts`) and `POST /tools/requests`; agent requests and their
@@ -5953,13 +6216,18 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
-when parts are independent, and then up to `parallel.dev_runs` dev runs of the project run at once.
-- `parallel.dev_runs` (config, global/project; **default 1** = no parallelism; VM-1642, proposal VM-1592 §4.2: it
-  replaces `parallel.dev_runs`, and stored layers migrate with the value as it is and a notice) = the total dev runs
-  of the project at once, lanes included. **Only the owner** raises it (Settings
-  or CLI/UI by hand; it is an owner-only key like the security keys, controllers cannot change it). Once the owner
-  allows more than 1, the controller (or owner) may open lanes up to that number; without lanes everything stays in
-  one stream.
+when parts are independent, and then up to `workflow.max_dev_runs` dev runs of the project run at once.
+- **Work cycle** (VM-1723, owner 2026-12-13; it replaces `parallel.dev_runs`, `parallel.tests` and
+  `parallel.test_sessions`): `workflow.mode` (config, global/project, `direct` | `parallel`, **default `direct`**),
+  `workflow.max_dev_runs` (1–8, default 8) and `workflow.max_merge_test_runs` (1–8, default 2: merge runs and test
+  runs of the project at once, each). All three are **owner-only** (Settings or CLI by hand; controllers only under
+  `allow_all`, decision 57). **direct** = dev, merge and test take turns: one dev run, or one per open lane (capped by
+  `max_dev_runs`; 1 = lanes off), no automatic parallel runs, and a test pass runs alone (dev waits). **parallel** =
+  everything at once: dev runs up to `max_dev_runs` (the auto stream below when above 1) with test runs beside them.
+  The strict phase order of direct (dev → merge → test, never overlapping) and merge runs beside dev in parallel mode
+  are VM-1785/VM-1786. Migration (stored layers, with a notice per change): `parallel.dev_runs` above 1 → mode
+  `parallel` and `max_dev_runs` that number, 1 → mode `direct`; `parallel.test_sessions` → `max_merge_test_runs`;
+  `parallel.tests` is dropped (the mode decides); a `workflow.*` key set in the same layer wins.
 - **Task footprint** (VM-1643, proposal VM-1592 §4.2; `footprint.ts` in `@vibem/shared`): the path globs a task is
   expected to change, from the first source that gives one — the owned paths of its open lane, its `paths` field
   (`vibem task add|set --paths <glob,…>`, `none` clears; the task form and drawer; MCP `create_task`/`update_task`),
@@ -5968,16 +6236,16 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   `scripts/`, `e2e/`; URLs, host names, absolute and `..` paths and `a/b` word pairs do not), cut to two directory
   levels below a package root (`packages/<name>`, `apps/<name>`, …; else the repo root):
   `packages/web/src/pages/board/BoardPage.tsx` → `packages/web/src/pages/**`; last, **learned** (VM-1610): the
-  directories (cut the same way; a repo-root file stays a file) that the newest 10 related tasks merged per task
-  changed (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent
-  (or the parent or a subtask itself), else a shared label, else the same milestone; a `dir/**` swallows globs inside
-  it. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
+  files (never their directories, at most 60; VM-1899) that the newest 10 related tasks merged per task changed
+  (their `merged.paths`, all repos), related by the closest relation that has such tasks — the same parent (or the
+  parent or a subtask itself), else a shared label (a milestone is no relation since VM-1899: its tasks span the
+  repo). When nothing is actionable, the reason lists every skipped P0–P1 task's blocker, then five others. **Hot files** are never part of any footprint (lane globs included): lockfiles anywhere, `docs/CONFIG.md`, and
   every file more than 30 % of the last 100 tasks merged per task changed (once 10 have merged; e.g. `docs/SPEC.md`),
   so they never cause an overlap — per-task merges resolve them. Two footprints overlap by the lanes' segment-wise
   glob test (below); a task without a footprint overlaps nothing. The filter reads the project's merge records
   (`tasks.merged`, the 1000 most recently updated tasks with one) once per question. `vibem cycle stats` lists the
   hot files and the prediction quality (§6.5 cycle measures).
-- **Auto stream** (VM-1644, proposal VM-1592 §4.2): with `parallel.dev_runs` > 1 the main stream holds up to that
+- **Auto stream** (VM-1644, proposal VM-1592 §4.2): in `workflow.mode` parallel with `workflow.max_dev_runs` > 1 the main stream holds up to that
   many dev runs (lanes count toward it, lanes start first, one run each). A pass adds at most one auto run, and only
   while no merge run is active and every active main-stream dev run already holds its task — a queued run picks and
   starts its first task at dispatch (VM-1606), so a run that has not yet reserves the next one and N runs never
@@ -5987,7 +6255,7 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   whose footprint overlaps one of theirs; the `explain` reason names it ("VM-12 overlaps VM-9 in progress
   (packages/web/src/pages/** / packages/web/**)", with ", learned from merged tasks" when a learned footprint did). With only such tasks left a run gets none and ends, and the
   scheduler starts nothing new for them until the blocking task leaves `in_progress` (review after its per-task
-  merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `dev_runs` 1 apply no such filter. The dev harness
+  merge, VM-1603). The owner's unscoped `vibem next`, lane runs and `max_dev_runs` 1 apply no such filter. The dev harness
   asks runs to give the tasks they file `--paths`. `GET /scheduler` shows the stream as `auto`.
 - **Lane** = name + task set (explicit tasks, or milestone/label filter) + **owned paths** (globs) + optional model/
   node preferences. The controller justifies independence (no task deps across lanes, disjoint owned paths from the
@@ -5995,18 +6263,13 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
 - Each lane run works in its own worktree/branch (§17.6); merges into `merge_to` are **serialized** by the master;
   a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
   pauses the lanes involved until resolved.
-- **`parallel.tests`** (config, global/project, `beside_dev` | `exclusive`, **default `beside_dev`**, owner-only like
-  `parallel.dev_runs`; task VM-1608, proposal VM-1592 §4.3; it replaces `parallel.concurrent_test` of VM-183):
-  `beside_dev` = the next work cycle (§6.2) fills while the previous one is tested — test sessions run beside dev, see
-  "Test sessions beside dev" below; per-task merges (VM-1603) put every review task on `merge_to` already, so a pass
-  never waits for a dev run to end. `exclusive` = a test pass runs alone: no dev run starts while it runs, so the next
-  cycle opens only after the previous one is done — for small single nodes where both do not fit. Resource fit, node
-  `max_runs` and `cluster.max_parallel_runs` still decide what starts. **`parallel.test_sessions`** (default 1,
-  owner-only; was `parallel.max_test_sessions`, VM-333) lets several test sessions of a project split one cycle: see
-  "Parallel test sessions" below. Migration (VM-1608): a stored `concurrent_test: true` becomes `tests: beside_dev`,
-  `false` becomes `exclusive` (the old behaviour kept where a layer chose it); `max_test_sessions` is renamed; layers
-  that never chose get the new default, and an installation that ran work before and whose global layer never chose
-  gets one notice "Default changed: tests now run beside dev" (migration `0132`).
+- **Tests beside dev** (`workflow.mode` parallel; was `parallel.tests` beside_dev, VM-1608, and
+  `parallel.concurrent_test` of VM-183): the next work cycle (§6.2) fills while the previous one is tested — test
+  sessions run beside dev, see "Test sessions beside dev" below; per-task merges (VM-1603) put every review task on
+  `merge_to` already, so a pass never waits for a dev run to end. In `direct` a test pass runs alone: no dev run starts
+  while it runs. Resource fit, node `max_runs` and `cluster.max_parallel_runs` still decide what starts.
+  `workflow.max_merge_test_runs` (default 2; was `parallel.test_sessions`, before that `parallel.max_test_sessions`,
+  VM-333) lets several test sessions of a project split one cycle: see "Parallel test sessions" below.
 - Scheduler: lanes count toward cluster/node caps and account limits (parallel lanes spend limits faster — the
   dashboard shows lane usage); lanes are closed automatically when their task set is done.
 - UI: Board shows lane columns/badges; Runs group shows runs per lane; controller and owner can open/close lanes.
@@ -6048,12 +6311,12 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
-  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.dev_runs`). UI: the
+  keep the independence rules and run in parallel like any lane (one dev run each, up to `workflow.max_dev_runs`). UI: the
   lane details list the tasks in order with the next one marked, drag (or ↑/↓, Alt+↑/↓) to reorder, add and remove,
   and switch the order, its policy and wait-for-merge; the open-lane dialog takes the tasks in the order ticked.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
-  of no open lane), together at most `parallel.dev_runs` dev runs; a lane run's `vibem next` only offers its lane's
+  of no open lane), together at most `workflow.max_dev_runs` dev runs; a lane run's `vibem next` only offers its lane's
   tasks, a main-stream run skips the lanes' tasks. A merge run starts beside the project's dev runs — the lanes' and a
   main-stream one alike (VM-506: it works on its own branch) — and waits only for an active test session or merge run
   (lanes go on beside it; the main stream's next dev run waits for it). A due
@@ -6075,31 +6338,39 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
   runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
-- Test sessions beside dev (tasks VM-183, VM-1608, `parallel.tests: beside_dev`; `exclusive` = everything above unchanged): a test
-  session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)
-  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.dev_runs` and resource fit;
-  a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
-  starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
-  does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge starts beside
-  dev runs (VM-506; with or without lanes), never beside a test session or another merge run. The test session verifies `merge_to` **as of its start**:
+- Parallel mode (`workflow.mode` parallel; tasks VM-183, VM-1608, VM-1786; `direct` = the phases of §6.2): dev, merge
+  and test runs run at once, each as soon as its work is ready and up to its limit, within `cluster.max_parallel_runs`,
+  node caps, resource fit and account limits. Per scheduler pass and project:
+  - **merge:** a merge run when a merge task is ready, up to `workflow.max_merge_test_runs` merge runs; a further one
+    only while every active merge run holds its tasks (a merge run claims every ready merge task at dispatch, VM-327,
+    so a second one only takes merge tasks filed after that, VM-787) — "merge waits: merge run … picks its tasks
+    first", "merge waits: 2 merge runs active (workflow.max_merge_test_runs 2)";
+  - **test:** a test session as soon as a task in review can be verified (or a pre-merge gate waits) — no cycle to
+    fill, no threshold —, more up to `workflow.max_merge_test_runs` while the review queue feeds them (VM-333, below);
+  - **dev:** lanes, then the main stream (the auto stream, VM-1644), together up to `workflow.max_dev_runs`.
+  Merge and test runs start beside each other and beside dev runs (before VM-1786 a merge run never ran beside a test
+  session and nothing started beside a merge run); they wait only while a merge of an ended run is in flight (VM-195,
+  VM-1141: "merge waits: merges of ended runs are in flight", "test waits: …"). The test session verifies `merge_to` **as of its start**:
   `vibem next` and its run context offer only tasks in `review` that entered review before the session was created
   and whose runs (dev/merge, any run holding the task) had ended by then; tasks reaching review later stay in
   `review` for the next test session. Its prompt gets a block saying dev runs merge meanwhile, to `git pull --rebase`
   before committing fixes and to check newer merges before rejecting; its own branch is merged through the same
-  serialized queue (conflict → merge task). A session takes only its work cycle's tasks (VM-1608): while a cycle is
-  testing, review tasks of the cycle dev runs fill beside it wait for the next pass (`tasks/next` reason "<KEY> waits
-  for the next test pass …"). The scheduler status reads "… — test running beside dev (parallel.tests: beside_dev)"
+  serialized queue (conflict → merge task). The work cycle does not narrow it (VM-1874; VM-1608 held back review
+  tasks of a cycle later than the testing one, which deadlocked a full cycle behind a testing cycle left over from a
+  missed pass end): a task that reached review before the session started is always eligible; later ones wait
+  (`tasks/next` reason "<KEY> waits for the next test pass …"). The scheduler status reads "… — test running beside dev (workflow.mode parallel)"
   while both run.
-- A pending merge never stalls the project (VM-506, 2026-12-02): the merge comes first in the mode choice, so a due
-  test waits behind it, but the merge itself waits only for a test session or merge run, never for dev runs (before,
+- A pending merge never stalls the project (VM-506, 2026-12-02; parallel mode since VM-1786: above): the merge comes
+  first in the mode choice, so a due test waits behind it, but the merge itself waits only for a test session or merge
+  run, never for dev runs (before,
   an owner-started dev run on the main stream held a ready merge for an hour while review stood at its threshold and
-  nothing started). Without lanes and with `parallel.tests: exclusive` the project stays one stream (a merge waits for any
+  nothing started). Without lanes and in `workflow.mode` direct the project stays one stream (a merge waits for any
   active run). `GET /scheduler` lists per project `waits[]` — why the chosen mode, or a due test behind a pending
   merge, does not start — and appends them to `reason`: "merge waits: test run 3KQ9ZX running", "merge waits: merges
   of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
   running", "test waits: dev run … running (a test session runs alone)".
-- Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.test_sessions`, config global/project,
-  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.dev_runs`, controllers only
+- Parallel test sessions (task VM-333, owner 2026-12-01; `workflow.max_merge_test_runs`, config global/project,
+  integer 1–8, **default 2** since VM-1723, 1 = one session at a time as above; owner-only like `workflow.max_dev_runs`, controllers only
   under `controllers.allow_all`): when a test is due, the scheduler starts up to `test_sessions` test sessions of
   the project, each one counting toward `cluster.max_parallel_runs`, node `max_runs`, resource fit and account limits
   like any run (placement picks a node per session). A session beyond the first starts only while at least
@@ -6112,7 +6383,10 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   like a single session. The cycle's review tasks are split by **claims**: with `test_sessions` > 1 a test run's
   `vibem next` chooses and claims its task in one database transaction (the task joins the run's `task_ids`), and
   a review task an active test session holds is not offered to another one, not listed in another session's run
-  context, and a test run's action on it is refused (409 `claimed_by_test_session`). Claims last while the holding
+  context, and a test run's action on it is refused (409 `taken_by_run`, `claimed_by_test_session` before VM-1772). Since
+  VM-1772 every test run's `vibem next` claims (also with one session), and claims cover dev work too: a run's start,
+  review or handoff of a task another active work run holds is refused the same way; the holder's repeated review or
+  verify answers the task as it is. Claims last while the holding
   run is active (queued, starting, running, idle); a task it leaves in `review` is free for the next session. The
   as-of-start rule of "Test sessions beside dev" applies to every parallel session. Each test run's prompt gets a
   block saying other test runs share the queue and to take tasks only through `vibem next`. Every session's branch
@@ -6236,7 +6510,8 @@ when parts are independent, and then up to `parallel.dev_runs` dev runs of the p
   reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
   of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
   checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
-  turns it off. An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
+  turns it off. A new install's first 24 h after the owner setup open no new digest item (an open one still follows);
+  the master looks again when that day ends (VM-1869). An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
   failed less than 24 h ago has no line (task VM-1620, VM-1594): the failed-update item covers it, so an item the owner
   closed does not come back for an update known to fail. A newer master build, a new (manual) update job or the end
   of the 24 h brings it back; the node's other parts (OS updates, a reboot) stay. A finished `node.update` job
@@ -6373,8 +6648,9 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   Docker, no disk, the node gone, or the same error for several tools — raises one item for the node instead of one
   per tool (`tool-preinstall-node:<node>`, naming the cause and listing the tools; resolved by a pass without such a
   failure, task VM-326); a pass whose helper container finds no run image (a fresh node that has not resolved the
-  master's run image yet, VM-314) stops, raises nothing (the job result says `deferred`) and runs again after the
-  node's next run ended, since that run resolved the image (task VM-666); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
+  master's run image yet, VM-314) stops, raises nothing and is deferred, never `succeeded`: the job goes back to
+  `queued` (progress `deferred: …`, the result says `deferred`, the attempt does not count) and tries again after 1,
+  2, 4 … at most 15 minutes, at once when the node connects again or one of its runs ended (tasks VM-666, VM-1851); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
   check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
   removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
   success). Items that
@@ -6399,10 +6675,10 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
 - **Master-down watchdog** (task VM-144, part D): the inbox cannot announce the master's own outage, so nodes do it.
   After `welcome` (and on config or device changes, and every 10 min) the master sends each protocol-27 node
   `watchdog.config`: `notifications.watchdog {enabled (default on), after_minutes (default 3)}`, `ui_url` and the
-  credentials of the enabled, configured channels of `notifications.channels` — ntfy server/topic/token, the
+  credentials of the configured channels the notification table names (`notifications.routes`, VM-1734) — ntfy server/topic/token, the
   Telegram bot token and chat, the VAPID keys and the owner's Web Push subscriptions; since VM-1354 the ntfy and
   Telegram ones by name (`integrations: [{name, provider: ntfy, server, topic, authorization} | {name, provider:
-  telegram, token, chat_id}]`, in the order of `notifications.channels`, at most 20): the built-in channels under
+  telegram, token, chat_id}]`, in the order of the notification table, at most 20): the built-in channels under
   their channel names and every enabled notify integration the owner added (VM-1352) with its own credentials, so a
   second ntfy server alerts too (a node pushes to exactly these and reports deliveries by name; the per-channel
   `channels.ntfy/telegram` slots stay for older nodes; Discord, Slack, Matrix, email and webhook integrations are not
@@ -6786,9 +7062,8 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   resolving it.
 - `provider`: the adapter (table below), e.g. `gitea`, `forgejo`, `github`, `gitlab`, `bitbucket`, `vibemachine`
   (built-in git hosting + built-in registry), `oci` (any OCI registry), `harbor`, `ghcr`, `dockerhub`, `webpush`,
-  `ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp`, `webhook`, `claude`, `codex`, `gemini`, `openrouter`,
-  `ollama`, `jira`, `plane`, `ssh`, `docker`, `portainer`, `kubernetes`, `vault`, `mcp` (a bare third-party MCP server
-  with credentials).
+  `ntfy`, `telegram`, `discord`, `slack`, `matrix`, `smtp`, `webhook`, `claude`, `codex`, `ollama`, `jira`, `plane`,
+  `ssh`, `docker`, `portainer`, `kubernetes`, `vault`, `mcp` (a bare third-party MCP server with credentials).
 - `kinds[]`: the roles this integration serves, a non-empty subset of the provider's kinds: `git`, `registry`,
   `notify`, `ai`, `tracker`, `deploy`, `secrets`, `mcp`. Defaults to every kind the provider supports that the
   detected capabilities allow; the owner may narrow it (a GitLab used only as a registry). The UI shows an integration
@@ -6810,11 +7085,14 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   separate from `health`, which only checks set.
 - `mcp`: the "MCP for agents" toggle (§17.44.6).
 - `run_modes` (ai only, task VM-903; owner-only, never opened by permissions): the run modes it may serve; null or
-  empty = the provider's default — `claude`, `codex` every mode; `gemini`, `openrouter` chat, research, dev; `ollama`
-  chat, research; other ai providers like Gemini (never controller, test or merge unless the owner adds them). The
+  empty = the provider's default — `claude`, `codex` every session mode; `ollama` chat; any other provider chat, dev
+  (never controller, test or merge unless the owner adds them). The modes are the session modes (dev, test, merge,
+  controller, chat): research and design tasks run as dev runs (VM-1839/1840), so a written or stored
+  `research`/`design` is `dev` (VM-1904; data migration `VM-1904-ai-run-modes` with one owner notice), and a research or
+  design run recorded before counts as a dev run. The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
   a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
-  `limits.fallback.<m>`, `modes.design.variants[].provider`, `model_policy.rules[].set.provider` (for `when.modes`,
+  `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
   every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
   enabled ai integration is not restricted); and account selection skips an account whose integration does not serve
@@ -6834,69 +7112,15 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | `git` | repo hosting: create, protect, clone/push, merge, PRs, webhooks | `vibemachine` (built-in), `gitea`, `forgejo` (+ Codeberg preset), `github`, `gitlab` (cloud + self-managed), `bitbucket` (M15); any other remote stays a per-repo URL with an SSH key or login/password from secrets (VM-833), not an integration |
 | `registry` | run and deploy images of projects (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
 | `notify` | owner notifications and answers (§11) | `webpush` (built-in), `ntfy`, `telegram` (incl. two-way controller chat), `discord`, `slack`, `matrix`, `smtp`, `webhook` (signed) (M17) |
-| `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `gemini`, `openrouter`, `ollama` (local, on a node) (M14) |
+| `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `ollama` (local, on a node) (M14) |
 | `tracker` | issue intake and sync (§17.13) | `github`, `gitlab`, `gitea`/`forgejo` issues, `jira` (Cloud), `plane` (M18) |
 | `deploy` | pipeline step targets (§17.45.2) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); a pipeline's `node` step stays the built-in target |
 | `secrets` | secret backend for secret refs | built-in vault (always), `vault` (HashiCorp, M20) |
 | `mcp` | a third-party MCP server with credentials and no core adapter | `mcp` (e.g. Sentry, Atlassian before a Jira adapter) |
 AI harnesses (VM-823 decision; `HARNESS_OF` in `packages/agent-adapters`): a provider runs on the CLI that fits it —
-`claude` and `ollama` on Claude Code, `codex` on Codex, `gemini` and `openrouter` on opencode (`OpencodeAdapter`, task
-VM-1153: `opencode run --standalone --format json --auto --model <p/m> [--title t | --session id]`, prompt on stdin,
-config in `OPENCODE_CONFIG_CONTENT` with autoupdate, the models.dev fetch and the repo's `opencode.json` off; a
-rate-limit `retry` event is a `limit` and the node stops the CLI; drift checked against `OPENCODE_OUTPUT_SCHEMA`).
-On the node (VM-1154) tools, skills, MCP config and the version stamp follow the harness CLI, accounts the provider:
-an opencode run installs the `opencode` tool on first use (catalog entry `@opencode/cli`; npm fetches every platform
-package of the arch, the post-install step keeps only the launcher's copied binary, ~260 MB), keeps opencode's
-sessions under `XDG_DATA_HOME` = `<session dir>/opencode-data` (a later `--session` of the same session finds them; an
-unknown id would start an empty session), gets the run's MCP servers inline (`mcp` + `tools` of
-`OPENCODE_CONFIG_CONTENT`: stdio → `local` with `{env:X}` references, http/sse → `remote`; an allowlist →
-`tools: {"<server>_*": false, "<server>_<tool>": true}`; a server's `providers` list picks between Claude and Codex, so
-opencode takes every server of the run) and its skills under `OPENCODE_CONFIG_DIR=/tmp/vibem-opencode` (`skills/`).
-opencode's Claude Code compatibility (`CLAUDE.md`, `.claude/skills`) stays on. Node logins are Claude's and Codex's
-only; an opencode provider's key comes with the session env (VM-1155).
-**Gemini** (VM-1155): `gemini` is a provider (`PROVIDERS`); a gemini integration (or the deprecated `vibem account add
---provider gemini`) is an account of kind `api_key` only (a subscription is refused: no node login) whose vault secret
-reaches the run as `GEMINI_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` (opencode 2.4.5 sends either as
-`x-goog-api-key`); Test = the Gemini API model list (`GET generativelanguage.googleapis.com/v1beta/models?pageSize=1`
-with the key; 400/401/403 = refused key); default run modes chat, research, dev; egress
-`generativelanguage.googleapis.com`; models `gemini-4-hydrogen` (default, `model_policy.providers.gemini`),
-`gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite` (opencode's own list; `modelProvider` maps `gemini-*` and
-`google/gemini-*` to gemini); effort is accepted and not passed. Selection, usage windows and cost work as for Claude
-accounts; a positive per-step `cost` from opencode is kept, else the price table prices the usage (Gemini API paid
-tier as of 2026-12-07, VM-1168; context window 1M for Gemini 4, none listed for Flash-Lite). Gemini runs need nodes
-of protocol ≥ 41 (placement refuses older ones). Not yet: Vertex AI (service-account credentials), chats on gemini
-(opencode takes no live input).
-**OpenRouter** (VM-1313, part of VM-826): `openrouter` is a provider; an openrouter integration (or `vibem account add
---provider openrouter`) is an account of kind `api_key` only whose vault secret reaches the run as `OPENROUTER_API_KEY`
-(opencode 2.4.5's `openrouter` provider sends it as `Authorization: Bearer`). Test = the key's own record
-(`GET openrouter.ai/api/v1/key`; 401/403 = refused key): its label joins the identity (`api key · <label>`), and the
-`limits` capability shows the credits (`$4.20 left of $10.00`, or `no credit limit · $1.23 used`). A key with a
-credit limit hands them to the account (`recordCredits`): a provider window `credits` (used share of the limit;
-`resets_at` the next UTC day/Monday/1st for a `limit_reset` of daily/weekly/monthly) for the limit bars; remaining ≤ 0
-makes the account `exhausted` (the Test fails) and credits back make an exhausted account `ok`; a 402 in a run is
-`exhausted` too (the opencode adapter's `credits` limit). Model ids are `openrouter/<vendor>/<model>` (`modelProvider`
-maps `openrouter/*`); the catalog offers `openrouter/anthropic/claude-sonnet-5.5` (default,
-`model_policy.providers.openrouter`), `openrouter/openai/gpt-6-luna`, `openrouter/google/gemini-4-hydrogen`,
-`openrouter/deepseek/deepseek-v4-pro` and `openrouter/moonshotai/kimi-k3`, and any other id may be typed: the node
-declares the run's model under `provider.openrouter.models` in opencode's config, because opencode allows only the
-models of the key's `GET /api/v1/models/user` list (which it fetches even with `OPENCODE_DISABLE_MODELS_FETCH`) plus
-declared ones. The cost is OpenRouter's billed `usage.cost`, which opencode reports as each step's `cost`. Default run
-modes chat, research, dev; egress `openrouter.ai`; effort accepted and not passed; nodes of protocol ≥ 45 (VM-1314). Routing
-(VM-1314): the integration's settings `provider_order` (OpenRouter provider slugs such as `anthropic`,
-`google-vertex`, `deepinfra/fp8`; 1–20, no repeats) or `preset` (a preset slug, not both), and `data_collection`
-(`allow|deny`, default `deny` = only providers that neither store nor train on prompts). The schema is strict: an
-unknown key, a list with a preset or a bad slug is a 400 (`vibem integration set <name> --setting
-provider_order='["anthropic"]' --setting data_collection=deny`; `--setting` replaces the settings, the account's
-`account_kind` stays). The master sends them as `run.start.openrouter` and the node writes them into opencode's
-`provider.openrouter.options` (`{provider: {order?, data_collection}, preset?}`), which opencode sends as the request's
-`provider` object and `preset`; without settings the run still gets `data_collection: deny`. Harness (VM-1316):
-`settings.harness` `opencode` (default) or `claude` = Claude Code for the integration's `anthropic/*` models (other
-models stay on opencode). The master sends `run.start.harness: claude` for such a run; the node runs Claude Code with
-`ANTHROPIC_BASE_URL=https://openrouter.ai/api`, the key as `ANTHROPIC_AUTH_TOKEN` (a session secret copied from
-`OPENROUTER_API_KEY`), `ANTHROPIC_API_KEY` empty, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `--model` without
-`openrouter/anthropic/` (`claude-sonnet-5.5`). Claude Code cannot send OpenRouter's routing, so `harness: claude` with
-`provider_order`/`preset` is a 400, and it needs `data_collection: allow` said explicitly (privacy then follows the
-OpenRouter account's own settings); MCP config, skills and tools follow the CLI (Claude's).
+`claude` and `ollama` on Claude Code, `codex` on Codex. On the node (VM-1154) tools, skills, MCP config and the version
+stamp follow the harness CLI, accounts the provider. Gemini and OpenRouter (with the opencode harness) were removed in
+VM-1726 (owner 2026-12-13); stored configs, accounts and integrations naming them are migrated with a notice (§17.44.8).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 
@@ -7233,7 +7457,7 @@ like `notifications.*`: a controller that could re-point a role could route code
 | `repo_host` | git | integration name | `Project.git_provider`, the default provider (§17.33) |
 | `registry` | registry | name or null (= none); default `builtin` | the retired `registry.*` (§17.40; moved by VM-1695) |
 | `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
-| `notify` | notify | list of names | `notifications.channels` (§11) |
+| `notify` | notify | list of names | the rows of the notification table `notifications.routes` (§11, VM-1734) |
 | `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; `limits.account_order` keeps the order (§9) |
 | `deploy` | deploy | name or null | the deploy integration offered to new pipeline steps (§17.45.2); environments are gone (VM-991) |
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
@@ -7245,24 +7469,24 @@ like `notifications.*`: a controller that could re-point a role could route code
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
-  hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup,
+  hours, digest, approvals from notifications (`notifications.approvals.<channel>`), registry cleanup,
   `git.poll_minutes`, model policy and limits behaviour.
-- Routing by integration name (VM-1352): `notifications.channels` and `notifications.routes.*` hold the built-in
+- Routing by integration name (VM-1352): the rows of the notification table `notifications.routes.*` hold the built-in
   channel names (aliases of the built-in web push row and the channel rows, VM-1693, which keep
   their own senders) or the name of a notify integration the owner added; a patch naming anything else is refused
   (config refs, kind `notify`), a renamed integration's name follows in every layer and a removed one leaves them. A
   routed event goes through the integration's adapter `notify` facet with the row's own config; ntfy rows get the
-  ntfy channel's signed answer buttons (approvals per `allow_approvals_channels.ntfy`), other providers list the
+  ntfy channel's signed answer buttons (approvals per `notifications.approvals.ntfy`), other providers list the
   options and link to the item. An added integration named like a built-in channel is reached through that channel.
   Until the Settings routing table lists integrations (VM-1353) such a row is marked "not used yet" on its card and in
   the Add dialog, and its name shows as an "unknown to this page" chip.
-- The `notify` role switches delivery (VM-1354): a config patch that sets `integrations.roles.notify` on a layer sets
-  that layer's `notifications.channels` in the same write to what the role names — a built-in or migrated row by its
-  channel name (`webpush`, `ntfy`, …), an added notify integration by its own name. An added integration that no route
-  of the layer names yet joins every event already routed somewhere (so switching it on delivers at once; routes stay
-  the owner's after that), and taking it out of the role takes it out of the channels only. `null` removes the
-  layer's channels too (back to the default or the global value); a patch that sets `notifications.channels` itself
-  is not rewritten. The legacy bridge no longer maps the role (VM-819's `rolesToLegacy` keeps `repo_host` and
+- The `notify` role switches delivery (VM-1354; the notification table since VM-1734): a config patch that sets
+  `integrations.roles.notify` on a layer rewrites that layer's table rows in the same write to what the role names — a
+  built-in or migrated row by its channel name (`webpush`, `ntfy`, …), an added notify integration by its own name.
+  Each row keeps the named targets it routes; a target no row names yet joins every event already routed somewhere
+  (with none routed at all, the events routed by default), so switching it on delivers at once; a target left out of
+  the role leaves every row. `null` leaves the table as it is; a patch that sets `notifications.routes` itself is not
+  rewritten. The legacy bridge no longer maps the role (VM-819's `rolesToLegacy` keeps `repo_host` and
   `registry`), and the role no longer warns that an added integration is not routed (VM-1249).
 - API: `GET /projects/:id/integrations` → per role `{value, effective, source}`; set through config
   (`vibem config set integrations.roles.registry harbor --project p`) or `vibem integration use <name> --role
@@ -7275,8 +7499,9 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
 project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
-`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait|logs` over the git ops
-`ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines) and
+`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait|logs|jobs|checks` over the git ops
+`ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines), `ci.jobs` and
+`ci.checks` (VM-1769: a run's jobs; the checks of a branch, tag or commit), `repo.rulesets` (`vibem repo rulesets`) and
 `ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
 conclusion; a write op, so by default controllers start workflows without an owner approval: it changes no code and
 costs only CI minutes; the App needs the repository permission Actions: Read and write) — call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
@@ -7361,7 +7586,9 @@ project / global default / platform default), the warnings, and a picker (single
 checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
 `integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override. VM-1057: each
 card has an "MCP for agents" section — a switch and a configure dialog (server URL, credential header and prefix when
-the integration has a credential, run modes, tool allowlist, write tools), owner-only (others see it read-only) —
+the integration has a credential, run modes — the session modes dev, test, merge, controller and chat; research and
+design tasks run as dev runs, so a stored `research`/`design` is shown and served as `dev` and a one-time data
+migration rewrote such rows with a notice, VM-1903 —, tool allowlist, write tools), owner-only (others see it read-only) —
 showing the generated entry name `integration-<name>`, the server, modes and tools and that the credential stays on
 the master; switching on without a server opens the dialog first. A legacy row whose toggle maps a catalog entry (the
 built-in `gitea`) shows the switch only. The MCP tab lists generated entries with a `generated` pill, a locked switch
@@ -7400,6 +7627,12 @@ key's model list; health: the account state without network calls and without a 
 each account's integration health and Test beside its state. A key the provider refuses (401/403) on a Test makes the
 API-key account `invalid` (VM-1351), so runs skip it and its health stays failing until Replace token stores a fresh key
 or `vibem account set <name> --state ok`.
+Removed providers (VM-1726, owner 2026-12-13): Gemini, OpenRouter and their opencode harness are gone. At master start
+the config sweep drops `gemini`/`openrouter` from the stored layers — `modes.*.provider`, `controller.provider`, design
+variants, `limits.fallback.*`, model rules, `model_policy.providers.*` — and the whole
+`integrations.smoke_spend_cap_usd`, with an owner notice; the infrastructure data migration
+`VM-1726-removed-providers` (backup first) deletes their accounts and integrations and tells the owner in a notice. Run
+history keeps its old provider values.
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the
@@ -7419,7 +7652,8 @@ decision.
   `slack` and `matrix` (VM-840; Slack's app token as the extra `app_token`), `smtp` (auth `basic` with the login) and
   `webhook` (VM-841)
   integrations with the same names, so `notifications.routes` and `allow_approvals_channels` keep their values;
-  `notifications.channels` → global role `notify`. Answer tokens and the Telegram poller keep working.
+  `notifications.channels` → global role `notify` (both retired into the notification table by VM-1734). Answer
+  tokens and the Telegram poller keep working.
 - **Accounts** → integrations kind `ai` with the **same id** and name (provider `claude`/`codex`, `auth` from
   `secret` or node login, `allowed_projects`, `enabled`); the account table keeps its state, usage, node logins,
   colour and priority keyed by that id. Runs, usage history and `limits.*` config naming accounts stay valid.
@@ -7477,31 +7711,19 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    `_ADMIN_PASSWORD` for `packages/master/test/harbor.contract.test.ts`. Ollama was dropped from the plan (owner
    2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Codeberg (VM-829), Bitbucket, Docker Hub, Jira
-   Cloud, Slack, Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
-   spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
-   secret names, spend cap and what runs). On demand or nightly; a missing token skips with one owner-check item.
-   Paid APIs (Gemini, OpenRouter) run only below `integrations.smoke_spend_cap_usd.<provider>` (default 1 USD): the
-   provider's own meter (OpenRouter: the key's usage) or, without one (Gemini), the master's ledger of the costs smoke
-   checks reported this calendar month (from the `integration.smoke` events); at the cap the result is `capped` and
-   nothing is called (`0` = never); an unknown spend does not stop today's free checks.
+   Cloud, Slack, Discord, Telegram) with owner-provided test accounts and tokens under fixed secret names (checklist
+   VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes, secret names and what runs). On
+   demand or nightly; a missing token skips with one owner-check item. No live smoke check spends money (the paid
+   Gemini and OpenRouter checks and their spend caps went with VM-1726).
    Never part of the gate; never spends the owner's main accounts (rule 5).
    The master runs them (principle 1, tokens never enter a run): fixed vault secrets `SMOKE_<PROVIDER>_…`
    (`LIVE_SMOKE_PROVIDERS`), one read-only call each that spends nothing (GitHub `/user`, a GHCR and a Docker Hub
    registry token, GitLab `/user`, Bitbucket `/user`, Jira `/myself`, Slack `auth.test`, Discord `/users/@me`, Telegram
-   `getMe`, the Gemini model list, the OpenRouter key info with its spend cap). Missing secrets → the provider is
+   `getMe`). Missing secrets → the provider is
    skipped and one `owner_task` item (`live-smoke:tokens`) lists the `vibem secret set` commands; a smoke secret equal
    to a secret any integration, provider, account or setting uses is refused (the main-account guard); failures keep
    one `health` item. On demand: `vibem integration smoke`; nightly: a global schedule with action
    `integration_smoke`.
-   Gemini end to end (VM-1156): CI covers it with a recorded opencode transcript (`run-lifecycle.e2e.test.ts`: a dev
-   task on a gemini integration, opencode installed on first use, the key only in the session secrets, the mode's MCP
-   servers inline, usage on the account). The live check is the owner's, once a Gemini **test** key exists: (1)
-   `vibem secret set SMOKE_GEMINI_API_KEY` and `vibem integration smoke gemini` (model list, nothing spent); (2) for a
-   real run, a second test key (the main-account guard refuses a smoke secret an integration uses):
-   `vibem secret set GEMINI_TEST_KEY`, `vibem integration add gemini-test --provider gemini --token-secret
-   GEMINI_TEST_KEY --projects <throwaway>`, `vibem config set modes.dev.provider gemini --project <throwaway>` and
-   `modes.dev.model gemini-3.5-flash-lite`, one small task ("create hi.txt with hello"), check the run succeeded with
-   usage and cost on `gemini-test`, then `vibem integration rm gemini-test` and the throwaway config.
 4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
    (VM-858/819).
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or
@@ -7588,11 +7810,12 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
-  *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
+  *Implemented (VM-1190, §17.45.10):* modes `research` (a dev run with the research rules, VM-1905) and `test` in
+  project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci, repo?,
-  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path, field?,
-  version, bump?, files, workflow, inputs?}` (`run_ci`, VM-1563), run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci|wait_ci,
+  repo?, integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path,
+  field?, version, bump?, files, workflow, inputs?, run_id?, sha?}` (`run_ci`, VM-1563; `wait_ci`, VM-1846), run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -7641,13 +7864,25 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a file name such as `nightly.yml`
   with a manual trigger — GitHub `workflow_dispatch`, the integration needs Actions: Read and write) on the branch
   `ref` with `inputs` (≤ 20 strings); outputs `run_id` (empty when the host does not name the run yet) and `url`;
-  hosts without CI dispatch fail the step. The
-  reference uses (docs/RELEASING.md, VM-1388, VM-1479):
+  hosts without CI dispatch fail the step. `wait_ci {workflow, ref, run_id?, sha?}` (VM-1846): waits until a CI
+  workflow run completes — the run `run_id` (digits or a placeholder, usually `{{steps.<run_ci step>.outputs.run_id}}`;
+  an unknown run fails the step, one that fills empty too), else the newest run of `workflow` on the branch `ref` (of
+  the commit `sha` when given; while none is listed it keeps waiting: the push run of a merge appears seconds later).
+  It reads the run every 30 s until the step's `timeout_minutes` ends it (set it: the default 15 is short for a
+  Nightly), logs each state change with the run's URL and asks again after a host outage (`unavailable`, at most 10 in
+  a row; other errors fail the step); a conclusion other than `success` fails the step with `<workflow> run <id> ended
+  <conclusion> (failed: <jobs>): <url>`. Outputs `run_id`, `conclusion`, `url`, `sha` and `tags`: the tags at the
+  run's commit, space-separated (`GitProvider.tagsAt`; GitHub: the tag refs, annotated ones dereferenced; empty on
+  hosts without it), e.g. the `X.Y.Z-nightly.YYYYMMDD` the Images run of a main push wrote. A safe wait: mark it
+  `resume_after_restart`. The
+  reference uses (docs/RELEASING.md, VM-1388, VM-1479, VM-1846):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
   package.json on main → tag free → CI of main green → tag that checked commit → develop to the next patch; manual,
   approval on) and `docs/pipelines/set-version.yaml` (`VERSION` on develop, a minor or major bump; manual, approval
-  on). The fields take placeholders
+  on) and `docs/pipelines/release-nightly.yaml` (a forced Nightly on develop → wait for it → the nightly-promote steps
+  → wait for the Images run of main's new head; it ends with the pre-release tag in that step's `tags` or fails at
+  the step whose CI run is not green, with its URL; manual, no approval, no deploy step). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`
@@ -7770,6 +8005,12 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `webhook` — `POST /api/v1/pipelines/:id/hooks` with an HMAC-SHA256 signature of the body (header
   `X-VibeMachine-Signature`, key from the vault, `webhook_secret`); the JSON body is `VIBEM_TRIGGER_JSON` (at most
   64 KiB); a bad signature answers 401 and starts nothing.
+- `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed
+  (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
+  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). `workflow`
+  is its name (`Nightly`) or file (`nightly.yml`); `branch` and `conclusion` (`success`, `failure`, `cancelled`,
+  `timed_out`, …) default to any. `VIBEM_TRIGGER_REF`/`_SHA` are the run's branch and commit; its conclusion and URL
+  are in the trigger data. Project pipelines only (a global one has no repos to watch).
 Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 
 *Implemented (VM-989):* `packages/master/src/pipelines/triggers.ts` and `rules.ts`. A pipeline fires once per event
@@ -7927,8 +8168,11 @@ manifest digest (VM-62) with the release. Nothing installs by itself; a stored `
 dropped when the config is read. Scenario: `packages/master/test/master-update.test.ts`.
 
 #### 17.45.10 Agent steps (VM-1190)
-An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor
-`pipeline`) that carries `run.pipeline_step {pipeline_run_id, pipeline, step, instruction, inputs}`: the inputs are the
+An `agent` step starts a run of the pipeline's project (`RunService.start`, actor `pipeline`): a `test` step a test
+run, a `research` step a dev run (VM-1905: research is a task type of dev runs) whose `pipeline_step.kind: research`
+gives it the research rules without a task — `task_types.research` guards, path guard (`write_paths`) and filing
+gate, and "a research session" in its prompt. The run carries `run.pipeline_step {pipeline_run_id, pipeline, step,
+instruction, inputs, kind?}`: the inputs are the
 values of the named vars (the run's vars over the pipeline's) and earlier steps' outputs (`step.key`), never secrets.
 Its prompt replaces the mode's harness and task loop with the step (`pipelines/agent-prompt.ts`: do only the
 instruction, take no tasks, give a verdict, write a summary): no task, no review queue, no test role, no last-summary

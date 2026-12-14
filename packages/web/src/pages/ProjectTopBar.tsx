@@ -28,11 +28,12 @@ import {
   Workflow,
   type LucideIcon,
 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { PHONE_BAR_ROW, PhoneBar } from '../shell/phoneBar.js';
 import { sidebarProjects, useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { recentProjects, usePinnedIds, usePins } from '../ui/pins.js';
+import { resetMainScroll, riseIn } from '../ui/motion.js';
 import { useProjects } from '../ui/projects.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../ui/Sheet.js';
 import type { StartMode } from './board/StartRun.js';
@@ -125,6 +126,14 @@ export function ProjectPhoneBar({
   const back = backTarget(project.slug, rest);
   const count = sectionCount(current.key, counts);
   const close = () => setSheet(null);
+  // A section switch is visible in the bar (VM-1776): the section's name rises in when it changes.
+  const label = useRef<HTMLSpanElement>(null);
+  const shown = useRef(current.key);
+  useLayoutEffect(() => {
+    if (shown.current === current.key) return;
+    shown.current = current.key;
+    riseIn(label.current);
+  }, [current.key]);
   return (
     <>
       <PhoneBar>
@@ -144,8 +153,10 @@ export function ProjectPhoneBar({
             <span className="truncate text-[15px] font-[650]" title={project.name}>
               {project.name}
             </span>
-            <span className="flex min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-tx2">
-              <span className="truncate">{extra?.subtitle ?? current.label}</span>
+            <span ref={label} className="flex min-w-0 items-center gap-1 text-[12px] whitespace-nowrap text-tx2">
+              <span className="truncate font-semibold text-tx" data-testid="project-section">
+                {extra?.subtitle ?? current.label}
+              </span>
               {draft(current)}
               {count ? <span className="font-mono text-tx3">{count.short}</span> : null}
               {state ? <span className="truncate text-yellow">· {state}</span> : null}
@@ -249,11 +260,20 @@ function SectionSheet({
             <Link
               key={t.key}
               to={`${base}/${t.to}`}
-              onClick={onClose}
+              onClick={() => {
+                // Another section opens at the top (VM-1776).
+                if (!on) resetMainScroll();
+                onClose();
+              }}
               aria-current={on ? 'page' : undefined}
               className={`${SHEET_ROW} ${on ? SHEET_ROW_ON : ''}`}
             >
-              <Icon size={18} strokeWidth={1.8} className="shrink-0 text-tx2" aria-hidden="true" />
+              <Icon
+                size={18}
+                strokeWidth={1.8}
+                className={`shrink-0 ${on ? 'text-ac' : 'text-tx2'}`}
+                aria-hidden="true"
+              />
               <span className="min-w-0 truncate">{t.label}</span>
               {draft(t)}
               {c ? (

@@ -7,7 +7,14 @@
  * A mode prompt the owner edited in the prompt store (`vibem prompt edit dev`) replaces the built-in blocks; the
  * option blocks that add text (not allowed actions, subagents, focus, additional instructions) are still appended.
  */
-import { DEFAULT_CONFIG, type Config } from '@vibem/shared';
+import {
+  configModeOf,
+  DEFAULT_CONFIG,
+  RULES_PROMPT,
+  rulesPromptName,
+  TEST_RUN_MAX_TASKS,
+  type Config,
+} from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
 type Builder = Config['prompt_builder'];
@@ -22,7 +29,7 @@ it may be killed at any moment.
 ## Protocol
 - \`vibem\` talks to VibeMachine for this run (credentials are set; \`--json\` for machine-readable output):
   \`vibem next\` (your next task in this mode, with acceptance, handoff and answers), \`vibem task show <KEY>\`,
-  \`vibem task add "<title>" -d "<details>" --type bug --priority high\`, \`vibem handoff <KEY> "<text>"\`,
+  \`vibem task add "<title>" -d "<details>" --type bug --priority 1\`, \`vibem handoff <KEY> "<text>"\`,
   \`vibem assume <KEY> "<text>"\`, \`vibem memory search <words>\`, \`vibem memory add "<title>" --kind decision\`,
   \`vibem ask "<question>" --opt a=<label> --opt b=<label> --default a\`, \`vibem inbox mine\`,
   \`vibem artifact add <file> --task <KEY>\`.
@@ -80,6 +87,20 @@ each and look at it like a demanding user: overlapping or cut-off text, broken l
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.`;
 
+/**
+ * Before/after screenshots of UI work (VM-1777): only a diff that changes web UI code gets them (`isUiPath` in
+ * `@vibem/shared`); the task page and the review card pair them by `--shot`, `--width` and `--screen`.
+ */
+export const UI_SHOTS_DEV = `## Before/after screenshots
+Only when your diff changes web UI code (not only tests or docs): screenshot each changed screen at 1280 and 390 px
+before your change (take them first) and after it, and attach them with the same \`--screen\` for a pair:
+\`vibem artifact add <file> --task <KEY> --shot before|after --width 1280|390 --screen <screen>\`.
+A preview of the change (deploy, pipeline preview): \`vibem artifact preview <url> --task <KEY>\`.`;
+
+/** The test run's own after shots of UI work it verifies (VM-1777). */
+export const UI_SHOTS_TEST = `A task you verify that changed web UI code gets your own after shots (the dev run's screen names):
+\`vibem artifact add <file> --task <KEY> --shot test --width 1280|390 --screen <screen>\`.`;
+
 /** Browser checks need a web UI (VM-1602): the harness says what a project without one does. */
 const NO_UI = 'A project without a web UI skips these checks; say so in the run summary.';
 
@@ -102,13 +123,24 @@ export interface HarnessBlock {
   id: string;
   text: string;
   options: string[];
+  /** A rules block (VM-1735): the rules prompt and its layer. */
+  rule?: { name: string; scope: 'global' | 'project' };
+}
+
+/** One layer's rules texts (VM-1735). */
+export interface LayerRules {
+  common?: string | null;
+  mode?: string | null;
 }
 
 export interface HarnessInput {
   /** Effective `prompt_builder` config. */
   options: Builder;
-  /** Additional instructions per layer (from the config explain; null = none). */
-  extra?: { global?: string | null; project?: string | null };
+  /**
+   * The rules of each layer (VM-1735, the prompts `rules` and `rules.<mode>`): `common` for every run, `mode` for runs
+   * of the mode's config mode (research and design read the dev ones); null = none.
+   */
+  rules?: { global?: LayerRules; project?: LayerRules };
   /** An owner-edited mode prompt replacing the built-in blocks (null = built-in). */
   custom?: string | null;
   /** A side run's `modes.<mode>.write_paths` (VM-112, VM-521; default: the built-in paths). */
@@ -117,9 +149,9 @@ export interface HarnessInput {
   maxTasks?: number;
   /** The project has full machine access (decision 67, task VM-36): every action allowed, a block says so. */
   fullAccess?: boolean;
-  /** Test sessions run beside dev runs (`parallel.tests` beside_dev, tasks VM-183, VM-1608): a test run's block says so. */
+  /** Test sessions run beside dev runs (`workflow.mode` parallel, tasks VM-183, VM-1608, VM-1723): a test run's block says so. */
   concurrentTest?: boolean;
-  /** Parallel test sessions (`parallel.test_sessions` > 1, task VM-333): a test run's block says so. */
+  /** Parallel test sessions (`workflow.max_merge_test_runs` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
   /** The project has a pre-merge gate (`merge.pre_gate.commands`, task VM-1706): a test run's block says how to run it. */
   preGate?: boolean;
@@ -134,7 +166,7 @@ export interface HarnessInput {
 
 /** The block of a test run beside dev runs (task VM-183). */
 export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
-\`parallel.tests\` is beside_dev: development runs fill the next work cycle and merge into \`merge_to\` while you test.
+\`workflow.mode\` is parallel: development runs fill the next work cycle and merge into \`merge_to\` while you test.
 - You verify \`merge_to\` as of this run's start: \`vibem next\` and the run context offer only the tasks whose work was
   merged when it started. Tasks that reach review later wait for the next test run — leave them alone.
 - Before you commit a fix, \`git pull --rebase\` the merge branch so you build on the latest work; your branch is
@@ -155,7 +187,7 @@ Branches that touch what \`merge.pre_gate\` covers are held before they merge; t
 
 /** The block of a test run that may share the review queue with other test runs (task VM-333). */
 export const PARALLEL_TESTS_BLOCK = `## Other test runs share the review queue
-\`parallel.test_sessions\` is above 1: several test runs of this project may verify the work cycle at once.
+\`workflow.max_merge_test_runs\` is above 1: several test runs of this project may verify the work cycle at once.
 - Take tasks only through \`vibem next\`: it hands each review task to one test run. A task listed in your run context
   may go to another run first — then \`vibem next\` skips it; verify or reject only the tasks it gave you.
 - Commit fixes on your own branch as usual; every test run's branch is merged through the same queue.`;
@@ -233,11 +265,13 @@ function devSteps(o: Builder['dev']): HarnessBlock {
   // Dev runs keep going while the work cycle has room (task 532, VM-1606): one session start pays for many tasks.
   const step6 = step(
     6,
-    'Then take the next task with `vibem next` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
+    'Then take the next task with `vibem next --start` and repeat from step 2; a task whose dependencies are in review is ready too. Finish only when `vibem next` has nothing for you.' +
       REVIEW_GATE,
   );
   const text = `## This run
-1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+1. Take your task: the one in the run context below (\`vibem task start <KEY>\` if ready), else \`vibem next --start\`
+   (picks and starts it in one call). A refused start (\`taken_by_run\`, \`in_progress\`): another run holds that task;
+   leave it, take another. Check the exit code, never chain \`;\` after a start.
 2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
 ${step3}
 4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
@@ -284,16 +318,17 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
     );
   } else if (role === 'tasks') {
     // Another session of the pass runs the full gate (VM-657).
-    options.push('parallel.test_sessions');
+    options.push('workflow.max_merge_test_runs');
     step1 = step(
       1,
       "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
     );
   }
-  // One test pass verifies its work cycle (task 532, VM-1606: at most `cycle.size` tasks), not only the first task.
+  // One test pass verifies its work cycle (task 532, VM-1606; at most TEST_RUN_MAX_TASKS since VM-1786), not only the
+  // first task.
   const step2 = step(
     2,
-    `Verify the tasks of the work cycle (at most \`cycle.size\`, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
+    `Verify the tasks of the work cycle (at most ${TEST_RUN_MAX_TASKS}, oldest first) in a loop: take a task with \`vibem next\`, check its acceptance criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.`,
   );
   // The loop ends only on one of three conditions (task VM-511: test runs kept ending after one task).
   const step6 = step(
@@ -312,8 +347,8 @@ ${step2}
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
 ${OWNER_CHECK}
-4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
-   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+4. Every new problem is a bug task with steps, expected, actual and evidence: \`--priority 1\` for data loss, security
+   holes, crashes or a broken main flow; 2 for wrong behaviour with a workaround; 3 for cosmetics.
 ${step5}
 ${step6}`;
   return { id: 'test.steps', text, options };
@@ -366,21 +401,23 @@ const TITLES: Record<BuilderMode, string> = {
 function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   const o = input.options;
   const out: HarnessBlock[] = [];
-  const forbid = input.fullAccess ? [] : o[mode].forbid;
+  // Research and design have no builder options of their own (VM-1840): the dev ones apply.
+  const own = configModeOf(mode);
+  const forbid = input.fullAccess ? [] : o[own].forbid;
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (mode === 'test' && input.concurrentTest) {
-    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.tests'] });
+    out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['workflow.mode'] });
   }
   if (mode === 'test' && input.preGate) {
     out.push({ id: 'pre_gate', text: PRE_GATE_BLOCK, options: ['merge.pre_gate.commands'] });
   }
   if (mode === 'test' && input.parallelTests) {
-    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.test_sessions'] });
+    out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['workflow.max_merge_test_runs'] });
     if (input.testRole) {
       out.push({
         id: 'test_role',
         text: testRoleBlock(input.testRole, input.gateRunId),
-        options: ['parallel.test_sessions'],
+        options: ['workflow.max_merge_test_runs'],
       });
     }
   }
@@ -388,7 +425,7 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
     out.push({
       id: 'forbid',
       text: `## Not allowed in this run\nDo not:\n${forbid.map((f) => `- ${FORBID_TEXT[f]}`).join('\n')}\nIf the task needs one of them, write the handoff and ask with \`vibem ask\`.`,
-      options: [`prompt_builder.${mode}.forbid`],
+      options: [`prompt_builder.${own}.forbid`],
     });
   }
   if (mode === 'dev' && o.dev.subagents !== null) {
@@ -409,17 +446,25 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       options: ['prompt_builder.test.focus'],
     });
   }
-  const extras: [string, string | null | undefined, string][] = [
-    ['extra.global', input.extra?.global, 'global'],
-    ['extra.project', input.extra?.project, 'project'],
-    [`extra.${mode}`, o[mode].extra, `${mode} runs`],
+  // Rules (VM-1735): common rules of each layer, then each layer's rules of the mode. The headings are the ones the
+  // additional instructions (`prompt_builder.*.extra`) had, so a migrated project's runs get the same text.
+  const global = input.rules?.global;
+  const project = input.rules?.project;
+  const bothModes = Boolean(global?.mode?.trim() && project?.mode?.trim());
+  const modeName = rulesPromptName(own);
+  const rules: [string, 'global' | 'project', string | null | undefined, string][] = [
+    [RULES_PROMPT, 'global', global?.common, 'global'],
+    [RULES_PROMPT, 'project', project?.common, 'project'],
+    [modeName, 'global', global?.mode, bothModes ? `${own} runs, global` : `${own} runs`],
+    [modeName, 'project', project?.mode, bothModes ? `${own} runs, project` : `${own} runs`],
   ];
-  for (const [id, text, label] of extras) {
+  for (const [name, scope, text, label] of rules) {
     if (text?.trim()) {
       out.push({
-        id,
+        id: `${name}.${scope}`,
         text: `## Additional instructions (${label})\n${text.trim()}`,
-        options: [id === `extra.${mode}` ? `prompt_builder.${mode}.extra` : 'prompt_builder.extra'],
+        options: [],
+        rule: { name, scope },
       });
     }
   }
@@ -442,7 +487,7 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       if (o.dev.ui_checks === 'changed_pages') {
         blocks.push({
           id: 'ui_checks',
-          text: `If you changed a web UI, check the changed pages:\n\n${UI_CHECKS}`,
+          text: `If you changed a web UI, check the changed pages:\n\n${UI_CHECKS}\n\n${UI_SHOTS_DEV}`,
           options: [],
         });
       }
@@ -453,20 +498,20 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
         id: 'ui_checks',
         text:
           o.test.verification === 'queue'
-            ? `${UI_CHECKS}\nCheck only the pages the tasks you verify changed, not the whole app.\n${NO_UI}`
-            : `${UI_CHECKS}\n${NO_UI}`,
+            ? `${UI_CHECKS}\nCheck only the pages the tasks you verify changed, not the whole app.\n${UI_SHOTS_TEST}\n${NO_UI}`
+            : `${UI_CHECKS}\n${UI_SHOTS_TEST}\n${NO_UI}`,
         options: [],
       });
     } else if (mode === 'research' || mode === 'design') {
       // Side modes (VM-112, VM-521): their steps come from the side mode's harness with its paths and task limit.
-      const paths = input.writePaths ?? DEFAULT_CONFIG.modes[mode].write_paths;
+      const paths = input.writePaths ?? DEFAULT_CONFIG.task_types[mode].write_paths;
       blocks.push({
         id: 'steps',
         text: SIDE_MODE_HARNESS[mode]({
           writePaths: paths,
-          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.modes[mode].max_tasks,
+          maxTasks: input.maxTasks ?? DEFAULT_CONFIG.task_types[mode].max_tasks,
         }).trimEnd(),
-        options: [`modes.${mode}.write_paths`, `modes.${mode}.max_tasks`],
+        options: [`task_types.${mode}.write_paths`, `task_types.${mode}.max_tasks`],
       });
     } else {
       blocks.push(mergeSteps(o.merge));

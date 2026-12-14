@@ -1,15 +1,22 @@
 /**
  * The `notify` integration role switches delivery (task VM-1354, SPEC §17.44.5): a config patch that sets
- * `integrations.roles.notify` on a layer also sets that layer's `notifications.channels` to the targets the role
- * names — a built-in or migrated row by its channel name (`webpush`, `ntfy`, …), a notify integration the owner added
- * by its own name (VM-1352). An added integration that no route of the layer names yet gets every event already routed
- * somewhere, so switching it on really delivers; routes stay in Notifications after that. Removing the role from a
- * layer (null) removes the layer's channels too (back to the default / the global value). A patch that sets
- * `notifications.channels` itself wins (it is not rewritten).
+ * `integrations.roles.notify` on a layer rewrites that layer's notification table (`notifications.routes`, VM-1734:
+ * a channel is on where the table names it) to the targets the role names — a built-in or migrated row by its channel
+ * name (`webpush`, `ntfy`, …), a notify integration the owner added by its own name (VM-1352). Each event keeps the
+ * named targets it routes; a target no event routes yet gets every event already routed somewhere, so switching it on
+ * really delivers; a target left out of the role leaves every event. Removing the role from a layer (null) leaves the
+ * table as it is. A patch that sets `notifications.routes` itself wins (it is not rewritten).
  *
  * This replaces the legacy bridge's notify mapping (VM-819), which only knew the built-in channels.
  */
-import { NOTIFICATION_CHANNELS, NOTIFY_EVENTS, type Config, type JsonObject, type NotifyEvent } from '@vibem/shared';
+import {
+  DEFAULT_CONFIG,
+  NOTIFICATION_CHANNELS,
+  NOTIFY_EVENTS,
+  type Config,
+  type JsonObject,
+  type NotifyEvent,
+} from '@vibem/shared';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { addedNotify } from '../push/integration-channel.js';
 
@@ -24,8 +31,8 @@ export function notifyTargetOf(row: IntegrationRow | undefined): string | undefi
 }
 
 /**
- * The patch with `notifications.channels` (and routes for added integrations no route names) following a change of
- * `integrations.roles.notify`; the patch itself when it does not set the role or sets the channels itself.
+ * The patch with the layer's notification table (`notifications.routes`) following a change of
+ * `integrations.roles.notify`; the patch itself when it does not set the role, removes it or sets the routes itself.
  * `effective` is the layer's effective config before the patch (its routes).
  */
 export function withNotifyRole(
@@ -36,36 +43,28 @@ export function withNotifyRole(
   const roles = isObj(patch.integrations) && isObj(patch.integrations.roles) ? patch.integrations.roles : undefined;
   if (!roles || !('notify' in roles)) return patch;
   const notifications = isObj(patch.notifications) ? patch.notifications : undefined;
-  if (notifications && 'channels' in notifications) return patch;
+  if (notifications && 'routes' in notifications) return patch;
   const value = roles.notify;
-  if (value === null) return { ...patch, notifications: { ...notifications, channels: null } };
-  if (!Array.isArray(value)) return patch; // invalid: validation answers it
+  if (!Array.isArray(value)) return patch; // null: the table stays; invalid: validation answers it
   const targets: string[] = [];
-  const added: string[] = [];
   for (const name of value) {
     if (typeof name !== 'string') return patch;
-    const row = rowNamed(name);
-    const target = notifyTargetOf(row);
     // Unknown names and rows of another kind are left to the role check, which refuses them with its own reason.
-    if (target === undefined) continue;
-    if (!targets.includes(target)) targets.push(target);
-    if (row && addedNotify(row)) added.push(target);
+    const target = notifyTargetOf(rowNamed(name));
+    if (target !== undefined && !targets.includes(target)) targets.push(target);
   }
-  const next: JsonObject = { ...notifications, channels: targets };
-  // Routes: an added integration newly switched on gets every event already routed somewhere (unless the patch routes).
-  const routes = effective?.notifications.routes;
-  if (routes && !(notifications && 'routes' in notifications)) {
-    const named = new Set(Object.values(routes).flat());
-    const fresh = added.filter((n) => !named.has(n));
-    if (fresh.length > 0) {
-      const routePatch: JsonObject = {};
-      for (const event of NOTIFY_EVENTS as readonly NotifyEvent[]) {
-        const list = routes[event] ?? [];
-        if (list.length === 0) continue;
-        routePatch[event] = [...list, ...fresh];
-      }
-      if (Object.keys(routePatch).length > 0) next.routes = routePatch;
-    }
+  const routes = effective?.notifications.routes ?? DEFAULT_CONFIG.notifications.routes;
+  const named = new Set(Object.values(routes).flat());
+  const fresh = targets.filter((n) => !named.has(n));
+  // A fresh target joins the events routed somewhere; with none routed at all, the events routed by default.
+  const joins = (event: NotifyEvent) =>
+    named.size > 0 ? (routes[event] ?? []).length > 0 : DEFAULT_CONFIG.notifications.routes[event].length > 0;
+  const routePatch: JsonObject = {};
+  for (const event of NOTIFY_EVENTS as readonly NotifyEvent[]) {
+    const list = routes[event] ?? [];
+    const next = [...list.filter((n) => targets.includes(n)), ...(joins(event) ? fresh : [])];
+    if (next.length !== list.length || next.some((n, i) => n !== list[i])) routePatch[event] = next;
   }
-  return { ...patch, notifications: next };
+  if (Object.keys(routePatch).length === 0) return patch;
+  return { ...patch, notifications: { ...notifications, routes: routePatch } };
 }

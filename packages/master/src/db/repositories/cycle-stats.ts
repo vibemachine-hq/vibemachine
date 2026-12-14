@@ -5,6 +5,7 @@
  */
 import type { RunMode, RunStatus, TaskMerge } from '@vibem/shared';
 import { sql } from 'drizzle-orm';
+import type { LimitedRunRow, LimitWaitRow } from '../../runs/limited-runs.js';
 import type { RepoContext } from './context.js';
 
 /** A run that ended in the window. */
@@ -123,6 +124,35 @@ export function cycleStatsRepository({ db }: RepoContext) {
         )
         WHERE action IN ('review', 'verify', 'reject', 'reopen')
         ORDER BY seq`);
+    },
+
+    /**
+     * Work runs (no chats or controllers) that ended in `[since, until)` with their account and status (VM-1811); of
+     * one project, or of every project when `projectId` is null.
+     */
+    limitedRunRows(projectId: string | null, since: string, until: string): LimitedRunRow[] {
+      return db.all<LimitedRunRow>(sql`
+        SELECT account_id, status, ended_at FROM runs
+        WHERE ended_at >= ${since} AND ended_at < ${until}
+          AND mode IN ('dev', 'test', 'merge', 'research', 'design')
+          ${projectId === null ? sql`` : sql`AND project_id = ${projectId}`}`);
+    },
+
+    /**
+     * Limit waits of kept work sessions (VM-1677/1811): each `run.idle` of a work run that was not taken over, from
+     * `from` to before `until`, with the account it waited on (the run's at that moment), its next `run.limit_resumed`
+     * and the run's end. Of one project, or of every project when `projectId` is null.
+     */
+    limitWaitRows(projectId: string | null, from: string, until: string): LimitWaitRow[] {
+      return db.all<LimitWaitRow>(sql`
+        SELECT coalesce(json_extract(e.data, '$.run.account_id'), r.account_id) AS account_id, e.ts AS idle_at,
+          (SELECT min(x.ts) FROM events x
+            WHERE x.run_id = e.run_id AND x.type = 'run.limit_resumed' AND x.ts >= e.ts) AS resumed_at,
+          r.ended_at
+        FROM events e JOIN runs r ON r.id = e.run_id
+        WHERE e.type = 'run.idle' AND e.ts >= ${from} AND e.ts < ${until}
+          AND r.mode IN ('dev', 'test', 'merge', 'research', 'design') AND r.takeover = 0
+          ${projectId === null ? sql`` : sql`AND e.project_id = ${projectId}`}`);
     },
 
     /** Runs of the project that ended in `[since, until)`. */

@@ -445,3 +445,44 @@ describe('pause after cycle in run mode / project pause --after-cycle (VM-945)',
     ]);
   });
 });
+
+describe('run start --mode (VM-1841)', () => {
+  it('research and design are task types: refused with a hint, nothing sent; the work modes start', async () => {
+    const { main } = await import('../index.js');
+    const { fakeIO } = await import('../../test/io.js');
+    const calls: { method: string; url: string; body: unknown }[] = [];
+    const fetch = (url: string, init: { method?: string; body?: string }) => {
+      calls.push({ method: init.method ?? 'GET', url, body: init.body ? JSON.parse(init.body) : undefined });
+      const run = { id: 'R1', mode: 'dev', status: 'queued', provider: 'claude', model: 'claude-opus-5-5' };
+      return Promise.resolve({
+        status: 201,
+        ok: true,
+        statusText: 'Created',
+        text: () => Promise.resolve(JSON.stringify(run)),
+      });
+    };
+    const vibem = async (...argv: string[]) => {
+      const io = fakeIO({
+        env: { VIBEM_API: 'http://m', VIBEM_TOKEN: 't', VIBEM_PROJECT: 'shop' },
+        fetch: fetch as never,
+      });
+      return { code: await main(argv, io), out: io.stdout, err: io.stderr };
+    };
+    for (const mode of ['research', 'design']) {
+      const r = await vibem('run', 'start', '--mode', mode);
+      expect(r.code).toBe(2);
+      const err = r.err.join('\n');
+      expect(err).toContain(`${mode} is a task type, not a run mode`);
+      expect(err).toContain(`task_types.${mode}`);
+      expect(err).toContain('vibem run start --task <KEY>');
+    }
+    expect((await vibem('run', 'start', '--mode', 'deploy')).err.join('\n')).toContain(
+      '--mode must be dev, test or merge',
+    );
+    expect(calls).toHaveLength(0);
+    expect((await vibem('run', 'start', '--mode', 'dev')).code).toBe(0);
+    expect(calls.map((c) => [c.method, c.url, c.body])).toEqual([
+      ['POST', 'http://m/api/v1/projects/shop/runs', { mode: 'dev' }],
+    ]);
+  });
+});

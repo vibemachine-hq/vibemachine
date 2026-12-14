@@ -41,7 +41,15 @@ const doc = {
     },
     { path: 'schedule.quiet_hours', value: '23:00-08:00', source: 'default', overridden: [] },
     { path: 'notifications.digest', value: '08:30', source: 'default', overridden: [] },
-    { path: 'modes.dev.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
+    { path: 'models.dev.claude.model', value: 'claude-opus-5-5', source: 'default', overridden: [] },
+    // Research and design are task types of dev runs (VM-1840/VM-1841): their rules under task_types.
+    {
+      path: 'task_types.research.write_paths',
+      value: ['docs/proposals/**', 'docs/research/**'],
+      source: 'default',
+      overridden: [],
+    },
+    { path: 'task_types.design.approval', value: 'controller', source: 'global', overridden: [] },
     { path: 'cycle.size', value: 10, source: 'default', overridden: [] },
     { path: 'cycle.max_hours', value: 4, source: 'default', overridden: [] },
     { path: 'require_test_verification', value: true, source: 'default', overridden: [] },
@@ -49,6 +57,9 @@ const doc = {
     { path: 'prompt_builder.dev.max_tasks', value: 3, source: 'default', overridden: [] },
     // A stored name no account answers to (task VM-120).
     { path: 'limits.account_order', value: ['claude-main', 'ghost-acct'], source: 'global', overridden: [] },
+    // Records are explained per entry (VM-1866).
+    { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
+    { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 const secrets = [
@@ -363,6 +374,7 @@ describe('global settings (task 326)', () => {
       'Automations',
       'Skills',
       'Prompt builder',
+      'Rules',
       'Templates',
       'Notifications',
       'Preview DNS',
@@ -390,6 +402,11 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('Your timezone');
     expect(html).toContain('schedule.timezone');
     expect(html).toContain('notifications.digest');
+    // The Schedule block (VM-1736): each time says its zone, the browser's zone is offered.
+    expect(html).toContain('Times of day');
+    expect(html).toContain('Times in Europe/Lisbon');
+    expect(html).toContain('Every time in this block is in Europe/Lisbon.');
+    if (Intl.DateTimeFormat().resolvedOptions().timeZone !== 'Europe/Lisbon') expect(html).toContain('(this browser)');
     // Basic hides the advanced keys, with a count and a way in.
     expect(html).not.toContain('stall.cooldown_minutes');
     expect(html).toMatch(/more under Advanced/);
@@ -411,6 +428,25 @@ describe('global settings (task 326)', () => {
     const adv = render('/settings?advanced=1');
     expect(adv).toContain('stall.cooldown_minutes');
     expect(adv).toMatch(/role="radio" aria-checked="true"[^>]*>Advanced</);
+  });
+
+  it('How agents work: models, then a Task types block for research and design, no research/design modes (VM-1841)', () => {
+    const html = render('/settings?advanced=1');
+    expect(html).toContain('data-subgroup="models"');
+    const at = html.indexOf('data-subgroup="task_types"');
+    expect(at).toBeGreaterThan(html.indexOf('data-subgroup="models"'));
+    const block = html.slice(at, html.indexOf('data-subgroup=', at + 1));
+    expect(block).toContain('>Task types<');
+    expect(block).toContain('data-testid="subgroup-note-task_types"');
+    expect(block).toContain('Research and design tasks are dev work');
+    expect(block).toContain('data-setting="task_types.research.write_paths"');
+    expect(block).toContain('docs/proposals/**');
+    expect(block).toContain('data-setting="task_types.design.approval"');
+    expect(block).not.toContain('data-setting="models.dev.claude.model"');
+    // No run mode of their own: no research/design rows anywhere in the settings.
+    expect(html).not.toMatch(/data-setting="(?!task_types\.)[a-z_]+\.(research|design)\./);
+    // Basic leaves the block out (none of its keys is basic).
+    expect(render('/settings')).not.toContain('data-subgroup="task_types"');
   });
 
   it('a path deep link opens its section (/settings/secrets, task 416)', () => {
@@ -461,6 +497,10 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Tool claude"');
     expect(html).toContain('tools.policy.claude');
     expect(html).toContain('tools.pins.claude');
+    // VM-1866: the record entries' rows reach the drawer (pin and policy were read as empty records).
+    expect(html).toMatch(/Pinned at <b[^>]*>2\.1\.325<\/b>/);
+    expect(html).not.toContain('Not pinned');
+    expect(html).toMatch(/aria-checked="true"[^>]*>Auto</);
     expect(html).toContain('aria-label="claude on nodes"');
     expect(html).toContain('Changes join the page');
   });
@@ -480,7 +520,7 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('example: 713-8080.10-0-1-185.sslip.io');
     expect(html).toContain('Check DNS');
     expect(html).toMatch(
-      /now: (<!-- -->)?<span class="font-mono text-tx2">10-0-1-185.sslip.io<\/span>(<!-- -->)? \(default\)/,
+      /now: (<!-- -->)?<span class="font-mono \[overflow-wrap:anywhere\] text-tx2">10-0-1-185.sslip.io<\/span>(<!-- -->)? \(default\)/,
     );
     expect(previewMode(null)).toBe('public');
     expect(previewMode('10-0-1-185.nip.io')).toBe('public');
@@ -615,7 +655,8 @@ describe('global settings (task 326)', () => {
   it('API tokens: owner and controller tokens, system tokens hidden', () => {
     const html = render('/settings?section=tokens');
     expect(html).toContain('laptop CLI');
-    expect(html).toContain('controller · shop');
+    expect(html).toContain('Controller of Shop');
+    expect(html).not.toContain('controller · shop');
     expect(html).not.toContain('run-token');
     // Table columns and the header action (task 386); the scope picker lives in the Create token dialog.
     expect(html).toContain('Last used');

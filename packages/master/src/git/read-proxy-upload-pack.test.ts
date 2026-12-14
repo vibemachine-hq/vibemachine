@@ -124,6 +124,22 @@ describe('git read proxy: a fetch pack cut short by the upstream (VM-1716)', () 
     expect(log.at(-1)).toBe('status 200');
   });
 
+  it('counts the bytes down the client got once, not the cut try as well (VM-1797)', async () => {
+    const up = await startUpstream((n) => n === 1);
+    let down = 0;
+    const slot: GitProxySlot = {
+      opTimeoutMs: Infinity,
+      bytes: (direction, n) => {
+        if (direction === 'down') down += n;
+      },
+      release: () => undefined,
+    };
+    const port = await startProxy(up.url, { maxBytes: 64 << 20, maxMs: 60_000 }, [], slot);
+    expect(await fetchPack(port)).toEqual({ status: 200, bytes: PACK.length, ended: 'end' });
+    expect(up.hits).toHaveLength(2);
+    expect(down).toBe(PACK.length);
+  });
+
   it('answers 502 after the last attempt instead of hanging', async () => {
     const up = await startUpstream(() => true);
     const log: string[] = [];

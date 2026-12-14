@@ -8,13 +8,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   preGateLine,
-  SCHEDULED_MODES,
+  WORK_MODES,
   type InboxItem,
   type MilestoneView,
   type Project,
   type Run,
   type Task,
-  type ScheduledMode,
+  type WorkMode,
   type TaskAction,
 } from '@vibem/shared';
 import {
@@ -41,6 +41,7 @@ import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
+import { UiShots } from './UiShots.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
 import { heldRun, runPath, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
@@ -836,10 +837,20 @@ export function DrawerBody({
             <p className="text-[13px] text-tx3">No acceptance criteria.</p>
           )}
         </Section>
+        {task.verification?.trim() ? (
+          // Extra checks on top of the standard verification (VM-1746): runs report each one in the handoff.
+          <Section title="Verification">
+            <p className="text-[13px] leading-6 break-words whitespace-pre-wrap" data-testid="task-verification">
+              <TaskKeyText text={task.verification.trim()} />
+            </p>
+          </Section>
+        ) : null}
       </>
     ),
     attachments: (
       <>
+        {/* Before/after screenshots of UI work beside each other (VM-1777); nothing when the task has none. */}
+        <UiShots taskId={task.id} section={(title, body) => <Section title={title}>{body}</Section>} />
         <TaskAttachments
           task={task}
           section={(title, right, body) => (
@@ -1180,12 +1191,13 @@ function InboxLinks({ task }: { task: Task }) {
 
 /** The status actions the owner may take now (the same rules as drag and drop); block / reject ask for a note. */
 /**
- * The task's model per unattended mode (`model_override`, task VM-100; research too, VM-262): the mode profile's model is used where none is set.
- * Edited with the searchable model picker; an empty field clears that mode.
+ * The task's model per work mode (`model_override`, task VM-100): the mode profile's model is used where none is set.
+ * Edited with the searchable model picker; an empty field clears that mode. Research and design tasks run in dev runs
+ * (VM-1839/VM-1841): their `dev` entry applies; an old research/design entry is kept as it is, but no longer offered.
  */
 function ModelOverrideField({ task }: { task: Task }) {
   const [editing, setEditing] = useState(false);
-  const set = SCHEDULED_MODES.filter((m) => task.model_override[m]);
+  const set = WORK_MODES.filter((m) => task.model_override[m]);
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-1.5">
       {set.length ? (
@@ -1207,18 +1219,18 @@ function ModelOverrideField({ task }: { task: Task }) {
 
 function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => void }) {
   const client = useQueryClient();
-  const [values, setValues] = useState<Record<ScheduledMode, string>>(
-    () =>
-      Object.fromEntries(SCHEDULED_MODES.map((m) => [m, task.model_override[m] ?? ''])) as Record<
-        ScheduledMode,
-        string
-      >,
+  const [values, setValues] = useState<Record<WorkMode, string>>(
+    () => Object.fromEntries(WORK_MODES.map((m) => [m, task.model_override[m] ?? ''])) as Record<WorkMode, string>,
   );
   const save = useMutation({
     mutationFn: () => {
-      const model_override = Object.fromEntries(
-        SCHEDULED_MODES.filter((m) => values[m].trim()).map((m) => [m, values[m].trim()]),
-      ) as Task['model_override'];
+      const legacy = Object.entries(task.model_override).filter(
+        ([m]) => !(WORK_MODES as readonly string[]).includes(m),
+      );
+      const model_override = Object.fromEntries([
+        ...legacy,
+        ...WORK_MODES.filter((m) => values[m].trim()).map((m) => [m, values[m].trim()]),
+      ]) as Task['model_override'];
       return api.ops.updateTask(
         { params: { id: task.id }, body: { model_override } as never },
         { ifVersion: task.version },
@@ -1250,7 +1262,7 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
           Runs of this task use these models instead of the mode&apos;s; empty = the mode&apos;s model. It wins over the
           model policy.
         </p>
-        {SCHEDULED_MODES.map((m) => (
+        {WORK_MODES.map((m) => (
           <div key={m} className="flex flex-col gap-1 text-[12px] text-tx2">
             <span>{`${m[0]!.toUpperCase()}${m.slice(1)} runs`}</span>
             <ModelPicker

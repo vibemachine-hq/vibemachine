@@ -1,9 +1,9 @@
 /**
- * The notify role switches delivery (task VM-1354, SPEC §17.44.5): setting `integrations.roles.notify` on a layer sets
- * that layer's `notifications.channels` to what it names — built-in rows by channel name, added notify integrations by
- * their own name, which also join every event already routed somewhere — so an added ntfy server really gets the
- * events; taking it out of the role stops them; null hands the layer back to the default. The ntfy adapter publishes
- * through a fake transport: nothing leaves the test.
+ * The notify role switches delivery (task VM-1354, SPEC §17.44.5; the notification table since VM-1734): setting
+ * `integrations.roles.notify` on a layer rewrites that layer's table rows to what it names — built-in rows by channel
+ * name, added notify integrations by their own name, which join every event already routed somewhere — so an added
+ * ntfy server really gets the events; taking it out of the role takes it out of every row; null leaves the table. The
+ * ntfy adapter publishes through a fake transport: nothing leaves the test.
  */
 import { ExtensionRegistry } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
@@ -87,10 +87,10 @@ describe('notify role switches delivery (VM-1354)', () => {
   const ask = (title: string) =>
     call('POST', '/inbox', { type: 'question', title, urgency: 'urgent', options: [{ key: 'a', label: 'Go' }] });
 
-  it('role on: the added integration joins the channels and the routed events and gets them; role off stops them', async () => {
+  it('role on: the added integration joins the routed events and gets them; role off takes it out of every row', async () => {
     const on = await setNotify(['webpush', 'ntfy-phone']);
     expect(on.status, JSON.stringify(on.body)).toBe(200);
-    expect(global().channels).toEqual(['webpush', 'ntfy-phone']);
+    expect(global().channels).toBeUndefined();
     // Every event routed somewhere (the default: webpush) now names it too; unrouted events stay empty.
     expect(global().routes?.inbox_blocking).toEqual(['webpush', 'ntfy-phone']);
     expect(global().routes?.digest).toEqual(['webpush', 'ntfy-phone']);
@@ -109,39 +109,40 @@ describe('notify role switches delivery (VM-1354)', () => {
     expect(published).toHaveLength(1);
     expect(published[0]).toMatchObject({ server: 'https://ntfy.example.com', body: { topic: 'phone-alerts' } });
 
-    // Off: out of the channels (routes kept for the next time), nothing delivered.
+    // Off: out of every row, nothing delivered.
     expect((await setNotify(['webpush'])).status).toBe(200);
-    expect(global().channels).toEqual(['webpush']);
-    expect(global().routes?.inbox_blocking).toEqual(['webpush', 'ntfy-phone']);
+    expect(global().routes?.inbox_blocking).toEqual(['webpush']);
+    expect(global().routes?.digest).toEqual(['webpush']);
     await ask('Blocked again');
     await settle();
     expect(published).toHaveLength(1);
 
-    // On again: routes already name it, so they are left as the owner had them.
-    await call('PATCH', '/config', { notifications: { routes: { inbox_blocking: ['webpush'] } } });
+    // A row the owner set keeps its order; the target only leaves the rows of channels out of the role.
+    await call('PATCH', '/config', { notifications: { routes: { inbox_blocking: ['ntfy-phone', 'webpush'] } } });
     expect((await setNotify(['ntfy-phone'])).status).toBe(200);
-    expect(global().channels).toEqual(['ntfy-phone']);
-    expect(global().routes?.inbox_blocking).toEqual(['webpush']);
+    expect(global().routes?.inbox_blocking).toEqual(['ntfy-phone']);
+    // Web push left every row; the rows that named only it are empty now.
+    expect(global().routes?.digest).toEqual([]);
   });
 
-  it('a patch that sets the channels itself wins; null hands the layer back to the default', async () => {
+  it('a patch that sets the routes itself wins; null leaves the table as it is', async () => {
     const res = await call('PATCH', '/config', {
       integrations: { roles: { notify: ['ntfy-phone'] } },
-      notifications: { channels: ['webpush'] },
+      notifications: { routes: { health: ['webpush'] } },
     });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(global().channels).toEqual(['webpush']);
+    expect(global().routes).toEqual({ health: ['webpush'] });
     expect((await setNotify(['ntfy-phone'])).status).toBe(200);
-    expect(global().channels).toEqual(['ntfy-phone']);
+    expect(global().routes?.health).toEqual(['ntfy-phone']);
     expect((await setNotify(null)).status).toBe(200);
-    expect(global().channels).toBeUndefined();
+    expect(global().routes?.health).toEqual(['ntfy-phone']);
   });
 
-  it('a project role sets the project channels; an unknown name is refused by the role check', async () => {
+  it('a project role sets the project table; an unknown name is refused by the role check', async () => {
     const res = await call('PATCH', '/projects/shop/config', { integrations: { roles: { notify: ['ntfy-phone'] } } });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(project()?.channels).toEqual(['ntfy-phone']);
-    expect(global().channels).toBeUndefined();
+    expect(project()?.routes?.inbox_blocking).toEqual(['ntfy-phone']);
+    expect(global().routes).toBeUndefined();
     const bad = await call('PATCH', '/config', { integrations: { roles: { notify: ['nope'] } } });
     expect(bad.status).toBe(400);
     expect(JSON.stringify(bad.body)).toContain('unknown integration nope');

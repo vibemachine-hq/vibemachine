@@ -1,44 +1,53 @@
 /**
- * The work cycle gate for dev runs (task VM-1606, proposal VM-1592 §4.5; before: the review-queue gate of VM-88). A
- * cycle is a batch of at most `cycle.size` tasks that dev runs take and one test pass verifies. Until the stored cycle
- * record (workflow v2 T8) it is computed from task states: the filling cycle holds the dev work that is in progress or
- * in review (not verified yet). **Room** = `cycle.size` − those tasks. A dev run asking for another task without room
- * gets 409 `cycle_full` (`review_queue_full` was its name before) and its prompt tells it to finish, hand over and end.
- * The check and the start run in one synchronous step (one SQLite transaction on the master's single thread), so N
- * parallel runs never overshoot. A run's own tasks and those it filed itself (`created_by` `run:<id>`, VM-881) stay
- * allowed. Merge, design and research tasks ride along with a test pass but take no dev room; designs waiting for their
- * review item (VM-218) and tasks behind an owner's merge hold (VM-856) count for neither.
+ * The work cycle gate for dev runs (task VM-1606, before: the review-queue gate of VM-88; the cycle size went with
+ * VM-1786). Only `workflow.mode` direct has one: once its dev phase (the first dev run started after the last merge or
+ * test run) is `cycle.max_hours` old and a following phase has work (dev tasks in review, a ready merge task), a dev
+ * run asking for another task gets 409 `cycle_full` and its prompt tells it to finish, hand over and end, so the merge
+ * and test phases follow. Parallel mode has no gate: test runs start beside dev as soon as a task waits in review.
+ * A run's own tasks and those it filed itself (`created_by` `run:<id>`, VM-881) stay allowed. Merge, design and
+ * research tasks are not counted; neither are designs waiting for their review item (VM-218) and tasks behind an
+ * owner's merge hold (VM-856).
  */
-import { resolveConfig, type Config, type ConfigOverrides, type Project, type Run, type Task } from '@vibem/shared';
+import {
+  resolveConfig,
+  type Config,
+  type ConfigOverrides,
+  type Project,
+  type Run,
+  type Task,
+  type WorkMode,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { awaitingDesignReview } from './design-review.js';
 import { HttpError } from '../errors.js';
 
-/** Task types that take no dev room (they ride along with the next test pass). */
+/** Task types that are not dev work of a cycle (they ride along with a test pass). */
 const NO_ROOM_TYPES: ReadonlySet<Task['type']> = new Set(['merge', 'design', 'research']);
 
 export interface CycleState {
-  size: number;
+  /** The longest dev phase of workflow.mode direct (`cycle.max_hours`). */
   max_hours: number;
   /** Dev tasks in progress. */
   in_progress: number;
   /** Dev tasks in review (designs waiting for their review item excluded). */
   review: number;
-  /** size − in_progress − review (≤ 0: the cycle is full). */
-  room: number;
   /** When the oldest of those review tasks moved into review; null without one. */
   oldest_review_at: string | null;
 }
 
-type CycleRepos = Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox' | 'cycleStats'>>;
+type CycleRepos = Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'config' | 'inbox' | 'cycleStats' | 'runs'>>;
 
-/** The project's `cycle` settings; null when its config does not resolve (an invalid config never blocks work). */
-export function cycleConfig(repos: Partial<Pick<Repositories, 'config'>>, project: Project): Config['cycle'] | null {
+/** The project's `cycle` and `workflow` settings; null when its config does not resolve (never blocks work). */
+export function cycleConfig(
+  repos: Partial<Pick<Repositories, 'config'>>,
+  project: Project,
+): Pick<Config, 'cycle' | 'workflow'> | null {
   try {
-    return resolveConfig({
+    const { config } = resolveConfig({
       global: (repos.config?.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
-    }).config.cycle;
+    });
+    return { cycle: config.cycle, workflow: config.workflow };
   } catch {
     return null;
   }
@@ -63,53 +72,73 @@ export function cycleState(repos: CycleRepos, projectId: string, cycle: Config['
     const at = entered[t.id] ?? t.updated_at;
     if (oldest === null || at < oldest) oldest = at;
   }
-  return {
-    size: cycle.size,
-    max_hours: cycle.max_hours,
-    in_progress: inProgress,
-    review: review.length,
-    room: cycle.size - inProgress - review.length,
-    oldest_review_at: oldest,
-  };
+  return { max_hours: cycle.max_hours, in_progress: inProgress, review: review.length, oldest_review_at: oldest };
 }
 
-/** The project's filling cycle when it has no room, else null. */
-export function fullCycle(repos: CycleRepos, project: Project): CycleState | null {
-  const cycle = cycleConfig(repos, project);
-  if (!cycle) return null;
-  const state = cycleState(repos, project.id, cycle);
-  return state.room <= 0 ? state : null;
+/**
+ * Start of the current dev phase (workflow.mode direct, VM-1785): the first dev run started after the last merge or
+ * test run; null without one. `work` = the project's dev, merge and test runs, newest first.
+ */
+export function devPhaseStart(work: readonly Pick<Run, 'mode' | 'started_at' | 'created_at'>[]): string | null {
+  const lastOther = work.findIndex((r) => r.mode !== 'dev');
+  const first = (lastOther === -1 ? work : work.slice(0, lastOther)).filter((r) => r.mode === 'dev').at(-1);
+  return first ? (first.started_at ?? first.created_at) : null;
+}
+
+const WORK: ReadonlySet<string> = new Set<WorkMode>(['dev', 'merge', 'test']);
+
+/** The dev phase of a direct-mode project that reached `cycle.max_hours` while a following phase has work, else null. */
+export function closedDevPhase(
+  repos: CycleRepos,
+  project: Project,
+  now = Date.now(),
+): { hours: number; max_hours: number } | null {
+  const config = cycleConfig(repos, project);
+  if (!config || config.workflow.mode !== 'direct' || !repos.runs) return null;
+  const since = devPhaseStart(repos.runs.list({ project_id: project.id }).filter((r) => WORK.has(r.mode)));
+  if (!since) return null;
+  const hours = (now - Date.parse(since)) / 3_600_000;
+  if (hours < config.cycle.max_hours) return null;
+  const next =
+    cycleState(repos, project.id, config.cycle).review > 0 ||
+    repos.tasks.list(project.id, { status: 'ready' }).some((t) => t.type === 'merge');
+  return next ? { hours, max_hours: config.cycle.max_hours } : null;
+}
+
+/**
+ * The scheduler's side of the gate (VM-1873): why a new dev run could take no task now, else null. A dev run started
+ * while the dev phase is closed would get `cycle_full` and end empty, so no start path starts one.
+ */
+export function cycleFullReason(repos: CycleRepos, project: Project, now = Date.now()): string | null {
+  const closed = closedDevPhase(repos, project, now);
+  return closed
+    ? `work cycle full: the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}), ` +
+        'waits for the merge and test pass'
+    : null;
 }
 
 /**
  * 409 `cycle_full` when a dev run asks for a task that is not its own (`taskId` = the task it wants; null = `task
- * next` found none of its own) while the cycle has no room. Its own tasks stay allowed, so the one in progress is
- * finished.
+ * next` found none of its own) after the direct-mode dev phase closed ({@link closedDevPhase}). Its own tasks stay
+ * allowed, so the one in progress is finished.
  */
 export function checkReviewGate(
   repos: CycleRepos,
   project: Project,
   run: Pick<Run, 'id' | 'mode' | 'task_ids'> | undefined,
   taskId: string | null,
+  now = Date.now(),
 ): void {
   if (!run || run.mode !== 'dev') return;
   if (taskId !== null && isRunsOwnTask(repos, run, taskId)) return;
-  const full = fullCycle(repos, project);
-  if (!full) return;
+  const closed = closedDevPhase(repos, project, now);
+  if (!closed) return;
   throw new HttpError(
     409,
     'cycle_full',
-    `the work cycle is full (${full.in_progress + full.review} of ${full.size} tasks in progress or review): take no ` +
-      'new task — finish the current one, hand it over and end the run, so a test pass verifies the cycle',
-    {
-      size: full.size,
-      room: full.room,
-      in_progress: full.in_progress,
-      review: full.review,
-      // Before VM-1606 the answer was `review_queue_full {review, threshold}` (kept for one release).
-      alias: 'review_queue_full',
-      threshold: full.size,
-    },
+    `the dev phase is over (${Math.floor(closed.hours)} h, cycle.max_hours ${closed.max_hours}): take no new task — ` +
+      'finish the current one, hand it over and end the run, so the merge and test phases follow',
+    { hours: Math.floor(closed.hours), max_hours: closed.max_hours },
   );
 }
 

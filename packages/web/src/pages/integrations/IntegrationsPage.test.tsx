@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ME_KEY } from '../../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
-import { INTEGRATIONS_KEY, IntegrationsPage } from './IntegrationsPage.js';
+import { INTEGRATIONS_KEY, IntegrationDialog, IntegrationsPage, ProviderTokenHelp } from './IntegrationsPage.js';
 import {
   cardHealthError,
   INTEGRATION_TABS,
@@ -45,6 +45,8 @@ import {
   managedElsewhere,
   nameProblem,
   providerChoices,
+  gitRemoteCredentials,
+  tokenGuideFor,
   runTokensProblem,
   sameSettings,
   secretSources,
@@ -151,7 +153,7 @@ function render(
   path: string,
   data: Integration[] | null = list,
   scope: string | null = 'owner',
-  notifications?: { channels: string[]; routes: Record<string, string[]> },
+  notifications?: { routes: Record<string, string[]> },
 ) {
   const c = new QueryClient();
   c.setQueryData(ME_KEY, { scope });
@@ -228,10 +230,12 @@ describe('integrations page (VM-1037)', () => {
     expect(notif).not.toContain('not used yet');
     // Routed: the card counts its events and drops the hint.
     const routes = { inbox_blocking: ['webpush', 'team-discord'], run_failed: ['team-discord'], digest: ['webpush'] };
-    const on = render('/integrations/notifications', list, 'owner', { channels: ['webpush', 'team-discord'], routes });
+    const on = render('/integrations/notifications', list, 'owner', { routes });
     expect(on.slice(on.indexOf('team-discord'))).toContain('notifications: 2 events');
     expect(on).not.toContain('notify-route-hint');
-    expect(notifyEventsOf('team-discord', { channels: ['webpush'], routes })).toEqual([]);
+    // The notification table alone decides (VM-1734: no channel list besides it).
+    expect(notifyEventsOf('team-discord', { routes })).toEqual(['inbox_blocking', 'run_failed']);
+    expect(notifyEventsOf('pager', { routes })).toEqual([]);
     // Rows of other kinds keep the bare dash.
     const deploy = render('/integrations/deploy');
     expect(deploy).not.toContain('not routed');
@@ -264,9 +268,10 @@ describe('integrations model (VM-1037)', () => {
     expect(tabOf(undefined)).toBeNull();
   });
 
-  it('provider choices: presets first (Codeberg = Forgejo), no built-in or login-only providers', () => {
+  it('provider choices put GitHub.com first on Git, then presets and providers; no built-in or login-only providers', () => {
     const git = providerChoices('git');
-    expect(git[0]).toMatchObject({ id: 'codeberg', provider: 'forgejo', url: 'https://codeberg.org' });
+    expect(git[0]).toMatchObject({ id: 'github.com', provider: 'github', url: 'https://github.com' });
+    expect(git[1]).toMatchObject({ id: 'codeberg', provider: 'forgejo', url: 'https://codeberg.org' });
     expect(git.map((c) => c.provider)).toContain('gitea');
     expect(git.map((c) => c.provider)).not.toContain('vibemachine');
     expect(providerChoices('ai').map((c) => c.provider)).not.toContain('claude');
@@ -289,17 +294,76 @@ describe('integrations model (VM-1037)', () => {
 
   it('provider choices keep presets on the tabs of their kind and never repeat the provider (VM-1250)', () => {
     const labels = (kind: Parameters<typeof providerChoices>[0]) => providerChoices(kind).map((c) => c.label);
-    expect(labels('git').slice(0, 3)).toEqual(['Codeberg (Forgejo)', 'GitHub.com', 'GitLab.com']);
+    expect(labels('git').slice(0, 4)).toEqual(['GitHub.com', 'Codeberg (Forgejo)', 'GitLab.com', 'Bitbucket']);
+    expect(labels('git')).toContain('GitHub Enterprise Server');
     expect(labels('git')).not.toContain('GitHub (GitHub)');
     // Registry: no git-host preset leads, the plain providers do.
     const registry = providerChoices('registry');
     expect(registry.map((c) => c.id)).not.toContain('codeberg');
     expect(registry.map((c) => c.id)).not.toContain('github.com');
     expect(registry[0]!.label).not.toMatch(/\(/);
-    expect(providerChoices('tracker')[0]!.id).toBe('codeberg');
+    expect(providerChoices('tracker')[0]!.id).toBe('github.com');
     expect(providerChoices('notify').map((c) => c.label)).toContain('ntfy.sh');
     expect(presetLabel('GitLab.com', 'gitlab')).toBe('GitLab.com');
     expect(presetLabel('Codeberg', 'forgejo')).toBe('Codeberg (Forgejo)');
+  });
+
+  it('starts on GitHub.com and shows provider-specific token links and scopes', () => {
+    const c = new QueryClient();
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/integrations/git">
+          <IntegrationDialog
+            tab={tabOf('git')!}
+            entry={null}
+            taken={[]}
+            choices={providerChoices('git')}
+            projects={[]}
+            sources={[]}
+            onClose={() => undefined}
+          />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toMatch(/<option value="github\.com" selected="">GitHub\.com<\/option>/);
+    const choices = providerChoices('git');
+    const hosted = renderToString(<ProviderTokenHelp choice={choices[0]!} url={choices[0]!.url} />);
+    expect(hosted).toContain('repo (classic token)');
+    expect(hosted).toContain('href="https://github.com/settings/tokens/new"');
+    const enterprise = choices.find((c) => c.provider === 'github' && c.id === 'github')!;
+    const selfHosted = renderToString(<ProviderTokenHelp choice={enterprise} url="https://git.example.com" />);
+    expect(selfHosted).toContain('href="https://git.example.com/settings/tokens/new"');
+    expect(tokenGuideFor('gitlab', 'https://gitlab.example.com')?.scopes).toBe('api');
+    expect(tokenGuideFor('forgejo', 'https://codeberg.org')?.scopes).toContain('write:repository');
+    expect(tokenGuideFor('bitbucket', 'https://bitbucket.org')).toMatchObject({
+      href: 'https://bitbucket.org/account/settings/api-tokens',
+      scopes: expect.stringContaining('write:repository:bitbucket'),
+    });
+    expect(tokenGuideFor('forgejo', '')).toBeNull();
+  });
+
+  it('the HTTP remote credential picker omits platform-owned vault secrets', () => {
+    const credentials = gitRemoteCredentials([
+      { name: 'GITHUB_TOKEN', version: 1, project_ids: [], created_for: null, created_at: now, updated_at: now },
+      { name: 'VIBEM_VAPID_KEYS', version: 1, project_ids: [], created_for: null, created_at: now, updated_at: now },
+      {
+        name: 'VIBEM_DEPLOY_KEY_SHOP',
+        version: 1,
+        project_ids: [],
+        created_for: null,
+        created_at: now,
+        updated_at: now,
+      },
+      {
+        name: 'VIBEM_ACCOUNT_CLAUDE',
+        version: 1,
+        project_ids: [],
+        created_for: null,
+        created_at: now,
+        updated_at: now,
+      },
+    ]);
+    expect(credentials.map((s) => s.name)).toEqual(['GITHUB_TOKEN']);
   });
 
   it('add titles and role labels read as the tabs do (VM-1250)', () => {
@@ -430,7 +494,9 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(html).toContain('aria-label="MCP for agents of Linear Team"');
     expect(html).toContain('integration-linear-team');
     expect(html).toContain('https://mcp.linear.example.com/mcp');
-    expect(html).toContain('>research<');
+    // A stored research mode shows as dev: research tasks run as dev runs (VM-1903).
+    expect(html).toContain('>dev<');
+    expect(html).not.toContain('>research<');
     expect(html).toContain('list_issues, get_issue · read-only tools');
     expect(html).toContain('the credential stays on the master');
     expect(html).toMatch(
@@ -540,7 +606,7 @@ describe('MCP for agents on the card (VM-1057)', () => {
       tokenConfirmed: false,
       authHeader: 'Authorization',
       authPrefix: 'Bearer ',
-      modes: ['dev', 'test', 'chat', 'controller'],
+      modes: ['dev', 'test', 'controller', 'chat'],
       toolAllowlist: [],
       writeTools: false,
       trustedAnswers: false,
@@ -548,7 +614,8 @@ describe('MCP for agents on the card (VM-1057)', () => {
     });
     expect(mcpView({ mcp: { enabled: true, trusted_answers: true } }).trustedAnswers).toBe(true);
     expect(mcpView({ mcp: { enabled: true, catalog: 'gitea' } }).catalog).toBe('gitea');
-    expect(mcpView(mcpRow).modes).toEqual(['dev', 'research']);
+    expect(mcpView(mcpRow).modes).toEqual(['dev']);
+    expect(mcpView({ mcp: { enabled: true, modes: ['design', 'chat'] } }).modes).toEqual(['dev', 'chat']);
     expect(integrationMcpName('Linear Team')).toBe('integration-linear-team');
     expect(integrationMcpName('Мой')).toBe('integration--');
     expect(generatedFrom('integration:Linear Team')).toBe('Linear Team');
@@ -738,39 +805,39 @@ describe('notify channel settings in the dialog (VM-1692)', () => {
 });
 
 describe('enum settings and refused saves in the dialog (VM-1340)', () => {
-  const harness = {
-    key: 'harness',
-    label: 'Harness',
+  const security = {
+    key: 'security',
+    label: 'Security',
     help: null,
     placeholder: null,
     required: false,
-    options: ['opencode', 'claude'],
+    options: ['tls', 'starttls'],
   };
 
   it("keeps the master's options and checks a value against them", () => {
-    const fields = settingFieldsOf({ provider: 'openrouter', settings_fields: [harness] });
-    expect(fields[0]!.options).toEqual(['opencode', 'claude']);
-    expect(settingProblem(harness, '')).toBeNull();
-    expect(settingProblem(harness, 'claude')).toBeNull();
-    expect(settingProblem(harness, 'bogus')).toBe('Harness is one of opencode, claude.');
+    const fields = settingFieldsOf({ provider: 'smtp', settings_fields: [security] });
+    expect(fields[0]!.options).toEqual(['tls', 'starttls']);
+    expect(settingProblem(security, '')).toBeNull();
+    expect(settingProblem(security, 'starttls')).toBeNull();
+    expect(settingProblem(security, 'bogus')).toBe('Security is one of tls, starttls.');
   });
 
   it("puts the API's settings problems under their fields, the rest in one message", () => {
     const refused = Object.assign(new Error('x'), {
       details: {
         problems: [
-          'settings.harness: Invalid option: expected one of "opencode"|"claude"',
-          'settings.data_collection: harness claude cannot enforce data_collection deny per request: set allow',
-          'settings.provider_order.0: expected an OpenRouter provider slug',
+          'settings.security: Invalid option: expected one of "tls"|"starttls"',
+          'settings.from: starttls needs a sender address: set from',
+          'settings.to.0: expected an e-mail address',
         ],
       },
     });
-    expect(settingErrorsOf(refused, ['harness', 'data_collection', 'preset'])).toEqual({
+    expect(settingErrorsOf(refused, ['security', 'from', 'port'])).toEqual({
       fields: {
-        harness: 'Invalid option: expected one of "opencode"|"claude".',
-        data_collection: 'harness claude cannot enforce data_collection deny per request: set allow.',
+        security: 'Invalid option: expected one of "tls"|"starttls".',
+        from: 'starttls needs a sender address: set from.',
       },
-      rest: 'settings.provider_order.0: expected an OpenRouter provider slug',
+      rest: 'settings.to.0: expected an e-mail address',
     });
     // From the message when there are no details; a secret-looking value has no colon after its key.
     expect(settingErrorsOf(new Error('settings.token looks like a secret: store it in the vault'), ['token'])).toEqual({
@@ -778,7 +845,7 @@ describe('enum settings and refused saves in the dialog (VM-1340)', () => {
       rest: null,
     });
     // Nothing for the dialog's fields: the whole message stays.
-    expect(settingErrorsOf(new Error('name taken'), ['harness'])).toEqual({ fields: {}, rest: 'name taken' });
+    expect(settingErrorsOf(new Error('name taken'), ['security'])).toEqual({ fields: {}, rest: 'name taken' });
   });
 });
 
@@ -918,8 +985,7 @@ describe('external secret refs in the dialog and on cards (VM-1194)', () => {
     // A secrets integration's own credential stays a local vault secret (no chains).
     expect(externalRefAllowed('vault', null)).toBe(false);
     // Accounts and git providers keep their credential in a legacy record.
-    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex', 'gemini', 'openrouter'])
-      expect(externalRefAllowed(p, null)).toBe(false);
+    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex']) expect(externalRefAllowed(p, null)).toBe(false);
     expect(externalRefAllowed('gitea', base)).toBe(false);
     expect(externalRefAllowed('ntfy', list[2]!)).toBe(false);
     // A plugin provider the page does not know: the master decides.

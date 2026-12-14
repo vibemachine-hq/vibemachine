@@ -264,8 +264,8 @@ the same effect again (209 vs 327 s). §4.2d makes that order permanent without 
   loop at `:112`); merge `test/inbox-auto-resolve.test.ts:213` into `:242`. Small time, but they are the pattern the
   owner asked about: a later task re-checking a rule an earlier matrix test already covers for every role.
 - Not duplicates although they look alike: `task-roles.test.ts:87/:95` vs `src/tasks/tasks.test.ts:590` (action path
-  vs `setStatus`), `inbox.test.ts:409` vs `inbox-bulk.test.ts:97` (two live endpoints), the Gemini/OpenRouter and
-  interactive-session tests of `run-lifecycle` (real node behaviour).
+  vs `setStatus`), `inbox.test.ts:409` vs `inbox-bulk.test.ts:97` (two live endpoints), the interactive-session tests of
+  `run-lifecycle` (real node behaviour).
 
 ### 4.4 Faster worlds and processes (SPEED-UP)
 

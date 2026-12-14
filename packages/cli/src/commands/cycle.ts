@@ -1,5 +1,5 @@
 // Work cycle measures (task VM-1600, proposal VM-1592 §8): `vibem cycle stats` over GET /projects/:id/cycle/stats.
-import type { CycleStats, CycleView, ModelScorecard, ProjectCycles } from '@vibem/shared';
+import type { CycleStats, CycleView, LimitedRuns, ModelScorecard, ProjectCycles } from '@vibem/shared';
 import type { Command } from '../command.js';
 import { line } from '../output.js';
 
@@ -40,6 +40,19 @@ export function cycleLines(s: CycleStats): string[] {
     `owner checks answered failed: ${s.owner_checks.answered ? `${s.owner_checks.failed} of ${s.owner_checks.answered} (${pct(s.owner_checks.failed_rate)})${s.owner_checks.by_verified_in.length ? `; by where the run checked first: ${s.owner_checks.by_verified_in.map((v) => `${v.verified_in} ${v.failed}/${v.answered}`).join(', ')}` : ''}` : 'none answered'}`,
     preGateLines(s.pre_merge_gates),
     ...footprintLines(s.footprints),
+    ...(s.limited_runs ? limitedRunLines(s.limited_runs) : []),
+  ];
+}
+
+/** Work runs that ended limited and limit waits of kept sessions (VM-1811), with the busiest accounts. */
+export function limitedRunLines(l: LimitedRuns, names?: ReadonlyMap<string, string>): string[] {
+  const who = (id: string | null) => (id ? (names?.get(id) ?? id) : 'no account');
+  return [
+    `limited runs: ${l.limited} of ${l.ended} ended work runs (${pct(l.rate)}), ${l.per_day} per day, ${l.per_week} per week; ` +
+      `kept sessions waited ${l.waited_minutes} min in ${l.waits} waits (${l.waited_minutes_per_day} min per day)`,
+    ...(l.by_account ?? [])
+      .filter((a) => a.limited || a.waited_minutes)
+      .map((a) => line(`  ${who(a.account_id)}`, `${a.limited}/${a.ended} limited`, `waited ${a.waited_minutes} min`)),
   ];
 }
 
@@ -74,7 +87,7 @@ function footprintLines(f: CycleStats['footprints']): string[] {
 /** The text output of `vibem cycle show` (VM-1607). */
 export function cycleShowLines(c: ProjectCycles): string[] {
   const show = (v: CycleView) =>
-    `cycle ${v.seq}  ${v.state}  ${v.tasks.total}/${v.size} tasks  in progress ${v.tasks.in_progress}  ` +
+    `cycle ${v.seq}  ${v.state}  ${v.size > 0 ? `${v.tasks.total}/${v.size}` : v.tasks.total} tasks  in progress ${v.tasks.in_progress}  ` +
     `review ${v.tasks.review}  verified ${v.tasks.verified}  opened ${v.opened_at}` +
     (v.closed_by ? `  closed early: ${v.closed_by}` : '');
   const out = [c.filling, c.testing].filter((v) => v !== null).map(show);

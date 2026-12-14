@@ -38,13 +38,6 @@ export interface AgentRunSpec {
   pluginDirs?: readonly string[];
   /** Codex: `-c key=value` config overrides (the run's `mcp_servers.<name>={…}`, task 292). */
   configOverrides?: readonly string[];
-  /** opencode: config merged into `OPENCODE_CONFIG_CONTENT` (provider options, the run's `mcp` servers; VM-1153). */
-  opencodeConfig?: Readonly<Record<string, unknown>>;
-  /**
-   * opencode: options of the run's own provider, merged into `provider.<id>.options` (OpenRouter's routing: the
-   * request's `provider` object and `preset`, VM-1314).
-   */
-  providerOptions?: Readonly<Record<string, unknown>>;
   /** Extra environment for the CLI (never secrets in logs). */
   env?: Readonly<Record<string, string>>;
   /** The CLI runs as root in its container (config `run_as: root`, task 139). */
@@ -131,9 +124,11 @@ export type AgentEvent =
   /** `reason: 'auth'` = the account's login is unusable (expired/rotated token, bad key): re-login needed (task 41). */
   /**
    * `reason`: `auth` = the login failed; `resume_not_found` = a resume found no conversation with that id (the provider
-   * lost the session, task VM-252) — nothing ran, the message never reached a model.
+   * lost the session, task VM-252) — nothing ran, the message never reached a model; `interrupted` = the turn ended
+   * mid tool use (Claude `[ede_diagnostic] … stop_reason=tool_use`, VM-1774): the process was ended while it worked,
+   * the conversation is intact and resumable.
    */
-  | { kind: 'error'; message: string; reason?: 'auth' | 'resume_not_found' }
+  | { kind: 'error'; message: string; reason?: 'auth' | 'resume_not_found' | 'interrupted' }
   /**
    * The owner (or a controller) acted on the running session (task 316): a steer message, or a manual control action
    * (pause, kill, limits, …). Written by the node into the run's transcript, not parsed from provider output.

@@ -6,15 +6,29 @@
  * (scheduler state, account order, trusted networks). Keys with their own section (MCP, Skills, Prompt builder) link
  * there instead of repeating, except those a subgroup shows (VM-1646: the Work cycle section's Cycle, Tests, Dev,
  * Parallelism, Time, Review and merge — `SETTING_SUBGROUPS`), each subgroup with an optional note under its title.
+ * The Advanced group (VM-1731: internal tuning — database health, the self-test watch, memory placement, git proxy
+ * limits, context budgets, vibem MCP tools, permission expiry) is a collapsed section at the end in both views, with
+ * every key of it; a `?setting=` link to one of its keys opens it.
+ * The Schedule block (VM-1736) holds the owner timezone and every time of day in it: each time says its zone (an unset
+ * one is UTC), the timezone row offers this browser's zone, and the first time staged while none is set fills it in.
  */
-import { SETTING_GROUPS, SETTING_SUBGROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
+import {
+  SCHEDULE_TIME_KEYS,
+  SETTING_GROUPS,
+  SETTING_SUBGROUPS,
+  settingMeta,
+  settingsIndex,
+  type SettingGroup,
+  type SettingMeta,
+} from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
-import type { ConfigRow } from '../../ui/config.js';
+import type { ConfigRow, PendingEdit } from '../../ui/config.js';
 import { Card, CardHeader } from '../../ui/kit.js';
+import { GlossaryText } from '../../ui/Glossary.js';
 import { holdInView } from '../../ui/scroll.js';
-import { Segmented } from '../controls.js';
+import { Button, Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { runLengthHint } from './WorkCycle.js';
@@ -22,7 +36,6 @@ import { runLengthHint } from './WorkCycle.js';
 /** Keys edited in their own settings section, with where. */
 export const DEDICATED: readonly { prefix: string; section: string; label: string }[] = [
   { prefix: 'mcp', section: 'mcp', label: 'MCP' },
-  { prefix: 'vibem_mcp', section: 'mcp', label: 'MCP' },
   { prefix: 'skills', section: 'skills', label: 'Skills' },
   { prefix: 'prompt_builder', section: 'prompts', label: 'Prompt builder' },
 ];
@@ -41,9 +54,8 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'balanced',
     label: 'Balanced',
-    hint: 'cycles of 10 tasks, closed after 4 h',
+    hint: 'direct mode: a dev phase of at most 4 h',
     values: {
-      'cycle.size': 10,
       'cycle.max_hours': 4,
       require_test_verification: true,
     },
@@ -51,9 +63,8 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'thorough',
     label: 'Thorough',
-    hint: 'cycles of 3 tasks, closed after 2 h — faster feedback, more test passes',
+    hint: 'direct mode: dev phases of at most 2 h — faster feedback, more test passes',
     values: {
-      'cycle.size': 3,
       'cycle.max_hours': 2,
       require_test_verification: true,
     },
@@ -61,9 +72,8 @@ export const CADENCE_PRESETS: readonly Preset[] = [
   {
     id: 'cheap',
     label: 'Cheap',
-    hint: 'cycles of 20 tasks, closed after 12 h — fewer, fuller test passes',
+    hint: 'direct mode: dev phases of up to 12 h — fewer, fuller test passes',
     values: {
-      'cycle.size': 20,
       'cycle.max_hours': 12,
       require_test_verification: true,
     },
@@ -80,15 +90,65 @@ export function activePreset(presets: readonly Preset[], valueOf: (path: string)
   );
 }
 
-/** Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. */
-export function groupRows(
-  rows: readonly ConfigRow[],
-  advanced: boolean,
-): { group: SettingGroup; shown: ConfigRow[]; hidden: number }[] {
+/** This browser's IANA timezone, or null when it has none. */
+export function browserTimeZone(): string | null {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || null;
+  } catch {
+    return null;
+  }
+}
+
+/** The Schedule block's keys holding a time of day (in the owner timezone, VM-1736). */
+export const OWNER_TIME_KEYS: readonly string[] = SCHEDULE_TIME_KEYS.filter((k) => {
+  const kind = settingMeta(k)?.control.kind;
+  return kind === 'time' || kind === 'time_range';
+});
+
+/** The zone a Schedule time is in: the timezone set (or staged), else UTC — what the master reads (VM-1736). */
+export function scheduleZone(tz: unknown): { zone: string; set: boolean } {
+  return typeof tz === 'string' && tz ? { zone: tz, set: true } : { zone: 'UTC', set: false };
+}
+
+/**
+ * The timezone to stage with an edit (VM-1736: filled from the browser on first save): a time of the Schedule block
+ * set to a value while no timezone is set or staged gets this browser's zone; else null.
+ */
+export function autoTimeZone(
+  path: string,
+  edit: PendingEdit,
+  current: { tz: unknown; staged: boolean },
+  browser: string | null,
+): string | null {
+  if (!browser || current.staged || scheduleZone(current.tz).set) return null;
+  if (!OWNER_TIME_KEYS.includes(path) || edit.kind !== 'set' || edit.invalid) return null;
+  const v = edit.value;
+  if (v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)) return null;
+  return browser;
+}
+
+/** The group whose keys show only in the collapsed Advanced section (VM-1731). */
+export const COLLAPSED_GROUP: SettingGroup = 'advanced';
+
+/** The intent group of a key (record leaves take their nearest indexed parent); undefined for an unknown key. */
+export function groupOfKey(path: string): SettingGroup | undefined {
   const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
-  const metaOf = (path: string) => {
+  const parts = path.split('.');
+  for (let i = parts.length; i > 0; i--) {
+    const m = meta.get(parts.slice(0, i).join('.'));
+    if (m) return m.group;
+  }
+  return undefined;
+}
+
+/**
+ * A row's metadata: its own, else its nearest indexed parent's (record leaves such as `notifications.routes.x.y` or
+ * `model_policy.rules.0` — their group and subgroup too, VM-1841).
+ */
+export function metaLookup(): (path: string) => SettingMeta | undefined {
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  return (path) => {
     if (meta.has(path)) return meta.get(path);
-    // Record leaves (`notifications.routes.x.y`) take their nearest indexed parent.
     const parts = path.split('.');
     for (let i = parts.length - 1; i > 0; i--) {
       const m = meta.get(parts.slice(0, i).join('.'));
@@ -96,6 +156,17 @@ export function groupRows(
     }
     return undefined;
   };
+}
+
+/**
+ * Metadata groups → the rows shown in each (Basic or all), in registry order; dedicated keys left out. The collapsed
+ * Advanced group always lists all its rows: its section is closed instead (VM-1731).
+ */
+export function groupRows(
+  rows: readonly ConfigRow[],
+  advanced: boolean,
+): { group: SettingGroup; shown: ConfigRow[]; hidden: number }[] {
+  const metaOf = metaLookup();
   const by = new Map<SettingGroup, { shown: ConfigRow[]; hidden: number }>();
   for (const r of rows) {
     const m = metaOf(r.path);
@@ -103,7 +174,7 @@ export function groupRows(
     if (!m?.subgroup && DEDICATED.some((d) => under(r.path, d.prefix))) continue;
     const g: SettingGroup = m?.group ?? 'advanced';
     const slot = by.get(g) ?? { shown: [], hidden: 0 };
-    if (advanced || m?.basic) slot.shown.push(r);
+    if (advanced || m?.basic || g === COLLAPSED_GROUP) slot.shown.push(r);
     else slot.hidden++;
     by.set(g, slot);
   }
@@ -155,8 +226,15 @@ export function SettingsGroups({
     rows.length > 0 &&
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
-  const targetHidden = !!target && !unknownTarget && !settingsIndex().some((e) => e.path === target && e.meta.basic);
+  // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
+  const targetCollapsed = !!target && !unknownTarget && groupOfKey(target) === COLLAPSED_GROUP;
+  const targetHidden =
+    !!target && !unknownTarget && !targetCollapsed && !settingsIndex().some((e) => e.path === target && e.meta.basic);
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
+  const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
+  useEffect(() => {
+    if (targetCollapsed) setCollapsedOpen(true);
+  }, [targetCollapsed, target]);
   useEffect(() => {
     if (!target || rows.length === 0) return;
     const el = document.querySelector(`[data-setting="${CSS.escape(target)}"]`);
@@ -167,7 +245,7 @@ export function SettingsGroups({
     void (el as HTMLElement).offsetWidth; // restart the animation on a repeated jump
     el.classList.add('vm-flash');
     return release;
-  }, [target, rows.length]);
+  }, [target, rows.length, collapsedOpen]);
   const setAdvanced = (on: boolean) => {
     setParams(
       (prev) => {
@@ -182,8 +260,10 @@ export function SettingsGroups({
     );
   };
   const groups = groupRows(replaced.length ? rows.filter((r) => !replaced.includes(r.path)) : rows, advanced);
-  const shown = groups.reduce((n, g) => n + g.shown.length, 0);
-  const total = groups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
+  // The counts are of the Basic/Advanced view; the collapsed section says its own.
+  const viewGroups = groups.filter((g) => g.group !== COLLAPSED_GROUP);
+  const shown = viewGroups.reduce((n, g) => n + g.shown.length, 0);
+  const total = viewGroups.reduce((n, g) => n + g.shown.length + g.hidden, 0);
   const valueOf = (path: string) => configValue(rows, editing, path);
   // Each run length says what it means for the end of a run (VM-1646), next to the hints the page passes.
   const allHints: Record<string, ReactNode> = { ...hints };
@@ -192,6 +272,41 @@ export function SettingsGroups({
     const line = runLengthHint(valueOf(r.path));
     if (line) allHints[r.path] = <span className="text-[12px] text-tx3">{line}</span>;
   }
+  // The Schedule block (VM-1736): every time says its zone; the timezone row offers this browser's.
+  const tz = scheduleZone(valueOf('schedule.timezone'));
+  const browser = browserTimeZone();
+  const tzStaged = editing.pending.has('schedule.timezone');
+  for (const path of OWNER_TIME_KEYS) {
+    if (allHints[path]) continue;
+    allHints[path] = (
+      <span className="text-[12px] text-tx3" data-zone={tz.zone}>
+        {tz.set ? `Times in ${tz.zone}` : 'Times in UTC — no timezone set'}
+      </span>
+    );
+  }
+  if (!allHints['schedule.timezone']) {
+    allHints['schedule.timezone'] = (
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-tx3">
+        <span>
+          {tz.set
+            ? tzStaged
+              ? `Every time in this block will be in ${tz.zone}.`
+              : `Every time in this block is in ${tz.zone}.`
+            : 'Not set: every time in this block is UTC.'}
+        </span>
+        {browser && browser !== tz.zone ? (
+          <Button onClick={() => stageValue(rows, editing, 'schedule.timezone', browser)}>
+            {`Use ${browser} (this browser)`}
+          </Button>
+        ) : null}
+      </span>
+    );
+  }
+  const onEdit = (path: string, e: PendingEdit) => {
+    editing.edit(path, e);
+    const auto = autoTimeZone(path, e, { tz: valueOf('schedule.timezone'), staged: tzStaged }, browser);
+    if (auto) editing.edit('schedule.timezone', { kind: 'set', value: auto });
+  };
   const table = (list: ConfigRow[]) => (
     <ConfigTable
       rows={list}
@@ -205,14 +320,14 @@ export function SettingsGroups({
       onSelect={setExplained}
       explainInline
       reveal={target}
-      onEdit={editing.edit}
+      onEdit={onEdit}
       onUndo={editing.undo}
       errors={editing.fieldErrors}
       saving={editing.saving}
       hints={allHints}
     />
   );
-  const metaByPath = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const metaByPath = metaLookup();
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -268,6 +383,40 @@ export function SettingsGroups({
             settingsIndex().some((e) => e.meta.group === group && under(e.path, d.prefix)),
         );
         if (list.length === 0 && hidden === 0 && !extra) return null;
+        if (group === COLLAPSED_GROUP) {
+          return (
+            <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
+              <Card>
+                <button
+                  type="button"
+                  aria-expanded={collapsedOpen}
+                  aria-controls="settings-advanced-body"
+                  onClick={() => setCollapsedOpen((o) => !o)}
+                  className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left hover:bg-s2"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-semibold text-tx">
+                      <GlossaryText>{info.title}</GlossaryText>
+                    </span>
+                    <span className="block text-[12px] text-tx3">
+                      {`${list.length} setting${list.length === 1 ? '' : 's'} for internal tuning — the defaults suit most installations`}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-[12px] text-blue">{collapsedOpen ? 'Hide' : 'Show'}</span>
+                </button>
+                {collapsedOpen ? (
+                  <div id="settings-advanced-body" className="border-t border-bd">
+                    <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
+                      <span className="block max-w-[72ch]">{info.description}</span>
+                    </p>
+                    {list.length ? table(list) : null}
+                  </div>
+                ) : null}
+              </Card>
+              {extra}
+            </section>
+          );
+        }
         if (list.length === 0 && !extra) {
           return (
             <button
@@ -277,7 +426,9 @@ export function SettingsGroups({
               className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-left text-[13px] text-tx2 hover:bg-s2"
             >
               <span>
-                <span className="font-semibold text-tx">{info.title}</span>
+                <span className="font-semibold text-tx">
+                  <GlossaryText>{info.title}</GlossaryText>
+                </span>
                 <span className="text-tx3">{` — ${hidden} advanced setting${hidden === 1 ? '' : 's'}`}</span>
               </span>
               <span className="text-[12px] text-blue">Show</span>
@@ -288,7 +439,7 @@ export function SettingsGroups({
           <section key={group} id={`group-${group}`} aria-label={info.title} className="flex min-w-0 flex-col gap-3">
             <Card>
               <CardHeader
-                title={info.title}
+                title={<GlossaryText>{info.title}</GlossaryText>}
                 right={
                   !advanced && hidden ? (
                     <button
@@ -334,7 +485,7 @@ export function SettingsGroups({
                 <Subgroups
                   subgroups={SETTING_SUBGROUPS[group]}
                   list={list}
-                  subgroupOf={(path) => metaByPath.get(path)?.subgroup}
+                  subgroupOf={(path) => metaByPath(path)?.subgroup}
                   notes={subgroupNotes}
                   table={table}
                 />
@@ -352,21 +503,39 @@ export function SettingsGroups({
 
 /**
  * A group's rows split by subgroup in the subgroups' order (VM-1646); rows without one come last. A subgroup with no
- * row shown is left out (Basic shows only a few keys).
+ * row shown is left out (Basic shows only a few keys). A subgroup's `first` paths lead it in that order (VM-1724), the
+ * other rows follow in schema order.
  */
 export function splitBySubgroup<R extends { path: string }>(
-  subgroups: readonly { id: string; title: string }[],
+  subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[],
   list: readonly R[],
   subgroupOf: (path: string) => string | undefined,
-): { id: string | null; title: string | null; rows: R[] }[] {
+): { id: string | null; title: string | null; note?: string; rows: R[] }[] {
   const known = new Set(subgroups.map((g) => g.id));
-  const parts = subgroups.map((g) => ({ id: g.id as string | null, title: g.title as string | null, rows: [] as R[] }));
+  const parts = subgroups.map((g) => ({
+    id: g.id as string | null,
+    title: g.title as string | null,
+    ...(g.note ? { note: g.note } : {}),
+    rows: [] as R[],
+  }));
   const rest: R[] = [];
   for (const r of list) {
     const id = subgroupOf(r.path);
     if (id && known.has(id)) parts.find((p) => p.id === id)!.rows.push(r);
     else rest.push(r);
   }
+  subgroups.forEach((g, i) => {
+    const first = g.first;
+    if (!first?.length) return;
+    const rank = (path: string) => {
+      const n = first.indexOf(path);
+      return n < 0 ? first.length : n;
+    };
+    // Stable: rows not named keep their schema order after the named ones.
+    parts[i]!.rows = parts[i]!.rows.map((r, n) => ({ r, n }))
+      .sort((a, b) => rank(a.r.path) - rank(b.r.path) || a.n - b.n)
+      .map((x) => x.r);
+  });
   return [...parts, { id: null, title: null, rows: rest }].filter((p) => p.rows.length > 0);
 }
 
@@ -377,7 +546,7 @@ function Subgroups({
   notes,
   table,
 }: {
-  subgroups: readonly { id: string; title: string }[];
+  subgroups: readonly { id: string; title: string; first?: readonly string[]; note?: string }[];
   list: ConfigRow[];
   subgroupOf: (path: string) => string | undefined;
   notes: Readonly<Record<string, ReactNode>>;
@@ -393,8 +562,14 @@ function Subgroups({
         >
           {p.title ? (
             <div className="bg-s1 px-4 pt-2.5 pb-1.5">
-              <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">{p.title}</h3>
-              {p.id && notes[p.id] ? <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3">{notes[p.id]}</p> : null}
+              <h3 className="text-[12px] font-semibold tracking-wide text-tx2 uppercase">
+                <GlossaryText>{p.title}</GlossaryText>
+              </h3>
+              {p.id && (notes[p.id] ?? p.note) ? (
+                <p className="mt-0.5 max-w-[72ch] text-[12px] text-tx3" data-testid={`subgroup-note-${p.id}`}>
+                  {notes[p.id] ?? <GlossaryText>{p.note!}</GlossaryText>}
+                </p>
+              ) : null}
             </div>
           ) : null}
           {table(p.rows)}

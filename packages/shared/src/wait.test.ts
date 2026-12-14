@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { checkWait, globMatch, nextWaitInterval, waitFor, waitSpecProblems, type WaitFetch } from './wait.js';
+import { RUN_LOG_STEPS } from './schemas/run.js';
+import {
+  checkWait,
+  RUN_WAIT_STEPS,
+  globMatch,
+  nextWaitInterval,
+  waitFor,
+  waitSpecProblems,
+  type WaitFetch,
+} from './wait.js';
 
 const fetchOf =
   (answers: Record<string, unknown | (() => unknown)>): WaitFetch =>
@@ -29,7 +38,14 @@ describe('waits (VM-809)', () => {
     expect(waitSpecProblems({ kind: 'run', id: 'r' })).toEqual([]);
     expect(waitSpecProblems({ kind: 'run' })).toEqual(['run waits need an id']);
     expect(waitSpecProblems({ kind: 'job', id: 'j', until: 'ended' })).toEqual(['job waits take no state']);
-    expect(waitSpecProblems({ kind: 'node', id: 'n', step: '1' })).toEqual(['only provision waits take a step']);
+    expect(waitSpecProblems({ kind: 'node', id: 'n', step: '1' })).toEqual([
+      'only run and provision waits take a step',
+    ]);
+    expect(waitSpecProblems({ kind: 'run', id: 'r', step: 'merge' })).toEqual([]);
+    expect(waitSpecProblems({ kind: 'run', id: 'r', step: 'gate' })[0]).toMatch(/^run step must be one of queued, /);
+    expect(waitSpecProblems({ kind: 'run', id: 'r', step: 'push', until: 'ended' })).toEqual([
+      'pass a state or a step, not both',
+    ]);
     expect(waitSpecProblems({ kind: 'artifact' })).toEqual(['artifact waits need a task or a run']);
   });
 
@@ -126,5 +142,36 @@ describe('waits (VM-809)', () => {
     );
     expect(timeout).toMatchObject({ outcome: 'timeout', state: 'job gc J queued', waited_ms: 4000 });
     expect(slept).toEqual([1000, 1500, 1500]);
+  });
+
+  it('a run step (VM-1769): the newest entry of the step decides; an ended run without it never gets it', async () => {
+    expect([...RUN_WAIT_STEPS]).toEqual([...RUN_LOG_STEPS]);
+    const at = (status: string, items: { seq: number; step: string; state: string; detail?: string }[]) =>
+      fetchOf({ getRun: { id: 'R', status }, getRunLog: { run_id: 'R', items } });
+    const push = { kind: 'run' as const, id: 'R', step: 'push' };
+    expect(await checkWait(push, at('running', []))).toMatchObject({
+      outcome: 'pending',
+      state: 'run R running, no push step yet',
+    });
+    expect((await checkWait(push, at('running', [{ seq: 4, step: 'push', state: 'started' }]))).outcome).toBe(
+      'pending',
+    );
+    const pushed = at('running', [
+      { seq: 4, step: 'push', state: 'started' },
+      { seq: 5, step: 'push', state: 'ok', detail: 'pushed vibem/run-r' },
+    ]);
+    expect(await checkWait(push, pushed)).toMatchObject({
+      outcome: 'reached',
+      state: 'run R running, step push ok: pushed vibem/run-r',
+      item: { id: 'R', step: { seq: 5, state: 'ok' } },
+    });
+    expect((await checkWait(push, at('failed', [{ seq: 5, step: 'push', state: 'failed' }]))).outcome).toBe('never');
+    expect((await checkWait(push, at('succeeded', []))).outcome).toBe('never');
+    // The merge of an ended run comes after its end: keep waiting.
+    const merge = { kind: 'run' as const, id: 'R', step: 'merge' };
+    expect((await checkWait(merge, at('succeeded', [{ seq: 9, step: 'end', state: 'ok' }]))).outcome).toBe('pending');
+    expect((await checkWait(merge, at('succeeded', [{ seq: 10, step: 'merge', state: 'warn' }]))).outcome).toBe(
+      'reached',
+    );
   });
 });

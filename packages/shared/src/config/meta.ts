@@ -5,11 +5,11 @@
  *
  * Keys are path patterns where `*` matches one segment (`modes.*.effort`); the most specific pattern wins (a literal
  * segment beats `*`, compared left to right). `{1}`, `{2}` … in a label, description or `control.providerPath` are
- * replaced with the segments the wildcards matched (`modes.dev.effort` → `{1}` = `dev`).
+ * replaced with the segments the wildcards matched (`models.dev.claude.effort` → `{1}` = `dev`).
  */
 import { z } from 'zod';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
-import { PROVIDERS } from '../schemas/common.js';
+import { PROVIDERS, providerName } from '../schemas/common.js';
 import { BACKUP_PARTS } from './enums.js';
 import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
 import {
@@ -20,7 +20,7 @@ import {
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
   DEV_VERIFICATION,
-  PARALLEL_TESTS,
+  WORKFLOW_MODES,
   TEST_VERIFICATION,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
@@ -56,7 +56,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'agents',
     title: 'How agents work',
-    description: 'Providers, models and effort per mode, run length, model policy and what the prompts ask for.',
+    description:
+      'Providers, models and effort per mode, model policy, context limits and the rules of research and design tasks.',
   },
   {
     id: 'cadence',
@@ -88,7 +89,9 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'schedule',
     title: 'Schedule',
-    description: 'Your timezone, when runs may start, quiet hours and when unanswered inbox items resolve themselves.',
+    description:
+      'Your timezone and every time of day in one place: when runs may start, quiet hours, the morning digest, and ' +
+      'when unanswered inbox items resolve themselves. Every time is in your timezone.',
   },
   {
     id: 'notifications',
@@ -108,17 +111,63 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'advanced',
     title: 'Advanced',
-    description: 'Prompt context budgets, previews, git polling and other rarely changed internals.',
+    description:
+      'Internal tuning most installations never change: database health alerts, the self-test watch, memory-based ' +
+      'placement, git proxy limits, prompt context budgets, vibem MCP tools per mode, permission expiry — and ' +
+      'previews, git polling, integrations and scans.',
   },
 ];
+
+/**
+ * The Schedule block's times (VM-1736): the owner timezone and the settings whose times are in it, in display order.
+ * They are edited only there (the Notifications page leaves them out).
+ */
+export const SCHEDULE_TIME_KEYS = [
+  'schedule.timezone',
+  'schedule.work_windows',
+  'schedule.quiet_hours',
+  'notifications.urgent_bypass_quiet',
+  'inbox.pause_in_quiet_hours',
+  'notifications.digest',
+] as const;
 
 /**
  * Subgroups of a group, in display order (VM-1646, proposal VM-1592 §7: the Work cycle section). A key names its
  * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
  */
-export const SETTING_SUBGROUPS: Partial<Record<SettingGroup, readonly { id: string; title: string }[]>> = {
+export const SETTING_SUBGROUPS: Partial<
+  Record<SettingGroup, readonly { id: string; title: string; first?: readonly string[]; note?: string }[]>
+> = {
+  // VM-1841: the agents section in blocks; research and design are task types of dev runs with a block of their own.
+  agents: [
+    { id: 'models', title: 'Models' },
+    { id: 'policy', title: 'Model policy' },
+    { id: 'context', title: 'Context limits' },
+    {
+      id: 'task_types',
+      title: 'Task types',
+      // By type: research's rules, then design's.
+      first: [
+        'task_types.research.write_paths',
+        'task_types.research.max_tasks',
+        'task_types.design.write_paths',
+        'task_types.design.max_tasks',
+        'task_types.design.approval',
+        'task_types.design.variants',
+      ],
+      note:
+        'Research and design tasks are dev work: a dev run takes them with the dev model (a model policy rule may ' +
+        'pick another) and these rules on top. Their runaway guards are under Safety and isolation, parallel ' +
+        'design variant runs under Work cycle.',
+    },
+  ],
   cadence: [
-    { id: 'cycle', title: 'Cycle' },
+    // VM-1724: the direct/parallel switch and its two numbers lead the section, then the direct mode's dev phase.
+    {
+      id: 'cycle',
+      title: 'Cycle',
+      first: ['workflow.mode', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+    },
     { id: 'tests', title: 'Tests' },
     { id: 'dev', title: 'Dev' },
     { id: 'parallelism', title: 'Parallelism' },
@@ -126,13 +175,24 @@ export const SETTING_SUBGROUPS: Partial<Record<SettingGroup, readonly { id: stri
     { id: 'review', title: 'Review and merge' },
     { id: 'housekeeping', title: 'Stalls and housekeeping' },
   ],
+  // VM-1736: the timezone and every time of day of the owner in one block, the timezone first.
+  schedule: [
+    { id: 'times', title: 'Times of day', first: SCHEDULE_TIME_KEYS },
+    { id: 'inbox', title: 'Inbox' },
+  ],
 };
 
 /** Control hint for a setting (the UI picks the widget; e.g. a select with ≤ 4 options may render segmented). */
 export type SettingControl =
   | { kind: 'switch' }
   /** `labels`: human names of the values (VM-734: no raw enums in the UI); the value stays the enum. */
-  | { kind: 'select'; options: readonly string[]; labels?: Readonly<Record<string, string>> }
+  | {
+      kind: 'select';
+      options: readonly string[];
+      labels?: Readonly<Record<string, string>>;
+      /** One line per option shown under the control (VM-1724: the work cycle switch explains each mode). */
+      hints?: Readonly<Record<string, string>>;
+    }
   | {
       kind: 'slider';
       min: number;
@@ -184,7 +244,9 @@ export type SettingControl =
   | { kind: 'timezone' }
   /** Records and complex values. */
   | { kind: 'json' }
-  | { kind: 'text'; multiline?: boolean };
+  | { kind: 'text'; multiline?: boolean }
+  /** A context threshold (VM-1730): a number with its unit picked beside it, tokens or `%` of the context window. */
+  | { kind: 'context' };
 
 export type SettingControlKind = SettingControl['kind'];
 
@@ -205,7 +267,7 @@ export interface SettingMeta {
   example?: string;
   /** Other config paths (concrete or patterns) worth showing next to this one. */
   related?: string[];
-  /** What `null` means for a nullable key (e.g. `never`, `off`, `the master host's zone`). */
+  /** What `null` means for a nullable key (e.g. `never`, `off`, `UTC — not set`). */
   nullLabel?: string;
   /**
    * The key whose value a `null` here follows (task VM-406: a per-channel override follows the general switch), so the
@@ -295,6 +357,14 @@ function guardEntries(): Record<string, Entry> {
           : ' The run itself goes on (you get a low-urgency notice).'),
       control: num(1),
     };
+    out[`task_types.*.guards.${key}`] = {
+      label: `${label} per run ({1} tasks)`,
+      description:
+        `Runaway guard of a dev run working on {1} tasks: the most ${what} it may make, in place of the dev runs' ` +
+        `limit (guards.run.dev.${key}).`,
+      control: num(1),
+      related: [`guards.run.dev.${key}`],
+    };
     out[`guards.controller.${key}`] = {
       label: `${label} per controller session`,
       description:
@@ -306,74 +376,84 @@ function guardEntries(): Record<string, Entry> {
   return out;
 }
 
+/** The settings of one row of the model table (VM-1675): `models.<row>.<provider>.model|effort`. */
+function modelRow(row: string, basic: boolean): Record<string, Entry> {
+  const mode = row === '*' ? '{1}' : row;
+  const p = row === '*' ? 2 : 1;
+  const rowPath = row === '*' ? 'models.{1}' : `models.${row}`;
+  const pattern = row === '*' ? 'models.*.*' : `models.${row}.*`;
+  return {
+    [`${pattern}.model`]: {
+      subgroup: 'models',
+      label: `Model (${mode}, {p${p}})`,
+      description:
+        `The model ${mode} sessions on {p${p}} use (the model table), e.g. claude-opus-5-5 for hard work or ` +
+        'claude-sonnet-5-5 to save limits. The run’s provider picks the column; the model policy and a task’s model ' +
+        'override can change it for a single run.',
+      control: { kind: 'model', providerPath: `{${p}}` },
+      ...(basic ? { basic: true } : {}),
+      example: 'claude-opus-5-5',
+      related: [`${rowPath}.{${p}}.effort`, 'model_policy.rules'],
+    },
+    [`${pattern}.effort`]: {
+      subgroup: 'models',
+      label: `Effort (${mode}, {p${p}})`,
+      description:
+        `How hard the model thinks in ${mode} sessions on {p${p}}. Higher effort is slower and uses more of your ` +
+        'limits but handles harder tasks; each provider accepts its own subset (Claude low…max, Codex none…ultra).',
+      control: { kind: 'effort' },
+      ...(basic ? { basic: true } : {}),
+      related: [`${rowPath}.{${p}}.model`],
+    },
+  };
+}
+
 /** The registry: path pattern → metadata. */
 export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   ...group('agents', {
     'modes.*.provider': {
+      subgroup: 'models',
       label: 'Provider ({1} runs)',
       description:
-        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model below must belong to this ' +
-        'provider; a usage limit may still switch a run to the fallback provider.',
+        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model and effort are this ' +
+        'provider’s cell of the model table; a usage limit may still switch a run to the other provider’s cell.',
       control: { kind: 'provider' },
-      related: ['modes.{1}.model', 'limits.fallback.{1}'],
+      related: ['models.{1}.claude.model', 'models.{1}.codex.model'],
     },
-    'modes.*.model': {
-      label: 'Model ({1} runs)',
+    // The model table (VM-1675): one model and effort per session mode and provider; the dev and controller rows are
+    // Basic (the page the owner starts from), the rest stays in the full list.
+    ...modelRow('*', false),
+    ...modelRow('dev', true),
+    ...modelRow('controller', true),
+    'task_types.*.max_tasks': {
+      subgroup: 'task_types',
+      label: 'Tasks per run ({1})',
       description:
-        'The model {1} runs use, e.g. claude-opus-5-5 for hard work or claude-sonnet-5-5 to save limits. The model ' +
-        'policy and a task’s model override can change it for a single run.',
-      control: { kind: 'model', providerPath: 'modes.{1}.provider' },
-      basic: true,
-      example: 'claude-opus-5-5',
-      related: ['modes.{1}.effort', 'model_policy.rules'],
-    },
-    'modes.*.effort': {
-      label: 'Effort ({1} runs)',
-      description:
-        'How hard the model thinks in {1} runs. Higher effort is slower and uses more of your limits but handles ' +
-        'harder tasks; each provider accepts its own subset (Claude low…max, Codex none…ultra).',
-      control: { kind: 'effort' },
-      basic: true,
-      related: ['modes.{1}.model'],
-    },
-    'modes.*.enabled': {
-      label: 'Run {1} beside the work',
-      description:
-        'Whether {1} runs start on their own beside the dev/test/merge run when {1} tasks are ready. They take no work ' +
-        'slot and never start without such tasks. Off = dev runs take those tasks as before.',
-      control: sw,
-      related: ['modes.{1}.concurrency', 'modes.{1}.task_types'],
-    },
-    'modes.*.max_tasks': {
-      label: 'Tasks per {1} run',
-      description: 'How many tasks one {1} run may take before it finishes; the next run takes the rest.',
+        'How many {1} tasks one dev run may take before it finishes; the next run takes the rest. A dev run that ' +
+        'starts with a {1} task takes only {1} tasks.',
       control: num(1, 50),
     },
-    'modes.*.task_types': {
-      label: 'Task types for {1} runs',
+    'task_types.*.write_paths': {
+      subgroup: 'task_types',
+      label: 'Paths a run may change for {1} tasks',
       description:
-        'Tasks of these types go only to {1} runs while it is on; dev and test runs never take them (a test run may ' +
-        'still verify one in review).',
-      control: chips(),
-    },
-    'modes.*.write_paths': {
-      label: 'Paths {1} runs may change',
-      description:
-        'Path globs (repo-relative, ** for any depth) a {1} run may write. A run that changed anything else is ' +
-        'refused when it ends: its branch is not merged and the run fails with the paths it touched.',
+        'Path globs (repo-relative, ** for any depth) a dev run working on {1} tasks may write. A run that changed ' +
+        'anything else is refused when it ends: its branch is not merged and the run fails with the paths it touched.',
       control: chips(),
       example: 'docs/proposals/**',
     },
-    'modes.design.approval': {
+    'task_types.design.approval': {
+      subgroup: 'task_types',
       label: 'Design approval',
       description:
         'Who approves a finished design before its implementation starts. owner = you, from the inbox item with the ' +
         'screenshots (Approve / Request changes); controller = the project controller reviews it against DESIGN.md ' +
         'and may leave it to you; none = the design is done at once (the inbox item is only a record).',
       control: sel(['owner', 'controller', 'none']),
-      related: ['modes.design.enabled'],
+      related: ['task_types.design.variants'],
     },
-    'modes.design.variants': {
+    'task_types.design.variants': {
+      subgroup: 'task_types',
       label: 'Design variants',
       description:
         'Draw each design several times — e.g. once by Claude and once by Codex — and pick the best one from a single ' +
@@ -382,55 +462,43 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       effect: 'next_run',
       example: '[{"provider":"claude"},{"provider":"codex"}]',
-      related: ['modes.design.enabled', 'modes.design.approval', 'limits.accounts.*'],
+      related: ['task_types.design.approval', 'task_types.design.concurrency', 'limits.accounts.*'],
     },
     'controller.provider': {
+      subgroup: 'models',
       label: 'Controller provider',
       description:
         'Which agent CLI runs the project controller (the planning session you chat with that manages tasks and ' +
-        'milestones): claude or codex.',
+        'milestones): claude or codex. Its model and effort: the controller row of the model table.',
       control: { kind: 'provider' },
-    },
-    'controller.model': {
-      label: 'Controller model',
-      description:
-        'The model of the project controller. It plans the roadmap, triages the inbox and answers you, so a strong ' +
-        'model pays off; applies from the next controller session.',
-      control: { kind: 'model', providerPath: 'controller.provider' },
-      basic: true,
-      example: 'claude-opus-5-5',
-    },
-    'controller.effort': {
-      label: 'Controller effort',
-      description:
-        'How hard the controller model thinks. Higher effort gives more careful plans but slower answers and more ' +
-        'usage; applies from the next controller session.',
-      control: { kind: 'effort' },
-      basic: true,
+      related: ['models.controller.claude.model', 'models.controller.codex.model'],
     },
     'context_limits.*.warn': {
+      subgroup: 'context',
       label: 'Context warning ({1})',
       description:
-        "When a {1} session's context is getting long: tokens, or a share of the model's context window when 1 or " +
-        'less. A work run past it finishes its step, commits, pushes, hands over and ends (succeeded, "context ' +
-        'limit"; a fresh run continues from the handoff) and takes no new task; a controller is refreshed with a ' +
-        'summary once idle. Tokens are capped at 80 % of a known window.',
-      control: num(0.05),
-      unit: 'tokens',
+        'When a {1} session\'s context is getting long: in tokens, or in % of the model\'s context window ("40%"). ' +
+        'A work run past it finishes its step, commits, pushes, hands over and ends (succeeded, "context limit"; a ' +
+        'fresh run continues from the handoff) and takes no new task; a controller is refreshed with a summary once ' +
+        'idle. Tokens are capped at 80 % of a known window.',
+      control: { kind: 'context' },
+      example: '300000 or "40%"',
       related: ['context_limits.*.critical'],
     },
     'context_limits.*.critical': {
+      subgroup: 'context',
       label: 'Context critical ({1})',
       description:
         'Past this a {1} session is wrapped up now: a work run gets a soft stop (a few minutes to hand over, not a ' +
-        'failure), a controller is refreshed right after its current turn. Tokens or a share as above, capped at ' +
-        '95 % of a known window; empty = no critical threshold.',
-      control: num(0.05),
+        'failure), a controller is refreshed right after its current turn. Tokens or % of the window as above, ' +
+        'tokens capped at 95 % of a known window; empty = no critical threshold.',
+      control: { kind: 'context' },
+      example: '600000 or "80%"',
       nullLabel: 'none',
-      unit: 'tokens',
       related: ['context_limits.*.warn'],
     },
     'model_policy.rules': {
+      subgroup: 'policy',
       label: 'Model policy rules',
       description:
         'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
@@ -439,43 +507,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'cheaper one for size S.',
       control: { kind: 'policy_rules' },
       effect: 'next_run',
-      related: ['model_policy.providers', 'budget.daily_usd'],
-    },
-    'model_policy.providers': {
-      label: 'Provider profiles',
-      description:
-        'Model and effort used when a run switches to another provider, through a fallback or a policy rule that ' +
-        'names only a provider, e.g. codex → gpt-6-luna at medium effort.',
-      control: json,
-      related: ['limits.fallback.*'],
-    },
-    // The settings list shows the record per key (task VM-100: the model with the provider's searchable picker).
-    'model_policy.providers.*.model': {
-      label: 'Model when switching to {p1}',
-      description:
-        'The model a run uses when the policy or a usage-limit fallback switches it to {p1} without naming a model.',
-      control: { kind: 'model', providerPath: '{1}' },
-      related: ['limits.fallback.*', 'model_policy.rules'],
-    },
-    'model_policy.providers.*.effort': {
-      label: 'Effort when switching to {p1}',
-      description: 'The effort of a run switched to {p1} by the policy or a usage-limit fallback.',
-      control: { kind: 'effort' },
-    },
-    'prompt_builder.extra': {
-      label: 'Additional instructions (all modes)',
-      description:
-        'Free text added to the prompt of every run, e.g. project conventions the agents keep missing. Leave empty ' +
-        'for none; keep it short, it is sent with every run.',
-      control: { kind: 'text', multiline: true },
-      nullLabel: 'none',
-    },
-    'prompt_builder.*.extra': {
-      label: 'Additional instructions ({1} runs)',
-      description:
-        'Free text added only to the prompt of {1} runs, after the instructions for all modes. Leave empty for none.',
-      control: { kind: 'text', multiline: true },
-      nullLabel: 'none',
+      related: ['models.*.*.model', 'budget.daily_usd'],
     },
     'prompt_builder.*.forbid': {
       label: 'Forbidden actions ({1} runs)',
@@ -486,23 +518,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('cadence', {
-    'cycle.size': {
-      label: 'Cycle size',
-      description:
-        'Most tasks one work cycle holds: dev runs take tasks until this many are in progress or in review, then the ' +
-        'next work run is a test run that verifies them (at most this many). Lower = faster feedback with more, ' +
-        'smaller test passes; higher = fewer, fuller ones.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-      basic: true,
-      unit: 'tasks',
-      subgroup: 'cycle',
-    },
     'cycle.max_hours': {
-      label: 'Close a cycle after',
+      label: 'Longest dev phase',
       description:
-        'A cycle closes early this many hours after its oldest task reached review, so work does not stay ' +
-        'unverified for long; its tasks still in progress move to the next cycle.',
+        'workflow.mode direct: the dev phase ends after this many hours (or when no dev task is left); dev runs then ' +
+        'take no new task, and the merge and test phases follow. Parallel mode does not use it.',
       control: hours,
+      basic: true,
       unit: 'h',
       subgroup: 'cycle',
     },
@@ -524,29 +546,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Projects without a web UI skip the browser checks.',
       control: sel(TEST_VERIFICATION),
       related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
-      subgroup: 'tests',
-    },
-    'parallel.tests': {
-      label: 'Tests beside dev',
-      description:
-        'beside_dev = the next work cycle fills while the previous one is tested: dev runs keep starting while a ' +
-        'test pass runs (it verifies the tasks merged before it started). exclusive = a test pass runs alone and ' +
-        'dev runs wait until it ends — for small single nodes where both do not fit.',
-      control: sel(PARALLEL_TESTS),
-      risk: 'careful',
-      effect: 'immediate',
-      related: ['parallel.test_sessions', 'cycle.size'],
-      subgroup: 'tests',
-    },
-    'parallel.test_sessions': {
-      label: 'Parallel test sessions',
-      description:
-        'How many test sessions of one project may verify a work cycle at once. 1 = one session takes the whole ' +
-        'cycle; more split it (each review task goes to one session) and start only when at least 2 unclaimed ' +
-        'review tasks wait per session. Each session takes a run slot, node resources and an account.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      risk: 'careful',
-      effect: 'immediate',
       subgroup: 'tests',
     },
     'prompt_builder.test.may_write_tests': {
@@ -595,25 +594,53 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'not mentioned',
       subgroup: 'dev',
     },
-    'parallel.dev_runs': {
-      label: 'Parallel dev runs',
+    'workflow.mode': {
+      label: 'Work cycle',
       description:
-        'How many dev runs of one project may work at once, lanes included (each on its own branch, merged back ' +
-        'per task). 1 = one stream of work; more go faster but cause more merge work and spend limits faster.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+        'direct = dev, merge and test take turns: one dev run (or one per open lane) until no ready task is left, ' +
+        'then the merge runs, then the test runs, then dev again; phases never overlap. parallel = everything at ' +
+        'once: dev runs up to the maximum, with merge and test runs beside them as soon as work is ready for them. ' +
+        'Parallel goes faster but causes more merge work and spends limits faster.',
+      control: {
+        kind: 'select',
+        options: WORKFLOW_MODES,
+        labels: { direct: 'Direct', parallel: 'Parallel' },
+        hints: {
+          direct: 'Dev, merge and test take turns: one dev run (or one per lane), then merge, then test.',
+          parallel: 'Everything at once: dev runs up to the maximum, merge and test runs beside them.',
+        },
+      },
+      basic: true,
       risk: 'careful',
       effect: 'immediate',
-      subgroup: 'parallelism',
+      related: ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours'],
+      subgroup: 'cycle',
     },
-    'modes.research.concurrency': {
-      label: 'Parallel research runs',
-      description: 'How many research runs of one project may work at the same time, beside the dev runs.',
-      control: num(1, 8),
-      subgroup: 'parallelism',
+    'workflow.max_dev_runs': {
+      label: 'Max dev runs',
+      description:
+        'How many dev runs of one project may work at once in parallel mode, lanes included (each on its own ' +
+        'branch, merged back per task). In direct mode it only caps the open lanes.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      basic: true,
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'cycle',
     },
-    'modes.design.concurrency': {
-      label: 'Parallel design runs',
-      description: 'How many design runs of one project may work at the same time, beside the dev runs.',
+    'workflow.max_merge_test_runs': {
+      label: 'Max merge and test runs',
+      description:
+        'How many merge runs and how many test runs of one project may work at once (each). More test runs split ' +
+        'the review tasks between them; each takes a run slot, node resources and an account.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      basic: true,
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'cycle',
+    },
+    'task_types.design.concurrency': {
+      label: 'Parallel design variant runs',
+      description: 'How many design variant runs of one project may work at the same time, beside the other runs.',
       control: num(1, 8),
       subgroup: 'parallelism',
     },
@@ -719,7 +746,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'After this many tasks reached done since the previous retrospective, a research task looks at the ' +
         "period's rejected tasks, retries and failed runs, finds recurring causes and files proposals (tasks " +
         'labelled retro-proposal, rule and prompt changes as controller requests). Each retrospective is one ' +
-        'research run. Empty (the default) = off.',
+        'research task for a dev run. Empty (the default) = off.',
       control: { kind: 'number', min: 5, max: 1000, initial: 25 },
       nullLabel: 'off',
       unit: 'tasks',
@@ -782,20 +809,12 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'When a usage limit is hit',
       description:
         'What a run does when its account hits a usage limit: wait = retry when the limit resets; fallback = use ' +
-        'the next account or the fallback provider of the mode; ask = open an inbox item and let you decide.',
+        'the next account or the other provider (its cell of the model table); ask = open an inbox item and let you ' +
+        'decide.',
       control: sel(ON_LIMIT_POLICIES),
       basic: true,
       effect: 'immediate',
-      related: ['limits.fallback.*', 'limits.wait.max_hours'],
-    },
-    'limits.fallback.*': {
-      label: 'Fallback provider ({1} runs)',
-      description:
-        'Provider {1} runs switch to when their provider is limited and the policy allows a fallback; none = no ' +
-        'fallback, the run waits or asks. Its model comes from the provider profiles. Settings › Limits warns when ' +
-        'its accounts can run on fewer than half of the nodes.',
-      control: { kind: 'provider', allowNone: true },
-      related: ['model_policy.providers'],
+      related: ['models.*.*.model', 'limits.wait.max_hours'],
     },
     'limits.wait.max_hours': {
       label: 'Longest wait for a reset',
@@ -838,7 +857,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Accounts ({1} runs)',
       description:
         'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
-        'those — e.g. a separate account for design, or a Codex account for one role (set the mode’s provider too). ' +
+        'those — e.g. a separate account for merge runs, or a Codex account for one role (set the mode’s provider too). ' +
         'Empty = the common account order, without reserved accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
@@ -1006,16 +1025,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'immediate',
     },
-    'packages.agent_policy': {
-      label: 'Agents adding packages',
-      description:
-        'Which Nix packages agents may add during runs without asking: catalog = only catalog packages; ask = ' +
-        'every addition needs your approval; allow = any package.',
-      control: sel(PACKAGE_AGENT_POLICIES),
-      risk: 'dangerous',
-      effect: 'immediate',
-      related: ['packages.catalog'],
-    },
     'terminal.network': {
       label: 'Network of your terminals',
       description:
@@ -1163,8 +1172,10 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'How tight the runaway guards of work runs are. Normal = the built-in limits; strict = about half the API ' +
         'calls, tasks, inbox items, prompt edits and memory entries per run, and no run may raise its own task ' +
-        'limit. A limit you set below for a mode wins over the level.',
-      control: sel(['normal', 'strict']),
+        'limit; loose = twice the built-in limits, for projects you trust. Settings shows only the level and the ' +
+        'limits a layer sets as exceptions, which win over the level; set one with ' +
+        '`vibem config set guards.run.<mode>.<key> <n>`.',
+      control: sel(['normal', 'strict', 'loose']),
       basic: true,
       risk: 'careful',
       effect: 'next_run',
@@ -1179,6 +1190,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'off',
       related: ['guards.run.{1}.tasks_created'],
     },
+    'task_types.*.guards.self_raise_max': {
+      label: 'Own task-limit raise ({1} tasks)',
+      description:
+        'A dev run working on {1} tasks that knows it has more findings than its task limit may raise its own limit ' +
+        'once, up to this number, and then file exactly that many tasks (it says why; you get an info item). Empty = ' +
+        'it cannot.',
+      control: num(1),
+      nullLabel: 'off',
+      related: ['task_types.{1}.guards.tasks_created'],
+    },
     'guards.stop_after_refusals': {
       label: 'Stop a run after refused calls',
       description:
@@ -1187,7 +1208,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'is only refused and the run goes on.',
       control: num(1, 1000),
       nullLabel: 'never',
-      related: ['guards.run.dev.tasks_created', 'guards.run.research.tasks_created'],
+      related: ['guards.run.dev.tasks_created', 'task_types.research.guards.tasks_created'],
     },
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',
@@ -1310,68 +1331,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       related: ['placement.{1}.prefer'],
     },
-    'placement.memory_mode': {
-      label: 'Memory counting for placement',
-      description:
-        'How placement counts the memory of a node’s active runs. reserved = their memory requests (a node takes as ' +
-        'many runs as their requests fit). used = their recent peak use plus headroom, so more runs fit while they ' +
-        'use less than they reserve; runs not measured yet count their request, every run keeps its memory limit, ' +
-        'and a node with a recent OOM kill counts reserved again for a while. A node can override it (node setting ' +
-        'placement.memory_mode).',
-      control: sel(['reserved', 'used']),
-      related: [
-        'placement.memory_headroom_pct',
-        'placement.memory_floor_mb',
-        'placement.memory_window_min',
-        'placement.memory_oom_fallback_min',
-        'placement.memory_swap_max_pct',
-        'placement.memory_psi_max',
-      ],
-    },
-    'placement.memory_headroom_pct': {
-      label: 'Headroom on used memory',
-      description: 'In used mode a run counts its peak use over the window plus this share.',
-      control: num(0, 500),
-      unit: '%',
-    },
-    'placement.memory_floor_mb': {
-      label: 'Least memory counted per run',
-      description: 'In used mode a measured run counts at least this much, however little it uses.',
-      control: num(64, 65536),
-      unit: 'MB',
-    },
-    'placement.memory_window_min': {
-      label: 'Peak window',
-      description:
-        'In used mode a run counts its highest use over this many minutes, not its last sample, so a run between two ' +
-        'builds is not counted as small.',
-      control: num(1, 120),
-      unit: 'minutes',
-    },
-    'placement.memory_oom_fallback_min': {
-      label: 'Reserved after an OOM kill',
-      description:
-        'After a run on a node was killed for memory (or lost a process to the OOM killer), the node counts reserved ' +
-        'memory for this many minutes even in used mode. 0 = no fallback.',
-      control: num(0, 1440),
-      unit: 'minutes',
-    },
-    'placement.memory_swap_max_pct': {
-      label: 'Swap pressure limit',
-      description:
-        'In used mode a node whose swap is more than this share used takes no new run (it is under memory pressure).',
-      control: num(1, 100),
-      unit: '%',
-    },
-    'placement.memory_psi_max': {
-      label: 'Memory PSI limit',
-      description:
-        'In used mode a node whose kernel reports memory pressure above this share takes no new run: the time all ' +
-        'its busy processes stalled waiting for memory over the last 10 s (PSI full avg10). Nodes without PSI are ' +
-        'not checked.',
-      control: num(1, 100),
-      unit: '%',
-    },
     'placement.*.prefer': {
       label: 'Preferred node labels ({1} runs)',
       description:
@@ -1468,16 +1427,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'dangerous',
       example: '{"tasks": {"note": "allow"}, "git": {"push_own": "deny"}}',
     },
-    'permissions_until.*': {
-      label: 'Permission expiry of {1}',
-      description:
-        'When keys of this role’s permissions in the same layer expire: the key stops counting at that time and is ' +
-        'removed, audited. Set it with vibem permissions set … --for 2h or --until <time>. Only you can change it.',
-      control: json,
-      effect: 'immediate',
-      risk: 'dangerous',
-      example: '{"nodes.host_exec": "2026-12-07T10:00:00Z"}',
-    },
   }),
 
   ...group('tools', {
@@ -1498,11 +1447,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
     },
     'tools.pins': {
-      label: 'Pinned tool versions',
+      label: 'Pinned tools and packages',
       description:
-        'Exact tool versions the project’s runs use instead of the node’s current one, e.g. {"claude": "2.1.325"}; ' +
-        'installed when missing and kept while pinned. Use it when a new version breaks something.',
+        'One pin list for tools and Nix packages. A tool name with an exact version: the project’s runs use it ' +
+        'instead of the node’s current one, e.g. {"claude": "2.1.325"}, installed when missing and kept while ' +
+        'pinned. A nixpkgs attribute with a 40-hex commit: the package is kept at that nixpkgs commit instead of the ' +
+        'cluster’s revision, e.g. an older postgresql. Use it when a new version breaks something.',
       control: json,
+      example: '{"claude": "2.1.325"}',
     },
     'tools.require': {
       label: 'Required tools',
@@ -1531,12 +1483,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'tools.agent_policy': {
       label: 'Agents adding tools',
       description:
-        'Which tools agents may add during runs without asking: catalog = only catalog tools; ask = every addition ' +
-        'needs your approval; allow = any package. Empty = the older “Agents adding packages” setting.',
+        'Which tools and Nix packages agents may add during runs without asking: catalog = only catalog tools and ' +
+        'the package allowlist; ask = every addition needs your approval; allow = any package. The one agent policy ' +
+        '(it replaced “Agents adding packages”).',
       control: sel(PACKAGE_AGENT_POLICIES),
       risk: 'dangerous',
       effect: 'immediate',
-      related: ['packages.agent_policy', 'packages.catalog'],
+      related: ['packages.catalog'],
     },
     'tools.conformance': {
       label: 'Format check after updates',
@@ -1598,16 +1551,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description: 'Nix packages installed into this project’s profile and available to its runs only.',
       control: chips(),
     },
-    'packages.pins': {
-      label: 'Pinned packages',
-      description:
-        'Packages kept at another nixpkgs commit than the global revision, e.g. an older postgresql: package → ' +
-        '40-hex commit.',
-      control: json,
-    },
     'packages.catalog': {
       label: 'Package catalog',
-      description: 'Packages agents may add during runs without approval while “Agents adding packages” is catalog.',
+      description: 'Packages agents may add during runs without approval while “Agents adding tools” is catalog.',
       control: chips(),
       risk: 'careful',
       effect: 'immediate',
@@ -1627,24 +1573,19 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'names are skipped.',
       control: chips(),
     },
-    'vibem_mcp.tools.*': {
-      label: 'VibeMachine tools ({1})',
-      description:
-        'Tool groups (tasks, inbox, memory, …) or single tool names the built-in vibem MCP server offers in {1} ' +
-        'sessions. Empty = every tool the session is allowed to call.',
-      control: chips(),
-    },
   }),
 
   ...group('schedule', {
     'schedule.timezone': {
       label: 'Your timezone',
       description:
-        'Timezone for work windows, quiet hours and the digest, e.g. Europe/Lisbon. Empty = the master host’s zone.',
+        'Timezone of every time in this block (work windows, quiet hours, the digest), e.g. Europe/Lisbon. ' +
+        'Empty = UTC; saving a time here while it is empty fills in your browser’s zone.',
       control: { kind: 'timezone' },
       basic: true,
       effect: 'immediate',
-      nullLabel: 'master host’s zone',
+      nullLabel: 'UTC — not set',
+      subgroup: 'times',
     },
     'schedule.work_windows': {
       label: 'Work windows',
@@ -1655,6 +1596,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       effect: 'immediate',
       example: '22:00-07:00',
+      subgroup: 'times',
     },
     'schedule.quiet_hours': {
       label: 'Quiet hours',
@@ -1664,77 +1606,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'off',
       related: ['notifications.urgent_bypass_quiet', 'inbox.pause_in_quiet_hours'],
-    },
-    'inbox.auto_resolve_minutes.*.*': {
-      label: 'Auto-resolve {1} ({2})',
-      description:
-        'How long an unanswered {1} item of {2} urgency waits before its default option applies, so agents are not ' +
-        'blocked forever. Empty = never; approvals never auto-resolve.',
-      control: minutes,
-      effect: 'immediate',
-      unit: 'min',
-      nullLabel: 'never',
-    },
-    'inbox.auto_resolve_minutes.assumption': {
-      label: 'Auto-confirm agent decisions',
-      description:
-        "How long an agent's own decision (vibem assume) waits in the inbox before it counts as confirmed; you can " +
-        'still change it afterwards from the archive. Empty = never.',
-      control: minutes,
-      effect: 'immediate',
-      unit: 'min',
-      nullLabel: 'never',
-    },
-    'inbox.assumption_cards': {
-      label: 'Agent decisions as inbox cards',
-      description:
-        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
-        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
-        'where you can still change them. All = a card for each one; Off = none.',
-      control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
-      effect: 'immediate',
-      related: ['inbox.auto_resolve_minutes.assumption'],
-    },
-    'inbox.pause_in_quiet_hours': {
-      label: 'Pause auto-resolve during quiet hours',
-      description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
-      control: sw,
-      effect: 'immediate',
-    },
-    'inbox.stale': {
-      label: 'Stale items',
-      description:
-        'Items nobody needs any more — their tasks are done or cancelled, the run that asked ended, or the same ' +
-        'question was answered elsewhere. Resolve them = they close themselves with a note after the delay below; ' +
-        'Only mark = they stay, marked stale, until you clear them.',
-      control: sel(['auto', 'mark'], { auto: 'Resolve them', mark: 'Only mark' }),
-      effect: 'immediate',
-      related: ['inbox.stale_resolve_minutes'],
-    },
-    'inbox.stale_resolve_minutes': {
-      label: 'Resolve stale items after',
-      description: 'How long a stale item stays in the inbox, marked, before it resolves itself. 0 = right away.',
-      control: minutes,
-      effect: 'immediate',
-      unit: 'min',
-      related: ['inbox.stale'],
-    },
-  }),
-
-  ...group('notifications', {
-    'notifications.channels': {
-      label: 'Notification channels',
-      description:
-        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
-        '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token), ' +
-        'matrix (a room), smtp (email) or webhook (a signed POST to your own receiver); the last three have no ' +
-        'answer buttons. Each channel sends through its integration (Integrations › Notifications). Another notify ' +
-        'integration (e.g. a second ntfy server) is named here and in the routes by its name.',
-      control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
-      basic: true,
-      effect: 'immediate',
-      risk: 'careful',
-      related: ['notifications.routes.*'],
+      subgroup: 'times',
     },
     'notifications.urgent_bypass_quiet': {
       label: 'Urgent items bypass quiet hours',
@@ -1744,26 +1616,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       effect: 'immediate',
       risk: 'careful',
+      subgroup: 'times',
     },
-    'notifications.allow_approvals': {
-      label: 'Approve from notifications',
-      description:
-        'Approval items get Approve/Reject buttons in notifications. Convenient, but anyone who can read a channel ' +
-        '(a hijacked Telegram account, a guessable ntfy topic) could approve deploys or package installs.',
+    'inbox.pause_in_quiet_hours': {
+      label: 'Pause auto-resolve during quiet hours',
+      description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
       control: sw,
       effect: 'immediate',
-      risk: 'dangerous',
-    },
-    'notifications.allow_approvals_channels.*': {
-      label: 'Approve from {1}',
-      description:
-        'Overrides “Approve from notifications” for the {1} channel: on or off for this channel only. Empty = ' +
-        'follow the general setting.',
-      control: sw,
-      effect: 'immediate',
-      risk: 'dangerous',
-      nullLabel: 'follow the general setting',
-      inherits: 'notifications.allow_approvals',
+      subgroup: 'times',
     },
     'notifications.digest': {
       label: 'Morning digest',
@@ -1775,6 +1635,89 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'when quiet hours end',
+      subgroup: 'times',
+    },
+    'inbox.auto_resolve_minutes.*.*': {
+      label: 'Auto-resolve {1} ({2})',
+      description:
+        'How long an unanswered {1} item of {2} urgency waits before its default option applies, so agents are not ' +
+        'blocked forever. Empty = never; approvals never auto-resolve.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+      nullLabel: 'never',
+      subgroup: 'inbox',
+    },
+    'inbox.auto_resolve_minutes.assumption': {
+      label: 'Auto-confirm agent decisions',
+      description:
+        "How long an agent's own decision (vibem assume) waits in the inbox before it counts as confirmed; you can " +
+        'still change it afterwards from the archive. Empty = never.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+      nullLabel: 'never',
+      subgroup: 'inbox',
+    },
+    'inbox.assumption_cards': {
+      label: 'Agent decisions as inbox cards',
+      description:
+        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
+        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
+        'where you can still change them. All = a card for each one; Off = none.',
+      control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
+      effect: 'immediate',
+      related: ['inbox.auto_resolve_minutes.assumption'],
+      subgroup: 'inbox',
+    },
+    'inbox.owner_checks': {
+      label: 'Owner checks',
+      description:
+        'Who does an acceptance check a run cannot do itself. Controller first = each check is read: one that needs ' +
+        'your device, a browser login, your credentials or real hardware comes to you; the others go to the ' +
+        'Controller, which runs them and answers Done or Failed with evidence, and you get a notice. Always me = ' +
+        'every check is yours and the Controller takes none. Off = every check is yours (you can still hand one over ' +
+        'with Take this check in danger mode).',
+      control: sel(['controller_first', 'owner', 'off'], {
+        controller_first: 'Controller first',
+        owner: 'Always me',
+        off: 'Off',
+      }),
+      effect: 'immediate',
+      subgroup: 'inbox',
+    },
+    'inbox.stale': {
+      label: 'Stale items',
+      description:
+        'Items nobody needs any more — their tasks are done or cancelled, the run that asked ended, or the same ' +
+        'question was answered elsewhere. Resolve them = they close themselves with a note after the delay below; ' +
+        'Only mark = they stay, marked stale, until you clear them.',
+      control: sel(['auto', 'mark'], { auto: 'Resolve them', mark: 'Only mark' }),
+      effect: 'immediate',
+      related: ['inbox.stale_resolve_minutes'],
+      subgroup: 'inbox',
+    },
+    'inbox.stale_resolve_minutes': {
+      label: 'Resolve stale items after',
+      description: 'How long a stale item stays in the inbox, marked, before it resolves itself. 0 = right away.',
+      control: minutes,
+      effect: 'immediate',
+      unit: 'min',
+      related: ['inbox.stale'],
+      subgroup: 'inbox',
+    },
+  }),
+
+  ...group('notifications', {
+    'notifications.approvals.*': {
+      label: 'Approve from {1}',
+      description:
+        'Approval items get Approve/Reject buttons in {1} notifications. Convenient, but anyone who can read the ' +
+        'channel (a hijacked Telegram account, a guessable ntfy topic) could approve deploys or package installs. ' +
+        'An added notify integration follows the flag of its provider.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'dangerous',
     },
     'notifications.digest_inbox': {
       label: 'Morning digest in the inbox',
@@ -1818,8 +1761,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.routes.*': {
       label: 'Channels for {1}',
       description:
-        'Which channels (or added notify integrations, by name) notify you of {1} events. A channel must also be ' +
-        'enabled in Notification channels; empty = this event only shows in the UI.',
+        'One row of the notification table: which channels (or added notify integrations, by name) notify you of ' +
+        '{1} events. A channel is on where the table ticks it; empty = this event only shows in the UI.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       effect: 'immediate',
       risk: 'careful',
@@ -2066,6 +2009,85 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('advanced', {
+    'placement.memory_mode': {
+      label: 'Memory counting for placement',
+      description:
+        'How placement counts the memory of a node’s active runs. reserved = their memory requests (a node takes as ' +
+        'many runs as their requests fit). used = their recent peak use plus headroom, so more runs fit while they ' +
+        'use less than they reserve; runs not measured yet count their request, every run keeps its memory limit, ' +
+        'and a node with a recent OOM kill counts reserved again for a while. A node can override it (node setting ' +
+        'placement.memory_mode).',
+      control: sel(['reserved', 'used']),
+      related: [
+        'placement.memory_headroom_pct',
+        'placement.memory_floor_mb',
+        'placement.memory_window_min',
+        'placement.memory_oom_fallback_min',
+        'placement.memory_swap_max_pct',
+        'placement.memory_psi_max',
+      ],
+    },
+    'placement.memory_headroom_pct': {
+      label: 'Headroom on used memory',
+      description: 'In used mode a run counts its peak use over the window plus this share.',
+      control: num(0, 500),
+      unit: '%',
+    },
+    'placement.memory_floor_mb': {
+      label: 'Least memory counted per run',
+      description: 'In used mode a measured run counts at least this much, however little it uses.',
+      control: num(64, 65536),
+      unit: 'MB',
+    },
+    'placement.memory_window_min': {
+      label: 'Peak window',
+      description:
+        'In used mode a run counts its highest use over this many minutes, not its last sample, so a run between two ' +
+        'builds is not counted as small.',
+      control: num(1, 120),
+      unit: 'minutes',
+    },
+    'placement.memory_oom_fallback_min': {
+      label: 'Reserved after an OOM kill',
+      description:
+        'After a run on a node was killed for memory (or lost a process to the OOM killer), the node counts reserved ' +
+        'memory for this many minutes even in used mode. 0 = no fallback.',
+      control: num(0, 1440),
+      unit: 'minutes',
+    },
+    'placement.memory_swap_max_pct': {
+      label: 'Swap pressure limit',
+      description:
+        'In used mode a node whose swap is more than this share used takes no new run (it is under memory pressure).',
+      control: num(1, 100),
+      unit: '%',
+    },
+    'placement.memory_psi_max': {
+      label: 'Memory PSI limit',
+      description:
+        'In used mode a node whose kernel reports memory pressure above this share takes no new run: the time all ' +
+        'its busy processes stalled waiting for memory over the last 10 s (PSI full avg10). Nodes without PSI are ' +
+        'not checked.',
+      control: num(1, 100),
+      unit: '%',
+    },
+    'permissions_until.*': {
+      label: 'Permission expiry of {1}',
+      description:
+        'When keys of this role’s permissions in the same layer expire: the key stops counting at that time and is ' +
+        'removed, audited. Set it with vibem permissions set … --for 2h or --until <time>. Only you can change it.',
+      control: json,
+      effect: 'immediate',
+      risk: 'dangerous',
+      example: '{"nodes.host_exec": "2026-12-07T10:00:00Z"}',
+    },
+    'vibem_mcp.tools.*': {
+      label: 'VibeMachine tools ({1})',
+      description:
+        'Tool groups (tasks, inbox, memory, …) or single tool names the built-in vibem MCP server offers in {1} ' +
+        'sessions. Empty = every tool the session is allowed to call.',
+      control: chips(),
+    },
     'doctor.interval_hours': {
       label: 'Self-test every',
       description:
@@ -2223,24 +2245,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: num(0, 3600),
       effect: 'immediate',
       unit: 's',
-    },
-    'integrations.smoke_spend_cap_usd.gemini': {
-      label: 'Gemini smoke spend cap',
-      description:
-        'USD the Gemini test account of the live smoke tests may have spent this month (counted by the master); at the ' +
-        'cap the smoke run skips Gemini as capped. 0 = never call it. Use a capped test key, never your main one.',
-      control: { kind: 'number', min: 0, max: 1000, step: 0.5 },
-      effect: 'immediate',
-      unit: 'USD',
-    },
-    'integrations.smoke_spend_cap_usd.openrouter': {
-      label: 'OpenRouter smoke spend cap',
-      description:
-        "USD the OpenRouter test key may have used (OpenRouter's own usage of the key); at the cap the smoke run skips " +
-        'OpenRouter as capped. 0 = never call it. Give the key a credit limit on OpenRouter too.',
-      control: { kind: 'number', min: 0, max: 1000, step: 0.5 },
-      effect: 'immediate',
-      unit: 'USD',
     },
     'integrations.roles.repo_host': {
       label: 'Repo host',
@@ -2531,8 +2535,6 @@ function moreSpecific(a: string[], b: string[]): boolean {
   return false;
 }
 
-/** Provider ids as people read them (`{p1}`, VM-734: 'switching to Claude', not 'claude'). */
-const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
 /** `<group>.default[.<key>]` of a per-mode group (VM-1664). */
 function isModeDefaultPath(path: string): boolean {
   return MODE_DEFAULT_GROUPS.some(
@@ -2547,7 +2549,7 @@ const fill = (s: string, captured: string[]) =>
   s
     .replace(/\{p(\d+)\}/g, (m, n) => {
       const v = captured[Number(n) - 1];
-      return v === undefined ? m : (PROVIDER_NAMES[v] ?? v);
+      return v === undefined ? m : providerName(v);
     })
     .replace(/\{(\d+)\}/g, (m, n) => captured[Number(n) - 1] ?? m);
 

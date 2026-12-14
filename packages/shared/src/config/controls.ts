@@ -4,7 +4,6 @@
  */
 import { z } from 'zod';
 import type { Provider } from '../schemas/common.js';
-import { EFFORTS } from './enums.js';
 import { ConfigSchema, type Effort } from './schema.js';
 import type { ConfigShape } from './shape.js';
 
@@ -12,9 +11,6 @@ import type { ConfigShape } from './shape.js';
 export const PROVIDER_EFFORTS: Readonly<Record<Provider, readonly Effort[]>> = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
   codex: ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-  // opencode passes no effort (its `#variant` is model-specific, VM-1153): any level is accepted and ignored.
-  gemini: EFFORTS,
-  openrouter: EFFORTS,
 };
 
 /** A model of the catalog (task 560): exact id, provider, display name, a short hint and the CLI aliases. */
@@ -63,36 +59,12 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
   },
   { id: 'gpt-6-luna', provider: 'codex', name: 'GPT-6 Luna', hint: 'Codex default · strong coding', aliases: [] },
   { id: 'gpt-5.5', provider: 'codex', name: 'GPT-5.5', hint: 'previous generation · cheaper', aliases: [] },
-  // Gemini (VM-1155): the Gemini API models opencode 2.4.5 offers for the google provider (its default first).
-  { id: 'gemini-4-hydrogen', provider: 'gemini', name: 'Gemini 4 Hydrogen', hint: 'opencode default', aliases: [] },
-  { id: 'gemini-4-neon', provider: 'gemini', name: 'Gemini 4 Neon', hint: 'Gemini 4', aliases: [] },
-  { id: 'gemini-4-carbon', provider: 'gemini', name: 'Gemini 4 Carbon', hint: 'Gemini 4', aliases: [] },
-  {
-    id: 'gemini-3.5-flash-lite',
-    provider: 'gemini',
-    name: 'Gemini 3.5 Flash-Lite',
-    hint: 'fast and cheap · chores',
-    aliases: [],
-  },
-  // OpenRouter (VM-1313): a few of the models opencode 2.4.5 lists for its openrouter provider; any other
-  // `openrouter/<vendor>/<model>` may be typed (the node declares the run's model to opencode).
-  ...(
-    [
-      ['anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5 (OpenRouter)', 'OpenRouter default'],
-      ['openai/gpt-6-luna', 'GPT-6 Luna (OpenRouter)', 'OpenAI via OpenRouter'],
-      ['google/gemini-4-hydrogen', 'Gemini 4 Hydrogen (OpenRouter)', 'Google via OpenRouter'],
-      ['deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro (OpenRouter)', 'open weights · cheaper'],
-      ['moonshotai/kimi-k3', 'Kimi K3 (OpenRouter)', 'open weights · cheaper'],
-    ] as const
-  ).map(([id, name, hint]) => ({ id: `openrouter/${id}`, provider: 'openrouter' as const, name, hint, aliases: [] })),
 ];
 
 /** Models offered in a model picker; any other model id may still be typed. */
 export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = {
   claude: MODEL_CATALOG.filter((m) => m.provider === 'claude').map((m) => m.id),
   codex: MODEL_CATALOG.filter((m) => m.provider === 'codex').map((m) => m.id),
-  gemini: MODEL_CATALOG.filter((m) => m.provider === 'gemini').map((m) => m.id),
-  openrouter: MODEL_CATALOG.filter((m) => m.provider === 'openrouter').map((m) => m.id),
 };
 
 /** The catalog entry of a model id or alias (case-insensitive), optionally of one provider. */

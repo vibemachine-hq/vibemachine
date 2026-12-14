@@ -28,7 +28,13 @@ import net from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 const RUN_SUFFIX = process.env.VIBEM_RUN_ID ? process.env.VIBEM_RUN_ID.slice(-8).toLowerCase() : '';
-export const IN_RUN = Boolean(process.env.VIBEM_RUN_ID) && process.env.DOCKER_HOST === 'unix:///var/run/docker.sock';
+/**
+ * In a run with Docker-in-run: DOCKER_HOST is the run's proxy socket (since VM-1661 unix:///run/vibem-docker/docker.sock,
+ * before it unix:///var/run/docker.sock; VM-1843: the exact old path missed the new one).
+ */
+export const inRun = (env = process.env) =>
+  Boolean(env.VIBEM_RUN_ID) && String(env.DOCKER_HOST ?? '').startsWith('unix://');
+export const IN_RUN = inRun();
 const LABEL = 'it-service.vibemachine'; // the run's Docker proxy reserves the vibem.* labels
 
 /** GitLab CE's container registry (VM-1220): its port in the container and, on the host, its published test port. */

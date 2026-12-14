@@ -101,17 +101,17 @@ describe('history revert of config (VM-603)', () => {
   });
 
   it("owner-only keys of the global layer stay the owner's through a revert", async () => {
-    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } })).status).toBe(200);
+    expect((await call('PATCH', '/config', { workflow: { max_dev_runs: 3 } })).status).toBe(200);
     const three = configVersion();
-    expect((await call('PATCH', '/config', { parallel: { dev_runs: 5 } })).status).toBe(200);
+    expect((await call('PATCH', '/config', { workflow: { max_dev_runs: 5 } })).status).toBe(200);
     const refused = await revert(three, globalCtl);
     expect(refused.status).toBe(403);
-    expect(refused.body.error?.message).toMatch(/only the owner can change parallel/);
-    expect((await call<{ data: { parallel: { dev_runs: number } } }>('GET', '/config')).body).toBeTruthy();
-    expect((mdb.repos.config.get()?.data as { parallel: { dev_runs: number } }).parallel.dev_runs).toBe(5);
+    expect(refused.body.error?.message).toMatch(/only the owner can change workflow/);
+    expect((await call<{ data: { workflow: { max_dev_runs: number } } }>('GET', '/config')).body).toBeTruthy();
+    expect((mdb.repos.config.get()?.data as { workflow: { max_dev_runs: number } }).workflow.max_dev_runs).toBe(5);
     // The global controller may still revert what its standing rights cover; the owner reverts anything.
     expect((await revert(three)).status).toBe(200);
-    expect((mdb.repos.config.get()?.data as { parallel: { dev_runs: number } }).parallel.dev_runs).toBe(3);
+    expect((mdb.repos.config.get()?.data as { workflow: { max_dev_runs: number } }).workflow.max_dev_runs).toBe(3);
   });
 
   it("a project's config overrides follow the same rules through a project revert", async () => {

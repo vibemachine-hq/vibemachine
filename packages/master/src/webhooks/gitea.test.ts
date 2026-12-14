@@ -306,7 +306,20 @@ describe('helpers', () => {
         action: 'completed',
         workflow_run: { display_title: 'Build', conclusion: 'failure', head_branch: 'dev' },
       }),
-    ).toMatchObject({ branch: 'dev', context: 'Build' });
+    ).toMatchObject({ branch: 'dev', context: 'Build', run: null });
+    // The workflow run a job or run belongs to (VM-1897: one task per run).
+    expect(
+      ciFailureOf('workflow_job', {
+        action: 'completed',
+        workflow_job: { name: 'e2e', conclusion: 'failure', head_branch: 'dev', run_id: 4848 },
+      }),
+    ).toMatchObject({ context: 'e2e', run: '4848' });
+    expect(
+      ciFailureOf('workflow_run', {
+        action: 'completed',
+        workflow_run: { name: 'Nightly', id: 4848, conclusion: 'failure', head_branch: 'dev' },
+      }),
+    ).toMatchObject({ context: 'Nightly', run: '4848' });
     expect(
       ciFailureOf('workflow_job', { action: 'completed', workflow_job: { conclusion: 'success', head_branch: 'x' } }),
     ).toBeNull();

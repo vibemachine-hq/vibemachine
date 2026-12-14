@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import { chromium, defineConfig } from '@playwright/test';
 import { e2eLoad, testCpus, testWorkers } from '../scripts/test-workers.mjs';
 
-/** Test ports reserved for specs that start their own servers beside the worker masters (setup-git: master + Gitea). */
+/** Test ports reserved for specs that start their own servers beside the worker masters (setup: fresh masters). */
 export const RESERVED_PORTS = 2;
 
 /** Free test ports (3101–3119) right now; checked in a child process because the config is synchronous. */

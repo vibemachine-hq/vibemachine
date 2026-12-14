@@ -1,6 +1,6 @@
 /**
- * Stored work cycles (task VM-1607, proposal VM-1592 §4.5): a numbered batch of at most `cycle.size` tasks that dev
- * runs take and one test pass verifies.
+ * Stored work cycles (task VM-1607, proposal VM-1592 §4.5): a numbered batch of tasks that dev runs take and one test
+ * pass verifies. Cycles opened since VM-1786 have no size (0): they close when a test pass starts.
  *
  * ```
  * filling ──(size reached / closed early)──▶ full ──(a test pass starts)──▶ testing ──(the pass ends)──▶ done
@@ -44,7 +44,7 @@ export function cycleSettings(repos: CycleRepos, project: Pick<Project, 'config_
       project: project.config_overrides as ConfigOverrides,
     }).config.cycle;
   } catch {
-    return { size: 10, max_hours: 4 };
+    return { max_hours: 4 };
   }
 }
 
@@ -53,9 +53,9 @@ export function fillingCycle(repos: CycleRepos, projectId: string): Cycle | null
   if (!repos.cycles) return null;
   const open = repos.cycles.list(projectId, ['filling'])[0];
   if (open) return open;
-  const project = repos.projects.get(projectId);
-  if (!project) return null;
-  return repos.cycles.open(projectId, cycleSettings(repos, project).size);
+  if (!repos.projects.get(projectId)) return null;
+  // No size since VM-1786: the cycle closes when a test pass starts.
+  return repos.cycles.open(projectId, 0);
 }
 
 /** Tasks of cycle `seq` that hold a slot. */
@@ -80,7 +80,8 @@ export function cycleMoved(repos: CycleRepos, task: Task, from: string, devStart
   if (!cycle) return task;
   const joined = repos.tasks.update(task.id, { cycle_seq: cycle.seq } as never) ?? task;
   const held = members(repos, task.project_id, cycle.seq).filter((t) => HOLDS.has(t.status)).length;
-  if (held >= cycle.size) repos.cycles.update(cycle.id, { state: 'full', full_at: repos.cycles.now() });
+  if (cycle.size > 0 && held >= cycle.size)
+    repos.cycles.update(cycle.id, { state: 'full', full_at: repos.cycles.now() });
   return joined;
 }
 
@@ -155,29 +156,41 @@ export function projectCycles(repos: CycleRepos, projectId: string): ProjectCycl
 
 /** One line for prompts, the scheduler and the CLI: `cycle 4 filling 3/10 · cycle 3 testing 6/10`. */
 export function cycleLine(c: ProjectCycles): string | null {
-  const part = (v: CycleView | null) => (v ? `cycle ${v.seq} ${v.state} ${v.tasks.total}/${v.size}` : null);
+  const part = (v: CycleView | null) =>
+    v
+      ? `cycle ${v.seq} ${v.state} ${v.tasks.total}${v.size > 0 ? `/${v.size}` : ` task${v.tasks.total === 1 ? '' : 's'}`}`
+      : null;
   const parts = [part(c.filling), part(c.testing)].filter(Boolean);
   return parts.length ? parts.join(' · ') : null;
+}
+
+/** Whether a test session of the project other than `runId` is active. */
+function otherTestActive(repos: CycleRepos, projectId: string, runId: string): boolean {
+  if (!repos.runs) return false;
+  return ACTIVE_RUN.flatMap((status) => repos.runs!.list({ project_id: projectId, mode: 'test', status })).some(
+    (r) => r.id !== runId,
+  );
 }
 
 /**
  * Test passes from run events (wired in app.ts): a started test session starts the pass (the filling cycle closes
  * early as `max_hours` when its oldest review task waited that long, else `no_dev_work`); the pass ends with the
- * project's last active test session.
+ * project's last active test session. A testing cycle no active test session holds when a session starts is left over
+ * from a pass whose end was missed (VM-1874: a master restart, a lost run): it is done first, so the new session
+ * starts a pass of its own instead of joining a pass that never ends.
  */
 export function cycleRunEvent(repos: CycleRepos, type: string, run: Run | null | undefined, now: number): void {
   if (!run || run.mode !== 'test' || !repos.cycles) return;
   if (type === 'run.started') {
     const project = repos.projects.get(run.project_id);
     if (!project) return;
+    if (repos.runs && !otherTestActive(repos, run.project_id, run.id)) testPassEnded(repos, run.project_id);
     const settings = cycleSettings(repos, project);
     const state = cycleState(repos, run.project_id, settings);
     const waited = state.oldest_review_at ? (now - Date.parse(state.oldest_review_at)) / 3_600_000 : 0;
     testPassStarted(repos, run.project_id, waited >= settings.max_hours ? 'max_hours' : 'no_dev_work');
     return;
   }
-  if (type !== 'run.ended' || !repos.runs) return;
-  const others = ACTIVE_RUN.flatMap((status) => repos.runs!.list({ project_id: run.project_id, mode: 'test', status }));
-  if (others.some((r) => r.id !== run.id)) return;
+  if (type !== 'run.ended' || !repos.runs || otherTestActive(repos, run.project_id, run.id)) return;
   testPassEnded(repos, run.project_id);
 }

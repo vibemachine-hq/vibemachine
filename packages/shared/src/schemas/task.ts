@@ -214,6 +214,11 @@ export const Task = named(
     merged: z.record(z.string(), TaskMerge).nullable().optional(),
     /** The pre-merge gate holding the task's work, or its result (VM-1700); null = never held for it. */
     pre_gate: TaskPreGate.nullable().optional(),
+    /**
+     * Extra checks on top of the standard verification (VM-1746): e.g. `run scripts/cluster-it.sh`, `check on a 390 px
+     * phone`. Dev and test runs see it in their task block and report each check in the handoff; null = none.
+     */
+    verification: z.string().nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
     /**
@@ -263,6 +268,9 @@ export type TaskPreview = z.infer<typeof TaskPreview>;
 export const TaskLookupResult = named('TaskLookupResult', z.object({ items: z.array(TaskPreview) }));
 export type TaskLookupResult = z.infer<typeof TaskLookupResult>;
 
+/** A task's extra verification (VM-1746): markdown, one check per line is usual. */
+export const TaskVerification = z.string().trim().max(4000);
+
 /** A task's paths (VM-1643): repo-relative globs like a lane's owned paths, at most 50. */
 export const TaskPaths = z.array(LaneGlob).max(50);
 
@@ -306,6 +314,8 @@ export const TaskCreate = named(
     max_attempts: z.int().min(1).optional(),
     /** Repo-relative globs the task will change (VM-1643): `packages/web/src/pages/**`, `docs/SPEC.md`. */
     paths: TaskPaths.optional(),
+    /** Extra checks on top of the standard verification (VM-1746); empty = none. */
+    verification: TaskVerification.optional(),
     /**
      * Create it even though open tasks look like it (task VM-1021: owner and controllers, after a
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
@@ -340,6 +350,13 @@ export const TaskPatch = named(
       title: TitleText,
       description: BodyText,
       acceptance: z.array(BodyText),
+      /**
+       * Appended to the description after a blank line (VM-1769: no read-modify-write by the caller); not together
+       * with `description`.
+       */
+      append_description: BodyText.min(1),
+      /** Added after the existing acceptance criteria (VM-1769); not together with `acceptance`. */
+      append_acceptance: z.array(BodyText.min(1)).min(1),
       type: TaskType,
       priority: TaskPriority,
       size: TaskSize,
@@ -356,6 +373,8 @@ export const TaskPatch = named(
       max_attempts: z.int().min(1),
       /** Replaces the task's paths (VM-1643); [] clears them. */
       paths: TaskPaths,
+      /** Extra checks on top of the standard verification (VM-1746); null or empty clears them. */
+      verification: TaskVerification.nullable(),
     })
     .partial(),
 );
@@ -603,6 +622,16 @@ export const TaskNextQuery = z.object({
 });
 export type TaskNextQuery = z.input<typeof TaskNextQuery>;
 
+/**
+ * `POST /projects/:id/tasks/next` (VM-1895): a run's atomic take — the task `next` would give it, started (ready →
+ * in_progress) in the same transaction, so two runs asking at once never get the same task.
+ */
+export const TaskTakeBody = z.object({
+  /** Dev selection of this open lane (key or ULID): the run's own lane only. */
+  lane: NonEmptyString.max(64).optional(),
+});
+export type TaskTakeBody = z.input<typeof TaskTakeBody>;
+
 /** Task ref inside a bulk request: a ULID, a key, or a `ref` alias of an earlier/later create op. */
 const BulkRef = NonEmptyString.max(64);
 const BulkTaskCreate = TaskCreate.extend({
@@ -732,6 +761,16 @@ export const TaskNext = named(
     notes_total: z.int().min(0).optional(),
     /** Test work (VM-1706): pending pre-merge gates, settled before the review tasks; absent when none. */
     pre_gates: z.array(PreGateOffer).optional(),
+    /**
+     * A dev run's first research or design task (VM-1839): the rules of that kind of work (paths, steps, output) the
+     * run follows from now on; absent otherwise.
+     */
+    rules: z.string().optional(),
+    /**
+     * The atomic take (VM-1895, `vibem next --start`): true when this call started the task (ready → in_progress) for
+     * the run; false when the task was already the run's (in progress, or a test run's review task).
+     */
+    started: z.boolean().optional(),
   }),
 );
 /** Notes `GET /projects/:id/tasks/next` carries (VM-879). */

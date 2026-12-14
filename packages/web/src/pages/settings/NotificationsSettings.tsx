@@ -1,11 +1,13 @@
 /**
- * Settings › Notifications (task 86, DESIGN `Notifications`): Web push devices (enable on this device, test, remove)
- * and the routing table — which event kinds notify — staged into the global config like the other settings
- * (`notifications.routes.<kind>`). Telegram (task 88) and ntfy (task 289) add their columns later; quiet hours and
- * the digest live in General (task 87 applies them).
+ * Settings › Notifications (task 86, DESIGN `Notifications`; one table since VM-1734): rows = events, columns = the
+ * connected channels, a checkbox per cell (`notifications.routes.<event>`) and the owner-only "approve from here" flag
+ * per answering column (`notifications.approvals.<channel>`), staged into the global config like the other settings.
+ * Integrations › Notifications holds web push devices and the channels' own settings; quiet hours and the digest live
+ * in General's Schedule block (VM-1736; task 87 applies them).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ANSWERING_CHANNELS,
   NOTIFY_EVENTS,
   type Integration,
   type NotifyEvent,
@@ -20,7 +22,8 @@ import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
-import { Button, Segmented, Toggle } from '../controls.js';
+import { Button } from '../controls.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
 import { ScrollX } from '../../ui/ScrollX.js';
 import { addedNotify } from '../integrations/model.js';
@@ -28,15 +31,22 @@ import { useIntegrations } from '../integrations/query.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
+/** The HTTPS how-to (docs/INSTALL.md › HTTPS): plain HTTP leaves a browser without web push (VM-1862). */
+export const HTTPS_DOCS_URL =
+  'https://github.com/vibemachine-hq/vibemachine/blob/main/docs/INSTALL.md#7-https-optional';
+
+/** "a Telegram", "an Email": the indefinite article by the label's first letter (VM-1862). */
+export function withArticle(label: string): string {
+  return `${/^[aeiou]/i.test(label) ? 'an' : 'a'} ${label}`;
+}
+
 /**
  * The `notifications.*` keys the cards of this page edit (prefixes): "Other notification keys" leaves them out, so each
  * setting is edited in one place with one label and one look (task VM-360). A new card key belongs here too.
  */
 export const NOTIFICATION_CARD_KEYS = [
-  'notifications.channels',
   'notifications.routes',
-  'notifications.allow_approvals',
-  'notifications.allow_approvals_channels',
+  'notifications.approvals',
   'notifications.ui_url',
 ] as const;
 
@@ -190,7 +200,13 @@ function WebPushCard() {
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
           <span className="block max-w-[72ch]">
             This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine
-            over HTTPS (or on localhost) to enable them here; devices enabled elsewhere keep working.
+            over HTTPS (or on localhost) to enable them here: put the master behind a TLS reverse proxy (the bundled{' '}
+            <code className="font-mono">docker-compose.proxy.yml</code>) or a tunnel —{' '}
+            <a href={HTTPS_DOCS_URL} target="_blank" rel="noreferrer" className="text-blue hover:underline">
+              how to set up HTTPS
+            </a>
+            . Without HTTPS, an ntfy or Telegram channel below notifies your phone. Devices enabled elsewhere keep
+            working.
           </span>
         </p>
       ) : denied && !enabledHere ? (
@@ -273,175 +289,273 @@ const ROUTE_HEADERS = {
   webhook: 'Webhook',
 } as const;
 type RouteChannel = keyof typeof ROUTE_NAMES;
-/** Always shown; Slack, Matrix, Email and Webhook get a column once enabled or routed (VM-840/841: phones). */
-const BASE_ROUTE_CHANNELS: readonly RouteChannel[] = ['webpush', 'telegram', 'ntfy', 'discord'];
+type AnsweringChannel = (typeof ANSWERING_CHANNELS)[number];
+const isAnswering = (c: string): c is AnsweringChannel => (ANSWERING_CHANNELS as readonly string[]).includes(c);
 
-/** A routing column: a built-in channel, or a notify integration the owner added (VM-1353), by its name. */
-type RouteColumn = { key: string; header: string; name: string; integration: boolean; off: boolean };
+/**
+ * A column of the notification table: a built-in channel, or a notify integration the owner added (VM-1353), by its
+ * name. `off` = nothing is sent through it now (not set up, or disabled), with the reason; `answers` = the channel
+ * whose approvals flag it uses (its own, or its provider's for an added integration), null = no answer buttons.
+ */
+export type NotifyColumn = {
+  key: string;
+  header: string;
+  name: string;
+  integration: boolean;
+  off: string | null;
+  answers: AnsweringChannel | null;
+};
 
-function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
-  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
-  const pushOn = channels.length > 0;
-  const routeOf = (e: string) =>
-    (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [];
-  const routed = (name: string) => channels.includes(name) || NOTIFY_EVENTS.some((e) => routeOf(e).includes(name));
-  const builtIn: RouteColumn[] = (Object.keys(ROUTE_NAMES) as RouteChannel[])
-    .filter((ch) => BASE_ROUTE_CHANNELS.includes(ch) || routed(ch))
-    .map((ch) => ({ key: ch, header: ROUTE_HEADERS[ch], name: ROUTE_NAMES[ch], integration: false, off: false }));
-  // Enabled added notify integrations, and disabled ones still routed (so they can be taken out).
-  const added: RouteColumn[] = (useIntegrations().data ?? [])
-    .filter((i) => i.kinds.includes('notify') && addedNotify(i) && !(i.name in ROUTE_NAMES))
-    .filter((i) => i.enabled || routed(i.name))
-    .map((i) => ({ key: i.name, header: i.name, name: i.name, integration: true, off: !i.enabled }));
-  const shown = [...builtIn, ...added];
-  /** Toggles a route; routing an added integration also turns it on in `notifications.channels`. */
-  const toggle = (path: string, value: string[], col: RouteColumn, on: boolean) => {
-    stageValue(rows, editing, path, on ? value.filter((c) => c !== col.key) : [...value, col.key]);
-    if (!on && col.integration && !channels.includes(col.key)) {
-      stageValue(rows, editing, 'notifications.channels', [...channels, col.key]);
-    }
-  };
-  return (
-    <Card>
-      <CardHeader title="Routing · what notifies" />
-      {!pushOn ? (
-        <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
-          No channel is on (<span className="font-mono">notifications.channels</span>), so nothing is sent.
-        </p>
-      ) : null}
-      <ScrollX hint="Swipe the table for more channels">
-        <table className="w-full text-left text-[13px]" aria-label="Notification routing">
-          <thead className="text-[12px] text-tx3">
-            <tr className="border-b border-bd">
-              <th className="px-4 py-2 font-normal">Event</th>
-              {shown.map((col) => (
-                <th
-                  key={col.key}
-                  title={
-                    col.integration
-                      ? `Integration ${col.name}${col.off ? ' (disabled: nothing is sent)' : ''}`
-                      : undefined
-                  }
-                  className={`px-2 py-2 text-center font-normal max-md:px-0.5 max-md:text-[11px] ${
-                    shown.length > 5 ? 'w-[72px] max-md:w-[44px]' : 'w-[84px] max-md:w-[52px]'
-                  }`}
-                >
-                  {/* An integration's own name, cut to the column (whole name in the title). */}
-                  <span
-                    className={`block truncate ${col.integration ? 'mx-auto max-w-[96px] font-mono text-[11px] max-md:max-w-[52px]' : ''} ${col.off ? 'line-through' : ''}`}
-                  >
-                    {col.header}
-                  </span>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-bd">
-            {NOTIFY_EVENTS.map((e) => {
-              const path = `notifications.routes.${e}`;
-              const value = (configValue(rows, editing, path) as string[] | undefined) ?? [];
-              return (
-                <tr key={e}>
-                  <td className="px-4 py-2 max-md:pr-1">
-                    <span className="block">{NOTIFY_LABELS[e].label}</span>
-                    <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
-                  </td>
-                  {shown.map((col) => {
-                    const on = value.includes(col.key);
-                    const name = col.name;
-                    return (
-                      <td key={col.key} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
-                        {/* A 44 px label around the checkbox on phones (VM-367): the whole cell toggles it. */}
-                        <label className="inline-flex items-center justify-center max-md:size-11">
-                          <input
-                            type="checkbox"
-                            className="size-4 accent-[var(--ac)]"
-                            checked={on}
-                            aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
-                            onChange={() => toggle(path, value, col, on)}
-                          />
-                        </label>
-                      </td>
-                    );
-                  })}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </ScrollX>
-      <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
-        Each notification opens what it is about. Quiet hours and the morning digest are under General. A notify
-        integration added under Integrations › Notifications gets a column by its name (ntfy ones answer approvals like
-        ntfy).
-      </p>
-    </Card>
+/**
+ * The columns of the notification table (VM-1734): the connected channels — web push always, a built-in channel once
+ * its integration is set up, an enabled notify integration the owner added — and any channel a row still names, so it
+ * can be taken out (struck through when nothing is sent through it). `integrations` undefined = still loading.
+ */
+export function notifyColumns(
+  integrations: readonly Pick<Integration, 'name' | 'provider' | 'kinds' | 'enabled' | 'source'>[] | undefined,
+  routed: ReadonlySet<string>,
+): NotifyColumn[] {
+  const builtIn: NotifyColumn[] = (Object.keys(ROUTE_NAMES) as RouteChannel[]).flatMap((ch) => {
+    const connected = ch === 'webpush' || (integrations ? channelIntegration(integrations, ch) !== undefined : false);
+    if (!connected && !routed.has(ch)) return [];
+    const off = connected || !integrations ? null : 'not set up: nothing is sent';
+    return [
+      {
+        key: ch,
+        header: ROUTE_HEADERS[ch],
+        name: ROUTE_NAMES[ch],
+        integration: false,
+        off,
+        answers: isAnswering(ch) ? ch : null,
+      },
+    ];
+  });
+  const rows = (integrations ?? []).filter(
+    (i) => i.kinds.includes('notify') && addedNotify(i) && !(i.name in ROUTE_NAMES),
   );
+  const added: NotifyColumn[] = rows
+    .filter((i) => i.enabled || routed.has(i.name))
+    .map((i) => ({
+      key: i.name,
+      header: i.name,
+      name: i.name,
+      integration: true,
+      off: i.enabled ? null : 'disabled: nothing is sent',
+      answers: isAnswering(i.provider) ? i.provider : null,
+    }));
+  // Names a row routes that nothing answers to yet (integrations still loading, or a row since removed).
+  const known = new Set([...builtIn, ...added].map((c) => c.key));
+  const unknown: NotifyColumn[] = [...routed]
+    .filter((n) => !known.has(n) && !(n in ROUTE_NAMES) && !rows.some((i) => i.name === n))
+    .map((n) => ({
+      key: n,
+      header: n,
+      name: n,
+      integration: true,
+      off: integrations ? 'no such integration: nothing is sent' : null,
+      answers: null,
+    }));
+  return [...builtIn, ...added, ...unknown];
 }
 
-const AP = 'notifications.allow_approvals';
-const CHANNEL_NAMES = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy', slack: 'Slack' } as const;
-type Follow = 'follow' | 'on' | 'off';
+const APPROVALS = 'notifications.approvals';
 
 /** Warning shown while any channel may answer approvals (decision 66, task 488). */
 export const APPROVALS_WARNING =
   'Anyone who controls an allowed channel — a hijacked Telegram account, someone reading your ntfy topic, an ' +
   'unlocked phone — can approve deploys, package installs and other gated actions.';
 
-/** Approvals from notifications (task 488): the global switch, per-channel overrides and the warning. */
-function ApprovalsCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
-  const all = configValue(rows, editing, AP) === true;
-  const override = (ch: keyof typeof CHANNEL_NAMES): Follow => {
-    const v = configValue(rows, editing, `${AP}_channels.${ch}`);
-    return v === true ? 'on' : v === false ? 'off' : 'follow';
+/**
+ * The notification table (VM-1734): rows = events, columns = connected channels, a checkbox per cell
+ * (`notifications.routes.<event>`), and per answering column the owner-only "approve from here" flag
+ * (`notifications.approvals.<channel>`). Per-event cards on phones.
+ */
+function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
+  const phone = useMediaQuery(PHONE_QUERY);
+  const integrations = useIntegrations().data;
+  const routeOf = (e: string) =>
+    (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [];
+  const routed = new Set(NOTIFY_EVENTS.flatMap((e) => routeOf(e)));
+  const shown = notifyColumns(integrations, routed);
+  const toggle = (e: NotifyEvent, col: NotifyColumn, on: boolean) => {
+    const value = routeOf(e);
+    stageValue(
+      rows,
+      editing,
+      `notifications.routes.${e}`,
+      on ? value.filter((c) => c !== col.key) : [...value, col.key],
+    );
   };
-  const allowed = (Object.keys(CHANNEL_NAMES) as (keyof typeof CHANNEL_NAMES)[]).filter((ch) => {
-    const o = override(ch);
-    return o === 'on' || (o === 'follow' && all);
-  });
+  const approves = (ch: AnsweringChannel) => configValue(rows, editing, `${APPROVALS}.${ch}`) === true;
+  const setApproves = (ch: AnsweringChannel, on: boolean) => stageValue(rows, editing, `${APPROVALS}.${ch}`, on);
+  // Columns with their own flag; added integrations follow their provider's.
+  // The column holding a flag's checkbox: the channel's own column, else the first added integration that follows it
+  // (a second ntfy server while the built-in ntfy is not set up); the others say whose flag they follow.
+  const holder = (flag: AnsweringChannel) =>
+    shown.find((c) => !c.integration && c.answers === flag) ?? shown.find((c) => c.answers === flag);
+  const flagged = shown.filter((c) => c.answers !== null && holder(c.answers) === c);
+  const allowed = shown.filter((c) => c.answers !== null && c.off === null && approves(c.answers));
+  const cell = (e: NotifyEvent, col: NotifyColumn) => {
+    const on = routeOf(e).includes(col.key);
+    return (
+      <input
+        type="checkbox"
+        className="size-4 accent-[var(--ac)]"
+        checked={on}
+        aria-label={`${NOTIFY_LABELS[e].label}: ${col.name}`}
+        onChange={() => toggle(e, col, on)}
+      />
+    );
+  };
+  const headerTitle = (col: NotifyColumn) =>
+    col.integration
+      ? `Integration ${col.name}${col.off ? ` (${col.off})` : ''}`
+      : col.off
+        ? `${col.header} (${col.off})`
+        : undefined;
+  const approvalCell = (col: NotifyColumn) =>
+    col.answers === null ? (
+      <span className="text-tx3" title="No answer buttons in this channel">
+        —
+      </span>
+    ) : holder(col.answers) !== col ? (
+      <span className="text-[11px] text-tx3" title={`Follows ${ROUTE_HEADERS[col.answers]}`}>
+        {`as ${ROUTE_HEADERS[col.answers]}`}
+      </span>
+    ) : (
+      <input
+        type="checkbox"
+        className="size-4 accent-[var(--ac)]"
+        checked={approves(col.answers)}
+        aria-label={`Approve from ${ROUTE_HEADERS[col.answers]}`}
+        title={
+          col.integration
+            ? `The ${ROUTE_HEADERS[col.answers]} flag: every ${ROUTE_HEADERS[col.answers]} integration follows it`
+            : undefined
+        }
+        onChange={(ev) => setApproves(col.answers!, ev.target.checked)}
+      />
+    );
   return (
     <Card>
-      <CardHeader title="Approvals from notifications" />
-      <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">
-        <div className="flex items-center justify-between gap-3">
-          <span>
-            <span className="block">Approve or reject from a notification</span>
-            <span className="block text-[12px] text-tx3">
-              approval items get their buttons in every allowed channel; each button works once
-            </span>
-          </span>
-          <Toggle
-            label="Approve or reject from a notification"
-            on={all}
-            onChange={(on) => stageValue(rows, editing, AP, on)}
-          />
-        </div>
-        <div className="flex flex-col divide-y divide-bd rounded-md border border-bd">
-          {(Object.keys(CHANNEL_NAMES) as (keyof typeof CHANNEL_NAMES)[]).map((ch) => (
-            <div key={ch} className="flex items-center justify-between gap-3 px-3 py-2">
-              <span>{CHANNEL_NAMES[ch]}</span>
-              <Segmented
-                label={`Approvals from ${CHANNEL_NAMES[ch]}`}
-                options={['follow', 'on', 'off'] as const}
-                labels={{ follow: all ? 'Default (on)' : 'Default (off)', on: 'On', off: 'Off' }}
-                value={override(ch)}
-                onChange={(v) => stageValue(rows, editing, `${AP}_channels.${ch}`, v === 'follow' ? null : v === 'on')}
-              />
-            </div>
+      <CardHeader title="What notifies, where" />
+      {routed.size === 0 ? (
+        <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
+          No event is ticked for any channel, so nothing is sent.
+        </p>
+      ) : null}
+      {phone ? (
+        <ul className="flex flex-col divide-y divide-bd" aria-label="Notification routing">
+          {NOTIFY_EVENTS.map((e) => (
+            <li key={e} className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event={e}>
+              <span>
+                <span className="block font-[600]">{NOTIFY_LABELS[e].label}</span>
+                <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+              </span>
+              <span className="flex min-w-0 flex-wrap gap-x-4">
+                {shown.map((col) => (
+                  <label key={col.key} className="flex min-h-11 min-w-0 items-center gap-2" title={headerTitle(col)}>
+                    {cell(e, col)}
+                    <span
+                      className={`truncate ${col.integration ? 'max-w-[160px] font-mono text-[12px]' : ''} ${col.off ? 'line-through' : ''}`}
+                    >
+                      {col.header}
+                    </span>
+                  </label>
+                ))}
+              </span>
+            </li>
           ))}
-        </div>
+          {flagged.length ? (
+            <li className="flex min-w-0 flex-col gap-1.5 px-4 py-3 text-[13px]" data-event="approvals">
+              <span>
+                <span className="block font-[600]">Approve from here</span>
+                <span className="block text-[12px] text-tx3">
+                  approval items get Approve/Reject buttons in this channel · owner only
+                </span>
+              </span>
+              <span className="flex min-w-0 flex-wrap gap-x-4">
+                {flagged.map((col) => (
+                  <label key={col.key} className="flex min-h-11 items-center gap-2">
+                    {approvalCell(col)}
+                    <span className={col.off ? 'line-through' : ''}>{col.header}</span>
+                  </label>
+                ))}
+              </span>
+            </li>
+          ) : null}
+        </ul>
+      ) : (
+        <ScrollX hint="Swipe the table for more channels">
+          <table className="w-full text-left text-[13px]" aria-label="Notification routing">
+            <thead className="text-[12px] text-tx3">
+              <tr className="border-b border-bd">
+                <th className="px-4 py-2 font-normal">Event</th>
+                {shown.map((col) => (
+                  <th
+                    key={col.key}
+                    title={headerTitle(col)}
+                    className={`px-2 py-2 text-center font-normal ${shown.length > 5 ? 'w-[72px]' : 'w-[84px]'}`}
+                  >
+                    {/* An integration's own name, cut to the column (whole name in the title). */}
+                    <span
+                      className={`block truncate ${col.integration ? 'mx-auto max-w-[96px] font-mono text-[11px]' : ''} ${col.off ? 'line-through' : ''}`}
+                    >
+                      {col.header}
+                    </span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-bd">
+              {NOTIFY_EVENTS.map((e) => (
+                <tr key={e}>
+                  <td className="px-4 py-2">
+                    <span className="block">{NOTIFY_LABELS[e].label}</span>
+                    <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+                  </td>
+                  {shown.map((col) => (
+                    <td key={col.key} className="px-2 py-2 text-center">
+                      <label className="inline-flex items-center justify-center">{cell(e, col)}</label>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot className="border-t-2 border-bd">
+              <tr>
+                <th scope="row" className="px-4 py-2 text-left font-normal">
+                  <span className="block">Approve from here</span>
+                  <span className="block text-[12px] text-tx3">
+                    approval items get Approve/Reject buttons in this channel · owner only
+                  </span>
+                </th>
+                {shown.map((col) => (
+                  <td key={col.key} className="px-2 py-2 text-center">
+                    <label className="inline-flex items-center justify-center">{approvalCell(col)}</label>
+                  </td>
+                ))}
+              </tr>
+            </tfoot>
+          </table>
+        </ScrollX>
+      )}
+      <div className="flex flex-col gap-2 border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
         {allowed.length ? (
           <p
             role="note"
-            className="max-w-[calc(72ch+1.5rem)] rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-[12px] text-yellow"
+            className="max-w-[calc(72ch+1.5rem)] rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-yellow"
           >
-            {`${allowed.map((ch) => CHANNEL_NAMES[ch]).join(', ')} can answer approvals. ${APPROVALS_WARNING}`}
+            {`${allowed.map((c) => c.header).join(', ')} can answer approvals. ${APPROVALS_WARNING}`}
           </p>
         ) : (
-          <p className="text-[12px] text-tx3">
-            Approvals are answered in VibeMachine only; notifications link to them.
-          </p>
+          <p>Approvals are answered in VibeMachine only; notifications link to them.</p>
         )}
+        <p className="max-w-[72ch]">
+          A channel is on where a row ticks it. Each notification opens what it is about. Quiet hours and the morning
+          digest are in the Schedule block under General. A channel connected under Integrations › Notifications (a
+          built-in one, or another notify integration by its name) gets a column here.
+        </p>
       </div>
     </Card>
   );
@@ -501,8 +615,9 @@ export function channelIntegration<I extends Pick<Integration, 'name' | 'provide
 }
 
 /**
- * The built-in channels (VM-1693): each one's switch (`notifications.channels`), whether its integration is set up
- * (server, credentials and destination live on the integration below; Add creates it) and a test message.
+ * The built-in channels (VM-1693): whether each one's integration is set up (server, credentials and destination live
+ * on the integration below; Add creates it), how many events the notification table sends to it (VM-1734: a channel is
+ * on where the table ticks it) and a test message.
  */
 function BuiltinChannelsCard({
   rows,
@@ -514,31 +629,30 @@ function BuiltinChannelsCard({
   onAdd?: (() => void) | undefined;
 }) {
   const integrations = useIntegrations();
-  const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
-  const pending = editing.pending.has('notifications.channels');
+  const events = (name: string) =>
+    NOTIFY_EVENTS.filter((e) =>
+      ((configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? []).includes(name),
+    ).length;
+  const pending = [...editing.pending.keys()].some((k) => k.startsWith('notifications.routes'));
   return (
     <Card>
       <CardHeader title="Channels" />
       <p className="max-w-[72ch] px-4 pt-3 text-[12px] text-tx3">
         Each channel sends through its integration (server, credentials and where it posts are edited on its card
-        below). Switch a channel on here; routing decides which events it gets.
+        below). Which events it gets is ticked in{' '}
+        <Link to="/settings/notifications" className="text-blue hover:underline">
+          Settings › Notifications
+        </Link>
+        .
       </p>
       <ul className="flex flex-col divide-y divide-bd px-4 py-1" aria-label="Built-in channels">
         {BUILTIN_CHANNELS.map((c) => (
           <BuiltinChannelRow
             key={c.name}
             channel={c}
-            on={channels.includes(c.name)}
+            events={events(c.name)}
             integration={integrations.data ? (channelIntegration(integrations.data, c.name) ?? null) : undefined}
             pending={pending}
-            onToggle={(on) =>
-              stageValue(
-                rows,
-                editing,
-                'notifications.channels',
-                on ? [...channels, c.name] : channels.filter((x) => x !== c.name),
-              )
-            }
             onAdd={onAdd}
           />
         ))}
@@ -549,18 +663,17 @@ function BuiltinChannelsCard({
 
 function BuiltinChannelRow({
   channel,
-  on,
+  events,
   integration,
   pending,
-  onToggle,
   onAdd,
 }: {
   channel: (typeof BUILTIN_CHANNELS)[number];
-  on: boolean;
+  /** How many events the notification table sends to it. */
+  events: number;
   /** The channel's integration; null = none yet; undefined = still loading. */
   integration: Pick<Integration, 'id' | 'name'> | null | undefined;
   pending: boolean;
-  onToggle: (on: boolean) => void;
   onAdd?: (() => void) | undefined;
 }) {
   const run = useMutation({
@@ -569,15 +682,12 @@ function BuiltinChannelRow({
   return (
     <li className="flex min-w-0 flex-col gap-1 py-2.5" data-channel={channel.name}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <label className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
-          <input
-            type="checkbox"
-            className="size-4 accent-[var(--ac)]"
-            checked={on}
-            onChange={(e) => onToggle(e.target.checked)}
-          />
-          {channel.label}
-        </label>
+        <span className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
+          <span className="font-[600]">{channel.label}</span>
+          <span className="text-[12px] text-tx3">
+            {events ? `${events} event${events === 1 ? '' : 's'}` : 'no events ticked'}
+          </span>
+        </span>
         {integration === undefined ? null : integration ? (
           <a href={`#integration-${integration.id}`} className="text-[12px] text-blue hover:underline">
             {`via ${integration.name}`}
@@ -587,7 +697,7 @@ function BuiltinChannelRow({
             <Pill tone="yellow">not set up</Pill>
             {onAdd ? (
               <button type="button" className="text-blue hover:underline" onClick={onAdd}>
-                {`Add a ${channel.label} integration`}
+                {`Add ${withArticle(channel.label)} integration`}
               </button>
             ) : null}
           </span>
@@ -614,8 +724,8 @@ function BuiltinChannelRow({
 }
 
 /**
- * Settings › Notifications (task VM-1038): global behaviour only — routing, approvals from notifications and the link
- * target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
+ * Settings › Notifications (task VM-1038, VM-1734): global behaviour only — the notification table (routing and
+ * approvals per channel) and the link target. The channels themselves (web push devices, Telegram, ntfy, Discord) are under Integrations › Notifications.
  */
 export function NotificationsSettings({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   return (
@@ -626,11 +736,11 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
           <Link to="/integrations/notifications" className="text-blue hover:underline">
             Integrations › Notifications
           </Link>
-          . Here: which events go to which channel, approvals from notifications and the link they open.
+          . Here: one table of which events go to which channel, where approvals may be answered, and the link
+          notifications open.
         </p>
       </Card>
-      <RoutingCard rows={rows} editing={editing} />
-      <ApprovalsCard rows={rows} editing={editing} />
+      <NotificationTableCard rows={rows} editing={editing} />
       <LinksCard rows={rows} editing={editing} />
     </div>
   );

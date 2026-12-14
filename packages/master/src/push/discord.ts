@@ -33,11 +33,11 @@ export class DiscordChannel {
     this.adapter = deps.adapter?.facets?.notify ? deps.adapter : new DiscordIntegrationAdapter();
   }
 
-  /** The secret's value and the channel id while the channel is on (`discord` in channels, the secret readable). */
+  /** The secret's value and the channel id while the channel is set up (its integration enabled, the secret readable). */
   configured(): { secret: string; channelId: string | null; uiUrl: string | null } | null {
     const n = notificationSettings(this.deps.repos);
     const d = channelSettings(this.deps.repos, 'discord');
-    if (!n.channels.includes('discord') || !d.secret) return null;
+    if (!d.secret) return null;
     if (!this.deps.vault?.get(d.secret)) return null;
     let secret: string;
     try {

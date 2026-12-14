@@ -7,7 +7,7 @@
  * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
  *
  * Untrusted input (task VM-856): a run that worked on an untrusted task (external content, VM-844) or read untrusted
- * integration results (`vibem forge`, issue and pull request text) is not merged on its own. Its branches are held, a
+ * integration results (`vibem pr`, `vibem issue`: issue and pull request text) is not merged on its own. Its branches are held, a
  * **hold task** (type `merge`, backlog, untrusted: no run picks it) names them and the run's review tasks depend on it,
  * and an owner-only approval (gate {@link MERGE_HOLD_GATE}) shows the diff summary, the test and gate results of the
  * handoffs and the untrusted sources. **Merge** merges the held branches (the secret scan still runs); **Decline**
@@ -53,6 +53,8 @@ export const MERGE_RULES_PROMPT = 'merge-rules';
 export const MERGE_RULES_DEFAULT = `# Merge rules of this project
 - Keep the intent of both sides; when two changes do the same thing, keep the newer, more complete one.
 - Generated files (lockfiles, snapshots, built assets): take the target branch's version, then regenerate them.
+- A generated file the target branch no longer tracks (ignored there, e.g. a generated reference doc): remove it from
+  the index (\`git rm --cached <file>\`) instead of merging it.
 - Never drop tests from either side; run the tests covering every file that had a conflict.
 - Edit these rules (\`vibem prompt edit ${MERGE_RULES_PROMPT}\`) when you learn something that would have made this
   merge easier.

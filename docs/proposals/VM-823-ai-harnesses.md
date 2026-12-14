@@ -1,5 +1,8 @@
 # VM-823 — Which harness runs Gemini, OpenRouter and local Ollama models
 
+**Status:** Gemini, OpenRouter and the opencode harness were removed in VM-1726 (owner decision 2026-12-13); the
+Ollama part still applies (Ollama runs on Claude Code). Kept as a record.
+
 Research run `01M94X575XEHP2XDGPEN43E414`, 2026-12-06. Task: VM-823 (M14, P2, owner request 2026-12-06), spec
 basis VM-816 (SPEC §17.44, commit `bfdf9f81`). Probes and recordings: [`docs/research/vm-823/`](../research/vm-823/)
 (fake providers [`fake-anthropic.mjs`](../research/vm-823/fake-anthropic.mjs) and

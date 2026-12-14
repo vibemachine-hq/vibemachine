@@ -9,12 +9,16 @@ import { PipelineEditor } from './PipelineEditor.js';
 
 const P = '01JPROJ0000000000000000001';
 
-function render(draft: Draft, typical: { tokens: number; runs: number } | null = null): string {
+function render(
+  draft: Draft,
+  typical: { tokens: number; runs: number } | null = null,
+  invalid?: ReadonlySet<string>,
+): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
   client.setQueryData(['pipelines', 'typical-usage', P, 'test'], typical ? { mode: 'test', ...typical } : null);
   return renderToString(
     <QueryClientProvider client={client}>
-      <PipelineEditor draft={draft} onChange={() => undefined} projectId={P} />
+      <PipelineEditor draft={draft} onChange={() => undefined} projectId={P} invalid={invalid} />
     </QueryClientProvider>,
   );
 }
@@ -54,6 +58,12 @@ describe('pipeline editor steps (VM-1192)', () => {
     expect(t).toContain('An agent check starts a run of this project');
     expect(html).toContain('aria-label="Instruction"');
     expect(html).not.toContain('>chat<');
+    expect(t).toContain('Starts a test run.');
+    // Research is a task type of dev runs (VM-1905): a research step's run is a dev run with its rules.
+    const research = text(
+      render({ ...d, steps: [{ ...agent, target: { agent: { ...agent.target.agent!, mode: 'research' } } }] }),
+    );
+    expect(research).toContain('Starts a dev run that follows the research task rules');
     // Choices: the vars not taken yet (URL already is).
     expect(t).toContain('+ TAG');
     expect(t).not.toContain('+ URL');
@@ -116,5 +126,40 @@ describe('pipeline editor wording (VM-1252)', () => {
     expect(html).toContain('every Monday at 09:00');
     expect(html).toContain('your own Run counts as approval');
     expect(html).not.toContain('Each run waits for your approval');
+  });
+});
+
+describe('fields a failed save named (VM-1820)', () => {
+  it('are marked invalid; the others are not', () => {
+    const d = blankDraft(false);
+    d.steps = [{ name: 'deploy', target: { ssh: { user: 'deploy' } } } as PipelineStep];
+    const html = render(d, null, new Set(['name', 'steps.0.target.ssh.host']));
+    expect(html).toMatch(/<input aria-label="Name" aria-invalid="true"/);
+    expect(html).toMatch(/<input aria-label="Host" aria-invalid="true"/);
+    expect(html).not.toMatch(/aria-label="User" aria-invalid/);
+    expect(html).not.toMatch(/aria-label="Step name" aria-invalid/);
+    expect(render(d)).not.toContain('aria-invalid');
+  });
+});
+
+describe('ci trigger (VM-1845)', () => {
+  it('offers the workflow, branch and conclusion; global pipelines do not offer it', () => {
+    const d = blankDraft(false);
+    d.triggers = [{ type: 'ci', workflow: 'nightly.yml', branch: 'develop', conclusion: 'success' }];
+    const html = render(d);
+    expect(html).toContain('<option value="ci" selected="">CI run finished</option>');
+    expect(html).toMatch(/aria-label="Trigger 1 workflow"[^>]* value="nightly.yml"/);
+    expect(html).toMatch(/aria-label="Trigger 1 branch"[^>]* value="develop"/);
+    expect(html).toMatch(/aria-label="Trigger 1 conclusion"/);
+    expect(html).toContain('<option value="success" selected="">success</option>');
+    const global = blankDraft(true);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, enabled: false } } });
+    const g = renderToString(
+      <QueryClientProvider client={client}>
+        <PipelineEditor draft={global} onChange={() => undefined} projectId={null} />
+      </QueryClientProvider>,
+    );
+    expect(g).toContain('>Webhook</option>');
+    expect(g).not.toContain('CI run finished');
   });
 });

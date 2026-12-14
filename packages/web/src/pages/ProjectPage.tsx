@@ -12,6 +12,7 @@ import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
+import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
 import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
@@ -46,6 +47,8 @@ import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { SectionExtraSlot, type SectionExtra } from './sectionExtra.js';
 import { useProjectStatusStrip } from './ProjectStatus.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
+import { ProjectPhaseLine } from '../ui/phase.js';
+import { ProjectPaceLine } from '../ui/limitPace.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
@@ -155,7 +158,7 @@ export function taskPageRef(rest: string): string | null {
   return head === 'tasks' && ref ? decodeURIComponent(ref) : null;
 }
 
-/** Run now ▾ items (VM-956: every mode, research and design too). */
+/** Run now ▾ items (VM-956): auto and the work modes (research and design are task types of dev runs, VM-1841). */
 export const RUN_MODES = START_MODES;
 
 // Moved to ui/projects (VM-707: the shell reads the same query); re-exported for the pages and tests that import it.
@@ -252,6 +255,8 @@ function ProjectView({
   useEffect(() => recordRecentProject(project.id), [project.id]);
   // Phones (VM-1632): a section's own rows in the Section sheet (the Controller's conversations).
   const [sectionExtra, setSectionExtra] = useState<SectionExtra | null>(null);
+  // Another section fades in (VM-1776): what follows the marker is the section's content.
+  const fadeMark = useSwitchFade<HTMLSpanElement>(current.key);
   return (
     <SectionExtraSlot.Provider value={setSectionExtra}>
       <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
@@ -264,8 +269,9 @@ function ProjectView({
           // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
           compact={tab.path === 'runs' && !!runId}
           nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
+          notice={<MovedToast />}
         />
-        <MovedToast />
+        <span ref={fadeMark} hidden />
         {tab.path === 'board' ? (
           taskPageRef(rest) ? (
             <TaskPage project={project} taskRef={taskPageRef(rest)!} />
@@ -431,7 +437,15 @@ function ControllerTab({ project }: { project: Project }) {
 
 const TAB_CLASS =
   'relative shrink-0 px-1.5 py-2.5 text-[13px] whitespace-nowrap max-md:flex max-md:min-h-11 max-md:items-center max-md:px-3';
-const TAB_UNDERLINE = <span className="absolute inset-x-1.5 -bottom-px h-0.5 rounded bg-ac" aria-hidden="true" />;
+/** The active tab's underline; one at a time, it slides from the previous tab on a switch (VM-1776). */
+const tabUnderline = (ref: React.Ref<HTMLSpanElement>) => (
+  <span
+    ref={ref}
+    data-tab-underline=""
+    className="absolute inset-x-1.5 -bottom-px h-0.5 rounded bg-ac"
+    aria-hidden="true"
+  />
+);
 
 /**
  * The project's tab bar. Workshops (VM-712) show DESIGN's six tabs and a "More" toggle that opens a second row with
@@ -457,6 +471,21 @@ function ProjectTabsNav({
   }, [current.more]);
   // The More row scrolls sideways on phones too: its active tab stays in view like the main row's (VM-1144, VM-353).
   const moreRef = useActiveInView<HTMLElement>(`${current.key}|${moreOpen}`);
+  // The underline moves to the new tab (VM-1776): measured in the row's content, slid from the last tab's box.
+  const line = useRef<HTMLSpanElement>(null);
+  const lineBox = useRef<IndicatorBox | null>(null);
+  useLayoutEffect(() => {
+    const el = line.current;
+    const row = el?.closest('nav');
+    if (!el || !row) {
+      lineBox.current = null;
+      return;
+    }
+    slideIndicator(el, lineBox.current, row);
+    lineBox.current = indicatorBox(el, row);
+  }, [current.key]);
+  // Another section opens at the top (VM-1776).
+  const switchTo = (t: ProjectTabItem) => (t.key === current.key ? undefined : resetMainScroll);
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   // Plain links with our own aria-current: NavLink drops it unless the URL matches its route, so the default tab at
   // the bare project URL was never marked current.
@@ -495,11 +524,12 @@ function ProjectTabsNav({
             key={t.key}
             to={`${base}/${t.to}`}
             aria-current={t.key === current.key ? 'page' : undefined}
+            onClick={switchTo(t)}
             className={`${TAB_CLASS} ${t.key === current.key ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'}`}
           >
             {t.label}
             {extras(t)}
-            {t.key === current.key && TAB_UNDERLINE}
+            {t.key === current.key && tabUnderline(line)}
           </Link>
         ))}
         {more.length ? (
@@ -516,7 +546,7 @@ function ProjectTabsNav({
           >
             {current.more && !moreOpen ? current.label : 'More'}
             <ChevronDown size={14} aria-hidden="true" className={moreOpen ? 'rotate-180' : ''} />
-            {current.more && TAB_UNDERLINE}
+            {current.more && tabUnderline(line)}
           </button>
         ) : null}
       </nav>
@@ -532,6 +562,7 @@ function ProjectTabsNav({
               key={t.key}
               to={`${base}/${t.to}`}
               aria-current={t.key === current.key ? 'page' : undefined}
+              onClick={switchTo(t)}
               className={`inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-[12px] whitespace-nowrap max-md:h-10 ${
                 t.key === current.key ? 'border-tx3 bg-s3 font-semibold text-tx' : 'border-bd text-tx2 hover:bg-s2'
               }`}
@@ -559,6 +590,7 @@ function ProjectHeader({
   current,
   rest,
   nav,
+  notice,
   compact = false,
   sectionExtra = null,
 }: {
@@ -567,6 +599,11 @@ function ProjectHeader({
   current: ProjectTabItem;
   rest: string;
   nav: ReactNode;
+  /**
+   * The one-time "moved" notice after an old tab URL (VM-1816): in the sticky head on desktop, sticky at the top of
+   * main on phones — the Controller tab jumps its transcript to the end on open, which scrolled it out of view.
+   */
+  notice?: ReactNode;
   sectionExtra?: SectionExtra | null;
   /**
    * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
@@ -728,6 +765,8 @@ function ProjectHeader({
       ) : compact && !phone ? null : (
         <ProjectSchedulerLine projectId={project.id} />
       )}
+      {/* The work cycle phase in direct mode (VM-1787); left out of the compact run page header like the line above. */}
+      {compact && !phone ? null : <ProjectPhaseLine projectId={project.id} />}
       <DrainingLine projectId={project.id} />
       <PendingPausePoints projectId={project.id} />
     </>
@@ -804,6 +843,8 @@ function ProjectHeader({
               {scheduler}
             </div>
           ) : null}
+          {/* VM-1834: with the status strip the pace line is its limits item (a row here scrolled under the strip). */}
+          {!workshop && !editing && !inStrip ? <ProjectPaceLine projectId={project.id} /> : null}
           {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
           {forceRun ? (
             <StartAnyway
@@ -818,6 +859,7 @@ function ProjectHeader({
             <ProjectFullAccess projectId={project.id} />
           </div>
         </div>
+        {notice}
         {choose ? (
           <StartRunDialog
             project={project}
@@ -848,6 +890,9 @@ function ProjectHeader({
           {actions}
         </div>
         {scheduler}
+        {/* How long the subscription accounts last at this pace (VM-1810); not in the run page's compact header, like the
+            scheduler line: the transcript needs the height at 1280×800 (VM-1235, VM-1870). */}
+        {workshop || compact ? null : <ProjectPaceLine projectId={project.id} />}
       </header>
       {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
       {forceRun ? (
@@ -858,6 +903,7 @@ function ProjectHeader({
         />
       ) : null}
       <SecretNeedsBanner project={project} />
+      {notice}
       {nav}
     </div>
   );
@@ -1262,7 +1308,7 @@ function CyclePill({ projectId }: { projectId: string }) {
   const shown = c?.filling ?? c?.testing ?? null;
   if (!c || !shown) return null;
   const describe = (v: NonNullable<typeof shown>) =>
-    `cycle ${v.seq} ${v.state}: ${v.tasks.total} of ${v.size} tasks (${v.tasks.in_progress} in progress, ` +
+    `cycle ${v.seq} ${v.state}: ${v.tasks.total}${v.size > 0 ? ` of ${v.size}` : ''} tasks (${v.tasks.in_progress} in progress, ` +
     `${v.tasks.review} in review, ${v.tasks.verified} verified)${v.closed_by ? `, closed early: ${v.closed_by}` : ''}`;
   const title = [c.filling, c.testing]
     .filter((v) => v !== null)
@@ -1272,7 +1318,8 @@ function CyclePill({ projectId }: { projectId: string }) {
   return (
     <span title={title} data-testid="cycle-pill">
       <Pill tone={testing ? 'blue' : 'gray'} mono>
-        cycle {shown.seq} · {shown.tasks.total}/{shown.size}
+        cycle {shown.seq} · {shown.tasks.total}
+        {shown.size > 0 ? `/${shown.size}` : ''}
         {testing && c.filling ? ` · cycle ${c.testing!.seq} testing` : testing ? ' testing' : ''}
       </Pill>
     </span>

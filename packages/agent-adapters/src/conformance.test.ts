@@ -112,26 +112,6 @@ describe('checkConformance: drift', () => {
     ]);
   });
 
-  it('opencode (VM-1153): a renamed token field, a retyped retry delay and a new event type', () => {
-    let text = fixture('opencode', 'recorded-tool-call.jsonl');
-    text = mutate(text, 'step_finish', (ev) => {
-      const tokens = (ev.part as { tokens: Record<string, unknown> }).tokens;
-      tokens.prompt = tokens.input;
-      delete tokens.input;
-    });
-    text += `\n${JSON.stringify({ type: 'reasoning', timestamp: 1, sessionID: 's', part: {} })}`;
-    const retry = mutate(fixture('opencode', 'recorded-429.jsonl'), 'retry', (ev) => {
-      (ev.error as Record<string, unknown>).retryAfterMs = '3600000';
-    });
-    const report = checkConformance('opencode', `${text}\n${retry}`);
-    expect(report.ok).toBe(false);
-    expect(formatDrift(report.drift)).toEqual([
-      'missing part.tokens.input (number) in step_finish (line 3)',
-      'unknown event type "reasoning" (line 8)',
-      'error.retryAfterMs is string, expected number, in retry (line 10)',
-    ]);
-  });
-
   it('non-JSON lines are ignored like the adapters ignore them; broken JSON objects are malformed', () => {
     const report = checkConformance('codex', [
       'WARNING: could not create PATH aliases',

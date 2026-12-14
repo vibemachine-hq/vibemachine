@@ -135,10 +135,12 @@ export function MovedToast() {
     }
   }, [moved]);
   if (!shown) return null;
+  // Desktop shows it in the sticky project head; phones keep it sticky at the top of main (the bar is outside it), on
+  // an opaque layer above the chat's toolbar (VM-1816): the Controller tab jumps its transcript to the end on open.
   return (
     <div
       role="status"
-      className="flex items-start gap-2.5 rounded-lg border border-blue/40 bg-blue/10 px-3 py-2.5 text-[13px] text-tx"
+      className="flex items-start gap-2.5 rounded-lg border border-blue/40 px-3 py-2.5 text-[13px] text-tx max-md:sticky max-md:top-0 max-md:z-[16] bg-[color-mix(in_oklab,var(--color-blue)_10%,var(--color-bg))]"
     >
       <Info size={16} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <p className="min-w-0 flex-1">{shown.text}</p>

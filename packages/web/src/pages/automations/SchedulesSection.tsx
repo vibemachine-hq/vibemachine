@@ -94,7 +94,8 @@ function useOwnerTimeZone(): string {
     },
     staleTime: 60_000,
   });
-  return q.data ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC';
+  // An unset owner timezone is UTC (VM-1736), as the master reads it.
+  return q.data ?? 'UTC';
 }
 
 const when = (iso: string, tz: string) =>
@@ -156,6 +157,16 @@ export function SchedulesSection({ project }: { project: Project | null }) {
           </>
         )
       }
+      dialog={
+        editing ? (
+          <ScheduleDialog
+            project={project}
+            schedule={editing === 'new' ? null : editing}
+            tz={tz}
+            onClose={() => setEditing(null)}
+          />
+        ) : null
+      }
     >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
@@ -174,14 +185,6 @@ export function SchedulesSection({ project }: { project: Project | null }) {
           ))}
         </AutomationRows>
       )}
-      {editing ? (
-        <ScheduleDialog
-          project={project}
-          schedule={editing === 'new' ? null : editing}
-          tz={tz}
-          onClose={() => setEditing(null)}
-        />
-      ) : null}
     </AutomationSection>
   );
 }
@@ -517,7 +520,7 @@ function ScheduleDialog({
           </>
         ) : kind === 'integration_smoke' ? (
           <p className="text-tx3">
-            The master checks each cloud provider (GitHub, GitLab, Slack, Gemini, …) with one read-only call, using the
+            The master checks each cloud provider (GitHub, GitLab, Slack, …) with one read-only call, using the
             test-account tokens stored as <span className="font-mono">SMOKE_*</span> secrets. Providers without tokens
             are skipped and listed in one owner check; failures raise a health item.
           </p>

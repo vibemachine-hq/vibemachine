@@ -31,6 +31,7 @@ import {
   type ProtectBranchesInput,
   type ReadFileInput,
   type RepoFile,
+  type RepoRuleset,
   type RemoteRepo,
   type RepoAccess,
   type ScopedToken,
@@ -376,6 +377,16 @@ export class FakeGitProvider implements GitProvider {
     return this.annotations.get(checkRunId) ?? [];
   }
 
+  /** Rulesets by repo name (VM-1769), each with the branches it applies to (absent: every branch). */
+  readonly rulesetList = new Map<string, (RepoRuleset & { branches?: string[] })[]>();
+
+  async rulesets(repo: string, opts: { branch?: string } = {}): Promise<RepoRuleset[]> {
+    this.guard(`rulesets:${repo}`);
+    return (this.rulesetList.get(repo) ?? [])
+      .filter((r) => !opts.branch || !r.branches || r.branches.includes(opts.branch))
+      .map(({ branches: _b, ...r }) => r);
+  }
+
   async ciJobs(repo: string, runId: string): Promise<CiJobInfo[]> {
     this.guard(`ciJobs:${repo}:${runId}`);
     return this.ciJobList.get(runId) ?? [];
@@ -461,6 +472,14 @@ export class FakeGitProvider implements GitProvider {
     if (opts.history) this.historyReads.push(`${repo}:${ref}`);
     const sha = this.commitOf(repo, ref);
     return sha ? { sha, checks: this.checks.get(`${repo}:${sha}`) ?? [] } : null;
+  }
+
+  async tagsAt(repo: string, sha: string): Promise<string[]> {
+    this.guard(`tagsAt:${repo}:${sha}`);
+    return [...this.tags.entries()]
+      .filter(([k, v]) => k.startsWith(`${repo}:`) && v === sha)
+      .map(([k]) => k.slice(repo.length + 1))
+      .sort();
   }
 
   async tagSha(repo: string, name: string): Promise<string | null> {

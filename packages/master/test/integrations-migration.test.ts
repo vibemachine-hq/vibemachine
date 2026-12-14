@@ -10,7 +10,6 @@ import {
   ExtensionRegistry,
   NoGitProvider,
   NOTIFICATION_CHANNELS,
-  openrouterRouting,
   type GitProvider,
   type Integration,
   type JsonObject,
@@ -258,7 +257,6 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
   let ids: ReturnType<typeof seedLegacy>;
   const tok: Record<string, string> = {};
   const modelCalls: string[] = [];
-  let orKey: Record<string, unknown> = {};
 
   beforeEach(async () => {
     modelCalls.length = 0;
@@ -283,32 +281,6 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
         },
       }),
     );
-    // The gemini adapter likewise (VM-1155): the Gemini API's model list, faked.
-    registry.registerBuiltin(
-      'adapter',
-      new AccountIntegrationAdapter('gemini', {
-        account: (id) => db.repos.accounts.get(id),
-        fetch: async (url, init) => {
-          modelCalls.push(url);
-          const ok = init.headers['x-goog-api-key'] === 'value-of-gemini_key';
-          return { ok, status: ok ? 200 : 400 };
-        },
-      }),
-    );
-    // The openrouter adapter (VM-1313): the key's record with credits, faked; credits go to the account service.
-    const accounts = new AccountService({ db, repos: db.repos });
-    registry.registerBuiltin(
-      'adapter',
-      new AccountIntegrationAdapter('openrouter', {
-        account: (id) => db.repos.accounts.get(id),
-        credits: (id, c) => accounts.recordCredits(id, c),
-        fetch: async (url, init) => {
-          modelCalls.push(url);
-          const ok = init.headers.authorization === 'Bearer value-of-or_key';
-          return { ok, status: ok ? 200 : 401, json: async () => ({ data: orKey }) };
-        },
-      }),
-    );
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
       logger: pino({ level: 'silent' }),
@@ -318,7 +290,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
     await app.ready();
     await tick();
-    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY', 'GEMINI_KEY', 'OR_KEY']) {
+    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY']) {
       const s = await api('POST', '/secrets', { name, value: `value-of-${name.toLowerCase()}` });
       expect(s.statusCode, s.body).toBe(201);
     }
@@ -452,152 +424,12 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await integration('key-b'))?.last_test).toMatchObject({ ok: true });
   });
 
-  it('a gemini integration (VM-1155): an API key secret ref, Test against the models API, the dev provider', async () => {
-    const sub = await api('POST', '/integrations', { name: 'gem-sub', provider: 'gemini', kinds: ['ai'] });
-    expect(sub.statusCode, sub.body).toBe(400);
-    const add = await api('POST', '/integrations', {
-      name: 'gem',
-      provider: 'gemini',
-      kinds: ['ai'],
-      auth: { method: 'token', secret: 'GEMINI_KEY' },
-    });
-    expect(add.statusCode, add.body).toBe(201);
-    expect(add.json()).toMatchObject({
-      provider: 'gemini',
-      adapter: true,
-      allowed_modes: ['chat', 'research', 'dev'],
-    });
-    // The account behind it (same id): an API key whose secret goes to gemini runs.
-    const account = db.repos.accounts.get((add.json() as Integration).id);
-    expect(account).toMatchObject({ provider: 'gemini', kind: 'api_key', secret: 'GEMINI_KEY' });
-    const test = await api('POST', '/integrations/gem/test');
-    expect(test.json()).toMatchObject({
-      ok: true,
-      identity: 'api key',
-      capabilities: [{}, { name: 'models', ok: true }],
-    });
-    expect(modelCalls).toEqual(['https://generativelanguage.googleapis.com/v1beta/models?pageSize=1']);
-    expect(test.body).not.toContain('value-of-gemini_key');
-    const dev = await api('PATCH', '/config', { modes: { dev: { provider: 'gemini', model: 'gemini-4-hydrogen' } } });
-    expect(dev.statusCode, dev.body).toBe(200);
-    // Gemini's default run modes leave out test runs.
-    expect((await api('PATCH', '/config', { modes: { test: { provider: 'gemini' } } })).statusCode).toBe(400);
-  });
-
-  it('an openrouter integration (VM-1313): API key only, Test reads credits into the account, the dev provider', async () => {
-    const sub = await api('POST', '/integrations', { name: 'or-sub', provider: 'openrouter', kinds: ['ai'] });
-    expect(sub.statusCode, sub.body).toBe(400);
-    const add = await api('POST', '/integrations', {
-      name: 'or',
-      provider: 'openrouter',
-      kinds: ['ai'],
-      auth: { method: 'token', secret: 'OR_KEY' },
-    });
-    expect(add.statusCode, add.body).toBe(201);
-    expect(add.json()).toMatchObject({
-      provider: 'openrouter',
-      adapter: true,
-      allowed_modes: ['chat', 'research', 'dev'],
-    });
-    const id = (add.json() as Integration).id;
-    expect(db.repos.accounts.get(id)).toMatchObject({ provider: 'openrouter', kind: 'api_key', secret: 'OR_KEY' });
-    orKey = { label: 'vibem', limit: 10, limit_remaining: 6, usage: 4, limit_reset: null };
-    const test = await api('POST', '/integrations/or/test');
-    expect(test.json()).toMatchObject({ ok: true, identity: 'api key · vibem' });
-    expect(modelCalls).toEqual(['https://openrouter.ai/api/v1/key']);
-    expect(test.body).not.toContain('value-of-or_key');
-    expect(db.repos.accounts.get(id)?.provider_limits?.windows).toEqual([
-      { name: 'credits', utilization: 0.4, resets_at: null, status: 'allowed', window_minutes: null },
-    ]);
-    // Used-up credits: the Test fails and the account is exhausted (no run picks it).
-    orKey = { label: 'vibem', limit: 10, limit_remaining: 0, usage: 10, limit_reset: null };
-    expect((await api('POST', '/integrations/or/test')).json()).toMatchObject({ ok: false });
-    expect(db.repos.accounts.get(id)).toMatchObject({ state: 'exhausted' });
-    const dev = await api('PATCH', '/config', {
-      modes: { dev: { provider: 'openrouter', model: 'openrouter/anthropic/claude-sonnet-5.5' } },
-    });
-    expect(dev.statusCode, dev.body).toBe(200);
-    expect((await api('PATCH', '/config', { modes: { test: { provider: 'openrouter' } } })).statusCode).toBe(400);
-  });
-
-  it('openrouter routing settings (VM-1314, VM-1316): provider_order or preset, data_collection, harness; strict', async () => {
-    const base = { provider: 'openrouter', kinds: ['ai'], auth: { method: 'token', secret: 'OR_KEY' } };
-    const refused = async (name: string, settings: Record<string, unknown>, match: RegExp) => {
-      const res = await api('POST', '/integrations', { ...base, name, settings });
-      expect(res.statusCode, res.body).toBe(400);
-      expect(res.json().error.message).toMatch(match);
-      expect(db.repos.accounts.list().some((a) => a.name === name)).toBe(false);
-    };
-    await refused('or-unknown', { provider_order: ['anthropic'], sort: 'price' }, /unrecognized key.*sort/i);
-    await refused('or-both', { provider_order: ['anthropic'], preset: 'coding' }, /exclude each other/);
-    await refused('or-dc', { data_collection: 'maybe' }, /settings\.data_collection/);
-    await refused('or-slug', { provider_order: ['Anthropic Inc'] }, /provider slug/);
-    await refused('or-list', { provider_order: 'anthropic' }, /settings\.provider_order/);
-    await refused('or-empty', { provider_order: [] }, /settings\.provider_order/);
-    await refused('or-twice', { provider_order: ['anthropic', 'anthropic'] }, /listed twice/);
-    await refused('or-preset', { preset: '@preset/coding' }, /preset slug/);
-
-    const add = await api('POST', '/integrations', {
-      ...base,
-      name: 'or-routed',
-      settings: { provider_order: ['anthropic', 'google-vertex'], data_collection: 'allow' },
-    });
-    expect(add.statusCode, add.body).toBe(201);
-    const id = (add.json() as Integration).id;
-    expect(db.repos.integrations.get(id)?.settings).toEqual({
-      account_kind: 'api_key',
-      provider_order: ['anthropic', 'google-vertex'],
-      data_collection: 'allow',
-    });
-    expect(openrouterRouting(db.repos.integrations.get(id)?.settings)).toEqual({
-      order: ['anthropic', 'google-vertex'],
-      data_collection: 'allow',
-    });
-    // The settings are replaced (the order goes when a preset comes); the account's kind stays.
-    const patch = await api('PATCH', '/integrations/or-routed', { settings: { preset: 'coding' } });
-    expect(patch.statusCode, patch.body).toBe(200);
-    expect(db.repos.integrations.get(id)?.settings).toEqual({ account_kind: 'api_key', preset: 'coding' });
-    expect(openrouterRouting(db.repos.integrations.get(id)?.settings)).toEqual({
-      preset: 'coding',
-      data_collection: 'deny',
-    });
-    const both = await api('PATCH', '/integrations/or-routed', {
-      settings: { preset: 'coding', provider_order: ['anthropic'] },
-    });
-    expect(both.statusCode, both.body).toBe(400);
-    expect(db.repos.integrations.get(id)?.settings).toEqual({ account_kind: 'api_key', preset: 'coding' });
-    // The settings fields the dialog offers: the routing keys with their help.
-    // harness claude (VM-1316): no routing, data collection allowed explicitly; anthropic/* models then run Claude Code.
-    const cc = async (settings: Record<string, unknown>) =>
-      api('PATCH', '/integrations/or-routed', { settings: settings as JsonObject });
-    expect((await cc({ harness: 'claude' })).json().error.message).toMatch(/harness claude cannot enforce/);
-    expect((await cc({ harness: 'claude', data_collection: 'allow', preset: 'coding' })).statusCode).toBe(400);
-    expect((await cc({ harness: 'codex', data_collection: 'allow' })).statusCode).toBe(400);
-    const ok = await cc({ harness: 'claude', data_collection: 'allow' });
-    expect(ok.statusCode, ok.body).toBe(200);
-    expect(db.repos.integrations.get(id)?.settings).toEqual({
-      account_kind: 'api_key',
-      harness: 'claude',
-      data_collection: 'allow',
-    });
-    // The dialog's fields: preset, data collection and harness (the order is a list: `--setting provider_order=[…]`).
-    const providers = (await api('GET', '/integration-providers')).json() as {
-      items: { provider: string; settings_fields: { key: string; options?: string[] }[] }[];
-    };
-    const or = providers.items.find((p) => p.provider === 'openrouter');
-    expect(or?.settings_fields.map((f) => f.key)).toEqual(['preset', 'data_collection', 'harness']);
-    // Data collection and harness are selects of their enum values (VM-1340).
-    expect(or?.settings_fields.map((f) => f.options)).toEqual([undefined, ['allow', 'deny'], ['opencode', 'claude']]);
-    // No settings at all: data collection denied.
-    expect(openrouterRouting(undefined)).toEqual({ data_collection: 'deny' });
-  });
-
   it('run_modes (VM-903): owner-only, defaults per provider, config refuses a mode no integration serves', async () => {
     // Defaults: claude and codex serve every mode.
     const cx = (await integration('cx'))!;
     expect(cx).toMatchObject({
       run_modes: null,
-      allowed_modes: ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design'],
+      allowed_modes: ['dev', 'test', 'merge', 'controller', 'chat'],
     });
     expect((await integration('gitea-lab'))?.allowed_modes).toBeNull();
     // A controller cannot narrow or widen them (not even with permissions: the field is the owner's).
@@ -612,10 +444,10 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     // Only ai integrations take them.
     const wrong = await api('PATCH', '/integrations/gitea-lab', { run_modes: ['dev'] });
     expect(wrong.statusCode).toBe(400);
-    // The owner narrows codex to chat + research (order normalised).
-    const set = await api('PATCH', '/integrations/cx', { run_modes: ['research', 'chat'] });
+    // The owner narrows codex to chat + merge (order normalised).
+    const set = await api('PATCH', '/integrations/cx', { run_modes: ['chat', 'merge'] });
     expect(set.statusCode, set.body).toBe(200);
-    expect(set.json()).toMatchObject({ run_modes: ['chat', 'research'], allowed_modes: ['chat', 'research'] });
+    expect(set.json()).toMatchObject({ run_modes: ['merge', 'chat'], allowed_modes: ['merge', 'chat'] });
     expect(db.repos.accounts.getByName('cx')).toMatchObject({ provider: 'codex' }); // still the same account
 
     // Config: pointing dev at codex is refused; claude stays fine; unrelated writes are not blocked.
@@ -625,24 +457,21 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       error: { details: { reason: 'mode_not_allowed', paths: ['modes.dev.provider'] } },
     });
     expect(dev.body).toContain('no enabled codex integration serves dev runs');
-    const fallback = await api('PATCH', '/config', { limits: { fallback: { test: 'codex' } } });
-    expect(fallback.statusCode).toBe(400);
-    expect(fallback.json()).toMatchObject({ error: { details: { paths: ['limits.fallback.test'] } } });
     const rule = await api('PATCH', '/config', {
-      model_policy: { rules: [{ when: { modes: ['research'] }, set: { provider: 'codex' }, reason: 'r' }] },
+      model_policy: { rules: [{ when: { modes: ['merge'] }, set: { provider: 'codex' }, reason: 'r' }] },
     });
-    expect(rule.statusCode, rule.body).toBe(200); // research is served
+    expect(rule.statusCode, rule.body).toBe(200); // merge is served
     const rule2 = await api('PATCH', '/config', {
       model_policy: { rules: [{ when: {}, set: { provider: 'codex' }, reason: 'every mode' }] },
     });
     expect(rule2.statusCode).toBe(400);
     expect((await api('PATCH', '/config', { modes: { dev: { provider: 'claude' } } })).statusCode).toBe(200);
 
-    // Selection: a dev run never gets the codex account, a research run does.
+    // Selection: a dev run never gets the codex account, a merge run does.
     const accounts = new AccountService({ db, repos: db.repos });
     const docs = ids.docs.id;
     expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })).toBeUndefined();
-    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'research' })?.name).toBe('cx');
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'merge' })?.name).toBe('cx');
     // Back to the default.
     const reset = await api('PATCH', '/integrations/cx', { run_modes: null });
     expect(reset.json()).toMatchObject({ run_modes: null });
@@ -719,18 +548,22 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(set.statusCode, set.body).toBe(200);
     await tick();
     await tick();
-    const global = db.repos.config.get()!.data as { notifications: { channels: string[] } };
-    expect(global.notifications.channels).toEqual(['webpush']);
+    // Web push alone: every row of the notification table keeps only web push (VM-1734).
+    const global = db.repos.config.get()!.data as { notifications?: { routes?: Record<string, string[]> } };
+    for (const list of Object.values(global.notifications?.routes ?? {}))
+      expect(list).toEqual(list.filter((c) => c === 'webpush'));
     // The registry role is read as it is (VM-1695): no registry.* is written back.
     expect(global).not.toHaveProperty('registry');
-    // And the other way: the old config key moves the role.
-    expect((await api('PATCH', '/config', { notifications: { channels: ['webpush', 'ntfy'] } })).statusCode).toBe(200);
+    // And the other way: a channel the notification table names moves the role.
+    expect(
+      (await api('PATCH', '/config', { notifications: { routes: { run_failed: ['webpush', 'ntfy'] } } })).statusCode,
+    ).toBe(200);
     await tick();
     await tick();
     const eff = (await api('GET', '/config?effective=1')).json() as { effective: JsonObject };
     expect(eff.effective).toMatchObject({
       integrations: { roles: { notify: ['webpush', 'ntfy'], registry: 'builtin' } },
-      notifications: { channels: ['webpush', 'ntfy'] },
+      notifications: { routes: { run_failed: ['webpush', 'ntfy'] } },
     });
   });
 

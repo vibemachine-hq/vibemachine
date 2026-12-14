@@ -68,8 +68,8 @@ describe('SetupHoldMonitor (task VM-49)', () => {
       item_id: item!.id,
       runs: [second.run.id, first.run.id],
     });
-    // Further failures (manual runs) while held: no second item.
-    expect(endRun(TRANSPORT).held).toBe(false);
+    // Further failures (manual runs) while held: covered by the hold (no stall check, VM-1806), no second item.
+    expect(endRun(TRANSPORT).held).toBe(true);
     expect(items()).toHaveLength(1);
   });
 

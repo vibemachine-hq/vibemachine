@@ -12,7 +12,9 @@ afterEach(async () => {
   world = undefined;
 });
 
-const CLAUDE = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 };
+const CLAUDE = { provider: 'claude', max_run_minutes: 2 };
+/** The cheap cell of the model table (VM-1675) the scenarios' claude runs use. */
+const HAIKU = { claude: { model: 'claude-haiku-5-5', effort: 'low' } };
 
 async function status(w: World, id: string, wanted: string[]): Promise<Run> {
   const end = Date.now() + 30_000;
@@ -44,7 +46,10 @@ describe('M5 scenarios (task 315)', () => {
     'takeover: the agent stops but its session stays, the loop pauses, the owner talks to the session, release merges and frees the loop',
     { timeout: 120_000 },
     async () => {
-      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE, test: CLAUDE } } });
+      world = await createWorld({
+        providers: ['claude'],
+        config: { modes: { dev: CLAUDE, test: CLAUDE }, models: { dev: HAIKU, test: HAIKU } },
+      });
       const w = world;
       await w.addTask('Something the owner wants to steer by hand');
       // The same scenario for the start and the resumed session (a resume is a new CLI process).
@@ -122,7 +127,7 @@ describe('M5 scenarios (task 315)', () => {
     "controller chat: the owner's message makes the controller create a task and change config in its project — and nothing in another",
     { timeout: 120_000 },
     async () => {
-      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE } } });
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE }, models: { dev: HAIKU } } });
       const w = world;
       w.db.repos.projects.create({ slug: 'other', name: 'Other' });
       w.queue = [
@@ -134,7 +139,7 @@ describe('M5 scenarios (task 315)', () => {
                   shell:
                     'vibem task add "Login page" -d "Asked for in the controller chat" --acc "a user can sign in" --priority 1',
                 },
-                { shell: 'vibem config set modes.dev.effort medium' },
+                { shell: 'vibem config set models.dev.claude.effort medium' },
                 { shell: 'vibem task add "Sneaky" -p other 2>&1 || echo "other project: refused"' },
                 'Created the task and raised the dev effort.',
               ],
@@ -159,8 +164,11 @@ describe('M5 scenarios (task 315)', () => {
         priority: 1,
       });
       expect(login!.source).not.toBe('owner');
-      const cfg = await w.api<{ data: { modes?: { dev?: { effort?: string } } } }>('GET', '/projects/demo/config');
-      expect(cfg.body.data.modes?.dev?.effort).toBe('medium');
+      const cfg = await w.api<{ data: { models?: { dev?: { claude?: { effort?: string } } } } }>(
+        'GET',
+        '/projects/demo/config',
+      );
+      expect(cfg.body.data.models?.dev?.claude?.effort).toBe('medium');
       // Scope: the project controller's token cannot touch another project.
       const other = await w.api<{ items: Task[] }>('GET', '/projects/other/tasks');
       expect(other.body.items).toEqual([]);
@@ -179,7 +187,7 @@ describe('M5 scenarios (task 315)', () => {
     'a message sent mid-turn waits as queued and reaches the session at the end of the turn (task VM-172)',
     { timeout: 120_000 },
     async () => {
-      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE } } });
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE }, models: { dev: HAIKU } } });
       const w = world;
       w.queue = [
         JSON.stringify({
@@ -218,7 +226,7 @@ describe('M5 scenarios (task 315)', () => {
     'Stop ends the reply in progress and keeps what it wrote; Edit re-runs the last message (task VM-1415)',
     { timeout: 120_000 },
     async () => {
-      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE } } });
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE }, models: { dev: HAIKU } } });
       const w = world;
       w.queue = [
         JSON.stringify({ turns: [{ steps: ['Deploying to prod…', { delay: 60_000 }, 'Deployed to prod.'] }] }),

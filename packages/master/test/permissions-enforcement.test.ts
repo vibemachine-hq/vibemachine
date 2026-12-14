@@ -42,8 +42,12 @@ beforeEach(() => {
   const suffix = ++projectNumber;
   project = mdb.repos.projects.create({ slug: `demo-${suffix}`, name: 'Demo' });
   other = mdb.repos.projects.create({ slug: `other-${suffix}`, name: 'Other' });
+  // One test session (the default is 2 since VM-1723): their test runs take the role test, not parallel_test.
+  for (const p of [project, other]) {
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { max_merge_test_runs: 1 } } } as never);
+  }
   parallel = mdb.repos.projects.create({ slug: `par-${suffix}`, name: 'Parallel' });
-  mdb.repos.projects.update(parallel.id, { config_overrides: { parallel: { test_sessions: 2 } } } as never);
+  mdb.repos.projects.update(parallel.id, { config_overrides: { workflow: { max_merge_test_runs: 2 } } } as never);
   workshop = mdb.repos.projects.create({ slug: `shop-${suffix}`, name: 'Workshop', kind: 'workshop' });
 });
 afterEach(() => {

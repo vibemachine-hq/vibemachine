@@ -252,21 +252,21 @@ describe('vibem repo', () => {
 describe('vibem config', () => {
   it('set / get / --effective / --explain / unset on project and global layers', async () => {
     await vibem(['project', 'new', 'Conf Proj']);
-    expect((await vibem(['config', 'set', 'modes.dev.effort', 'high', '-p', 'conf-proj'])).code).toBe(0);
+    expect((await vibem(['config', 'set', 'models.dev.claude.effort', 'high', '-p', 'conf-proj'])).code).toBe(0);
     expect((await vibem(['config', 'set', 'budget.daily_usd', '5', '--global'])).code).toBe(0);
     expect((await vibem(['config', 'set', 'schedule.work_windows', '["09:00-18:00"]', '-p', 'conf-proj'])).code).toBe(
       0,
     );
     const get = await vibem(['config', 'get', '-p', 'conf-proj']);
-    expect(get.out).toEqual(['modes.dev.effort = "high"', 'schedule.work_windows = ["09:00-18:00"]']);
+    expect(get.out).toEqual(['models.dev.claude.effort = "high"', 'schedule.work_windows = ["09:00-18:00"]']);
     const eff = await vibem(['config', 'get', 'budget', '-p', 'conf-proj', '--effective']);
     expect(eff.out).toEqual(['budget.daily_usd = 5', 'budget.per_run_usd = null']);
-    const explain = await vibem(['config', 'get', 'modes.dev.effort', '-p', 'conf-proj', '--explain']);
-    expect(explain.out).toEqual(['modes.dev.effort  "high"  project  (overrides default="medium")']);
-    const bad = await vibem(['config', 'set', 'modes.dev.effort', 'loud', '-p', 'conf-proj']);
+    const explain = await vibem(['config', 'get', 'models.dev.claude.effort', '-p', 'conf-proj', '--explain']);
+    expect(explain.out).toEqual(['models.dev.claude.effort  "high"  project  (overrides default="medium")']);
+    const bad = await vibem(['config', 'set', 'models.dev.claude.effort', 'loud', '-p', 'conf-proj']);
     expect(bad.code).toBe(1);
-    expect(bad.err.join('\n')).toMatch(/modes\.dev\.effort/);
-    expect((await vibem(['config', 'unset', 'modes.dev.effort', '-p', 'conf-proj'])).code).toBe(0);
+    expect(bad.err.join('\n')).toMatch(/models\.dev\.claude\.effort/);
+    expect((await vibem(['config', 'unset', 'models.dev.claude.effort', '-p', 'conf-proj'])).code).toBe(0);
     expect((await vibem(['config', 'get', '-p', 'conf-proj'])).out).toEqual([
       'schedule.work_windows = ["09:00-18:00"]',
     ]);
@@ -296,9 +296,9 @@ describe('vibem config', () => {
     const none = await vibem(['config', 'get', 'budget.per_run_usd', '--global']);
     expect(none.out[0]).toBe('budget.per_run_usd: not set (global)');
     // A set key prints as before.
-    await vibem(['config', 'set', 'modes.dev.effort', 'high', '-p', 'unset-proj']);
-    expect((await vibem(['config', 'get', 'modes.dev.effort', '-p', 'unset-proj'])).out).toEqual([
-      'modes.dev.effort = "high"',
+    await vibem(['config', 'set', 'models.dev.claude.effort', 'high', '-p', 'unset-proj']);
+    expect((await vibem(['config', 'get', 'models.dev.claude.effort', '-p', 'unset-proj'])).out).toEqual([
+      'models.dev.claude.effort = "high"',
     ]);
     const typo = await vibem(['config', 'get', 'schedule.quiet_hour', '-p', 'unset-proj']);
     expect(typo.code).not.toBe(0);

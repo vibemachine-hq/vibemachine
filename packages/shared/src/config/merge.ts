@@ -6,13 +6,18 @@ import {
   RUN_LEFTOVER_GRACE_MINUTES,
   runTimings,
 } from '../constants.js';
+import { isRemovedProvider, modelProvider, PROVIDERS, REMOVED_PROVIDERS, type Provider } from '../schemas/common.js';
 import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
 import {
+  ANSWERING_CHANNELS,
   ConfigOverridesSchema,
   ConfigSchema,
   DEFAULT_CONFIG,
-  STRICT_RUN_GUARDS,
+  NOTIFY_EVENTS,
+  guardLevelTable,
+  guardLevelTypes,
+  shareText,
   type Config,
   type ConfigOverrides,
 } from './schema.js';
@@ -93,8 +98,13 @@ function shown(value: unknown): string {
   return JSON.stringify(value);
 }
 
-/** The work and side modes whose run timings are derived from `max_run_minutes` (VM-1601). */
-const TIMED_MODES = ['dev', 'test', 'merge', 'research', 'design'] as const;
+const REMOVED_WHY = 'Gemini and OpenRouter were removed from VibeMachine (VM-1726)';
+
+/**
+ * The work modes whose run timings are derived from `max_run_minutes` (VM-1601). The research and design profiles go
+ * whole ({@link migrateSideModes}).
+ */
+const TIMED_MODES = ['dev', 'test', 'merge'] as const;
 
 /**
  * Settings retired by workflow v2 (VM-1601, proposal VM-1592 §4.4): dropped from a layer with a note saying why and
@@ -110,21 +120,21 @@ const DROPPED: readonly {
 }[] = [
   {
     path: ['alternation', 'test_every_runs'],
-    use: 'cycle.size',
-    why: () => 'the count trigger is gone; test runs follow the work cycle (`cycle.size`, `cycle.max_hours`)',
+    use: 'workflow.mode',
+    why: () => 'the count trigger is gone; `workflow.mode` decides when test runs start',
   },
   {
     path: ['alternation', 'review_gate'],
     use: null,
-    why: () => 'dev runs always stop at a full cycle',
+    why: () => 'the review gate is gone; `workflow.mode` decides when test runs start',
   },
   ...(['dev', 'test'] as const).map((m) => ({
     path: ['prompt_builder', m, 'max_tasks'],
-    use: 'cycle.size',
+    use: null,
     why: () =>
       m === 'dev'
-        ? 'dev runs take tasks while the cycle has room (`cycle.size`) and time is left'
-        : 'a test pass verifies at most `cycle.size` tasks of its cycle',
+        ? 'dev runs take tasks while dev work and run time are left'
+        : 'a test pass verifies the tasks of its work cycle',
   })),
   ...(['dev', 'test', 'merge'] as const).map((m) => ({
     path: ['schedule', 'mode_windows', m],
@@ -166,6 +176,26 @@ const DROPPED: readonly {
     why: () => `the channel's settings moved to its \`${channel}\` integration (Integrations › Notifications)`,
     hideValue: true,
   })),
+  // Gemini and OpenRouter removed (VM-1726): their profiles and the paid live smoke checks' spend caps.
+  ...REMOVED_PROVIDERS.map((p) => ({
+    path: ['model_policy', 'providers', p],
+    use: null,
+    why: () => REMOVED_WHY,
+  })),
+  // The Rules page (VM-1735): the master's data migration moved every stored layer's additional instructions into the
+  // versioned prompts `rules` / `rules.<mode>` of that layer before this sweep; a layer that still has one (an old
+  // import) keeps its text in the note.
+  ...([[], ['dev'], ['test'], ['merge']] as const).map((mode) => ({
+    path: ['prompt_builder', ...mode, 'extra'],
+    use: 'the Rules page (`vibem rules`)',
+    why: () =>
+      `run instructions live on the Rules page (\`vibem rules set${mode.length ? ` --mode ${mode[0]}` : ''}\`, VM-1735)`,
+  })),
+  {
+    path: ['integrations', 'smoke_spend_cap_usd'],
+    use: null,
+    why: () => 'the paid live smoke checks went with Gemini and OpenRouter (VM-1726)',
+  },
 ];
 
 /** Objects whose keys all went: removed with the key (`schedule.mode_windows` with its three modes). */
@@ -246,19 +276,44 @@ function migrateVerification(out: Record<string, unknown>, changes: ConfigLayerC
   return next === pb ? out : { ...out, prompt_builder: next };
 }
 
+/** Why `cycle.size` (and `alternation.test_review_threshold`, which became it) went (VM-1786). */
+const CYCLE_SIZE_GONE =
+  'the cycle size is gone: `workflow.mode` decides when test runs start (direct: after the dev phase, which ends ' +
+  'without dev work or at `cycle.max_hours`; parallel: as soon as a task waits in review)';
+
 /**
- * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_review_threshold` → `cycle.size`,
- * `test_max_hours` → `cycle.max_hours` (a `cycle.*` set in the same layer wins); any other `alternation` key goes.
+ * `alternation` became `cycle` (VM-1606, proposal VM-1592 §4.5): `test_max_hours` → `cycle.max_hours` (a `cycle.*`
+ * set in the same layer wins); any other `alternation` key goes. `cycle.size` goes too (VM-1786), and with it
+ * `test_review_threshold`, which had become it.
  */
 function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (isPlainObject(out.cycle) && 'size' in out.cycle) {
+    const { size, ...cycle } = out.cycle;
+    changes.push({
+      key: 'cycle.size',
+      value: size,
+      use: 'workflow.mode',
+      note: `\`cycle.size\` ${shown(size)} dropped: ${CYCLE_SIZE_GONE}`,
+    });
+    out = Object.keys(cycle).length > 0 ? { ...out, cycle } : (({ cycle: _, ...rest }) => rest)(out);
+  }
   if (!('alternation' in out)) return out;
   const { alternation, ...rest } = out;
   const cycle: Record<string, unknown> = isPlainObject(rest.cycle) ? { ...rest.cycle } : {};
-  const renames = { test_review_threshold: 'size', test_max_hours: 'max_hours' } as const;
+  const renames = { test_max_hours: 'max_hours' } as const;
   if (isPlainObject(alternation)) {
     for (const [k, v] of Object.entries(alternation)) {
       const key = `alternation.${k}`;
       const target = renames[k as keyof typeof renames];
+      if (k === 'test_review_threshold') {
+        changes.push({
+          key,
+          value: v,
+          use: 'workflow.mode',
+          note: `\`${key}\` ${shown(v)} dropped: ${CYCLE_SIZE_GONE}`,
+        });
+        continue;
+      }
       if (!target) {
         changes.push({ key, value: v, use: null, note: `\`${key}\` ${shown(v)} dropped: the setting is gone` });
         continue;
@@ -271,7 +326,7 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
         value: v,
         use,
         note: kept
-          ? `\`${key}\` ${shown(v)} → \`${use}\`${target === 'size' ? ' (the tasks one cycle holds and one test pass verifies)' : ' (counted from the oldest task in review)'}`
+          ? `\`${key}\` ${shown(v)} → \`${use}\` (the longest dev phase of workflow.mode direct)`
           : `\`${key}\` ${shown(v)} dropped: \`${use}\` is set in the same layer`,
       });
     }
@@ -284,6 +339,80 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
     });
   }
   return Object.keys(cycle).length || 'cycle' in rest ? { ...rest, cycle } : rest;
+}
+
+/**
+ * The work cycle as one setting (VM-1723): `parallel.dev_runs` above 1 → `workflow.mode` parallel and
+ * `workflow.max_dev_runs` that number, 1 → mode direct; `parallel.test_sessions` → `workflow.max_merge_test_runs`;
+ * `parallel.tests` goes (direct runs a test pass alone, parallel beside dev). Every change gets a notice; a
+ * `workflow.*` key set in the same layer wins.
+ */
+function migrateWorkflow(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const par = out.parallel;
+  if (par === undefined) return out;
+  const { parallel: _, ...rest } = out;
+  if (!isPlainObject(par)) {
+    changes.push({
+      key: 'parallel',
+      value: par,
+      use: null,
+      note: `\`parallel\` ${shown(par)} dropped: the setting is gone`,
+    });
+    return rest;
+  }
+  const workflow: Record<string, unknown> = isPlainObject(out.workflow) ? { ...out.workflow } : {};
+  const move = (key: string, value: unknown, use: string, to: unknown, why: string) => {
+    const kept = !(use.slice('workflow.'.length) in workflow);
+    if (kept) workflow[use.slice('workflow.'.length)] = to;
+    changes.push({
+      key,
+      value,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(value)} → \`${use}\` ${shown(to)}${why}`
+        : `\`${key}\` ${shown(value)} dropped: \`${use}\` is set in the same layer`,
+    });
+  };
+  if ('dev_runs' in par) {
+    const n = par.dev_runs;
+    const parallel = typeof n === 'number' && n > 1;
+    move(
+      'parallel.dev_runs',
+      n,
+      'workflow.mode',
+      parallel ? 'parallel' : 'direct',
+      parallel ? ' (dev, merge and test runs at once)' : ' (one dev run, or one per open lane; then merge, then test)',
+    );
+    if (parallel) move('parallel.dev_runs', n, 'workflow.max_dev_runs', n, '');
+  }
+  if ('test_sessions' in par) {
+    move(
+      'parallel.test_sessions',
+      par.test_sessions,
+      'workflow.max_merge_test_runs',
+      par.test_sessions,
+      ' (merge runs and test runs at once, each)',
+    );
+  }
+  if ('tests' in par) {
+    changes.push({
+      key: 'parallel.tests',
+      value: par.tests,
+      use: 'workflow.mode',
+      note:
+        `\`parallel.tests\` ${shown(par.tests)} dropped: \`workflow.mode\` decides it (direct = a test pass runs ` +
+        'alone, parallel = beside dev runs)',
+    });
+  }
+  for (const k of Object.keys(par).filter((k) => !['dev_runs', 'test_sessions', 'tests'].includes(k))) {
+    changes.push({
+      key: `parallel.${k}`,
+      value: par[k],
+      use: null,
+      note: `\`parallel.${k}\` ${shown(par[k])} dropped: the setting is gone`,
+    });
+  }
+  return Object.keys(workflow).length > 0 ? { ...rest, workflow } : rest;
 }
 
 /**
@@ -396,6 +525,254 @@ function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerCha
   return rules.length === policy.rules.length ? out : { ...out, model_policy: { ...policy, rules } };
 }
 
+/** Model ids of the removed providers: `gemini-*` (also `google/gemini-*`) and `openrouter/<vendor>/<model>`. */
+const REMOVED_MODEL = /^\s*((google\/)?gemini-|openrouter\/)/i;
+const isRemovedModel = (v: unknown): boolean => typeof v === 'string' && REMOVED_MODEL.test(v);
+
+/**
+ * Gemini and OpenRouter removed (VM-1726): a run profile (`modes.<mode>`, `controller`) whose provider or model is
+ * theirs loses that provider and model (the layer below applies), a design variant of theirs goes, a fallback to them
+ * goes (the layer below applies), and a model rule loses them from `when.providers` — and goes when it can no longer
+ * match or would set one of them. `model_policy.providers.<p>` and the spend caps are {@link DROPPED} rows.
+ */
+function migrateRemovedProviders(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const drop = (key: string, value: unknown, what: string) =>
+    changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: ${what}` });
+  const profile = (path: string, p: unknown): unknown => {
+    if (!isPlainObject(p)) return p;
+    const provider = isRemovedProvider(p.provider);
+    const model = isRemovedModel(p.model);
+    if (!provider && !model) return p;
+    const next: Record<string, unknown> = { ...p };
+    if (provider) {
+      drop(`${path}.provider`, p.provider, `${REMOVED_WHY}; the provider of the layer below applies`);
+      delete next.provider;
+    }
+    if (model) {
+      drop(`${path}.model`, p.model, `${REMOVED_WHY}; the model of the layer below applies`);
+      delete next.model;
+    }
+    return next;
+  };
+  let next = out;
+  if (isPlainObject(next.modes)) {
+    const modes: Record<string, unknown> = {};
+    for (const [mode, p] of Object.entries(next.modes)) modes[mode] = profile(`modes.${mode}`, p);
+    const design = modes.design;
+    if (isPlainObject(design) && Array.isArray(design.variants)) {
+      const variants = design.variants.filter((v, i) => {
+        if (!isPlainObject(v) || !(isRemovedProvider(v.provider) || isRemovedModel(v.model))) return true;
+        drop(`modes.design.variants.${i}`, v, REMOVED_WHY);
+        return false;
+      });
+      if (variants.length !== design.variants.length) modes.design = { ...design, variants };
+    }
+    next = { ...next, modes };
+  }
+  if ('controller' in next) next = { ...next, controller: profile('controller', next.controller) };
+  const limits = next.limits;
+  if (isPlainObject(limits) && isPlainObject(limits.fallback)) {
+    const fallback: Record<string, unknown> = {};
+    for (const [mode, p] of Object.entries(limits.fallback)) {
+      if (isRemovedProvider(p))
+        drop(`limits.fallback.${mode}`, p, `${REMOVED_WHY}; the fallback of the layer below applies`);
+      else fallback[mode] = p;
+    }
+    next = { ...next, limits: { ...limits, fallback } };
+  }
+  const policy = next.model_policy;
+  if (isPlainObject(policy) && Array.isArray(policy.rules)) {
+    let changed = false;
+    const rules = policy.rules.flatMap((rule: unknown) => {
+      if (!isPlainObject(rule)) return [rule];
+      const when = isPlainObject(rule.when) ? rule.when : {};
+      const set = isPlainObject(rule.set) ? rule.set : {};
+      const reason = `the model rule "${String(rule.reason)}"`;
+      if (isRemovedProvider(set.provider) || isRemovedModel(set.model)) {
+        changed = true;
+        drop('model_policy.rules', rule, `${reason} switches to a removed provider (VM-1726)`);
+        return [];
+      }
+      if (!Array.isArray(when.providers) || !when.providers.some(isRemovedProvider)) return [rule];
+      changed = true;
+      const providers = when.providers.filter((p) => !isRemovedProvider(p));
+      if (providers.length === 0) {
+        drop('model_policy.rules', rule, `${reason} matched only removed providers (VM-1726)`);
+        return [];
+      }
+      changes.push({
+        key: 'model_policy.rules',
+        value: rule,
+        use: 'model_policy.rules',
+        note: `${reason}: \`when.providers\` ${shown(when.providers)} → ${shown(providers)} (${REMOVED_WHY})`,
+      });
+      return [{ ...rule, when: { ...when, providers } }];
+    });
+    if (changed) next = { ...next, model_policy: { ...policy, rules } };
+  }
+  return next;
+}
+
+/** The rows of the model table (VM-1675): the session modes. */
+const TABLE_ROWS = ['dev', 'test', 'merge', 'controller', 'chat'] as const;
+const isProvider = (v: unknown): v is Provider => typeof v === 'string' && (PROVIDERS as readonly string[]).includes(v);
+
+/**
+ * The model table (VM-1675): a layer's `modes.<mode>.model|effort` and `controller.model|effort` move into the
+ * `models.<mode>.<provider>` cell of the provider the same layer names (else the model's provider, else both columns);
+ * `model_policy.providers.<p>` (the profile a run switched to) fills the `<p>` cells this layer leaves unset in the rows
+ * whose provider is another (the layer's, else claude, the default); `limits.fallback` goes — the fallback is the
+ * other provider's cell. A cell the layer already sets wins. One note per moved or dropped key.
+ */
+function migrateModelTable(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const profileKeys = (v: unknown) => isPlainObject(v) && ('model' in v || 'effort' in v);
+  const modes = isPlainObject(out.modes) ? out.modes : null;
+  const policy = isPlainObject(out.model_policy) ? out.model_policy : null;
+  const limits = isPlainObject(out.limits) ? out.limits : null;
+  const moving =
+    (modes !== null && Object.values(modes).some(profileKeys)) ||
+    profileKeys(out.controller) ||
+    (policy !== null && 'providers' in policy) ||
+    (limits !== null && 'fallback' in limits);
+  if (!moving) return out;
+  const own = isPlainObject(out.models) ? out.models : {};
+  const added: Record<string, Record<string, Record<string, unknown>>> = {};
+  const isSet = (row: string, p: string, field: string) => {
+    const r = own[row];
+    const cell = isPlainObject(r) ? r[p] : undefined;
+    return (isPlainObject(cell) && field in cell) || added[row]?.[p]?.[field] !== undefined;
+  };
+  const put = (row: string, p: string, field: string, value: unknown) => {
+    ((added[row] ??= {})[p] ??= {})[field] = value;
+  };
+  /**
+   * Moves `model`/`effort` of one profile (`modes.dev`, `controller`) into its rows (`modes.dev` also into `chat`: a
+   * chat ran on the dev profile); the rest of the profile stays.
+   */
+  const moveProfile = (
+    key: string,
+    rows: readonly string[],
+    profile: Record<string, unknown>,
+  ): Record<string, unknown> => {
+    const columns: readonly Provider[] = isProvider(profile.provider)
+      ? [profile.provider]
+      : typeof profile.model === 'string' && modelProvider(profile.model)
+        ? [modelProvider(profile.model)!]
+        : PROVIDERS;
+    const rest: Record<string, unknown> = { ...profile };
+    for (const field of ['model', 'effort'] as const) {
+      if (!(field in profile)) continue;
+      const value = profile[field];
+      delete rest[field];
+      const uses: string[] = [];
+      for (const row of rows) {
+        for (const p of columns) {
+          if (isSet(row, p, field)) continue;
+          put(row, p, field, value);
+          uses.push(`models.${row}.${p}.${field}`);
+        }
+      }
+      const from = `${key}.${field}`;
+      changes.push({
+        key: from,
+        value,
+        use: uses[0] ?? null,
+        note: uses.length
+          ? `\`${from}\` ${shown(value)} → ${uses.map((u) => `\`${u}\``).join(' and ')} (${TABLE_WHY})`
+          : `\`${from}\` ${shown(value)} dropped: \`models.${rows[0]}\` is set in the same layer`,
+      });
+    }
+    return rest;
+  };
+  let next: Record<string, unknown> = { ...out };
+  if (modes) {
+    const moved: Record<string, unknown> = { ...modes };
+    for (const row of ['dev', 'test', 'merge'] as const) {
+      const profile = modes[row];
+      if (isPlainObject(profile) && profileKeys(profile))
+        moved[row] = moveProfile(`modes.${row}`, row === 'dev' ? ['dev', 'chat'] : [row], profile);
+    }
+    next.modes = moved;
+  }
+  if (isPlainObject(out.controller) && profileKeys(out.controller)) {
+    next.controller = moveProfile('controller', ['controller'], out.controller);
+  }
+  if (policy && 'providers' in policy) {
+    const { providers, ...rest } = policy;
+    next.model_policy = rest;
+    const rowProvider = (row: string): string => {
+      const profile = row === 'controller' ? out.controller : row === 'chat' ? modes?.dev : modes?.[row];
+      return isPlainObject(profile) && isProvider(profile.provider) ? profile.provider : 'claude';
+    };
+    for (const [p, profile] of Object.entries(isPlainObject(providers) ? providers : {})) {
+      const key = `model_policy.providers.${p}`;
+      if (!isProvider(p) || !isPlainObject(profile)) {
+        changes.push({
+          key,
+          value: profile,
+          use: null,
+          note: `\`${key}\` ${shown(profile)} dropped: the setting is gone`,
+        });
+        continue;
+      }
+      const filled: string[] = [];
+      for (const row of TABLE_ROWS) {
+        if (rowProvider(row) === p) continue;
+        for (const field of ['model', 'effort'] as const) {
+          if (!(field in profile) || isSet(row, p, field)) continue;
+          put(row, p, field, profile[field]);
+          if (!filled.includes(row)) filled.push(row);
+        }
+      }
+      changes.push({
+        key,
+        value: profile,
+        use: filled.length ? `models.${filled[0]}.${p}` : null,
+        note: filled.length
+          ? `\`${key}\` ${shown(profile)} → the ${p} cells of \`models\` (${filled.join(', ')}) (${TABLE_WHY})`
+          : `\`${key}\` ${shown(profile)} dropped: the ${p} cells of \`models\` are set (${TABLE_WHY})`,
+      });
+    }
+    if (isPlainObject(providers) && Object.keys(providers).length === 0) {
+      changes.push({
+        key: 'model_policy.providers',
+        value: providers,
+        use: null,
+        note: '`model_policy.providers` {} dropped',
+      });
+    }
+  }
+  if (limits && 'fallback' in limits) {
+    const { fallback, ...rest } = limits;
+    next.limits = rest;
+    const entries = isPlainObject(fallback) ? Object.entries(fallback) : [['', fallback] as const];
+    for (const [mode, value] of entries) {
+      const key = mode ? `limits.fallback.${mode}` : 'limits.fallback';
+      changes.push({
+        key,
+        value,
+        use: null,
+        note:
+          value === 'none'
+            ? `\`${key}\` none dropped: with \`limits.on_limit\` fallback every mode now falls back to the other provider's cell of \`models\` (VM-1675)`
+            : `\`${key}\` ${shown(value)} dropped: the limit fallback is the other provider's cell of \`models\` (VM-1675)`,
+      });
+    }
+  }
+  if (Object.keys(added).length) {
+    const models: Record<string, unknown> = { ...own };
+    for (const [row, cells] of Object.entries(added)) {
+      const r: Record<string, unknown> = isPlainObject(own[row]) ? { ...own[row] } : {};
+      for (const [p, cell] of Object.entries(cells)) r[p] = { ...(isPlainObject(r[p]) ? r[p] : {}), ...cell };
+      models[row] = r;
+    }
+    next = { ...next, models };
+  }
+  return next;
+}
+
+const TABLE_WHY = "the model table holds every mode's model and effort, VM-1675";
+
 /**
  * The controller refresh threshold (`controller.refresh_after_tokens`, else `controller.refresh_after`, task VM-78) is
  * the controllers' context warning since VM-1679: `context_limits.controller.warn` and `context_limits.global_controller.warn`
@@ -413,7 +790,8 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
     for (const kind of ['controller', 'global_controller']) {
       const t: Record<string, unknown> = isPlainObject(context[kind]) ? { ...context[kind] } : {};
       if ('warn' in t) continue;
-      context[kind] = { ...t, warn: value };
+      // A share is written as one (VM-1730: `0.4` → `"40%"`).
+      context[kind] = { ...t, warn: value <= 1 ? shareText(value) : value };
       set.push(`context_limits.${kind}.warn`);
     }
   }
@@ -437,6 +815,206 @@ function migrateRefresh(out: Record<string, unknown>, changes: ConfigLayerChange
   return { ...out, controller, ...(set.length > 0 ? { context_limits: context } : {}) };
 }
 
+/**
+ * One agent policy and one pin list (VM-1732): `packages.agent_policy` becomes `tools.agent_policy` of the same layer
+ * (the per-layer alias it was: a layer's own `tools.agent_policy` wins), a stored `tools.agent_policy: null` (= "the
+ * older setting") goes, and `packages.pins` (attr → nixpkgs commit) joins `tools.pins` (a key the layer already pins
+ * there keeps that value).
+ */
+function migrateToolKnobs(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const pkgs = out.packages;
+  const hasPolicy = isPlainObject(pkgs) && 'agent_policy' in pkgs;
+  const hasPins = isPlainObject(pkgs) && 'pins' in pkgs;
+  const nullPolicy = isPlainObject(out.tools) && 'agent_policy' in out.tools && out.tools.agent_policy === null;
+  if (!hasPolicy && !hasPins && !nullPolicy) return out;
+  const tools: Record<string, unknown> = isPlainObject(out.tools) ? { ...out.tools } : {};
+  const packages: Record<string, unknown> = isPlainObject(pkgs) ? { ...pkgs } : {};
+  if (nullPolicy && !hasPolicy) {
+    delete tools.agent_policy;
+    changes.push({
+      key: 'tools.agent_policy',
+      value: null,
+      use: 'tools.agent_policy',
+      note:
+        '`tools.agent_policy` null dropped: it meant "follow Agents adding packages", which is now this one setting ' +
+        '(VM-1732); the layer inherits the policy',
+    });
+  }
+  if (hasPolicy) {
+    const value = packages.agent_policy;
+    delete packages.agent_policy;
+    const own = typeof tools.agent_policy === 'string';
+    if (!own) tools.agent_policy = value;
+    changes.push({
+      key: 'packages.agent_policy',
+      value,
+      use: 'tools.agent_policy',
+      note: own
+        ? `\`packages.agent_policy\` ${shown(value)} dropped: \`tools.agent_policy\` is set in the same layer and wins (one agent policy, VM-1732)`
+        : `\`packages.agent_policy\` ${shown(value)} → \`tools.agent_policy\` (one agent policy for tools and packages, VM-1732)`,
+    });
+  }
+  if (hasPins) {
+    const value = packages.pins;
+    delete packages.pins;
+    const pins: Record<string, unknown> = isPlainObject(tools.pins) ? { ...tools.pins } : {};
+    const moved: string[] = [];
+    const kept: string[] = [];
+    if (isPlainObject(value)) {
+      for (const [attr, commit] of Object.entries(value)) {
+        if (attr in pins) kept.push(attr);
+        else {
+          pins[attr] = commit;
+          moved.push(attr);
+        }
+      }
+    }
+    if (moved.length > 0 || isPlainObject(tools.pins)) tools.pins = pins;
+    changes.push({
+      key: 'packages.pins',
+      value,
+      use: 'tools.pins',
+      note:
+        `\`packages.pins\` ${shown(value)} → \`tools.pins\` (one pin list: a version pins a tool, a nixpkgs commit a ` +
+        `package, VM-1732)` +
+        (kept.length ? `; \`tools.pins\` already pinned ${kept.map((k) => `\`${k}\``).join(', ')}, kept` : ''),
+    });
+  }
+  const next: Record<string, unknown> = { ...out };
+  if (isPlainObject(out.tools) || Object.keys(tools).length > 0) next.tools = tools;
+  if (isPlainObject(pkgs)) next.packages = packages;
+  return next;
+}
+
+/**
+ * Context thresholds in one explicit unit (VM-1730): a bare fraction (≤ 1, the share of the context window that
+ * `controller.refresh_after` and early VM-1679 layers stored) is written as a percentage (`0.4` → `"40%"`), tokens
+ * stay numbers.
+ */
+function migrateContextUnits(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  if (!isPlainObject(out.context_limits)) return out;
+  let changed = false;
+  const context: Record<string, unknown> = { ...out.context_limits };
+  for (const [kind, t] of Object.entries(context)) {
+    if (!isPlainObject(t)) continue;
+    const next: Record<string, unknown> = { ...t };
+    for (const key of ['warn', 'critical'] as const) {
+      const v = t[key];
+      if (typeof v !== 'number' || !(v > 0 && v <= 1)) continue;
+      next[key] = shareText(v);
+      const path = `context_limits.${kind}.${key}`;
+      changes.push({
+        key: path,
+        value: v,
+        use: path,
+        note: `\`${path}\` ${shown(v)} → "${shareText(v)}" (a share of the context window, written as one; VM-1730)`,
+      });
+      changed = true;
+    }
+    context[kind] = next;
+  }
+  return changed ? { ...out, context_limits: context } : out;
+}
+
+/**
+ * Notifications as one table (VM-1734): `notifications.channels` (the channels that are on) goes into the table
+ * `notifications.routes` — each event keeps only the channels that were on (an event the layer does not route is read
+ * from the defaults) — and `notifications.allow_approvals` with its per-channel overrides
+ * `notifications.allow_approvals_channels.*` becomes one flag per channel column, `notifications.approvals.*` (an
+ * override wins over the general switch; a flag the layer already sets wins over both). Delivery is unchanged.
+ */
+function migrateNotificationTable(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const n = out.notifications;
+  if (!isPlainObject(n)) return out;
+  const hasChannels = 'channels' in n;
+  const hasApprovals = 'allow_approvals' in n || 'allow_approvals_channels' in n;
+  if (!hasChannels && !hasApprovals) return out;
+  const {
+    channels,
+    allow_approvals: all,
+    allow_approvals_channels: overrides,
+    ...rest
+  } = n as Record<string, unknown> & {
+    channels?: unknown;
+    allow_approvals?: unknown;
+    allow_approvals_channels?: unknown;
+  };
+  const next: Record<string, unknown> = { ...rest };
+  if (hasChannels) {
+    if (Array.isArray(channels)) {
+      const on = new Set(channels.filter((c): c is string => typeof c === 'string'));
+      const routes: Record<string, unknown> = isPlainObject(n.routes) ? { ...n.routes } : {};
+      const narrowed: string[] = [];
+      for (const event of NOTIFY_EVENTS) {
+        const own = routes[event];
+        const base = Array.isArray(own) ? (own as unknown[]) : DEFAULT_CONFIG.notifications.routes[event];
+        const kept = base.filter((c) => typeof c === 'string' && on.has(c));
+        if (kept.length === base.length) continue;
+        routes[event] = kept;
+        narrowed.push(`\`${event}\` ${shown(base)} → ${shown(kept)}`);
+      }
+      if (narrowed.length > 0 || isPlainObject(n.routes)) next.routes = routes;
+      changes.push({
+        key: 'notifications.channels',
+        value: channels,
+        use: 'notifications.routes',
+        note:
+          `\`notifications.channels\` ${shown(channels)} dropped: a channel is on where the notification table ` +
+          `(\`notifications.routes\`) ticks it (VM-1734)` +
+          (narrowed.length > 0
+            ? `; events keep only the channels that were on: ${narrowed.join(', ')}`
+            : '; every routed channel was on, the table is unchanged'),
+      });
+    } else {
+      changes.push({
+        key: 'notifications.channels',
+        value: channels,
+        use: 'notifications.routes',
+        note: `\`notifications.channels\` ${shown(channels)} dropped: the notification table decides (VM-1734)`,
+      });
+    }
+  }
+  if (hasApprovals) {
+    const general = typeof all === 'boolean' ? all : undefined;
+    const per: Record<string, unknown> = isPlainObject(overrides) ? overrides : {};
+    const approvals: Record<string, unknown> = isPlainObject(n.approvals) ? { ...n.approvals } : {};
+    const set: string[] = [];
+    const kept: string[] = [];
+    for (const ch of ANSWERING_CHANNELS) {
+      const o = per[ch];
+      const value = typeof o === 'boolean' ? o : general;
+      if (value === undefined) continue;
+      if (ch in approvals) {
+        kept.push(ch);
+        continue;
+      }
+      approvals[ch] = value;
+      set.push(`\`${ch}\` ${value ? 'on' : 'off'}`);
+    }
+    if (set.length > 0 || isPlainObject(n.approvals)) next.approvals = approvals;
+    const tail =
+      (set.length > 0 ? `: ${set.join(', ')}` : ': nothing to carry over (every channel followed the layer below)') +
+      (kept.length > 0
+        ? `; \`notifications.approvals\` already set ${kept.map((k) => `\`${k}\``).join(', ')}, kept`
+        : '');
+    for (const [key, value] of [
+      ['allow_approvals', all],
+      ['allow_approvals_channels', overrides],
+    ] as const) {
+      if (!(key in n)) continue;
+      changes.push({
+        key: `notifications.${key}`,
+        value,
+        use: 'notifications.approvals',
+        note:
+          `\`notifications.${key}\` ${shown(value)} → \`notifications.approvals\` (one “approvals from this ` +
+          `channel” flag per column of the notification table, VM-1734)${tail}`,
+      });
+    }
+  }
+  return { ...out, notifications: next };
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -449,6 +1027,195 @@ function without(doc: Record<string, unknown>, path: readonly string[]): [Record
   if (!isPlainObject(sub)) return [doc, undefined];
   const [next, value] = without(sub, rest);
   return [{ ...doc, [head]: next }, value];
+}
+
+/** Research and design became task types of dev runs (VM-1727, VM-1840). */
+const SIDE_KINDS = ['research', 'design'] as const;
+type SideKind = (typeof SIDE_KINDS)[number];
+const SIDE_GONE = 'research and design tasks are dev work (VM-1840)';
+/** Fields of `modes.<kind>` that keep their meaning as `task_types.<kind>.<field>`. */
+const TYPE_FIELDS: Record<SideKind, readonly string[]> = {
+  research: ['write_paths', 'max_tasks'],
+  design: ['write_paths', 'max_tasks', 'approval', 'concurrency', 'variants'],
+};
+/** Why a `modes.<kind>` field goes without a new home. */
+const SIDE_FIELD_WHY: Record<string, string> = {
+  enabled: 'research and design tasks always follow their type rules in dev runs',
+  task_types: 'the rules are by task type: `task_types.research` and `task_types.design`',
+  max_run_minutes: '`modes.dev.max_run_minutes` applies',
+  finish_timeout_minutes: '`modes.dev.finish_timeout_minutes` applies',
+  min_minutes_for_new_task: 'derived from `modes.dev.max_run_minutes`',
+  warn_before_minutes: 'derived from `modes.dev.max_run_minutes`',
+};
+/** Per-mode sections whose research/design copies go: dev runs use the dev value for every task type. */
+const SIDE_COPIES: readonly (readonly string[])[] = [
+  ['context_limits'],
+  ['limits', 'fallback'],
+  ['limits', 'accounts'],
+  ['placement'],
+  ['run_as'],
+  ['runtime'],
+  ['network'],
+  ['mcp'],
+  ['skills'],
+  ['vibem_mcp', 'tools'],
+  ['prompt_builder'],
+];
+
+/**
+ * Research and design are task types of dev runs (VM-1840): a layer's `modes.research|design` move to
+ * `task_types.<kind>` (paths, task count, design approval, variants and their concurrency; a `task_types` key set in the
+ * same layer wins), their provider/model/effort to a model rule for dev runs of that type (first in the layer's rules,
+ * or the built-in ones), `guards.run.<kind>` to `task_types.<kind>.guards`; a model rule's `when.modes` research/design
+ * becomes dev with that task type; the other per-mode copies (network, MCP, skills, accounts, …) go: dev runs use the
+ * dev value. Each change gets a notice.
+ */
+function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const own = isPlainObject(out.task_types) ? out.task_types : {};
+  const moved: Record<SideKind, Record<string, unknown>> = { research: {}, design: {} };
+  const drop = (key: string, value: unknown, why: string) =>
+    changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: ${why}` });
+  const put = (kind: SideKind, field: string, value: unknown, key: string) => {
+    const use = `task_types.${kind}.${field}`;
+    const ownRules = isPlainObject(own[kind]) ? own[kind] : {};
+    if (field in ownRules || field in moved[kind]) {
+      changes.push({
+        key,
+        value,
+        use,
+        note: `\`${key}\` ${shown(value)} dropped: \`${use}\` is set in the same layer`,
+      });
+      return;
+    }
+    moved[kind][field] = value;
+    changes.push({ key, value, use, note: `\`${key}\` ${shown(value)} → \`${use}\` (${kind} tasks are dev work)` });
+  };
+  let next = out;
+  const newRules: Record<string, unknown>[] = [];
+  if (isPlainObject(next.modes) && SIDE_KINDS.some((k) => k in (next.modes as object))) {
+    const modes: Record<string, unknown> = { ...next.modes };
+    for (const kind of SIDE_KINDS) {
+      if (!(kind in modes)) continue;
+      const profile = modes[kind];
+      delete modes[kind];
+      if (!isPlainObject(profile)) {
+        drop(`modes.${kind}`, profile, SIDE_GONE);
+        continue;
+      }
+      const set: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(profile)) {
+        const key = `modes.${kind}.${k}`;
+        if (TYPE_FIELDS[kind].includes(k)) put(kind, k, v, key);
+        else if (k === 'provider' || k === 'model' || k === 'effort') set[k] = v;
+        else drop(key, v, `${SIDE_GONE}; ${SIDE_FIELD_WHY[k] ?? 'the setting is gone'}`);
+      }
+      if (Object.keys(set).length === 0) continue;
+      const rule = { when: { modes: ['dev'], types: [kind] }, set, reason: `${kind} task (was modes.${kind})` };
+      newRules.push(rule);
+      changes.push({
+        key: `modes.${kind}`,
+        value: set,
+        use: 'model_policy.rules',
+        note: `\`modes.${kind}\` ${shown(set)} → a model rule for dev runs of ${kind} tasks in \`model_policy.rules\``,
+      });
+    }
+    next = { ...next, modes };
+  }
+  const guards = next.guards;
+  if (isPlainObject(guards) && isPlainObject(guards.run) && SIDE_KINDS.some((k) => k in (guards.run as object))) {
+    const run: Record<string, unknown> = { ...guards.run };
+    for (const kind of SIDE_KINDS) {
+      if (!(kind in run)) continue;
+      const limits = run[kind];
+      delete run[kind];
+      if (!isPlainObject(limits)) {
+        drop(`guards.run.${kind}`, limits, SIDE_GONE);
+        continue;
+      }
+      for (const [k, v] of Object.entries(limits)) {
+        const key = `guards.run.${kind}.${k}`;
+        const use = `task_types.${kind}.guards.${k}`;
+        const ownGuards = isPlainObject(own[kind]) && isPlainObject(own[kind].guards) ? own[kind].guards : {};
+        const mine = (moved[kind].guards ??= {}) as Record<string, unknown>;
+        if (k in ownGuards) {
+          changes.push({
+            key,
+            value: v,
+            use,
+            note: `\`${key}\` ${shown(v)} dropped: \`${use}\` is set in the same layer`,
+          });
+          continue;
+        }
+        mine[k] = v;
+        changes.push({ key, value: v, use, note: `\`${key}\` ${shown(v)} → \`${use}\` (${kind} tasks are dev work)` });
+      }
+    }
+    next = { ...next, guards: { ...guards, run } };
+  }
+  for (const path of SIDE_COPIES) {
+    for (const kind of SIDE_KINDS) {
+      const [rest, value] = without(next, [...path, kind]);
+      if (value === undefined) continue;
+      const parent = path.join('.');
+      drop(`${parent}.${kind}`, value, `${SIDE_GONE}; \`${parent}.dev\` applies to them`);
+      next = rest;
+    }
+  }
+  const policy = next.model_policy;
+  let rules: unknown[] | null = isPlainObject(policy) && Array.isArray(policy.rules) ? policy.rules : null;
+  if (
+    rules?.some(
+      (r) =>
+        isPlainObject(r) &&
+        isPlainObject(r.when) &&
+        Array.isArray(r.when.modes) &&
+        r.when.modes.some((m) => (SIDE_KINDS as readonly unknown[]).includes(m)),
+    )
+  ) {
+    rules = rules.map((rule) => {
+      if (!isPlainObject(rule) || !isPlainObject(rule.when) || !Array.isArray(rule.when.modes)) return rule;
+      const modes = rule.when.modes as unknown[];
+      const kinds = modes.filter((m): m is SideKind => (SIDE_KINDS as readonly unknown[]).includes(m));
+      if (kinds.length === 0) return rule;
+      const work = modes.filter((m) => !kinds.includes(m as SideKind));
+      const when: Record<string, unknown> = { ...rule.when };
+      if (work.length > 0) when.modes = work;
+      else {
+        // Only research/design: the rule now matches dev runs of those task types.
+        when.modes = ['dev'];
+        const types = Array.isArray(when.types)
+          ? (when.types as unknown[]).filter((t) => kinds.includes(t as SideKind))
+          : kinds;
+        when.types = types.length > 0 ? types : kinds;
+      }
+      changes.push({
+        key: 'model_policy.rules',
+        value: rule,
+        use: 'model_policy.rules',
+        note:
+          `the model rule "${String(rule.reason)}" ${shown(rule.when)} now matches ${shown(when)}: ` + `${SIDE_GONE}`,
+      });
+      return { ...rule, when };
+    });
+  }
+  if (newRules.length > 0) rules = [...newRules, ...(rules ?? structuredClone(DEFAULT_CONFIG.model_policy.rules))];
+  const before = isPlainObject(policy) ? policy.rules : undefined;
+  if (rules && rules !== before) {
+    next = { ...next, model_policy: { ...(isPlainObject(policy) ? policy : {}), rules } };
+  }
+  const kinds = SIDE_KINDS.filter((k) => Object.keys(moved[k]).length > 0);
+  if (kinds.length > 0) {
+    const types: Record<string, unknown> = { ...own };
+    for (const kind of kinds) {
+      const mine = isPlainObject(own[kind]) ? own[kind] : {};
+      const guards = moved[kind].guards
+        ? { guards: { ...(moved[kind].guards as object), ...(isPlainObject(mine.guards) ? mine.guards : {}) } }
+        : {};
+      types[kind] = { ...moved[kind], ...mine, ...guards };
+    }
+    next = { ...next, task_types: types };
+  }
+  return next;
 }
 
 /**
@@ -488,8 +1255,15 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateVerification(out, changes);
   out = migrateCycle(out, changes);
   out = migrateParallel(out, changes);
+  out = migrateWorkflow(out, changes);
   out = migrateModelRules(out, changes);
   out = migrateRefresh(out, changes);
+  out = migrateContextUnits(out, changes);
+  out = migrateToolKnobs(out, changes);
+  out = migrateRemovedProviders(out, changes);
+  out = migrateSideModes(out, changes);
+  out = migrateModelTable(out, changes);
+  out = migrateNotificationTable(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({
@@ -526,7 +1300,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
     }
   }
   // An `alternation` stored empty goes too (VM-1606): the namespace is gone, nothing to tell the owner.
-  return { doc: changes.length || 'alternation' in doc ? out : doc, changes };
+  return { doc: changes.length || 'alternation' in doc || 'parallel' in doc ? out : doc, changes };
 }
 
 /** Objects the drops emptied (`alternation: {}` after its only key went) are removed; ones stored empty stay. */
@@ -613,20 +1387,29 @@ export class ConfigValidationError extends Error {
 }
 
 /**
- * The guard level (VM-1684): under `strict` every `guards.run.<mode>.<key>` no layer set takes
- * {@link STRICT_RUN_GUARDS}; a value any layer set wins. `normal` changes nothing.
+ * The guard level (VM-1684, VM-1729): under `strict` / `loose` every `guards.run.<mode>.<key>` no layer set takes
+ * `STRICT_RUN_GUARDS` / `LOOSE_RUN_GUARDS`; a value any layer set wins. `normal` changes nothing.
  */
 function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLayer; value: unknown }[]>): unknown {
   const c = merged as Config;
-  if (c.guards?.level !== 'strict') return merged;
+  const table = c.guards?.level ? guardLevelTable(c.guards.level) : null;
+  if (!table) return merged;
   const run: Record<string, Record<string, unknown>> = structuredClone(c.guards.run) as never;
-  for (const [mode, strict] of Object.entries(STRICT_RUN_GUARDS)) {
-    for (const [key, value] of Object.entries(strict)) {
+  for (const [mode, level] of Object.entries(table)) {
+    for (const [key, value] of Object.entries(level)) {
       const set = (sources.get(`guards.run.${mode}.${key}`) ?? []).some((e) => e.source !== 'default');
       if (!set && run[mode]) run[mode][key] = value;
     }
   }
-  return { ...c, guards: { ...c.guards, run } };
+  // The task types' guards (VM-1840) follow the level the same way.
+  const types = structuredClone(c.task_types) as unknown as Record<string, { guards: Record<string, unknown> }>;
+  for (const [type, level] of Object.entries(guardLevelTypes(c.guards.level) ?? {})) {
+    for (const [key, value] of Object.entries(level)) {
+      const set = (sources.get(`task_types.${type}.guards.${key}`) ?? []).some((e) => e.source !== 'default');
+      if (!set && types[type]) types[type].guards[key] = value;
+    }
+  }
+  return { ...c, guards: { ...c.guards, run }, task_types: types };
 }
 
 /**

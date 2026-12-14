@@ -46,6 +46,8 @@ import {
   type RunStatsParams,
   type Task,
   type RunRuntime,
+  configModeOf,
+  sideModeStartHint,
   type ScheduledMode,
   contextKind,
   contextThresholds,
@@ -55,9 +57,11 @@ import {
   type ServiceReservation,
   accountLimitedUntil,
   providerNearLimit,
+  INTERACTIVE_MODES,
   SOFT_STOP_MS,
   FINISH_TIMEOUT_DEFAULT_MINUTES,
   type SoftStopKind,
+  workCycle,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -70,7 +74,6 @@ import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../task
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
-import { sideRoutes } from './side-modes.js';
 import { chatModel, chooseModel, variantModel, type ModelChoice } from './model-policy.js';
 import { explainPlacement, placeRun } from './placement.js';
 import { pickDevices, pickGpus, requiredDevices, runGpuRequest, spareGpus } from '../nodes/devices.js';
@@ -119,6 +122,16 @@ import {
   type PreparedAttachments,
   type ValidatedAttachment,
 } from './attachments.js';
+import { setupErrorKey } from './setup-hold.js';
+import {
+  afterRetriesReason,
+  isTransientSetupFailure,
+  planSetupRetry,
+  SETUP_RETRY_EVENT,
+  SETUP_RETRY_MAX,
+  SETUP_RETRY_WINDOW_MS,
+  setupRetryReason,
+} from './setup-retry.js';
 
 /** Statuses after which a run is over (no stop, no dispatch). */
 /** A CPU amount for log lines: `1 CPU`, `0.1 CPUs`, `2 CPUs` (task VM-623). */
@@ -194,8 +207,6 @@ export interface RunServiceOptions {
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
   connectedNodes?: () => Node[];
-  /** The protocol of a connected node (gemini runs need {@link OPENCODE_RUN_PROTOCOL}, VM-1155); absent = not checked. */
-  protocolOf?: (nodeId: string) => number | undefined;
   /**
    * The build identities stamped on a run (task VM-533): the master's and the node's `<version>+<short sha>`; default
    * the bare versions.
@@ -348,21 +359,6 @@ export function automaticStart(actor: string): boolean {
   return (
     actor === 'scheduler' || actor === 'system' || actor.startsWith('schedule:') || actor.startsWith('automation:')
   );
-}
-
-/** First protocol whose nodes run the opencode-harness providers (`run.start.provider` `gemini`, VM-1155). */
-export const OPENCODE_RUN_PROTOCOL = 41;
-/**
- * First protocol whose nodes take `run.start.provider` `openrouter` (VM-1313) with its routing (`run.start.openrouter`,
- * VM-1314): an older node would drop `data_collection: deny`, so it gets no openrouter run.
- */
-export const OPENROUTER_RUN_PROTOCOL = 45;
-
-/** An opencode-harness provider on a node too old for it (VM-1155); null = fine or unknown. */
-export function harnessRefusal(provider: string, protocol: number | undefined): string | null {
-  const needs = provider === 'gemini' ? OPENCODE_RUN_PROTOCOL : provider === 'openrouter' ? OPENROUTER_RUN_PROTOCOL : 0;
-  if (!needs || protocol === undefined || protocol >= needs) return null;
-  return `node protocol ${protocol} cannot run ${provider} (needs ${needs}: update the node)`;
 }
 
 /**
@@ -614,8 +610,8 @@ export class RunService {
       /** A controller under `controllers.allow_all` (task VM-290): may start anyway (`force`) like the owner. */
       trusted?: boolean;
       /**
-       * An interactive controller/chat session (task 360) instead of a work run: dev config (model, resources,
-       * network), no task, and the first user message after the assembled context.
+       * An interactive controller/chat session (task 360) instead of a work run: dev config (resources, network; the
+       * model from its own row of the model table, VM-1675), no task, and the first user message after the assembled context.
        */
       interactive?: {
         mode: 'controller' | 'chat';
@@ -670,6 +666,10 @@ export class RunService {
     if (force && actor !== 'owner' && !opts.trusted) {
       throw new HttpError(403, 'forbidden', 'only the owner starts a run anyway (force)');
     }
+    // Research and design are task types of dev runs (VM-1727): a start naming them as its mode is refused with what to
+    // do instead (VM-1905; the API schema refuses it first, this catches callers that build the body themselves).
+    const sideHint = body.mode ? sideModeStartHint(body.mode) : null;
+    if (sideHint) throw new HttpError(400, 'validation_failed', sideHint, { reason: 'side_mode' });
     const interactive = opts.interactive;
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     // Pause stops only the automatic starts (VM-939, owner decision 2026-12-06; VM-160 kept controller and chats): the
@@ -715,10 +715,12 @@ export class RunService {
     const choice: ModeChoice<ScheduledMode> = body.mode
       ? { mode: body.mode, reason: `forced ${body.mode}` }
       : task
-        ? taskMode(task, config)
+        ? taskMode(task)
         : (this.opts.selectMode?.(project, config) ?? { mode: 'dev', reason: 'default' });
     // No work in any mode: a manual start still runs dev (the agent picks with `vibem next` or files work).
     const mode: ScheduledMode = choice.mode ?? 'dev';
+    // The settings of the mode: research and design have none of their own (VM-1840), they read dev's.
+    const cfgMode = configModeOf(mode);
     // Parallel lanes (SPEC §17.35, task 475): dev runs only; an explicit lane must be open, a task's lane is implied.
     let lane: Lane | undefined;
     if (!interactive) {
@@ -798,19 +800,19 @@ export class RunService {
     const windowsTz = interactive ? null : ownerTimeZone(config.schedule.timezone);
     // Placement labels (SPEC §8, task 91): the mode's config plus the task's own requirements (they win per key).
     const placementLabels = {
-      require: { ...config.placement[mode].require, ...(task?.requirements?.labels ?? {}) },
-      prefer: { ...config.placement[mode].prefer },
+      require: { ...config.placement[cfgMode].require, ...(task?.requirements?.labels ?? {}) },
+      prefer: { ...config.placement[cfgMode].prefer },
     };
     // Devices the task requires (VM-2): only a node that can give them takes the run (dispatch then locks them).
     const devices = interactive ? [] : requiredDevices(task);
     // GPUs (task VM-271): the task's requirement, else the config; controllers and chats take none.
     const gpu = interactive ? null : runGpuRequest([task], config.resources.limits.gpu);
     // Runtime (SPEC §3.4, task 467): host runs cannot enforce egress rules, so only `full` network runs go there.
-    const runtime = config.runtime[mode];
+    const runtime = config.runtime[cfgMode];
     if (runtime === 'host') {
-      const net = config.network[mode];
+      const net = config.network[cfgMode];
       const policy =
-        config.prompt_builder[mode].forbid.includes('network') && net.policy === 'full' ? 'allowlist' : net.policy;
+        config.prompt_builder[cfgMode].forbid.includes('network') && net.policy === 'full' ? 'allowlist' : net.policy;
       if (policy !== 'full') {
         throw HttpError.conflict(
           `${mode} runs of ${project.slug} use runtime host, which cannot enforce the network policy ${policy}; ` +
@@ -828,11 +830,15 @@ export class RunService {
       }
     }
     // Provider/model/effort by the model policy (SPEC §17.23, task 175); a provider counts as usable when it places.
+    // A dev run started for a research or design task (VM-1839) gets the model rules of its task type (VM-1840).
+    const profileMode: ScheduledMode = mode;
     const wanted = interactive?.profile ?? opts.variant;
     let chosen: ModelChoice | null = null;
     if (wanted) {
       try {
-        chosen = opts.variant ? variantModel(config, mode, opts.variant) : chatModel(config, wanted);
+        chosen = opts.variant
+          ? variantModel(config, chooseModel({ mode, config, task: task ?? null }), opts.variant)
+          : chatModel(config, wanted);
       } catch (err) {
         throw new HttpError(400, 'validation_failed', err instanceof Error ? err.message : String(err));
       }
@@ -840,7 +846,9 @@ export class RunService {
     const profile =
       chosen ??
       chooseModel({
-        mode,
+        mode: profileMode,
+        // Controller sessions and chats take their own row of the model table (VM-1675).
+        session: interactive?.mode,
         config,
         task: task ?? null,
         ...(lane?.model ? { laneModel: { model: lane.model, lane: lane.key } } : {}),
@@ -910,8 +918,8 @@ export class RunService {
     // Full machine access (task VM-36): Docker runs are container root; host runs keep `run_as` (the run user gets sudo).
     const asRoot =
       (fullAccess && runtime === 'docker') ||
-      (config.run_as[mode] === 'root' &&
-        !config.prompt_builder[mode].forbid.some((f) => f === 'sudo' || f === 'system_packages'));
+      (config.run_as[cfgMode] === 'root' &&
+        !config.prompt_builder[cfgMode].forbid.some((f) => f === 'sudo' || f === 'system_packages'));
     const runMode: Run['mode'] = interactive?.mode ?? mode;
     // A dormant workshop wakes with its next run or chat (task 441) — once one is placed, not on a refused start (445).
     project = wakeWorkshop(this.opts.repos, this.opts.events, project, actor);
@@ -930,7 +938,7 @@ export class RunService {
       }
       // Parallel test sessions (VM-657): one gate session per pass runs the full quality gate.
       const testRole =
-        runMode === 'test' && !opts.pipelineStep && config.parallel.test_sessions > 1
+        runMode === 'test' && !opts.pipelineStep && workCycle(config).testSessions > 1
           ? testRoleFor(this.opts.repos.runs.list({ project_id: project.id, mode: 'test' }) as Run[])
           : null;
       const created = this.opts.repos.runs.create({
@@ -963,6 +971,8 @@ export class RunService {
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],
           ...(overcommit ? { overcommit } : {}),
+          // A node the start named (by hand, the lane's or a danger session's): automatic setup retries keep it.
+          ...(body.node ? { node_pinned: true } : {}),
         },
       }) as Run;
       this.opts.events?.publish({
@@ -1217,7 +1227,7 @@ export class RunService {
     const task = this.currentTaskOf(fresh);
     let minutes = FINISH_TIMEOUT_DEFAULT_MINUTES;
     try {
-      const mode = this.config(this.projectOf(fresh)).modes[fresh.mode as (typeof FINISH_MODES)[number]];
+      const mode = this.config(this.projectOf(fresh)).modes[configModeOf(fresh.mode as (typeof FINISH_MODES)[number])];
       minutes = mode.finish_timeout_minutes ?? FINISH_TIMEOUT_DEFAULT_MINUTES;
     } catch {
       // an invalid config keeps the default
@@ -1469,7 +1479,203 @@ export class RunService {
         });
       }
     }
+    // A work run that hit a usage limit inside its window is kept idle on the limit (VM-1677), not running: its soft
+    // stop still happens when the window is over (VM-1803), and the limit resumer leaves it alone meanwhile.
+    for (const run of this.opts.repos.runs.list({ status: 'idle' }) as Run[]) {
+      const soft = run.stamps?.soft_stop;
+      if (!soft || Date.parse(soft.until) > now || run.takeover === true) continue;
+      if ((INTERACTIVE_MODES as readonly string[]).includes(run.mode)) continue;
+      try {
+        out.push(await this.stop(run, soft.actor, soft.reason));
+      } catch (err) {
+        this.opts.log?.('finishing a soft stop failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
     return out;
+  }
+
+  /**
+   * A task run that failed in setup (VM-1744, SPEC §6.4): with a transient cause and retries left it goes back to
+   * `queued` and {@link dispatchSetupRetries} sends it again after the backoff; its tasks stay with it (no attempt
+   * counted, no setup hold, no stall). Returns whether it was re-queued; false = end it as before.
+   */
+  retrySetup(run: Run, reason: string, actor: string): boolean {
+    if (this.opts.repos.runs.stopRequest(run.id)) return false;
+    const now = this.now();
+    const key = setupErrorKey(reason);
+    const recent = (
+      this.opts.repos.events?.list({
+        project_id: run.project_id,
+        type: SETUP_RETRY_EVENT,
+        since: new Date(now - SETUP_RETRY_WINDOW_MS).toISOString(),
+        limit: 100,
+      }) ?? []
+    )
+      .filter((e) => (e.data as { key?: unknown } | null)?.key === key)
+      .map((e) => e.ts);
+    const plan = planSetupRetry(run, reason, recent, now);
+    if (!plan.retry) {
+      if (plan.attempts > 0 || isTransientSetupFailure(reason)) {
+        this.opts.runLog?.record(run.id, {
+          step: 'queued',
+          state: 'info',
+          detail: `setup failed, no automatic retry: ${plan.why}`,
+        });
+      }
+      return false;
+    }
+    const at = new Date(now).toISOString();
+    const attempts = [
+      ...(run.stamps?.setup_retry?.attempts ?? []),
+      { at, reason: reason.slice(0, 500), node_id: run.node_id, retry_at: plan.retryAt },
+    ];
+    const queued = this.opts.repos.runs.updateIfStatus(run.id, ['queued', 'starting', 'running'], {
+      status: 'queued',
+      reason: setupRetryReason(plan.attempt, plan.retryAt, reason.slice(0, 500)),
+      stamps: { setup_retry: { attempts, next_at: plan.retryAt } },
+    });
+    if (!queued) return false;
+    this.opts.runLog?.record(run.id, {
+      step: 'queued',
+      state: 'warn',
+      detail: `setup failed (${reason.slice(0, 300)}): automatic retry ${plan.attempt} of ${SETUP_RETRY_MAX} at ${plan.retryAt.slice(11, 16)} UTC`,
+    });
+    this.opts.events?.publish({
+      type: SETUP_RETRY_EVENT,
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)} failed in setup; retry ${plan.attempt} of ${SETUP_RETRY_MAX} at ${plan.retryAt.slice(11, 16)} UTC: ${reason.slice(0, 200)}`,
+      data: {
+        attempt: plan.attempt,
+        max: SETUP_RETRY_MAX,
+        cause: reason.slice(0, 500),
+        key,
+        retry_at: plan.retryAt,
+        node_id: run.node_id,
+      },
+    });
+    return true;
+  }
+
+  /**
+   * Sends the runs whose setup retry is due (VM-1744) to their node again; checked with the wake-up tick, so a master
+   * restart keeps the backoff. A dispatch that fails is a setup failure too: retried while retries are left, else the
+   * run fails.
+   */
+  async dispatchSetupRetries(): Promise<Run[]> {
+    if (!this.dispatcher) return [];
+    const now = this.now();
+    const out: Run[] = [];
+    for (const run of this.opts.repos.runs.list({ status: 'queued' }) as Run[]) {
+      const retry = run.stamps?.setup_retry;
+      if (!retry?.next_at || Date.parse(retry.next_at) > now) continue;
+      // Claimed by clearing `next_at` while still queued: a stop meanwhile, or a second tick, wins or skips.
+      const claimed = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
+        reason: null,
+        stamps: { setup_retry: { attempts: retry.attempts, next_at: null } },
+      }) as Run | undefined;
+      if (!claimed) continue;
+      const n = retry.attempts.length;
+      const moved = this.movedForRetry(claimed);
+      const node = moved.node_id ? this.opts.repos.nodes.get(moved.node_id) : undefined;
+      this.opts.runLog?.record(run.id, {
+        step: 'dispatch',
+        state: 'started',
+        detail: `automatic retry ${n} of ${SETUP_RETRY_MAX} to node ${node?.name ?? moved.node_id ?? '?'}`,
+      });
+      try {
+        await this.dispatcher.start(moved);
+        this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'ok' });
+        out.push(this.load(run.id));
+      } catch (err) {
+        const why = `dispatch failed: ${err instanceof Error ? err.message : String(err)}`;
+        this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'failed', output: why });
+        const current = this.opts.repos.runs.get(run.id) as Run | undefined;
+        if (!current || ENDED_RUN_STATUSES.has(current.status)) continue;
+        if (!this.retrySetup(current, why, 'system')) {
+          out.push(this.end(current, 'failed', afterRetriesReason(why, n), 'system'));
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A due setup retry (VM-1813) is placed again on the nodes where its setup has not failed yet, with the run's
+   * provider, resources, runtime and the mode's and task's placement needs, and a fresh account there; when none of
+   * them fits (or the start named its node: `node_pinned`) it stays where it is. Returns the run as it is dispatched.
+   */
+  private movedForRetry(run: Run): Run {
+    const attempts = run.stamps?.setup_retry?.attempts ?? [];
+    const failed = new Set(attempts.map((a) => a.node_id).filter((id): id is string => !!id));
+    if (run.stamps?.node_pinned || !run.node_id || !run.provider || failed.size === 0) return run;
+    const project = this.opts.repos.projects.get(run.project_id);
+    if (!project) return run;
+    const from = this.opts.repos.nodes.get(run.node_id)?.name ?? run.node_id;
+    const config = withFullAccess(this.config(project));
+    const task = run.task_ids[0] ? this.opts.repos.tasks.get(run.task_ids[0]) : undefined;
+    // The mode's placement labels (the config's other `placement` keys are no modes).
+    const byMode = (config.placement as unknown as Record<string, unknown>)[run.mode];
+    const placement =
+      byMode && typeof byMode === 'object' && 'require' in byMode
+        ? (byMode as { require: Record<string, string>; prefer: Record<string, string> })
+        : undefined;
+    // Runs from before resources were stored take the mode's config, as a new start would.
+    const wanted: WantedResources = run.resources ? retryResources(run.resources) : runResources(config);
+    let placed: ReturnType<RunService['place']>;
+    try {
+      placed = this.place(
+        project,
+        run.provider,
+        undefined,
+        wanted,
+        true,
+        run.runtime,
+        {
+          require: { ...(placement?.require ?? {}), ...(task?.requirements?.labels ?? {}) },
+          prefer: { ...(placement?.prefer ?? {}) },
+        },
+        ownerTimeZone(config.schedule.timezone),
+        false,
+        run.mode,
+        run.full_access,
+        requiredDevices(task),
+        run.resources?.gpu ?? null,
+        undefined,
+        failed,
+      );
+    } catch (err) {
+      const why = err instanceof HttpError ? err.message.replace(/^no node can take the run: /, '') : String(err);
+      this.opts.runLog?.record(run.id, {
+        step: 'placement',
+        state: 'info',
+        detail: `no other node fits the setup retry, it stays on ${from}: ${why.slice(0, 300)}`,
+      });
+      return run;
+    }
+    const { node, account, resources } = placed;
+    const moved = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
+      node_id: node.id,
+      account_id: account?.id ?? null,
+      resources: {
+        ...resources,
+        ...(run.resources?.gpu ? { gpu: run.resources.gpu } : {}),
+        ...(run.resources?.limit_source ? { limit_source: run.resources.limit_source } : {}),
+        ...(run.resources?.oom_retry_of ? { oom_retry_of: run.resources.oom_retry_of } : {}),
+      },
+    }) as Run | undefined;
+    if (!moved) return run;
+    this.opts.runLog?.record(run.id, {
+      step: 'placement',
+      state: 'ok',
+      detail: `setup retry moves from ${from} to node ${node.name}${account ? `; account ${account.name}` : ''}`,
+    });
+    return moved;
   }
 
   /**
@@ -3347,7 +3553,8 @@ export class RunService {
       const retry = await this.start(
         project,
         {
-          mode: run.mode as ScheduledMode,
+          // A research/design run recorded before VM-1839 is retried as the dev run that work runs in now (VM-1905).
+          mode: configModeOf(run.mode as ScheduledMode),
           node: plan.node.id,
           ...(open ? { task: open.id } : {}),
         },
@@ -3471,6 +3678,8 @@ export class RunService {
     gpu: GpuRequest | null = null,
     /** A design variant's account names (VM-504): only those when they name accounts of the provider. */
     accountNames?: readonly string[],
+    /** Nodes left out (VM-1813: a setup retry tries the nodes where its setup did not fail first). */
+    avoid?: ReadonlySet<string>,
   ): {
     node: Node;
     account: ReturnType<AccountService['select']>;
@@ -3492,6 +3701,7 @@ export class RunService {
     } else {
       nodes = repos.nodes.list().sort((a, b) => a.name.localeCompare(b.name));
     }
+    if (avoid?.size) nodes = nodes.filter((n) => !avoid.has(n.id));
     // Requests of the runs that hold resources on a node (SPEC §4.7.1).
     const activeCache = new Map<string, Run[]>();
     const active = (nodeId: string) => {
@@ -3530,7 +3740,7 @@ export class RunService {
     const accountMode: AccountMode | undefined = runMode
       ? project.internal && runMode === 'controller'
         ? 'global_controller'
-        : runMode
+        : configModeOf(runMode)
       : undefined;
     const accountQuery = (node: Node) => ({
       provider,
@@ -3588,7 +3798,6 @@ export class RunService {
         ...(fullAccess ? { fullAccess } : {}),
         ...(devices.length || gpu ? { deviceRefusal: (node: Node) => deviceRefusal(node) ?? gpuRefusal(node) } : {}),
         mountRefusal: (node: Node) =>
-          harnessRefusal(provider, this.opts.protocolOf?.(node.id)) ??
           requiredMountRefusal(node, {
             projectId: project.id,
             projectSlug: project.slug,
@@ -3637,19 +3846,14 @@ export class RunService {
 }
 
 /**
- * The mode a run for one given task gets: merge tasks merge, tasks in review are verified, side-mode types run in their
- * side mode, other ready work is dev — whatever the task's mode (VM-495: a test run cannot start a ready task, VM-467).
+ * The mode a run for one given task gets: merge tasks merge, tasks in review are verified, other ready work is dev —
+ * research and design tasks too (VM-1839) — whatever the task's mode (VM-495: a test run cannot start a ready task,
+ * VM-467).
  */
-export function taskMode(
-  task: Pick<Task, 'type' | 'status' | 'mode'>,
-  config?: Pick<Config, 'modes'>,
-): ModeChoice<ScheduledMode> {
+export function taskMode(task: Pick<Task, 'type' | 'status' | 'mode'>): ModeChoice<ScheduledMode> {
   if (task.type === 'merge') return { mode: 'merge', reason: 'merge task' };
   if (task.status === 'review') return { mode: 'test', reason: 'task in review' };
-  // A task of an enabled side mode's type runs in that mode (VM-112).
-  const side = config ? sideRoutes(config).find((r) => r.types.includes(task.type)) : undefined;
-  if (side) return { mode: side.mode, reason: `${task.type} task` };
-  return { mode: 'dev', reason: 'task' };
+  return { mode: 'dev', reason: task.type === 'research' || task.type === 'design' ? `${task.type} task` : 'task' };
 }
 
 /** One line for the audit event of a control action. */
@@ -3715,4 +3919,29 @@ export function softStopMessage(why: string): string {
     `[VibeMachine] Stop now (${why}): commit your work, write the handoffs of your tasks and the run summary, then ` +
     `end. The run is stopped hard in ${SOFT_STOP_MS / 60_000} minutes; what is committed by then is pushed.`
   );
+}
+
+/**
+ * What a run placed before asked for (VM-1813: a setup retry placed again): automatic limits become automatic again
+ * (the new node's per-run max), and the sibling services' share comes out of the requests (`services` adds it back).
+ */
+export function retryResources(r: RunResources): WantedResources {
+  const auto = new Set(r.auto ?? []);
+  const s = r.services;
+  return {
+    limits: {
+      ...r.limits,
+      cpus: auto.has('cpus') ? null : r.limits.cpus,
+      memory_mb: auto.has('memory_mb') ? null : r.limits.memory_mb,
+    },
+    requests: s
+      ? {
+          ...r.requests,
+          cpus: Math.max(0, r.requests.cpus - s.cpus),
+          memory_mb: Math.max(0, r.requests.memory_mb - s.memory_mb),
+          pids: Math.max(0, r.requests.pids - s.pids),
+        }
+      : r.requests,
+    ...(s ? { services: s } : {}),
+  };
 }

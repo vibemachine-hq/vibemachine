@@ -76,6 +76,8 @@ services:
       # empty (by hand), and the install directory. The update feature reads them.
       VIBEM_INSTALL_METHOD: ${VIBEM_INSTALL_METHOD:-}
       VIBEM_INSTALL_DIR: ${VIBEM_INSTALL_DIR:-}
+      # The first-run wizard uses this to show the matching setup-code log command.
+      VIBEM_INSTALL_KIND: ${VIBEM_INSTALL_KIND:-compose}
     # The process runs as the owner of the node data dir (files in the data dir and workspaces keep that uid; run
     # containers are started with the same uid). Default 1000 = the image's `node` user.
     user: '${VIBEM_UID:-1000}:${VIBEM_GID:-1000}'

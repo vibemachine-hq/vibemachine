@@ -142,6 +142,19 @@ describe('tasks list', () => {
     }
   });
 
+  it('an unknown ?fields= name answers with did-you-mean and the valid fields (VM-1768)', async () => {
+    await createTask({ title: 'x' });
+    const res = await get<{ error: { code: string; message: string; details: { message: string }[] } }>(
+      '/projects/sync-music/tasks?fields=key,milestone,statuss',
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.error.message).toBe(
+      'unknown field in fields: milestone (did you mean milestone_id?), statuss (did you mean status?)',
+    );
+    const detail = res.body.error.details[0]!.message;
+    expect(detail).toMatch(/; valid fields: .*\bkey\b.*\bmilestone_id\b.*\btitle\b/);
+  });
+
   it('?fields= projects every item to the listed fields', async () => {
     await createTask({ title: 'compact' });
     const res = await get<Page<Record<string, unknown>>>('/projects/sync-music/tasks?fields=key,title,status');

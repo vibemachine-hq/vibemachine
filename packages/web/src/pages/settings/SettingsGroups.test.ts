@@ -2,7 +2,18 @@
 import { DEFAULT_CONFIG, settingsIndex, validateSetting, valueAtPath } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow } from '../../ui/config.js';
-import { activePreset, CADENCE_PRESETS, groupRows, splitBySubgroup } from './SettingsGroups.js';
+import {
+  activePreset,
+  autoTimeZone,
+  CADENCE_PRESETS,
+  OWNER_TIME_KEYS,
+  scheduleZone,
+  COLLAPSED_GROUP,
+  groupOfKey,
+  groupRows,
+  metaLookup,
+  splitBySubgroup,
+} from './SettingsGroups.js';
 import { cycleLiveLine, runLengthHint } from './WorkCycle.js';
 import { SETTING_SUBGROUPS } from '@vibem/shared';
 
@@ -15,8 +26,10 @@ const rows: ConfigRow[] = settingsIndex().map((e) => ({
 
 describe('groupRows', () => {
   it('Basic shows the few basic keys, Advanced every key; dedicated sections are left out', () => {
-    const basic = groupRows(rows, false);
-    const adv = groupRows(rows, true);
+    // The collapsed Advanced section lists all its rows in both views (VM-1731); the view counts leave it out.
+    const view = (g: ReturnType<typeof groupRows>) => g.filter((x) => x.group !== COLLAPSED_GROUP);
+    const basic = view(groupRows(rows, false));
+    const adv = view(groupRows(rows, true));
     const count = (g: typeof basic) => g.reduce((n, x) => n + x.shown.length, 0);
     expect(count(basic)).toBeGreaterThan(5);
     expect(count(basic)).toBeLessThanOrEqual(30);
@@ -24,7 +37,7 @@ describe('groupRows', () => {
     const all = adv.flatMap((g) => g.shown.map((r) => r.path));
     expect(all).toContain('stall.cooldown_minutes');
     // Dedicated keys are left out, except those a Work cycle subgroup lists (VM-1646).
-    expect(all.some((p) => /^(mcp|skills|vibem_mcp)\./.test(p))).toBe(false);
+    expect(all.some((p) => /^(mcp|skills)\./.test(p))).toBe(false);
     expect(all.filter((p) => p.startsWith('prompt_builder.')).sort()).toEqual([
       'prompt_builder.dev.subagents',
       'prompt_builder.dev.ui_checks',
@@ -35,7 +48,70 @@ describe('groupRows', () => {
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.verification',
     ]);
-    expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.size']);
+    // VM-1724: the work cycle switch and its two numbers are basic, beside the longest dev phase.
+    expect(
+      basic
+        .find((g) => g.group === 'cadence')!
+        .shown.map((r) => r.path)
+        .sort(),
+    ).toEqual(['cycle.max_hours', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.mode']);
+  });
+});
+
+describe('Advanced section (VM-1731)', () => {
+  const INTERNAL =
+    /^(db_health\.|doctor\.watch\.|placement\.memory_|git\.proxy_|integrations\.secret_cache_seconds$|context\.\w+_tokens$|vibem_mcp\.tools\.|permissions_until\.)/;
+  const internal = rows.map((r) => r.path).filter((p) => INTERNAL.test(p));
+
+  it('holds every internal tuning key, and no other group does', () => {
+    expect(internal.length).toBeGreaterThan(30);
+    for (const advanced of [false, true]) {
+      const groups = groupRows(rows, advanced);
+      const section = groups.find((g) => g.group === COLLAPSED_GROUP)!;
+      // All of them, in both views: the section is closed instead of filtered.
+      expect(section.hidden).toBe(0);
+      expect(section.shown.map((r) => r.path)).toEqual(expect.arrayContaining(internal));
+      const elsewhere = groups.filter((g) => g.group !== COLLAPSED_GROUP).flatMap((g) => g.shown.map((r) => r.path));
+      expect(elsewhere.filter((p) => INTERNAL.test(p))).toEqual([]);
+    }
+    for (const p of internal) expect(groupOfKey(p)).toBe(COLLAPSED_GROUP);
+  });
+
+  it('places record leaves and unknown keys', () => {
+    expect(groupOfKey('permissions_until.dev')).toBe(COLLAPSED_GROUP);
+    expect(groupOfKey('schedule.timezone')).toBe('schedule');
+    expect(groupOfKey('no.such.key')).toBeUndefined();
+  });
+});
+
+describe('How agents work: the Task types block (VM-1841)', () => {
+  const agents = groupRows(rows, true).find((g) => g.group === 'agents')!;
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const parts = splitBySubgroup(SETTING_SUBGROUPS.agents!, agents.shown, (p) => meta.get(p)?.subgroup);
+  const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
+
+  it('splits the section into models, model policy, context limits and task types; every key has its block', () => {
+    expect(parts.map((p) => p.title)).toEqual(['Models', 'Model policy', 'Context limits', 'Task types']);
+    expect(of('task_types')).toEqual([
+      'task_types.research.write_paths',
+      'task_types.research.max_tasks',
+      'task_types.design.write_paths',
+      'task_types.design.max_tasks',
+      'task_types.design.approval',
+      'task_types.design.variants',
+    ]);
+    expect(parts.find((p) => p.id === 'task_types')!.note).toMatch(/^Research and design tasks are dev work/);
+    // Research and design have no mode rows of their own.
+    expect(of('models').filter((p) => /\.(research|design)\./.test(p))).toEqual([]);
+    // The model table (VM-1675): every row and column in the Models block.
+    expect(of('models')).toContain('models.dev.claude.model');
+    expect(of('models')).toContain('models.controller.codex.effort');
+    expect(of('models')).toContain('controller.provider');
+    // Record leaves the index does not list take their parent's block, not the untitled rest after Task types.
+    expect(metaLookup()('model_policy.rules.0.set')?.subgroup).toBe('policy');
+    const leaf = { path: 'model_policy.rules.0.set', value: 'x', source: 'default', overridden: [] };
+    const split = splitBySubgroup(SETTING_SUBGROUPS.agents!, [...agents.shown, leaf], (p) => metaLookup()(p)?.subgroup);
+    expect(split.map((p) => p.id)).toEqual(['models', 'policy', 'context', 'task_types']);
   });
 });
 
@@ -45,7 +121,7 @@ describe('Work cycle section (VM-1646)', () => {
   const parts = splitBySubgroup(SETTING_SUBGROUPS.cadence!, cycle.shown, (p) => meta.get(p)?.subgroup);
   const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
 
-  it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order)', () => {
+  it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order, `first` leads)', () => {
     expect(parts.map((p) => p.title)).toEqual([
       'Cycle',
       'Tests',
@@ -55,21 +131,25 @@ describe('Work cycle section (VM-1646)', () => {
       'Review and merge',
       'Stalls and housekeeping',
     ]);
-    expect(of('cycle')).toEqual(['cycle.size', 'cycle.max_hours']);
+    // VM-1724: the direct/parallel switch, its two numbers, then the direct mode's longest dev phase.
+    expect(of('cycle')).toEqual([
+      'workflow.mode',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+      'cycle.max_hours',
+    ]);
     expect(of('tests')).toEqual([
       'require_test_verification',
       'prompt_builder.test.verification',
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.focus',
-      'parallel.tests',
-      'parallel.test_sessions',
     ]);
     expect(of('dev')).toEqual([
       'prompt_builder.dev.verification',
       'prompt_builder.dev.ui_checks',
       'prompt_builder.dev.subagents',
     ]);
-    expect(of('parallelism')).toEqual(['modes.research.concurrency', 'modes.design.concurrency', 'parallel.dev_runs']);
+    expect(of('parallelism')).toEqual(['task_types.design.concurrency']);
     expect(of('time')).toContain('modes.dev.max_run_minutes');
     // Run lengths and the "Finish and stop" limit (VM-1713) per mode.
     expect(of('time')).toContain('modes.dev.finish_timeout_minutes');
@@ -92,10 +172,10 @@ describe('Work cycle section (VM-1646)', () => {
       .filter((g) => g.group !== 'cadence')
       .flatMap((g) => g.shown.map((r) => r.path));
     for (const k of [
-      'parallel.dev_runs',
-      'parallel.tests',
+      'workflow.mode',
+      'workflow.max_dev_runs',
       'modes.dev.max_run_minutes',
-      'modes.research.concurrency',
+      'task_types.design.concurrency',
     ]) {
       expect(elsewhere).not.toContain(k);
     }
@@ -138,6 +218,71 @@ describe('cadence presets', () => {
     }
     const dflt = (path: string) => valueAtPath(DEFAULT_CONFIG, path);
     expect(activePreset(CADENCE_PRESETS, dflt)?.id).toBe('balanced');
-    expect(activePreset(CADENCE_PRESETS, (p) => (p === 'cycle.size' ? 3 : dflt(p)))).toBeNull();
+    expect(activePreset(CADENCE_PRESETS, (p) => (p === 'cycle.max_hours' ? 3 : dflt(p)))).toBeNull();
+  });
+});
+
+describe('Schedule block (VM-1736)', () => {
+  const KEYS = [
+    'schedule.timezone',
+    'schedule.work_windows',
+    'schedule.quiet_hours',
+    'notifications.urgent_bypass_quiet',
+    'inbox.pause_in_quiet_hours',
+    'notifications.digest',
+  ];
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+
+  it('holds the timezone and every time of day in one group, timezone first; no other group shows them', () => {
+    for (const k of KEYS) expect(groupOfKey(k)).toBe('schedule');
+    const schedule = groupRows(rows, true).find((g) => g.group === 'schedule')!;
+    const parts = splitBySubgroup(SETTING_SUBGROUPS.schedule!, schedule.shown, (p) => meta.get(p)?.subgroup);
+    expect(parts[0]!.title).toBe('Times of day');
+    expect(parts[0]!.rows.map((r) => r.path)).toEqual(KEYS);
+    const elsewhere = groupRows(rows, true)
+      .filter((g) => g.group !== 'schedule')
+      .flatMap((g) => g.shown.map((r) => r.path));
+    expect(elsewhere.filter((p) => KEYS.includes(p))).toEqual([]);
+    // Basic shows the timezone with the times.
+    const basic = groupRows(rows, false)
+      .find((g) => g.group === 'schedule')!
+      .shown.map((r) => r.path);
+    expect(basic).toEqual(
+      expect.arrayContaining(['schedule.timezone', 'schedule.quiet_hours', 'notifications.digest']),
+    );
+  });
+
+  it('every time field is a Schedule time; an unset timezone reads UTC', () => {
+    expect([...OWNER_TIME_KEYS].sort()).toEqual([
+      'notifications.digest',
+      'schedule.quiet_hours',
+      'schedule.work_windows',
+    ]);
+    expect(scheduleZone(null)).toEqual({ zone: 'UTC', set: false });
+    expect(scheduleZone('')).toEqual({ zone: 'UTC', set: false });
+    expect(scheduleZone('Europe/Lisbon')).toEqual({ zone: 'Europe/Lisbon', set: true });
+  });
+
+  it('the first time set while no timezone is set stages the browser zone', () => {
+    const none = { tz: null, staged: false };
+    const set = (value: unknown) => ({ kind: 'set' as const, value });
+    expect(autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), none, 'Europe/Berlin')).toBe('Europe/Berlin');
+    expect(autoTimeZone('notifications.digest', set('09:30'), none, 'Asia/Tokyo')).toBe('Asia/Tokyo');
+    expect(autoTimeZone('schedule.work_windows', set(['09:00-18:00']), none, 'Asia/Tokyo')).toBe('Asia/Tokyo');
+    // Not when a zone is set or staged, the time is cleared or invalid, the key is no time, or the browser has none.
+    expect(
+      autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), { tz: 'UTC', staged: false }, 'Asia/Tokyo'),
+    ).toBeNull();
+    expect(
+      autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), { tz: null, staged: true }, 'Asia/Tokyo'),
+    ).toBeNull();
+    expect(autoTimeZone('schedule.quiet_hours', set(null), none, 'Asia/Tokyo')).toBeNull();
+    expect(autoTimeZone('schedule.work_windows', set([]), none, 'Asia/Tokyo')).toBeNull();
+    expect(autoTimeZone('schedule.quiet_hours', { kind: 'reset' }, none, 'Asia/Tokyo')).toBeNull();
+    expect(
+      autoTimeZone('schedule.quiet_hours', { kind: 'set', value: '25:00', invalid: 'bad' }, none, 'Asia/Tokyo'),
+    ).toBeNull();
+    expect(autoTimeZone('inbox.pause_in_quiet_hours', set(true), none, 'Asia/Tokyo')).toBeNull();
+    expect(autoTimeZone('schedule.quiet_hours', set('23:00-07:00'), none, null)).toBeNull();
   });
 });

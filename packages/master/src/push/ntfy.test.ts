@@ -1,6 +1,6 @@
 /**
  * ntfy channel (task 289) with a fake publisher: title/priority/click URL, answer buttons as signed one-time links,
- * expiry, tampering, approvals (task 488: buttons while `notifications.allow_approvals` allows them).
+ * expiry, tampering, approvals (task 488: buttons while `notifications.approvals.ntfy` allows them).
  */
 import { createHmac } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -142,7 +142,7 @@ describe('ntfy channel (task 289)', () => {
         channels: ['webpush', 'ntfy'],
         ntfy: { server: 'http://ntfy.lan:8090', topic: 'vibem-abc', token_secret: 'NTFY_TOKEN' },
         ui_url: 'http://10.0.1.140:3100/',
-        allow_approvals_channels: { ntfy: false },
+        approvals: { ntfy: false },
       },
     });
     await ntfy.send({ title: 'Deploy?', body: '', url: '/inbox', urgency: 'normal' }, approval);

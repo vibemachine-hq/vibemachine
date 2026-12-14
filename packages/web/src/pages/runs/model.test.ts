@@ -6,6 +6,7 @@ import {
   canSteer,
   canStop,
   isFailedLike,
+  listModeOptions,
   oomRetries,
   peakMemoryText,
   parseRunFilter,
@@ -19,9 +20,15 @@ describe('runs list model (task 66)', () => {
   it('parses filters from the URL, ignoring unknown values', () => {
     expect(parseRunFilter(new URLSearchParams('status=failed&mode=test'))).toEqual({ group: 'failed', mode: 'test' });
     expect(parseRunFilter(new URLSearchParams('status=x&mode=y'))).toEqual({ group: 'all', mode: null });
-    // Research runs (VM-224) are a mode of the list's select.
+    // Research runs (VM-224) recorded before VM-1841: a saved link still filters them.
     expect(parseRunFilter(new URLSearchParams('mode=research'))).toEqual({ group: 'all', mode: 'research' });
     expect(parseRunFilter(new URLSearchParams('status=other')).group).toBe('stopped'); // old links (task 342)
+  });
+
+  it('offers no research/design mode, but keeps one a saved link selected (VM-1841)', () => {
+    expect(listModeOptions(null)).toEqual(['dev', 'test', 'merge', 'controller', 'chat']);
+    expect(listModeOptions('test')).toEqual(['dev', 'test', 'merge', 'controller', 'chat']);
+    expect(listModeOptions('design')).toEqual(['dev', 'test', 'merge', 'controller', 'chat', 'design']);
   });
 
   it('builds the list query: project, status any-of, mode, cursor', () => {

@@ -2,6 +2,7 @@
 // switches to codex; `ask` raises one limit item whose `fallback` answer lets runs switch; `wait` past max_hours
 // applies `wait.then`; account order; rolling usage windows.
 import { randomBytes } from 'node:crypto';
+import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
 import type { Account, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -73,6 +74,38 @@ const setConfig = (limitsCfg: object) =>
   (project = mdb.repos.projects.update(project.id, { config_overrides: { limits: limitsCfg } } as never)!);
 const start = () => runs.start(mdb.repos.projects.get(project.id)!, { mode: 'dev' }, 'scheduler');
 
+describe("Claude's 5-hour limit wording (VM-1795)", () => {
+  it('a rate_limit assistant error with only that text limits the account until the reset it names, not +1 h', () => {
+    const text = "You've hit your 5-hour limit · resets 7pm (UTC)";
+    const adapter = new ClaudeCodeAdapter({ now: () => new Date(now) });
+    const events = [
+      {
+        type: 'assistant',
+        error: 'rate_limit',
+        message: { model: '<synthetic>', role: 'assistant', content: [{ type: 'text', text }] },
+        session_id: 's',
+      },
+      { type: 'result', subtype: 'success', is_error: true, result: text, session_id: 's' },
+    ].flatMap((l) => adapter.parse(JSON.stringify(l)));
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      account_id: claude.id,
+    } as never) as Run;
+    for (const ev of events)
+      if (ev.kind === 'limit' || ev.kind === 'result' || ev.kind === 'error') accounts.observe(run, ev);
+    // 08:00Z now → 19:00Z the same day.
+    expect(mdb.repos.accounts.get(claude.id)).toMatchObject({
+      state: 'limited',
+      limited_until: '2026-11-26T19:00:00.000Z',
+    });
+  });
+});
+
 describe('usage limits (task 50)', () => {
   it('wait: a limited provider is unusable until its reset, then runs again', async () => {
     hitLimit(2);
@@ -88,7 +121,7 @@ describe('usage limits (task 50)', () => {
     hitLimit(2);
     const run = await start();
     expect(run).toMatchObject({ provider: 'codex', model: 'gpt-6-luna' });
-    expect(run.stamps.model_reason).toMatch(/fallback to codex \(limits.on_limit fallback\)/);
+    expect(run.stamps.model_reason).toMatch(/fallback to codex, models\.dev\.codex \(limits.on_limit fallback\)/);
   });
 
   it('ask: one limit item per provider; answering fallback lets runs switch until the reset', async () => {

@@ -51,6 +51,12 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
   { key: 'automations', label: 'Automations', keywords: 'schedules cron recurring automations' },
   { key: 'skills', label: 'Skills', keywords: 'skills per mode', project: 'skills' },
   { key: 'prompts', label: 'Prompt builder', keywords: 'prompts prompt options blocks preview', project: 'prompts' },
+  {
+    key: 'rules',
+    label: 'Rules',
+    keywords: 'rules additional instructions conventions per mode dev test merge versions',
+    project: 'rules',
+  },
   { key: 'notifications', label: 'Notifications', keywords: 'telegram ntfy web push digest routes channels' },
   { key: 'preview', label: 'Preview DNS', keywords: 'preview domain wildcard dns ports' },
   { key: 'secrets', label: 'Secrets', keywords: 'vault secrets tokens keys env', project: 'secrets' },
@@ -61,7 +67,6 @@ export const SETTINGS_SECTIONS: readonly SectionEntry[] = [
 /** Keys edited in a dedicated section rather than General (`mcp.*` → MCP, …). */
 const DEDICATED_SECTION: readonly [prefix: string, section: string][] = [
   ['mcp', 'mcp'],
-  ['vibem_mcp', 'mcp'],
   ['skills', 'skills'],
   ['prompt_builder', 'prompts'],
 ];

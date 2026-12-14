@@ -181,7 +181,11 @@ export const PipelineAgentTarget = z.strictObject({
  * of `version` unless the branch is there or beyond already (the release moves develop past the version it tagged);
  * without `bump` exactly `version`, which must be higher than the branch's. VM-1563: `run_ci` starts the CI workflow
  * `workflow` (a file name with a manual trigger, GitHub `workflow_dispatch`) on the branch `ref` with `inputs`; outputs
- * `run_id` and `url` (empty when the host does not name the run yet). Project pipelines only; no `run`.
+ * `run_id` and `url` (empty when the host does not name the run yet). VM-1846: `wait_ci` waits until a CI workflow run
+ * completes — `run_id` (what a `run_ci` step output), else the newest run of `workflow` on `ref` (of the commit `sha` when
+ * given; none yet = it keeps waiting) — and fails with the run's URL unless it concluded `success`; outputs `run_id`,
+ * `conclusion`, `url`, `sha` and `tags` (the tags at that commit, e.g. the nightly pre-release tag images.yml wrote).
+ * Project pipelines only; no `run`.
  */
 export const PIPELINE_GIT_ACTIONS = [
   'merge',
@@ -191,6 +195,7 @@ export const PIPELINE_GIT_ACTIONS = [
   'check_tag',
   'set_version',
   'run_ci',
+  'wait_ci',
 ] as const;
 /** The files `set_version` writes at most. */
 export const SET_VERSION_FILES_MAX = 50;
@@ -277,6 +282,24 @@ export const PipelineGitTarget = z
       .regex(/^[A-Za-z0-9._-]+\.ya?ml$/, 'expected a workflow file name like nightly.yml')
       .max(200)
       .optional(),
+    /** wait_ci (VM-1846): the run waited for (`{{steps.nightly.outputs.run_id}}`); digits or a placeholder. */
+    run_id: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((v) => /^\d{1,20}$/.test(v) || v.includes('{{'), {
+        message: 'expected a run id (digits) or a placeholder',
+      })
+      .optional(),
+    /** wait_ci (VM-1846): without `run_id`, the newest run of the commit `sha` (`{{steps.promote.outputs.sha}}`). */
+    sha: z
+      .string()
+      .trim()
+      .max(200)
+      .refine((v) => /^[0-9a-f]{7,64}$/.test(v) || v.includes('{{'), {
+        message: 'expected a commit sha or a placeholder',
+      })
+      .optional(),
     /** run_ci: the workflow's inputs (strings; booleans as `true`/`false`). */
     inputs: z
       .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/), z.string().max(1000))
@@ -304,7 +327,9 @@ export const PipelineGitTarget = z
       }
     };
     const setVersion = ['version', 'bump', 'files'] as const;
-    if (t.action !== 'run_ci') refuse(['workflow', 'inputs']);
+    if (t.action !== 'run_ci' && t.action !== 'wait_ci') refuse(['workflow']);
+    if (t.action !== 'run_ci') refuse(['inputs']);
+    if (t.action !== 'wait_ci') refuse(['run_id', 'sha']);
     if (t.action === 'merge') {
       need(['from', 'into']);
       refuse(['name', 'ref', 'path', 'field', 'check', 'search', 'on_not_green', ...setVersion]);
@@ -322,6 +347,10 @@ export const PipelineGitTarget = z
       refuse(['on_not_green']);
       refuse([...setVersion]);
     } else if (t.action === 'run_ci') {
+      need(['workflow', 'ref']);
+      refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
+      refuse(['on_not_green', ...setVersion]);
+    } else if (t.action === 'wait_ci') {
       need(['workflow', 'ref']);
       refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
       refuse(['on_not_green', ...setVersion]);
@@ -402,6 +431,18 @@ export const PipelineStep = named(
 );
 export type PipelineStep = z.infer<typeof PipelineStep>;
 
+/** How a CI workflow run ended (GitHub's `conclusion`), for `ci` triggers (VM-1845). */
+export const CI_CONCLUSIONS = [
+  'success',
+  'failure',
+  'cancelled',
+  'timed_out',
+  'action_required',
+  'neutral',
+  'skipped',
+  'startup_failure',
+] as const;
+
 export const PIPELINE_TRIGGER_TYPES = [
   'manual',
   'task',
@@ -410,6 +451,7 @@ export const PIPELINE_TRIGGER_TYPES = [
   'tag',
   'schedule',
   'webhook',
+  'ci',
 ] as const;
 export type PipelineTriggerType = (typeof PIPELINE_TRIGGER_TYPES)[number];
 
@@ -442,6 +484,17 @@ export const PipelineTrigger = named(
     z.strictObject({ type: z.literal('schedule'), cron: z.string().trim().min(1).max(200) }),
     /** `POST /pipelines/:id/hooks` signed with HMAC-SHA256 of the body; the key is this vault secret. */
     z.strictObject({ type: z.literal('webhook'), secret: SecretRefName }),
+    /**
+     * A completed CI workflow run of the project's repos (VM-1845; the `git.workflow_run` events of VM-1421, from the
+     * host's webhook or polled): `workflow` by its name (`Nightly`) or file (`nightly.yml`), `branch` (default any) and
+     * `conclusion` (default any). Project pipelines only.
+     */
+    z.strictObject({
+      type: z.literal('ci'),
+      workflow: z.string().trim().min(1).max(200),
+      branch: z.string().trim().min(1).max(255).optional(),
+      conclusion: z.enum(CI_CONCLUSIONS).optional(),
+    }),
   ]),
 );
 export type PipelineTrigger = z.infer<typeof PipelineTrigger>;

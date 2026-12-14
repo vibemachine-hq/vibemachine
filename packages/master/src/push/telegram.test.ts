@@ -166,7 +166,7 @@ describe('Telegram channel (task 88)', () => {
         channels: ['webpush', 'telegram'],
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
         ui_url: 'http://10.0.1.140:3100',
-        allow_approvals_channels: { telegram: false },
+        approvals: { telegram: false },
       },
     });
     await tg.send({ title: 'Deploy?', body: '', url: '/inbox' }, item as InboxItem);
@@ -188,7 +188,7 @@ describe('Telegram channel (task 88)', () => {
         telegram: { bot_token_secret: 'TG_BOT', chat_id: '42' },
         ui_url: 'http://10.0.1.140:3100',
         allow_approvals: false,
-        allow_approvals_channels: { telegram: true },
+        approvals: { telegram: true },
       },
     });
     updates = press();

@@ -52,6 +52,9 @@ describe('vibem integration (VM-817)', () => {
 
     const ls = await run(['integration', 'ls']);
     expect(ls.out).toMatch(/^hub {2}fakehub {2}git,tracker {2}https:\/\/hub\.example\.com {2}ok {2}1 projects$/);
+    // `--kind` (VM-1766): any of the integration's kinds.
+    expect((await run(['integration', 'ls', '--kind', 'git'])).out).toMatch(/^hub {2}/);
+    expect((await run(['integration', 'ls', '--kind', 'registry'])).out).toBe('');
 
     adapter.missing = { pull_requests: ['pull_requests: write'] };
     const test = await run(['integration', 'test', 'hub']);
@@ -124,14 +127,16 @@ describe('vibem integration add --preset (VM-829)', () => {
 
 describe('vibem integration --run-modes (VM-903)', () => {
   it('sets, shows and resets the run modes of an ai integration; other kinds refuse them', async () => {
-    const add = await run(['integration', 'add', 'cheap', '--provider', 'fakeai', '--run-modes', 'research,chat']);
+    const add = await run(['integration', 'add', 'cheap', '--provider', 'fakeai', '--run-modes', 'chat,test']);
     expect(add, add.err).toMatchObject({ code: 0 });
-    expect((await run(['integration', 'show', 'cheap'])).out).toMatch(/run modes: chat, research\n/);
+    expect((await run(['integration', 'show', 'cheap'])).out).toMatch(/run modes: test, chat\n/);
     expect((await run(['integration', 'set', 'cheap', '--run-modes', 'default'])).code).toBe(0);
     expect((await run(['integration', 'show', 'cheap'])).out).toMatch(
-      /run modes: chat, research, dev \(the provider's default\)/,
+      /run modes: chat, dev \(the provider's default\)/,
     );
     expect((await run(['integration', 'set', 'cheap', '--run-modes', 'dev,bogus'])).code).toBe(2);
+    // Research and design tasks run as dev runs (VM-1904): the CLI no longer offers them.
+    expect((await run(['integration', 'set', 'cheap', '--run-modes', 'research'])).code).toBe(2);
     expect((await run(['integration', 'add', 'gitish', '--provider', 'fakehub', '--run-modes', 'dev'])).err).toMatch(
       /ai integrations only/,
     );

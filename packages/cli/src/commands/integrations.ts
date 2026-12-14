@@ -18,16 +18,11 @@ import { projectOpt } from './inbox.js';
 import { loadProjectSlugs } from './slugs.js';
 
 const KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'];
-/** Run modes (shared RUN_MODES; not imported at runtime: the CLI bundle stays free of zod, task 227). */
-const RUN_MODE_NAMES = [
-  'dev',
-  'test',
-  'merge',
-  'controller',
-  'chat',
-  'research',
-  'design',
-] as const satisfies readonly RunMode[];
+/**
+ * Run modes an ai integration can serve (shared SESSION_MODES; not imported at runtime: the CLI bundle stays free of
+ * zod, task 227). Research and design tasks run as dev runs (VM-1904).
+ */
+const RUN_MODE_NAMES = ['dev', 'test', 'merge', 'controller', 'chat'] as const satisfies readonly RunMode[];
 /** Project roles (SPEC §17.44.5): list roles take several integrations. */
 const ROLES: Record<string, boolean> = {
   repo_host: false,
@@ -249,7 +244,12 @@ export const integrationCommands: Command[] = [
     path: ['integration', 'ls'],
     summary: 'integrations: name, provider, kinds, URL, health, allowed projects (SPEC §17.44)',
     list: true,
+    options: {
+      kind: { type: 'string', value: '<kind>', description: 'only integrations of this kind (git, registry, …)' },
+    },
     async run(ctx) {
+      // `--kind git` (VM-1766: the `git provider ls` deprecation names it): any of the integration's kinds.
+      const kind = ctx.str('kind');
       await ctx.list(
         (query) => ctx.call('listIntegrations', { query: query as never }),
         (i) =>
@@ -262,6 +262,7 @@ export const integrationCommands: Command[] = [
             i.allowed_projects.length ? `${i.allowed_projects.length} projects` : 'all projects',
             i.source === 'owner' ? '' : i.source,
           ),
+        kind !== undefined ? { filter: { kinds: kind } } : {},
       );
     },
   },
@@ -819,7 +820,7 @@ export const integrationCommands: Command[] = [
 
 /** One line per provider, then the totals and what to do about skipped ones. */
 export function smokeLines(r: LiveSmokeReport): string[] {
-  const mark = { ok: 'ok     ', failed: 'FAILED ', skipped: 'skipped', refused: 'REFUSED', capped: 'capped ' } as const;
+  const mark = { ok: 'ok     ', failed: 'FAILED ', skipped: 'skipped', refused: 'REFUSED' } as const;
   const lines = r.results.map((x) => {
     const what =
       x.status === 'skipped'
@@ -829,11 +830,7 @@ export function smokeLines(r: LiveSmokeReport): string[] {
           : (x.error ?? '');
     return `${mark[x.status]} ${x.provider.padEnd(11)} ${what}${x.status === 'ok' || x.status === 'failed' ? ` (${x.ms} ms)` : ''}`;
   });
-  lines.push(
-    '',
-    `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused` +
-      (r.capped ? `, ${r.capped} capped (spend cap reached)` : ''),
-  );
+  lines.push('', `${r.ok} ok, ${r.failed} failed, ${r.skipped} skipped, ${r.refused} refused`);
   if (r.skipped)
     lines.push('store test-account tokens with: vibem secret set <NAME> (see the owner check in the inbox)');
   return lines;

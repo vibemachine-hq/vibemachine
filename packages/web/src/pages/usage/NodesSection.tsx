@@ -263,11 +263,14 @@ function Legend() {
   );
 }
 
+/** Run and task links of the active runs: a whole 44 px line each on phones, not 20 px rows that cover each other. */
+const RUN_LINK = 'hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center';
+
 function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: string }) {
   const projects = useProjectMap();
   if (runs.length === 0) return <p className="text-[12px] text-tx3">No runs on {nodeName} in this bucket.</p>;
   return (
-    <ul className="flex min-w-0 flex-col gap-1" aria-label="Active runs">
+    <ul className="flex min-w-0 flex-col gap-1 max-md:gap-0" aria-label="Active runs">
       {runs.slice(0, LIST).map((r) => {
         const p = projects.get(r.project_id);
         const href = runHref(p, r.id);
@@ -280,14 +283,14 @@ function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: 
           >
             <ModePill mode={r.mode} />
             {href ? (
-              <Link to={href} className="font-mono text-tx2 hover:underline">
+              <Link to={href} className={`font-mono text-tx2 ${RUN_LINK}`}>
                 {r.id.slice(-6).toLowerCase()}
               </Link>
             ) : (
               <span className="font-mono text-tx2">{r.id.slice(-6).toLowerCase()}</span>
             )}
             {r.task_key && base ? (
-              <Link to={`${base}/board?task=${encodeURIComponent(r.task_key)}`} className="font-mono hover:underline">
+              <Link to={`${base}/board?task=${encodeURIComponent(r.task_key)}`} className={`font-mono ${RUN_LINK}`}>
                 {r.task_key}
                 {r.task_count > 1 ? ` +${r.task_count - 1}` : ''}
               </Link>
@@ -299,6 +302,27 @@ function RunList({ runs, nodeName }: { runs: readonly NodeUsageRun[]; nodeName: 
       })}
       {runs.length > LIST ? <li className="text-[11px] text-tx3">{`and ${runs.length - LIST} more`}</li> : null}
     </ul>
+  );
+}
+
+/**
+ * The runs of a hovered bucket, floating under the node's card (VM-1741; the card is `relative`). In the flow it grew
+ * the card on every hover and the cards below jumped. A mouse closes it by leaving the chart; touch keeps it until Hide.
+ */
+export function RunsPanel({ title, onHide, children }: { title: string; onHide: () => void; children: ReactNode }) {
+  return (
+    <div
+      className="absolute inset-x-0 top-full z-20 mt-1 min-w-0 rounded-md border border-bd bg-s1 p-3 shadow-xl"
+      data-testid="node-usage-runs"
+    >
+      <div className="mb-1 flex min-w-0 items-baseline gap-2 text-[11px] text-tx3">
+        <span className="min-w-0 flex-1">{title}</span>
+        <button type="button" className="shrink-0 text-blue hover:underline max-md:min-h-11" onClick={onHide}>
+          Hide
+        </button>
+      </div>
+      {children}
+    </div>
   );
 }
 
@@ -347,7 +371,7 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
     <section
       aria-label={`Node ${n.name}`}
       data-testid="usage-node"
-      className="flex min-w-0 flex-col gap-2.5 rounded-md border border-bd bg-s1 p-3"
+      className="relative flex min-w-0 flex-col gap-2.5 rounded-md border border-bd bg-s1 p-3"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 truncate text-[13px] font-semibold" title={n.name}>
@@ -447,13 +471,12 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
             <span className="font-mono">{atLabel(slots.at(-1)!.at, stepS)}</span>
           </div>
           {cur ? (
-            <div className="min-w-0 border-t border-bd pt-2">
-              <div className="mb-1 text-[11px] text-tx3">
-                {`Runs active ${atLabel(cur.at, stepS)}`}
-                {report.runs_truncated ? ' (only the newest runs of the range are listed)' : ''}
-              </div>
+            <RunsPanel
+              title={`Runs active ${atLabel(cur.at, stepS)}${report.runs_truncated ? ' (only the newest runs of the range are listed)' : ''}`}
+              onHide={() => setHover(null)}
+            >
               <RunList runs={active} nodeName={n.name} />
-            </div>
+            </RunsPanel>
           ) : null}
         </>
       )}

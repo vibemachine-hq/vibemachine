@@ -97,7 +97,7 @@ function renderBoard(path: string, opts: { lanes?: LaneView[]; max?: number; run
   c.setQueryData(boardKey(P), tasks);
   c.setQueryData(milestonesKey(P), []);
   c.setQueryData(lanesKey(P), opts.lanes ?? []);
-  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { dev_runs: opts.max ?? 1 } });
+  c.setQueryData(['config', 'project', P, 'effective'], { workflow: { max_dev_runs: opts.max ?? 1 } });
   c.setQueryData(['runs', 'project', P, 'lanes'], opts.runs ?? []);
   return renderToString(
     <QueryClientProvider client={c}>
@@ -122,6 +122,20 @@ describe('lane colours (VM-424)', () => {
   });
 });
 
+describe('lane badge glossary hint (VM-1884)', () => {
+  it('has no button of its own unless asked: it sits inside lane chips, links and clickable rows', () => {
+    expect(renderToString(<LaneBadge lane={{ key: 'D' }} />)).not.toContain('<button');
+    expect(renderToString(<LaneBadge lane={{ key: 'D' }} />)).toContain('lane D');
+    expect(
+      renderToString(
+        <MemoryRouter>
+          <LaneBadge lane={{ key: 'D' }} hint />
+        </MemoryRouter>,
+      ),
+    ).toContain('<button');
+  });
+});
+
 describe('lanes on the board (task 476)', () => {
   it('one stream by default: no lanes panel; the Lanes view is offered anyway (VM-1440: it opens a lane)', () => {
     const html = render('/projects/shop/board');
@@ -143,7 +157,7 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('1 open · lanes off');
     expect(html).not.toContain('1 of 1');
     expect(html).not.toContain('+ Lane');
-    expect(html).toContain('Change parallel dev runs…');
+    expect(html).toContain('Change max dev runs…');
   });
 
   it('open lanes: one compact item each (badge, name, state, progress), no details until one is clicked (VM-481)', () => {

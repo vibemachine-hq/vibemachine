@@ -27,6 +27,9 @@ export interface McpTool {
 export const CONFIRM_ARG_DESCRIPTION =
   "Controllers only: id of the owner's approval inbox item (returned by an earlier 409 confirmation_required) once the owner approved it";
 
+/** Description of the `why` argument of writes (task VM-1767). */
+export const WHY_ARG_DESCRIPTION = 'Why, if owner-only';
+
 /** The kind of token a session holds; `global_controller` = `controller:global`. */
 export type McpCaller = 'owner' | 'controller' | 'global_controller' | 'run';
 
@@ -92,17 +95,35 @@ function confirmNote(description: string): string {
   return `${description.length > room ? `${description.slice(0, room - 1)}…` : description}${CONFIRM_NOTE}`;
 }
 
+/**
+ * Drops the safe-integer bounds zod puts on every `.int()` (`maximum: 9007199254740991`): they say nothing a model
+ * needs and cost context in every session (task VM-1892).
+ */
+function dropSafeIntBounds(node: unknown): void {
+  if (Array.isArray(node)) {
+    for (const item of node) dropSafeIntBounds(item);
+    return;
+  }
+  if (!node || typeof node !== 'object') return;
+  const o = node as Record<string, unknown>;
+  if (o.maximum === Number.MAX_SAFE_INTEGER) delete o.maximum;
+  if (o.minimum === Number.MIN_SAFE_INTEGER) delete o.minimum;
+  for (const v of Object.values(o)) dropSafeIntBounds(v);
+}
+
 function jsonSchema(schema: z.ZodType): Record<string, unknown> {
   const out = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
   delete out.$schema;
+  dropSafeIntBounds(out);
   return out;
 }
 
 function inputSchema(def: RouteDef): Record<string, unknown> {
   const out = baseInputSchema(def);
-  if (!def.destructive) return out;
   const properties = out.properties as Record<string, unknown>;
-  properties.confirm = { type: 'string', description: CONFIRM_ARG_DESCRIPTION };
+  // Task VM-1767: an owner-only write of a session becomes an owner_action card that shows this reason.
+  if (def.method !== 'GET') properties.why = { type: 'string', description: WHY_ARG_DESCRIPTION };
+  if (def.destructive) properties.confirm = { type: 'string', description: CONFIRM_ARG_DESCRIPTION };
   return out;
 }
 

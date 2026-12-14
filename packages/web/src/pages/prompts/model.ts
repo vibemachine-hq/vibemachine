@@ -11,9 +11,20 @@ import {
   type ScheduledMode,
 } from '@vibem/shared';
 
-/** Every unattended mode has builder options: the work modes and the side modes (VM-262). */
+/**
+ * Every unattended mode has a harness: the work modes and the research/design harnesses (VM-262); only the work modes
+ * have options of their own (VM-1840).
+ */
 export type BuilderMode = ScheduledMode;
 export const BUILDER_MODES: readonly BuilderMode[] = SCHEDULED_MODES;
+/** The research and design harnesses are task types of dev runs (VM-1841), not modes: named as such. */
+export const BUILDER_LABELS: Readonly<Record<BuilderMode, string>> = {
+  dev: 'dev',
+  test: 'test',
+  merge: 'merge',
+  research: 'research tasks',
+  design: 'design tasks',
+};
 
 export const FORBIDDABLE = [
   ['system_packages', 'Install system packages'],
@@ -130,11 +141,14 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     },
     { title: 'Allowed actions', options: [FORBID] },
   ],
-  // Write paths and tasks per run are mode settings (`modes.research.*`, Settings); the preview shows them.
-  research: [{ title: 'Allowed actions', options: [FORBID] }],
-  // Design runs (VM-521) like research: paths and tasks per run are `modes.design.*` settings.
-  design: [{ title: 'Allowed actions', options: [FORBID] }],
+  // Research and design tasks run in dev runs (VM-1839/1840): no builder options of their own, the dev ones apply;
+  // write paths and tasks per run are `task_types.<type>.*` settings, and the preview shows them.
+  research: [],
+  design: [],
 };
+
+/** Whether the mode has builder options of its own (research and design use the dev ones, VM-1840). */
+export const hasOwnOptions = (mode: BuilderMode): boolean => OPTION_GROUPS[mode].length > 0;
 
 /** The edited layer's own `prompt_builder` (a partial object). */
 export type Draft = Record<string, unknown>;

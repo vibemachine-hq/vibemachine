@@ -328,6 +328,60 @@ describe('vibem prompt', () => {
   });
 });
 
+describe('vibem rules (VM-1735)', () => {
+  it('set (common, --mode, --global), show both layers, history, revert, clear; runs get them', async () => {
+    expect((await vibem(['rules', 'set', '--global', '-f', '-'], { stdin: 'Global rule.\n' })).out[0]).toMatch(
+      /^rules {2}v1 {2}global/,
+    );
+    expect((await vibem(['rules', 'set', '-f', '-'], { ...P, stdin: 'Project rule.\n' })).code).toBe(0);
+    expect(
+      (await vibem(['rules', 'set', '--mode', 'test', '-f', 't.md'], { ...P, files: { 't.md': 'Test rule.\n' } }))
+        .out[0],
+    ).toMatch(/^rules\.test {2}v1 {2}project/);
+    expect((await vibem(['rules', 'set', '-m', 'test', '-f', '-'], { ...P, stdin: 'Test rule 2.\n' })).code).toBe(0);
+
+    expect((await vibem(['rules', 'show'], P)).out).toEqual([
+      '── every run (global, v1) ──',
+      'Global rule.',
+      '',
+      '── every run (project, v1) ──',
+      'Project rule.',
+      '',
+      '── test runs (project, v2) ──',
+      'Test rule 2.',
+    ]);
+    expect((await vibem(['rules', 'show', '--mode', 'dev'], P)).out).toHaveLength(5);
+    expect((await vibem(['rules', 'show', '--global'], P)).out).toEqual([
+      '── every run (global, v1) ──',
+      'Global rule.',
+    ]);
+
+    const history = await vibem(['rules', 'history', '--mode', 'test'], P);
+    expect(history.out[0]).toMatch(/^rules\.test {2}v2 {2}project/);
+    expect(history.out.slice(1).map((l) => l.split('  ')[0])).toEqual(['v2', 'v1']);
+    expect((await vibem(['rules', 'revert', '1', '--mode', 'test'], P)).out[0]).toMatch(/^reverted rules\.test {2}v3/);
+
+    // The test harness carries both layers' rules.
+    const harness = (await vibem(['prompt', 'preview', '--mode', 'test'], P)).out.join('\n');
+    expect(harness).toContain(
+      '## Additional instructions (global)\nGlobal rule.\n\n## Additional instructions (project)\nProject rule.\n\n' +
+        '## Additional instructions (test runs)\nTest rule.',
+    );
+    const blocks = (await vibem(['prompt', 'preview', '--mode', 'test', '--blocks'], P)).out;
+    expect(blocks).toContainEqual(
+      expect.stringMatching(/^rules\.test\.project {2}~\d+ {2}prompts\/rules\.test \(project\)$/),
+    );
+
+    expect((await vibem(['rules', 'clear', '--mode', 'test'], P)).out[0]).toMatch(/^cleared rules\.test {2}v4/);
+    expect((await vibem(['prompt', 'preview', '--mode', 'test'], P)).out.join('\n')).not.toContain('Test rule.');
+    // A project without its own rules of a mode has no history of them; usage errors.
+    expect((await vibem(['rules', 'history', '--mode', 'merge'], P)).code).not.toBe(0);
+    expect((await vibem(['rules', 'set', '--mode', 'research', '-f', '-'], { ...P, stdin: 'x' })).code).toBe(2);
+    expect((await vibem(['rules', 'set'], P)).code).toBe(2);
+    expect((await vibem(['rules', 'set', '-f', '-'], { ...P, stdin: ' \n' })).code).toBe(2);
+  });
+});
+
 describe('vibem search', () => {
   it('one line per hit: type key/id title (status) snippet; --type, --project, -n', async () => {
     await vibem(['project', 'new', 'Search Proj']);
