@@ -18,6 +18,7 @@ import { NodesPage } from './pages/NodesPage.js';
 import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
 import { SearchPage } from './pages/SearchPage.js';
+import { SharePage } from './pages/SharePage.js';
 import { UsagePage } from './pages/UsagePage.js';
 import { GlossaryPage } from './ui/Glossary.js';
 import { Shell } from './shell/Shell.js';
@@ -59,6 +60,7 @@ export function AppRoutes() {
         <Route path="/glossary" element={<GlossaryPage />} />
         <Route path="/settings/*" element={<SettingsPage />} />
         <Route path="/search" element={<SearchPage />} />
+        <Route path="/share" element={<SharePage />} />
         <Route path="/more" element={<MorePage />} />
         {/* A bookmarked or typed sign-in URL: the sign-in screen shows on any path, afterwards go home (task 465). */}
         <Route path="/login" element={<Navigate to="/" replace />} />

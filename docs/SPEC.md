@@ -4166,6 +4166,14 @@ requests are never touched; navigations are network-first with the cached app sh
 then shows "Cannot reach the master"); hashed `/assets/*` cache-first (newest 120 kept); other static files
 stale-while-revalidate. "Install app" appears in the sidebar footer / phone More page while the browser offers it;
 Settings › About › App explains the state (installed, available, iOS Share → Add to Home Screen, needs HTTPS).
+**Share target (VM-1780):** the manifest's `share_target` (POST multipart to `/share`: `title`, `text`, `url`, `files`
+of `image/*`, `text/plain`, `application/pdf`) makes the installed app a target of the OS share sheet (Android Chrome,
+ChromeOS; not iOS). The service worker takes the POST, keeps the share in its `vibem-share` cache (kept across builds;
+unsent shares older than a day pruned at the next share) and redirects to `/share?id=<id>`: a sheet with a project
+picker (product projects, the last used first) and **New task draft** (`backlog` task: title from the shared title,
+else the text's first line, else the link; description = text + link; the files as task attachments) or **Message to
+the controller** (text + link, the files as message attachments). Sent or discarded, the share is dropped. A POST that
+reaches the master (no service worker yet) is not read: 303 to `/share?missed=1`, which asks to share again.
 **Self-update after a deploy (task VM-343, always on, no setting):** every web build has a build id (compiled into the
 bundle, written to `build-id.json` and stamped into `sw.js`, so each build is a new service worker that activates at
 once with skipWaiting + clients.claim and a fresh shell cache). The master names the id of the UI it serves in

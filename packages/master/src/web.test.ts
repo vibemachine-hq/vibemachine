@@ -52,6 +52,20 @@ describe('web UI serving (task 60)', () => {
     expect(unknown.headers['content-type']).toMatch(/json/);
   });
 
+  it('a share POST no service worker caught is redirected to the Share page, unread (VM-1780)', async () => {
+    const boundary = 'vm1780';
+    const res = await app.inject({
+      method: 'POST',
+      url: '/share',
+      headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      payload: `--${boundary}\r\ncontent-disposition: form-data; name="text"\r\n\r\nhello\r\n--${boundary}--\r\n`,
+    });
+    expect(res.statusCode).toBe(303);
+    expect(res.headers.location).toBe('/share?missed=1');
+    // The page itself is the SPA.
+    expect((await app.inject({ url: '/share?id=abc123' })).body).toContain('id="root"');
+  });
+
   it('webBuildReader: the build id of build-id.json, re-read when the file changes, null when absent or bad (VM-343)', () => {
     const read = webBuildReader(dir);
     expect(read()).toBeNull();

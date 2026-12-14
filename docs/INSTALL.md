@@ -229,6 +229,23 @@ Outside them the owner password is required as always. If you set `VIBEM_TRUSTED
 proxy's address. Nodes and run containers may keep using `VIBEM_PORT` (nodes speak the master's internal TLS there),
 and app previews stay on the master's port. `scripts/proxy-it.sh` checks this setup in throwaway containers.
 
+### The app on a phone: install and share
+
+Over HTTPS (or on `localhost`) the web UI installs as an app: Chromium browsers offer "Install app" in the sidebar
+footer or the phone's More page, Safari on iOS uses Share → Add to Home Screen; Settings › About explains the state on
+this device. The installed app is a **share target** (VM-1780): share a screenshot, text or link from another app to
+VibeMachine, pick a project, and send it as a **task draft** (a backlog task, title from the text, the file attached)
+or as a **message to the project controller**. Nothing is sent until you press the button; a share left unsent is
+cleared out by the next share after a day.
+
+| Platform | Share to VibeMachine |
+| --- | --- |
+| Android, Chrome (installed app) | Yes: text, links, images, plain text files and PDFs |
+| ChromeOS, Chrome (installed app) | Yes, from the system share dialog |
+| iOS and iPadOS (any browser) | No: Safari does not support web share targets. Paste the screenshot or text into a task or the controller chat instead (both take attachments). |
+| Firefox (any platform), Safari on macOS, Chromium on Windows, macOS and Linux | Not supported by these browsers: copy and paste into the app |
+| Plain HTTP on a LAN address | No: installing needs HTTPS, see above |
+
 ## Environment variables
 
 Set in the shell or `.env` before `docker compose up`; the compose file passes them to the containers. Settings that

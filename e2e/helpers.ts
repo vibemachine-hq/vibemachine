@@ -208,6 +208,7 @@ export const STATIC: [string, string][] = [
   ['jobs', '/jobs'],
   ['usage', '/usage'],
   ['glossary', '/glossary'],
+  ['share', '/share'],
   ['usage-tokens-30d-models', '/usage?range=30d&metric=tokens&by=model'],
   ['usage-tasks-24h', '/usage?range=24h&by=task'],
   ['usage-accounts', '/usage?by=account'],
