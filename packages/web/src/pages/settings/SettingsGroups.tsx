@@ -221,15 +221,21 @@ export function SettingsGroups({
   const target = params.get('setting');
   // A key no setting has (a stale link from History/Activity, a renamed key) gets a note and leaves Basic/Advanced
   // as they were (VM-413). Judged once the rows are there: the index has every key of the schema, rows the values.
+  // A per-mode group's default (`network.default.allow`, VM-1923) is a setting too: the folded row the page shows.
+  const targetMeta = target ? settingMeta(target) : undefined;
   const unknownTarget =
     !!target &&
     rows.length > 0 &&
+    !targetMeta &&
     !settingsIndex().some((e) => e.path === target) &&
     !rows.some((r) => r.path === target);
   // A key of the Advanced section opens that section, not the Advanced view (VM-1731).
-  const targetCollapsed = !!target && !unknownTarget && groupOfKey(target) === COLLAPSED_GROUP;
+  const targetCollapsed = !!target && !unknownTarget && (targetMeta?.group ?? groupOfKey(target)) === COLLAPSED_GROUP;
   const targetHidden =
-    !!target && !unknownTarget && !targetCollapsed && !settingsIndex().some((e) => e.path === target && e.meta.basic);
+    !!target &&
+    !unknownTarget &&
+    !targetCollapsed &&
+    !(targetMeta?.basic ?? settingsIndex().some((e) => e.path === target && e.meta.basic));
   const advanced = flag === '1' || (flag !== '0' && (advancedByDefault || targetHidden));
   const [collapsedOpen, setCollapsedOpen] = useState(targetCollapsed);
   useEffect(() => {
