@@ -174,6 +174,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   updateNode: { operationId: 'updateNode', method: 'POST', path: '/nodes/:id/update', body: true },
   listMemory: { operationId: 'listMemory', method: 'GET', path: '/projects/:id/memory', body: false },
   createMemory: { operationId: 'createMemory', method: 'POST', path: '/projects/:id/memory', body: true },
+  similarMemory: { operationId: 'similarMemory', method: 'GET', path: '/projects/:id/memory/similar', body: false },
   getMemory: { operationId: 'getMemory', method: 'GET', path: '/memory/:id', body: false },
   updateMemory: { operationId: 'updateMemory', method: 'PATCH', path: '/memory/:id', body: true },
   deleteMemory: { operationId: 'deleteMemory', method: 'DELETE', path: '/memory/:id', body: false },

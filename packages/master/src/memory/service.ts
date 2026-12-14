@@ -6,6 +6,7 @@
 import type {
   GitProvider,
   Memory,
+  MemoryCreated,
   MemoryExportResult,
   MemoryCreate,
   MemoryListQuery,
@@ -13,10 +14,11 @@ import type {
   MemorySource,
   Project,
   ProjectState,
+  SimilarDecision,
 } from '@vibem/shared';
-import { STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
+import { SIMILAR_DECISIONS_MAX, STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { ftsQuery } from '../db/repositories/memory.js';
+import { ftsQuery, ftsTerms } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -127,7 +129,37 @@ export class MemoryService {
       .sort((a, b) => (a.rank ?? 0) - (b.rank ?? 0) || a.memory.id.localeCompare(b.memory.id));
   }
 
-  create(project: Project, input: MemoryCreate, who: TaskActor): Memory {
+  /**
+   * Current decisions of the project most like a draft (VM-1765), best first, at most {@link SIMILAR_DECISIONS_MAX}:
+   * any of the draft's meaningful words (title and the start of the body) in their title, tags or body, ranked by
+   * bm25 (the title weighs most). Superseded and stale decisions and `exclude` are left out.
+   */
+  similarDecisions(
+    projectId: string,
+    draft: { title: string; body?: string },
+    exclude: readonly string[] = [],
+  ): SimilarDecision[] {
+    const terms = ftsTerms(`${draft.title}\n${(draft.body ?? '').slice(0, 2000)}`);
+    if (terms.length === 0) return [];
+    const ranked = this.repos.memory.search(projectId, terms.join(' OR '), {
+      kind: 'decision',
+      current: true,
+      limit: SIMILAR_DECISIONS_MAX + exclude.length,
+    });
+    const skip = new Set(exclude);
+    const out: SimilarDecision[] = [];
+    for (const { id } of ranked) {
+      const m = skip.has(id) ? undefined : this.repos.memory.get(id);
+      if (m) out.push({ id: m.id, title: m.title, source: m.source, created_at: m.created_at });
+    }
+    return out.slice(0, SIMILAR_DECISIONS_MAX);
+  }
+
+  /**
+   * Adds an entry; `supersedes` (one id or a list) marks those entries superseded by it. A decision's answer carries
+   * `similar` (VM-1765): the current decisions most like it that it did not supersede, to offer superseding them.
+   */
+  create(project: Project, input: MemoryCreate, who: TaskActor): MemoryCreated {
     if (input.kind === 'state') {
       // Same rules as PUT /state: runs read the state, it never exceeds the cap (it goes into every prompt).
       if (who.kind === 'run') throw new HttpError(403, 'forbidden', 'runs cannot replace the project state');
@@ -135,7 +167,11 @@ export class MemoryService {
     }
     const source = sourceFor(who, input.source);
     const task_ids = this.taskIds(project.id, input.task_ids ?? []);
-    const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
+    const replaced = [
+      ...new Set(
+        input.supersedes === undefined ? [] : Array.isArray(input.supersedes) ? input.supersedes : [input.supersedes],
+      ),
+    ].map((id) => this.supersedable(project.id, id));
     const lane_id = input.lane !== undefined ? this.laneId(project.id, input.lane) : null;
     const expiry =
       input.until !== undefined
@@ -159,7 +195,7 @@ export class MemoryService {
         lane_id,
         ...expiry,
       });
-      for (const p of [...previous, ...(old ? [old] : [])]) {
+      for (const p of [...previous, ...replaced]) {
         if (p.id !== created.id && p.superseded_by === null)
           this.repos.memory.update(p.id, { superseded_by: created.id });
       }
@@ -170,7 +206,9 @@ export class MemoryService {
         `${created.kind.replace(/_/g, ' ')}: ${created.title}`,
         created,
       );
-      return created;
+      if (created.kind !== 'decision') return created;
+      const similar = this.similarDecisions(project.id, created, [created.id, ...replaced.map((r) => r.id)]);
+      return { ...created, similar };
     });
   }
 
