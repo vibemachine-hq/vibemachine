@@ -16,7 +16,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { NodeService } from '../nodes/index.js';
 import type { TranscriptService } from '../transcripts/index.js';
-import { UsageInsights, type UsageService } from '../usage/index.js';
+import { UsageInsights, type TaskCostService, type UsageService } from '../usage/index.js';
 import { NodeUsageReporter } from '../usage/nodes.js';
 import { controllerPermitted, ownerOrPermitted } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
@@ -413,6 +413,7 @@ export function registerUsageRoutes(
   usage: UsageService,
   accountHistory?: Pick<AccountHistory, 'report'>,
   now?: () => number,
+  taskCosts?: Pick<TaskCostService, 'costs'>,
 ): void {
   // A project token (controller:<project>, run) reads its own project only, also without `?project=` (VM-1283);
   // the route guard already refuses another project named in the query.
@@ -434,4 +435,11 @@ export function registerUsageRoutes(
   registerRoute(api, routes.getUsageEfficiency, deps, ({ query, principal }) =>
     insights.efficiency(confined(query, principal)),
   );
+  // Task cost and outliers for the board (VM-1748).
+  if (taskCosts)
+    registerRoute(api, routes.getTaskCosts, deps, ({ params }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      return taskCosts.costs(project);
+    });
 }

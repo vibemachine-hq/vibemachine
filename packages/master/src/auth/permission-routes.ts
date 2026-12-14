@@ -13,6 +13,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   listTasks: 'tasks.read',
   getTask: 'tasks.read',
   listTaskAttachments: 'tasks.read',
+  // Task cost and outlier marks for the board (VM-1748): task data, not the usage reports.
+  getTaskCosts: 'tasks.read',
   createTask: 'tasks.create',
   bulkTasks: 'tasks.create_bulk',
   updateTask: 'tasks.edit',

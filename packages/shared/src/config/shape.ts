@@ -204,7 +204,8 @@ export const CONFIG_SHAPE: ConfigShape = {
   },
   "budget": {
     "daily_usd": true,
-    "per_run_usd": true
+    "per_run_usd": true,
+    "task_cost_outlier": true
   },
   "model_policy": {
     "rules": true

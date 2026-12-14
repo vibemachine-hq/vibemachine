@@ -1715,7 +1715,7 @@ limits:
   pacing: true                   # near a window's limit: one dev run, L tasks wait, cheapest cell for S/merge/test (VM-1809)
   # which account a run gets is the account's priority, then headroom (§9, VM-1728); account_order, account_strategy,
   # accounts.<mode> and reserved_accounts migrate away with a notice
-budget: { daily_usd: null, per_run_usd: null }
+budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 }   # task_cost_outlier: × the size's median, null = off (VM-1748)
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
     - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
@@ -2674,6 +2674,14 @@ dev|test|merge] [--global]`.
   (the hold end is the time the oldest spend leaves the window). Answering `continue` allows runs for 24 h; dismissing
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
+- **Task cost** (VM-1748, `packages/master/src/usage/task-costs.ts`): a task's cost is its share of every work run
+  (not controller/chat) that took it, all time: the run's cost split equally among the tasks the run took (the split
+  of `GET /usage/efficiency`'s cost per finished task, VM-1743). `GET /projects/:id/task-costs` lists cost, runs and
+  attempts per task with a cost, and the project's median cost of done tasks per size (S/M/L). A task costs an
+  **outlier** when its cost passes `budget.task_cost_outlier` (default 3, null = off) × the median of its size; a size
+  needs at least 5 done tasks with a cost for a median. Board cards and the task page show cost and attempts and mark
+  outliers. After every work run ends its tasks are checked: an outlier task gets one low-urgency `notice` for the
+  owner (dedup key `task-cost:<task id>`, never a second one for the task, even after the first was answered).
 - **Failure diagnosis** (task VM-1022, owner 2026-12-06; config `failures.auto_diagnose` `act` (default) | `notify` |
   `off`; at most 6 per hour, `DIAGNOSES_PER_HOUR`, a setting until VM-1601; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
   the owner to find in the morning digest. These count: a run that ended `failed` or `lost` (not `stopped`, `limited`

@@ -98,6 +98,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   integrationMcp: { operationId: 'integrationMcp', method: 'POST', path: '/integrations/:ref/mcp', body: true },
   getProjectIntegrations: { operationId: 'getProjectIntegrations', method: 'GET', path: '/projects/:id/integrations', body: false },
   listTasks: { operationId: 'listTasks', method: 'GET', path: '/projects/:id/tasks', body: false },
+  getTaskCosts: { operationId: 'getTaskCosts', method: 'GET', path: '/projects/:id/task-costs', body: false },
   getNextTask: { operationId: 'getNextTask', method: 'GET', path: '/projects/:id/tasks/next', body: false },
   takeNextTask: { operationId: 'takeNextTask', method: 'POST', path: '/projects/:id/tasks/next', body: true },
   createTask: { operationId: 'createTask', method: 'POST', path: '/projects/:id/tasks', body: true },

@@ -253,6 +253,36 @@ export const Task = named(
 );
 export type Task = z.infer<typeof Task>;
 
+/** One task's cost (VM-1748): its share of every work run that took it, all time. */
+export const TaskCost = z.object({
+  task_id: Ulid,
+  key: TaskKey,
+  size: TaskSize,
+  /** The task's share of its runs' cost: each work run's cost split equally among the tasks it took (VM-1743). */
+  cost_usd: z.number().min(0),
+  /** Work runs (not controller/chat) that took the task. */
+  runs: z.int().min(0),
+  attempts: z.int().min(0),
+  /** The cost passes `budget.task_cost_outlier` × the median of its size. */
+  outlier: z.boolean(),
+});
+export type TaskCost = z.infer<typeof TaskCost>;
+
+/** `GET /projects/:id/task-costs` (VM-1748). */
+export const TaskCosts = named(
+  'TaskCosts',
+  z.object({
+    /** `budget.task_cost_outlier` of the project; null = no outlier check. */
+    factor: z.number().nullable(),
+    /** Median cost of the project's done tasks with a cost, per size; null = fewer than 5 such tasks. */
+    median_usd: z.object({ S: z.number().nullable(), M: z.number().nullable(), L: z.number().nullable() }),
+    /** Tasks with at least one work run. */
+    items: z.array(TaskCost),
+  }),
+  'Cost and attempts of the tasks of a project, with the outlier mark (VM-1748)',
+);
+export type TaskCosts = z.infer<typeof TaskCosts>;
+
 /** `GET /tasks/lookup?keys=A-1,B-2` (task VM-159): comma-separated task keys, at most 100 (case-insensitive). */
 export const TaskLookupQuery = z.object({
   keys: z.string().min(1).max(2000),

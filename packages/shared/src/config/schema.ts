@@ -506,7 +506,15 @@ function build() {
       pacing: z.boolean(),
       // Which account a run gets is the account's priority, then headroom (VM-1728): no setting here.
     }),
-    budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
+    budget: obj({
+      daily_usd: z.number().positive().nullable(),
+      per_run_usd: z.number().positive().nullable(),
+      /**
+       * Task cost outliers (VM-1748): a task whose cost passes this many times the project's median cost of finished
+       * tasks of its size gets one owner notice and a marked card; null = no outlier check.
+       */
+      task_cost_outlier: z.number().min(1).max(100).nullable(),
+    }),
     /**
      * Model policy (SPEC §17.23, task 175): the first matching rule adjusts the `models` cell's provider/model/effort
      * for one run (a rule's `provider` without `model` takes that provider's cell); a task's `model_override` wins; a
@@ -1502,7 +1510,7 @@ export const DEFAULT_CONFIG: Config = {
     wait: { max_hours: 6, then: 'ask' },
     pacing: true,
   },
-  budget: { daily_usd: null, per_run_usd: null },
+  budget: { daily_usd: null, per_run_usd: null, task_cost_outlier: 3 },
   model_policy: {
     rules: [
       {

@@ -977,6 +977,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'USD',
       nullLabel: 'no limit',
     },
+    'budget.task_cost_outlier': {
+      label: 'Costly task alert',
+      description:
+        'A task that costs more than this many times the project’s median for finished tasks of its size (S/M/L) ' +
+        'is marked on the board and you get one notice for it. The median needs at least 5 finished tasks of that ' +
+        'size with a cost. Empty = no alert.',
+      control: { kind: 'number', min: 1, step: 0.5, initial: 3 },
+      effect: 'immediate',
+      unit: '× median',
+      nullLabel: 'no alert',
+    },
   }),
 
   ...group('safety', {

@@ -444,7 +444,7 @@ import {
 } from './packages/service.js';
 import { registerRoute } from './api/register.js';
 import { registerRunRoutes, registerUsageRoutes } from './api/runs.js';
-import { BudgetMonitor, UsageService } from './usage/index.js';
+import { BudgetMonitor, TaskCostService, UsageService } from './usage/index.js';
 import { registerMcpRoutes } from './api/mcp.js';
 import {
   MCP_INSTALL_JOB,
@@ -2139,6 +2139,20 @@ export async function buildApp({
     : undefined;
   if (budgetMonitor && bus) {
     const off = bus.subscribe((event) => budgetMonitor.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
+  // Task cost and its outlier notice (VM-1748): each ended work run checks its tasks.
+  const taskCosts = db
+    ? new TaskCostService({
+        repos: db.repos,
+        transaction: db.transaction,
+        ...(bus ? { events: bus } : {}),
+        now,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (taskCosts && bus) {
+    const off = bus.subscribe((event) => taskCosts.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
   const usageService = db
@@ -6023,7 +6037,8 @@ export async function buildApp({
           return own === null ? status : { ...status, projects: status.projects.filter((p) => p.project_id === own) };
         });
       }
-      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory, now);
+      if (db && usageService)
+        registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory, now, taskCosts);
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),

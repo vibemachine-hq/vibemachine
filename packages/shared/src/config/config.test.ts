@@ -75,7 +75,7 @@ describe('defaults', () => {
     expect(c.limits).not.toHaveProperty('fallback');
     expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
     expect(Object.keys(c.limits).sort()).toEqual(['on_limit', 'pacing', 'wait']);
-    expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
+    expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null, task_cost_outlier: 3 });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({
       // null = node per-run max (VM-130); pids 4096 with a 1024 request (VM-758: a full gate peaked at 940)

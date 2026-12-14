@@ -417,6 +417,7 @@ import {
   TaskLookupResult,
   TaskBulkResult,
   TaskCreateBody,
+  TaskCosts,
   TaskListQuery,
   TaskNext,
   TaskNextQuery,
@@ -1428,6 +1429,17 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     query: TaskListQuery,
     response: listOf(Task),
+  },
+  getTaskCosts: {
+    method: 'GET',
+    path: '/projects/:id/task-costs',
+    summary:
+      "Cost, work runs and attempts of the project's tasks (each run's cost split equally among its tasks), the median " +
+      'cost of done tasks per size and which tasks cost more than `budget.task_cost_outlier` × that median (VM-1748)',
+    tags: ['tasks'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    response: TaskCosts,
   },
   getNextTask: {
     method: 'GET',

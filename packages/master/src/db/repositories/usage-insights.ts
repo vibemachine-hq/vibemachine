@@ -3,7 +3,14 @@
  * status transitions from the entity history and merges from the audit log. Aggregation happens in
  * `usage/insights.ts`.
  */
-import type { RunMode, RunStatus, TaskType } from '@vibem/shared';
+import {
+  INTERACTIVE_MODES,
+  type RunMode,
+  type RunStatus,
+  type TaskSize,
+  type TaskStatus,
+  type TaskType,
+} from '@vibem/shared';
 import { sql } from 'drizzle-orm';
 import type { RepoContext } from './context.js';
 import { hourOf } from './usage.js';
@@ -61,6 +68,18 @@ export interface TaskRun {
   tasks: number;
   ended_at: string | null;
   created_at: string;
+}
+
+/** A project's task with the cost of its work runs (VM-1748). */
+export interface TaskCostRow {
+  task_id: string;
+  key: string;
+  size: TaskSize;
+  status: TaskStatus;
+  attempts: number;
+  /** Each work run's all-time cost split equally among the tasks it took, summed. */
+  cost_usd: number;
+  runs: number;
 }
 
 /** A run placed on a node (task VM-1011). */
@@ -194,6 +213,31 @@ export function usageInsightsRepository({ db }: RepoContext) {
         );
       }
       return out;
+    },
+
+    /**
+     * The project's tasks that work runs (not controller/chat) took, with their share of those runs' all-time cost: a
+     * run's cost split equally among its tasks (VM-1748; the split of the efficiency's cost per finished task).
+     */
+    taskCosts(projectId: string): TaskCostRow[] {
+      const sessions = sql.join(
+        INTERACTIVE_MODES.map((m) => sql`${m}`),
+        sql`, `,
+      );
+      return db.all<TaskCostRow>(sql`
+        WITH tr AS (
+          SELECT j.value AS task_id, r.id AS run_id, max(1, json_array_length(r.task_ids)) AS n
+          FROM runs r, json_each(r.task_ids) j
+          WHERE r.mode NOT IN (${sessions})
+            AND j.value IN (SELECT id FROM tasks WHERE project_id = ${projectId})
+        ), c AS (
+          SELECT run_id, sum(cost_usd) AS cost FROM run_usage
+          WHERE run_id IN (SELECT run_id FROM tr) GROUP BY run_id
+        )
+        SELECT t.id AS task_id, t.key, t.size, t.status, t.attempts,
+          coalesce(sum(c.cost / tr.n), 0) AS cost_usd, count(DISTINCT tr.run_id) AS runs
+        FROM tr JOIN tasks t ON t.id = tr.task_id LEFT JOIN c ON c.run_id = tr.run_id
+        GROUP BY t.id`);
     },
 
     /** Key, type, milestone, project and title of tasks. */
