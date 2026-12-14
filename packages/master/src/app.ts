@@ -5189,6 +5189,10 @@ export async function buildApp({
             events: bus,
             now,
             announce: (item) => push.announceReport(item),
+            // `summary: controller` (task VM-1939): the report into the project controller's chat; skipped, not held,
+            // while the controller is at its usage limit.
+            tellController: (project, text, item) =>
+              runService?.controllerSend(project, text, 'system', [], { item_id: item.id, skip_if_limited: true }),
           });
           let digestTimer: NodeJS.Timeout | undefined;
           const telegramLoop = new AbortController();

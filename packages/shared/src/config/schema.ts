@@ -84,6 +84,8 @@ export const VULN_SCAN_MODES = ['off', 'weekly', 'daily'] as const;
 /** Days of the week as config values (`notifications.weekly_report.day`, task VM-1778), Monday first. */
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
+/** Who adds a short summary to the weekly report (task VM-1939): nobody, or the project controller. */
+export const WEEKLY_REPORT_SUMMARY = ['off', 'controller'] as const;
 /** Severities, lowest first; the threshold reports itself and everything above. */
 export const VULN_SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 export type VulnSeverity = (typeof VULN_SEVERITIES)[number];
@@ -929,12 +931,15 @@ function build() {
        * The weekly report per project (task VM-1778): once a week at `day` and `time` (owner timezone; held until the
        * quiet hours end) each active project gets one `report` inbox item — done by milestone (with the UI
        * screenshots), next, stuck and why, spend vs the week before, decisions — built by code, and a push on the
-       * `digest` route. A project layer turns it off for one project (`enabled: false`).
+       * `digest` route. A project layer turns it off for one project (`enabled: false`). `summary: controller` (task
+       * VM-1939) also posts the report into the project controller's chat and asks it for a short plain summary on the
+       * item (one controller turn; off = no provider usage).
        */
       weekly_report: obj({
         enabled: z.boolean(),
         day: z.enum(WEEKDAYS),
         time: z.string().regex(HHMM, 'expected HH:MM'),
+        summary: z.enum(WEEKLY_REPORT_SUMMARY),
       }),
       // The channels' own settings (telegram, ntfy, discord, slack, matrix, smtp, webhook) live on their integration
       // rows since Settings v2 (VM-1693); the stored keys are dropped with a notice (`migrateConfigLayer`).
@@ -1697,7 +1702,7 @@ export const DEFAULT_CONFIG: Config = {
     approvals: { webpush: true, ntfy: true, telegram: true, slack: true },
     digest: '08:30',
     digest_inbox: true,
-    weekly_report: { enabled: true, day: 'mon', time: '09:00' },
+    weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'off' },
     ui_url: null,
     watchdog: { enabled: true, after_minutes: 3 },
     routes: {

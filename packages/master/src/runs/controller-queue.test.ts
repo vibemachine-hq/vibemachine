@@ -272,6 +272,36 @@ describe('controller queue at a usage limit (VM-645)', () => {
     expect(sent.at(-1)).toMatchObject({ kind: 'start', run: fresh.id });
   });
 
+  it('skip_if_limited drops the message instead of holding it, with or without a session (VM-1939)', async () => {
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    await limitTurn(session);
+    const held = mdb.repos.controllerPending.list(shop.id).length;
+    const before = sent.length;
+    const report = item('Weekly report: Shop');
+    const out = await svc.controllerSend(shop, 'summarize the week', 'system', [], {
+      item_id: report.id,
+      skip_if_limited: true,
+    });
+    expect(out).toMatchObject({ queued: null, skipped: { until: RESET } });
+    expect(sent).toHaveLength(before);
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(held);
+    expect(notes.filter((n) => n.item === report.id)).toEqual([]);
+
+    // No session: the start is refused for the limit, the held messages stay held, this one is dropped.
+    await svc.stop(mdb.repos.runs.get(session.id) as Run, 'owner', 'test');
+    svc.end(mdb.repos.runs.get(session.id) as Run, 'limited', 'usage limit', 'system');
+    const none = await svc.controllerSend(shop, 'summarize the week', 'system', [], { skip_if_limited: true });
+    expect(none.skipped).toBeTruthy();
+    expect(none.queued).toBeNull();
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(held);
+
+    // Not limited: it goes in like any message.
+    nowMs = Date.parse('2026-12-03T17:01:00.000Z');
+    const ok = await svc.controllerSend(shop, 'summarize the week', 'system', [], { skip_if_limited: true });
+    expect(ok.skipped).toBeUndefined();
+    expect(ok.run).toBeTruthy();
+  });
+
   it('pending messages survive a master restart (persisted) and go out from the new service', async () => {
     const it1 = item('Run request: x');
     const session = running((await svc.controllerSend(shop, 'x', 'run:R1', [], { item_id: it1.id })).run!);

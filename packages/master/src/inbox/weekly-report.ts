@@ -61,6 +61,11 @@ export interface WeeklyReportDeps {
   now?: () => number;
   /** Announces a new report (the push service). Never throws. */
   announce?: (item: InboxItem) => unknown;
+  /**
+   * Sends a message to the project controller (task VM-1939, `notifications.weekly_report.summary: controller`): the
+   * controller's delivery, skipped (not held) while its account is limited. Errors are swallowed.
+   */
+  tellController?: (project: Project, text: string, item: InboxItem) => Promise<unknown> | unknown;
 }
 
 export interface ReportLine {
@@ -202,6 +207,29 @@ export function renderWeeklyReport(
   if (f.shots.length) lines.push('', '### Screenshots', '', ...f.shots.map((s) => `- ${md(s)}`));
 
   return { title, context: lines.join('\n').slice(0, 65_536), summary: head.join(', ') };
+}
+
+/**
+ * The message to the project controller with a new report (task VM-1939): the report itself (so the controller chat
+ * shows it) and the ask to add two or three plain sentences to the item.
+ */
+export function summaryRequest(item: Pick<InboxItem, 'id' | 'title' | 'context'>): string {
+  return [
+    `The weekly report of this project is in the owner's inbox (item ${item.id}): "${item.title}".`,
+    '',
+    'Add a short summary for the owner to it: two or three plain sentences — what moved, what needs the owner, what ' +
+      'comes next — without repeating the lists or the numbers. Post it with ' +
+      `\`vibem inbox say ${item.id} "<summary>"\` and change nothing else. The report:`,
+    '',
+    item.context
+      .split('\n')
+      .filter((l) => !/^- \[[^\]]*\]\(\/api\/v1\/artifacts\//.test(l) && l !== '### Screenshots')
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim(),
+  ]
+    .join('\n')
+    .slice(0, 16_000);
 }
 
 /** Whether a project gets reports at all (active, not internal, not trashed, awake). */
@@ -504,6 +532,13 @@ export class WeeklyReport {
       this.deps.announce?.(item);
     } catch {
       // the item stands without its push
+    }
+    if (this.deps.tellController && this.settings(project).notifications.weekly_report.summary === 'controller') {
+      try {
+        void Promise.resolve(this.deps.tellController(project, summaryRequest(item), item)).catch(() => undefined);
+      } catch {
+        // the report stands without its summary
+      }
     }
     return item;
   }

@@ -25,6 +25,7 @@ import {
   VERIFICATION_KEYS,
   VERIFICATION_LEVELS,
   WEEKDAYS,
+  WEEKLY_REPORT_SUMMARY,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -1780,6 +1781,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       related: ['notifications.weekly_report.day', 'notifications.weekly_report.time'],
+    },
+    'notifications.weekly_report.summary': {
+      label: 'Weekly report summary',
+      description:
+        "Controller = the weekly report also goes into the project controller's chat, and the controller adds two " +
+        'or three plain sentences to it: one controller turn per project and week, which uses your provider limits ' +
+        '(skipped while the controller is at its usage limit). Off = the report is built by code only.',
+      control: sel(WEEKLY_REPORT_SUMMARY, { off: 'Off', controller: 'Controller' }),
+      effect: 'immediate',
+      risk: 'careful',
+      related: ['notifications.weekly_report.enabled'],
     },
     'notifications.ui_url': {
       label: 'VibeMachine address',

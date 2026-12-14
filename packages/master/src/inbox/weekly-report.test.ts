@@ -295,6 +295,58 @@ describe('report life and push (task VM-1778)', () => {
   });
 });
 
+describe('controller summary (task VM-1939)', () => {
+  function withController() {
+    const told: { slug: string; text: string; item: string }[] = [];
+    const r = new WeeklyReport({
+      repos: db.repos,
+      now: () => t,
+      tellController: (p, text, item) => void told.push({ slug: p.slug, text, item: item.id }),
+    });
+    return { r, told };
+  }
+
+  it('is off by default: no controller turn', () => {
+    busyWeek();
+    const { r, told } = withController();
+    expect(r.tick()).toHaveLength(1);
+    expect(told).toEqual([]);
+  });
+
+  it('with summary controller the report goes to the project controller with the ask to add a summary', () => {
+    const p = busyWeek();
+    db.repos.projects.update(p.id, {
+      config_overrides: { notifications: { weekly_report: { summary: 'controller' } } },
+    });
+    const { r, told } = withController();
+    const [item] = r.tick();
+    expect(told).toHaveLength(1);
+    expect(told[0]).toMatchObject({ slug: 'shop', item: item!.id });
+    const text = told[0]!.text;
+    expect(text).toContain(`vibem inbox say ${item!.id} "<summary>"`);
+    expect(text).toContain('### Stuck');
+    expect(text).toContain('$12.50 this week');
+    // Thumbnails are for the inbox; the controller gets no artifact links.
+    expect(text).not.toContain('/api/v1/artifacts/');
+    expect(text).not.toContain('### Screenshots');
+  });
+
+  it('a failing controller delivery leaves the report alone', () => {
+    busyWeek();
+    db.repos.config.put({
+      schedule: { timezone: 'UTC', quiet_hours: null },
+      notifications: { weekly_report: { enabled: true, day: 'mon', time: '09:00', summary: 'controller' } },
+    });
+    const r = new WeeklyReport({
+      repos: db.repos,
+      now: () => t,
+      tellController: () => Promise.reject(new Error('no account')),
+    });
+    expect(r.tick()).toHaveLength(1);
+    expect(db.repos.inbox.list({ type: 'report', status: 'open' })).toHaveLength(1);
+  });
+});
+
 describe('report text (task VM-1778)', () => {
   const facts = (over: Partial<ReportFacts> = {}): ReportFacts => ({
     slug: 's',
