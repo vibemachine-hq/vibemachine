@@ -22,6 +22,7 @@ const task = (title: string, extra: Partial<Task> = {}): Task =>
     version: 1,
     created_by: 'owner',
     created_at: new Date(0).toISOString(),
+    labels: [],
     ...extra,
   }) as Task;
 
@@ -139,5 +140,33 @@ describe('findRedTestDuplicates (VM-1898)', () => {
     expect(found.map((c) => c.key)).toEqual([tasks[0]!.key]);
     expect(redTestLines(found)[0]).toMatch(/similar title 0\.\d+/);
     expect(findRedTestDuplicates(tasks, 'Dark mode toggle flickers', undefined, now)).toEqual([]);
+  });
+
+  it('a CI task counts by the failing tests of the job logs in its handoff, not by passing or flaky ones (VM-1968)', () => {
+    const handoff = [
+      '## CI log of job 1',
+      'Annotations (1):',
+      '- failure e2e/screens-inbox.spec.ts:40 — e2e failed: [desktop] inbox',
+      'Highlights:',
+      '```',
+      '  1 failed',
+      '    [desktop] › e2e/screens-chat.spec.ts:24:1 › chat: controller chat ',
+      '  1 flaky',
+      '    [phone] › e2e/screens-flaky.spec.ts:9:1 › flaky one',
+      '  74 passed (28.6m)',
+      ' FAIL  packages/master/src/runs/service.test.ts > runs > starts',
+      '```',
+      'Failing tests: `e2e/screens-board.spec.ts:7`',
+    ].join('\n');
+    const ci = task('CI failed: Nightly gate on develop (workspace)', { type: 'bug', labels: ['ci'], handoff });
+    const other = task('Notes', { type: 'feature', handoff });
+    const tasks = [ci, other];
+    for (const file of ['screens-chat', 'screens-inbox', 'screens-board']) {
+      expect(findRedTestDuplicates(tasks, 'Composer race', `e2e/${file}.spec.ts:24 times out`, now)).toMatchObject([
+        { key: ci.key, shared: [`file:${file}.spec.ts`] },
+      ]);
+    }
+    expect(findRedTestDuplicates(tasks, 'Unit red', 'service.test.ts fails', now).map((c) => c.key)).toEqual([ci.key]);
+    expect(findRedTestDuplicates(tasks, 'Composer race', 'e2e/screens-flaky.spec.ts:9', now)).toEqual([]);
   });
 });

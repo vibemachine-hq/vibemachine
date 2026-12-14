@@ -5437,7 +5437,9 @@ offers Raise (twice the limit) and End; on the API the owner may raise up to ten
 15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
 hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
 (title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
-decision"). A guard decided once is not held again: a second hit follows the rules above.
+decision"). A run stopped by another guard, or soft-stopped otherwise, while a hold is pending ends that hold at once
+(VM-1969: decision `end` by `system`, card resolved, no message to the session); a late decision answers 409 and never
+tells the session to go on. A guard decided once is not held again: a second hit follows the rules above.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
@@ -8499,7 +8501,8 @@ patch of package.json's version (an rc phase: the rc's core) and the date, tagge
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
 pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
 immutable, VM-1588: a later main push of the same day is the next `X.Y.Z-nightly.YYYYMMDD.N`, N = 1, 2, …, with its
-own image tags, git tag and pre-release, VM-1949; semver orders it after the day's first and before the next day's;
+own image tags, git tag and pre-release, VM-1949, its git tag claimed before the build so overlapping main pushes
+never share one, VM-1964; semver orders it after the day's first and before the next day's;
 nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the

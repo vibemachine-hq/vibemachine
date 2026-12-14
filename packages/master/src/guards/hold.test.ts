@@ -293,4 +293,76 @@ describe('guard holds (VM-1763)', () => {
       s.close();
     }
   });
+
+  it('another guard stopping the run ends a pending hold: card closed, a late raise refused, no resume (VM-1969)', async () => {
+    const s = setup();
+    try {
+      s.call('createTask');
+      s.call('createTask');
+      expect(s.call('createTask')?.details).toMatchObject({ paused: true, guard: 'tasks_created' });
+      expect(s.card().status).toBe('open');
+      s.call();
+      s.call();
+      expect(s.call()?.details).toMatchObject({ guard: 'api_calls', stopped: true });
+      await s.flush();
+      expect(s.stops).toEqual([{ run: s.run.id, why: 'api_calls guard exceeded (limit 5)' }]); // one stop, not two
+      expect(s.stamps().guard_hold).toBeUndefined();
+      expect(s.stamps().guard_decisions).toEqual([
+        expect.objectContaining({ guard: 'tasks_created', decision: 'end', by: 'system', to: null }),
+      ]);
+      expect(s.card()).toMatchObject({ status: 'resolved' });
+      expect(s.card().title).toContain('the run was stopped: api_calls guard exceeded (limit 5)');
+      // A late raise (the controller or the owner's card) is refused and tells the session nothing.
+      const told = s.told.length;
+      expect(() =>
+        s.guards.decide(s.run.id, { decision: 'raise', to: 4, reason: 'continue' }, 'owner', 'owner'),
+      ).toThrow(/not paused at a guard/);
+      s.guards.ownerAnswered({ ...s.card(), answer: { option: 'raise', text: null } });
+      await s.flush();
+      expect(s.told.slice(told).join('\n')).not.toContain('go on');
+      expect(s.call('createTask')?.details).toMatchObject({ stopped: true });
+    } finally {
+      s.close();
+    }
+  });
+
+  it('a hold of a run being soft-stopped otherwise refuses a raise and ends on the next tick (VM-1969)', async () => {
+    const s = setup();
+    try {
+      for (let i = 0; i < 6; i++) s.call();
+      expect(s.stamps().guard_hold).toBeDefined();
+      const softStop = {
+        kind: 'owner',
+        actor: 'owner',
+        reason: 'owner',
+        at: '2026-12-14T10:00:00Z',
+        until: '2026-12-14T10:02:00Z',
+      };
+      s.mdb.repos.runs.update(s.run.id, { stamps: { soft_stop: softStop } } as never);
+      expect(() =>
+        s.guards.decide(s.run.id, { decision: 'raise', to: 8, reason: 'continue' }, 'controller:p', 'controller'),
+      ).toThrow(/the run is stopping/);
+      expect(s.stamps().guard_hold).toBeUndefined();
+      expect(s.card()).toMatchObject({ status: 'resolved' });
+      await s.flush();
+      expect(s.told.join('\n')).not.toContain('go on');
+      expect(s.stops).toEqual([]); // the owner's stop is under way: no second one
+
+      // The tick ends a hold whose run is stopping without waiting for its deadline.
+      const t = setup();
+      try {
+        for (let i = 0; i < 6; i++) t.call();
+        t.mdb.repos.runs.update(t.run.id, { stamps: { soft_stop: softStop } } as never);
+        expect(t.guards.expireHolds()).toBe(1);
+        expect(t.stamps().guard_hold).toBeUndefined();
+        expect(t.card()).toMatchObject({ status: 'resolved' });
+        await t.flush();
+        expect(t.stops).toEqual([]);
+      } finally {
+        t.close();
+      }
+    } finally {
+      s.close();
+    }
+  });
 });

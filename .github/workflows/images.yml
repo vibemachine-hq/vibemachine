@@ -13,7 +13,9 @@
 #                     the notes since the previous pre-release and the release files (VM-1476/VM-1477, job
 #                     prerelease); the newest 14 nightlies are kept. Nightly tags are immutable (VM-1588): a later
 #                     main push on the same day gets the next X.Y.Z-nightly.YYYYMMDD.N (N = 1, 2, …; VM-1949) with
-#                     its own image tags, git tag and pre-release (the meta job's notice names the taken tags).
+#                     its own image tags, git tag and pre-release (the meta job's notice names the taken tags). The
+#                     meta job claims that git tag before anything is built (VM-1964), so overlapping main pushes
+#                     never share a version; a failed build leaves the claimed tag, which a re-run publishes.
 #   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version): nothing is
 #                     built (VM-1589, release flow of 2026-12-10: a release is a tag on the tested main commit). The
 #                     job retag copies the commit's main build sha-<short> of both images to these tags byte for byte
@@ -62,6 +64,9 @@ jobs:
     name: Release metadata
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # contents: write claims a main push's nightly git tag (VM-1964, below); nothing else is written.
+    permissions:
+      contents: write
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       tags: ${{ steps.release.outputs.tags }}
@@ -77,7 +82,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          # Only a publishing main push keeps the token: it pushes the claimed nightly tag (VM-1964).
+          persist-credentials: ${{ github.ref == 'refs/heads/main' && github.repository == 'vibemachine-hq/vibemachine' }}
 
       - name: Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -86,9 +92,15 @@ jobs:
           package-manager-cache: false
 
       # Main pushes look up v<package version> (VM-1479) and the day's nightly tags (VM-1588, .N: VM-1949) on origin.
+      # The concurrency group is per commit, so two main pushes run this at the same time: --claim pushes the nightly
+      # git tag here, before any image is built (a plain push fails when the tag exists), and the loser takes the next
+      # free .N (VM-1964). A re-run of a commit finds its own tag and pushes nothing.
       - name: Tags and build stamp
         id: release
-        run: node scripts/image-release.mjs ${{ github.ref == 'refs/heads/main' && '--release-tags-from origin' || '' }}
+        run: >-
+          node scripts/image-release.mjs
+          ${{ github.ref == 'refs/heads/main' && '--release-tags-from origin' || '' }}
+          ${{ github.ref == 'refs/heads/main' && github.repository == 'vibemachine-hq/vibemachine' && '--claim' || '' }}
         env:
           # Pull requests build the head commit, not GitHub's merge commit.
           GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -414,8 +426,9 @@ jobs:
   # The pre-release of a main push (VM-1386, VM-1476): once both images are published, the commit gets its git tag
   # X.Y.Z-nightly.YYYYMMDD[.N] and a GitHub pre-release (never latest) with the notes since the previous pre-release
   # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. The tag is
-  # never moved (VM-1588): the meta job gives a later main push of the same day the next free `.N` (VM-1949), and a
-  # re-run of a commit its own tag of the day (found in place, nothing new pushed). retag is always skipped
+  # never moved (VM-1588): the meta job gives a later main push of the same day the next free `.N` (VM-1949) and
+  # claims it on origin before the build (VM-1964), and a re-run of a commit gets its own tag of the day (found in
+  # place, nothing new pushed). retag is always skipped
   # on a main push and sits in the needs chain through bundles: without a status function GitHub's implicit success()
   # skipped this job on every nightly (VM-1711), hence !cancelled() and the explicit results.
   prerelease:
@@ -444,7 +457,8 @@ jobs:
       - name: Node and pnpm
         uses: ./.github/actions/setup
 
-      # Never forced (VM-1588): an existing tag must already be on this commit. The moving git tag `nightly` of earlier
+      # Never forced (VM-1588): an existing tag must already be on this commit (the meta job claimed it on origin before
+      # the build, VM-1964, so this normally only checks it and pushes nothing). The moving git tag `nightly` of earlier
       # builds is removed: masters find the newest nightly by its pre-release.
       - name: Tag X.Y.Z-nightly.YYYYMMDD[.N]
         run: |
