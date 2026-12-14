@@ -14,7 +14,16 @@
  * no grant here lets a run or controller widen any role's rights.
  */
 import {
+  allowAllOpens,
   capability as capabilityOf,
+  dangerActive,
+  dangerModeOpens,
+  resolveConfig,
+  routes,
+  type Config,
+  type ConfigOverrides,
+  type DangerSwitch,
+  type RouteDef,
   permissionRoleOf,
   resolvePermission,
   type PermissionEntry,
@@ -29,6 +38,7 @@ import type { Repositories } from '../db/index.js';
 import { askApproved } from './ask-context.js';
 import { HttpError } from '../errors.js';
 import { projectConfigOf } from '../runs/side-modes.js';
+import { ROUTE_CAPABILITIES } from './permission-routes.js';
 import type { Grant } from './tokens.js';
 
 const ULID = /^[0-9A-HJKMNP-TV-Z]{26}$/i;
@@ -266,4 +276,101 @@ export function explicitPermission(
   const grant = request.principal?.grant;
   if (!p || !grant || grant.kind === 'owner') return undefined;
   return p.overrideFor(p.subjectOf(grant), capability, targetProject);
+}
+
+/** What a danger switch widens: the switch, the layer that turned it on and its auto-revert time (VM-1927). */
+export interface PermissionWidening {
+  switch: DangerSwitch;
+  layer: 'global' | 'project';
+  until: string | null;
+}
+
+/**
+ * Capabilities a switch opens through config keys or a service rule rather than a route: answering approvals
+ * (`allow_approvals`, inbox service) and the security keys and gates (`allow_security_changes`, `allow_all`, danger
+ * mode for the global controller; config service).
+ */
+const SWITCH_KEY_CAPABILITIES: Record<DangerSwitch, readonly string[]> = {
+  allow_approvals: ['inbox.approve', 'safety.gate_approve'],
+  allow_security_changes: ['config.write_security', 'safety.gates_edit'],
+  allow_all: ['config.write_security', 'safety.gates_edit'],
+  danger_mode: ['config.write_security', 'safety.gates_edit'],
+};
+
+/** Order a capability is attributed in when several switches open it: the narrowest first. */
+const SWITCH_ORDER: readonly DangerSwitch[] = ['allow_approvals', 'allow_security_changes', 'allow_all', 'danger_mode'];
+
+const opened = new Map<string, ReadonlySet<string>>();
+
+/**
+ * The capabilities `sw` opens for a controller role (VM-1927): its config-key capabilities, plus those of owner-only
+ * routes (no scope of the role) that the switch's never-list lets through — `allow_all` for both controllers (a
+ * project controller only on calls targeting its own project: the `/projects/:id` routes), danger mode for the global controller only. Derived
+ * from the route map, so it follows `allowAllOpens` / `dangerModeOpens`.
+ */
+export function switchCapabilities(sw: DangerSwitch, role: PermissionRole): ReadonlySet<string> {
+  const k = `${sw} ${role}`;
+  const hit = opened.get(k);
+  if (hit) return hit;
+  const out = new Set<string>();
+  const controller = role === 'global_controller' || role === 'project_controller';
+  if (controller && (sw !== 'danger_mode' || role === 'global_controller')) {
+    for (const cap of SWITCH_KEY_CAPABILITIES[sw]) out.add(cap);
+    if (sw === 'allow_all' || sw === 'danger_mode') {
+      const scopes = role === 'global_controller' ? ['controller', 'global_controller'] : ['controller'];
+      for (const [op, cap] of Object.entries(ROUTE_CAPABILITIES)) {
+        const route = (routes as Record<string, RouteDef | undefined>)[op];
+        if (!route || !cap) continue;
+        const own = route.scopes as readonly string[];
+        if (!own.includes('owner') || own.some((s) => scopes.includes(s))) continue;
+        // A project controller's switch opens calls on its own project only: here, the routes of one project.
+        if (role === 'project_controller' && !route.path.startsWith('/projects/:')) continue;
+        if (sw === 'allow_all' ? allowAllOpens(route) : dangerModeOpens(route)) out.add(cap);
+      }
+    }
+  }
+  opened.set(k, out);
+  return out;
+}
+
+/**
+ * The danger switches on for a controller role now (VM-1927), in {@link SWITCH_ORDER}: the global controller reads the
+ * global config, a project controller its project's effective config (the global one without a project). Danger mode
+ * counts for the global controller only. Empty for every other role.
+ */
+export function activeSwitches(
+  repos: Pick<PermissionRepos, 'config' | 'projects'>,
+  role: PermissionRole,
+  project: string | null,
+  nowMs: number,
+): PermissionWidening[] {
+  if (role !== 'global_controller' && role !== 'project_controller') return [];
+  const global = (repos.config.get()?.data ?? {}) as ConfigOverrides;
+  const overrides =
+    role === 'project_controller' && project
+      ? ((repos.projects.get(project)?.config_overrides ?? {}) as ConfigOverrides)
+      : undefined;
+  let config: Config;
+  try {
+    config = resolveConfig({ global, ...(overrides ? { project: overrides } : {}) }).config;
+  } catch {
+    return [];
+  }
+  const set = (overrides as { controllers?: Record<string, unknown> } | undefined)?.controllers ?? {};
+  return SWITCH_ORDER.filter(
+    (sw) => (sw !== 'danger_mode' || role === 'global_controller') && dangerActive(config, sw, nowMs),
+  ).map((sw) => ({
+    switch: sw,
+    layer: set[sw] !== undefined ? 'project' : 'global',
+    until: config.controllers[`${sw}_until`] ?? null,
+  }));
+}
+
+/**
+ * The switch that opens an entry now (VM-1927), if any: only a shipped default that is not `allow` (an explicit layer
+ * value decides before any switch: `explicitPermission` runs first in the route guard and the inline checks).
+ */
+export function wideningOf(entry: PermissionEntry, active: readonly PermissionWidening[]): PermissionWidening | null {
+  if (entry.source !== 'default' || entry.value === 'allow') return null;
+  return active.find((w) => switchCapabilities(w.switch, entry.role).has(entry.capability)) ?? null;
 }

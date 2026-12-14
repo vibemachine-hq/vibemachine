@@ -5,7 +5,8 @@ import type { ConfigDocument, PermissionsView, Project } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { pendingPatch, permissionsKey, PermissionsSettings } from './PermissionsSettings.js';
+import { CAPABILITIES } from '@vibem/shared/light';
+import { pendingPatch, permissionsKey, PermissionsSettings, SourcesTable } from './PermissionsSettings.js';
 
 const project = { id: 'P1', slug: 'shop', name: 'Shop', status: 'active' } as Project;
 
@@ -69,6 +70,62 @@ describe('PermissionsSettings (task VM-901)', () => {
     expect(html).toContain('set globally');
     // The project's deny over the global allow: back to inherit gives the global value.
     expect(html).toContain('inherit (allow)');
+  });
+
+  it('Sources: one table role × capability with value, source and expiry, danger switches included (VM-1927)', () => {
+    const until = new Date(Date.now() + 2 * 3_600_000).toISOString();
+    const view = viewOf({ dev: { tasks: { cancel: 'allow' } } }, { dev: { git: { '*': 'deny' } } });
+    const entries = new Map<string, PermissionsView['roles'][number]['entries'][number]>();
+    for (const r of view.roles) for (const e of r.entries) entries.set(`${r.role} ${e.capability}`, e);
+    entries.set('global_controller inbox.approve', {
+      ...entries.get('global_controller inbox.approve')!,
+      widened_by: { switch: 'allow_approvals', layer: 'global', until },
+    });
+    entries.set('dev nodes.host_exec', { ...entries.get('dev nodes.host_exec')!, until });
+    const html = renderToString(<SourcesTable caps={CAPABILITIES} roles={PERMISSION_ROLES} entries={entries} />);
+    // A column per role, a row per capability.
+    for (const r of ['Dev', 'Par. test', 'Project ctrl.', 'Global ctrl.']) expect(html).toContain(`>${r}</th>`);
+    const cell = (k: string) => {
+      const at = html.indexOf(`data-cell="${k}"`);
+      return html.slice(html.lastIndexOf('<td', at), html.indexOf('</td>', at));
+    };
+    expect(cell('dev tasks.read')).toMatch(/>allow<.*>default</);
+    expect(cell('dev tasks.cancel')).toMatch(/>allow<.*>global</);
+    expect(cell('dev git.push_own')).toMatch(/>deny<.*>project · git\.\*</);
+    // A danger switch opens a controller capability: allow, the switch's name and its expiry.
+    expect(cell('global_controller inbox.approve')).toMatch(/>allow<.*>allow approvals<.*⏱ in 2 h/);
+    expect(cell('global_controller inbox.approve')).toContain('opened by the danger switch allow approvals (global)');
+    // A layer key's expiry.
+    expect(cell('dev nodes.host_exec')).toContain('⏱ in 2 h');
+    expect(cell('project_controller inbox.approve')).not.toContain('⏱');
+    // One role (the phone): its full name heads the column.
+    const one = renderToString(<SourcesTable caps={CAPABILITIES} roles={['dev']} entries={entries} />);
+    expect(one).toContain('>Dev runs</th>');
+  });
+
+  it('the matrix marks a cell a danger switch opens', () => {
+    const c = new QueryClient();
+    const view = viewOf({}, null);
+    const gc = view.roles.find((r) => r.role === 'global_controller')!;
+    gc.entries = gc.entries.map((e) =>
+      e.capability === 'inbox.approve'
+        ? { ...e, widened_by: { switch: 'allow_all', layer: 'global', until: null } }
+        : e,
+    );
+    c.setQueryData(permissionsKey(null), view);
+    const html = renderToString(
+      <MemoryRouter>
+        <QueryClientProvider client={c}>
+          <PermissionsSettings
+            project={null}
+            doc={{ layer: 'global', data: {}, version: 1 } as unknown as ConfigDocument}
+            configKey={['config']}
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('aria-label="opened by the danger switch allow all (global)"');
+    expect(html).toContain('>Sources<');
   });
 
   it('pending cells become one merge patch; a value drops an old expiry, inherit removes both', () => {

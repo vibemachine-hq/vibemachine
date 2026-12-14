@@ -35,6 +35,13 @@ describe('vibem permissions (VM-897)', () => {
     const after = await vibem(['permissions', 'show', '--role', 'dev']);
     expect(after.out).toMatch(/^ {2}tasks\.cancel {2}allow {2}global tasks\.cancel$/m);
     expect(after.out).toMatch(/^ {2}git\.push_own {2}deny {2}project git\.\*$/m);
+    // One table role × capability with each cell's source (VM-1927).
+    const table = await vibem(['permissions', 'show', '--table']);
+    expect(table.code, table.err).toBe(0);
+    expect(table.out).toMatch(/^capability +dev +test +parallel_test .* global_controller$/m);
+    expect(table.out).toMatch(/^tasks\.cancel +allowg +deny +/m);
+    expect(table.out).toMatch(/^git\.push_own +denyp +allow +/m);
+    expect(table.out).toMatch(/^ {2}dev {2}git\.push_own {2}deny {2}project git\.\*$/m);
     const diff = await vibem(['permissions', 'diff']);
     expect(diff.out).toMatch(/^dev {2}Dev runs {2}\(5 changed\)$/m);
     expect(diff.out).toMatch(/^ {2}git\.fetch {2}allow -> deny {2}project git\.\*$/m);
@@ -73,6 +80,25 @@ describe('vibem permissions (VM-897)', () => {
     expect((await vibem(['permissions', 'preset', 'dev', 'default'])).code).toBe(0);
     expect((await vibem(['permissions', 'preset', 'dev', 'default', '--global'])).code).toBe(0);
     expect((await vibem(['permissions', 'diff'])).out).toContain('every role has the shipped defaults');
+  });
+
+  it('show and --table name a danger switch that opens a controller capability, with its expiry (VM-1927)', async () => {
+    const until = new Date(Date.now() + 3_600_000).toISOString();
+    const before = m.db.repos.config.get()?.data ?? {};
+    m.db.repos.config.put({ ...before, controllers: { allow_approvals: true, allow_approvals_until: until } } as never);
+    try {
+      const shown = await vibem(['permissions', 'show', '--role', 'global_controller']);
+      expect(shown.out).toContain(
+        `  inbox.approve  deny  default  opened by allow_approvals (global) until ${until}  DANGER`,
+      );
+      const table = await vibem(['permissions', 'show', '--table']);
+      expect(table.out).toMatch(/^inbox\.approve +deny +.* allow!~ +allow!~$/m);
+      expect(table.out).toContain(
+        `  global_controller  inbox.approve  deny  opened by allow_approvals (global) until ${until}`,
+      );
+    } finally {
+      m.db.repos.config.put(before as never);
+    }
   });
 
   it('usage errors and a controller refused', async () => {
