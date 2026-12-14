@@ -68,7 +68,7 @@ import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
 import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
 import { LimitDrift } from './runs/limit-drift.js';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
@@ -1380,6 +1380,9 @@ export async function buildApp({
         };
       }, now)
     : undefined;
+  // Fetch packs beyond a few MiB wait on disk, not in memory (VM-1917); what a previous process left goes.
+  const gitProxySpoolDir = join(env.dataDir, 'tmp', 'git-proxy');
+  if (db && gitReadProxy) rmSync(gitProxySpoolDir, { recursive: true, force: true });
   if (db && gitReadProxy) {
     registerGitReadProxy(
       app,
@@ -1450,6 +1453,7 @@ export async function buildApp({
         (runId, state, detail) => void runLog?.record(runId, { step: 'git', state, source: 'master', detail }),
         now,
       ),
+      gitProxySpoolDir,
     );
   }
   const outbox =

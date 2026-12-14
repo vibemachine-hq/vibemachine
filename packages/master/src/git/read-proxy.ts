@@ -25,6 +25,7 @@ import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import { portsOf, size as sizeText, TransferView, type Ports } from './proxy-view.js';
+import { PackSpool } from './pack-spool.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
 import { sshRemote } from './ssh.js';
 
@@ -278,6 +279,8 @@ export function registerGitReadProxy(
   bridge?: SshBridge,
   /** The per-run trace in the run's system log (VM-1570); absent = none. */
   trace?: GitProxyTracer,
+  /** Where fetch packs are spooled beyond a few MiB (VM-1917; default: the OS temp dir). */
+  spoolDir?: string,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -286,7 +289,7 @@ export function registerGitReadProxy(
       method: ['GET', 'POST'],
       url: `${READ_PROXY_PREFIX}/*`,
       handler: (request, reply) =>
-        serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter, bridge, trace),
+        serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter, bridge, trace, spoolDir),
     });
   });
 }
@@ -302,6 +305,7 @@ async function serve(
   limiter?: GitProxyLimiter,
   bridge?: SshBridge,
   trace?: GitProxyTracer,
+  spoolDir?: string,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
@@ -440,6 +444,7 @@ async function serve(
       maxMs: UPLOAD_PACK_SPOOL_MAX_MS,
       attempts: UPLOAD_PACK_ATTEMPTS,
       retryDelayMs: 1000,
+      ...(spoolDir ? { spoolDir } : {}),
     };
     return forwardUploadPack(request, reply, target!, found.authorization, upstreamDone, slot, limits).catch((err) => {
       request.log.warn({ err }, 'git proxy upload-pack failed');
@@ -817,7 +822,8 @@ export const UPLOAD_PACK_ATTEMPTS = 3;
 
 /**
  * A fetch's pack (`POST …/git-upload-pack`, VM-1716). The request body (wants/haves, small) is held, the upstream's
- * answer is read at full speed into memory and only then sent to the client; when the upstream cuts the answer short
+ * answer is read at full speed into a spool (a few MiB in memory, the rest in a temp file: VM-1917, concurrent clones of a
+ * big repo held whole packs in memory) and only then sent to the client; when the upstream cuts the answer short
  * (seen with GitHub: clones stopped at ~44 of 51 MiB and the client waited forever), the request is sent again, up to
  * {@link UPLOAD_PACK_ATTEMPTS} times. A pack over {@link UPLOAD_PACK_SPOOL_MAX_BYTES} or slower than
  * {@link UPLOAD_PACK_SPOOL_MAX_MS} switches to streaming (with backpressure, as before) and is not retried after that;
@@ -830,7 +836,17 @@ export async function forwardUploadPack(
   auth: string | undefined,
   done?: (status: number | undefined, error?: string) => void,
   slot?: GitProxySlot,
-  limits: { maxBytes: number; maxMs: number; attempts: number; retryDelayMs: number; idleMs?: number } = {
+  limits: {
+    maxBytes: number;
+    maxMs: number;
+    attempts: number;
+    retryDelayMs: number;
+    idleMs?: number;
+    /** Where packs beyond `memoryBytes` are spooled (default: the OS temp dir). */
+    spoolDir?: string;
+    /** Bytes of a pack held in memory (default {@link PACK_SPOOL_MEMORY_BYTES}). */
+    memoryBytes?: number;
+  } = {
     maxBytes: UPLOAD_PACK_SPOOL_MAX_BYTES,
     maxMs: UPLOAD_PACK_SPOOL_MAX_MS,
     attempts: UPLOAD_PACK_ATTEMPTS,
@@ -897,9 +913,11 @@ export async function forwardUploadPack(
       streaming = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
       // The answer cut short: retried while nothing went to the client, else the client's answer ends with it.
+      let attemptSpool: PackSpool | undefined;
       const cut = (cause: string) => {
         if (settled) return;
         if (timer) clearTimeout(timer);
+        attemptSpool?.discard();
         const reason = stalled ?? cause;
         if (clientGone || res.destroyed) return settle({ kind: 'done' });
         if (!streaming) return settle({ kind: 'retry', reason });
@@ -920,30 +938,37 @@ export async function forwardUploadPack(
         }
         // The provider's challenge would make git ask for (and log) other credentials: a failure stays a plain status.
         const status = ures.statusCode === 401 ? 502 : (ures.statusCode ?? 502);
-        const chunks: Buffer[] = [];
-        let size = 0;
+        // Held in a few MiB of memory and a temp file beyond (VM-1917), never as the whole pack in memory.
+        const spool = new PackSpool(limits.spoolDir, limits.memoryBytes);
+        attemptSpool = spool;
         // Down counts what goes to the client (VM-1797): a cut try's spooled bytes are dropped, never sent.
         const sent = (n: number) => {
           watch.view.wrote(n);
           slot?.bytes('down', n);
         };
         const onData = (chunk: Buffer) => {
-          chunks.push(chunk);
-          size += chunk.length;
-          if (size > limits.maxBytes) startStreaming();
+          if (!spool.write(chunk)) {
+            ures.pause();
+            spool.onDrain(() => {
+              if (!streaming && !settled) ures.resume();
+            });
+          }
+          if (spool.size > limits.maxBytes) startStreaming();
         };
         const startStreaming = () => {
           if (streaming || settled) return;
           streaming = true;
           if (timer) clearTimeout(timer);
           ures.off('data', onData);
+          ures.pause();
           res.writeHead(status, out);
-          for (const c of chunks.splice(0)) {
-            sent(c.length);
-            res.write(c);
-          }
-          ures.on('data', (chunk: Buffer) => sent(chunk.length));
-          ures.pipe(res);
+          // What was spooled goes first, then the rest of the answer as it comes (with backpressure).
+          void spool.drainTo(res, sent).then((ok) => {
+            spool.discard();
+            if (!ok || settled) return;
+            ures.on('data', (chunk: Buffer) => sent(chunk.length));
+            ures.pipe(res);
+          });
         };
         ures.on('data', (chunk: Buffer) => watch.view.read(chunk.length));
         ures.on('data', onData);
@@ -956,10 +981,12 @@ export async function forwardUploadPack(
           if (ures.readableAborted) return cut('the upstream closed the connection');
           watch.stop();
           if (!streaming) {
-            const body = Buffer.concat(chunks);
-            sent(body.length);
-            res.writeHead(status, { ...out, 'content-length': String(body.length) });
-            res.end(body);
+            res.writeHead(status, { ...out, 'content-length': String(spool.size) });
+            void spool.drainTo(res, sent).then((ok) => {
+              spool.discard();
+              if (ok) res.end();
+              else if (!res.destroyed) res.destroy();
+            });
           }
           done?.(ures.statusCode);
           settle({ kind: 'done' });
