@@ -157,6 +157,8 @@ export type Block =
       edited?: boolean;
       /** Replaced by an edited version (task VM-1415): the input id of the new one. */
       supersededBy?: string;
+      /** The opening message of a session that continues a lost one (task VM-1771): the lost session's run id. */
+      resumedFrom?: string;
     }
   /** The owner stopped the reply in progress (task VM-1415): what was written stays above it. */
   | { type: 'stopped'; key: string; seq: number; at: string; by: string }

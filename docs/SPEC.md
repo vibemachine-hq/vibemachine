@@ -3381,6 +3381,15 @@ event's `data.placement`.
   `run.resume_lost {continued_in | error}`). The chat shows a note ("could not be resumed … continued in a new
   session") instead of a failed turn. Taken-over work runs only fail. Root cause seen on 2026-12-01: a node restart
   removes idle sessions' kept dirs, where sessions without a node login keep the CLI conversation (VM-288).
+  **Resume block** (task VM-1771): the fresh session does not start blank. Before the replayed message it gets a block
+  built by the master from the lost session (no model call): the session's own last summary, its last 10 owner and
+  assistant messages (`run.input` events and each turn's answer from the transcript tail; the replayed message is not
+  quoted twice), its chat requests still waiting for the owner, and the follow-ups it set that have not fired
+  (`follow_up` chat requests and `vibem followup` tasks). The same applies to a sleeping session that wakes elsewhere
+  (VM-959). A `No conversation found` only in the failed exit's reason (no adapter event) counts as a lost
+  conversation too, and after a master restart (no in-memory resume record) the replayed message is the session's
+  `run.input` events since its last `run.idle`. The fresh session's opening `run.input` carries the owner's text as
+  sent with `resumed_from: <lost run id>` and `resume_reason`; the chat shows "Resumed after a lost session" above it.
 - **Compact** (task VM-79): compacts a controller or chat session **in place** — Claude's `/compact [what to keep]`
   sent as input (`POST /runs/:id/compact`, `/projects/:id/controller/compact`, `/controller/compact`; CLI
   `vibem run compact`, `vibem controller compact`; MCP tools from the same routes, a controller may compact its own

@@ -171,6 +171,7 @@ import {
   stopActorText,
 } from './runs/index.js';
 import { RunSalvage } from './runs/salvage.js';
+import { resumeBlock } from './runs/resume-block.js';
 import { recordProxyPush, type PushedRuns } from './runs/git-status.js';
 import {
   preinstallList,
@@ -2784,6 +2785,23 @@ export async function buildApp({
           : {}),
         ...(runSummaries
           ? { controllerRefreshSummary: (run: Run, reason: string) => void runSummaries.refresh(run, reason) }
+          : {}),
+        // A lost controller/chat session's replacement starts from its context (task VM-1771).
+        ...(db
+          ? {
+              resumeBlock: (run: Run, cause: string, pending: string) =>
+                resumeBlock(
+                  {
+                    repos: db.repos,
+                    ...(transcriptService
+                      ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) }
+                      : {}),
+                  },
+                  run,
+                  cause,
+                  pending,
+                ),
+            }
           : {}),
         log: (msg: string, data?: Record<string, unknown>) => app.log.warn(data ?? {}, msg),
         // Model policy input (task 175): the project's spend over the last 24 h against budget.daily_usd.
