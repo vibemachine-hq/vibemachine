@@ -45,8 +45,6 @@ export const ROLE_SHORT: Record<PermissionRole, string> = {
   test: 'Test',
   parallel_test: 'Par. test',
   merge: 'Merge',
-  research: 'Research',
-  design: 'Design',
   chat: 'Chat',
   workshop_chat: 'Workshop',
   project_controller: 'Project ctrl.',

@@ -134,8 +134,9 @@ describe('vibem permissions (VM-897)', () => {
     const at = '2026-12-06T09:00:00.000Z';
     m.db.repos.runs.update(run.id, {
       stamps: {
+        // A run recorded as research before VM-1839: its stamp names the old role, which reads as dev (VM-1890).
         permissions: {
-          role: 'research',
+          role: 'research' as never,
           at,
           global: null,
           project: { memory: { write: 'deny' } },

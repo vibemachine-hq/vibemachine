@@ -326,6 +326,31 @@ describe('parallel.* → workflow.* (VM-1723; was VM-1642)', () => {
     db.close();
   });
 
+  it('VM-1890: stored research/design permission roles go with a notice naming the dev role; dev keeps its own', () => {
+    const db = memoryDb();
+    db.repos.config.put({
+      permissions: { dev: { memory: { write: 'deny' } }, research: { inbox: { read_project: 'deny' } } },
+      permissions_until: { research: { 'inbox.read_project': '2026-12-20T00:00:00Z' } },
+    } as never);
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.projects.update(shop.id, { config_overrides: { permissions: { design: { '*': 'allow' } } } } as never);
+    const deps = { repos: db.repos, transaction: db.transaction, now: () => Date.now() };
+
+    const swept = sweepConfigLayers(deps);
+    expect(swept.map((l) => [l.layer, l.changes.map((c) => c.key)])).toEqual([
+      ['global', ['permissions.research', 'permissions_until.research']],
+      ['project', ['permissions.design']],
+    ]);
+    expect(db.repos.config.get()!.data).toEqual({ permissions: { dev: { memory: { write: 'deny' } } } });
+    expect(db.repos.projects.get(shop.id)!.config_overrides).toEqual({});
+    const project = db.repos.inbox.list({ type: 'notice' }).find((n) => n.project_id === shop.id)!;
+    expect(project.context).toContain(
+      '- `permissions.design` {"*":"allow"} dropped: design tasks run as dev runs and use the dev role ' +
+        '(`permissions.dev`, Settings › Permissions); set what they need there (VM-1890)',
+    );
+    expect(sweepConfigLayers(deps)).toEqual([]);
+  });
+
   it('VM-1728: the global account order becomes account priorities; mode lists and a project order go with a note', () => {
     const db = memoryDb();
     const acc = (name: string, priority = 0) =>

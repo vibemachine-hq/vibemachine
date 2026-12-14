@@ -8,14 +8,15 @@
  * even under a danger switch). Enforcement by the API is VM-898; `ask` approval cards VM-899. Zod-free
  * (`@vibem/shared/light`, the CLI); the schemas are in `permissions.ts`.
  */
-/** Who a permission applies to: every run type and both controllers (SPEC §12). */
+/**
+ * Who a permission applies to: every run type and both controllers (SPEC §12). Research and design tasks run as dev runs
+ * (VM-1839/1840): they use the dev role, and runs recorded in those modes before do too (VM-1890).
+ */
 export const PERMISSION_ROLES = [
   'dev',
   'test',
   'parallel_test',
   'merge',
-  'research',
-  'design',
   'chat',
   'workshop_chat',
   'project_controller',
@@ -31,8 +32,6 @@ export const ROLE_LABELS: Record<PermissionRole, string> = {
   test: 'Test runs',
   parallel_test: 'Parallel test runs',
   merge: 'Merge runs',
-  research: 'Research runs',
-  design: 'Design runs',
   chat: 'Chats',
   workshop_chat: 'Workshop chats',
   project_controller: 'Project controller',
@@ -109,8 +108,10 @@ const TEST_ROLES = { test: A, parallel_test: A } as const;
 const CATALOG: Record<string, Record<string, Spec>> = {
   tasks: {
     read: all('Read tasks of the project', { read: true }),
-    // VM-880: research and design runs file any type, as backlog unless one of their tasks has allow_tasks.
-    create: all('File tasks (research and design runs: other types as backlog unless the task allows ready ones)'),
+    // VM-880: dev runs of research and design tasks file any type, as backlog unless one of their tasks has allow_tasks.
+    create: all(
+      'File tasks (runs on research or design tasks: other types as backlog unless the task allows ready ones)',
+    ),
     // VM-880: runs too, create ops only (their update, delete and action ops are refused).
     create_bulk: all('File many tasks in one call (runs: create ops only)'),
     // Every role since VM-879: notes are append-only, signed and audited and destroy nothing (SPEC §12.1).
@@ -123,8 +124,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     depends_on: all('Change task dependencies (runs: related tasks)'),
     handoff: all("Write task handoffs (runs: replace their own, append to another's)"),
     revert_own: all('Undo its own last write on a task'),
-    // Merge runs: merge tasks; research/design runs: their mode's task types (VM-885; its own tasks always).
-    start: all("Start a ready task (merge, research and design runs: their mode's tasks)", {
+    // Merge runs: merge tasks; dev runs on research/design tasks: tasks of that type (VM-885; its own tasks always).
+    start: all('Start a ready task (merge runs: merge tasks; dev runs on research or design tasks: that type)', {
       roles: { test: D, parallel_test: D },
     }),
     // Every role since VM-885: a run gives back a task it holds (in progress → ready, note required).
@@ -156,10 +157,11 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   inbox: {
     read_own: all('Read own inbox items and those of its tasks', { read: true }),
-    // VM-883: research, design and chat runs see the project inbox (secret answers stay owner-only).
+    // VM-883: chat runs see the project inbox (secret answers stay owner-only); research/design runs did until they
+    // became dev runs (VM-1890).
     read_project: ctl('Read every inbox item of the project', {
       read: true,
-      roles: { research: A, design: A, chat: A, workshop_chat: A },
+      roles: { chat: A, workshop_chat: A },
     }),
     create: all('Ask the owner (questions, notes)'),
     answer: ctl('Answer, discuss and resolve inbox items'),
@@ -634,9 +636,11 @@ export function permissionRoleOf(input: {
   switch (input.mode) {
     case 'dev':
     case 'merge':
+      return input.mode;
+    // Runs recorded in these modes before VM-1839: research and design are dev work (VM-1890).
     case 'research':
     case 'design':
-      return input.mode;
+      return 'dev';
     case 'test':
       return input.parallelTest ? 'parallel_test' : 'test';
     case 'chat':

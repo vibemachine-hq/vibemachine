@@ -324,6 +324,24 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(validateConfigOverrides({ integrations: { roles: { ai: [] } } })).toEqual({ ok: true, value: {} });
   });
 
+  it('drops the research and design permission roles with a note each (an empty one silently): dev role (VM-1890)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      permissions: { dev: { git: { push_own: 'deny' } }, research: { inbox: { read_project: 'deny' } }, design: {} },
+      permissions_until: { research: { 'inbox.read_project': '2026-12-20T00:00:00Z' } },
+    });
+    expect(doc).toEqual({ permissions: { dev: { git: { push_own: 'deny' } } } });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['permissions.research', 'permissions.dev'],
+      ['permissions_until.research', 'permissions_until.dev'],
+    ]);
+    expect(changes[0]!.note).toBe(
+      '`permissions.research` {"inbox":{"read_project":"deny"}} dropped: research tasks run as dev runs and use the dev ' +
+        'role (`permissions.dev`, Settings › Permissions); set what they need there (VM-1890)',
+    );
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+    expect(validateConfigOverrides({ permissions: { research: { '*': 'allow' } } })).toEqual({ ok: true, value: {} });
+  });
+
   it('every layer reads a stored layer with retired keys (global, project, mode, task)', () => {
     const old = { alternation: { review_gate: false }, schedule: { mode_windows: { dev: ['09:00-17:00'] } } };
     expect(validateConfigOverrides(old)).toEqual({ ok: true, value: {} });

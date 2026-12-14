@@ -24,6 +24,10 @@ import { NodeRunDispatcher } from '../src/runs/dispatch.js';
 import { memoryDb } from './db.js';
 import { listenOnTestPort } from './ports.js';
 
+/**
+ * `research` and `design` are runs recorded in those modes before VM-1839 (research and design tasks run as dev runs
+ * now): they use the dev role (VM-1890) and keep their kind's task rules (VM-880/885).
+ */
 const RUN_ROLES = ['dev', 'test', 'ptest', 'merge', 'research', 'design', 'chat'] as const;
 const ROLES = [...RUN_ROLES, 'pctl', 'gctl'] as const;
 type Role = (typeof ROLES)[number];
@@ -603,8 +607,9 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f, r) => ['POST', '/inbox', { type: 'owner_task', project_id: pid(f), title: `check by ${r}` }],
       },
       {
+        // VM-1890: research/design runs use the dev role (they read the project inbox until then).
         row: 'inbox.read_project: an item it did not create',
-        expect: '404 404 404 404 ok ok ok ok ok',
+        expect: '404 404 404 404 404 404 ok ok ok',
         call: (f) => ['GET', `/inbox/${foreignInbox[pid(f)]}`],
       },
       {
@@ -824,11 +829,11 @@ describe('run reads: project runs and inbox, search and audit', () => {
     }
   });
 
-  it('research, design and chat runs see every inbox item of the project; dev, test and merge runs do not', async () => {
+  it('chat runs see every inbox item of the project; dev, test, merge (and research/design, VM-1890) runs do not', async () => {
     for (const r of RUN_ROLES) {
       const f = fx[r];
       const listed = ids((await inject(tok[r], 'GET', `/inbox?project=${f.project.id}&limit=500`)).body);
-      const sees = ['research', 'design', 'chat'].includes(r);
+      const sees = r === 'chat';
       expect(listed.includes(foreignInbox[f.project.id]!), r).toBe(sees);
       // Secret answers stay owner-only (the owner-only block checks every role too).
       expect((await inject(tok[r], 'GET', `/inbox/${foreignInbox[f.project.id]}/secret`)).status, r).toBe(403);
@@ -842,8 +847,8 @@ describe('run reads: project runs and inbox, search and audit', () => {
           counts: Record<string, number>;
         }
       ).counts;
-    // The owner's inbox item "Owner note": research sees it, dev has no inbox results at all.
-    expect((await counts('research')).inbox).toBeGreaterThan(0);
+    // The owner's inbox item "Owner note": a chat sees it, dev has no inbox results at all.
+    expect((await counts('chat')).inbox).toBeGreaterThan(0);
     expect((await counts('dev')).inbox).toBeUndefined();
     // VM-1773: run hits for every run, as it reads every run of the project.
     expect(Object.keys(await counts('dev')).sort()).toEqual(['memory', 'run', 'task']);
@@ -880,14 +885,14 @@ describe('run reads: project runs and inbox, search and audit', () => {
   it('an explicit deny of runs.read closes other runs and jobs but keeps the own log', async () => {
     // Runs resolve the layers live when they carry no permissions stamp (these fixtures have none).
     await ownerCall('PATCH', `/projects/${project.id}/config`, {
-      permissions: { research: { runs: { read: 'deny' } } },
+      permissions: { chat: { runs: { read: 'deny' } } },
     });
     try {
-      expect((await inject(tok.research, 'GET', `/runs/${fx.research.target}/log`)).status).toBe(403);
-      expect((await inject(tok.research, 'GET', `/runs/${fx.research.run}/log`)).status).toBe(200);
-      expect((await inject(tok.research, 'GET', `/runs?project=${project.id}`)).status).toBe(403);
+      expect((await inject(tok.chat, 'GET', `/runs/${fx.chat.target}/log`)).status).toBe(403);
+      expect((await inject(tok.chat, 'GET', `/runs/${fx.chat.run}/log`)).status).toBe(200);
+      expect((await inject(tok.chat, 'GET', `/runs?project=${project.id}`)).status).toBe(403);
     } finally {
-      await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { research: null } });
+      await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { chat: null } });
     }
     await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { dev: { runs: { read: 'deny' } } } });
     try {

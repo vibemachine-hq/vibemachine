@@ -116,7 +116,8 @@ describe('expiry', () => {
       permissions_until: { dev: { 'runs.inspect': soon } },
     });
     expect(set.status, JSON.stringify(set.body)).toBe(200);
-    expect((await call('GET', `/jobs?project=${project.id}`, run.token)).status).toBe(200);
+    // `/projects/:id/next-mode` needs runs.inspect (`/jobs` moved to runs.read, VM-1773).
+    expect((await call('GET', `/projects/${project.id}/next-mode`, run.token)).status).toBe(200);
     const view = await call('GET', '/permissions?role=dev', owner);
     const roles = view.body.roles as { entries: { capability: string; until?: string }[] }[];
     expect(roles[0]!.entries.find((e) => e.capability === 'runs.inspect')).toMatchObject({ until: soon });
@@ -126,7 +127,7 @@ describe('expiry', () => {
     expect(
       (await call('PATCH', '/config', owner, { permissions_until: { dev: { 'runs.inspect': past } } })).status,
     ).toBe(200);
-    expect((await call('GET', `/jobs?project=${project.id}`, run.token)).status).toBe(403);
+    expect((await call('GET', `/projects/${project.id}/next-mode`, run.token)).status).toBe(403);
     const config = new ConfigService({ db: mdb, events: new EventBus({ repos: mdb.repos }) });
     expect(config.revertExpiredPermissions()).toBe(1);
     const data = mdb.repos.config.get()!.data as { permissions?: unknown; permissions_until?: unknown };

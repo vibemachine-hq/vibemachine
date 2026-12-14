@@ -25,13 +25,24 @@ type RunRow = Omit<RunRecord, 'stamps' | 'summary'> & {
 };
 
 /**
+ * The permissions stamp of a run recorded as research/design before VM-1839 names its old role: those roles went, the
+ * run reads as the dev role (VM-1890; `RunPermissionsStamp` maps it the same way).
+ */
+function legacyPermissions(stamps: RunStamps): RunStamps {
+  const role: string | undefined = stamps.permissions?.role;
+  return role === 'research' || role === 'design'
+    ? { ...stamps, permissions: { ...stamps.permissions!, role: 'dev' } }
+    : stamps;
+}
+
+/**
  * Runs stored before version stamping (task 156) have `{}`: every stamp unknown. The internal `stop_requested`
  * (VM-1456) and the run's `summary` (VM-1925, read by {@link summary}) are not part of the list shape.
  */
 const withStamps = <T extends RunRow | undefined>(row: T): T extends RunRow ? RunRecord : undefined => {
   if (!row) return undefined as never;
   const { stop_requested: _internal, summary: _summary, ...run } = row;
-  return { ...run, stamps: { ...EMPTY_RUN_STAMPS, ...row.stamps } } as never;
+  return { ...run, stamps: legacyPermissions({ ...EMPTY_RUN_STAMPS, ...row.stamps }) } as never;
 };
 
 export interface RunInput {

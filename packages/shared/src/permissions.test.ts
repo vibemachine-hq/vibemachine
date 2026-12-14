@@ -13,6 +13,7 @@ import {
   presetDoc,
   replaceRoleDocPatch,
   resolvePermission,
+  RunPermissionsStamp,
   type PermissionRoleDoc as Doc,
 } from './permissions.js';
 
@@ -35,7 +36,7 @@ describe('capability catalog', () => {
     // Runs: no cancel of any task, no run monitor/jobs, no entity history; controllers do.
     for (const id of ['tasks.cancel', 'runs.inspect', 'activity.history']) {
       expect(d('dev', id), id).toBe('deny');
-      expect(d('research', id), id).toBe('deny');
+      expect(d('merge', id), id).toBe('deny');
       expect(d('project_controller', id), id).toBe('allow');
     }
     // VM-880: every role files tasks one by one and in bulk (runs: create ops only, checked by the service).
@@ -43,13 +44,13 @@ describe('capability catalog', () => {
       for (const id of ['tasks.create', 'tasks.create_bulk']) expect(d(role, id), `${role} ${id}`).toBe('allow');
     }
     // VM-883, VM-1773: every role reads every run of its project (and its jobs), searches its project and
-    // reads its activity; research, design and chat runs read the project inbox.
+    // reads its activity; chat runs read the project inbox (research and design runs did until VM-1890: dev runs).
     for (const role of PERMISSION_ROLES) {
       for (const id of ['runs.read', 'runs.read_own', 'activity.search', 'activity.read']) {
         expect(d(role, id), `${role} ${id}`).toBe('allow');
       }
     }
-    for (const role of ['research', 'design', 'chat', 'workshop_chat'] as const) {
+    for (const role of ['chat', 'workshop_chat'] as const) {
       expect(d(role, 'inbox.read_project'), role).toBe('allow');
     }
     for (const role of ['dev', 'test', 'parallel_test', 'merge'] as const) {
@@ -193,6 +194,17 @@ describe('the permissions config key', () => {
     expect(permissionRoleOf({ kind: 'run', mode: 'chat', workshop: true })).toBe('workshop_chat');
     expect(permissionRoleOf({ kind: 'run', mode: 'dev' })).toBe('dev');
     expect(permissionRoleOf({ kind: 'run', mode: 'controller' })).toBeNull();
+  });
+
+  it('research and design are no roles: runs recorded in those modes and their stamps read as dev (VM-1890)', () => {
+    expect(PERMISSION_ROLES).not.toContain('research');
+    expect(PERMISSION_ROLES).not.toContain('design');
+    expect(permissionRoleOf({ kind: 'run', mode: 'research' })).toBe('dev');
+    expect(permissionRoleOf({ kind: 'run', mode: 'design' })).toBe('dev');
+    const stamp = { at: '2026-12-01T00:00:00Z', global: null, project: null, until: { global: null, project: null } };
+    expect(RunPermissionsStamp.parse({ ...stamp, role: 'design' }).role).toBe('dev');
+    expect(RunPermissionsStamp.parse({ ...stamp, role: 'merge' }).role).toBe('merge');
+    expect(RunPermissionsStamp.safeParse({ ...stamp, role: 'intern' }).success).toBe(false);
   });
 
   it("a chat start says which rights it has; in the Controller's project not the controller's (VM-893)", () => {

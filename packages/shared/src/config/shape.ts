@@ -609,12 +609,6 @@ export const CONFIG_SHAPE: ConfigShape = {
     "merge": {
       "*": true
     },
-    "research": {
-      "*": true
-    },
-    "design": {
-      "*": true
-    },
     "chat": {
       "*": true
     },
@@ -639,12 +633,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "*": true
     },
     "merge": {
-      "*": true
-    },
-    "research": {
-      "*": true
-    },
-    "design": {
       "*": true
     },
     "chat": {

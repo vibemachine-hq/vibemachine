@@ -243,7 +243,10 @@ describe('WebSocket /events', () => {
       config_overrides: { permissions: { dev: { runs: { read: 'deny' } } } },
     } as never);
     expect(await runsSeen(devSecret)).toEqual(both(dev.id));
-    expect(await runsSeen(tokens.create({ scope: `run:${research.id}` }).secret)).toEqual(all);
+    // A run recorded as research has the dev role (VM-1890): the deny closes the others' streams to it too.
+    expect(await runsSeen(tokens.create({ scope: `run:${research.id}` }).secret)).toEqual([]);
+    // Other roles keep reading the project.
+    expect(await runsSeen(tokens.create({ scope: `run:${related.id}` }).secret)).toEqual(all);
   });
 
   it('rejects anonymous, node and malformed subscriptions before the upgrade', async () => {

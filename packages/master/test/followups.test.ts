@@ -164,7 +164,8 @@ describe('follow-ups through the API', () => {
     await call(
       'PATCH',
       `/projects/${project.id}/config`,
-      { permissions: { research: { followup: { create: 'deny' } } } },
+      // A run recorded as research uses the dev role (VM-1890).
+      { permissions: { dev: { followup: { create: 'deny' } } } },
       owner,
     );
     const denied = await call(

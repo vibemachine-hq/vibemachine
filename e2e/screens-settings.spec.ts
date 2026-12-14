@@ -2293,9 +2293,10 @@ test('settings: prompt builder', async ({ page }, info) => {
       // No options of its own (VM-1840): research tasks run in dev runs with the dev options.
       await expect(page.getByTestId('dev-options-note')).toContainText('the dev options');
       await expect(page.getByText('research runs only')).toHaveCount(0);
-      // The generated permissions section of the mode's role after the harness blocks (VM-922).
+      // The generated permissions section of the mode's role after the harness blocks (VM-922): research tasks run as
+      // dev runs with the dev role (VM-1890).
       const perms = page.getByLabel('Block permissions (generated)');
-      await expect(perms).toContainText('## Your permissions (Research runs)');
+      await expect(perms).toContainText('## Your permissions (Dev runs)');
       await expect(perms.getByRole('link', { name: 'Permissions' })).toHaveAttribute('href', '/settings/permissions');
       await perms.scrollIntoViewIfNeeded();
       await perms.screenshot({ path: join(SHOTS, info.project.name, 'prompts-research-permissions.png') });

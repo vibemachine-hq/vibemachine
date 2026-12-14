@@ -213,6 +213,16 @@ const DROPPED: readonly {
     why: () =>
       `run instructions live on the Rules page (\`vibem rules set${mode.length ? ` --mode ${mode[0]}` : ''}\`, VM-1735)`,
   })),
+  // VM-1890: research and design tasks run as dev runs (VM-1839/1840) with the dev role; their own roles went.
+  ...(['permissions', 'permissions_until'] as const).flatMap((key) =>
+    (['research', 'design'] as const).map((role) => ({
+      path: [key, role],
+      use: `${key}.dev`,
+      why: () =>
+        `${role} tasks run as dev runs and use the dev role (\`${key}.dev\`, Settings › Permissions); ` +
+        `set what they need there (VM-1890)`,
+    })),
+  ),
   {
     path: ['integrations', 'smoke_spend_cap_usd'],
     use: null,

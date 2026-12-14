@@ -104,7 +104,7 @@ export function registerSearchRoutes(
 
 /**
  * The result types a caller may search (VM-883): run tokens search their project, but inbox hits only when they see
- * the project inbox (`inbox.read_project`: research, design, chat) and run transcript hits unless `runs.read` is denied
+ * the project inbox (`inbox.read_project`: chat runs by default) and run transcript hits unless `runs.read` is denied
  * them, so a search shows nothing a direct read would refuse.
  */
 function searchableTypes(

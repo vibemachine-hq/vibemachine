@@ -191,7 +191,7 @@ export class InboxService {
 
   /**
    * Whether a grant sees every item of its project (`inbox.read_project`): a config layer's explicit value, else the
-   * shipped default: controllers and the owner all; research, design and chat runs too (VM-883); dev, test and merge
+   * shipped default: controllers and the owner all; chat runs too (VM-883; research and design runs until VM-1890); dev, test and merge
    * runs their own items and task-linked ones.
    */
   seesProject(grant: Grant | null, projectId: string | null): boolean {

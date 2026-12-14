@@ -84,21 +84,21 @@ const answer = (id: string, option: 'approve' | 'reject', bearer = owner) =>
 
 describe("permissions 'ask'", () => {
   it('a route capability: card → owner approves → the repeat is carried out once', async () => {
-    const run = runToken('research');
-    await setPermissions('research', { memory: { write: 'ask' } });
+    const run = runToken('merge');
+    await setPermissions('merge', { memory: { write: 'ask' } });
     const body = { title: 'Port map', body: 'web 3100', kind: 'fact' };
     const first = await call('POST', `/projects/${project.id}/memory`, run.token, body);
     const card = cardOf(first);
     expect(first.body.error?.details).toMatchObject({
       reason: 'permission_ask',
       capability: 'memory.write',
-      role: 'research',
+      role: 'merge',
     });
     expect(card).toMatchObject({ type: 'approval', gate: 'confirm', project_id: project.id, status: 'open' });
     expect(card.title).toMatch(/^Allow once: /);
     expect(card.context).toContain(`run:${run.id}`);
     expect(card.context).toContain('memory.write');
-    expect(card.context).toContain('Research runs');
+    expect(card.context).toContain('Merge runs');
     expect(card.context).toContain('global layer');
     expect(mdb.repos.memory.list(project.id)).toHaveLength(0);
 

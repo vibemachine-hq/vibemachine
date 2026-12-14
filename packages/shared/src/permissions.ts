@@ -81,7 +81,8 @@ export const PermissionUntilDoc = z.record(z.string(), z.iso.datetime({ offset: 
 
 /** A run's permissions as fixed at its start (`Run.stamps.permissions`, task VM-900). */
 export const RunPermissionsStamp = z.object({
-  role: PermissionRole,
+  /** A stamp of a run recorded as research/design (before VM-1839) reads as dev: the roles went (VM-1890). */
+  role: z.preprocess((v) => (v === 'research' || v === 'design' ? 'dev' : v), PermissionRole),
   /** When they were fixed (dispatch). */
   at: z.string(),
   /** The role's documents of the global and project layers then (null = none). */

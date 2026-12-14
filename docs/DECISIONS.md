@@ -5610,3 +5610,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   account's allowed projects decide), so it showed `[]` while Claude and Codex served every run. It is removed from the
   schema; the config sweep drops a stored value with a notice, and an AI integration is usable by a project's runs
   (ops, MCP for agents) when it is enabled and allowed for the project — what the empty role meant before (VM-1255).
+- **2026-12-14 — The `research` and `design` permission roles are dropped; research and design work uses the dev role
+  (task VM-1890, follow-up of VM-1840).** Research and design tasks run as dev runs since VM-1839/1840, so no new run
+  had either role; only runs recorded in those modes before still resolved them. Kept as type-specific rights they
+  would have been the only per-task-type exception in permissions, and the owner's VM-1840 answer dropped every other
+  per-mode copy (network, MCP, skills, accounts, …) instead of adding type exceptions. So `PERMISSION_ROLES` loses
+  both, a run recorded as research/design and its permission stamp read as `dev`, and the config sweep drops a stored
+  `permissions.research|design` / `permissions_until.research|design` with a notice pointing at `permissions.dev`
+  (an empty document goes silently). One right changes: `inbox.read_project` (VM-883) was open to research and design
+  runs; dev runs of those tasks see their own and task-linked inbox items like other dev runs (an owner who wants more
+  sets `permissions.dev`). Their task rules stay by kind (VM-880 filing as backlog, VM-885 starts of their type, path
+  guard, harness). Integration `run_modes` had already lost research/design in VM-1904.

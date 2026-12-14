@@ -109,16 +109,7 @@ function newTask(p: Project, input: Partial<Task> = {}): Task {
   return mdb.repos.tasks.create({ project_id: p.id, title: 'T', created_by: 'owner', ...input } as never);
 }
 
-const RUN_ROLES: PermissionRole[] = [
-  'dev',
-  'test',
-  'parallel_test',
-  'merge',
-  'research',
-  'design',
-  'chat',
-  'workshop_chat',
-];
+const RUN_ROLES: PermissionRole[] = ['dev', 'test', 'parallel_test', 'merge', 'chat', 'workshop_chat'];
 
 describe('routes follow permissions.<role> for every role', () => {
   for (const role of RUN_ROLES) {
@@ -126,10 +117,9 @@ describe('routes follow permissions.<role> for every role', () => {
       const { token, project: p } = tokenOf(role);
       const sibling = newRun(p, 'dev');
       expect((await call('GET', `/projects/${p.id}/memory`, token)).status).toBe(200);
-      // VM-883: every role lists runs; research, design and chat read any run of the project, the others related ones.
+      // VM-883, VM-1773: every role lists and reads every run of its project.
       expect((await call('GET', `/runs?project=${p.id}`, token)).status).toBe(200);
-      const projectReader = ['research', 'design', 'chat', 'workshop_chat'].includes(role);
-      expect((await call('GET', `/runs/${sibling.id}/log`, token)).status).toBe(projectReader ? 200 : 403);
+      expect((await call('GET', `/runs/${sibling.id}/log`, token)).status).toBe(200);
       await setPermissions(role, { memory: { read: 'deny' }, runs: { read: 'allow' } });
       const denied = await call('GET', `/projects/${p.id}/memory`, token);
       expect(denied.status).toBe(403);
@@ -198,12 +188,12 @@ describe('routes follow permissions.<role> for every role', () => {
   });
 
   it('the full preset (*: allow) opens everything mapped, ask asks the owner (VM-899)', async () => {
-    const run = newRun(project, 'research');
-    await setPermissions('research', { '*': 'allow' });
+    const run = newRun(project, 'merge');
+    await setPermissions('merge', { '*': 'allow' });
     expect((await call('GET', '/known-hosts', run.token)).status).not.toBe(403);
     expect((await call('GET', '/secrets', run.token)).status).toBe(403); // owner-only (VM-1928)
     expect((await call('GET', `/projects/${project.id}/repos`, run.token)).status).toBe(200);
-    await setPermissions('research', { '*': 'ask' });
+    await setPermissions('merge', { '*': 'ask' });
     const asked = await call('GET', `/projects/${project.id}/tasks`, run.token);
     expect(asked.status).toBe(409);
     expect(asked.body.error?.details).toMatchObject({ reason: 'permission_ask', capability: 'tasks.read' });
@@ -272,9 +262,9 @@ describe('service rules follow permissions.<role>', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(200);
 
     const filed = newTask(project, { status: 'ready', created_by: `run:${dev.id}` });
-    const research = newRun(project, 'research');
-    await setPermissions('research', { tasks: { cancel_duplicate: 'deny' } });
-    const dup = await call('POST', `/tasks/${filed.id}/cancel`, research.token, body);
+    const merge = newRun(project, 'merge');
+    await setPermissions('merge', { tasks: { cancel_duplicate: 'deny' } });
+    const dup = await call('POST', `/tasks/${filed.id}/cancel`, merge.token, body);
     expect(dup.status).toBe(403);
     expect(dup.body.error?.details).toMatchObject({ capability: 'tasks.cancel_duplicate' });
   });

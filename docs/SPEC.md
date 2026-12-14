@@ -3993,8 +3993,11 @@ routing stays in Settings.
   trust boundary.
 
 - **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
-  setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
-  `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
+  setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `chat`, `workshop_chat`, `project_controller`,
+  `global_controller`. Research and design tasks run as dev runs (VM-1839/1840) and use the `dev` role, like runs
+  recorded in those modes before (their permission stamps read as `dev`); the `research` and `design` roles went
+  (VM-1890): a stored `permissions.research|design` or `permissions_until.research|design` is dropped by the config
+  migration with a notice naming `permissions.dev`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
   activity, lanes, milestones, artifacts, git, repos, nodes, config, accounts, integrations,
   automations, schedules, skills, tools, secrets, tokens, safety, projects, system) are listed
   with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
@@ -4091,7 +4094,9 @@ The contract for what every run type and both controllers may do (owner request 
 (`packages/shared/src/permissions-catalog.ts`, VM-864): a cell is the value of the capability id in the first column
 for that role. Today's cells are asserted by `packages/master/test/rights.e2e.test.ts` (in the gate): one token per
 role minted as the dispatcher mints it (`run:<id>`, `controller:<project>`, `controller:global`), one call per row for
-nine roles (dev, test, parallel test, merge, research, design, chat, project and global controller). Each VM-803 task
+nine roles (dev, test, parallel test, merge, research, design, chat, project and global controller; research and design
+are runs recorded in those modes before VM-1839: since VM-1890 they have the dev role's rights plus their kind's task
+rules, as dev runs of research and design tasks have). Each VM-803 task
 below that changes a right changes the catalog default, its row(s) in that test and the cell here in the same commit
 (`a → b` becomes `b`).
 
@@ -4153,7 +4158,7 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | `memory.read` / `memory.write` (search, add) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `memory.state` / `memory.edit` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 | `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
-| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | proj | proj | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified. Secret answers stay owner-only (`GET /inbox/:id/secret`). |
+| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | same | same | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified; VM-1890: research and design work runs as dev runs with the dev role (own + task-linked). Secret answers stay owner-only (`GET /inbox/:id/secret`). |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
 | `notice.create` (non-blocking, nobody answers) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-882 (done): heads-ups are not requests (§4.5 "Notices"). |
 | `followup.create` (when merged / deployed / answered) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-887 (done): "do X after Y" without a controller turn (§4.3 "Follow-ups"). |
