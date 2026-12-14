@@ -1502,7 +1502,7 @@ export function ownerFixable(reason: string): boolean {
 export function limitWaitOnly(part: string): boolean {
   const m = /no usable (?:\w+ )?account \((.*)\)\s*$/i.exec(part);
   if (!m || /per-run max|labels: needs|no \w+ runtime|device|required mount/i.test(part)) return false;
-  // The mode's account list may lead the why (`dev runs use only a, b (limits.accounts.dev): …`, VM-503).
+  // Reasons stored before VM-1728 may lead with the mode's account list (`dev runs use only a, b (limits.accounts.dev): …`).
   const why = m[1]!.replace(/^.*?\(limits\.accounts\.\w+\):\s*/, '');
   const accounts = why.split(', ');
   // Both spellings of the provider window: `100%` since VM-757; reasons stored before say `100 %`.

@@ -69,7 +69,7 @@ export function configChanges(entries: readonly HistoryEntry[], limit = 50): Con
   return out.slice(0, limit);
 }
 
-/** The newest change of a key or of a value under it (a row for `limits.accounts` shows a change of `….dev`). */
+/** The newest change of a key or of a value under it (a row for `network` shows a change of `….dev`). */
 export function changeOf(changes: readonly ConfigChange[], path: string): ConfigChange | undefined {
   return changes.find((c) => c.path === path || c.path.startsWith(`${path}.`));
 }

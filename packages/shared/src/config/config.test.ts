@@ -74,7 +74,7 @@ describe('defaults', () => {
     expect(c.limits.on_limit).toBe('wait');
     expect(c.limits).not.toHaveProperty('fallback');
     expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
-    expect(c.limits.account_order).toEqual([]);
+    expect(Object.keys(c.limits).sort()).toEqual(['on_limit', 'wait']);
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({

@@ -173,7 +173,8 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
       new_project_provider: 'builtin',
       'shop:merge_provider': 'gitea', // the added Gitea instance (the fake's name)
       'docs:merge_provider': 'builtin',
-      'shop:claude:dev': 'max-a',
+      // VM-1728: the better priority wins, also an API-key account over a subscription of a worse priority.
+      'shop:claude:dev': 'key-b',
       'docs:codex:dev': 'cx',
       'shop:codex:dev': null,
     });

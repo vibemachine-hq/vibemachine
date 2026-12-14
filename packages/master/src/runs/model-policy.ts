@@ -1,6 +1,6 @@
 /**
  * Model policy (SPEC §17.23, task 175): provider, model and effort of one run. The provider is the provider of the
- * account the run would get, in the mode's account order (VM-1906: {@link ModelPolicyInput.provider}, from
+ * account the run would get, by account priority (VM-1906, VM-1728: {@link ModelPolicyInput.provider}, from
  * `AccountService.providerFor`), its model and effort the model table's cell
  * (`models.<row>.<provider>`, VM-1675; row = the session mode: dev/test/merge, controller or chat), adjusted by the
  * first matching `model_policy.rules` entry (task type, labels, attempts, budget, provider; a rule's `provider` without
@@ -92,8 +92,8 @@ export interface ModelPolicyInput {
   /** An interactive session's mode (controller, chat): its row of the model table. */
   session?: 'controller' | 'chat' | undefined;
   /**
-   * The run's provider before rules and the limit fallback (VM-1906): the provider of the first serviceable account in
-   * the mode's account order (`AccountService.providerFor`; `claude` without accounts).
+   * The run's provider before rules and the limit fallback (VM-1906): the provider of the first serviceable account by
+   * priority (`AccountService.providerFor`, VM-1728; `claude` without accounts).
    */
   provider: Provider;
   config: Pick<Config, 'models' | 'model_policy' | 'limits'>;

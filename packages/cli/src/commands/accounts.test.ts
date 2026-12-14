@@ -1,22 +1,7 @@
-// `vibem account ls` roles (VM-503): the modes whose limits.accounts list names an account, reserved marked.
+// `vibem account show`: capacity and plan text.
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@vibem/shared';
-import { capacityText, planText, rolesByAccount } from './accounts.js';
-
-describe('account roles (VM-503)', () => {
-  it('lists the modes per account and marks reserved ones', () => {
-    const roles = rolesByAccount({
-      accounts: { dev: [], design: ['claude-b'], controller: ['claude-b', 'claude-a'] },
-      reserved_accounts: ['claude-b', 'claude-c'],
-    });
-    expect(Object.fromEntries(roles)).toEqual({
-      'claude-b': 'roles: design, controller · reserved',
-      'claude-a': 'roles: controller',
-      'claude-c': 'roles: none · reserved',
-    });
-    expect(rolesByAccount({}).size).toBe(0);
-  });
-});
+import { capacityText, planText } from './accounts.js';
 
 describe('account show: capacity (VM-969)', () => {
   it('prints what each provider window holds once it is estimated', () => {

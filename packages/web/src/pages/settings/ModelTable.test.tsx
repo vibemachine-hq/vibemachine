@@ -61,7 +61,7 @@ describe('ModelTable (VM-1676)', () => {
     expect(claudeEffort.slice(0, claudeEffort.indexOf('</select>'))).not.toContain('>ultra</option>');
     // The provider follows the account (VM-1906): no row has a provider of its own.
     expect(html).not.toContain('>in use<');
-    expect(html).toContain('account order');
+    expect(html).toContain('the first usable account by priority decides');
     expect(html).toContain('model rules adjust single runs');
     expect(html).toContain('href="/settings?setting=model_policy.rules"');
     expect(html).not.toContain('overridden here');

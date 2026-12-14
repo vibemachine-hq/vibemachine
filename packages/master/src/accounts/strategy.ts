@@ -1,19 +1,13 @@
-import {
-  planRatio,
-  providerWindowOf,
-  windowCapacity,
-  type Account,
-  type Config,
-  type UsageWindowKey,
-} from '@vibem/shared';
+import { planRatio, providerWindowOf, windowCapacity, type Account, type UsageWindowKey } from '@vibem/shared';
 
 /**
- * Account strategy (VM-968, part of VM-946; SPEC §9 "Account strategy"): how a run picks among the usable accounts of
- * its pool. `order` = the first usable account in pool order (before VM-946); `balanced` = the lowest expected
- * utilization after the run; `pace` = the account furthest below its weekly pace, accounts whose 5-hour window is
- * above {@link PACE_FIVE_HOUR_MAX} last while another has room.
+ * Account ranking (VM-968, part of VM-946; SPEC §9 "Account choice"): how usable accounts of one priority compare
+ * (VM-1728: the setting `limits.account_strategy` is gone, account selection uses `balanced` among the accounts of the
+ * best priority). `order` = pool order (the room check); `balanced` = the lowest expected utilization after the run;
+ * `pace` = the account furthest below its weekly pace, accounts whose 5-hour window is above
+ * {@link PACE_FIVE_HOUR_MAX} last while another has room.
  */
-export type AccountStrategy = Config['limits']['account_strategy'];
+export type AccountStrategy = 'order' | 'balanced' | 'pace';
 
 /** `pace`: an account whose 5-hour window is at or above this share goes after the others that have room. */
 export const PACE_FIVE_HOUR_MAX = 0.8;
@@ -251,7 +245,7 @@ export function explainChoice(
   scores: readonly AccountScore[],
   expectedCostUsd: number | null,
 ): string {
-  if (strategy === 'order') return 'order: first usable account in the account order';
+  if (strategy === 'order') return 'order: first usable account by priority';
   const part = (s: AccountScore) => {
     const w = (label: string, v: WindowView) =>
       `${label} ${pct(v.utilization)}${v.share >= 0.005 ? ` +${pct(v.share)}` : ''}${discarded(v)}`;

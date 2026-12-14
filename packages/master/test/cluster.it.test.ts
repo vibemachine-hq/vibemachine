@@ -981,14 +981,25 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       const slug = project.body.slug;
       const profile = { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 };
       const onNode = { require: { limited: '1' }, prefer: {} };
-      const config = (accounts: string[]) =>
-        api('PATCH', `/projects/${slug}/config`, {
+      // The accounts dev runs may use (VM-1728: by priority): the named ones switched on, a before b, both only for
+      // this project (another scenario's account never decides the provider here); the others switched off.
+      const config = async (accounts: string[]) => {
+        for (const [i, name] of ['codex-limit-a', 'codex-limit-b'].entries()) {
+          const acc = await api('PATCH', `/accounts/${name}`, {
+            enabled: accounts.includes(name),
+            // Ahead of any account another scenario left (priority 0), which would decide the provider.
+            priority: i - 10,
+            allowed_projects: [slug],
+          });
+          expect(acc.status, JSON.stringify(acc.body)).toBe(200);
+        }
+        return api('PATCH', `/projects/${slug}/config`, {
           modes: { dev: profile },
           mcp: { dev: [] },
           placement: { dev: onNode },
           resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
-          limits: { account_strategy: 'order', accounts: { dev: accounts } },
         });
+      };
       const runOf = async (title: string) => {
         const task = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title });
         expect(task.status, JSON.stringify(task.body)).toBe(201);
@@ -1140,8 +1151,10 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         mcp: { dev: [] },
         placement: { dev: { require: { interrupted: '1' }, prefer: {} } },
         resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
-        limits: { account_strategy: 'order', accounts: { dev: ['claude-int'] } },
       });
+      // Only this project's runs use claude-int, and it goes first (VM-1728: account priority).
+      const pin = await api('PATCH', '/accounts/claude-int', { priority: -1, allowed_projects: [slug] });
+      expect(pin.status, JSON.stringify(pin.body)).toBe(200);
       expect(config.status, JSON.stringify(config.body)).toBe(200);
       const task = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title: 'Interrupted mid tool use' });
       expect(task.status, JSON.stringify(task.body)).toBe(201);

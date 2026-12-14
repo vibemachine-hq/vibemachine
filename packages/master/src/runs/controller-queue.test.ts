@@ -415,19 +415,16 @@ describe('a limited controller moves to a free account at once (VM-1418)', () =>
     expect(accountOf(svc.controllerOf(shop)!)).toBe('claude-b');
   });
 
-  it('never picks an account the mode may not use: limits.accounts, reserved_accounts, other projects', async () => {
+  it('never picks an account the project or mode may not use: switched off, other projects, out of credits', async () => {
     const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
     const b = account('claude-b', 'CLAUDE_B');
     limit('claude-a');
-    // Reserved for dev runs: the controller may not take it.
-    mdb.repos.config.put({ limits: { accounts: { dev: ['claude-b'] }, reserved_accounts: ['claude-b'] } });
+    // Switched off by the owner.
+    mdb.repos.accounts.update(b.id, { enabled: false } as never);
     expect((await svc.controllerSend(shop, 'one', 'owner')).queued).toMatchObject({ until: RESET });
-    // The controller's own list names only claude-a.
-    mdb.repos.config.put({ limits: { accounts: { controller: ['claude-a'] } } });
     expect((await svc.controllerSend(shop, 'two', 'owner')).queued).toMatchObject({ count: 2 });
     // Allowed for another project only.
-    mdb.repos.config.put({});
-    mdb.repos.accounts.update(b.id, { allowed_projects: ['other'] } as never);
+    mdb.repos.accounts.update(b.id, { enabled: true, allowed_projects: ['other'] } as never);
     expect((await svc.controllerSend(shop, 'three', 'owner')).queued).toMatchObject({ count: 3 });
     // Out of credits is not usable either.
     mdb.repos.accounts.update(b.id, { allowed_projects: [], state: 'exhausted' } as never);
