@@ -17,6 +17,8 @@ import { ago } from '../../ui/format.js';
 import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
+import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfile.js';
+import { RunProfileBadge, RunProfileDialog, RunProfileFields, useProfileAccounts } from '../../ui/RunProfile.js';
 import { shortRun } from '../runs/model.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { LaneOrder } from './LaneOrder.js';
@@ -586,6 +588,7 @@ export function LaneDetails({
         <b className="min-w-0 grow truncate font-semibold" title={lane.name}>
           {lane.name}
         </b>
+        {lane.run_profile ? <RunProfileBadge profile={lane.run_profile} /> : null}
         <span className="shrink-0 font-mono text-[11px] text-tx3">{`${lane.progress.done}/${lane.progress.total} done`}</span>
         <button
           type="button"
@@ -670,6 +673,8 @@ export function OpenLaneDialog({
   const [paths, setPaths] = useState('');
   const [why, setWhy] = useState('');
   const [ordered, setOrdered] = useState(false);
+  const [profile, setProfile] = useState<RunProfileForm>(EMPTY_PROFILE);
+  const accounts = useProfileAccounts();
   const open = useMutation({
     mutationFn: () => {
       const labelList = labels
@@ -687,6 +692,7 @@ export function OpenLaneDialog({
           justification: why.trim(),
           ...(picked.length ? { tasks: picked } : {}),
           ...(ordered ? { ordered: true } : {}),
+          ...(profileBody(profile) ? { run_profile: profileBody(profile) } : {}),
           ...(milestone || labelList.length
             ? { filter: { ...(milestone ? { milestone } : {}), ...(labelList.length ? { labels: labelList } : {}) } }
             : {}),
@@ -805,6 +811,10 @@ export function OpenLaneDialog({
             placeholder="No dependencies on the other lanes' tasks; disjoint files (repo map)."
           />
         </label>
+        <div className="flex min-w-0 flex-col gap-1" data-testid="lane-run-profile">
+          <span className="text-tx3">Run profile (optional)</span>
+          <RunProfileFields value={profile} onChange={setProfile} accounts={accounts} scope="lane" />
+        </div>
         {open.error ? (
           <p role="alert" className="text-[12px] break-words text-red">
             {errorMessage(open.error)}
@@ -1057,6 +1067,7 @@ function Swimlane({
                   {tag}
                 </span>
               ) : null}
+              {lane.run_profile ? <RunProfileBadge profile={lane.run_profile} /> : null}
             </>
           ) : (
             <span className="font-mono text-[11px]">{`${tasks.length} task${tasks.length === 1 ? '' : 's'}`}</span>
@@ -1168,7 +1179,7 @@ export function PhoneLaneLine({
   );
 }
 
-/** A lane's ⋮ menu: Run in this order (or back to by priority) and Close lane…. */
+/** A lane's ⋮ menu: Run in this order (or back to by priority), Run profile… (VM-1913) and Close lane…. */
 function LaneMenu({
   project,
   lane,
@@ -1182,6 +1193,7 @@ function LaneMenu({
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
+  const [profiling, setProfiling] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const save = useMutation({
     mutationFn: (body: LanePatch) =>
@@ -1205,7 +1217,7 @@ function LaneMenu({
       <button
         type="button"
         aria-label={`Lane ${lane.key} menu`}
-        title="Lane menu: run in this order, close lane"
+        title="Lane menu: run in this order, run profile, close lane"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
@@ -1235,6 +1247,17 @@ function LaneMenu({
           <button
             type="button"
             role="menuitem"
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              setProfiling(true);
+            }}
+          >
+            Run profile…
+          </button>
+          <button
+            type="button"
+            role="menuitem"
             className={`${item} text-red`}
             onClick={() => {
               setOpen(false);
@@ -1251,6 +1274,21 @@ function LaneMenu({
         </p>
       ) : null}
       {closing ? <CloseLaneDialog project={project} lane={lane} onClose={() => setClosing(false)} /> : null}
+      {profiling ? (
+        <RunProfileDialog
+          title={`Run profile of lane ${lane.key}`}
+          initial={lane.run_profile}
+          scope="lane"
+          save={async (run_profile) => {
+            const saved = await api.ops.updateLane(
+              { params: { id: project.id, lane: lane.key }, body: { run_profile } },
+              { ifVersion: lane.version },
+            );
+            await laneSaved(client, project.id, saved as LaneView);
+          }}
+          onClose={() => setProfiling(false)}
+        />
+      ) : null}
     </div>
   );
 }
