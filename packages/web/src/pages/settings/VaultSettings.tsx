@@ -758,14 +758,14 @@ function RenameTokenDialog({ token, onClose }: { token: ApiToken; onClose: () =>
 }
 
 /**
- * Readable label of an owner or controller token scope (VM-1829): 'Owner', 'Global controller',
+ * Readable label of an owner or controller token scope (VM-1829): 'Owner', 'Controller' (the global one, VM-1599),
  * 'Controller of <project name>' — the same words in the token table and the Create token scope picker.
  */
 export function tokenScopeLabel(scope: string, projects: readonly Pick<Project, 'id' | 'name'>[]): string {
   if (scope === 'owner') return 'Owner';
   if (!scope.startsWith('controller:')) return scope;
   const subject = scope.slice('controller:'.length);
-  if (subject === 'global') return 'Global controller';
+  if (subject === 'global') return 'Controller';
   return `Controller of ${projects.find((p) => p.id === subject)?.name ?? subject.slice(-6)}`;
 }
 
