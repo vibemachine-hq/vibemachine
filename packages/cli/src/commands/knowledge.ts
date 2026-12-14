@@ -1,5 +1,13 @@
 // Memory, project state, prompt and search commands (task 196, API.md "Memory", "Projects" (prompts), "Global").
-import type { Memory, Prompt, PromptVersion, RuleMode, SearchHit, SimilarDecision } from '@vibem/shared';
+import type {
+  Memory,
+  MemoryPruneResult,
+  Prompt,
+  PromptVersion,
+  RuleMode,
+  SearchHit,
+  SimilarDecision,
+} from '@vibem/shared';
 import { RULE_MODES, RULES_PROMPT, ruleModeOf, rulesPromptName } from '@vibem/shared/light';
 import { SEARCH_MARK_END, SEARCH_MARK_START } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
@@ -256,6 +264,47 @@ export const knowledgeCommands: Command[] = [
           ? ['no similar current decision']
           : res.items.map((s) => line(s.id, oneLine(s.title, 80), s.source, s.created_at)),
       );
+    },
+  },
+  {
+    path: ['memory', 'prune'],
+    summary:
+      'delete memory entries of one kind (older than N days, only retired ones): lists them first; --dry-run stops ' +
+      'there; a controller asks the owner once (VM-1926)',
+    write: true,
+    options: {
+      project: projectOpt,
+      kind: { type: 'string', short: 'k', value: '<kind>', description: 'decision|fact|run_summary|state|note' },
+      'older-than': { type: 'string', value: '<days>', description: 'only entries written more than <days> days ago' },
+      stale: { type: 'boolean', description: 'only retired entries (superseded or stale)' },
+      'dry-run': { type: 'boolean', description: 'list what would be deleted, delete nothing' },
+    },
+    async run(ctx) {
+      const kind = ctx.str('kind');
+      if (!kind) throw new UsageError('missing --kind', ctx.command);
+      const olderThan = ctx.int('older-than', { min: 1, max: 3650 });
+      const id = ctx.project();
+      const body = {
+        kind: kind as Memory['kind'],
+        ...(olderThan !== undefined ? { older_than_days: olderThan } : {}),
+        ...(ctx.flag('stale') ? { stale: true } : {}),
+      };
+      const preview = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: true } });
+      const listing = (r: MemoryPruneResult) => [
+        ...r.items.map((i) => line(i.id, i.kind, oneLine(i.title, 80), i.retired && 'retired', i.created_at)),
+        ...(r.count > r.items.length ? [`… and ${r.count - r.items.length} more`] : []),
+      ];
+      if (ctx.flag('dry-run') || preview.count === 0) {
+        ctx.print(preview, () => [
+          ...listing(preview),
+          preview.count === 0 ? 'nothing to delete' : `would delete ${preview.count} (dry run)`,
+        ]);
+        return;
+      }
+      ctx.io.err(`deleting ${preview.count} ${preview.count === 1 ? 'entry' : 'entries'}:`);
+      for (const l of listing(preview)) ctx.io.err(l);
+      const done = await ctx.call('pruneMemory', { params: { id }, body: { ...body, dry_run: false } });
+      ctx.print(done, () => [`deleted ${done.count}`]);
     },
   },
   {

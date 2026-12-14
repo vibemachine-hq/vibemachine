@@ -205,6 +205,7 @@ import { InboxService } from './inbox/index.js';
 import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
 import { sweepStaleMemory } from './memory/stale.js';
+import { memoryRetentionSweep } from './memory/retention.js';
 import { MEMORY_REVIEW_CHECK_MS, MemoryReviewNotices } from './memory/review.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
@@ -1656,7 +1657,18 @@ export async function buildApp({
     jobs.register(
       'gc',
       // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
-      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory, dbStats),
+      gcRunner(
+        db.repos,
+        now,
+        artifactService,
+        () => transcriptRetention,
+        nodeHistory,
+        masterHistory,
+        dbStats,
+        undefined,
+        () =>
+          memoryRetentionSweep({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }, (fn) => db.transaction(fn)),
+      ),
     );
     // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
     let gcTimer: NodeJS.Timeout | undefined;

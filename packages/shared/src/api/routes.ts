@@ -203,6 +203,8 @@ import {
   MemoryExportResult,
   MemoryListQuery,
   MemoryPatch,
+  MemoryPruneRequest,
+  MemoryPruneResult,
   MemorySimilarList,
   MemorySimilarQuery,
   ProjectState,
@@ -2284,6 +2286,19 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: Memory,
+  },
+  pruneMemory: {
+    method: 'POST',
+    path: '/projects/:id/memory/prune',
+    summary:
+      'Delete memory entries of one kind (older than N days, only retired ones); dry run by default, a real delete ' +
+      'by a controller asks the owner (task VM-1926)',
+    tags: ['memory'],
+    scopes: [O, C],
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
+    params: ProjectParams,
+    body: MemoryPruneRequest,
+    response: MemoryPruneResult,
   },
   getProjectState: {
     method: 'GET',

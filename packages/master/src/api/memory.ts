@@ -67,6 +67,9 @@ export function registerMemoryRoutes(
   registerRoute(api, routes.confirmMemory, deps, ({ params, principal }) =>
     memory.confirm(memory.load(params.id), who(principal)),
   );
+  registerRoute(api, routes.pruneMemory, deps, ({ params, body, principal }) =>
+    memory.prune(project(params.id), body, who(principal)),
+  );
   registerRoute(api, routes.exportMemory, deps, async ({ params, principal }) => {
     try {
       return await memory.export(project(params.id), who(principal));

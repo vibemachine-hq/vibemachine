@@ -393,3 +393,22 @@ describe('project state', () => {
     expect(patched.status).toBe(400);
   });
 });
+
+describe('prune (VM-1926)', () => {
+  it('dry run by default; a controller real delete asks the owner once; runs cannot prune; the owner deletes', async () => {
+    const note = await add({ kind: 'note', title: 'old note' });
+    const url = '/projects/sync-music/memory/prune';
+    const dry = await call<{ dry_run: boolean; count: number }>('POST', url, { kind: 'note' }, ctl);
+    expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+    expect(dry.body).toMatchObject({ dry_run: true, count: 1 });
+    const asked = await call<ErrorBody>('POST', url, { kind: 'note', dry_run: false }, ctl);
+    expect(asked.status).toBe(409);
+    expect(asked.body.error.code).toBe('confirmation_required');
+    expect(mdb.repos.memory.get(note.id)).toBeDefined();
+    expect((await call('POST', url, { kind: 'note' }, runToken())).status).toBe(403);
+    expect((await call('POST', url, { kind: 'note' }, otherCtl)).status).toBe(403);
+    const real = await call<{ dry_run: boolean; count: number }>('POST', url, { kind: 'note', dry_run: false });
+    expect(real.body).toMatchObject({ dry_run: false, count: 1 });
+    expect(mdb.repos.memory.get(note.id)).toBeUndefined();
+  });
+});

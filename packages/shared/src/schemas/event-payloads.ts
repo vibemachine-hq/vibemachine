@@ -226,6 +226,18 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('memory.created', Memory))
   .define(v1('memory.updated', loose({ memory: Memory, fields: z.array(z.string()) })))
   .define(v1('memory.deleted', loose({ id: Ulid, kind: z.string() })))
+  /** Retention or a prune deleted entries (VM-1926): counts by kind, the first 200 ids and titles. */
+  .define(
+    v1(
+      'memory.pruned',
+      loose({
+        count: z.number(),
+        reason: z.string(),
+        kinds: z.record(z.string(), z.number()),
+        entries: z.array(loose({ id: Ulid, kind: z.string(), title: z.string() })),
+      }),
+    ),
+  )
   .define(
     v1(
       'memory.exported',

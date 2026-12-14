@@ -696,6 +696,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
 | POST | /memory/:id/confirm → `Memory` (VM-1764; 409 superseded or stale for another reason) | O C R | `vibem memory confirm <id>` |
 | GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
+| POST | /projects/:id/memory/prune `{kind, older_than_days?, stale?, dry_run?}` → `MemoryPruneResult` (VM-1926; dry run unless `dry_run: false`, destructive then: a controller gets `confirmation_required`) | O C | `vibem memory prune --kind K [--older-than D] [--stale] [--dry-run]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
 
 - Entries: `{kind, title, body?, tags?, task_ids?, source?, supersedes?, lane?, until?, keep?}`. Tags are labels (≤ 50 chars, ≤ 50),
@@ -727,6 +728,12 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
   unicode61 tokenizer: case- and diacritic-insensitive, Latin and Cyrillic) over title, tags and body: every word is
   prefix-matched and must occur; FTS operators in `q` are plain words; results are ranked best first (bm25, title
   weighs most, then tags, then body) and paged in that order.
+- Prune (VM-1926): selects the entries of `kind` (only ones written more than `older_than_days` ago; with `stale`
+  only superseded or stale ones; never the current project state) and answers `{dry_run, count, items}` (the first
+  100, newest first, `{id, kind, title, created_at, retired}`). `dry_run: false` deletes them in one transaction with
+  one `memory.pruned` event (`{count, reason, kinds, entries}`); an entry superseded by a deleted one is marked stale.
+  Retention (`memory.controller_summaries`, `memory.retired_delete_days`; SPEC §4.10) runs in the daily `gc` job and
+  logs the same event (actor `system`).
 - Export (`POST …/memory/export`, O C): writes `docs/vibemachine/state.md` (current state), `decisions.md` (every
   decision as `ADR-NNN`, oldest first, superseded ones marked) and `changelog.md` (run summaries, newest first) into
   the workspace repo's default branch in one commit through the git provider (`commitFiles`: create or update,
