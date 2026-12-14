@@ -1759,6 +1759,9 @@ test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser 
           await t.reload();
           await settle(t);
           const initial = t.locator('nav[aria-label="Main"] [data-pinned-rail]').first();
+          // At 768 px high the rail's nav list scrolls (VM-1943: the footer's Expert mode row pushed the pins below
+          // its fold): a touch at an off-screen initial's box lands on the footer, so bring it into view as a user would.
+          await initial.scrollIntoViewIfNeeded();
           const ib = (await initial.boundingBox())!;
           const ip = [{ x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 }];
           await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: ip });

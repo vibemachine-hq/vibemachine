@@ -9,6 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DangerSwitch } from '@vibem/shared';
 import {
   ArrowLeft,
+  ChevronDown,
   Download,
   HeartPulse,
   Info,
@@ -51,6 +52,7 @@ import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
+import { useMoreBelow } from './moreBelow.js';
 import { NAV, NAV_LOW, PHONE_TABS, isActive, navFor, titleOf, type NavCounts, type NavItem } from './nav.js';
 import { useSetUiMode, useUiMode } from '../ui/uiMode.js';
 import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
@@ -279,7 +281,15 @@ function Sidebar({
   counts: NavCounts;
   pathname: string;
 }) {
-  const [listRef, listHeight] = useHeight<HTMLUListElement>();
+  const [heightRef, listHeight] = useHeight<HTMLUListElement>();
+  const below = useMoreBelow<HTMLUListElement>();
+  const listRef = useCallback(
+    (el: HTMLUListElement | null) => {
+      heightRef(el);
+      below.ref(el);
+    },
+    [heightRef, below.ref],
+  );
   const simple = useUiMode() === 'simple';
   const nav = navFor(NAV, simple);
   return (
@@ -290,17 +300,35 @@ function Sidebar({
       <Link to="/" className={`flex h-[58px] shrink-0 items-center ${rail ? 'justify-center' : 'px-4'}`}>
         <Logo compact={rail} />
       </Link>
-      <ul
-        ref={listRef}
-        className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] ${rail ? 'px-2' : 'px-2.5'}`}
-      >
-        {nav.map((item) => (
-          <li key={item.to}>
-            <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} counts={counts} />
-          </li>
-        ))}
-        <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={nav.length} />
-      </ul>
+      <div className="relative flex min-h-0 flex-1 flex-col self-stretch">
+        <ul
+          ref={listRef}
+          className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto [scrollbar-width:none] ${rail ? 'px-2' : 'px-2.5'}`}
+        >
+          {nav.map((item) => (
+            <li key={item.to}>
+              <NavEntry item={item} rail={rail} active={isActive(item.to, pathname)} counts={counts} />
+            </li>
+          ))}
+          <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={nav.length} />
+        </ul>
+        {below.more ? (
+          // The list hides its scrollbar: show that pinned projects (or entries) wait below the fold (VM-1944).
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-6 items-end justify-center bg-linear-to-b from-transparent to-s1">
+            <button
+              type="button"
+              data-testid="nav-more-below"
+              className="pointer-events-auto mb-0.5 flex h-4 w-9 items-center justify-center rounded-full bg-s2 text-tx2 shadow-sm ring-1 ring-bd hover:bg-s3 hover:text-tx"
+              onClick={below.scrollToEnd}
+              aria-label="Scroll the navigation down"
+              title="More below"
+              tabIndex={-1}
+            >
+              <ChevronDown size={14} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
+      </div>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
         {/* Activity, Jobs and History: one entry at the bottom (VM-1006). */}
         {simple ? null : (
