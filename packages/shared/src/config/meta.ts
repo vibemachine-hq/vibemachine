@@ -176,7 +176,7 @@ export const SETTING_SUBGROUPS: Partial<
     {
       id: 'tests',
       title: 'Verification',
-      first: ['verification.level', ...VERIFICATION_KEYS],
+      first: ['verification.level', 'verification.paths', ...VERIFICATION_KEYS],
       note:
         'The level sets how strictly dev and test runs check work. The settings below it are exceptions a layer ' +
         'sets; they win over the level.',
@@ -545,6 +545,22 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       risk: 'careful',
       effect: 'next_run',
       related: ['prompt_builder.dev.verification', 'prompt_builder.test.verification', 'require_test_verification'],
+      subgroup: 'tests',
+    },
+    'verification.paths': {
+      label: 'Checks by touched path',
+      description:
+        'Which checks a change needs by the paths it touches, on top of the level: a list of ' +
+        '{paths: [globs], commands: [unit commands], e2e: [specs]}. Paths are files, directories ending in / or ' +
+        'globs (* within a folder, ** across folders). Dev runs see the map and run the commands of what they ' +
+        'touched before review; the review answer names the commands the run log does not show; test runs get ' +
+        'the commands and e2e specs of the tasks they verify. Empty = no extra checks.',
+      control: json,
+      example:
+        '[{"paths": ["packages/shared/src/config/**"], "commands": ["pnpm vitest run packages/shared/src/config"], ' +
+        '"e2e": ["e2e/screens-settings.spec.ts"]}]',
+      effect: 'next_run',
+      related: ['verification.level'],
       subgroup: 'tests',
     },
     require_test_verification: {

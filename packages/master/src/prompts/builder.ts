@@ -12,8 +12,10 @@ import {
   DEFAULT_CONFIG,
   RULES_PROMPT,
   rulesPromptName,
+  pathChecksLines,
   TEST_RUN_MAX_TASKS,
   type Config,
+  type PathCheckRule,
 } from '@vibem/shared';
 import { SIDE_MODE_HARNESS } from '../runs/side-modes.js';
 
@@ -162,6 +164,28 @@ export interface HarnessInput {
   testRole?: 'gate' | 'tasks' | null;
   /** The pass's gate session, named to a `tasks` session (task VM-657). */
   gateRunId?: string | null;
+  /** The project's checks by touched path (`verification.paths`, task VM-1745): dev runs get the map. */
+  pathChecks?: readonly PathCheckRule[];
+}
+
+/**
+ * Checks by touched path for dev runs (task VM-1745): the map, and that the commands of what the change touches run
+ * before review — `vibem task review` names the ones the run log does not show. Test runs get the checks of their
+ * queue's merged paths in the run context instead.
+ */
+function pathChecksBlock(rules: readonly PathCheckRule[]): HarnessBlock {
+  return {
+    id: 'path_checks',
+    text: [
+      '## Checks by touched path',
+      'This project names checks by the paths a change touches. Before `vibem task review`, run the commands of every',
+      'rule your change touches (`git diff --name-only <merge_to>...HEAD`), one at a time in the foreground, and list',
+      'them in the handoff with the e2e specs the test run should cover; the review answer names a required command',
+      'your run log does not show.',
+      ...pathChecksLines(rules),
+    ].join('\n'),
+    options: ['verification.paths'],
+  };
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -437,6 +461,8 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       options: [`prompt_builder.${own}.forbid`],
     });
   }
+  // Also under an owner-edited mode prompt: the map is project data, not wording (VM-1745).
+  if (mode === 'dev' && input.pathChecks?.length) out.push(pathChecksBlock(input.pathChecks));
   if (mode === 'dev' && o.dev.subagents !== null) {
     out.push({
       id: 'subagents',

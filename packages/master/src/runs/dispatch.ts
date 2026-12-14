@@ -1820,6 +1820,15 @@ export class NodeRunDispatcher implements RunDispatcher {
           : [];
     const assembled = assembleContext({
       run: { id: run.id, mode: run.mode },
+      // Checks by touched path (VM-1745): a test run gets the ones of its queue's merged paths.
+      ...(run.mode === 'test'
+        ? {
+            pathChecks: resolveConfig({
+              global: (repos.config.get()?.data ?? {}) as ConfigOverrides,
+              project: project.config_overrides as ConfigOverrides,
+            }).config.verification.paths,
+          }
+        : {}),
       // The run starts right after this: its deadline is now + the mode's limit (task VM-84).
       ...(limits
         ? {

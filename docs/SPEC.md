@@ -2448,6 +2448,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   whose effective preset keys would still change (a global level over its keys, or its level over the global's) gets
   them pinned as its exceptions; one notice lists every change. Project templates set `verification.level: standard`.
 
+- **Checks by touched path** (task VM-1745, owner 2026-12-13; tasks came back because the dev run tested only the
+  files it changed while the change broke a wider suite). `verification.paths` (project or global, default empty) is a
+  list of `{paths: [globs], commands: [unit commands], e2e: [specs]}`; paths match like `merge.pre_gate.shared_paths`
+  (a file, a directory ending in `/`, `*` within a folder, `**` across folders). Dev runs get the map as a prompt block
+  ("Checks by touched path", also under an owner-edited dev prompt): run the commands of every rule the branch diff
+  touches before `vibem task review` and list them in the handoff. `POST /tasks/:id/review` with `integrate` answers
+  `required_checks {commands, e2e, missing}` for the paths the task's merges recorded; `missing` = required commands no
+  shell command of the run's transcript contains (Claude `Bash`, Codex command executions; the transcript can lag a
+  few seconds), and `vibem task review` prints them as a warning — nothing is refused. Test runs get a context block
+  with, per task they verify, the commands and e2e specs its merged paths need. Settings › Work cycle shows the map
+  (JSON) under the verification level; it adds to the level and a task's own `verification` field (VM-1746).
+
 #### 6.3.2 Rules (task VM-1735, owner request 2026-12-13)
 What runs are told besides the built-in prompt lives in one place per layer: **Settings › Rules** (global, every
 project) and **Project › Settings › Rules** (one project), and `vibem rules show|set|clear|history|revert [--mode

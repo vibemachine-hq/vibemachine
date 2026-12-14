@@ -147,6 +147,8 @@ describe('Work cycle section (VM-1646)', () => {
     // VM-1756: the verification level, then the keys it stands for (shown as its exceptions).
     expect(of('tests')).toEqual([
       'verification.level',
+      // VM-1745: the checks by touched path, always shown (project data, not a level exception).
+      'verification.paths',
       'prompt_builder.dev.verification',
       'prompt_builder.dev.ui_checks',
       'prompt_builder.test.verification',

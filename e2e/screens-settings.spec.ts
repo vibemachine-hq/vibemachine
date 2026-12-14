@@ -1583,6 +1583,8 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await expect(level.getByRole('radiogroup')).toBeVisible();
       await expect(level.getByTestId('choice-hints')).toContainText('Also the full quality gate with e2e');
       await expect(verification.locator('[data-setting="merge.pre_gate.commands"]')).toHaveCount(0);
+      // VM-1745: the checks by touched path are project data, always shown under the level.
+      await expect(verification.locator('[data-setting="verification.paths"]')).toContainText('Checks by touched path');
       const all = verification.getByTestId('verification-all');
       await all.click();
       await expect(verification.locator('[data-setting="merge.pre_gate.commands"]')).toHaveCount(1);

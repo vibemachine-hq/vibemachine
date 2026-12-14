@@ -229,3 +229,40 @@ describe('controller: open tasks without a milestone (VM-340)', () => {
     );
   });
 });
+
+describe('checks by touched path of a test run (VM-1745)', () => {
+  const merged = (paths: string[]) => ({
+    workspace: { sha: 'abc', at: '2026-12-14T08:00:00Z', run_id: null, base: 'develop', paths },
+  });
+  const pathChecks = [
+    {
+      paths: ['packages/shared/src/config/**'],
+      commands: ['pnpm vitest run packages/shared/src/config'],
+      e2e: ['e2e/screens-settings.spec.ts'],
+    },
+    { paths: ['docs/**'], commands: [], e2e: ['e2e/docs.spec.ts'] },
+  ];
+
+  it('lists per task the commands and specs its merged paths need; nothing for other tasks or modes', () => {
+    const ctx = assembleContext({
+      ...base,
+      task: task('SH-1', { merged: merged(['packages/shared/src/config/schema.ts', 'docs/SPEC.md']) }),
+      queue: [task('SH-2', { merged: merged(['README.md']) }), task('SH-3')],
+      pathChecks,
+      budgetTokens: 10_000,
+    });
+    expect(ctx.prompt).toContain(
+      '## Checks by touched path (`verification.paths`) — run these for the tasks you verify\n' +
+        '- SH-1: run `pnpm vitest run packages/shared/src/config`; e2e `e2e/screens-settings.spec.ts`, `e2e/docs.spec.ts`\n',
+    );
+    expect(ctx.prompt).not.toMatch(/- SH-2: run|- SH-3: run/);
+    const dev = assembleContext({
+      ...base,
+      run: { id: 'R2', mode: 'dev' },
+      task: task('SH-1', { merged: merged(['docs/SPEC.md']) }),
+      pathChecks,
+      budgetTokens: 10_000,
+    });
+    expect(dev.prompt).not.toContain('Checks by touched path');
+  });
+});

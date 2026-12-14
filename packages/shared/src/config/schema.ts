@@ -17,6 +17,15 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
+/** One rule of `verification.paths` (task VM-1745): touched paths → the checks they need. */
+export const PathCheckRuleSchema = z
+  .object({
+    paths: z.array(z.string().trim().min(1).max(300)).min(1).max(50),
+    commands: z.array(z.string().trim().min(1).max(1000)).max(20).default([]),
+    e2e: z.array(z.string().trim().min(1).max(300)).max(20).default([]),
+  })
+  .strict();
+export type PathCheckRule = z.output<typeof PathCheckRuleSchema>;
 /** `verification.level` (task VM-1756): how strictly work is checked, weakest first. */
 export const VERIFICATION_LEVELS = ['quick', 'standard', 'thorough'] as const;
 export type VerificationLevel = (typeof VERIFICATION_LEVELS)[number];
@@ -417,6 +426,13 @@ function build() {
      */
     verification: obj({
       level: z.enum(VERIFICATION_LEVELS),
+      /**
+       * Checks by touched path (task VM-1745): a change touching one of `paths` (globs as in `merge.pre_gate`) needs
+       * `commands` run by the dev run before review and `e2e` specs run by the test run. Dev runs see the map,
+       * `vibem task review` answers the commands of the merged paths the run's log does not show, and test runs get
+       * the commands and specs of their review queue. See `requiredChecks` (`path-checks.ts`).
+       */
+      paths: z.array(PathCheckRuleSchema).max(50),
     }),
     require_test_verification: z.boolean(),
     /**
@@ -1443,7 +1459,7 @@ export const DEFAULT_CONFIG: Config = {
     global_controller: { warn: 400_000, critical: 700_000 },
   },
   cycle: { max_hours: 4 },
-  verification: { level: 'standard' },
+  verification: { level: 'standard', paths: [] },
   require_test_verification: true,
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },

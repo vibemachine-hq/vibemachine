@@ -570,10 +570,40 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
     },
   });
   if (last) {
-    const t: Task = last;
+    const t: Task & { required_checks?: RequiredChecksAnswer } = last;
     ctx.print(t, () => [taskLine(t)]);
+    for (const l of requiredChecksLines(t.required_checks)) ctx.io.err(l);
   }
   return code;
+}
+
+/** `required_checks` of a review answer (VM-1745). */
+export interface RequiredChecksAnswer {
+  commands: string[];
+  e2e: string[];
+  missing: string[];
+}
+
+/**
+ * The review's checks by touched path (VM-1745) for stderr: a warning per required command the run log does not show,
+ * and the e2e specs to name for the test run. Nothing when the map names nothing for the task.
+ */
+export function requiredChecksLines(rc: RequiredChecksAnswer | undefined): string[] {
+  if (!rc) return [];
+  const out: string[] = [];
+  if (rc.missing.length) {
+    out.push(
+      `warning: checks by touched path (verification.paths) — your run log shows no run of: ${rc.missing
+        .map((c) => `\`${c}\``)
+        .join(', ')}. Run them and name them in the handoff (the log can lag a few seconds).`,
+    );
+  } else if (rc.commands.length) {
+    out.push(`checks by touched path: ran ${rc.commands.map((c) => `\`${c}\``).join(', ')}`);
+  }
+  if (rc.e2e.length) {
+    out.push(`checks by touched path: the test run runs e2e ${rc.e2e.join(', ')} — name them in the handoff`);
+  }
+  return out;
 }
 
 /** `vibem handoff|assume <key> <text>` */

@@ -352,3 +352,44 @@ describe('effectiveHarness (task 142)', () => {
     ).toThrow(/verification/);
   });
 });
+
+describe('checks by touched path in the dev prompt (VM-1745)', () => {
+  let mdb: MasterDatabase;
+  beforeEach(() => {
+    mdb = memoryDb();
+  });
+  afterEach(() => mdb.close());
+
+  it('a project map adds its block to dev runs only (also under an edited prompt); none without a map', () => {
+    const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    expect(effectiveHarness(mdb.repos, project, 'dev').text).toBe(HARNESS_DEFAULTS.dev);
+    const p = mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        verification: {
+          paths: [
+            {
+              paths: ['packages/shared/src/config/**'],
+              commands: ['pnpm vitest run packages/shared/src/config packages/web/src/pages/settings'],
+              e2e: ['e2e/screens-settings.spec.ts'],
+            },
+          ],
+        },
+      },
+    } as never)!;
+    const h = effectiveHarness(mdb.repos, p, 'dev');
+    const block = h.blocks.find((b) => b.id === 'path_checks');
+    expect(block?.text).toMatchInlineSnapshot(`
+      "## Checks by touched path
+      This project names checks by the paths a change touches. Before \`vibem task review\`, run the commands of every
+      rule your change touches (\`git diff --name-only <merge_to>...HEAD\`), one at a time in the foreground, and list
+      them in the handoff with the e2e specs the test run should cover; the review answer names a required command
+      your run log does not show.
+      - \`packages/shared/src/config/**\` → run: \`pnpm vitest run packages/shared/src/config packages/web/src/pages/settings\`; e2e (test runs): \`e2e/screens-settings.spec.ts\`"
+    `);
+    expect(block?.sources).toEqual([{ path: 'verification.paths', source: 'project' }]);
+    expect(effectiveHarness(mdb.repos, p, 'test').blocks.some((b) => b.id === 'path_checks')).toBe(false);
+    // An owner-edited dev prompt keeps the block (it is project data, not wording).
+    mdb.repos.prompts.put({ project_id: p.id, name: 'dev', body: 'My own dev prompt.', author: 'owner' } as never);
+    expect(effectiveHarness(mdb.repos, p, 'dev').text).toContain('## Checks by touched path');
+  });
+});
