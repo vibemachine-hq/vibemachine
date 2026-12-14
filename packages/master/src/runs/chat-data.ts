@@ -21,6 +21,7 @@ import type {
   UsageQuery,
   UsageReport,
 } from '@vibem/shared';
+import { shownProviderWindow } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 
 export interface ChatDataDeps {
@@ -174,19 +175,22 @@ export class ChatData {
 
   private accountLimits(): ChatDatasetResult {
     const rows: ChatDataRow[] = [];
+    const now = this.now();
     const accounts = this.deps.accounts
       .list()
       .filter((a) => a.enabled)
       .sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
     for (const a of accounts) {
       for (const w of a.provider_limits?.windows ?? []) {
+        // A window past its reported reset is unknown until the next report (VM-1984), not its old share.
+        const shown = shownProviderWindow(w, now);
         rows.push({
           account: a.name,
           provider: a.provider,
           window: w.name,
-          used_pct: Math.round(w.utilization * 1000) / 10,
-          resets_at: w.resets_at,
-          status: w.status,
+          used_pct: shown?.utilization == null ? null : Math.round(shown.utilization * 1000) / 10,
+          resets_at: shown?.resets_at ?? null,
+          status: shown?.reset ? 'reset since report' : w.status,
         });
       }
     }

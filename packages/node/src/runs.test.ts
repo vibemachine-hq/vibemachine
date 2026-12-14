@@ -251,6 +251,57 @@ describe('RunExecutor', () => {
     });
   });
 
+  it('a running Codex session sends live usage and rising account windows from its rollout (VM-1984)', async () => {
+    const day = join(data.accountDir('codex-pi'), 'codex', 'sessions', '2026', '12', '14');
+    mkdirSync(day, { recursive: true });
+    const file = join(day, 'rollout-2026-12-14T17-29-55-01a213c3-68c5-7af1-88d5-b9fc019e06c2.jsonl');
+    const count = (pct: number, total: number, input: number) =>
+      `${JSON.stringify({
+        type: 'event_msg',
+        payload: {
+          type: 'token_count',
+          info: {
+            total_token_usage: { total_tokens: total },
+            last_token_usage: {
+              input_tokens: input,
+              cached_input_tokens: 40,
+              output_tokens: 5,
+              total_tokens: input + 5,
+            },
+          },
+          rate_limits: {
+            primary: { used_percent: pct, window_minutes: 300, resets_at: 1797000000 },
+            secondary: { used_percent: 3, window_minutes: 10080, resets_at: 1797500000 },
+          },
+        },
+      })}\n`;
+    writeFileSync(file, count(20, 105, 100));
+    const ex = new RunExecutor({
+      ...(executor as unknown as { opts: RunExecutorOptions }).opts,
+      codexRolloutPollMs: 20,
+    });
+    ex.attach(channel);
+    // One long turn: thread.started and turn.started, then no output while the agent works.
+    runtime.script({ output: codexFixture('recorded-tool-call').slice(0, 2), hang: true });
+    await ex.start(run({ account: { id: 'codex-pi', node_login: true } }));
+    const sent = () => events.filter((e) => e.line === '{"type":"vibem.codex_rollout"}').flatMap((e) => e.events);
+    const primary = () =>
+      sent()
+        .filter((e) => e.kind === 'rate_windows')
+        .map((e) => (e as Extract<AgentEvent, { kind: 'rate_windows' }>).windows[0]!.utilization);
+    await until(() => primary().length === 1);
+    expect(primary()).toEqual([0.2]);
+    writeFileSync(file, count(55, 300, 190), { flag: 'a' });
+    await until(() => primary().length === 2);
+    expect(primary()).toEqual([0.2, 0.55]);
+    // Each model call of the turn once; the one written before turn.started belonged to an earlier turn.
+    expect(sent().filter((e) => e.kind === 'usage_live')).toEqual([
+      expect.objectContaining({ id: 'codex-300', usage: expect.objectContaining({ input: 150, cache_read: 40 }) }),
+    ]);
+    await ex.stop(RUN, 'test over');
+    await until(() => exitReport() !== undefined);
+  });
+
   it('runs the CLI in the run image with workspace, account lease, session env; streams events; reports exit', async () => {
     runtime.script({ output: codexFixture('recorded-tool-call'), exitCode: 0 });
     await executor.start(run({ account: { id: 'codex-pi', node_login: true } }));
