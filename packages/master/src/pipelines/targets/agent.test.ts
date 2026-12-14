@@ -15,10 +15,12 @@ const USAGE = { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 
 function fakeRuns(headroom: AccountHeadroom | null = null) {
   const runs = new Map<string, Run>();
   const started: RunPipelineStep[] = [];
+  const modes: string[] = [];
   const stopped: string[] = [];
   const target = new AgentTarget({
     start: (_project, mode, s) => {
       started.push(s);
+      modes.push(mode);
       const run = {
         id: `run${started.length}`,
         mode,
@@ -39,10 +41,13 @@ function fakeRuns(headroom: AccountHeadroom | null = null) {
     summary: () => null,
     maxTokenCap: () => 500_000,
     // claude-sonnet-5-5: $2 per million input tokens, so the default cap of 100k costs $0.20.
-    preview: () => Promise.resolve({ model: 'claude-sonnet-5-5', account: 'work', headroom }),
+    preview: (_project, mode) => {
+      modes.push(`preview:${mode}`);
+      return Promise.resolve({ model: 'claude-sonnet-5-5', account: 'work', headroom });
+    },
     pollMs: 5,
   });
-  return { runs, started, stopped, target };
+  return { runs, started, modes, stopped, target };
 }
 
 describe('agent target (VM-1190)', () => {
@@ -61,6 +66,26 @@ describe('agent target (VM-1190)', () => {
     await expect(result).rejects.toThrow('run run1 stopped (cancel)');
     expect(f.stopped).toEqual(['run1']);
     expect(f.started[0]).toMatchObject({ step: 'check', instruction: 'Check it.', inputs: {} });
+  });
+
+  it('a research step starts a dev run that follows the research rules; a test step a test run (VM-1905)', async () => {
+    const f = fakeRuns();
+    const ctx = stepContext(step({ mode: 'research' }));
+    const result = f.target.run(ctx);
+    await new Promise((r) => setTimeout(r, 20));
+    ctx.abort('cancel');
+    await expect(result).rejects.toThrow('stopped');
+    expect(f.modes).toEqual(['preview:dev', 'dev']);
+    expect(f.started[0]).toMatchObject({ kind: 'research' });
+    expect(ctx.logged()).toContain('agent research step: dev run run1 started');
+
+    const ctx2 = stepContext(step({}));
+    const second = f.target.run(ctx2);
+    await new Promise((r) => setTimeout(r, 20));
+    ctx2.abort('cancel');
+    await expect(second).rejects.toThrow('stopped');
+    expect(f.modes.slice(2)).toEqual(['preview:test', 'test']);
+    expect(f.started[1]).not.toHaveProperty('kind');
   });
 
   it('passes on a pass verdict once the run ended, fails a stopped run without one', async () => {

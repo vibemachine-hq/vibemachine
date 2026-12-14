@@ -4,6 +4,8 @@ import {
   Provider,
   RUN_MODES,
   SCHEDULED_MODES,
+  sideModeStartHint,
+  WORK_MODES,
   TASK_TYPES,
   Timestamp,
   Ulid,
@@ -487,6 +489,11 @@ export const RunPipelineStep = named(
     instruction: z.string(),
     /** Input name (a var, or `step.key` of an earlier step's output) → its value. */
     inputs: z.record(z.string(), z.string()),
+    /**
+     * A `research` step's dev run (VM-1905): the task type whose rules it follows (`task_types.research`: guards, path
+     * guard, filing). Absent = the run's mode's rules (a `test` step, and research-mode runs recorded before).
+     */
+    kind: z.enum(['research']).optional(),
   }),
 );
 export type RunPipelineStep = z.infer<typeof RunPipelineStep>;
@@ -1008,8 +1015,17 @@ export type RunStats = z.infer<typeof RunStats>;
 export const RunStart = named(
   'RunStart',
   z.object({
-    /** A work mode, or a side mode (VM-112: `research`). */
-    mode: z.enum(SCHEDULED_MODES).optional(),
+    /**
+     * A work mode. Research and design are task types of dev runs (VM-1727): naming them is refused with a hint (VM-1905;
+     * runs recorded in those modes stay readable, {@link RunMode}).
+     */
+    mode: z
+      .enum(WORK_MODES, {
+        error: (iss) =>
+          (typeof iss.input === 'string' ? sideModeStartHint(iss.input) : null) ??
+          `mode must be one of ${WORK_MODES.join(', ')}`,
+      })
+      .optional(),
     node: z.string().optional(),
     task: z.string().optional(),
     /** A dev run in this open lane (key or ULID, SPEC §17.35); a task of an open lane implies its lane. */

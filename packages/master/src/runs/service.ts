@@ -47,6 +47,7 @@ import {
   type Task,
   type RunRuntime,
   configModeOf,
+  sideModeStartHint,
   type ScheduledMode,
   contextKind,
   contextThresholds,
@@ -665,6 +666,10 @@ export class RunService {
     if (force && actor !== 'owner' && !opts.trusted) {
       throw new HttpError(403, 'forbidden', 'only the owner starts a run anyway (force)');
     }
+    // Research and design are task types of dev runs (VM-1727): a start naming them as its mode is refused with what to
+    // do instead (VM-1905; the API schema refuses it first, this catches callers that build the body themselves).
+    const sideHint = body.mode ? sideModeStartHint(body.mode) : null;
+    if (sideHint) throw new HttpError(400, 'validation_failed', sideHint, { reason: 'side_mode' });
     const interactive = opts.interactive;
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     // Pause stops only the automatic starts (VM-939, owner decision 2026-12-06; VM-160 kept controller and chats): the
@@ -3548,7 +3553,8 @@ export class RunService {
       const retry = await this.start(
         project,
         {
-          mode: run.mode as ScheduledMode,
+          // A research/design run recorded before VM-1839 is retried as the dev run that work runs in now (VM-1905).
+          mode: configModeOf(run.mode as ScheduledMode),
           node: plan.node.id,
           ...(open ? { task: open.id } : {}),
         },

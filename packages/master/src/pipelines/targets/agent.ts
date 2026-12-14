@@ -1,6 +1,7 @@
 /**
  * The `agent` pipeline target (SPEC §17.45.10, task VM-1190; the exception: a script checks what a script can): the
- * step starts a run of its project in the step's mode (`research` or `test`) whose prompt carries the instruction and
+ * step starts a run of its project for the step's mode — `test` a test run, `research` a dev run that follows the research
+ * rules (VM-1905: research is a task type of dev runs, `pipeline_step.kind`) — whose prompt carries the instruction and
  * the values of the step's inputs (vars and earlier steps' outputs; no pipeline secret ever reaches the run) instead
  * of the mode's task loop. The run reports `vibem verdict pass|fail -m <why>`; the step waits for the run to end and
  * succeeds on a `pass` verdict only (`fail`, no verdict, a failed or stopped run fail it). The run id, the verdict and
@@ -14,7 +15,7 @@
  * and the step fails, and so does a run that ended past it. The dry-run reports both checks.
  */
 import { estimateCostUsd } from '@vibem/agent-adapters';
-import type { PipelineCheck, PipelineStep, Run, RunPipelineStep, Usage } from '@vibem/shared';
+import type { PipelineCheck, PipelineStep, Run, RunPipelineStep, Usage, WorkMode } from '@vibem/shared';
 import type { AccountHeadroom } from '../../accounts/strategy.js';
 import { ENDED_RUN_STATUSES as ENDED } from '../../runs/service.js';
 import type {
@@ -35,7 +36,7 @@ export interface AgentPreview {
 
 export interface AgentTargetOptions {
   /** Starts the step's run (RunService.start with `pipelineStep`, actor `pipeline`); throws when it cannot start. */
-  start(projectId: string, mode: 'research' | 'test', step: RunPipelineStep): Promise<Run>;
+  start(projectId: string, mode: WorkMode, step: RunPipelineStep): Promise<Run>;
   get(runId: string): Run | undefined;
   /** Stops a run the step no longer waits for (timeout, cancel, shutdown, its token cap). */
   stop(runId: string, why: string): Promise<void>;
@@ -44,7 +45,7 @@ export interface AgentTargetOptions {
   /** Config `pipelines.agent.max_token_cap` for the project. */
   maxTokenCap(projectId: string): number;
   /** The run a start would give now (no run is created); throws what the start would. */
-  preview(projectId: string, mode: 'research' | 'test'): Promise<AgentPreview>;
+  preview(projectId: string, mode: WorkMode): Promise<AgentPreview>;
   /** How often the run's state is read (ms; default 2000). */
   pollMs?: number;
 }
@@ -79,6 +80,12 @@ export function agentInputs(
   return out;
 }
 
+/**
+ * The run mode of a step mode (VM-1905): `test` a test run; `research` (and a stored `chat`, refused at save) a dev run —
+ * research is a task type of dev runs (VM-1727), the step's run follows its rules through `pipeline_step.kind`.
+ */
+export const runModeOf = (mode: AgentSettings['mode']): WorkMode => (mode === 'test' ? 'test' : 'dev');
+
 export class AgentTarget implements PipelineTargetRunner {
   constructor(private readonly opts: AgentTargetOptions) {}
 
@@ -101,7 +108,7 @@ export class AgentTarget implements PipelineTargetRunner {
     info: (check: PipelineCheck) => void,
   ): Promise<string | null> {
     const max = this.opts.maxTokenCap(projectId);
-    const mode = t.mode === 'chat' ? 'research' : t.mode;
+    const mode = runModeOf(t.mode);
     if (t.token_cap === undefined) {
       const why = `no token_cap: an agent step needs one (at most ${max}, config pipelines.agent.max_token_cap)`;
       info({ check: 'token cap', status: 'warn', detail: `${why}; the step would be skipped` });
@@ -167,9 +174,10 @@ export class AgentTarget implements PipelineTargetRunner {
       step: ctx.step.name,
       instruction: t.instruction,
       inputs: agentInputs(t.inputs ?? [], ctx),
+      ...(t.mode === 'research' ? { kind: 'research' as const } : {}),
     };
-    let run = await this.opts.start(projectId, t.mode, step);
-    ctx.log(`agent ${t.mode} run ${run.id} started\n`);
+    let run = await this.opts.start(projectId, runModeOf(t.mode), step);
+    ctx.log(`agent ${t.mode} step: ${run.mode} run ${run.id} started\n`);
     const poll = this.opts.pollMs ?? 2000;
     const stopRun = async (why: string) => {
       ctx.log(`stopping run ${run.id} (${why})\n`);

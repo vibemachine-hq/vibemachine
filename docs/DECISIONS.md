@@ -5375,3 +5375,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   run read). A cell holding another provider's model falls back to the shipped cell default, since the cell itself is
   the provider's own profile now. The stamped reason names the cell (`model table (dev, claude)`); Start run still
   hides the plain cell line.
+- 2026-12-14 (VM-1905, follow-up of VM-1841): **the runs API and the pipeline `agent` step stop starting research or
+  design runs.** `RunStart.mode` is a work mode (`dev|test|merge`); `research|design` answer 400 `validation_failed`
+  with the CLI's hint in `details` (body.mode), and `RunService.start` refuses them for callers that build the body
+  themselves. An agent step keeps its stored `mode: research` (no pipeline rewrite, the editor still offers
+  test/research) but starts a **dev** run carrying `pipeline_step.kind: research`, which the side rules read like a
+  research task: `task_types.research` guards, path guard and filing gate stay as they were for research steps — a
+  separate `research` step kind was rejected as churn for the same behaviour. Old research/design runs stay readable
+  (`RUN_MODES`); their OOM retry and the stuck-placement "start now" fix start dev runs. The editor's typical-usage hint
+  for a research step still reads old research-mode runs (fades out; dev runs would overstate a step's cost).

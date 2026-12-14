@@ -2146,9 +2146,11 @@ the same layer wins. Runs recorded as `research`/`design` read the dev settings 
   `?mode=research|design` link still filters the old runs (the select shows that mode while it is chosen). A task's
   model override is edited per work mode (`dev` applies to its research/design tasks; an old research/design entry is
   kept, not offered). `vibem run start --mode research|design` exits 2 with a hint (`<mode> is a task type, not a run
-  mode: … vibem run start --task <KEY> … or --mode dev`); `vibem run ls --mode` still filters old runs by them. The
-  API still accepts `mode: research|design` on `POST /projects/:id/runs` from older clients and the pipeline `agent`
-  step (a legacy run of that mode with the dev settings).
+  mode: … vibem run start --task <KEY> … or --mode dev`); `vibem run ls --mode` still filters old runs by them. Since
+  VM-1905 `POST /projects/:id/runs` (and `/runs/preview`) refuse `mode: research|design` too: 400 `validation_failed`
+  whose `details[{path: body.mode, message}]` carries the same hint; nothing starts. The pipeline `agent` step's
+  `research` mode starts a dev run that follows the research rules (§17.45.10). Runs recorded in those modes stay
+  readable (`RunMode`); an OOM retry of one, or a stuck-placement fix of an old item, starts a dev run.
 The rest of this section describes side runs as they were; where it says "side run", read "a dev run of research or
 design work" for the rules above, and for `modes.research|design.<key>` read `task_types.<kind>.<key>` (the keys that
 moved) or the dev setting (the rest).
@@ -7808,7 +7810,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
-  *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
+  *Implemented (VM-1190, §17.45.10):* modes `research` (a dev run with the research rules, VM-1905) and `test` in
+  project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
 - **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci|wait_ci,
   repo?, integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path,
@@ -8165,8 +8168,11 @@ manifest digest (VM-62) with the release. Nothing installs by itself; a stored `
 dropped when the config is read. Scenario: `packages/master/test/master-update.test.ts`.
 
 #### 17.45.10 Agent steps (VM-1190)
-An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor
-`pipeline`) that carries `run.pipeline_step {pipeline_run_id, pipeline, step, instruction, inputs}`: the inputs are the
+An `agent` step starts a run of the pipeline's project (`RunService.start`, actor `pipeline`): a `test` step a test
+run, a `research` step a dev run (VM-1905: research is a task type of dev runs) whose `pipeline_step.kind: research`
+gives it the research rules without a task — `task_types.research` guards, path guard (`write_paths`) and filing
+gate, and "a research session" in its prompt. The run carries `run.pipeline_step {pipeline_run_id, pipeline, step,
+instruction, inputs, kind?}`: the inputs are the
 values of the named vars (the run's vars over the pipeline's) and earlier steps' outputs (`step.key`), never secrets.
 Its prompt replaces the mode's harness and task loop with the step (`pipelines/agent-prompt.ts`: do only the
 instruction, take no tasks, give a verdict, write a summary): no task, no review queue, no test role, no last-summary

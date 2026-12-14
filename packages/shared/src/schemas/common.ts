@@ -136,6 +136,17 @@ export const SESSION_MODES = [...WORK_MODES, 'controller', 'chat'] as const;
 export type SessionMode = (typeof SESSION_MODES)[number];
 export const isSideMode = (mode: string): mode is SideMode => (SIDE_MODES as readonly string[]).includes(mode);
 /**
+ * Why a run start names `research` or `design` as its mode (VM-1905, like the CLI's refusal of VM-1841): they are task
+ * types of dev runs (VM-1727), not run modes. Null for any other mode.
+ */
+export function sideModeStartHint(mode: string): string | null {
+  if (!isSideMode(mode)) return null;
+  return (
+    `${mode} is a task type, not a run mode: ${mode} tasks run in dev runs, which follow the task type's rules ` +
+    `(task_types.${mode}). Start the task (\`task: <KEY>\`, its type decides) or a run in mode dev.`
+  );
+}
+/**
  * The config mode of a run mode (VM-1840): research and design runs recorded before VM-1839 read the dev settings
  * (research and design have no per-mode config any more); every other mode is its own.
  */
