@@ -245,7 +245,7 @@ function useGlobalConfig() {
 }
 
 /** The pool card's note on how runs pick an account (VM-1728). */
-export const CHOICE_LABEL = 'by priority · equal priority: most headroom';
+export const CHOICE_LABEL = 'by priority, then headroom';
 
 function limitsOf(doc: ConfigDocument | undefined): LimitsConfig {
   return ((doc?.effective as { limits?: LimitsConfig } | undefined)?.limits ?? {}) as LimitsConfig;

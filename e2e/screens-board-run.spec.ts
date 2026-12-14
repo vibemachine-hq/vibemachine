@@ -885,7 +885,7 @@ test(
         await page.goto(`${base()}/accounts`);
         await settle(page);
         await expect(
-          page.getByText('by priority · equal priority: most headroom', { exact: true }).locator('visible=true'),
+          page.getByText('by priority, then headroom', { exact: true }).locator('visible=true'),
         ).toBeVisible();
         // What a provider window holds (VM-969): the seeded claude-max has its usage aligned with the provider's windows.
         await expect(

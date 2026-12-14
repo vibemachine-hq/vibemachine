@@ -117,7 +117,7 @@ describe('accounts helpers', () => {
   });
 
   it('the pool card says how runs pick an account (VM-968, VM-1728)', () => {
-    expect(CHOICE_LABEL).toBe('by priority · equal priority: most headroom');
+    expect(CHOICE_LABEL).toBe('by priority, then headroom');
   });
 
   it('moving an account up or down', () => {
@@ -206,7 +206,7 @@ describe('AccountsPage (task 71)', () => {
       ]);
     });
     // codex-main is first by its priority (-1 before 0); the choice rule is named.
-    expect(html).toContain('by priority · equal priority: most headroom');
+    expect(html).toContain('by priority, then headroom');
     expect(html).toContain('title="priority -1"');
     expect(html.indexOf('codex-main')).toBeLessThan(html.indexOf('claude-main'));
     expect(html).toContain('>limited<');
