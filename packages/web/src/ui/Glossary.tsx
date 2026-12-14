@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router';
 import glossary from './glossary.json';
@@ -39,7 +39,31 @@ export function hintPosition(
   return { top, left, below };
 }
 
-/** A short, keyboard and touch friendly definition with a route to the full glossary entry. */
+/**
+ * One hint open at a time (VM-1982): opening a hint closes the one open before it, so two pinned hints never stack
+ * over the controls.
+ */
+export function hintRegistry() {
+  let current: (() => void) | null = null;
+  return {
+    /** `close` is the hint that opens now: the one open before it closes. */
+    claim(close: () => void): void {
+      if (current && current !== close) current();
+      current = close;
+    },
+    /** The hint closed (or went away). */
+    release(close: () => void): void {
+      if (current === close) current = null;
+    },
+  };
+}
+
+const openHints = hintRegistry();
+
+/**
+ * A short, keyboard and touch friendly definition with a route to the full glossary entry. A pinned (tapped) hint
+ * closes on a tap or click outside it and its term, on Escape, and when another hint opens (VM-1982).
+ */
 export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -72,12 +96,45 @@ export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?:
     };
   }, [visible]);
   useEffect(() => () => clearTimeout(leaveTimer.current), []);
+  // A dismissed hint stays closed while the pointer still rests on its term: hover opens it again only after leaving.
+  const dismissed = useRef(false);
+  const close = useCallback(() => {
+    clearTimeout(leaveTimer.current);
+    dismissed.current = true;
+    setOpen(false);
+    setHovered(false);
+  }, []);
+  useEffect(() => {
+    if (!visible) return;
+    openHints.claim(close);
+    return () => openHints.release(close);
+  }, [visible, close]);
+  // A pinned hint: a press outside the term and the hint, or Escape anywhere, dismisses it.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && (termRef.current?.contains(target) || hintRef.current?.contains(target))) return;
+      close();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close();
+    };
+    document.addEventListener('pointerdown', outside, true);
+    // Capture: a page handler that stops Escape (a dialog, a search field) must not keep the hint open.
+    document.addEventListener('keydown', escape, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape, true);
+    };
+  }, [open, close]);
   // Hover leaves through the gap between term and hint: a short grace keeps it open on the way to the link.
   const enter = () => {
     clearTimeout(leaveTimer.current);
-    setHovered(true);
+    if (!dismissed.current) setHovered(true);
   };
   const leave = () => {
+    dismissed.current = false;
     clearTimeout(leaveTimer.current);
     leaveTimer.current = setTimeout(() => setHovered(false), 150);
   };
@@ -90,10 +147,11 @@ export function GlossaryTerm({ term, children }: { term: GlossaryKey; children?:
         aria-expanded={visible}
         onClick={(event) => {
           event.stopPropagation();
+          dismissed.current = false;
           setOpen((value) => !value);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') setOpen(false);
+          if (event.key === 'Escape') close();
         }}
         // Phones get a 44 px tall touch area around the one-line term (VM-1879, the sweep's touch-target rule).
         className="rounded-sm underline decoration-dotted underline-offset-2 hover:decoration-solid focus-visible:outline-2 focus-visible:outline-blue max-md:relative max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-[13px] max-md:after:content-['']"
