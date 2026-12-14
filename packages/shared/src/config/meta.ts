@@ -22,6 +22,7 @@ import {
   DEV_VERIFICATION,
   WORKFLOW_MODES,
   TEST_VERIFICATION,
+  VERIFICATION_LEVELS,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -512,11 +513,33 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'h',
       subgroup: 'cycle',
     },
+    'verification.level': {
+      label: 'Verification level',
+      description:
+        'How strictly work is checked, as one preset of the verification settings. quick = dev runs check only what ' +
+        'a task touched (typecheck, lint, its own tests) and no browser, a test pass checks the review queue and ' +
+        'only reports; standard (the built-in values) = dev runs also run the tests covering what they touched and ' +
+        'check changed pages in a browser, a test pass also runs the full suites once and may fix tests; thorough = ' +
+        'dev runs also run the full quality gate including e2e before review, and a branch over 3 packages or a ' +
+        'merge over 5 tasks gets the pre-merge gate (when it has commands). A verification setting a layer sets ' +
+        'wins over the level and shows as its exception. The level is the baseline: the path map adds checks by ' +
+        "touched path and a task's own verification field adds checks for that task.",
+      control: {
+        kind: 'select',
+        options: VERIFICATION_LEVELS,
+        labels: { quick: 'Quick', standard: 'Standard', thorough: 'Thorough' },
+      },
+      basic: true,
+      risk: 'careful',
+      related: ['prompt_builder.dev.verification', 'prompt_builder.test.verification', 'require_test_verification'],
+      subgroup: 'tests',
+    },
     require_test_verification: {
       label: 'Tasks need a test run to be done',
       description:
         'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
-        'mark tasks done themselves (faster, less verified).',
+        'mark tasks done themselves (faster, less verified). ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: sw,
       risk: 'careful',
       subgroup: 'tests',
@@ -527,7 +550,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'What one test pass runs. queue = per task in review its acceptance, the tests covering its changes, the e2e ' +
         'specs its handoff names plus the affected ones and browser checks of the pages it changed; full = also the ' +
         'full suites and quality gate once per pass, browser checks of the app and exploration of the focus areas. ' +
-        'Projects without a web UI skip the browser checks.',
+        'Projects without a web UI skip the browser checks. ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: sel(TEST_VERIFICATION),
       related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
       subgroup: 'tests',
@@ -536,7 +560,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Test runs may write tests',
       description:
         'Test runs may add or fix tests (never product code). Off = they only run and report, and fixes go to dev ' +
-        'runs as tasks.',
+        'runs as tasks. ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: sw,
       subgroup: 'tests',
     },
@@ -556,7 +581,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'lint of the changed files and only the tests the task added or changed; targeted = also the tests covering ' +
         'the touched files and packages, one test command at a time; full = also the project’s full quality gate ' +
         'including e2e (skipped for docs-only changes). Below full the run container refuses e2e tests: test runs ' +
-        'run them, including the specs the dev handoffs name.',
+        'run them, including the specs the dev handoffs name. ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: sel(DEV_VERIFICATION),
       related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
       subgroup: 'dev',
@@ -565,7 +591,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Browser checks in dev runs',
       description:
         'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
-        'checks in dev runs (test runs may still do them).',
+        'checks in dev runs (test runs may still do them). ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: sel(['changed_pages', 'off']),
       subgroup: 'dev',
     },
@@ -708,7 +735,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Gate a branch that changes more than',
       description:
         'A branch changing more packages than this (packages/<name>, apps/<name>, libs/<name>, services/<name>) ' +
-        'needs the pre-merge gate too. Empty = no limit.',
+        'needs the pre-merge gate too. Empty = no limit. ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: { kind: 'number', min: 1, max: 100, initial: 3 },
       unit: 'packages',
       nullLabel: 'no limit',
@@ -718,7 +746,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Gate a merge that carries more than',
       description:
         'A branch, or a batch of branches merged together, with more tasks than this needs the pre-merge gate too. ' +
-        'Empty = no limit.',
+        'Empty = no limit. ' +
+        'Set by the verification level unless a layer sets it (an exception).',
       control: { kind: 'number', min: 1, max: 100, initial: 5 },
       unit: 'tasks',
       nullLabel: 'no limit',

@@ -5490,3 +5490,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   built from them. The existing worker summaries moved by a one-time data migration with a notice; their memory
   entries were deleted (the text is kept on the run). The memory export's changelog therefore no longer lists worker
   runs. Retention of the remaining memory is VM-1926.
+- 2026-12-14 (task VM-1756): **the verification level is a key whose preset fills only what no layer sets.**
+  `verification.level` (quick / standard / thorough, default standard = the built-in values) works like `guards.level`:
+  every preset key no layer sets takes the level's value, and a value any layer sets wins as an exception. So a project
+  that picks its own level still keeps a verification setting the platform layer sets (shown as "from the platform"),
+  and the provenance of a level-given value stays `default`, so "reset to inherited" keeps working on every row. The
+  test focus, subagents and the pre-merge gate's shared areas and commands are content, not strictness: no level sets
+  them, and thorough's gate thresholds (3 packages, 5 tasks) do nothing until the project lists commands. Every level
+  keeps `require_test_verification` on; switching it off is an exception. The startup sweep moves a layer that sets
+  verification keys to the nearest level only when that keeps every effective value with fewer exceptions than its
+  inherited level (checked by resolving the layers), so no project checks differently after the migration.

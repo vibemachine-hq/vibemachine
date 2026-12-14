@@ -54,7 +54,13 @@ describe('groupRows', () => {
         .find((g) => g.group === 'cadence')!
         .shown.map((r) => r.path)
         .sort(),
-    ).toEqual(['cycle.max_hours', 'workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'workflow.mode']);
+    ).toEqual([
+      'cycle.max_hours',
+      'verification.level',
+      'workflow.max_dev_runs',
+      'workflow.max_merge_test_runs',
+      'workflow.mode',
+    ]);
   });
 });
 
@@ -141,6 +147,7 @@ describe('Work cycle section (VM-1646)', () => {
     ]);
     expect(of('tests')).toEqual([
       'require_test_verification',
+      'verification.level',
       'prompt_builder.test.verification',
       'prompt_builder.test.may_write_tests',
       'prompt_builder.test.focus',

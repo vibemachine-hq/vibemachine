@@ -8,6 +8,7 @@ import {
 } from '../constants.js';
 import { isRemovedProvider, modelProvider, PROVIDERS, REMOVED_PROVIDERS, type Provider } from '../schemas/common.js';
 import { expandModeDefaults } from './mode-defaults.js';
+import { withVerificationLevel } from './verification.js';
 import { isExplicitNull } from './path.js';
 import {
   ANSWERING_CHANNELS,
@@ -1529,6 +1530,10 @@ export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
     merged = mergeConfig(merged, v.value);
   }
   merged = withGuardLevel(merged, sources);
+  // The verification level (VM-1756): a preset key no layer set takes the level's value.
+  merged = withVerificationLevel(merged as Config, (path) =>
+    (sources.get(path) ?? []).some((e) => e.source !== 'default'),
+  );
   const final = validateConfig(merged);
   if (!final.ok) throw new ConfigValidationError('effective', final.errors);
 

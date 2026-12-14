@@ -164,6 +164,9 @@ export const CONFIG_SHAPE: ConfigShape = {
     "max_hours": true
   },
   "require_test_verification": true,
+  "verification": {
+    "level": true
+  },
   "merge": {
     "pre_gate": {
       "shared_paths": true,

@@ -17,6 +17,9 @@ export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
 export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
 /** `prompt_builder.test.verification` (task VM-1602). */
 export const TEST_VERIFICATION = ['queue', 'full'] as const;
+/** `verification.level` (task VM-1756): how strictly work is checked, weakest first (`verification.ts`). */
+export const VERIFICATION_LEVELS = ['quick', 'standard', 'thorough'] as const;
+export type VerificationLevel = (typeof VERIFICATION_LEVELS)[number];
 /**
  * `workflow.mode` (VM-1723): `direct` = dev, merge and test take turns (phases never overlap); `parallel` = everything
  * at once up to the limits.
@@ -407,6 +410,15 @@ function build() {
       max_hours: z.number().positive(),
     }),
     require_test_verification: z.boolean(),
+    /**
+     * Verification level (task VM-1756, owner plan 01M9QW370NAVRZRD0N71HAPJ2Y): `quick | standard | thorough`, one
+     * preset of the verification keys (`VERIFICATION_PRESETS`, `verification.ts`). Every preset key no layer sets
+     * takes the level's value; a value a layer sets wins and shows as an exception. `standard` = the built-in values.
+     * The path map and a task's own `verification` field add checks on top of it.
+     */
+    verification: obj({
+      level: z.enum(VERIFICATION_LEVELS),
+    }),
     /**
      * Pre-merge gate (task VM-1696): a branch whose changed paths touch a shared area (`shared_paths`: a file, a
      * directory ending in `/`, or a glob with `*` within a path segment and `**` across them), more than
@@ -1432,6 +1444,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   cycle: { max_hours: 4 },
   require_test_verification: true,
+  verification: { level: 'standard' },
   merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
