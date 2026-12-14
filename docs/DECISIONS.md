@@ -5641,3 +5641,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   stay immutable; a re-run of a commit republishes its own tag of the day. Semver puts `.N` after the day's first and
   before the next day's (numeric N), so the update check, install.sh (`ver_gt` now compares pre-release parts like
   semver), `vibem self-update` and the 14-nightlies retention (each `.N` counts) need no other rule.
+- **2026-12-14 — Refusals during a guard hold count towards `stop_after_refusals` (task VM-1951).** After VM-1763 a
+  creating-guard hit paused the run and the paused refusals no longer counted, so the opt-in loop stop never fired (a
+  scripted session that ignores the pause kept calling until it ended by itself). Refused creating calls during the hold
+  now count like any refused creating call; `api_calls` holds are unchanged (an `api_calls` hit trips only once the
+  guard was decided).

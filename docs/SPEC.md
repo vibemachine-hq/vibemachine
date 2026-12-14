@@ -5420,7 +5420,9 @@ offers Raise (twice the limit) and End; on the API the owner may raise up to ten
 15 minutes (`GUARD_HOLD_MS`, checked on the master's 30 s tick) the run ends cleanly (decision `timeout`), never by a
 hard kill. Each outcome is appended to `stamps.guard_decisions` (event `run.guard_decided`) and written on the card
 (title and context; the card is resolved). A run that ends while paused closes its card ("the run ended before a
-decision"). A guard decided once is not held again: a second hit follows the rules above.
+decision"). A guard decided once is not held again: a second hit follows the rules above. Creating calls refused while paused count
+towards `guards.stop_after_refusals` like any refused creating call (VM-1951): a session that keeps calling during the
+hold is still stopped as a loop when the owner opted into it.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP

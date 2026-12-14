@@ -226,4 +226,25 @@ describe('guard holds (VM-1763)', () => {
       s.close();
     }
   });
+
+  it('stop_after_refusals still stops a loop of creating calls refused during the hold (VM-1951)', async () => {
+    const s = setup({ guards: { run: { dev: { api_calls: 100, tasks_created: 2 } }, stop_after_refusals: 3 } });
+    try {
+      expect(s.call('createTask')).toBeNull();
+      expect(s.call('createTask')).toBeNull();
+      expect(s.call('createTask')?.details).toMatchObject({ paused: true }); // 1st refusal: the hold
+      expect(s.call('createTask')?.details).toMatchObject({ paused: true }); // 2nd
+      expect(s.call('listTasks')).toBeNull(); // other calls go on and keep the streak
+      expect(s.call('createTask')?.details).toMatchObject({ stopped: true, refused: 3 }); // 3rd: a loop
+      await s.flush();
+      expect(s.stops).toEqual([
+        {
+          run: s.run.id,
+          why: '3 refused calls in a row past the tasks_created guard (limit 2, guards.stop_after_refusals)',
+        },
+      ]);
+    } finally {
+      s.close();
+    }
+  });
 });

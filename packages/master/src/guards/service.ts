@@ -311,13 +311,18 @@ export class GuardService {
     const held = run.stamps?.guard_hold;
     if (held && (held.guard === 'api_calls' || (add[held.guard] ?? 0) > 0)) {
       // Paused at a guard (VM-1763): calls of that kind wait for the decision.
-      if (held.guard !== 'api_calls') c.counts.api_calls += 1;
+      if (held.guard !== 'api_calls') {
+        c.counts.api_calls += 1;
+        this.refusalLoop(run, held.guard, held.limit, c, guards);
+      }
       throw this.pausedError(held);
     }
     const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);
     if (over && this.canPause(run, over, guards, c)) {
       if (over !== 'api_calls') c.counts.api_calls += 1;
-      throw this.pausedError(this.pause(run, over, limits[over], c, guards));
+      const hold = this.pause(run, over, limits[over], c, guards);
+      if (over !== 'api_calls') this.refusalLoop(run, over, limits[over], c, guards);
+      throw this.pausedError(hold);
     }
     if (over === 'api_calls') {
       // A real runaway: the first excess stops the run.
@@ -369,6 +374,26 @@ export class GuardService {
     }
     for (const k of GUARD_KINDS) c.counts[k] += add[k] ?? 0;
     if (GUARD_KINDS.some((k) => k !== 'api_calls' && (add[k] ?? 0) > 0)) c.streak = 0;
+  }
+
+  /**
+   * A creating call refused while the run is paused at that guard (VM-1951): it counts towards
+   * `guards.stop_after_refusals` like any refused creating call, so a session that keeps calling during the hold (one
+   * that takes no live input, never reads the pause) is still stopped as a loop. Throws the stop's 429.
+   */
+  private refusalLoop(run: Run, guard: CreatingGuard, limit: number, c: RunCounters, guards: GuardConfig): void {
+    c.refused[guard] = (c.refused[guard] ?? 0) + 1;
+    c.streak += 1;
+    const stopAfter = guards.stop_after_refusals;
+    if (stopAfter === null || c.streak < stopAfter || c.tripped) return;
+    c.tripped = true;
+    this.trip(run.id, run.project_id, guard, limit, c, c.streak);
+    throw new HttpError(
+      429,
+      'guard_exceeded',
+      `run guard ${guard} exceeded (limit ${limit}); ${c.streak} refused calls in a row stopped the run`,
+      { guard, limit, count: c.counts[guard], refused: c.refused[guard], stopped: true },
+    );
   }
 
   /** What a run should do after a refused creating call (VM-1309). */

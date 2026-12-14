@@ -150,7 +150,9 @@ describe('RunService.softStop', () => {
 describe('guard stops are soft (VM-1656)', () => {
   it('the api_calls trip steers the run, still refuses creating calls, lets a few plain calls pass, then stops hard', async () => {
     mdb.repos.projects.update(project.id, { config_overrides: { guards: { run: { research: { api_calls: 3 } } } } });
-    const run = running();
+    // A first hit pauses the run (VM-1763); a guard decided once (here: raised 2 → 3) trips at once (VM-1951).
+    const decided = { guard: 'api_calls', decision: 'raise', from: 2, to: 3, by: 'controller', reason: 'r', at: 'x' };
+    const run = running('research', { stamps: { guard_decisions: [decided] } });
     const secret = tokens.create({ scope: `run:${run.id}` }).secret;
     for (let i = 0; i < 3; i++) expect((await call('GET', '/projects/alpha/tasks', secret)).status).toBe(200);
     const trip = await call('GET', '/projects/alpha/tasks', secret);
