@@ -51,6 +51,11 @@ export interface TerminalServiceDeps {
    * cannot be revealed is left out.
    */
   nodeSecretEnv?: (vars: { name: string; secret: string }[], projectId: string) => Record<string, string>;
+  /**
+   * The provider a project's dev runs get (VM-1906: the first serviceable account by priority, VM-1728;
+   * AccountService.providerFor): its endpoints join a terminal's egress like the project's dev runs. Default `claude`.
+   */
+  devProvider?: (projectId: string) => Provider;
   /** Auth env of a vault-backed account for a project (task 496; AccountService.sessionEnv). */
   accountEnv?: (accountId: string, projectId: string) => Record<string, string>;
   nodes: Pick<NodeService, 'terminal' | 'connectedNodes' | 'protocolOf' | 'tunnel'>;
@@ -420,14 +425,15 @@ export class TerminalService {
       project: (project?.config_overrides ?? {}) as ConfigOverrides,
     }).config;
     const configured = config.network.dev;
+    const provider = this.deps.devProvider?.(projectId) ?? 'claude';
     if (workspace && config.terminal.network === 'full') {
-      return { policy: 'full', allow: [...configured.allow], provider: config.modes.dev.provider };
+      return { policy: 'full', allow: [...configured.allow], provider };
     }
     const policy =
       config.prompt_builder.dev.forbid.includes('network') && configured.policy === 'full'
         ? 'allowlist'
         : configured.policy;
-    return { policy, allow: [...configured.allow], provider: config.modes.dev.provider };
+    return { policy, allow: [...configured.allow], provider };
   }
 
   /**

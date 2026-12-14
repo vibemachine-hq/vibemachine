@@ -127,7 +127,7 @@ export class SettingsArchiver {
     const incoming = withoutDanger(archive.config);
     const merged = deepMerge(before, incoming);
     const config = configChanges(before, merged);
-    // Applied last: it may name the integrations created below (`limits.account_order`, notification channels).
+    // Applied last: it may name the integrations created below (notification channels).
 
     const projectIds = new Map(repos.projects.list().map((p) => [p.slug, p.id]));
     const existing = new Set(this.opts.integrations.list().map((i) => i.name.toLowerCase()));

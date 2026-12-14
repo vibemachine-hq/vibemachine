@@ -62,7 +62,7 @@ describe('sleeping sessions wake (VM-958)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -109,7 +109,7 @@ describe('sleeping sessions wake (VM-958)', () => {
   it('an owner message resumes a sleeping controller', { timeout: 120_000 }, async () => {
     world = await createWorld({
       providers: ['claude'],
-      config: { modes: { dev: CLAUDE }, controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } },
+      config: { modes: { dev: CLAUDE }, controller: { model: 'claude-haiku-5-5', effort: 'low' } },
     });
     const w = world;
     w.byMode.controller = JSON.stringify({ turns: [{ steps: ['Hello.'] }, { steps: ['Got: {{prompt}}'] }] });

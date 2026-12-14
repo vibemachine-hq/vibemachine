@@ -41,17 +41,14 @@ export function configKeysAt(path: string, shape: ConfigShape = CONFIG_SHAPE): s
 export const CONFIG_SHAPE: ConfigShape = {
   "modes": {
     "dev": {
-      "provider": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "test": {
-      "provider": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     },
     "merge": {
-      "provider": true,
       "max_run_minutes": true,
       "finish_timeout_minutes": true
     }
@@ -137,9 +134,6 @@ export const CONFIG_SHAPE: ConfigShape = {
       "variants": true
     }
   },
-  "controller": {
-    "provider": true
-  },
   "context_limits": {
     "dev": {
       "warn": true,
@@ -201,18 +195,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "wait": {
       "max_hours": true,
       "then": true
-    },
-    "account_order": true,
-    "account_strategy": true,
-    "accounts": {
-      "dev": true,
-      "test": true,
-      "merge": true,
-      "controller": true,
-      "chat": true,
-      "global_controller": true
-    },
-    "reserved_accounts": true
+    }
   },
   "budget": {
     "daily_usd": true,

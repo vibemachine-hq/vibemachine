@@ -173,10 +173,10 @@ describe('controller chat (task 406)', () => {
   });
 
   it("before the first message: the next session's model chip, the hint before the scope, unbroken inline code (VM-708)", () => {
+    // The provider follows the account (VM-1906): the claude cell unless the caller knows the session's provider.
     expect(
       controllerModel({
         effective: {
-          controller: { provider: 'claude' },
           models: { controller: { claude: { model: 'claude-opus-5-5', effort: 'medium' }, codex: { model: 'gpt-y' } } },
         },
       }),
@@ -185,20 +185,14 @@ describe('controller chat (task 406)', () => {
       model: 'claude-opus-5-5',
       effort: 'medium',
     });
-    expect(
-      controllerModel({
-        effective: { controller: { provider: 'codex' }, models: { controller: { codex: { model: 'gpt-x' } } } },
-      }),
-    ).toEqual({
+    expect(controllerModel({ effective: { models: { controller: { codex: { model: 'gpt-x' } } } } }, 'codex')).toEqual({
       provider: 'codex',
       model: 'gpt-x',
       effort: null,
     });
     expect(controllerModel(undefined)).toBeUndefined();
     expect(controllerModel({ effective: {} })).toBeUndefined();
-    expect(
-      controllerModel({ effective: { controller: { provider: 'codex' }, models: { controller: {} } } }),
-    ).toBeUndefined();
+    expect(controllerModel({ effective: { models: { controller: {} } } }, 'codex')).toBeUndefined();
     const c = new QueryClient();
     c.setQueryData(['controller', 'p'], null);
     const html = renderToString(

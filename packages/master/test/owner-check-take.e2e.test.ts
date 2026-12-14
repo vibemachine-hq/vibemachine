@@ -54,7 +54,7 @@ describe('owner checks taken by the global controller in danger mode (VM-460)', 
       w.db.repos.config.put({
         ...global,
         modes: { dev: profile, test: profile, merge: profile },
-        controller: { provider: 'codex', model: 'mock', effort: 'low' },
+        controller: { model: 'mock', effort: 'low' },
         resources: { mem_limit_mb: 512, cpus: 1, pids: 128 },
       } as never);
 

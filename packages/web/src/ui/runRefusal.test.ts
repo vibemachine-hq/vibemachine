@@ -1,0 +1,58 @@
+// Run start refusals in plain words (VM-1850): what is wrong, what to do and where.
+import { describe, expect, it } from 'vitest';
+import { plainRefusal } from './runRefusal.js';
+
+describe('plainRefusal (VM-1850)', () => {
+  const nope = (why: string) => `no node can take the run: pi: ${why}`;
+
+  it('no account for the mode: add a Claude or Codex account, on the Accounts page', () => {
+    expect(plainRefusal(nope('no usable claude account (no claude account for dev runs)'))).toEqual({
+      text: 'No AI account can take dev runs yet. Add a Claude or Codex account (a subscription sign-in or an API key); runs use whichever provider has one.',
+      fix: { href: '/integrations/ai', label: 'Open Accounts' },
+    });
+    expect(
+      plainRefusal(
+        nope('no usable codex account (no codex account for test runs (the others are reserved for other modes))'),
+      )?.text,
+    ).toBe(
+      'Every Codex account is reserved for other kinds of runs, so test runs have none. Allow one for test runs, or add another account.',
+    );
+  });
+
+  it('an account switched off, without a login, at its limit or not signed in on the node', () => {
+    expect(plainRefusal(nope('no usable claude account (claude-main disabled)'))?.text).toBe(
+      'The Claude account claude-main is switched off. Switch it on, or add another account.',
+    );
+    expect(plainRefusal(nope('no usable codex account (codex-a invalid)'))?.text).toMatch(
+      /^The Codex account codex-a needs a new sign-in/,
+    );
+    expect(
+      plainRefusal(
+        nope(
+          'no usable claude account (dev runs use only c1 (limits.accounts.dev): c1 limited until 2026-12-14T09:00:00.000Z)',
+        ),
+      )?.text,
+    ).toMatch(
+      /^The Claude account c1 reached its usage limit until .+\. Runs start again then, or add a Codex account/,
+    );
+    expect(plainRefusal(nope('no usable claude account (c1 not usable on this node or project)'))?.text).toBe(
+      'The Claude account c1 is not signed in on pi or not allowed for this project. Sign it in on that node, or allow the project.',
+    );
+  });
+
+  it('no node joined or connected: the Nodes page', () => {
+    expect(plainRefusal('no nodes have joined this master')).toEqual({
+      text: 'No machine has joined yet: add a node so runs have somewhere to run.',
+      fix: { href: '/nodes', label: 'Open Nodes' },
+    });
+    expect(plainRefusal('no node can take the run: pi: not connected; deck: not connected')?.text).toBe(
+      'No node is connected (pi, deck): start the node or check it on the Nodes page.',
+    );
+  });
+
+  it('anything else stays as it is (null)', () => {
+    expect(plainRefusal(null)).toBeNull();
+    expect(plainRefusal('task VM-1 waits: account c (task VM-1 run profile) cannot take the run')).toBeNull();
+    expect(plainRefusal(nope('memory: needs 4096 MB, 1024 MB free'))).toBeNull();
+  });
+});

@@ -126,7 +126,7 @@ describe.skipIf(!enabled)('a dev run in real Docker with the mock Codex CLI (tas
     const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
     db.repos.projects.update(project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'mock', effort: 'low', max_run_minutes: 5 } },
+        modes: { dev: { model: 'mock', effort: 'low', max_run_minutes: 5 } },
         resources: { mem_limit_mb: 1024, cpus: 1, pids: 256 },
       },
     } as never);

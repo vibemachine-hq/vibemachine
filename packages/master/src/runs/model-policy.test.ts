@@ -1,20 +1,23 @@
 // Model policy (SPEC §17.23, task 175): table-driven rules, override, limit fallback, and the stamped reason.
 import { DEFAULT_CONFIG, type Config, type Provider, type Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { chatModel, chooseModel, variantModel, type ModelPolicyInput } from './model-policy.js';
+import { chatModel, chooseModel, variantModel, type ModelPolicyInput, type ProfileInput } from './model-policy.js';
 
 type T = Pick<Task, 'type' | 'labels' | 'attempts' | 'model_override'> & Partial<Pick<Task, 'size'>>;
 const task = (t: Partial<T> = {}): T => ({ type: 'feature', labels: [], attempts: 0, model_override: {}, ...t });
 const withConfig = (patch: Partial<Config>): Config => ({ ...DEFAULT_CONFIG, ...patch });
-/** Dev runs on `provider` with `model` in its cell of the model table (VM-1675); the other cells are the defaults. */
+/** `model` in the dev cell of `provider` of the model table (VM-1675); the other cells are the defaults. */
 const withCell = (provider: Provider, model: string): Config =>
   withConfig({
-    modes: { ...DEFAULT_CONFIG.modes, dev: { ...DEFAULT_CONFIG.modes.dev, provider } },
     models: {
       ...DEFAULT_CONFIG.models,
       dev: { ...DEFAULT_CONFIG.models.dev, [provider]: { ...DEFAULT_CONFIG.models.dev[provider], model } },
     },
   });
+
+/** {@link chooseModel} with the account order's provider (VM-1906) claude unless the input names one. */
+const choose = (i: Omit<ModelPolicyInput, 'provider'> & { provider?: Provider }) =>
+  chooseModel({ provider: 'claude', ...i });
 
 describe('chooseModel (task 175)', () => {
   const cases: [
@@ -73,7 +76,7 @@ describe('chooseModel (task 175)', () => {
     ],
   ];
   it.each(cases)('%s', (_name, input, expected) => {
-    const c = chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, ...input });
+    const c = choose({ mode: 'dev', config: DEFAULT_CONFIG, ...input });
     const { reason, ...rest } = expected;
     expect(c).toMatchObject(rest);
     if (reason instanceof RegExp) expect(c.reason).toMatch(reason);
@@ -81,7 +84,7 @@ describe('chooseModel (task 175)', () => {
   });
 
   it('names the deciding rule with its conditions and change; an override or the profile names none (VM-1674)', () => {
-    const small = chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, task: task({ size: 'S' }) });
+    const small = choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task({ size: 'S' }) });
     const at = DEFAULT_CONFIG.model_policy.rules.findIndex((r) => r.reason === 'size S: cheaper model') + 1;
     expect(small.rule).toBe(`rule ${at}: modes dev · sizes S · providers claude → model claude-sonnet-5-5`);
     const budget = withConfig({
@@ -90,18 +93,18 @@ describe('chooseModel (task 175)', () => {
         rules: [{ when: { min_budget_pct: 80, min_attempts: 1 }, set: { effort: 'low' }, reason: 'budget' }],
       },
     });
-    expect(chooseModel({ mode: 'dev', config: budget, task: task({ attempts: 1 }), budgetPct: 90 }).rule).toBe(
+    expect(choose({ mode: 'dev', config: budget, task: task({ attempts: 1 }), budgetPct: 90 }).rule).toBe(
       'rule 1: ≥ 80 % of the daily budget · attempts ≥ 1 → effort low',
     );
-    expect(chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, task: task() }).rule).toBeUndefined();
+    expect(choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task() }).rule).toBeUndefined();
     const override = { size: 'S' as const, model_override: { dev: 'claude-haiku-5-5' } };
-    expect(chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, task: task(override) }).rule).toBeUndefined();
+    expect(choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task(override) }).rule).toBeUndefined();
   });
 
   it("near the limit: falls back to the other provider's cell per limits.on_limit, only when it is usable", () => {
     const usable = (ok: Provider[]) => (p: Provider) => ok.includes(p);
     const fallback = withConfig({ limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' } });
-    expect(chooseModel({ mode: 'dev', config: fallback, task: task(), usable: usable(['codex']) })).toEqual({
+    expect(choose({ mode: 'dev', config: fallback, task: task(), usable: usable(['codex']) })).toEqual({
       provider: 'codex',
       model: 'gpt-6-luna',
       effort: 'medium',
@@ -115,24 +118,23 @@ describe('chooseModel (task 175)', () => {
         test: { ...DEFAULT_CONFIG.models.test, codex: { model: 'gpt-6', effort: 'low' } },
       },
     });
-    expect(chooseModel({ mode: 'test', config: test, usable: usable(['codex']) })).toMatchObject({
+    expect(choose({ mode: 'test', config: test, usable: usable(['codex']) })).toMatchObject({
       provider: 'codex',
       model: 'gpt-6',
       effort: 'low',
     });
     // Fallback unusable too, or the policy waits/asks: unchanged.
-    expect(chooseModel({ mode: 'dev', config: fallback, usable: usable([]) }).provider).toBe('claude');
-    expect(chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, usable: usable(['codex']) }).provider).toBe('claude');
-    expect(chooseModel({ mode: 'dev', config: fallback, usable: usable(['claude', 'codex']) }).provider).toBe('claude');
+    expect(choose({ mode: 'dev', config: fallback, usable: usable([]) }).provider).toBe('claude');
+    expect(choose({ mode: 'dev', config: DEFAULT_CONFIG, usable: usable(['codex']) }).provider).toBe('claude');
+    expect(choose({ mode: 'dev', config: fallback, usable: usable(['claude', 'codex']) }).provider).toBe('claude');
     // The owner allowed the fallback (wait exceeded): the same cell.
     expect(
-      chooseModel({ mode: 'dev', config: DEFAULT_CONFIG, usable: usable(['codex']), fallbackAllowed: () => true }),
+      choose({ mode: 'dev', config: DEFAULT_CONFIG, usable: usable(['codex']), fallbackAllowed: () => true }),
     ).toMatchObject({ provider: 'codex', model: 'gpt-6-luna' });
   });
 
-  it('controller sessions and chats use their own rows; the controller its own provider (VM-1675)', () => {
+  it('controller sessions and chats use their own rows and the provider of their account (VM-1675, VM-1906)', () => {
     const config = withConfig({
-      controller: { provider: 'codex' },
       models: {
         ...DEFAULT_CONFIG.models,
         controller: {
@@ -142,13 +144,13 @@ describe('chooseModel (task 175)', () => {
         chat: { claude: { model: 'claude-haiku-5-5', effort: 'low' }, codex: { model: 'gpt-6', effort: 'low' } },
       },
     });
-    expect(chooseModel({ mode: 'dev', session: 'controller', config })).toEqual({
+    expect(choose({ mode: 'dev', session: 'controller', provider: 'codex', config })).toEqual({
       provider: 'codex',
       model: 'gpt-6',
       effort: 'high',
       reason: 'model table (controller, codex)',
     });
-    expect(chooseModel({ mode: 'dev', session: 'chat', config })).toMatchObject({
+    expect(choose({ mode: 'dev', session: 'chat', config })).toMatchObject({
       provider: 'claude',
       model: 'claude-haiku-5-5',
       reason: 'model table (chat, claude)',
@@ -171,7 +173,7 @@ describe('chooseModel (task 175)', () => {
         rules: [{ when: { labels: ['codex'] }, set: { provider: 'codex' }, reason: 'labelled for codex' }],
       },
     });
-    expect(chooseModel({ mode: 'dev', config, task: task({ labels: ['codex'] }) })).toEqual({
+    expect(choose({ mode: 'dev', config, task: task({ labels: ['codex'] }) })).toEqual({
       provider: 'codex',
       model: 'gpt-6-luna',
       effort: 'medium',
@@ -180,7 +182,7 @@ describe('chooseModel (task 175)', () => {
     });
     // A codex project: claude-only default rules do not touch it.
     const codex = withCell('codex', 'gpt-6');
-    expect(chooseModel({ mode: 'dev', config: codex, task: task({ type: 'chore' }) })).toMatchObject({
+    expect(choose({ mode: 'dev', provider: 'codex', config: codex, task: task({ type: 'chore' }) })).toMatchObject({
       provider: 'codex',
       model: 'gpt-6',
       reason: 'model table (dev, codex)',
@@ -189,20 +191,191 @@ describe('chooseModel (task 175)', () => {
 
   it("a model of another provider is replaced by the provider's own cell (task 317)", () => {
     const only = withCell;
-    const c = chooseModel({ mode: 'dev', config: only('codex', 'claude-opus-5-5'), task: task() });
+    const c = choose({ mode: 'dev', provider: 'codex', config: only('codex', 'claude-opus-5-5'), task: task() });
     expect(c).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
     expect(c.reason).toMatch(/claude-opus-5-5 is a claude model: codex uses the default of models\.dev\.codex/);
     // An explicit codex model or an unknown custom model is kept.
-    expect(chooseModel({ mode: 'dev', config: only('codex', 'gpt-6'), task: task() }).model).toBe('gpt-6');
-    expect(chooseModel({ mode: 'dev', config: only('codex', 'my-local-model'), task: task() }).model).toBe(
-      'my-local-model',
+    expect(choose({ mode: 'dev', provider: 'codex', config: only('codex', 'gpt-6'), task: task() }).model).toBe(
+      'gpt-6',
     );
-    // The other way round, and for a task override of the wrong provider.
-    expect(chooseModel({ mode: 'test', config: withConfig({}), task: task() }).model).toBe('claude-sonnet-5-5');
-    expect(chooseModel({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-opus-5-5');
     expect(
-      chooseModel({ mode: 'dev', config: only('codex', 'gpt-6'), task: task({ model_override: { dev: 'opus' } }) })
-        .model,
+      choose({ mode: 'dev', provider: 'codex', config: only('codex', 'my-local-model'), task: task() }).model,
+    ).toBe('my-local-model');
+    // The other way round, and for a task override of the wrong provider.
+    expect(choose({ mode: 'test', config: withConfig({}), task: task() }).model).toBe('claude-sonnet-5-5');
+    expect(choose({ mode: 'dev', config: only('claude', 'gpt-6'), task: task() }).model).toBe('claude-opus-5-5');
+    expect(
+      choose({
+        mode: 'dev',
+        provider: 'codex',
+        config: only('codex', 'gpt-6'),
+        task: task({ model_override: { dev: 'opus' } }),
+      }).model,
     ).toBe('gpt-6');
+  });
+});
+
+describe('chooseModel with a run profile (VM-1911): task > lane > rules > cell, pinned accounts', () => {
+  const profile = (
+    p: Partial<ProfileInput['profile']>,
+    opts: Partial<Omit<ProfileInput, 'profile'>> = {},
+  ): ProfileInput => ({
+    source: 'task',
+    key: 'VM-12',
+    provider: null,
+    account: null,
+    ...opts,
+    profile: { allow_fallback: false, ...p },
+  });
+  const usableOn =
+    (providers: Provider[], accounts: string[] = []) =>
+    (p: Provider, account?: string) =>
+      providers.includes(p) && (account === undefined || accounts.includes(account));
+
+  it('the profile sets only the fields it names, over the rule; the rule line stays while one of its changes does', () => {
+    const c = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ size: 'S' }),
+      profile: profile({ effort: 'max' }),
+    });
+    expect(c).toMatchObject({ provider: 'claude', model: 'claude-sonnet-5-5', effort: 'max' });
+    expect(c.profile).toBe('task VM-12 run profile: effort max');
+    expect(c.reason).toMatch(/^task VM-12 run profile: effort max; under it: size S: cheaper model/);
+    expect(c.rule).toMatch(/sizes S/);
+    const both = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ size: 'S' }),
+      profile: profile({ model: 'claude-haiku-5-5', effort: 'low' }),
+    });
+    expect(both).toMatchObject({ model: 'claude-haiku-5-5', effort: 'low' });
+    expect(both.rule).toBeUndefined();
+  });
+
+  it('precedence: task profile > task model_override > lane profile > lane model > rules > cell', () => {
+    const lane = profile({ model: 'claude-sonnet-5-5', effort: 'high' }, { source: 'lane', key: 'UI' });
+    // Lane profile over the lane model and the cell.
+    const l = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      laneModel: { model: 'claude-haiku-5-5', lane: 'UI' },
+      profile: lane,
+    });
+    expect(l).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      effort: 'high',
+      profile: 'lane UI run profile: model claude-sonnet-5-5, effort high',
+    });
+    // A task's model_override wins over the lane profile's model; the lane's effort stays.
+    const o = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ model_override: { dev: 'claude-haiku-5-5' } }),
+      profile: lane,
+    });
+    expect(o).toMatchObject({ model: 'claude-haiku-5-5', effort: 'high' });
+    // The task's own profile wins over its model_override.
+    const t = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task({ model_override: { dev: 'claude-haiku-5-5' } }),
+      profile: profile({ model: 'claude-opus-5-5' }),
+    });
+    expect(t).toMatchObject({ model: 'claude-opus-5-5', effort: 'medium' });
+    expect(t.reason).toMatch(/^task VM-12 run profile: model claude-opus-5-5; under it: task model_override/);
+  });
+
+  it('a pinned account picks its provider and is placed there; a rule does not switch a pinned provider', () => {
+    const rules = withConfig({
+      model_policy: {
+        ...DEFAULT_CONFIG.model_policy,
+        rules: [{ when: {}, set: { provider: 'claude' }, reason: 'claude always' }],
+      },
+    });
+    const c = choose({
+      mode: 'dev',
+      config: rules,
+      task: task(),
+      profile: profile({ account: 'codex-b' }, { provider: 'codex', account: 'codex-b' }),
+      usable: usableOn(['claude', 'codex'], ['codex-b']),
+    });
+    expect(c).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', account: 'codex-b' });
+    expect(c.waiting).toBeUndefined();
+    expect(c.profile).toBe('task VM-12 run profile: account codex-b');
+  });
+
+  it('a limited or invalid pinned account: the run waits, also with limits.on_limit fallback', () => {
+    const fallback = withConfig({ limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' } });
+    const c = choose({
+      mode: 'dev',
+      config: fallback,
+      task: task(),
+      profile: profile({ account: 'claude-b' }, { provider: 'claude', account: 'claude-b' }),
+      // claude-a and codex could take it, claude-b cannot.
+      usable: usableOn(['claude', 'codex'], ['claude-a']),
+    });
+    expect(c).toMatchObject({ provider: 'claude', account: 'claude-b' });
+    expect(c.waiting).toBe(
+      'account claude-b (task VM-12 run profile) cannot take the run and the profile allows no fallback',
+    );
+    // A pinned provider (`provider:codex`) without a usable codex account waits too.
+    const p = choose({
+      mode: 'dev',
+      config: fallback,
+      task: task(),
+      profile: profile({ account: 'provider:codex' }, { provider: 'codex' }),
+      usable: usableOn(['claude']),
+    });
+    expect(p.provider).toBe('codex');
+    expect(p.account).toBeUndefined();
+    expect(p.waiting).toMatch(/^any codex account \(task VM-12 run profile\) cannot take the run/);
+  });
+
+  it('allow_fallback: another account of the provider first, then the other provider', () => {
+    const pin = profile(
+      { account: 'claude-b', effort: 'max', allow_fallback: true },
+      { provider: 'claude', account: 'claude-b' },
+    );
+    const same = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: pin,
+      usable: usableOn(['claude', 'codex'], ['claude-a']),
+    });
+    expect(same).toMatchObject({ provider: 'claude', effort: 'max' });
+    expect(same.account).toBeUndefined();
+    expect(same.waiting).toBeUndefined();
+    expect(same.reason).toMatch(/account claude-b cannot take the run: another claude account \(allow_fallback\)$/);
+    const other = choose({
+      mode: 'dev',
+      config: DEFAULT_CONFIG,
+      task: task(),
+      profile: pin,
+      usable: usableOn(['codex']),
+    });
+    expect(other).toMatchObject({ provider: 'codex', model: 'gpt-6-luna', effort: 'medium' });
+    expect(other.reason).toBe(
+      'account claude-b cannot take the run: fallback to codex, models.dev.codex (task VM-12 run profile allows a fallback)',
+    );
+    // Nothing usable: unchanged, placement refuses with its own reasons.
+    const none = choose({ mode: 'dev', config: DEFAULT_CONFIG, task: task(), profile: pin, usable: usableOn([]) });
+    expect(none).toMatchObject({ provider: 'claude' });
+    expect(none.waiting).toBeUndefined();
+  });
+
+  it('a profile without a pin (effort only) keeps the limit policy of limits.on_limit', () => {
+    const fallback = withConfig({ limits: { ...DEFAULT_CONFIG.limits, on_limit: 'fallback' } });
+    const c = choose({
+      mode: 'dev',
+      config: fallback,
+      task: task(),
+      profile: profile({ effort: 'max' }),
+      usable: usableOn(['codex']),
+    });
+    expect(c.provider).toBe('codex');
+    expect(c.waiting).toBeUndefined();
   });
 });

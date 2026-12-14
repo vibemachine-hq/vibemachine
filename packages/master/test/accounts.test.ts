@@ -215,51 +215,43 @@ describe('/accounts', () => {
   });
 });
 
-describe('limits.account_order names existing accounts only (task VM-120)', () => {
-  const order = async (url = '/config') =>
-    (await call<{ effective: { limits: { account_order: string[] } } }>('GET', `${url}?effective=1`)).body.effective
-      .limits.account_order;
-
-  it('fresh install: empty; the first account is added; unknown names are refused with 400; delete cleans up', async () => {
-    expect(await order()).toEqual([]);
+describe('account choice from account priority only (VM-1728)', () => {
+  it('the retired account keys are taken out of a patch with a note each; accounts never touch the config', async () => {
     expect(
       (await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' })).status,
     ).toBe(201);
-    expect(
-      (await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' })).status,
-    ).toBe(201);
-    expect(await order()).toEqual(['claude-pi']);
-    const bad = await call<{ error: { code: string; message: string; details?: { unknown?: unknown } } }>(
+    expect(mdb.repos.config.get()).toBeUndefined();
+    const patched = await call<{ deprecated?: { key: string; note: string }[]; data: Record<string, unknown> }>(
       'PATCH',
       '/config',
-      { limits: { account_order: ['codex-pi', 'claude-main', 'codex-main'] } },
+      {
+        limits: {
+          on_limit: 'ask',
+          account_order: ['claude-pi'],
+          account_strategy: 'order',
+          accounts: { merge: ['ghost'] },
+          reserved_accounts: ['claude-pi'],
+        },
+      },
     );
-    expect(bad.status).toBe(400);
-    expect(JSON.stringify(bad.body)).toContain('unknown_reference');
-    expect(JSON.stringify(bad.body)).toContain('claude-main, codex-main');
-    const badProject = await call('PATCH', '/projects/alpha/config', { limits: { account_order: ['ghost'] } });
-    expect(badProject.status).toBe(400);
-    expect((await call('PATCH', '/config', { limits: { account_order: ['codex-pi', 'claude-pi'] } })).status).toBe(200);
-    expect((await call('PATCH', '/projects/alpha/config', { limits: { account_order: ['claude-pi'] } })).status).toBe(
-      200,
-    );
-    // Other settings still save while nothing names an account.
-    expect((await call('PATCH', '/config', { budget: { daily_usd: 5 } })).status).toBe(200);
+    expect(patched.status).toBe(200);
+    expect(patched.body.deprecated?.map((d) => d.key)).toEqual([
+      'limits.account_order',
+      'limits.account_strategy',
+      'limits.accounts.merge',
+      'limits.reserved_accounts',
+    ]);
+    expect(patched.body.data).toEqual({ limits: { on_limit: 'ask' } });
+    const effective = await call<{ effective: { limits: Record<string, unknown> } }>('GET', '/config?effective=1');
+    expect(Object.keys(effective.body.effective.limits).sort()).toEqual(['on_limit', 'wait']);
+    // Project layers too.
+    const project = await call<{ deprecated?: { key: string }[] }>('PATCH', '/projects/alpha/config', {
+      limits: { accounts: { test: ['claude-pi'] } },
+    });
+    expect(project.status).toBe(200);
+    expect(project.body.deprecated?.map((d) => d.key)).toEqual(['limits.accounts.test']);
     expect((await call('DELETE', '/accounts/claude-pi')).status).toBe(200);
-    expect(await order()).toEqual(['codex-pi']);
-    expect(await order('/projects/alpha/config')).toEqual([]);
-  });
-
-  it('stale names already stored do not block an edit that keeps or removes them; new ones are refused', async () => {
-    await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' });
-    // Written before VM-120 (or by a history revert): two names no account answers to.
-    mdb.repos.config.put({ limits: { account_order: ['claude-pi', 'old-a', 'old-b'] } });
-    expect((await call('PATCH', '/config', { limits: { account_order: ['claude-pi', 'old-a'] } })).status).toBe(200);
-    expect((await call('PATCH', '/config', { limits: { account_order: ['old-a', 'claude-pi'] } })).status).toBe(200);
-    const added = await call('PATCH', '/config', { limits: { account_order: ['old-a', 'claude-pi', 'new-ghost'] } });
-    expect(added.status).toBe(400);
-    expect(JSON.stringify(added.body)).toContain('new-ghost');
-    expect(JSON.stringify(added.body)).not.toContain('old-a,');
+    expect(mdb.repos.config.get()?.data).toEqual({ limits: { on_limit: 'ask' } });
   });
 
   it('a master whose start seeds the scheduler setting starts (the reference check is wired after accounts)', async () => {
@@ -270,46 +262,5 @@ describe('limits.account_order names existing accounts only (task VM-120)', () =
       tokens,
     });
     await seeded.close();
-  });
-});
-
-describe('accounts per role over the API (VM-503)', () => {
-  it('limits.accounts.<mode> and reserved_accounts: unknown names and accounts of another provider are refused', async () => {
-    await call('POST', '/accounts', { provider: 'claude', name: 'claude-pi', kind: 'subscription' });
-    await call('POST', '/accounts', { provider: 'codex', name: 'codex-pi', kind: 'subscription' });
-    const ghost = await call('PATCH', '/config', { limits: { accounts: { merge: ['ghost'] } } });
-    expect(ghost.status).toBe(400);
-    expect(JSON.stringify(ghost.body)).toContain('limits.accounts.merge: unknown account ghost');
-    expect((await call('PATCH', '/config', { limits: { reserved_accounts: ['ghost'] } })).status).toBe(400);
-    const wrong = await call('PATCH', '/config', { limits: { accounts: { merge: ['codex-pi'] } } });
-    expect(wrong.status).toBe(400);
-    expect(JSON.stringify(wrong.body)).toContain('codex-pi is a codex account, but merge runs use claude');
-    expect(JSON.stringify(wrong.body)).toContain('account_provider_mismatch');
-    const ok = await call<{ effective: { limits: { accounts: { merge: string[]; dev: string[] } } } }>(
-      'PATCH',
-      '/config',
-      { limits: { accounts: { merge: ['claude-pi'] }, reserved_accounts: ['claude-pi'] } },
-    );
-    expect(ok.status).toBe(200);
-    // The mode's provider cannot change under its list either; with the list switched along it saves.
-    const flip = await call('PATCH', '/config', { modes: { merge: { provider: 'codex' } } });
-    expect(flip.status).toBe(400);
-    expect(
-      (
-        await call('PATCH', '/config', {
-          modes: { merge: { provider: 'codex', model: 'gpt-5.5-codex' } },
-          limits: { accounts: { merge: ['codex-pi'] } },
-        })
-      ).status,
-    ).toBe(200);
-    // Project layers are checked the same way.
-    expect(
-      (await call('PATCH', '/projects/alpha/config', { limits: { accounts: { test: ['codex-pi'] } } })).status,
-    ).toBe(400);
-    const effective = await call<{ effective: { limits: { accounts: Record<string, string[]> } } }>(
-      'GET',
-      '/config?effective=1',
-    );
-    expect(effective.body.effective.limits.accounts).toMatchObject({ merge: ['codex-pi'], dev: [] });
   });
 });

@@ -1086,6 +1086,12 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
             {s?.model_reason ? (
               <Row label="Why this model">
                 <span className="block break-words">{s.model_reason}</span>
+                {/* The task's or lane's run profile (VM-1911): task > lane > rules > the model table's cell. */}
+                {s.model_profile ? (
+                  <span className="block break-words text-tx2" data-testid="model-profile">
+                    {s.model_profile}
+                  </span>
+                ) : null}
                 {/* The deciding rule (VM-1674): its conditions and change, as the settings list it. */}
                 {s.model_rule ? (
                   <span className="block font-mono text-[11px] break-words text-tx3" data-testid="model-rule">

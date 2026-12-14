@@ -733,7 +733,8 @@ parent_id, for_task_id (the asking task of a research task, VM-225), allow_tasks
 ids, may be cross-project), labels[], paths[] (repo-relative globs it will change, its footprint for automatic
 parallelism — VM-1643, §17.35), verification (text, optional: extra checks on top of the standard verification,
 VM-1746), mode (dev|test|any), requirements (placement constraints, devices),
-size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
+size (S|M|L, default M — VM-1659, §17.23), model_override (per mode, optional), run_profile (account/model/effort,
+optional — VM-1910, §17.23), owner_review (bool), attempts, max_attempts (default 3), handoff (text, latest),
 assumptions[] (text, to review), created_by, created_at, updated_at, started_at, done_at
 ```
 **Milestone of a new task (VM-340):** a task created without `milestone_id` inherits one — its parent's, else the
@@ -1602,18 +1603,20 @@ it never removes an entity's newest record, its current version, which revert an
 
 ```yaml
 modes:
-  dev:   { provider: claude, max_run_minutes: 120 }
-  test:  { provider: claude, max_run_minutes: 60 }
-  merge: { provider: claude, max_run_minutes: 30 }
+  dev:   { max_run_minutes: 120 }
+  test:  { max_run_minutes: 60 }
+  merge: { max_run_minutes: 30 }
 models:   # the model table (VM-1675, §17.23): per session mode and provider the model and effort; the only place they live
   dev:        { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   test:       { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   merge:      { claude: { model: claude-sonnet-5-5, effort: low },    codex: { model: gpt-6-luna, effort: medium } }
   controller: { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
   chat:       { claude: { model: claude-opus-5-5,   effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
-# the run's provider picks the column (modes.<mode>.provider, controller.provider; a chat may name its own); a layer
+# the run's provider picks the column: the provider of the account the run gets, the first serviceable account by
+#   priority (VM-1906, VM-1728; a chat may name its own); a layer
 #   may set one cell or one field of it; modes.<m>.model|effort, controller.model|effort, model_policy.providers and
-#   limits.fallback migrate into it with a notice (VM-1675)
+#   limits.fallback migrate into it with a notice (VM-1675); modes.<m>.provider and controller.provider are dropped
+#   with a notice (VM-1906)
 # research and design are task types of dev runs (VM-1839), not modes: no per-mode key has a research or design entry
 #   (VM-1840); their rules live in task_types (§6.2.1), dev runs of such tasks use every other dev setting
 task_types:
@@ -1626,7 +1629,6 @@ task_types:
 # derived from max_run_minutes (VM-1601, no settings): no new task in the last min(30, ⌊max_run_minutes/4⌋) minutes
 #   (task VM-84) and the time-left warning min(15, ⌊max_run_minutes/4⌋) minutes before the end (task VM-169):
 #   dev 120 → 30/15, test 60 → 15/15, merge 30 → 7/7, research/design 90 → 22/15
-controller: { provider: claude }   # its model and effort: models.controller.<provider> (VM-1675)
 context_limits:   # per session kind (VM-1679): tokens, or a share of the context window when ≤ 1; critical null = none
   dev: { warn: 300000, critical: 600000 }   # test and merge the same; research/design 400000/700000
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
@@ -1640,11 +1642,8 @@ sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/ch
 limits:
   on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
-  account_order: []                  # existing account names only; the first account added goes here (VM-120)
-  account_strategy: balanced         # order | balanced | pace: how a run picks among its usable accounts (VM-968)
-  accounts: { dev: [], test: [], merge: [], controller: [], chat: [], research: [], design: [], global_controller: [] }
-                                     # accounts per role (VM-503): names in order; [] = the common order
-  reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
+  # which account a run gets is the account's priority, then headroom (§9, VM-1728); account_order, account_strategy,
+  # accounts.<mode> and reserved_accounts migrate away with a notice
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the model table's cell for one run
   rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
@@ -1658,7 +1657,7 @@ resources:                       # per run; see 4.7.1 (requests reserve, limits 
   limits:   { cpus: null, memory_mb: null, pids: 4096, disk_gb: 20, gpu: null }   # null = node per-run max (VM-130); gpu: {count: 1, vendor: nvidia, vram_mb: 8000}
   requests: { cpus: 1, memory_mb: 2048, pids: 1024 }   # pids: VM-758 (a full gate peaked at 940)
 gpu: { enforce_vram: warn }
-# Per-mode groups (run_as, runtime, network, placement, guards.run, limits.accounts; per item kind
+# Per-mode groups (run_as, runtime, network, placement, guards.run; per item kind
 # inbox.auto_resolve_minutes without assumption, VM-1685) take a
 # `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
 # not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
@@ -1671,7 +1670,8 @@ host_root_setup: null                                # host runs: owner-only sys
 full_access: false                                  # owner-only full machine access: sudo/root for every run, nodes with runtime.allow_full_access only (§3.4, VM-36)
 docker_in_run: { enabled: false, mem_limit_mb: 2048 }   # sibling containers via socket proxy
 network:                         # §17.26 run network policy: full | allowlist | none
-  dev|test|merge: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # host, *.domain, IPv4, CIDR
+  default: { policy: full, allow: [registry.npmjs.org, pypi.org, github.com, …] }   # one policy + one list (VM-1738): host, *.domain, IPv4, CIDR
+  test: { policy: allowlist }    # dev|test|merge only where a mode differs (merged over the default key by key)
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], catalog: [ripgrep, fd, jq, …] }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile; pins and the agent policy are tools.pins / tools.agent_policy (VM-1732: packages.pins and packages.agent_policy migrate into them)
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: catalog, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins = the one pin list (VM-1732): a tool version e.g. { claude: "2.1.325" } or a nixpkgs commit per attribute e.g. { postgresql: <40-hex> }; agent_policy = the one agent policy (catalog | ask | allow); require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
@@ -1710,7 +1710,7 @@ the session modes `dev`, `test`, `merge`, `controller`, `chat`, each with exactl
 
 **References to entities (tasks VM-120, VM-124).** Settings that name entities are listed in one registry,
 `CONFIG_REFS` (`packages/shared/src/config/refs.ts`; a test fails when an account/secret/node/project control or a
-secret-setting path has no entry): `limits.account_order` (accounts), `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills),
+secret-setting path has no entry; account lists left it with VM-1728): `gate_hooks.*.secret` (vault secrets), `mcp.*` (MCP servers), `skills.*` (skills),
 `controllers.danger_repos` (project slugs, saved with a warning when unknown; VM-561).
 A config patch (global or project) that **adds** a name no entity answers to is refused with 400 `validation_failed`
 (`details: {reason: unknown_reference, unknown: {<path>: [names]}}`) — for secrets it is saved with a `warnings[]`
@@ -2115,7 +2115,7 @@ with a notice: `modes.<kind>.write_paths|max_tasks` (design also `approval|concu
 `task_types.<kind>`, `guards.run.<kind>` to `task_types.<kind>.guards`, a `modes.<kind>` provider/model/effort becomes a
 model rule for dev runs of that type (first in the layer's rules), a model rule's `when.modes` research/design becomes
 dev with that type, and every other research/design copy (`enabled`, `task_types`, `max_run_minutes`, `run_as`,
-`runtime`, `network`, `placement`, `limits.fallback`, `limits.accounts`, `context_limits`, `mcp`, `skills`,
+`runtime`, `network`, `placement`, `limits.fallback`, `context_limits`, `mcp`, `skills`,
 `vibem_mcp.tools`, `prompt_builder`) is dropped: dev runs use the dev value. A value already set under `task_types` in
 the same layer wins. Runs recorded as `research`/`design` read the dev settings (`configModeOf`). The rules:
 - **One kind per dev run.** A dev run's kind is its first task's (dev, research or design): `tasks/next` hands it only
@@ -2227,7 +2227,7 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
   for each ready variant no active run was started for (`{task}`) with the variant's provider/model/effort — the
   rest from the dev model choice for the design task when it is of the variant's provider, else
   the `models.dev.<provider>` cell (VM-1675) — and, when its `accounts` name accounts of the provider, only those (else
-  `limits.accounts.dev`), while `task_types.design.concurrency`
+  the provider's accounts by priority, VM-1728), while `task_types.design.concurrency`
   allows: in parallel, or one after another. A refused variant does not hold the others. A variant its design run sends to review makes no item of its own; when the last live variant is in review the design gets one `approval` item (gate `design`, title `Pick a design for <KEY>: …`) with a section per variant (provider/model/effort of its latest run, the cost of its runs, its folder, screenshots, handoff) and the options `pick:<name>` per variant, `changes` (all) and `changes:<name>`; it lives while every variant it shows is in review, and while it is open the variants are the reviewer's (no test run, not in the review queue). **Pick** → the other live variants are cancelled with the label `not-chosen` (their files stay on the merge branch, their screenshots on their subtasks), the picked one is done and the design itself done (also when it has acceptance of its own) with a handoff naming the variant; its dependants' dev runs get the variant's folder and screenshots as the approved design. **Request changes** → each variant concerned goes back to `ready` with the feedback and its own folder in the handoff, gets a new variant run, and a new item comes when all are in review again. With `approval: controller` the controller gets the pick commands; with `none` the pick is still the owner's (nothing to choose by). `tasks/next` gives a variant
   only to its own run and no design run takes a design still to be split (reasons `<KEY> is a design variant: only
   the run started for it takes it` / `<KEY> is drawn in variants: …`); the parent is a container while its variants
@@ -2462,8 +2462,8 @@ dev|test|merge] [--global]`.
   `session_kept`; the master keeps the run `idle` (its tasks stay with it, nothing is merged) with the reason `usage
   limit (…) — the session is kept and resumes after the reset or on another <provider> account`. Every minute
   (`LimitedSessions`) the master resumes such runs whose node is connected: on their own account once it is usable
-  again (the reset passed), else on the next usable account of the same provider on that node (the account strategy's
-  choice) **of the same login kind** — the run's `account_id` changes and the session moves without two accounts ever
+  again (the reset passed), else on the next usable account of the same provider on that node (the account
+  choice by priority, then headroom) **of the same login kind** — the run's `account_id` changes and the session moves without two accounts ever
   writing one session dir (§17.30): for node logins `run.start.resume_from_account {id, name}` makes the node copy the
   session's files (Claude `projects/<cwd>/<id>.jsonl` and `<id>/`, `todos/`, `file-history/`; Codex
   `sessions/…/rollout-…-<id>.jsonl`) from the old account's provider dir into the new one before the CLI resumes —
@@ -2481,46 +2481,37 @@ dev|test|merge] [--global]`.
 - Task 50 (`packages/master/src/accounts/limits.ts`): `wait` = the scheduler keeps retrying and placement finds no
   usable account until the reset; when the earliest reset of the provider's accounts is more than `wait.max_hours`
   away, `wait.then` applies (`fallback`: runs may use the other provider's cell of `models`, VM-1675; `ask`: as below). `ask` = one open
-  `limit` inbox item per project and provider (options `wait`, default, and `fallback`); answering `fallback` lets runs use the fallback provider until that reset. Accounts are tried in
-  `limits.account_order` (names), then priority, then name. **Account strategy (VM-968, VM-946):** among the
-  usable accounts of that pool, `limits.account_strategy` picks: `order` = the first one (spend one account before the
-  next); `balanced` (default) = the lowest expected utilization after the run, `max(u5h + share5h, u7d + share7d)` from
+  `limit` inbox item per project and provider (options `wait`, default, and `fallback`); answering `fallback` lets runs use the fallback provider until that reset. **Account choice (VM-1728, owner 2026-12-13; VM-968, VM-946):** the account's
+  `priority` (an integer on the account, lower first; Accounts page arrows or Edit › Priority, `vibem account set
+  --priority`) picks among the usable accounts of the run's provider: a run takes one of the best (lowest) usable
+  priority — the others are not considered while one of them is usable. Of several with that priority, the one with
+  the most headroom: the lowest expected utilization after the run, `max(u5h + share5h, u7d + share7d)` from
   the provider-reported 5 h / weekly windows (Codex `primary`/`secondary`; a window whose reset has passed counts 0,
   an account without reports 0); `share` = the run's expected cost (median of the last 20 ended runs of the project and
   mode that cost anything, else of the mode in any project) / the window's estimated capacity (our `usage_windows` cost
   / the provider's utilization, only from 10 % utilization and when our window lies in the provider's; an account
   without an estimate takes the median of the others — or, when plans are known (VM-970), the others' measured capacity per plan unit times its own plan ratio, and the nominal base capacity ($10 per 5 h, $100 per week) times the ratio while nothing is measured yet; ratios Claude Pro 1, Max 5x 5, Max 20x 20, ChatGPT Plus 1, Pro 6; a measured estimate below 1/5 of its reference — the median capacity per plan unit of the other measured accounts of the same provider times its plan ratio, without a plan the median of the others without one, without such peers the plan's nominal capacity — is discarded for the reference (VM-1163: a counter that lost usage or usage outside VibeMachine made a window look tiny and the account never picked), shown in the reason as `7d 42% +1% [capacity $5.10 discarded, $1100 of peers]`), so one run is a bigger step on a smaller plan and balancing
-  the percentages gives a bigger plan proportionally more work; `pace` = the lowest `u7d + share7d − elapsed share of
-  the weekly window` (furthest below its weekly pace), accounts at ≥ 80 % of their 5 h window after the others while
-  one has room. Scores within 0.01 tie and keep the order; API-key accounts (no windows) are not scored and follow the
-  subscriptions; a design variant's accounts are a pin (their order). A mode's list and reserved accounts narrow the
-  pool first; a session keeps the account of its run. The choice is stamped on the run (`stamps.account_reason`:
+  the percentages gives a bigger plan proportionally more work. Scores within 0.01 tie and keep the name order; API-key accounts (no windows) are not scored and follow the
+  subscriptions; a design variant's accounts are a pin (their order). Every mode uses the same pool: there are no
+  per-mode account lists or reserved accounts; a session keeps the account of its run. The choice is stamped on the
+  run (`stamps.account_reason`: `claude-b: the usable account of the best priority (0)`, or among equal priorities
   `claude-b by balanced: claude-b 0.34 (5h 3%, 7d 34%) · claude-a 0.60 (5h 60%, 7d 6%); run ≈ $1.20`), shown as
   "Account choice" in the run page's Setup card and, when several accounts were compared, as a `placement` log line.
-  The order names **existing accounts only** (task VM-120):
-  default `[]`; the first account added to an empty pool goes into the global order (later ones are not added);
-  deleting an account removes its name from the global and every project order — an order it empties stays empty and
-  a low-urgency `health` item (`account-order-empty:<layer>`) says so, resolved when an account enters the order
-  again; a config patch writing an unknown name there is refused with 400 `validation_failed` (`details: {reason:
-  unknown_reference, unknown: {<path>: [names]}}`; `config/refs.ts`, the check other entity references reuse, VM-124);
-  at start the master drops unknown names from stored orders
-  (`config.cleaned` event). **Accounts per role (VM-503):** `limits.accounts.<mode>` (`dev`, `test`, `merge`,
-  `research`, `design`, `controller`, `chat`, `global_controller` = the global controller's sessions) names accounts in
-  selection order; when it names accounts of the run's provider, runs of that mode use **only** those, in that order
-  (e.g. design on its own account; a Codex account for one role with `modes.<mode>.provider: codex`). An empty list
-  (default) = the common order above **without reserved accounts**: `limits.reserved_accounts` are used only by the
-  modes whose list names them (e.g. one account for controller + merge that dev runs never spend). A provider with no
-  account in the mode's list (a limit fallback) uses its common order. Global and project layers as usual; the same
-  reference rules as the order (unknown names 400, renames and deletions followed in every layer — a mode list a
-  deletion empties raises a low `health` item `account-order-empty:<layer>:modes`, the start sweep cleans all three);
-  a mode's list may hold only accounts of its provider (`modes.<mode>.provider`, `controller.provider` for the
-  controllers; chats are not checked): a patch breaking that — also by changing the provider — is refused with 400
-  `validation_failed` `details.reason: account_provider_mismatch`. When every account of a mode is limited, that mode
-  waits or falls back per `limits.on_limit` (placement finds no account for it) while other modes keep running; the
-  placement refusal names why: `no usable claude account (merge runs use only claude-b (limits.accounts.merge):
-  claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
-  Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
-  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account strategy divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
+  The settings `limits.account_order`, `limits.account_strategy`, `limits.accounts.<mode>` and
+  `limits.reserved_accounts` are gone (VM-1728): a layer that still stores them drops them with one notice line per
+  key that held something (empty lists go silently; a patch answers them as `deprecated`); at the master's start the
+  global `account_order` first becomes account priorities — the accounts it names in its order, then the others by
+  priority and name, each account getting its position (0, 1, …) — and the notice lists them; a project's order is
+  only dropped. Creating, renaming or deleting an account no longer touches the config.
+  **The provider follows the account (VM-1906, owner 2026-12-14):** a run's provider is the provider of the first
+  serviceable account by priority, then name (enabled, not `invalid`, allowed for the project, its integration serving
+  the mode, a credential in the vault or a node login not refused everywhere; a `limited` account still counts, so
+  `limits.on_limit` keeps deciding what a limit does; `AccountService.providerFor`); with no serviceable account the
+  first account decides, with no accounts `claude`. The choice above is among that provider's accounts only; the
+  model table's other column is the limit fallback. When every account of the provider is limited, runs wait or fall
+  back per `limits.on_limit` (placement finds no account); the placement refusal names why: `no usable claude account
+  (claude-b limited until …)`. Account `usage_windows` (`five_hour`, `weekly`) add every
+  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account choice divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
@@ -4566,7 +4557,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
   "again"). **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
   message in any session state (asleep, idle or mid-turn), or a turn that fails on the limit — and the runs' account
-  choice for the mode (`limits.accounts.controller` / `global_controller`, `reserved_accounts`, `account_strategy`;
+  choice (priority, then headroom, VM-1728;
   never a limited, exhausted, invalid or disallowed account) finds another account, the session is refreshed at once
   (`refreshed (moved to claude-b: claude-a limited until 17:50 Z)`, its refresh summary carries the context; the chat
   shows it as an earlier session) and the messages, the failed turn's marked "again", go to the fresh session there
@@ -5091,8 +5082,8 @@ whose secret is not in the vault is `skipped` (the service refuses dangling name
 the settings again; one restricted to projects not here yet is created **disabled** with the projects that are; a
 global prompt with another body gets a new version; rows of a name that exists stay; pipelines arrive disabled; node
 settings apply to a joined node of that name (else `skipped`: join it, import again). The config merges into this
-master's (the archive wins per key) and is applied last, after the integrations it may name (`limits.account_order`,
-notification channels); a refused config is a note, the rest stays imported. The dry run reports the same (config
+master's (the archive wins per key) and is applied last, after the integrations it may name (notification
+channels); a refused config is a note, the rest stays imported. The dry run reports the same (config
 changes as `path: before → after`). Order on a fresh master: secrets → settings → projects → settings again (for
 restrictions and nodes). References to projects or nodes by id inside automations or schedules are kept as they are.
 
@@ -5250,8 +5241,9 @@ Implemented (task 175): `packages/master/src/runs/model-policy.ts`, config `mode
 providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, model?, effort?}, reason}]}`
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback.
 **Model table (VM-1675, owner 2026-12-13).** The start is the cell `models.<row>.<provider>`: row = the session mode
-(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = `modes.<mode>.provider`
-(controller sessions: `controller.provider`; a chat may name its provider, model and effort, the rest from its cell).
+(`dev`, `test`, `merge`; a controller session `controller`, a chat `chat`), provider = the provider of the account the
+run gets (VM-1906, §9 "the provider follows the account": the first serviceable account by priority, VM-1728; a chat
+may name its provider, model and effort, the rest from its cell).
 A rule's `provider` without `model` takes that provider's cell of the row. The fallback: a provider that cannot be
 placed (no usable account) switches to the other provider's cell of the same row when `limits.on_limit` is `fallback`
 (or `wait.then` fallback past `wait.max_hours`, or the owner's fallback answer) — every mode may fall back, there is no
@@ -5261,8 +5253,12 @@ by the config sweep with one notice per key: `modes.<m>.model|effort` → the `<
 ran on the dev profile) in the column of the provider the layer names, else the model's provider, else both;
 `controller.model|effort` → the `controller` row; `model_policy.providers.<p>` → the `<p>` cells of the rows whose
 provider is another; `limits.fallback` is dropped (a `none` entry's note says that mode now falls back too). A cell
-the layer sets wins. Settings show the table as `Model (<row>, <provider>)` / `Effort (…)` rows; the dev and controller
-rows are Basic. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
+the layer sets wins. `modes.<m>.provider` and `controller.provider` still pick the column of a moved model, then are
+dropped with a notice each (VM-1906; the `controller` namespace goes with them). Settings › General (global and project) edit it as one **Models and effort** table (VM-1676): rows = the
+session modes, columns = Claude and Codex, each cell a model and an effort picker (no column is marked in use since
+VM-1906: the account decides it per run); on a phone one card per mode. On the project page a cell the project sets says `overridden here` with Reset;
+on the global page `set here`. Under it a line counts the model rules with a link to them. Search and `?setting=` reach
+a cell as `Model (<row>, <provider>)` / `Effort (…)`. The controller chat's `/model` and `/effort` write the project's `models.controller.<provider>` cell. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
 `Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
 (VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
 VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)
@@ -5274,6 +5270,46 @@ A model that evidently belongs to another provider than the chosen one (Claude n
 by the provider's own cell of the row (VM-1675; the cell's shipped default when the cell itself holds another
 provider's model), with the reason appended — e.g. a `models.dev.codex.model` of `claude-opus-5-5` runs `gpt-6-luna`
 (task 317).
+
+**Run profiles of tasks and lanes (VM-1910, part of VM-1782, owner request 2026-12-13).** A task and a lane carry an
+optional `run_profile` `{account?, model?, effort?, allow_fallback}`: which account runs its dev runs (an account name,
+or `provider:claude` / `provider:codex` for any account of that provider), on which model and effort, and whether a
+limited or unusable chosen account may fall back to another one (`allow_fallback`, default false). A task's profile
+applies when it sets anything, else its lane's, else none (`effectiveRunProfile`): the whole profile is inherited,
+never mixed field by field. It is checked when written (an unknown account, an unknown provider, a model that evidently
+belongs to the other provider than the account's, an effort the provider does not take → 400 `validation_failed` with
+the field's path); only the owner and controllers set it. The per-mode `model_override` stays as it is. VM-1910 adds
+the data and every write path (API, CLI `--account`/`--model`/`--effort`/`--allow-fallback`, lanes `--run-model`, MCP);
+dev runs honour it from VM-1911 (model choice, placement on the account) and VM-1912; the web pickers are VM-1913.
+
+**How a run profile decides a dev run (VM-1911).** Precedence, highest first: the task's run profile > the task's
+`model_override` for the mode > the lane's run profile > the lane's preferred `model` > the first matching
+`model_policy.rules` entry > the model table's cell. Each layer sets only the fields it names (a profile with only an
+effort keeps the rule's model); a profile's account (or `provider:<p>`, or a model that evidently belongs to one
+provider) pins the run's provider: the cell is that provider's and a rule's `provider` does not switch it. The run
+page's *Why this model* shows the reason (`Run.stamps.model_reason`, e.g. `task VM-12 run profile: account claude-b,
+effort max; under it: size S: cheaper model (…)`), the profile line (`Run.stamps.model_profile`) and the rule
+(`model_rule`) while one of the rule's changes is still in effect. A pinned account restricts placement to that account
+(also when its priority would leave it out: the owner chose it); a pinned
+provider to its accounts. When the pinned account or provider cannot take the run (limited, at its limit, disabled,
+invalid, deleted, not on any usable node), the run does not start and the limit policy's fallback (`limits.on_limit`)
+does not apply: the start is refused with 409 `run_profile_wait` and the task records why in `Task.run_wait`
+`{reason, since}` (the task page's *Run waits*), cleared when a run starts for it or its profile changes. Only with
+`allow_fallback` does it fall back: first to another account of the same provider, then to the other provider's cell.
+A lane run (no task) refused this way waits like any refused stream (scheduler status).
+
+**Runs never mix run profiles (VM-1912).** A dev run records the profile it was started for: `Run.stamps.run_profile`
+= `runProfileKey` of the effective profile of its task (else its lane), `account=<a> model=<m> effort=<e>`; absent = a
+plain run. `vibem next` (`tasks/next`) gives a dev run only tasks whose effective profile has the same key (a plain run
+only tasks without one), and a run's `task start` of a task of another profile is refused (409
+`run_profile_mismatch`), so one run never works under two profiles. A stream asked for without a run (the scheduler's
+`hasDevWork`) counts its own key's tasks: a lane its lane profile's, the main stream plain ones. The scheduler starts a
+**dedicated dev run** (`{task}`) for the first ready task of each profile no active or planned dev run has — per
+stream: the main stream, then unpaused lanes without a run (a lane keeps one run at a time; a lane's own profile is its
+lane run's work) — within `workflow.max_dev_runs` together with the project's other dev runs, when dev runs may start
+(dev chosen, or `workflow.mode` parallel; never beside a merge/test phase in direct mode, not past the work cycle gate).
+Further tasks of that profile go to that run through `vibem next`. A dedicated start refused for its pinned account
+(409 `run_profile_wait`) holds back only that task: the pass goes on with the project's other starts.
 
 **Task size and model scorecard (task VM-1659, proposal VM-1597 §3.5).** A task has a `size` S|M|L (default M; `vibem
 task add|set --size`, the task form, MCP `create_task`); rules match it with `when.sizes`. The built-in rules send a
@@ -5334,6 +5370,14 @@ Per project/mode: `network: full | allowlist | none`; allowlist of domains/CIDRs
 provider APIs always allowed as needed). Docker runtime: per-run network with an egress proxy enforcing the list;
 host runtime: nftables/cgroup-based rules for the run unit where available (documented best effort otherwise). The
 prompt builder's "network access" option maps onto this.
+One policy and one list (VM-1738): a layer stores `network.default` (policy + allow list) and a mode only where it
+differs. The allow list does something only for runs that get `allowlist` (the policy, or `full` narrowed by the prompt
+builder's "no network"); under `full` or `none` it is kept but inactive, and the settings pages say so on the list.
+The startup config sweep folds stored layers into this form (`foldNetworkLayer`, one notice line per change): a key
+every mode names moves to the default with the value most modes have, the others stay exceptions; allow lists that
+are inactive wherever they reach (for the global layer: runs without a project and every project that does not set its
+own list) become one list, the union of them. A list that decides some run's egress is never merged, so every run keeps
+its network.
 Implementation (task 178): `full` = the **project's own bridge network** `vibem-proj-<project id>` (task 364; created
 on first use by the node, removed when no container of the project uses it — Docker has only a few dozen bridge
 subnets; a node running in a container attaches itself so tunnels keep working). The project's browser session and the
@@ -7091,7 +7135,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
   `research`/`design` is `dev` (VM-1904; data migration `VM-1904-ai-run-modes` with one owner notice), and a research or
   design run recorded before counts as a dev run. The
   answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
-  a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
+  a mode at a provider none of whose enabled ai integrations serves it —
   `task_types.design.variants[].provider` (checked as dev), `model_policy.rules[].set.provider` (for `when.modes`,
   every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
   under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
@@ -7458,7 +7502,7 @@ like `notifications.*`: a controller that could re-point a role could route code
 | `registry` | registry | name or null (= none); default `builtin` | the retired `registry.*` (§17.40; moved by VM-1695) |
 | `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
 | `notify` | notify | list of names | the rows of the notification table `notifications.routes` (§11, VM-1734) |
-| `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; `limits.account_order` keeps the order (§9) |
+| `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; the account priority keeps the order (§9) |
 | `deploy` | deploy | name or null | the deploy integration offered to new pipeline steps (§17.45.2); environments are gone (VM-991) |
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
@@ -8188,7 +8232,7 @@ it ended, its summary (`vibem summary` or the generated one) and the verdict; ou
 *Token cap (VM-1191).* Before the start the step is **skipped** with a note (step status `skipped`, the note as its
 `error`, the pipeline goes on; a target may answer `skipped` for that) when it has no `token_cap`, when the cap is above
 config `pipelines.agent.max_token_cap` (default 2,000,000), or when the account the run would get (a dry start:
-placement, model policy, account strategy) has less headroom than the cap costs: headroom = the tighter of its 5-hour
+placement, model policy, account choice) has less headroom than the cap costs: headroom = the tighter of its 5-hour
 and weekly provider windows, capacity × (1 − utilization), the capacity measured (VM-969) or the plan's nominal one
 when nothing is measured or the measurement is below 1/5 of it (as in the ranking, VM-1163); the cap's cost = cap ×
 the model's input price. API-key accounts and windows never reported are not bounded. During the run its tokens

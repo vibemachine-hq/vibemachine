@@ -8,6 +8,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   preGateLine,
+  runProfileSet,
+  type LaneView,
+  type RunProfile,
   WORK_MODES,
   type InboxItem,
   type MilestoneView,
@@ -38,6 +41,7 @@ import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
+import { RunProfileBadge, RunProfileDialog } from '../../ui/RunProfile.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
@@ -743,6 +747,9 @@ export function DrawerBody({
             </DrawerField>
           ) : null}
           <DrawerField label="Owner review">{task.owner_review ? 'required' : 'no'}</DrawerField>
+          <DrawerField label="Run profile">
+            <RunProfileField task={task} lane={lane} />
+          </DrawerField>
           <DrawerField label="Model override">
             <ModelOverrideField task={task} />
           </DrawerField>
@@ -786,6 +793,17 @@ export function DrawerBody({
                   {byId.get(task.waiting_on)?.key ?? task.waiting_on}
                 </span>
               )}
+            </DrawerField>
+          ) : null}
+          {task.run_wait ? (
+            // Its run profile's account or provider cannot take a run and allows no fallback (VM-1911).
+            <DrawerField label="Run waits">
+              <span className="block text-[12px] break-words text-yellow" data-testid="task-run-wait">
+                {task.run_wait.reason}
+              </span>
+              <span className="text-[11px] text-tx3" title={fullTime(task.run_wait.since)}>
+                {`since ${ago(task.run_wait.since)}`}
+              </span>
             </DrawerField>
           ) : null}
           {task.pre_gate ? (
@@ -1186,6 +1204,52 @@ function InboxLinks({ task }: { task: Task }) {
         </ul>
       )}
     </Section>
+  );
+}
+
+/**
+ * The task's run profile (VM-1913): account, model and effort of its dev runs; without one its lane's applies (shown as
+ * "from lane"). Edited in the run profile dialog; Clear there removes it.
+ */
+function RunProfileField({ task, lane }: { task: Task; lane: LaneView | undefined }) {
+  const client = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const own = runProfileSet(task.run_profile) ? task.run_profile : null;
+  const inherited = !own && lane && runProfileSet(lane.run_profile) ? lane.run_profile : null;
+  const save = async (run_profile: RunProfile | null) => {
+    const t = (await api.ops.updateTask(
+      { params: { id: task.id }, body: { run_profile } },
+      { ifVersion: task.version },
+    )) as Task;
+    client.setQueryData(taskKey(t.key), t);
+    client.setQueryData(taskKey(t.id), t);
+    client.setQueryData<Task[]>(boardKey(t.project_id), (l) => upsert(l, t));
+    void client.invalidateQueries({ queryKey: ['tasks'] });
+  };
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="drawer-run-profile">
+      {own ? (
+        <RunProfileBadge profile={own} wide />
+      ) : inherited && lane ? (
+        <>
+          <RunProfileBadge profile={inherited} from={`lane ${lane.key}`} wide />
+          <span className="text-[12px] text-tx3">{`from lane ${lane.key}`}</span>
+        </>
+      ) : (
+        <span className="text-tx3">none — the usual choice</span>
+      )}
+      <Button square label="Edit the run profile" title="Edit the run profile" onClick={() => setEditing(true)}>
+        <Pencil size={13} aria-hidden="true" />
+      </Button>
+      {editing ? (
+        <RunProfileDialog
+          title={`Run profile of ${task.key}`}
+          initial={own}
+          save={save}
+          onClose={() => setEditing(false)}
+        />
+      ) : null}
+    </span>
   );
 }
 

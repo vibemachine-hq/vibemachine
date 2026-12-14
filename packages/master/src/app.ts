@@ -49,6 +49,8 @@ import {
   isSideMode,
   publishedImage,
   masterUpdateHowTo,
+  effectiveRunProfile,
+  runProfileKey,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
@@ -1945,8 +1947,6 @@ export async function buildApp({
   // services that know those names exist below (a `let`, so config patches during startup — the scheduler seed — run
   // before them without a reference check).
   let configRefs: () => ConfigRef[] = () => [];
-  // Accounts per role (VM-503): set once the account service exists below.
-  let modeAccountProblems: (config: Config) => string[] = () => [];
   // Config (SPEC §5) with the danger switches of decision 51: password re-entry and an auto-revert sweep (task 319).
   const configService = db
     ? new ConfigService({
@@ -1959,8 +1959,6 @@ export async function buildApp({
             runResources(config),
           ),
         refs: () => configRefs(),
-        // Accounts per role (VM-503): a mode lists only accounts of its provider.
-        checkModeAccounts: (config) => modeAccountProblems(config),
         // Integration roles (VM-818): enabled integrations of the role's kind allowed for the project.
         ...(integrationService
           ? {
@@ -2030,7 +2028,6 @@ export async function buildApp({
       })
     : undefined;
   if (accountService) {
-    modeAccountProblems = (config) => accountService.modeAccountProblems(config);
     // Usage window counters summed again from the usage buckets at start (VM-1163): heals a counter that lost usage.
     app.addHook('onReady', async () => {
       try {
@@ -3082,6 +3079,14 @@ export async function buildApp({
         : {}),
       selectMode: (project, config) =>
         selectMode({ repos: db.repos, tasks: new TaskService({ db }) }, project.id, config, null, now()),
+      // Run profiles (VM-1912): a ready task whose profile no active run has gets a dev run of its own.
+      profileTask: (project: Project, lane: string | null, except: ReadonlySet<string>) => {
+        const task = new TaskService({ db, laneScope }).next(project.id, 'dev', { lane, profile: { except } }).task;
+        if (!task) return null;
+        const own = lane ? (db.repos.lanes.get(lane) ?? null) : null;
+        const profile = runProfileKey(effectiveRunProfile(task, own));
+        return profile ? { task: task.key, profile } : null;
+      },
       // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
       cycleFull: (project) => cycleFullReason(db.repos, project, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
@@ -3453,16 +3458,6 @@ export async function buildApp({
   if (nodeService && accountService) nodeService.loginReports = (nodeId, msg) => accountService.loginDone(nodeId, msg);
   // Logins a master restart cut off end as failed instead of hanging at "started" (task 290).
   if (accountService) app.addHook('onReady', async () => void accountService.failInterruptedLogins());
-  // Stored account orders name existing accounts only (task VM-120): unknown names are dropped once per start.
-  if (accountService) {
-    app.addHook('onReady', async () => {
-      try {
-        accountService.cleanAccountOrder();
-      } catch (err) {
-        app.log.warn({ err }, 'cleaning limits.account_order failed');
-      }
-    });
-  }
   if (nodeService && db && jobs) {
     // `docker.prune` (task 247): removals go through the same authorised, audited path as manual actions.
     jobs.register('docker.prune', pruneRunner(nodeService, new DockerActionService(nodeService, bus), db.repos));
@@ -5662,6 +5657,9 @@ export async function buildApp({
             repos: db.repos,
             nodes: nodeService,
             newId,
+            ...(accountService
+              ? { devProvider: (projectId: string) => accountService.providerFor(projectId, 'dev') }
+              : {}),
             ...(bus ? { events: bus } : {}),
             git: {
               issue: (projectId, slug, repos, tokenName) =>

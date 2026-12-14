@@ -29,7 +29,7 @@ export type TaskKey = z.infer<typeof TaskKey>;
  * Task reference accepted in paths and links: ULID or task key, case-insensitive on input and normalised to upper
  * case (keys and ULIDs are stored upper-case; task 208).
  */
-const TASK_REF_PATTERN = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z][A-Z0-9]*-\d+)$/;
+export const TASK_REF_PATTERN = /^(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z][A-Z0-9]*-\d+)$/;
 export const TaskRef = named(
   'TaskRef',
   z.string().trim().toUpperCase().regex(TASK_REF_PATTERN, { error: 'expected a task key like ALP-1 or a task ULID' }),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { BodyText, NonEmptyString, Timestamp, TitleText, Ulid, Version } from './common.js';
 import { named } from './registry.js';
+import { RunProfile } from './run-profile.js';
 
 /** SPEC §17.35 */
 export const LANE_STATUSES = ['open', 'closed'] as const;
@@ -71,6 +72,11 @@ export const Lane = named(
     /** Optional preferences for the lane's runs. */
     model: z.string().nullable(),
     node: z.string().nullable(),
+    /**
+     * Which account, model and effort run the lane's tasks (VM-1910); a task's own profile replaces it entirely
+     * (`effectiveRunProfile`). Null = none. Honoured from VM-1911.
+     */
+    run_profile: RunProfile.nullable(),
     /** Why the lane is independent; in the lane's `lane.opened` / `lane.updated` events, never a memory entry (VM-1595). */
     justification: z.string(),
     /** The `decision` memory entry older lanes recorded at opening; null since VM-1595. */
@@ -122,6 +128,8 @@ export const LaneCreate = named(
     owned_paths: z.array(LaneGlob).min(1).max(50),
     model: NonEmptyString.optional(),
     node: NonEmptyString.optional(),
+    /** Account, model and effort for the lane's tasks (VM-1910); null or an empty profile = none. */
+    run_profile: RunProfile.nullable().optional(),
     /** Strict order: `tasks` in the order the lane's runs take them (VM-863). */
     ordered: z.boolean().optional(),
     order_policy: LaneOrderPolicy.optional(),
@@ -148,6 +156,8 @@ export const LanePatch = named(
       owned_paths: z.array(LaneGlob).min(1).max(50),
       model: NonEmptyString.nullable(),
       node: NonEmptyString.nullable(),
+      /** Replaces the lane's run profile (VM-1910); null (or an empty profile) clears it. */
+      run_profile: RunProfile.nullable(),
       ordered: z.boolean(),
       order_policy: LaneOrderPolicy,
       wait_for_merge: z.boolean(),

@@ -56,7 +56,6 @@ const doc = {
     { path: 'stall.cooldown_minutes', value: 60, source: 'default', overridden: [] },
     { path: 'prompt_builder.dev.max_tasks', value: 3, source: 'default', overridden: [] },
     // A stored name no account answers to (task VM-120).
-    { path: 'limits.account_order', value: ['claude-main', 'ghost-acct'], source: 'global', overridden: [] },
     // Records are explained per entry (VM-1866).
     { path: 'tools.policy.claude', value: 'auto', source: 'default', overridden: [] },
     { path: 'tools.pins.claude', value: '2.1.325', source: 'global', overridden: [] },
@@ -392,7 +391,7 @@ describe('global settings (task 326)', () => {
     });
   });
 
-  it('General: Basic settings in intent groups, Advanced behind the toggle, account order, scheduler (task 548)', () => {
+  it('General: Basic settings in intent groups, Advanced behind the toggle, account priority, scheduler (task 548)', () => {
     const html = render('/settings');
     expect(html).toContain('aria-label="Settings sections"');
     expect(html).toContain('aria-label="Settings shown"');
@@ -416,14 +415,11 @@ describe('global settings (task 326)', () => {
     // Dedicated sections are linked, not repeated.
     expect(html).not.toContain('prompt_builder.dev.max_tasks');
     expect(html).toContain('VIBEM_TRUSTED_CIDRS');
-    expect(html).toContain('aria-label="Account order"');
-    expect(html).toContain('aria-label="Move claude-main up"');
-    expect(html).toContain('manage accounts →');
-    // A stored unknown name is flagged, removable, never listed as an account (task VM-120).
-    expect(html).toContain('aria-label="Unknown accounts in the order"');
-    expect(html).toContain('aria-label="Remove ghost-acct from the order"');
-    expect(html).toContain('unknown account');
-    expect(html).not.toContain('aria-label="Move ghost-acct up"');
+    // The account priority (VM-1728): read-only here, changed on the accounts page; no order setting.
+    expect(html).toContain('aria-label="Account priority"');
+    expect(html).toContain('change on Accounts →');
+    expect(html).not.toContain('aria-label="Move claude-main up"');
+    expect(html).not.toContain('limits.account_order');
     expect(html).toContain('API tokens');
     const adv = render('/settings?advanced=1');
     expect(adv).toContain('stall.cooldown_minutes');
@@ -432,10 +428,16 @@ describe('global settings (task 326)', () => {
 
   it('How agents work: models, then a Task types block for research and design, no research/design modes (VM-1841)', () => {
     const html = render('/settings?advanced=1');
-    expect(html).toContain('data-subgroup="models"');
+    // The models are the model table (VM-1676), under the group's card.
+    expect(html).toContain('data-testid="model-table"');
     const at = html.indexOf('data-subgroup="task_types"');
-    expect(at).toBeGreaterThan(html.indexOf('data-subgroup="models"'));
-    const block = html.slice(at, html.indexOf('data-subgroup=', at + 1));
+    expect(at).toBeGreaterThan(0);
+    expect(html.indexOf('data-testid="model-table"')).toBeGreaterThan(at);
+    // Up to the next subgroup or the model table under the card, whichever comes first.
+    const ends = [html.indexOf('data-subgroup=', at + 1), html.indexOf('data-testid="model-table"')].filter(
+      (i) => i > at,
+    );
+    const block = html.slice(at, Math.min(...ends));
     expect(block).toContain('>Task types<');
     expect(block).toContain('data-testid="subgroup-note-task_types"');
     expect(block).toContain('Research and design tasks are dev work');

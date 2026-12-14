@@ -1,7 +1,7 @@
 // Scheduler (task 48): simulation with fake nodes (node records + a connected set), a real RunService without a
 // dispatcher (started runs stay queued = active) and the real mode choice over tasks.
 import { randomBytes } from 'node:crypto';
-import { resolveConfig, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
+import { resolveConfig, runProfileKey, type ConfigOverrides, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
@@ -2211,5 +2211,120 @@ describe('workflow.mode parallel: dev, merge and test at once up to their limits
     expect(s.status().projects.find((x) => x.slug === 'par')!.reason).toContain(
       'test running beside dev (workflow.mode parallel)',
     );
+  });
+});
+
+describe('Scheduler with run profiles (VM-1912): runs never mix profiles, a dedicated run per profile', () => {
+  let p: Project;
+  const keys: Record<string, string> = {};
+  const tasks = () => new TaskService({ db: mdb });
+  const profiled = () =>
+    scheduler({
+      lanes: {
+        open: () => [],
+        hasDevWork: (id, lane) => tasks().next(id, 'dev', { lane }).task !== null,
+      },
+      profileTask: (pr, lane, except) => {
+        const t = tasks().next(pr.id, 'dev', { lane, profile: { except } }).task;
+        const key = t ? runProfileKey(t.run_profile) : null;
+        return t && key ? { task: t.key, profile: key } : null;
+      },
+    });
+  const active = () => mdb.repos.runs.list({ project_id: p.id }).filter((r) => !r.ended_at);
+  const taskOf = (r: Run) => (r.task_ids[0] ? mdb.repos.tasks.get(r.task_ids[0])!.key : null);
+  const as = (r: Run) => ({ kind: 'run' as const, actor: `run:${r.id}`, runId: r.id, mode: 'dev' as const });
+
+  beforeEach(() => {
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    accounts.create({ provider: 'claude', name: 'c2', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+    p = project('prof', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 } } } as never);
+    p = mdb.repos.projects.get(p.id)!;
+    const add = (name: string, run_profile: object | null, priority = 2) =>
+      (keys[name] = mdb.repos.tasks.create({
+        project_id: p.id,
+        title: name,
+        status: 'ready',
+        priority,
+        run_profile,
+      } as never).key);
+    add('plain', null);
+    add('pinned', { account: 'c2', allow_fallback: false }, 1);
+    add('max-a', { effort: 'max', allow_fallback: false }, 1);
+    add('max-b', { effort: 'max', allow_fallback: false });
+  });
+
+  it('starts the plain stream and one dedicated run per profile; each run is stamped with its profile', async () => {
+    const pass = await profiled().tick();
+    expect(pass.started).toHaveLength(3);
+    const runsNow = active();
+    const plain = runsNow.find((r) => r.task_ids.length === 0)!;
+    expect(plain.stamps?.run_profile).toBeUndefined();
+    const pinned = runsNow.find((r) => taskOf(r) === keys.pinned)!;
+    expect(pinned.stamps?.run_profile).toBe('account=c2 model= effort=');
+    expect(pinned.account_id).toBe(accounts.list().find((a) => a.name === 'c2')!.id);
+    const max = runsNow.find((r) => taskOf(r) === keys['max-a'])!;
+    expect(max).toMatchObject({ effort: 'max' });
+    expect(max.stamps?.run_profile).toBe('account= model= effort=max');
+    // max-b shares max-a's profile: no second run for it.
+    expect(runsNow.some((r) => taskOf(r) === keys['max-b'])).toBe(false);
+    // The next pass starts nothing more (every profile has its run; the dev runs are at max_dev_runs anyway).
+    expect((await profiled().tick()).started).toHaveLength(0);
+  });
+
+  it('vibem next gives a run only tasks of its profile; a run cannot start a task of another profile', async () => {
+    await profiled().tick();
+    const runsNow = active();
+    const plain = runsNow.find((r) => r.task_ids.length === 0)!;
+    const max = runsNow.find((r) => taskOf(r) === keys['max-a'])!;
+    expect(tasks().next(p.id, 'dev', { runId: plain.id }).task?.key).toBe(keys.plain);
+    // max-a done: the max run takes max-b next, never the plain or the pinned task.
+    mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys['max-a']!)!.id, { status: 'done' });
+    expect(tasks().next(p.id, 'dev', { runId: max.id }).task?.key).toBe(keys['max-b']);
+    mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys['max-b']!)!.id, { status: 'done' });
+    const why = tasks().next(p.id, 'dev', { runId: max.id, explain: true });
+    expect(why.task).toBeNull();
+    // The claim: a plain run starting a profiled task, a profiled run a plain one → 409 run_profile_mismatch.
+    const refusal = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (err) {
+        return err as { details: Record<string, unknown> };
+      }
+      return null;
+    };
+    const pinnedTask = mdb.repos.tasks.resolve(keys.pinned!)!;
+    const plainTask = mdb.repos.tasks.resolve(keys.plain!)!;
+    // The pinned task is held by its queued run: release that run first so only the profile check refuses.
+    runs.end(
+      active().find((r) => taskOf(r) === keys.pinned)!,
+      'succeeded',
+      'done',
+      'test',
+    );
+    expect(refusal(() => tasks().act(pinnedTask, 'start', as(plain)))).toMatchObject({
+      details: { reason: 'run_profile_mismatch', task_profile: 'account=c2 model= effort=', run_profile: null },
+    });
+    expect(refusal(() => tasks().act(plainTask, 'start', as(max)))).toMatchObject({
+      details: { reason: 'run_profile_mismatch', task_profile: null, run_profile: 'account= model= effort=max' },
+    });
+    expect(tasks().act(plainTask, 'start', as(plain)).status).toBe('in_progress');
+  });
+
+  it('a pinned account that is limited: its task waits with a reason, the other starts go on', async () => {
+    const c2 = accounts.list().find((a) => a.name === 'c2')!;
+    accounts.recordProviderLimits(c2.id, [
+      { name: 'five_hour', utilization: 1, resetsAt: new Date(now + HOUR).toISOString() },
+    ]);
+    const pass = await profiled().tick();
+    expect(pass.started).toHaveLength(2);
+    expect(active().some((r) => taskOf(r) === keys.pinned)).toBe(false);
+    expect(pass.refused.some((x) => /waits: account c2/.test(x.reason))).toBe(true);
+    expect(mdb.repos.tasks.resolve(keys.pinned!)!.run_wait?.reason).toMatch(/account c2 .*cannot take the run/);
+    // The plain run does not pick the waiting task up.
+    const plain = active().find((r) => r.task_ids.length === 0)!;
+    mdb.repos.tasks.update(mdb.repos.tasks.resolve(keys.plain!)!.id, { status: 'done' });
+    expect(tasks().next(p.id, 'dev', { runId: plain.id }).task).toBeNull();
   });
 });

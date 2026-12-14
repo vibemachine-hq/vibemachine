@@ -173,7 +173,8 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
       new_project_provider: 'builtin',
       'shop:merge_provider': 'gitea', // the added Gitea instance (the fake's name)
       'docs:merge_provider': 'builtin',
-      'shop:claude:dev': 'max-a',
+      // VM-1728: the better priority wins, also an API-key account over a subscription of a worse priority.
+      'shop:claude:dev': 'key-b',
       'docs:codex:dev': 'cx',
       'shop:codex:dev': null,
     });
@@ -450,13 +451,8 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(set.json()).toMatchObject({ run_modes: ['merge', 'chat'], allowed_modes: ['merge', 'chat'] });
     expect(db.repos.accounts.getByName('cx')).toMatchObject({ provider: 'codex' }); // still the same account
 
-    // Config: pointing dev at codex is refused; claude stays fine; unrelated writes are not blocked.
-    const dev = await api('PATCH', '/config', { modes: { dev: { provider: 'codex' } } });
-    expect(dev.statusCode, dev.body).toBe(400);
-    expect(dev.json()).toMatchObject({
-      error: { details: { reason: 'mode_not_allowed', paths: ['modes.dev.provider'] } },
-    });
-    expect(dev.body).toContain('no enabled codex integration serves dev runs');
+    // Config: a rule pointing every mode at codex is refused, a merge rule is fine. A mode's own provider is its
+    // account's (VM-1906): no setting to refuse, and the dev order skips the codex account (below).
     const rule = await api('PATCH', '/config', {
       model_policy: { rules: [{ when: { modes: ['merge'] }, set: { provider: 'codex' }, reason: 'r' }] },
     });
@@ -465,13 +461,14 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       model_policy: { rules: [{ when: {}, set: { provider: 'codex' }, reason: 'every mode' }] },
     });
     expect(rule2.statusCode).toBe(400);
-    expect((await api('PATCH', '/config', { modes: { dev: { provider: 'claude' } } })).statusCode).toBe(200);
+    expect(rule2.body).toContain('no enabled codex integration serves dev runs');
 
     // Selection: a dev run never gets the codex account, a merge run does.
     const accounts = new AccountService({ db, repos: db.repos });
     const docs = ids.docs.id;
     expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })).toBeUndefined();
     expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'merge' })?.name).toBe('cx');
+    expect(accounts.providerFor(docs, 'dev')).not.toBe('codex');
     // Back to the default.
     const reset = await api('PATCH', '/integrations/cx', { run_modes: null });
     expect(reset.json()).toMatchObject({ run_modes: null });

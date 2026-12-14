@@ -4,6 +4,7 @@ import type { LaneOrderPolicy, LanePatch, LaneView } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
+import { applyRunProfileEdit, runProfileEdit, runProfileOptions, runProfileText } from './run-profile.js';
 
 const projectOpt: OptionSpec = { type: 'string', value: '<slug>', description: 'project (default $VIBEM_PROJECT)' };
 
@@ -68,6 +69,8 @@ const SET_OPTIONS: Record<string, OptionSpec> = {
   },
   model: { type: 'string', value: '<model>', description: "preferred model for the lane's runs" },
   node: { type: 'string', value: '<node>', description: "preferred node for the lane's runs" },
+  // VM-1910: --account, --run-model (--model is the lane's preferred model above), --effort, --allow-fallback.
+  ...runProfileOptions('run-model', "the lane's tasks (a task's own profile replaces it)"),
 };
 
 export const laneCommands: Command[] = [
@@ -111,6 +114,7 @@ export const laneCommands: Command[] = [
           ['why', l.justification],
           ...(l.model ? ([['model', l.model]] as [string, string][]) : []),
           ...(l.node ? ([['node', l.node]] as [string, string][]) : []),
+          ...(l.run_profile ? ([['run profile', runProfileText(l.run_profile)]] as [string, string][]) : []),
           ['progress', `${l.progress.done}/${l.progress.total} done`],
           ...(l.idle_reason ? ([['idle', l.idle_reason]] as [string, string][]) : []),
           ['version', String(l.version)],
@@ -143,6 +147,8 @@ export const laneCommands: Command[] = [
       const tasks = ctx.strs('task');
       if (!filter && tasks.length === 0) throw new UsageError('give --task, --milestone or --label', ctx.command);
       const policy = policyOf(ctx);
+      const profileEdit = runProfileEdit(ctx, 'run-model');
+      const profile = profileEdit ? applyRunProfileEdit(null, profileEdit) : null;
       const l = await ctx.call('openLane', {
         params: { id: ctx.project() },
         body: {
@@ -156,6 +162,7 @@ export const laneCommands: Command[] = [
           ...(ctx.flag('ordered') ? { ordered: true } : {}),
           ...(policy ? { order_policy: policy } : {}),
           ...(ctx.flag('wait-for-merge') ? { wait_for_merge: true } : {}),
+          ...(profile ? { run_profile: profile } : {}),
         },
       });
       ctx.print(l, () => [`opened ${laneLine(l)}`, ...skippedLines(l)]);
@@ -231,6 +238,12 @@ export const laneCommands: Command[] = [
       }
       if (add.length) body.add_tasks = { tasks: add, ...position };
       if (ctx.strs('remove-task').length) body.remove_tasks = ctx.strs('remove-task');
+      // The profile is replaced as a whole (VM-1910): the given flags edit the stored one.
+      const profileEdit = runProfileEdit(ctx, 'run-model');
+      if (profileEdit) {
+        const current = await ctx.call('getLane', { params: { id: ctx.project(), lane: ctx.arg('lane') as string } });
+        body.run_profile = applyRunProfileEdit(current.run_profile, profileEdit);
+      }
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);
       const l = await ctx.call('updateLane', {
         params: { id: ctx.project(), lane: ctx.arg('lane') as string },

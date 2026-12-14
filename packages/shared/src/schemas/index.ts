@@ -11,6 +11,7 @@ export * from './followup.js';
 export * from './diagnosis.js';
 export * from './milestone.js';
 export * from './lane.js';
+export * from './run-profile.js';
 export * from './inbox.js';
 export * from './confirmation.js';
 export * from './run.js';

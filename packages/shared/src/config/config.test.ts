@@ -29,17 +29,14 @@ describe('defaults', () => {
   it('match SPEC §5', () => {
     const c = DEFAULT_CONFIG;
     expect(c.modes.dev).toEqual({
-      provider: 'claude',
       max_run_minutes: 120,
       finish_timeout_minutes: 30,
     });
     expect(c.modes.test).toEqual({
-      provider: 'claude',
       max_run_minutes: 60,
       finish_timeout_minutes: 30,
     });
     expect(c.modes.merge).toEqual({
-      provider: 'claude',
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     });
@@ -64,7 +61,8 @@ describe('defaults', () => {
       concurrency: 1,
       variants: [],
     });
-    expect(c.controller).toEqual({ provider: 'claude' });
+    // The provider follows the account (VM-1906): no provider setting, no controller namespace.
+    expect('controller' in c).toBe(false);
     expect(c.models.controller.claude).toEqual({ model: 'claude-opus-5-5', effort: 'medium' });
     expect(c.context_limits.dev).toEqual({ warn: 300_000, critical: 600_000 });
     expect(c.context_limits.controller).toEqual({ warn: 400_000, critical: 700_000 });
@@ -76,7 +74,7 @@ describe('defaults', () => {
     expect(c.limits.on_limit).toBe('wait');
     expect(c.limits).not.toHaveProperty('fallback');
     expect(c.limits.wait).toEqual({ max_hours: 6, then: 'ask' });
-    expect(c.limits.account_order).toEqual([]);
+    expect(Object.keys(c.limits).sort()).toEqual(['on_limit', 'wait']);
     expect(c.budget).toEqual({ daily_usd: null, per_run_usd: null });
     expect(c.placement.dev).toEqual({ require: {}, prefer: {} });
     expect(c.resources).toEqual({

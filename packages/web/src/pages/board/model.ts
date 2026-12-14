@@ -16,6 +16,7 @@ import type {
   TaskType,
 } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
+import { EMPTY_PROFILE, profileBody, profileFormOf, sameProfile, type RunProfileForm } from '../../ui/runProfile.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -645,6 +646,8 @@ export interface TaskForm {
   max_attempts: number;
   /** Create only. */
   status: 'ready' | 'backlog';
+  /** Account, model and effort of the task's dev runs (VM-1913). */
+  run_profile: RunProfileForm;
 }
 
 export const EMPTY_FORM: TaskForm = {
@@ -664,6 +667,7 @@ export const EMPTY_FORM: TaskForm = {
   parent: '',
   max_attempts: 3,
   status: 'ready',
+  run_profile: EMPTY_PROFILE,
 };
 
 const lines = (s: string) =>
@@ -704,6 +708,7 @@ export function formOf(t: Task, keyOf: (id: string) => string | undefined = () =
     parent: t.parent_id ? (keyOf(t.parent_id) ?? t.parent_id) : '',
     max_attempts: t.max_attempts,
     status: t.status === 'backlog' ? 'backlog' : 'ready',
+    run_profile: profileFormOf(t.run_profile),
   };
 }
 
@@ -751,6 +756,8 @@ export function createBody(f: TaskForm): TaskCreate {
   if (deps.length) body.depends_on = deps;
   if (f.parent.trim()) body.parent_id = f.parent.trim();
   if (f.max_attempts !== EMPTY_FORM.max_attempts) body.max_attempts = f.max_attempts;
+  const profile = profileBody(f.run_profile);
+  if (profile) body.run_profile = profile;
   return body;
 }
 
@@ -783,6 +790,7 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
   if (after.parent.trim().toUpperCase() !== before.parent.trim().toUpperCase())
     p.parent_id = after.parent.trim() || null;
   if (after.max_attempts !== before.max_attempts) p.max_attempts = after.max_attempts;
+  if (!sameProfile(before.run_profile, after.run_profile)) p.run_profile = profileBody(after.run_profile);
   return p;
 }
 

@@ -1,6 +1,6 @@
 // Run modes of ai integrations (task VM-903, SPEC §17.44): the provider defaults, the write check and every config
-// path that points a mode at a provider (modes.<m>.provider, controller.provider, limits.fallback, design variants,
-// model_policy rules), plus account selection per mode.
+// path that points a mode at a provider (design variants, model_policy rules; a mode's own provider is its account's
+// since VM-1906), plus account selection per mode.
 import type { RUN_MODES } from '@vibem/shared';
 import { aiRunModes, aiServesMode, ExtensionRegistry, resolveConfig, SESSION_MODES } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -68,15 +68,15 @@ describe('run modes of ai integrations (VM-903)', () => {
           model_policy: { rules: [{ when: { modes: ['test'] }, set: { provider: 'codex' }, reason: 'r' }] },
         }),
       ).toEqual([
-        'modes.dev.provider',
-        'controller.provider',
         'task_types.design.variants', // codex
         'task_types.design.variants', // claude
         'model_policy.rules',
       ]);
+      // A mode's own provider follows its account (VM-1906): no path names it.
+      expect(paths({ modes: { dev: { provider: 'claude' } } })).toEqual([]);
       // A disabled integration restricts nothing (no enabled one of the provider is left).
       service.patch('cx', { enabled: false }, undefined, 'owner');
-      expect(paths({ limits: { fallback: { dev: 'codex' } } })).toEqual(['modes.dev.provider', 'controller.provider']);
+      expect(paths({ task_types: { design: { variants: [{ provider: 'codex' }] } } })).toEqual([]);
     });
 
     it('selection skips an account whose integration does not serve the mode; global_controller = controller', () => {
@@ -106,7 +106,7 @@ describe('run modes of ai integrations (VM-903)', () => {
       expect(service.get('max-a')).toMatchObject({ run_modes: ['dev'], allowed_modes: ['dev'] });
       expect(accounts.select({ ...q, mode: 'dev' })?.name).toBe('max-a');
       expect(service.providerServesMode('claude', 'dev')).toBe(true);
-      expect(paths({})).not.toContain('modes.dev.provider');
+      expect(paths({})).toEqual([]);
     });
   });
 });

@@ -5384,3 +5384,82 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   separate `research` step kind was rejected as churn for the same behaviour. Old research/design runs stay readable
   (`RUN_MODES`); their OOM retry and the stuck-placement "start now" fix start dev runs. The editor's typical-usage hint
   for a research step still reads old research-mode runs (fades out; dev runs would overstate a step's cost).
+- 2026-12-14 (VM-1906, part 2 of the owner's 2026-12-13 model table; owner: accounts are used in order, the provider
+  follows the account): `modes.<m>.provider` and `controller.provider` are gone (the `controller` namespace with them);
+  a run's provider is the provider of the first serviceable account in its mode's order (`AccountService.providerFor`
+  → the `provider` input of `chooseModel`). Choices: the order is `limits.accounts.<mode>` (either provider) followed
+  by every other non-reserved account by `limits.account_order`, priority and name — the selection order of VM-503
+  across both providers; `limits.account_strategy` does not decide the provider, it picks among that provider's
+  accounts. Serviceable = enabled, not `invalid`, allowed for the project, the integration serves the mode and a
+  credential exists somewhere (vault, or a node login not refused on every node); a `limited` or `exhausted` account
+  still counts, so a limit keeps going through `limits.on_limit` (wait, ask or fallback to the other provider's cell)
+  instead of silently switching providers. With no serviceable account the first account of the order decides (its
+  placement error names the provider the owner set up), with no accounts `claude` (today's messages). Layers drop the
+  two keys with one notice each, after the model-table move still read them for the column; nothing is written in
+  their place, since a layer cannot see the accounts. The VM-503 check `account_provider_mismatch` and the
+  `modes.<m>.provider`/`controller.provider` paths of the run-mode check (VM-903) are removed: a list may now name a
+  codex account to make a mode's runs codex. Web: the model table has no `in use` column (it would need the account
+  order per project); the fallback readiness warning treats each provider with serviceable accounts as falling back
+  to the other; the controller's next-session chip shows the claude cell before a session exists (the provider of an
+  account is not in the config document). Terminals take the dev provider from the same account order.
+- 2026-12-14 (VM-1910): run profiles of tasks and lanes (part of VM-1782). `run_profile` `{account?, model?, effort?,
+  allow_fallback}` is one nullable JSON column on `tasks` and `lanes` (migration 0143), stored normalized: unset fields
+  dropped, `allow_fallback` explicit, and a profile that sets nothing (no account, model or effort, `allow_fallback`
+  not true) stored as null. Bodies replace the whole profile (`null` clears); the CLI edits it field by field by
+  reading the stored one first (`none` clears a field, all cleared → null). Inheritance is whole-profile: a task that
+  sets anything replaces its lane's profile entirely (`effectiveRunProfile` in shared), so a task naming only an effort
+  does not pick up the lane's account. Validation on write in the master (`tasks/run-profile.ts`): unknown account
+  name, unknown `provider:<p>`, a model `modelProvider` places at the other provider than the account's, an effort not
+  in `PROVIDER_EFFORTS` of the account's provider (without an account: of the model's evident provider) → 400
+  `validation_failed` with `details[{path: body.run_profile.<field>}]`; unknown model names pass, as elsewhere. It is
+  run-locked like `model_override` (a run neither sets it on create nor changes it: 403), because it decides which
+  account's limits a task spends. Lanes already had `--model` (the lane's preferred model), so the lane CLI names the
+  profile's model flag `--run-model`; tasks use `--model`. History: tasks revert it like other fields; lanes record it
+  in `lane.updated` `fields`. The per-mode `model_override` stays. Runs do not honour the profile yet (VM-1911/1912).
+- 2026-12-14 (VM-1911): run profiles decide dev runs. Precedence task profile > task `model_override` > lane profile >
+  lane `model` > rules > cell, field by field within that order (the whole-profile inheritance of VM-1910 picks which
+  profile; inside the model choice it only overrides what it names). A pin is an account name, `provider:<p>`, or a
+  model whose provider `modelProvider` knows (a Codex model cannot run on Claude, so it pins Codex). A pinned account
+  bypasses `limits.accounts.<mode>` and `limits.reserved_accounts` (`AccountQuery.pin`, strict: never widened like a
+  design variant's names) because the owner chose that account for that work. A pin that cannot take the run makes
+  the task wait instead of following `limits.on_limit` (owner request: never silently elsewhere); `allow_fallback`
+  first tries other accounts of the same provider, then the other provider. The wait is a new nullable `tasks.run_wait`
+  JSON column (migration 0144) rather than moving the task to `blocked`/`waiting`: those statuses open inbox items and
+  need an explicit move back, while the wait ends by itself the next time a start for the task succeeds; it is
+  written only when its reason changes so a scheduler retry loop does not bump the task version. Lane runs without a
+  task are refused with the same 409 but record nothing on a task.
+- 2026-12-14 (VM-1912): runs never mix run profiles. The identity of a profile is `runProfileKey` (account, model,
+  effort; `allow_fallback` is left out: it only changes what happens when the account is limited, not which run the
+  task needs), stamped on the run as `stamps.run_profile` (no new column: it is fixed at start like the other
+  stamps). Matching is exact: a plain run takes only plain tasks, so profiled work never runs on the plain stream by
+  accident. A dedicated run is started per profile, not per task: further tasks of the profile reach it through `vibem
+  next`, which keeps runs few. Dedicated runs count toward `workflow.max_dev_runs` and in lanes respect one run per
+  lane (lane path ownership), so a lane task with a profile other than its lane's waits until its lane is free.
+- 2026-12-14 (VM-1728, owner plan 01M9QSTD23Q55DE41YN5VA2ARD): account choice from the account's priority only.
+  `limits.account_order`, `limits.account_strategy`, `limits.accounts.<mode>` (with its `default`) and
+  `limits.reserved_accounts` are removed. A run takes a usable account of its provider with the best (lowest)
+  priority; of several with that priority, the one with the most headroom (the former `balanced` score), ties by name —
+  "priority, then health": an account that is limited, near its limit, short of room for the run, disabled or invalid
+  is skipped, so the next priority serves. `pace` and `order` are no longer choosable (equal priorities balance, distinct
+  priorities fill in order, which covers the owner's 2026-12-10 "used in order" choice). The provider follows the
+  first serviceable account by priority (VM-1906 unchanged otherwise). Migration: the layer migration drops the keys
+  with one note per key that held something (empty lists silently, so a stored copy of the old defaults makes no
+  noise); at master start the sweep first turns the global `account_order` into account priorities (listed accounts
+  in order, then the rest by priority and name; each gets its position, only changed ones are written, in the sweep's
+  transaction) and names them in the notice. A project's order cannot become global priorities and is only dropped
+  (its note says to set the priorities). Mode lists and reserved accounts have no equivalent and are dropped with
+  notes: every mode uses the same pool, the model table's other column is the limit fallback. Accounts no longer
+  touch the config on create, rename or delete (the VM-120 order bookkeeping, the `account-order-empty` health items
+  and the start clean-up are gone; `config.cleaned` is no longer published for accounts). UI: the Accounts page arrows
+  renumber priorities (one PATCH per changed account) and Edit has a Priority field (ties allowed); Settings › Limits
+  shows a read-only priority list linking to Accounts; role chips and `vibem account ls` roles are gone. The
+  removed-providers data migration (VM-1726) keeps pruning names from the old lists: it runs before the sweep that
+  drops them.
+- 2026-12-14 (VM-1738, owner plan 01M9QTSKPQF564SDM6Y9Q358YV): one network policy and one allow list. The schema keeps
+  `network.<mode>` (the effective config stays flat, settings v2); stored layers use `network.default` plus the modes
+  that differ. The startup sweep folds each layer key by key (the value most modes name becomes the default; a key some
+  mode does not name stays put, since a default would replace what that mode inherits). Allow lists that do nothing
+  (their runs get `full` without "no network", or `none`, in every effective config the layer reaches) are merged into
+  one list, the union, instead of being dropped: the hosts the owner collected are kept for the day the policy becomes
+  allowlist. Lists that decide a run's egress are never merged, so no run's network changes. The settings pages mark an
+  allow list inactive (policy full or none for every mode it applies to, staged edits included).

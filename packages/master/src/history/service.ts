@@ -70,6 +70,7 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
     'mode',
     'requirements',
     'model_override',
+    'run_profile',
     'owner_review',
     'max_attempts',
     'handoff',

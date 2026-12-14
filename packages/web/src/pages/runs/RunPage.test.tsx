@@ -485,10 +485,22 @@ describe('Details › Setup: why this model (VM-1674)', () => {
     );
   });
 
+  it("names the task's run profile that decided it (VM-1911)", () => {
+    const html = details(
+      withStamps({
+        model_reason: 'task VM-12 run profile: account claude-b, effort max; under it: model table (dev, claude)',
+        model_profile: 'task VM-12 run profile: account claude-b, effort max',
+      }),
+    );
+    expect(html).toContain('Why this model');
+    expect(html).toMatch(/data-testid="model-profile">task VM-12 run profile: account claude-b, effort max</);
+  });
+
   it('the mode profile alone: the reason without a rule line', () => {
     const html = details(withStamps({ model_reason: 'mode profile', model_rule: null }));
     expect(html).toContain('Why this model');
     expect(html).not.toContain('data-testid="model-rule"');
+    expect(html).not.toContain('data-testid="model-profile"');
   });
 });
 

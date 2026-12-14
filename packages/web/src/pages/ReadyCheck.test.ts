@@ -80,6 +80,24 @@ describe('ready check (VM-1750)', () => {
     expect(readySummary(refused)).toBe('1 missing');
   });
 
+  it('a refused start reads in plain words with the page that fixes it (VM-1850)', () => {
+    const refused = readyChecks({
+      ...all,
+      preview: {
+        refused: {
+          code: 'conflict',
+          message: 'no node can take the run: pi: no usable claude account (no claude account for dev runs)',
+        },
+      },
+    });
+    expect(refused.find((i) => i.key === 'start')).toMatchObject({
+      state: 'missing',
+      detail: expect.stringMatching(/^No AI account can take dev runs yet\. Add a Claude or Codex account/),
+      fix: { kind: 'link', href: '/integrations/ai', label: 'Open Accounts' },
+    });
+    expect(canStart(refused)).toBe(false);
+  });
+
   it('loading or no self-test yet is pending, not missing; tool failures never block', () => {
     const loading = readyChecks({
       ...all,

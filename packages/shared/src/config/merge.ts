@@ -774,6 +774,97 @@ function migrateModelTable(out: Record<string, unknown>, changes: ConfigLayerCha
 const TABLE_WHY = "the model table holds every mode's model and effort, VM-1675";
 
 /**
+ * The provider follows the account (VM-1906, owner 2026-12-14): a layer's `modes.<mode>.provider` and
+ * `controller.provider` go — a run's provider is the provider of the account it gets, by account priority (VM-1728).
+ * Runs after {@link migrateModelTable}, which still reads them
+ * to pick the cells of moved models. A layer cannot see the accounts, so nothing is written in their place; one note
+ * per dropped key. Modes left empty go with the other emptied objects; the `controller` namespace, empty now, goes.
+ */
+function migrateModeProviders(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const drop = (key: string, value: unknown) =>
+    changes.push({
+      key,
+      value,
+      use: null,
+      note:
+        `\`${key}\` ${shown(value)} dropped: the provider of a run is the provider of the account it gets, by ` +
+        'account priority (VM-1906, VM-1728)',
+    });
+  let next = out;
+  if (isPlainObject(out.modes) && Object.values(out.modes).some((p) => isPlainObject(p) && 'provider' in p)) {
+    const modes: Record<string, unknown> = { ...out.modes };
+    for (const [mode, profile] of Object.entries(out.modes)) {
+      if (!isPlainObject(profile) || !('provider' in profile)) continue;
+      const { provider, ...rest } = profile;
+      modes[mode] = rest;
+      drop(`modes.${mode}.provider`, provider);
+    }
+    next = { ...next, modes };
+  }
+  if (isPlainObject(out.controller)) {
+    // The `controller` namespace is gone with its last key: a layer storing it empty loses it too.
+    const { provider, ...rest } = out.controller;
+    if ('provider' in out.controller) drop('controller.provider', provider);
+    if (Object.keys(rest).length === 0) {
+      const { controller: _gone, ...others } = next;
+      next = others;
+    } else if ('provider' in out.controller) {
+      next = { ...next, controller: rest };
+    }
+  }
+  return next;
+}
+
+/** The account settings VM-1728 removed: the account's priority picks among the accounts of a provider. */
+export const ACCOUNT_CHOICE_KEYS = ['account_order', 'account_strategy', 'accounts', 'reserved_accounts'] as const;
+
+const ACCOUNT_WHY: Record<(typeof ACCOUNT_CHOICE_KEYS)[number], string> = {
+  account_order:
+    "an account's priority (Settings › Accounts) picks among the accounts of a provider (VM-1728); set the " +
+    'priorities to keep this order',
+  account_strategy:
+    'a run takes the usable account of the best priority, of several the one with the most headroom (VM-1728)',
+  accounts:
+    "every mode uses its provider's accounts by priority; the model table's other column is the limit fallback " +
+    '(VM-1728)',
+  reserved_accounts:
+    "no account is reserved for a mode any more: every mode uses its provider's accounts by priority (VM-1728)",
+};
+
+/**
+ * Account choice from account priority only (VM-1728, owner 2026-12-13): `limits.account_order`,
+ * `limits.account_strategy`, `limits.accounts.<mode>` and `limits.reserved_accounts` go. One note per key that held
+ * something (each mode list on its own); empty lists, which change nothing, go silently. A layer cannot see the
+ * accounts: the master's startup sweep turns the global `account_order` into account priorities before this runs.
+ */
+function migrateAccountChoice(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const limits = out.limits;
+  if (!isPlainObject(limits) || !ACCOUNT_CHOICE_KEYS.some((k) => k in limits)) return out;
+  const rest: Record<string, unknown> = { ...limits };
+  const drop = (key: string, value: unknown, why: string) =>
+    changes.push({ key, value, use: null, note: `\`${key}\` ${shown(value)} dropped: ${why}` });
+  for (const k of ACCOUNT_CHOICE_KEYS) {
+    if (!(k in limits)) continue;
+    const value = limits[k];
+    delete rest[k];
+    if (Array.isArray(value) && value.length === 0) continue;
+    if (k === 'accounts' && isPlainObject(value)) {
+      for (const [mode, list] of Object.entries(value)) {
+        if (Array.isArray(list) && list.length === 0) continue;
+        drop(`limits.accounts.${mode}`, list, ACCOUNT_WHY.accounts);
+      }
+      continue;
+    }
+    drop(`limits.${k}`, value, ACCOUNT_WHY[k]);
+  }
+  return { ...out, limits: rest };
+}
+
+/** Whether a layer stores one of the {@link ACCOUNT_CHOICE_KEYS} (empty ones go without a note). */
+const hasAccountChoice = (doc: Record<string, unknown>) =>
+  isPlainObject(doc.limits) && ACCOUNT_CHOICE_KEYS.some((k) => k in (doc.limits as Record<string, unknown>));
+
+/**
  * The controller refresh threshold (`controller.refresh_after_tokens`, else `controller.refresh_after`, task VM-78) is
  * the controllers' context warning since VM-1679: `context_limits.controller.warn` and `context_limits.global_controller.warn`
  * (a value set in the same layer wins).
@@ -1051,7 +1142,6 @@ const SIDE_FIELD_WHY: Record<string, string> = {
 const SIDE_COPIES: readonly (readonly string[])[] = [
   ['context_limits'],
   ['limits', 'fallback'],
-  ['limits', 'accounts'],
   ['placement'],
   ['run_as'],
   ['runtime'],
@@ -1263,6 +1353,8 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateRemovedProviders(out, changes);
   out = migrateSideModes(out, changes);
   out = migrateModelTable(out, changes);
+  out = migrateModeProviders(out, changes);
+  out = migrateAccountChoice(out, changes);
   out = migrateNotificationTable(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
@@ -1299,8 +1391,15 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
       out = { ...out, resources };
     }
   }
-  // An `alternation` stored empty goes too (VM-1606): the namespace is gone, nothing to tell the owner.
-  return { doc: changes.length || 'alternation' in doc || 'parallel' in doc ? out : doc, changes };
+  // An `alternation` (VM-1606) or `controller` (VM-1906) stored empty goes too: the namespace is gone, nothing to tell
+  // the owner; so do empty account lists (VM-1728).
+  return {
+    doc:
+      changes.length || 'alternation' in doc || 'parallel' in doc || 'controller' in doc || hasAccountChoice(doc)
+        ? out
+        : doc,
+    changes,
+  };
 }
 
 /** Objects the drops emptied (`alternation: {}` after its only key went) are removed; ones stored empty stay. */

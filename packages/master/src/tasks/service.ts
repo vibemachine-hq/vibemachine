@@ -16,6 +16,8 @@ import {
   type JsonObject,
   type Run,
   type RunMode,
+  type RunProfile,
+  runProfileSet,
   type ScheduledMode,
   type Task,
   type WaitOwnerBody,
@@ -34,6 +36,8 @@ import {
   TASK_LOOKUP_MAX,
   TEXT_LIMITS,
   workCycle,
+  effectiveRunProfile,
+  runProfileKey,
 } from '@vibem/shared';
 import { cycleMoved } from './cycles.js';
 import { NO_BROWSER_PREFIX } from './browser-gate.js';
@@ -48,6 +52,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { checkVersion, HttpError } from '../errors.js';
+import { checkRunProfile } from './run-profile.js';
 import { gpuRequestCovers, pickDevices, pickGpus, requiredDevices } from '../nodes/devices.js';
 import { drainingProject, pauseFocus } from '../projects/pause-points.js';
 import { annotate } from '../observability/context.js';
@@ -92,6 +97,9 @@ import { projectController, routedNote, routeOwnerCheck } from '../inbox/owner-c
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
+/** Which run profile `next` gives out (VM-1912): a key, `null` = plain tasks, or any profiled key but these. */
+export type ProfileWanted = string | null | { except: ReadonlySet<string> };
+
 /**
  * Tasks a work run started for them holds while it has not begun (queued or starting; VM-1772): `next` offers them to
  * no other run. Test, chat and controller runs and `self` are left out.
@@ -111,7 +119,16 @@ type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | '
   Partial<
     Pick<
       Repositories,
-      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events' | 'lanes'
+      | 'history'
+      | 'pausePoints'
+      | 'config'
+      | 'devices'
+      | 'nodes'
+      | 'artifacts'
+      | 'taskNotes'
+      | 'events'
+      | 'lanes'
+      | 'accounts'
     >
   >;
 
@@ -319,6 +336,8 @@ const RUN_LOCKED_FIELDS = [
   'max_attempts',
   'mode',
   'model_override',
+  // Which account and model run a task (VM-1910) costs the owner's limits: never a run's choice.
+  'run_profile',
   'requirements',
   // A run files a task with it (VM-225) but never widens an existing task's permissions.
   'allow_tasks',
@@ -473,6 +492,13 @@ export class TaskService {
        * hardware only for the tasks it was started for.
        */
       hardware?: boolean;
+      /**
+       * Dev work of one run profile (VM-1912, `runProfileKey`): `null` = plain tasks only; `{except}` = tasks with a
+       * profile whose key is not in the set (the scheduler's dedicated runs). Default: a dev run's own
+       * `stamps.run_profile`; a stream asked for without a run (`lane` given), that stream's (the lane's profile, the
+       * main stream plain); else every task.
+       */
+      profile?: ProfileWanted;
     } = {},
   ): { task: Task | null; answers: InboxItem[]; reason?: string } {
     // A test run takes its task atomically (task VM-333): the choice and the claim are one transaction, so two
@@ -528,7 +554,14 @@ export class TaskService {
   private select(
     projectId: string,
     mode: NextMode,
-    context: { runId?: string; lane?: string | null; explain?: boolean; count?: boolean; hardware?: boolean },
+    context: {
+      runId?: string;
+      lane?: string | null;
+      explain?: boolean;
+      count?: boolean;
+      hardware?: boolean;
+      profile?: ProfileWanted;
+    },
   ): { task: Task | null; answers: InboxItem[]; reason?: string; count?: number } {
     const repos = this.repos;
     // A dependency in `review` already unblocks dev and test work (task 532) once its work is on the merge branch
@@ -674,8 +707,29 @@ export class TaskService {
       this.devRuns(projectId) > 1
         ? this.parallelGuard(projectId, run?.id ?? null)
         : null;
+    // Run profiles (VM-1912): a dev run takes only tasks of its own profile, so one run never mixes them.
+    const profileLane = mode === 'dev' && lane ? (repos.lanes?.get(lane) ?? null) : null;
+    const wantProfile: ProfileWanted | undefined =
+      mode !== 'dev'
+        ? undefined
+        : context.profile !== undefined
+          ? context.profile
+          : run?.mode === 'dev'
+            ? (run.stamps?.run_profile ?? null)
+            : !run && context.lane !== undefined
+              ? runProfileKey(profileLane?.run_profile)
+              : undefined;
+    const profileOf = (t: Task) => runProfileKey(effectiveRunProfile(t, profileLane));
+    const profileOk = (t: Task) => {
+      if (wantProfile === undefined) return true;
+      const key = profileOf(t);
+      return wantProfile !== null && typeof wantProfile === 'object'
+        ? key !== null && !wantProfile.except.has(key)
+        : key === wantProfile;
+    };
     // A parent with open subtasks is a container (task VM-108): its subtasks are the work, it completes with them.
     const actionable = (t: Task) =>
+      profileOk(t) &&
       (!testScope || testScope(t)) &&
       !filedLater(t) &&
       !variantHeld(t) &&
@@ -691,6 +745,12 @@ export class TaskService {
       (!parallel || parallel(t) === null);
     // Why a candidate is not actionable (VM-505): its first blocker.
     const blockedBy = (t: Task): string | null => {
+      if (!profileOk(t)) {
+        const key = profileOf(t);
+        return key === null
+          ? `${t.key} has no run profile: a plain run takes it`
+          : `${t.key} has its own run profile (${key}): only a run started with it takes it — the scheduler starts one`;
+      }
       if (testScope && !testScope(t))
         return `${t.key} waits for the next test pass (it reached review after this session started, or its run had not ended then)`;
       if (filedLater(t)) return `${t.key} was filed after this merge run started: the next merge run takes it`;
@@ -1126,6 +1186,12 @@ export class TaskService {
     return this.opts.now?.() ?? this.opts.db.clock?.() ?? Date.now();
   }
 
+  /** A run profile to store (VM-1910): normalized, null when empty; 400 on an unknown account or a provider mismatch. */
+  private checkRunProfile(input: TaskCreate['run_profile']): RunProfile | null {
+    const accounts = this.repos.accounts;
+    return checkRunProfile(input, { getByName: (name) => accounts?.getByName(name) });
+  }
+
   private doCreate(
     projectId: string,
     input: ParsedCreate,
@@ -1154,7 +1220,11 @@ export class TaskService {
       if (input.model_override !== undefined && Object.keys(input.model_override).length > 0) {
         throw new HttpError(403, 'forbidden', 'a run cannot set model_override', { field: 'model_override' });
       }
+      if (runProfileSet(input.run_profile)) {
+        throw new HttpError(403, 'forbidden', 'a run cannot set run_profile', { field: 'run_profile' });
+      }
     }
+    const run_profile = this.checkRunProfile(input.run_profile);
     let status = followup ? 'backlog' : (this.sideRunGate(projectId, input, who) ?? input.status);
     // Untrusted external content (VM-844): a run may mark a task untrusted, never clear the mark. Created ready by the
     // owner or a controller, it is approved by them; anyone else's lands in the backlog until someone approves it.
@@ -1195,6 +1265,7 @@ export class TaskService {
         ...(input.mode ? { mode: input.mode } : {}),
         ...(input.requirements ? { requirements: input.requirements } : {}),
         ...(input.model_override ? { model_override: input.model_override } : {}),
+        ...(run_profile ? { run_profile } : {}),
         ...(input.owner_review !== undefined ? { owner_review: input.owner_review } : {}),
         ...(input.max_attempts !== undefined ? { max_attempts: input.max_attempts } : {}),
         ...(input.paths?.length ? { paths: normTaskPaths(input.paths) } : {}),
@@ -1732,6 +1803,11 @@ export class TaskService {
         if (patch[k] !== undefined) (values as Record<string, unknown>)[k] = patch[k];
       }
       if (patch.model_override !== undefined) values.model_override = patch.model_override;
+      if (patch.run_profile !== undefined) {
+        values.run_profile = this.checkRunProfile(patch.run_profile);
+        // A changed profile no longer holds the task (VM-1911): the next start decides again.
+        values.run_wait = null;
+      }
       if (patch.owner_review !== undefined) values.owner_review = patch.owner_review;
       if (patch.max_attempts !== undefined) values.max_attempts = patch.max_attempts;
       if (patch.source !== undefined) values.source = patch.source;
@@ -2139,6 +2215,7 @@ export class TaskService {
     const taskKind = kindOfType(routes, task.type) ?? 'dev';
     // A dev run's kind (VM-1839): any while it holds no task.
     const kind = mode === 'dev' ? (run ? runKind(routes, run, (id) => this.repos.tasks.get(id)?.type) : null) : mode;
+    if (mode === 'dev' && run?.mode === 'dev') this.checkProfileStart(task, run);
     if (kind === null || (mode === 'dev' && taskKind === kind)) return;
     const types: readonly string[] =
       kind === 'merge' ? ['merge'] : kind === 'dev' ? [] : (routes.find((r) => r.mode === kind)?.types ?? [kind]);
@@ -2160,6 +2237,26 @@ export class TaskService {
       'forbidden',
       `${what}; ${task.key} is a ${task.type} task — take your work with \`vibem next\`${rule}`,
       { action: 'start', mode, types: [...types], ...(rule ? { hint: rule.slice(2) } : {}) },
+    );
+  }
+
+  /**
+   * A dev run starts only tasks of its own run profile (VM-1912): `stamps.run_profile` against the task's effective
+   * profile (its own, else its open lane's) — a plain run no profiled task, a profiled run only its profile's.
+   */
+  private checkProfileStart(task: Task, run: Run): void {
+    const lanes = this.repos.lanes?.list(task.project_id, { status: 'open' }) ?? [];
+    const lane = lanes.find((l) => this.opts.laneScope?.(task.project_id, l.id)?.only?.has(task.id)) ?? null;
+    const key = runProfileKey(effectiveRunProfile(task, lane));
+    const own = run.stamps?.run_profile ?? null;
+    if (key === own) return;
+    throw new HttpError(
+      409,
+      'conflict',
+      `${task.key} ${key === null ? 'has no run profile' : `runs with its run profile (${key})`} but this run was ` +
+        `started ${own === null ? 'without one' : `for ${own}`}: a run never mixes run profiles — take your work with ` +
+        '`vibem next` (the scheduler starts a run for it)',
+      { reason: 'run_profile_mismatch', task: task.key, task_profile: key, run_profile: own },
     );
   }
 

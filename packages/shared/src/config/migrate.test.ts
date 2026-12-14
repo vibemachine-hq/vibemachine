@@ -230,7 +230,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     // profile (the rows whose provider is not codex); the fallback provider goes.
     const high = { effort: 'high' };
     expect(doc).toEqual({
-      modes: { test: { provider: 'codex' } },
+      // `modes.test.provider` goes too (VM-1906).
       models: {
         dev: { claude: high, codex: { effort: 'high', model: 'gpt-5.5' } },
         chat: { claude: high, codex: { effort: 'high', model: 'gpt-5.5' } },
@@ -267,6 +267,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
       'controller.effort',
       'model_policy.providers.codex',
       'limits.fallback.test',
+      'modes.test.provider',
     ]);
     const notes = changes.map((c) => c.note);
     expect(notes).toContain(
@@ -280,7 +281,7 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(validateConfigOverrides(doc).ok).toBe(true);
     expect(migrateConfigLayer(doc).changes).toEqual([]);
     const { config } = resolveConfig({ global: layer as never });
-    expect(config.modes.dev.provider).toBe('claude');
+    expect('provider' in config.modes.dev).toBe(false);
     expect(Object.keys(config.models.dev)).toEqual(['claude', 'codex']);
   });
 
@@ -534,10 +535,13 @@ describe('context thresholds (VM-1679)', () => {
       controller: { refresh_after: 0.7, refresh_after_tokens: 250_000, provider: 'codex' },
     });
     expect(doc).toEqual({
-      controller: { provider: 'codex' },
       context_limits: { controller: { warn: 250_000 }, global_controller: { warn: 250_000 } },
     });
-    expect(changes.map((c) => c.key)).toEqual(['controller.refresh_after', 'controller.refresh_after_tokens']);
+    expect(changes.map((c) => c.key)).toEqual([
+      'controller.refresh_after',
+      'controller.refresh_after_tokens',
+      'controller.provider',
+    ]);
     expect(changes[0]!.note).toContain('superseded');
     expect(changes[1]!.note).toContain('`context_limits.controller.warn`, `context_limits.global_controller.warn`');
     expect(validateConfigOverrides(doc).ok).toBe(true);
@@ -714,7 +718,7 @@ describe('research and design mode keys (VM-1840)', () => {
         '`modes.research` {"model":"claude-sonnet-5-5"} → a model rule for dev runs of research tasks in `model_policy.rules`',
         '`guards.run.research.self_raise_max` 80 → `task_types.research.guards.self_raise_max` (research tasks are dev work)',
         '`mcp.design` [playwright, figma] dropped: research and design tasks are dev work (VM-1840); `mcp.dev` applies to them',
-        '`limits.accounts.research` [acc-1] dropped: research and design tasks are dev work (VM-1840); `limits.accounts.dev` applies to them',
+        "`limits.accounts.research` [acc-1] dropped: every mode uses its provider's accounts by priority; the model table's other column is the limit fallback (VM-1728)",
       ]),
     );
     expect(changes.map((c) => c.key)).toEqual(
@@ -762,7 +766,8 @@ describe('model table (VM-1675)', () => {
       controller: { model: 'claude-sonnet-5-5' },
     });
     expect(doc).toEqual({
-      modes: { dev: { provider: 'codex', max_run_minutes: 90 } },
+      // The provider still picked the column; it goes after the move (VM-1906).
+      modes: { dev: { max_run_minutes: 90 } },
       models: {
         dev: { codex: { model: 'gpt-5.5', effort: 'high' } },
         // A chat ran on the dev profile.
@@ -775,6 +780,7 @@ describe('model table (VM-1675)', () => {
       "`modes.dev.model` gpt-5.5 → `models.dev.codex.model` and `models.chat.codex.model` (the model table holds every mode's model and effort, VM-1675)",
       "`modes.dev.effort` high → `models.dev.codex.effort` and `models.chat.codex.effort` (the model table holds every mode's model and effort, VM-1675)",
       "`controller.model` claude-sonnet-5-5 → `models.controller.claude.model` (the model table holds every mode's model and effort, VM-1675)",
+      '`modes.dev.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority (VM-1906, VM-1728)',
     ]);
     expect(validateConfigOverrides(doc).ok).toBe(true);
     expect(migrateConfigLayer(doc).changes).toEqual([]);
@@ -812,5 +818,83 @@ describe('model table (VM-1675)', () => {
     expect(config.models.dev.claude).toEqual({ model: 'claude-sonnet-5-5', effort: 'medium' });
     expect(config.models.chat.claude.model).toBe('claude-sonnet-5-5');
     expect(config.models.dev.codex).toEqual(DEFAULT_CONFIG.models.dev.codex);
+  });
+});
+
+describe('the provider follows the account (VM-1906)', () => {
+  it('drops modes.<mode>.provider and controller.provider with a note each; a second pass changes nothing', () => {
+    const { doc, changes } = migrateConfigLayer({
+      modes: { dev: { provider: 'codex', max_run_minutes: 90 }, test: { provider: 'claude' } },
+      controller: { provider: 'codex' },
+    });
+    expect(doc).toEqual({ modes: { dev: { max_run_minutes: 90 } } });
+    expect(changes.map((c) => [c.key, c.value, c.use])).toEqual([
+      ['modes.dev.provider', 'codex', null],
+      ['modes.test.provider', 'claude', null],
+      ['controller.provider', 'codex', null],
+    ]);
+    expect(changes[2]!.note).toBe(
+      '`controller.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority (VM-1906, VM-1728)',
+    );
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
+  });
+
+  it('a controller namespace stored empty goes silently; the effective config has no provider keys', () => {
+    expect(migrateConfigLayer({ controller: {} })).toEqual({ doc: {}, changes: [] });
+    const { config } = resolveConfig({ global: { modes: { merge: { provider: 'codex' } } } as never });
+    expect(config.modes.merge).toEqual(DEFAULT_CONFIG.modes.merge);
+    expect('provider' in config.modes.merge).toBe(false);
+    expect('controller' in config).toBe(false);
+  });
+});
+
+describe('account choice from account priority only (VM-1728)', () => {
+  it('drops the account order, strategy, mode lists and reserved accounts with a note each; a second pass changes nothing', () => {
+    const { doc, changes } = migrateConfigLayer({
+      limits: {
+        on_limit: 'fallback',
+        account_order: ['claude-b', 'claude-a'],
+        account_strategy: 'pace',
+        accounts: { merge: ['claude-a'], default: ['claude-b'], dev: [] },
+        reserved_accounts: ['claude-a'],
+      },
+    });
+    expect(doc).toEqual({ limits: { on_limit: 'fallback' } });
+    expect(changes.map((c) => [c.key, c.value, c.use])).toEqual([
+      ['limits.account_order', ['claude-b', 'claude-a'], null],
+      ['limits.account_strategy', 'pace', null],
+      ['limits.accounts.merge', ['claude-a'], null],
+      ['limits.accounts.default', ['claude-b'], null],
+      ['limits.reserved_accounts', ['claude-a'], null],
+    ]);
+    expect(changes.map((c) => c.note)).toEqual([
+      "`limits.account_order` [claude-b, claude-a] dropped: an account's priority (Settings › Accounts) picks among " +
+        'the accounts of a provider (VM-1728); set the priorities to keep this order',
+      '`limits.account_strategy` pace dropped: a run takes the usable account of the best priority, of several the ' +
+        'one with the most headroom (VM-1728)',
+      "`limits.accounts.merge` [claude-a] dropped: every mode uses its provider's accounts by priority; the model " +
+        "table's other column is the limit fallback (VM-1728)",
+      "`limits.accounts.default` [claude-b] dropped: every mode uses its provider's accounts by priority; the model " +
+        "table's other column is the limit fallback (VM-1728)",
+      '`limits.reserved_accounts` [claude-a] dropped: no account is reserved for a mode any more: every mode uses its ' +
+        "provider's accounts by priority (VM-1728)",
+    ]);
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc)).toEqual({ doc, changes: [] });
+  });
+
+  it('empty lists go silently, an emptied limits object goes with them; the schema refuses the keys', () => {
+    expect(
+      migrateConfigLayer({ limits: { account_order: [], reserved_accounts: [], accounts: { dev: [], chat: [] } } }),
+    ).toEqual({ doc: {}, changes: [] });
+    expect(migrateConfigLayer({ limits: { account_order: [], on_limit: 'ask' } })).toEqual({
+      doc: { limits: { on_limit: 'ask' } },
+      changes: [],
+    });
+    // A patch is migrated before it is validated: the keys never reach the stored config.
+    expect(validateConfigOverrides({ limits: { account_strategy: 'order' } }).ok).toBe(true);
+    const { config } = resolveConfig({ global: { limits: { account_order: ['x'], on_limit: 'ask' } } as never });
+    expect(config.limits).toEqual({ on_limit: 'ask', wait: DEFAULT_CONFIG.limits.wait });
   });
 });

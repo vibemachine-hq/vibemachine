@@ -106,7 +106,8 @@ describe('How agents work: the Task types block (VM-1841)', () => {
     // The model table (VM-1675): every row and column in the Models block.
     expect(of('models')).toContain('models.dev.claude.model');
     expect(of('models')).toContain('models.controller.codex.effort');
-    expect(of('models')).toContain('controller.provider');
+    // No provider settings (VM-1906): the provider follows the account.
+    expect(of('models').filter((p) => p.endsWith('.provider'))).toEqual([]);
     // Record leaves the index does not list take their parent's block, not the untitled rest after Task types.
     expect(metaLookup()('model_policy.rules.0.set')?.subgroup).toBe('policy');
     const leaf = { path: 'model_policy.rules.0.set', value: 'x', source: 'default', overridden: [] };

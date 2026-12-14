@@ -152,7 +152,7 @@ describe('steer (task 316)', () => {
         providers: ['claude'],
         config: {
           modes: {
-            dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 },
+            dev: { model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 },
           },
         },
       });

@@ -25,8 +25,6 @@ export const WORKFLOW_MODES = ['direct', 'parallel'] as const;
 export type WorkflowMode = (typeof WORKFLOW_MODES)[number];
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
-/** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
-export const ACCOUNT_STRATEGIES = ['order', 'balanced', 'pace'] as const;
 export const NOTIFICATION_CHANNELS = [
   'webpush',
   'telegram',
@@ -294,8 +292,6 @@ function build() {
   /** One cell of the model table (VM-1675): the model and effort a provider's runs of a mode use. */
   const modelCell = obj({ model: z.string().min(1), effort: z.enum(EFFORTS) });
   const runProfile = obj({
-    /** The provider runs of the mode use; its model and effort are the `models.<mode>.<provider>` cell (VM-1675). */
-    provider,
     /**
      * The run's limit. Derived from it (VM-1601, `runTimings`): no new task in the last `min(30, ⌊limit / 4⌋)` minutes
      * (409 `too_late_in_run`, VM-84) and the time-left warning `min(15, ⌊limit / 4⌋)` minutes before it (VM-169).
@@ -342,8 +338,9 @@ function build() {
     modes: byMode(runProfile),
     /**
      * The model table (VM-1675, owner 2026-12-13): per session mode and provider the model and effort its runs use.
-     * The run's provider picks the column (`modes.<mode>.provider`, `controller.provider`; a chat names its own); a
-     * model rule or a task's `model_override` adjusts one run; the limit fallback uses the other provider's cell.
+     * The run's provider picks the column: the provider of the account the run gets, by account priority (VM-1906,
+     * VM-1728; a chat names its own); a model rule or a task's
+     * `model_override` adjusts one run; the limit fallback uses the other provider's cell.
      */
     models: byRunMode(
       z.strictObject({ claude: modelCell, codex: modelCell } satisfies Record<Provider, typeof modelCell>),
@@ -384,10 +381,6 @@ function build() {
           )
           .max(4),
       }),
-    }),
-    /** The provider of controller sessions (project and global); model and effort: `models.controller.<provider>`. */
-    controller: obj({
-      provider,
     }),
     /**
      * Context thresholds per session kind (task VM-1679): `warn` and `critical` are tokens of the session's current
@@ -472,23 +465,7 @@ function build() {
       /** `fallback`: a run whose provider has no usable account uses the other provider's `models` cell (VM-1675). */
       on_limit: z.enum(ON_LIMIT_POLICIES),
       wait: obj({ max_hours: z.number().positive(), then: z.enum(['ask', 'fallback']) }),
-      /** Account names in selection order. */
-      account_order: z.array(z.string().min(1)),
-      /**
-       * How a run picks among its usable accounts (VM-968): `order` = the first in the order; `balanced` = the lowest
-       * expected 5 h / weekly utilization after the run; `pace` = furthest below its weekly pace. Ties keep the order.
-       */
-      account_strategy: z.enum(ACCOUNT_STRATEGIES),
-      /**
-       * Accounts per role (VM-503): names in selection order for runs of the mode; when a list names accounts of the
-       * run's provider, those are the only ones the mode uses. [] = the common `account_order` (without reserved
-       * accounts). `global_controller` = the global controller's sessions.
-       */
-      accounts: byRunMode(z.array(z.string().min(1)).max(50)).extend({
-        global_controller: z.array(z.string().min(1)).max(50),
-      }),
-      /** Reserved accounts (VM-503): used only by the modes whose `limits.accounts.<mode>` names them. */
-      reserved_accounts: z.array(z.string().min(1)).max(50),
+      // Which account a run gets is the account's priority, then headroom (VM-1728): no setting here.
     }),
     budget: obj({ daily_usd: z.number().positive().nullable(), per_run_usd: z.number().positive().nullable() }),
     /**
@@ -1372,17 +1349,14 @@ export const RUN_REQUEST_FALLBACK = { cpus: 1, memory_mb: 2048 } as const;
 export const DEFAULT_CONFIG: Config = {
   modes: {
     dev: {
-      provider: 'claude',
       max_run_minutes: 120,
       finish_timeout_minutes: 30,
     },
     test: {
-      provider: 'claude',
       max_run_minutes: 60,
       finish_timeout_minutes: 30,
     },
     merge: {
-      provider: 'claude',
       max_run_minutes: 30,
       finish_timeout_minutes: 30,
     },
@@ -1442,9 +1416,6 @@ export const DEFAULT_CONFIG: Config = {
       variants: [],
     },
   },
-  controller: {
-    provider: 'claude',
-  },
   context_limits: {
     dev: { warn: 300_000, critical: 600_000 },
     test: { warn: 300_000, critical: 600_000 },
@@ -1464,17 +1435,6 @@ export const DEFAULT_CONFIG: Config = {
   limits: {
     on_limit: 'wait',
     wait: { max_hours: 6, then: 'ask' },
-    account_order: [],
-    account_strategy: 'balanced',
-    accounts: {
-      dev: [],
-      test: [],
-      merge: [],
-      controller: [],
-      chat: [],
-      global_controller: [],
-    },
-    reserved_accounts: [],
   },
   budget: { daily_usd: null, per_run_usd: null },
   model_policy: {

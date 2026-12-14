@@ -61,6 +61,7 @@ function task(n: number, over: Partial<Task> = {}): Task {
     mode: 'any',
     requirements: {},
     model_override: {},
+    run_profile: null,
     owner_review: false,
     attempts: 0,
     max_attempts: 3,
@@ -95,7 +96,12 @@ const tasks: Task[] = [
   task(3, { title: 'Cart badge stale', status: 'review', attempts: 1, owner_review: true, source: 'agent' }),
   task(4, { title: 'Імпорт показників лічильників з фото (OCR) та перевірка аномалій', status: 'blocked' }),
   task(5, { title: 'Waits for the payments project', status: 'waiting', source: 'project:01JOTHER000000000000000001' }),
-  task(6, { title: 'Idea: gift cards', status: 'backlog', priority: 3 }),
+  task(6, {
+    title: 'Idea: gift cards',
+    status: 'backlog',
+    priority: 3,
+    run_profile: { account: 'provider:codex', effort: 'low', allow_fallback: true },
+  }),
   task(7, { title: 'Old idea', status: 'cancelled' }),
 ];
 
@@ -156,6 +162,10 @@ describe('task board (task 63)', () => {
     expect(html).toContain('aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"');
     // Board settings.
     expect(html).toContain('title="Board settings"');
+    // VM-1913: a card with a run profile carries its badge; one without has none.
+    expect(html).toContain('aria-label="Run profile: account any Codex, effort low, may fall back to another account"');
+    expect(html).toContain('Codex · low');
+    expect(html.match(/data-testid="run-profile-badge"/g)).toHaveLength(1);
   });
 
   it('VM-1441: the Filters panel holds every filter; active filters are removable chips with Clear filters', () => {
@@ -569,6 +579,24 @@ describe('task drawer width and the standalone task page (VM-1017)', () => {
     for (const s of ['Checkout: apply VAT per country', 'VAT per EU country', 'Rates table added', 'To review']) {
       expect(html).toContain(s);
     }
+  });
+
+  it("shows why the task's run profile keeps it waiting (VM-1911)", () => {
+    const t2 = {
+      ...tasks[1]!,
+      run_wait: { reason: 'task SH-2 waits: account claude-b (task SH-2 run profile) cannot take the run', since: now },
+    };
+    const html = render(
+      '/projects/shop/tasks/SH-2',
+      client((c) => {
+        c.setQueryData(taskKey('SH-2'), t2);
+        c.setQueryData(taskRunsKey(t2.id), []);
+        c.setQueryData(taskInboxKey(t2.id), []);
+      }),
+      <TaskPage project={project} taskRef="SH-2" />,
+    );
+    expect(html).toContain('Run waits');
+    expect(html).toMatch(/data-testid="task-run-wait">task SH-2 waits: account claude-b/);
   });
 
   it('an unknown task is an empty state with a way back to the board', () => {

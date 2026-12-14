@@ -49,7 +49,7 @@ describe('chat requests reach the session (VM-994)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -160,7 +160,7 @@ describe('the secret widget (VM-995)', () => {
         logLines,
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -264,7 +264,7 @@ describe('questions and forms (VM-996)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -416,7 +416,7 @@ describe('apply as owner (VM-998)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -558,7 +558,7 @@ describe('plans with checkboxes (VM-999)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -691,7 +691,7 @@ describe('diff previews (VM-1000)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -812,7 +812,7 @@ describe('progress cards (VM-1001)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;
@@ -881,7 +881,7 @@ describe('follow-ups (VM-1002)', () => {
         providers: ['claude'],
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;

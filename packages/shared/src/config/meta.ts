@@ -22,7 +22,6 @@ import {
   DEV_VERIFICATION,
   WORKFLOW_MODES,
   TEST_VERIFICATION,
-  ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
   RUN_AS,
@@ -69,7 +68,8 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   {
     id: 'limits',
     title: 'Limits, accounts and budget',
-    description: 'What happens at a usage limit, which accounts are used first, and how much may be spent.',
+    description:
+      'What happens at a usage limit and how much may be spent. Which account a run gets is its priority (Accounts).',
   },
   {
     id: 'safety',
@@ -411,15 +411,6 @@ function modelRow(row: string, basic: boolean): Record<string, Entry> {
 /** The registry: path pattern → metadata. */
 export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   ...group('agents', {
-    'modes.*.provider': {
-      subgroup: 'models',
-      label: 'Provider ({1} runs)',
-      description:
-        'Which agent CLI does {1} runs: claude (Claude Code) or codex (Codex). The model and effort are this ' +
-        'provider’s cell of the model table; a usage limit may still switch a run to the other provider’s cell.',
-      control: { kind: 'provider' },
-      related: ['models.{1}.claude.model', 'models.{1}.codex.model'],
-    },
     // The model table (VM-1675): one model and effort per session mode and provider; the dev and controller rows are
     // Basic (the page the owner starts from), the rest stays in the full list.
     ...modelRow('*', false),
@@ -462,16 +453,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       effect: 'next_run',
       example: '[{"provider":"claude"},{"provider":"codex"}]',
-      related: ['task_types.design.approval', 'task_types.design.concurrency', 'limits.accounts.*'],
-    },
-    'controller.provider': {
-      subgroup: 'models',
-      label: 'Controller provider',
-      description:
-        'Which agent CLI runs the project controller (the planning session you chat with that manages tasks and ' +
-        'milestones): claude or codex. Its model and effort: the controller row of the model table.',
-      control: { kind: 'provider' },
-      related: ['models.controller.claude.model', 'models.controller.codex.model'],
+      related: ['task_types.design.approval', 'task_types.design.concurrency'],
     },
     'context_limits.*.warn': {
       subgroup: 'context',
@@ -831,56 +813,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'fallback provider until the reset.',
       control: sel(['ask', 'fallback']),
     },
-    'limits.account_order': {
-      label: 'Account order',
-      description:
-        'Accounts tried first, by name, in this order; accounts not listed follow by priority and name. Put the ' +
-        'account whose limits you want spent first at the top.',
-      control: { kind: 'account', multiple: true },
-      effect: 'immediate',
-      related: ['limits.accounts.*', 'limits.reserved_accounts'],
-    },
-    'limits.account_strategy': {
-      label: 'Account choice',
-      description:
-        'How a run picks among the accounts it may use. balanced = the account with the most headroom: the lowest ' +
-        '5-hour and weekly use (as the provider reports it) after the run, so a bigger plan takes proportionally more ' +
-        'work; pace = the account furthest below its weekly pace, an account above 80 % of its 5-hour window last; ' +
-        'order = the first usable account in the account order (spend one account before the next). Ties and API-key ' +
-        'accounts keep the order.',
-      control: sel(ACCOUNT_STRATEGIES),
-      basic: true,
-      effect: 'immediate',
-      related: ['limits.account_order', 'limits.accounts.*'],
-    },
-    'limits.accounts.*': {
-      label: 'Accounts ({1} runs)',
-      description:
-        'The accounts {1} runs use, in this order. When it names accounts of the run’s provider, {1} runs use only ' +
-        'those — e.g. a separate account for merge runs, or a Codex account for one role (set the mode’s provider too). ' +
-        'Empty = the common account order, without reserved accounts.',
-      control: { kind: 'account', multiple: true, empty: 'the common account order' },
-      effect: 'immediate',
-      related: ['limits.account_order', 'limits.reserved_accounts'],
-    },
-    'limits.accounts.global_controller': {
-      label: 'Accounts (Controller)',
-      description:
-        'The accounts the Controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
-        'the common account order, without reserved accounts.',
-      control: { kind: 'account', multiple: true, empty: 'the common account order' },
-      effect: 'immediate',
-      related: ['limits.accounts.controller', 'limits.reserved_accounts'],
-    },
-    'limits.reserved_accounts': {
-      label: 'Reserved accounts',
-      description:
-        'Accounts kept for the roles that list them under Accounts (mode runs): no other mode uses them, so e.g. ' +
-        'dev runs never spend the limit of the account the controller and merge runs rely on.',
-      control: { kind: 'account', multiple: true, empty: 'none reserved' },
-      effect: 'immediate',
-      related: ['limits.accounts.*'],
-    },
     'budget.daily_usd': {
       label: 'Daily budget',
       description:
@@ -921,7 +853,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Allowed hosts ({1} runs)',
       description:
         'Hosts {1} runs may reach when the network policy is allowlist: host names, *.domain, IPv4 addresses or ' +
-        'CIDRs (lower case). Defaults cover npm, PyPI, GitHub and Debian.',
+        'CIDRs (lower case). Under full or none the list is kept but does nothing. Defaults cover npm, PyPI, GitHub ' +
+        'and Debian.',
       control: chips(),
       risk: 'careful',
       example: '*.example.com',

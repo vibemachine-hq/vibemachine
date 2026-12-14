@@ -15,19 +15,15 @@ describe('expandModeDefaults (VM-1664)', () => {
     });
   });
 
-  it('an object default merges under each mode key by key; nested groups and the accounts list too', () => {
+  it('an object default merges under each mode key by key; nested groups too', () => {
     const out = expandModeDefaults({
       network: { default: { policy: 'allowlist', allow: ['example.com'] }, test: { policy: 'full' } },
       guards: { run: { default: { api_calls: 500 } } },
-      limits: { accounts: { default: ['a'], controller: [] } },
     }) as Record<string, Record<string, unknown>>;
     expect(out.network!.dev).toEqual({ policy: 'allowlist', allow: ['example.com'] });
     expect(out.network!.test).toEqual({ policy: 'full', allow: ['example.com'] });
     expect(Object.keys(out.network!)).not.toContain('default');
     expect((out.guards!.run as Record<string, unknown>).merge).toEqual({ api_calls: 500 });
-    const accounts = (out.limits!.accounts ?? {}) as Record<string, unknown>;
-    expect(accounts.global_controller).toEqual(['a']);
-    expect(accounts.controller).toEqual([]);
   });
 
   it('leaves a layer without defaults as it is (same object)', () => {
@@ -64,7 +60,9 @@ describe('layers with defaults (VM-1664)', () => {
     expect(configShapeAt('run_as.default')).toBe(true);
     expect(configShapeAt('network.default.allow')).toBe(true);
     expect(configShapeAt('guards.run.default.api_calls')).toBe(true);
-    expect(configShapeAt('limits.accounts.default')).toBe(true);
+    expect(configShapeAt('inbox.auto_resolve_minutes.default')).toBeDefined();
+    // VM-1728: the account lists are gone with their default.
+    expect(configShapeAt('limits.accounts.default')).toBeUndefined();
     expect(configShapeAt('modes.default')).toBeUndefined();
     for (const g of MODE_DEFAULT_GROUPS) expect(configShapeAt(`${g.path}.default`), g.path).toBeDefined();
   });
@@ -99,7 +97,7 @@ describe('setting metadata of a default (VM-1682)', () => {
     expect(settingMeta('run_as.default')?.label).toBe('Container user (default)');
     expect(settingMeta('network.default.allow')?.label).toBe('Allowed hosts (default)');
     expect(settingMeta('guards.run.default.api_calls')?.label).toBe('API calls per run');
-    expect(settingMeta('limits.accounts.default')?.description).toContain(
+    expect(settingMeta('network.default.policy')?.description).toContain(
       'one listed with its own value is an exception',
     );
     expect(settingMeta('run_as.default')?.description).not.toMatch(/\{1\}|default runs/);

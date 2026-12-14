@@ -10,14 +10,14 @@ import { createBody, credentialOptions, suggestName } from './AccountAdd.js';
 import {
   ACCOUNTS_KEYS,
   AccountsPage,
-  accountRoles,
   capacityLabel,
   WINDOW_MS,
   dailyStacks,
   moveName,
   poolOrder,
   refreshOutcome,
-  strategyLabel,
+  CHOICE_LABEL,
+  priorityMoves,
   windowUsage,
   accountKindLabel,
 } from './AccountsPage.js';
@@ -84,23 +84,40 @@ describe('accounts helpers', () => {
     expect(windowUsage(win(null), WINDOW_MS.weekly, NOW).runs).toBe(0);
   });
 
-  it('pool order: account_order names first, then priority, then name', () => {
+  it('pool order: priority, then name (VM-1728)', () => {
     const accts = [
       { name: 'b', priority: 1 },
       { name: 'a', priority: 1 },
       { name: 'c', priority: 0 },
       { name: 'z', priority: 5 },
     ];
-    expect(poolOrder(accts, []).map((a) => a.name)).toEqual(['c', 'a', 'b', 'z']);
-    expect(poolOrder(accts, ['z', 'b']).map((a) => a.name)).toEqual(['z', 'b', 'c', 'a']);
+    expect(poolOrder(accts).map((a) => a.name)).toEqual(['c', 'a', 'b', 'z']);
   });
 
-  it('the pool card says how runs pick an account (VM-968)', () => {
-    expect(strategyLabel('order')).toBe('in selection order');
-    expect(strategyLabel('balanced')).toBe('balanced by headroom · order breaks ties');
-    expect(strategyLabel('pace')).toBe('by weekly pace · order breaks ties');
-    // Before the setting exists in a stored document the default (balanced) applies.
-    expect(strategyLabel(undefined)).toBe('balanced by headroom · order breaks ties');
+  it('moving an account renumbers the priorities in the new order, only the changed ones (VM-1728)', () => {
+    const pool = poolOrder([
+      { name: 'a', priority: 0 },
+      { name: 'b', priority: 0 },
+      { name: 'c', priority: 7 },
+    ]);
+    const moves = (name: string, dir: -1 | 1) =>
+      priorityMoves(pool, name, dir).map((m) => [m.account.name, m.priority]);
+    // b up: b 0, a 1 (a changes), c 2 (changes from 7).
+    expect(moves('b', -1)).toEqual([
+      ['a', 1],
+      ['c', 2],
+    ]);
+    // c up: a 0 (unchanged), c 1, b 2.
+    expect(moves('c', -1)).toEqual([
+      ['c', 1],
+      ['b', 2],
+    ]);
+    expect(moves('a', -1)).toEqual([]);
+    expect(moves('c', 1)).toEqual([]);
+  });
+
+  it('the pool card says how runs pick an account (VM-968, VM-1728)', () => {
+    expect(CHOICE_LABEL).toBe('by priority, then headroom');
   });
 
   it('moving an account up or down', () => {
@@ -131,7 +148,7 @@ describe('window capacity on the card (VM-969)', () => {
         data: {},
         version: 1,
         updated_at: null,
-        effective: { limits: { on_limit: 'wait', account_order: [] } },
+        effective: { limits: { on_limit: 'wait' } },
       });
       c.setQueryData(ACCOUNTS_KEYS.list, [
         account({
@@ -169,7 +186,6 @@ describe('AccountsPage (task 71)', () => {
           limits: {
             on_limit: 'fallback',
             wait: { max_hours: 6, then: 'ask' },
-            account_order: ['codex-main'],
           },
         },
       });
@@ -179,7 +195,7 @@ describe('AccountsPage (task 71)', () => {
           id: '01A2',
           name: 'codex-main',
           provider: 'codex',
-          priority: 9,
+          priority: -1,
           state: 'limited',
           limited_until: new Date(NOW + 3_600_000).toISOString(),
           allowed_projects: ['P1'],
@@ -189,8 +205,9 @@ describe('AccountsPage (task 71)', () => {
         }),
       ]);
     });
-    // codex-main is first (named in account_order) despite its priority; the default strategy is named.
-    expect(html).toContain('balanced by headroom · order breaks ties');
+    // codex-main is first by its priority (-1 before 0); the choice rule is named.
+    expect(html).toContain('by priority, then headroom');
+    expect(html).toContain('title="priority -1"');
     expect(html.indexOf('codex-main')).toBeLessThan(html.indexOf('claude-main'));
     expect(html).toContain('>limited<');
     expect(html).toContain('until ');
@@ -237,35 +254,6 @@ describe('AccountsPage (task 71)', () => {
       'ok · subscription · max_5x',
     );
     expect(accountTestLine({ ok: false, reachable: true, error: null } as never)).toBe('test failed');
-  });
-
-  it('roles (VM-503): the modes listing an account as chips, reserved marked', () => {
-    const limits = {
-      accounts: { test: ['claude-main'], controller: ['claude-main'], global_controller: ['claude-main'], dev: [] },
-      reserved_accounts: ['claude-main'],
-    };
-    expect(accountRoles(limits, 'claude-main')).toEqual({
-      modes: ['test', 'controller', 'global_controller'],
-      reserved: true,
-    });
-    expect(accountRoles(limits, 'codex-main')).toEqual({ modes: [], reserved: false });
-    expect(accountRoles({}, 'claude-main')).toEqual({ modes: [], reserved: false });
-    const html = render((c) => {
-      c.setQueryData(ACCOUNTS_KEYS.config, {
-        layer: 'global',
-        project_id: null,
-        data: {},
-        version: 3,
-        updated_at: null,
-        effective: { limits: { on_limit: 'wait', account_order: [], ...limits } },
-      });
-      c.setQueryData(ACCOUNTS_KEYS.list, [account({}), account({ id: '01A2', name: 'codex-main', provider: 'codex' })]);
-    });
-    expect(html).toContain('aria-label="Roles of claude-main"');
-    expect(html).not.toContain('aria-label="Roles of codex-main"');
-    expect(html).toContain('>reserved<');
-    expect(html).toContain('>Controller<');
-    expect(html).toContain('title="Reserved: only test, controller, Controller runs use it"');
   });
 
   it('a switched-off account: its switch is off, a disabled chip, the row dimmed; others on (VM-739)', () => {

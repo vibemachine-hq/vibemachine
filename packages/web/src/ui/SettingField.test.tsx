@@ -122,13 +122,17 @@ describe('SettingInput over the metadata registry', () => {
 
 describe('provider choice (VM-1832)', () => {
   it('names every provider as people read it, never by its raw id', () => {
+    // No setting picks a provider since the provider follows the account (VM-1906): the control on its own.
     const paths = settingsIndex()
       .map((e) => e.path)
       .filter((path) => settingMeta(path)?.control.kind === 'provider');
-    expect(paths).toContain('modes.dev.provider');
-    for (const path of paths) {
-      const meta = resolveSetting(path, 'claude');
-      if (meta.control.kind !== 'provider') continue;
+    expect(paths).toEqual([]);
+    for (const allowNone of [false, true]) {
+      const path = 'task_types.design.variants.0.provider';
+      const meta = {
+        ...resolveSetting('limits.on_limit', 'fallback'),
+        control: { kind: 'provider' as const, allowNone },
+      };
       const html = wrap(
         <SettingInput
           path={path}

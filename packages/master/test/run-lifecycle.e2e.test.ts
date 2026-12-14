@@ -155,7 +155,7 @@ async function setup(
   await until(() => db.repos.nodes.get(local.node.id)?.last_heartbeat !== null);
   const project = db.repos.projects.create({ slug: 'demo', name: 'Demo' });
   db.repos.projects.update(project.id, {
-    config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
+    config_overrides: { modes: { dev: { model: 'gpt-6-luna', effort: 'low' } } },
   } as never);
   // A Codex node login on this node (task 41): the heartbeat reports it (its credential file is written before the
   // node starts), the master lists the node.
@@ -263,7 +263,7 @@ describe("host runtime on the master's own node (task 472)", () => {
     await until(() => (t.db.repos.nodes.get(t.node.id)?.last_heartbeat?.runtimes ?? []).includes('host'));
     t.db.repos.projects.update(t.project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         runtime: { dev: 'host' },
         network: { dev: { policy: 'full' } },
       },
@@ -283,7 +283,7 @@ describe("host runtime on the master's own node (task 472)", () => {
     const configure = (hostSetup: string | null) =>
       t.db.repos.projects.update(t.project.id, {
         config_overrides: {
-          modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+          modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
           runtime: { dev: 'host' },
           network: { dev: { policy: 'full' } },
           host_setup: hostSetup,
@@ -329,7 +329,7 @@ describe("host runtime on the master's own node (task 472)", () => {
     // Docker runs never get it.
     t.db.repos.projects.update(t.project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         host_setup: 'echo never',
       },
     } as never);
@@ -344,7 +344,7 @@ describe("host runtime on the master's own node (task 472)", () => {
 describe('host root setup and the repo setup.sh (task VM-35)', () => {
   const hostConfig = (extra: Record<string, unknown>) => ({
     config_overrides: {
-      modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+      modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
       runtime: { dev: 'host' },
       network: { dev: { policy: 'full' } },
       ...extra,
@@ -518,7 +518,7 @@ describe('version stamping (task 156)', () => {
       // 3: another task text changes the prompt hash; another model the config hash.
       t.db.repos.tasks.update(task.id, { description: 'Say hello in README.' } as never);
       t.db.repos.projects.update(t.project.id, {
-        config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-sol', effort: 'low' } } },
+        config_overrides: { modes: { dev: { model: 'gpt-6-sol', effort: 'low' } } },
       } as never);
       const third = await runOnce({ mode: 'dev', task: task.id });
       expect(third.stamps.config_hash).not.toBe(first.stamps.config_hash);
@@ -575,7 +575,7 @@ describe('run resources (task 212)', () => {
     } as never);
     t.db.repos.projects.update(t.project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         resources: { limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } },
       },
     } as never);
@@ -600,7 +600,7 @@ describe('node settings as a ceiling on the run spec the node builds (task VM-13
     const patched = await t.call('PATCH', `/nodes/${t.node.id}`, { settings });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, ...config },
+      config_overrides: { modes: { dev: { model: 'gpt-6-luna', effort: 'low' } }, ...config },
     } as never);
     const before = t.runtime.started.length;
     t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
@@ -713,7 +713,7 @@ describe('node mounts and env (task VM-135)', () => {
     const before = t.runtime.started.length;
     t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
     t.db.repos.projects.update(project.id, {
-      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'gpt-6-luna', effort: 'low' } } },
     } as never);
     const started = await t.call('POST', `/projects/${project.slug}/runs`, { mode: 'dev' });
     expect(started.status, JSON.stringify(started.body)).toBe(201);
@@ -854,7 +854,7 @@ describe('project tool pins (task 280)', () => {
     await t.dataDir.activateTool('codex', '0.180.0');
     t.db.repos.projects.update(t.project.id, {
       config_overrides: {
-        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
         tools: { pins: { codex: '0.150.0' } },
       },
     } as never);
@@ -949,7 +949,7 @@ describe('interactive sessions (task 360)', () => {
   it('compact (VM-79): /compact goes into the live session, the manual compaction shows, the context resets; Codex is refused', async () => {
     const t = await setup();
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1004,7 +1004,7 @@ describe('interactive sessions (task 360)', () => {
   it('a chat answers messages, goes idle, and the next message resumes it in the same run', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1063,7 +1063,7 @@ describe('interactive sessions (task 360)', () => {
   it('sleep (task VM-957): a chat put to sleep goes idle at once, frees the node, and the next message resumes it', async () => {
     const t = await setup();
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1095,7 +1095,7 @@ describe('interactive sessions (task 360)', () => {
   it('the project controller (task 76): started by a message, controller-scoped token, vibem MCP with its tools', async () => {
     const t = await setup();
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1143,7 +1143,7 @@ describe('interactive sessions (task 360)', () => {
   it('takeover (task 81): the run is interrupted but kept, messages resume its session, release ends and frees the loop', async () => {
     const t = await setup();
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1202,7 +1202,7 @@ describe('interactive sessions (task 360)', () => {
   it('a message right after a refresh never lands in the old session while its stop is pending (VM-99)', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1245,7 +1245,7 @@ describe('interactive sessions (task 360)', () => {
   it('controller refresh (task 78): a summary from the DB, a fresh session that gets it, automatic past the context warning', async () => {
     const t = await setup({ nodeEnv: { VIBEM_INTERACTIVE_IDLE_MS: '400' } });
     t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } },
+      config_overrides: { modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } },
     } as never);
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
@@ -1345,7 +1345,7 @@ describe('interactive sessions (task 360)', () => {
 
   it('the global controller (task 77): internal project, controller:global scope, global tool set and harness', async () => {
     const t = await setup();
-    t.db.repos.config.put({ modes: { dev: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' } } });
+    t.db.repos.config.put({ modes: { dev: { model: 'claude-haiku-5-5', effort: 'low' } } });
     const claude = t.db.repos.accounts.create({ provider: 'claude', name: 'claude-pi', kind: 'subscription' });
     t.db.repos.accounts.update(claude.id, { nodes: [t.node.id] });
     await until(() => t.agent.state === 'connected');
@@ -1496,7 +1496,7 @@ describe('node failure recovery (task VM-4)', () => {
 describe('full machine access (decision 67, task VM-36)', () => {
   const fullConfig = (runtime: 'docker' | 'host', extra: Record<string, unknown> = {}) => ({
     config_overrides: {
-      modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+      modes: { dev: { model: 'gpt-6-luna', effort: 'low' } },
       runtime: { dev: runtime },
       // Narrow on purpose: full access widens the run's network and lifts every forbidden action.
       network: { dev: { policy: 'allowlist' } },

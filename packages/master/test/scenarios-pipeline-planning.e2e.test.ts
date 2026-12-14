@@ -48,7 +48,7 @@ describe('pipeline planning with chat widgets (VM-997)', () => {
         pipelineTargets: { ssh },
         config: {
           modes: { dev: CLAUDE },
-          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+          controller: { model: 'claude-haiku-5-5', effort: 'low' },
         },
       });
       const w = world;

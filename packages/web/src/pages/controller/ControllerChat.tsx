@@ -1048,18 +1048,16 @@ export interface NextModel {
 }
 
 /**
- * The controller's provider (`controller.provider`) and its cell of the model table (`models.controller.<provider>`,
- * VM-1675) in an effective config document (VM-708).
+ * The cell of the model table (`models.controller.<provider>`, VM-1675) a controller session on `provider` uses, in an
+ * effective config document (VM-708). A session's provider is the provider of the account it gets (VM-1906), which
+ * the config does not tell: the caller passes the provider it knows (a session's), else the cell of `claude`.
  */
-export function controllerModel(doc: { effective?: unknown } | undefined): NextModel | undefined {
+export function controllerModel(
+  doc: { effective?: unknown } | undefined,
+  provider: string = 'claude',
+): NextModel | undefined {
   const eff = doc?.effective as
-    | {
-        controller?: { provider?: unknown };
-        models?: { controller?: Record<string, { model?: unknown; effort?: unknown }> };
-      }
-    | undefined;
-  const provider = eff?.controller?.provider;
-  if (typeof provider !== 'string' || !provider) return undefined;
+    { models?: { controller?: Record<string, { model?: unknown; effort?: unknown }> } } | undefined;
   const c = eff?.models?.controller?.[provider];
   if (!c || typeof c.model !== 'string' || !c.model) return undefined;
   return {
