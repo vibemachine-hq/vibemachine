@@ -1650,6 +1650,7 @@ sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } }   # controller/ch
 limits:
   on_limit: wait                 # wait | fallback | ask; fallback = the other provider's cell of `models` (VM-1675)
   wait: { max_hours: 6, then: ask }
+  pacing: true                   # near a window's limit: one dev run, L tasks wait, cheapest cell for S/merge/test (VM-1809)
   # which account a run gets is the account's priority, then headroom (§9, VM-1728); account_order, account_strategy,
   # accounts.<mode> and reserved_accounts migrate away with a notice
 budget: { daily_usd: null, per_run_usd: null }
@@ -3007,8 +3008,17 @@ event's `data.placement`.
   projects whose dev runs may use the account, each at its expected cost by size: the median of the project's last dev
   runs of that size with at least 3 of them, else the run median × ½ / 1 / 2 for S / M / L), `queue_tasks`,
   `runs_left` (runs of the usual cost that still fit) and `queue_fits` (the queue fits before the reset); null
-  without a capacity estimate or a reported utilization. Pacing on it (holding L tasks, cheaper models near the limit)
-  is VM-1809. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
+  without a capacity estimate or a reported utilization. **Limit pacing (VM-1809, `limits.pacing`, on by default, per
+  project):** a subscription window is *tight* when its forecast at the current pace (the Usage page's `forecast`)
+  runs out before its reset. While every account the project's dev runs may use (its dev provider's, enabled, not
+  invalid, serving dev runs; one at its limit is the limit policy's and not counted) is tight — an API-key account or
+  one window with room lifts it — (1) the scheduler starts one dev run at a time for the project (refusal `limit
+  pacing: <account> 5h window runs out about <time>, before its reset at <time>: one dev run at a time`), (2) dev runs
+  take no L task until the reset (`tasks/next` explains `<key> (size L) waits for the window's reset: limit pacing:
+  …`; a run's own task is not taken away) and (3) merge and test runs and dev runs of an S task take the cheapest
+  model (by price) among the provider's `models.dev|test|merge` cells when it is cheaper than the rules' choice; a
+  lane model, run profile or task `model_override` still wins and the provider never changes (that is the limit
+  fallback's). The run's `model_reason` says `limit pacing: …: the cheapest cell models.<row>.<provider>`. **Display (VM-1810):** the dashboard's Accounts card shows under each subscription account a line per
   window — "5 h lasts until ~16:40 at this pace", "weekly lasts until the reset (Wed 09:00)", "no estimate yet" — or
   one "limited until 17:56"; the project header shows "Limits" with, per subscription account its runs may use
   (`allowed_projects` empty or naming it), the window that stops it first. Red when limited, used up or out within the

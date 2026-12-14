@@ -14,6 +14,7 @@
  * A model that evidently belongs to another provider (a rule's or override's model for the wrong CLI) is replaced by
  * the provider's own cell (task 317), so the CLI never gets a model it rejects.
  */
+import { priceOf } from '@vibem/agent-adapters';
 import {
   DEFAULT_CONFIG,
   configModeOf,
@@ -115,6 +116,12 @@ export interface ModelPolicyInput {
    * `then: fallback`, or the owner chose the fallback on a limit inbox item.
    */
   fallbackAllowed?: (provider: Provider) => boolean;
+  /**
+   * Limit pacing (VM-1809): why the project's runs are paced near an account window's limit (`AccountService.pacing`,
+   * `limits.pacing` on), else null. Merge and test runs and dev runs of an S task then take the cheapest cell of the
+   * provider among the dev, test and merge rows; a lane model, run profile or task override still wins.
+   */
+  pacing?: string | null;
 }
 
 type Rule = Config['model_policy']['rules'][number];
@@ -159,6 +166,7 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
       rule: ruleText(rule, index),
     };
   }
+  if (i.pacing && !i.session && (mode !== 'dev' || i.task?.size === 'S')) c = paced(c, i.config, i.pacing);
   const { rule: _rule, ...unruled } = c;
   if (i.laneModel) c = { ...unruled, model: i.laneModel.model, reason: `lane ${i.laneModel.lane} model` };
   if (prof?.source === 'lane') c = withProfile(c, prof);
@@ -185,6 +193,30 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
     }
   }
   return c;
+}
+
+const PACING_ROWS = ['dev', 'test', 'merge'] as const;
+/** A model's price for comparing (output per million tokens); unknown models are never picked as cheaper. */
+const priceRank = (model: string) => priceOf(model)?.output ?? Infinity;
+
+/**
+ * The cheapest of the provider's dev, test and merge cells (VM-1809), when it is cheaper than the choice so far; the
+ * provider stays (switching providers is the limit fallback's job).
+ */
+function paced(c: ModelChoice, config: Pick<Config, 'models'>, why: string): ModelChoice {
+  let best: { row: ModelRow; model: string; effort: Effort } | null = null;
+  for (const row of PACING_ROWS) {
+    const cell = modelCell(config, row, c.provider);
+    if (!best || priceRank(cell.model) < priceRank(best.model)) best = { row, ...cell };
+  }
+  if (!best || !(priceRank(best.model) < priceRank(c.model))) return c;
+  const { rule: _rule, ...rest } = c;
+  return {
+    ...rest,
+    model: best.model,
+    effort: best.effort,
+    reason: `${why}: the cheapest cell models.${best.row}.${c.provider} (instead of ${c.reason})`,
+  };
 }
 
 /** `task VM-12 run profile` / `lane UI run profile`. */

@@ -195,7 +195,8 @@ export const CONFIG_SHAPE: ConfigShape = {
     "wait": {
       "max_hours": true,
       "then": true
-    }
+    },
+    "pacing": true
   },
   "budget": {
     "daily_usd": true,

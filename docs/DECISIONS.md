@@ -5475,3 +5475,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   detail names the top sites. A heap snapshot near the limit stays dropped (VM-602: it needs a multiple of the heap).
   The master's read proxy keeps only 4 MiB of a spooled fetch pack in memory and the rest in a temp file (VM-1716's
   retry unchanged).
+- 2026-12-14 (task VM-1809): **limit pacing paces a project only when every account its dev runs may use is tight.**
+  A window is tight when its forecast at the current pace runs out before its reset; the outlook's `queue_fits` is not
+  used, since a long ready queue never fits one window and would pace every busy project all the time. One account
+  with room (or an API key) lifts the pacing, because `choose` then places the runs there. Paced: one dev run at a time
+  per project, L tasks held for dev runs, and S dev tasks, merge and test runs take the cheapest of the provider's
+  dev/test/merge cells by model price (unknown prices, e.g. Codex models, never switch; the provider never changes).
+  `limits.pacing` (on by default, per project) turns it off.
