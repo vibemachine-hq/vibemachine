@@ -2456,6 +2456,46 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
         .toBe(0);
     },
   );
+  await part(
+    page,
+    'inbox: the weekly project report has done, next, stuck, spend, decisions and UI shots; Read closes it (VM-1778)',
+    async () => {
+      const w = watch(page);
+      const items = (
+        await api<{ items: (Item & { type: string; title: string; urgency: string; options: { key: string }[] })[] }>(
+          page,
+          '/inbox?status=open&type=report',
+        )
+      ).items;
+      // Built by the master's own code for Sync Music (scripts/seed-ui.mjs).
+      expect(items).toHaveLength(1);
+      const report = items[0]!;
+      expect(report).toMatchObject({ urgency: 'low', options: [{ key: 'read' }] });
+      expect(report.title).toMatch(/^Weekly report: Sync Music — 1 task done · 1 stuck · \$/);
+      await page.goto(`${base()}/inbox?item=${report.id}`);
+      await settle(page);
+      const body = page.getByTestId('report-body').locator('visible=true').first();
+      for (const h of ['Done', 'Next', 'Stuck', 'Spend', 'Decisions']) {
+        await expect(body.getByRole('heading', { name: h, exact: true })).toBeVisible();
+      }
+      await expect(body.getByText('### ')).toHaveCount(0); // rendered, not raw markdown
+      await expect(body.getByText(/this week, .* the week before/)).toBeVisible();
+      await expect(body.getByRole('link', { name: /Dedupe tracks by ISRC/ })).toBeVisible();
+      // The screenshot links became thumbnails.
+      await expect(
+        page.getByRole('button', { name: /^View SM-\d+ · playlist-sync$/ }).locator('visible=true'),
+      ).toHaveCount(1);
+      await check(page, w, info, 'inbox-report-detail');
+      await page
+        .getByRole('button', { name: /^A Read/ })
+        .locator('visible=true')
+        .first()
+        .click();
+      await expect
+        .poll(async () => (await api<{ items: unknown[] }>(page, '/inbox?status=open&type=report')).items.length)
+        .toBe(0);
+    },
+  );
   await part(page, 'inbox: stale items are marked and cleared with one click (VM-934)', async () => {
     // Task VM-934: stale inbox items. A question whose task is done is marked stale by the inbox sweep: a dashed card
     // with a "stale" pill and the reason, and the header shows "1 stale · Clear"; Clear resolves it with a note. The

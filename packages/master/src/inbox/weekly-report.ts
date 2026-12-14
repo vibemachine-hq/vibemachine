@@ -369,7 +369,7 @@ export class WeeklyReport {
         stuck.push({ ...line, why: askedAbout(t) ?? firstLine(t.handoff) ?? 'blocked, no reason recorded' });
       } else if (t.status === 'waiting') {
         const on = t.waiting_on ? (byId.get(t.waiting_on)?.key ?? t.waiting_on) : null;
-        stuck.push({ ...line, why: on ? `waits on ${on}` : 'waiting' });
+        stuck.push({ ...line, why: on ? `waits on ${on}` : 'waiting, nothing recorded what for' });
       } else if (t.run_wait && (t.status === 'ready' || t.status === 'in_progress')) {
         stuck.push({ ...line, why: t.run_wait.reason });
       }
