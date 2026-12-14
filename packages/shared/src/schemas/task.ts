@@ -343,6 +343,12 @@ export const TaskCreate = named(
      * `possible_duplicate` warning). Runs cannot: a duplicate from a run is always refused with `duplicate_task`.
      */
     allow_duplicate: z.boolean().optional(),
+    /**
+     * A bug or test task about a red test that is not one of the similar tasks it was shown (task VM-1898): without it,
+     * a run or controller filing one that names the same test as an open, in-review or recently done task gets
+     * `similar_tasks` (409) with the candidates — add a note to the existing task instead, or repeat with this.
+     */
+    not_duplicate: z.boolean().optional(),
   }),
 );
 export type TaskCreate = z.input<typeof TaskCreate>;

@@ -172,3 +172,93 @@ export function repeatedCreate(
     .filter((t) => normalizeTitle(t.title) === normalized)
     .sort((a, b) => a.created_at.localeCompare(b.created_at))[0];
 }
+
+/*
+ * Red tests filed twice (task VM-1898): with several runs in parallel, each sees the same failing test on the merge
+ * branch and files a bug, while the first one's fix is in review or done but not merged yet. A bug or test task a run
+ * or controller files is compared by the tests it names — test files (`foo.test.ts`, `e2e/x.spec.ts`) and quoted test
+ * titles — and by a lower title similarity, against open tasks, tasks in review or verified, and tasks done in the last
+ * {@link RECENT_DONE_HOURS} hours. Candidates make the create ask for `not_duplicate` or a note on the existing task.
+ */
+
+/** Task types this check applies to. */
+export const RED_TEST_TYPES: ReadonlySet<string> = new Set(['bug', 'test']);
+
+/** Done tasks this recent still count: their fix may not have reached the merge branch yet. */
+export const RECENT_DONE_HOURS = 72;
+
+/** Title similarity (0–1) from which two bug/test tasks count as the same red test without a shared test name. */
+export const RED_TEST_SIMILARITY = 0.6;
+
+const TEST_FILE = /[\w@./-]*?[\w-]+\.(?:test|spec|it\.test|e2e\.test|contract\.test|qa)\.[cm]?[jt]sx?\b/gi;
+/** A quoted test title: 'x', "x" or `x` (12+ characters, not a path or a command). */
+const QUOTED = /(['"`‘“])([^'"`’”\n]{12,160})(?:['"`’”])/g;
+
+/** The tests a text names: test file names (without directories) and quoted test titles, normalised. */
+export function testRefs(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(TEST_FILE)) out.add(`file:${m[0].split('/').pop()!.toLowerCase()}`);
+  for (const m of text.matchAll(QUOTED)) {
+    const inner = m[2]!.trim();
+    if (/^[\w@./-]+$/.test(inner) || /^(vibem|pnpm|npm|git|node)\s/.test(inner)) continue;
+    const n = normalizeTitle(inner);
+    if (n.split(' ').length >= 3) out.add(`name:${n}`);
+  }
+  return out;
+}
+
+export interface RedTestCandidate extends DuplicateCandidate {
+  /** The test files and titles both tasks name (`file:x.test.ts`, `name:…`). */
+  shared: string[];
+}
+
+/**
+ * Tasks a new bug/test task about a red test may repeat (VM-1898): open, in review or verified, or done in the last
+ * {@link RECENT_DONE_HOURS} hours, naming one of the same tests or with a title similarity of at least
+ * {@link RED_TEST_SIMILARITY} to another bug/test task. Shared tests first, then similarity; at most
+ * {@link MAX_CANDIDATES}.
+ */
+export function findRedTestDuplicates(
+  tasks: readonly Task[],
+  title: string,
+  description: string | undefined,
+  now: number,
+): RedTestCandidate[] {
+  const refs = testRefs(`${title}\n${description ?? ''}`);
+  const draft = draftOf(title, description);
+  if (!draft.normalized) return [];
+  const since = now - RECENT_DONE_HOURS * 3600_000;
+  const out: RedTestCandidate[] = [];
+  for (const t of tasks) {
+    if (t.status === 'cancelled') continue;
+    if (t.status === 'done' && !(t.done_at && Date.parse(t.done_at) >= since)) continue;
+    const theirs = testRefs(`${t.title}\n${t.description ?? ''}`);
+    const shared = [...refs].filter((r) => theirs.has(r));
+    const other = taskDraft(t);
+    const exact = other.normalized === draft.normalized;
+    const score = exact ? 1 : similarity(draft, other);
+    if (shared.length === 0 && !(RED_TEST_TYPES.has(t.type) && score >= RED_TEST_SIMILARITY)) continue;
+    out.push({
+      id: t.id,
+      key: t.key,
+      title: t.title,
+      status: t.status,
+      score: Math.round(score * 1000) / 1000,
+      exact,
+      shared,
+    });
+  }
+  return out
+    .sort((a, b) => b.shared.length - a.shared.length || b.score - a.score || a.key.localeCompare(b.key))
+    .slice(0, MAX_CANDIDATES);
+}
+
+/** One line per candidate for a refusal: `VM-12 (review; same test file foo.test.ts): title`. */
+export function redTestLines(candidates: readonly RedTestCandidate[]): string[] {
+  return candidates.map((c) => {
+    const why = c.shared.length
+      ? `same ${c.shared.map((s) => (s.startsWith('file:') ? `test file ${s.slice(5)}` : `test "${s.slice(5)}"`)).join(', ')}`
+      : `similar title ${c.score}`;
+    return `${c.key} (${c.status}; ${why}): ${c.title}`;
+  });
+}

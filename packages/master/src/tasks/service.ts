@@ -47,7 +47,15 @@ import {
   DUPLICATE_NOTICE_REOPEN,
   isDuplicateNotice,
 } from './duplicate-notice.js';
-import { DEFAULT_DUPLICATE_SETTINGS, findDuplicates, repeatedCreate, type DuplicateSettings } from './duplicates.js';
+import {
+  DEFAULT_DUPLICATE_SETTINGS,
+  findDuplicates,
+  findRedTestDuplicates,
+  RED_TEST_TYPES,
+  redTestLines,
+  repeatedCreate,
+  type DuplicateSettings,
+} from './duplicates.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/tokens.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
@@ -1175,7 +1183,10 @@ export class TaskService {
     }
     const candidates = findDuplicates(tasks, input.title, input.description, settings.threshold);
     const first = candidates[0];
-    if (!first) return undefined;
+    if (!first) {
+      this.redTestGate(tasks, input, who);
+      return undefined;
+    }
     const how = first.exact ? 'the same title' : `similarity ${first.score}`;
     if (who.kind === 'run') {
       throw new HttpError(409, 'duplicate_task', `duplicate of ${first.key} (${how}): ${first.title}`, {
@@ -1189,6 +1200,30 @@ export class TaskService {
       'possible_duplicate',
       `possible duplicate of ${candidates.map((c) => c.key).join(', ')} (${how} as ${first.key}: ${first.title}); ` +
         'repeat with allow_duplicate (--allow-duplicate) to create it anyway',
+      { candidates },
+    );
+  }
+
+  /**
+   * A red test filed twice (task VM-1898): a bug or test task from a run or controller that names the same test as an
+   * open, in-review or recently done task (or reads much like another bug/test task) is refused with `similar_tasks`
+   * listing them, unless the caller says `not_duplicate` (controllers: `allow_duplicate` too). The owner is not asked.
+   */
+  private redTestGate(tasks: readonly Task[], input: ParsedCreate, who: TaskActor): void {
+    if (who.kind === 'owner' || input.not_duplicate) return;
+    if (who.kind === 'controller' && input.allow_duplicate) return;
+    if (!RED_TEST_TYPES.has(input.type ?? 'feature')) return;
+    const candidates = findRedTestDuplicates(tasks, input.title, input.description, this.now());
+    if (candidates.length === 0) return;
+    throw new HttpError(
+      409,
+      'similar_tasks',
+      [
+        `similar to ${candidates.map((c) => c.key).join(', ')} — a red test whose fix is in review or done is not a new bug:`,
+        ...redTestLines(candidates).map((l) => `  ${l}`),
+        `Add what you saw to the existing task (vibem task note ${candidates[0]!.key} "<what failed, where>"), or repeat ` +
+          'with --not-duplicate (not_duplicate) if it is a different failure.',
+      ].join('\n'),
       { candidates },
     );
   }
