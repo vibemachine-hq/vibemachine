@@ -11,12 +11,14 @@ import type {
   MemoryCreate,
   MemoryListQuery,
   MemoryPatch,
+  MemoryPruneRequest,
+  MemoryPruneResult,
   MemorySource,
   Project,
   ProjectState,
   SimilarDecision,
 } from '@vibem/shared';
-import { SIMILAR_DECISIONS_MAX, STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
+import { MEMORY_PRUNE_LISTED, SIMILAR_DECISIONS_MAX, STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { ftsQuery, ftsTerms } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
@@ -24,6 +26,7 @@ import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor } from '../tasks/index.js';
 import { renderMemoryExport } from './export.js';
+import { deleteEntries, isControllerSummary, pruneCandidates, retireControllerSummaries } from './retention.js';
 import {
   conditionTaskKeys,
   factReviewDays,
@@ -92,11 +95,53 @@ export class MemoryService {
 
   /** Marks the project's entries whose subject is over as stale (VM-1595, {@link sweepStaleMemory}). */
   sweep(projectId: string, actor = 'system'): Memory[] {
-    return sweepStaleMemory(
-      { repos: this.repos, now: () => this.now(), ...(this.opts.events ? { events: this.opts.events } : {}) },
-      projectId,
-      actor,
-    );
+    return [
+      ...sweepStaleMemory(this.retentionDeps(), projectId, actor),
+      // VM-1926: only the newest `memory.controller_summaries` controller summaries stay current.
+      ...retireControllerSummaries(this.retentionDeps(), projectId, undefined, actor),
+    ];
+  }
+
+  private retentionDeps() {
+    return { repos: this.repos, now: () => this.now(), ...(this.opts.events ? { events: this.opts.events } : {}) };
+  }
+
+  /**
+   * One-shot cleanup (VM-1926, `POST /projects/:id/memory/prune`): the entries of one kind, optionally only older ones
+   * and only retired ones (never the current project state); a dry run lists them, otherwise they are deleted in one
+   * transaction with one `memory.pruned` event.
+   */
+  prune(project: Project, req: MemoryPruneRequest, who: TaskActor): MemoryPruneResult {
+    const dryRun = req.dry_run !== false;
+    const sel = {
+      kind: req.kind,
+      ...(req.older_than_days !== undefined ? { older_than_days: req.older_than_days } : {}),
+      ...(req.stale ? { stale: true } : {}),
+    };
+    const run = () => {
+      const doomed = pruneCandidates(this.retentionDeps(), project.id, sel);
+      if (!dryRun) {
+        const why = [
+          `prune of ${req.kind.replace(/_/g, ' ')} entries`,
+          ...(req.stale ? ['retired only'] : []),
+          ...(req.older_than_days !== undefined ? [`older than ${req.older_than_days} days`] : []),
+        ].join(', ');
+        deleteEntries(this.retentionDeps(), project.id, doomed, who.actor, why);
+      }
+      return doomed;
+    };
+    const doomed = dryRun ? run() : this.opts.db.transaction(run);
+    return {
+      dry_run: dryRun,
+      count: doomed.length,
+      items: doomed.slice(0, MEMORY_PRUNE_LISTED).map((m) => ({
+        id: m.id,
+        kind: m.kind,
+        title: m.title,
+        created_at: m.created_at,
+        retired: m.superseded_by !== null || m.stale_at !== null,
+      })),
+    };
   }
 
   /**
@@ -206,6 +251,9 @@ export class MemoryService {
         `${created.kind.replace(/_/g, ' ')}: ${created.title}`,
         created,
       );
+      // VM-1926: a new controller summary retires the ones past the newest N.
+      if (isControllerSummary(created))
+        retireControllerSummaries(this.retentionDeps(), project.id, undefined, who.actor);
       if (created.kind !== 'decision') return created;
       const similar = this.similarDecisions(project.id, created, [created.id, ...replaced.map((r) => r.id)]);
       return { ...created, similar };
@@ -270,6 +318,33 @@ export class MemoryService {
       });
       return updated;
     });
+  }
+
+  /**
+   * Marks entries as replaced by `memory` after it was added (VM-1938: the similar decisions a new one was offered;
+   * the same right as `supersedes` on create, so runs may). Each must be an entry of the same project other than
+   * `memory` and not superseded yet, and `memory` itself current: all or none are marked.
+   */
+  supersede(memory: Memory, ids: readonly string[], who: TaskActor): Memory[] {
+    if (memory.superseded_by !== null) {
+      throw HttpError.conflict('a superseded entry cannot supersede others: use the entry that replaced it');
+    }
+    const olds = [...new Set(ids)].map((id) => {
+      if (id === memory.id) {
+        throw new HttpError(400, 'validation_failed', 'an entry cannot supersede itself', { field: 'ids' });
+      }
+      return this.supersedable(memory.project_id, id, 'ids');
+    });
+    return this.atomic(() =>
+      olds.map((old) => {
+        const updated = this.repos.memory.update(old.id, { superseded_by: memory.id }) ?? old;
+        this.publish('memory.updated', updated, who.actor, `${updated.title} superseded by ${memory.title}`, {
+          memory: updated,
+          fields: ['superseded_by'],
+        });
+        return updated;
+      }),
+    );
   }
 
   /**
@@ -446,12 +521,10 @@ export class MemoryService {
     return [...new Set(ids)];
   }
 
-  private supersedable(projectId: string, id: string): Memory {
+  private supersedable(projectId: string, id: string, field = 'supersedes'): Memory {
     const old = this.repos.memory.get(id);
     if (!old || old.project_id !== projectId) {
-      throw new HttpError(400, 'validation_failed', 'supersedes must be an entry of the same project', {
-        field: 'supersedes',
-      });
+      throw new HttpError(400, 'validation_failed', `${field} must name entries of the same project`, { field });
     }
     if (old.superseded_by !== null) {
       throw new HttpError(409, 'invalid_transition', 'that entry is already superseded', {

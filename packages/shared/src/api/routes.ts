@@ -203,8 +203,12 @@ import {
   MemoryExportResult,
   MemoryListQuery,
   MemoryPatch,
+  MemoryPruneRequest,
+  MemoryPruneResult,
   MemorySimilarList,
   MemorySimilarQuery,
+  MemorySupersede,
+  MemorySupersedeResult,
   ProjectState,
   ProjectStatePut,
 } from '../schemas/memory.js';
@@ -2274,6 +2278,18 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     response: OkResponse,
   },
+  supersedeMemory: {
+    method: 'POST',
+    path: '/memory/:id/supersede',
+    summary:
+      'Mark entries as replaced by this one after it was added (task VM-1938: the similar decisions a new one was ' +
+      'offered; the same right as `supersedes` on create, runs too); all or none',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: MemorySupersede,
+    response: MemorySupersedeResult,
+  },
   confirmMemory: {
     method: 'POST',
     path: '/memory/:id/confirm',
@@ -2284,6 +2300,19 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: Memory,
+  },
+  pruneMemory: {
+    method: 'POST',
+    path: '/projects/:id/memory/prune',
+    summary:
+      'Delete memory entries of one kind (older than N days, only retired ones); dry run by default, a real delete ' +
+      'by a controller asks the owner (task VM-1926)',
+    tags: ['memory'],
+    scopes: [O, C],
+    destructive: ({ body }) => (body as { dry_run?: boolean } | undefined)?.dry_run === false,
+    params: ProjectParams,
+    body: MemoryPruneRequest,
+    response: MemoryPruneResult,
   },
   getProjectState: {
     method: 'GET',

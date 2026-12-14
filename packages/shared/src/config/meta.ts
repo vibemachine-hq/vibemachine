@@ -152,6 +152,8 @@ export const STORAGE_RETENTION_KEYS = [
   'workshop.sleep_after_days',
   'workshop.archive_after_days',
   'memory.fact_review_days',
+  'memory.controller_summaries',
+  'memory.retired_delete_days',
 ] as const;
 
 /**
@@ -1883,6 +1885,29 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'days',
       nullLabel: 'never',
+      risk: 'careful',
+    },
+    'memory.controller_summaries': {
+      subgroup: 'retention',
+      label: 'Controller summaries kept',
+      description:
+        'How many controller session summaries of a project stay current in memory, newest first; older ones go ' +
+        'stale (out of prompts, still searchable) and are deleted with the other retired entries.',
+      control: num(1, 1000),
+      effect: 'immediate',
+      unit: 'summaries',
+      risk: 'careful',
+    },
+    'memory.retired_delete_days': {
+      subgroup: 'retention',
+      label: 'Delete retired memory after',
+      description:
+        'Days after which superseded and stale memory entries are deleted for good (counted from when they were ' +
+        'retired; each cleanup is logged in the activity log). Current entries are never deleted. Empty = keep them.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'keep all',
       risk: 'careful',
     },
     'trash.retention_days': {

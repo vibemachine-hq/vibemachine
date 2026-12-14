@@ -545,7 +545,9 @@ export const CONFIG_SHAPE: ConfigShape = {
     "retention_days": true
   },
   "memory": {
-    "fact_review_days": true
+    "fact_review_days": true,
+    "controller_summaries": true,
+    "retired_delete_days": true
   },
   "trash": {
     "retention_days": true

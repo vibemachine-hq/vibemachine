@@ -90,7 +90,7 @@ describe('vibem memory', () => {
     const res = await add('-k', 'decision', 'Test runs beside dev, no threshold');
     expect(res.code).toBe(0);
     expect(res.out[1]).toMatch(
-      /^similar current decisions — does the new one supersede any\? vibem memory set <id> --superseded-by [0-9A-Z]{26}$/,
+      /^similar current decisions — does the new one supersede any\? vibem memory supersede [0-9A-Z]{26} <id>…$/,
     );
     expect(res.out[2]).toMatch(new RegExp(`^  ${a}  Test runs exclusive: threshold 15  owner  `));
     expect(res.out.slice(2).some((l) => l.includes(b))).toBe(true);
@@ -109,8 +109,42 @@ describe('vibem memory', () => {
       parse<{ superseded_by: string | null }>((await vibem(['memory', 'show', b, '--json'])).out).superseded_by,
     ).toBe(id);
     expect(d.out.slice(1).some((l) => l.includes(a) || l.includes(b))).toBe(false);
+    // After the fact, as a run (VM-1938): vibem memory supersede <new> <old>…
+    const e = idOf((await add('-k', 'decision', 'Test runs exclusive on Sundays')).out);
+    const f = idOf((await add('-k', 'decision', 'Test runs beside dev on Sundays')).out);
+    const sup = await vibem(['memory', 'supersede', f, e], S);
+    expect(sup.code).toBe(0);
+    expect(sup.out).toEqual([expect.stringMatching(new RegExp(`^${e}  decision  .*superseded by ${f}`))]);
     // A fact gets no similar list.
     expect((await add('-k', 'fact', 'Test runs take 12 minutes')).out).toHaveLength(1);
+  });
+
+  it('prune lists first, --dry-run deletes nothing, the real one deletes (VM-1926)', async () => {
+    await vibem(['project', 'new', 'Mem Prune']);
+    const S = { env: { VIBEM_PROJECT: 'mem-prune' } };
+    const a = idOf((await vibem(['memory', 'add', '-k', 'note', 'old note'], S)).out);
+    const b = idOf((await vibem(['memory', 'add', '-k', 'note', 'newer note', '--supersedes', a], S)).out);
+    idOf((await vibem(['memory', 'add', '-k', 'fact', 'a fact'], S)).out);
+    expect((await vibem(['memory', 'prune'], S)).code).toBe(2);
+    const dry = await vibem(['memory', 'prune', '-k', 'note', '--stale', '--dry-run'], S);
+    expect(dry.code).toBe(0);
+    expect(dry.out).toEqual([
+      expect.stringMatching(new RegExp(`^${a}  note  old note  retired  `)),
+      'would delete 1 (dry run)',
+    ]);
+    const json = parse<{ dry_run: boolean; count: number }>(
+      (await vibem(['memory', 'prune', '-k', 'note', '--dry-run', '--json'], S)).out,
+    );
+    expect(json).toMatchObject({ dry_run: true, count: 2 });
+    expect((await vibem(['memory', 'prune', '-k', 'note', '--older-than', '30'], S)).out).toEqual([
+      'nothing to delete',
+    ]);
+    const real = await vibem(['memory', 'prune', '-k', 'note', '--stale'], S);
+    expect(real.code).toBe(0);
+    expect(real.err[0]).toBe('deleting 1 entry:');
+    expect(real.out).toEqual(['deleted 1']);
+    expect((await vibem(['memory', 'show', a])).code).not.toBe(0);
+    expect((await vibem(['memory', 'show', b])).code).toBe(0);
   });
 
   it('add, search (query, kind, tag, superseded, list flags), set, rm', async () => {

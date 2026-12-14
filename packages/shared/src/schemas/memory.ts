@@ -141,6 +141,16 @@ export type MemorySimilarQuery = z.input<typeof MemorySimilarQuery>;
 export const MemorySimilarList = named('MemorySimilarList', z.object({ items: z.array(SimilarDecision) }));
 export type MemorySimilarList = z.infer<typeof MemorySimilarList>;
 
+/** `POST /memory/:id/supersede` (VM-1938): the entries the given entry replaces, after it was added. */
+export const MemorySupersede = named(
+  'MemorySupersede',
+  z.object({ ids: z.array(Ulid).min(1).max(MEMORY_SUPERSEDES_MAX) }),
+);
+export type MemorySupersede = z.input<typeof MemorySupersede>;
+
+export const MemorySupersedeResult = named('MemorySupersedeResult', z.object({ items: z.array(Memory) }));
+export type MemorySupersedeResult = z.infer<typeof MemorySupersedeResult>;
+
 /** `PATCH /memory/:id` */
 export const MemoryPatch = named(
   'MemoryPatch',
@@ -225,3 +235,42 @@ export const MemoryExportResult = named(
   }),
 );
 export type MemoryExportResult = z.infer<typeof MemoryExportResult>;
+
+/** `POST /projects/:id/memory/prune` (VM-1926): a one-shot cleanup of one kind; a dry run unless `dry_run: false`. */
+export const MemoryPruneRequest = named(
+  'MemoryPruneRequest',
+  z.object({
+    kind: MemoryKind,
+    /** Only entries written more than this many days ago. */
+    older_than_days: z.number().int().min(1).max(3650).optional(),
+    /** Only retired entries (superseded or stale). */
+    stale: z.boolean().optional(),
+    /** List only (default true); `false` deletes — a controller's call asks the owner first. */
+    dry_run: z.boolean().optional(),
+  }),
+);
+export type MemoryPruneRequest = z.input<typeof MemoryPruneRequest>;
+
+/** Entries a prune lists at most (the count covers all). */
+export const MEMORY_PRUNE_LISTED = 100;
+
+export const MemoryPruneResult = named(
+  'MemoryPruneResult',
+  z.object({
+    dry_run: z.boolean(),
+    /** Entries selected (deleted unless a dry run). */
+    count: z.number().int().nonnegative(),
+    /** The first {@link MEMORY_PRUNE_LISTED}, newest first. */
+    items: z.array(
+      z.object({
+        id: Ulid,
+        kind: MemoryKind,
+        title: z.string(),
+        created_at: Timestamp,
+        /** Superseded or stale. */
+        retired: z.boolean(),
+      }),
+    ),
+  }),
+);
+export type MemoryPruneResult = z.infer<typeof MemoryPruneResult>;

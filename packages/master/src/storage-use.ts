@@ -1,7 +1,7 @@
 /**
  * What each Storage and retention setting governs now (VM-1737, `GET /system/storage/use`, Settings › General ›
  * Storage and retention): the activity log and entity history (rows; bytes from SQLite's dbstat, history per entity
- * type estimated from its stored data), transcripts on disk, the backups in the backup directory, deleted projects in
+ * type estimated from its stored data), transcripts on disk, the backups in the backup directory, retired memory entries (VM-1926), deleted projects in
  * the trash and dormant / archived workshops (counts only: their size is not known to the master). Measured on demand
  * and cached like the data dir size (`StorageMeter`), so the settings page does not walk the transcripts on every visit.
  */
@@ -72,6 +72,15 @@ export class StorageUseService {
     if (backups) {
       items.push({ setting: 'backups.keep', what: 'backups', one: 'backup', ...backups, approx: false });
     }
+    // VM-1926: retired memory entries (superseded or stale) the retention deletes after its days.
+    items.push({
+      setting: 'memory.retired_delete_days',
+      what: 'retired memory entries',
+      one: 'retired memory entry',
+      count: this.count('SELECT count(*) AS n FROM memories WHERE superseded_by IS NOT NULL OR stale_at IS NOT NULL'),
+      bytes: null,
+      approx: false,
+    });
     const trashed = this.count('SELECT count(*) AS n FROM projects WHERE deleted_at IS NOT NULL AND internal = 0');
     items.push({
       setting: 'trash.retention_days',

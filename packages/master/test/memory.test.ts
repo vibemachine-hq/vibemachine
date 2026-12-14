@@ -393,3 +393,50 @@ describe('project state', () => {
     expect(patched.status).toBe(400);
   });
 });
+
+describe('prune (VM-1926)', () => {
+  it('dry run by default; a controller real delete asks the owner once; runs cannot prune; the owner deletes', async () => {
+    const note = await add({ kind: 'note', title: 'old note' });
+    const url = '/projects/sync-music/memory/prune';
+    const dry = await call<{ dry_run: boolean; count: number }>('POST', url, { kind: 'note' }, ctl);
+    expect(dry.status, JSON.stringify(dry.body)).toBe(200);
+    expect(dry.body).toMatchObject({ dry_run: true, count: 1 });
+    const asked = await call<ErrorBody>('POST', url, { kind: 'note', dry_run: false }, ctl);
+    expect(asked.status).toBe(409);
+    expect(asked.body.error.code).toBe('confirmation_required');
+    expect(mdb.repos.memory.get(note.id)).toBeDefined();
+    expect((await call('POST', url, { kind: 'note' }, runToken())).status).toBe(403);
+    expect((await call('POST', url, { kind: 'note' }, otherCtl)).status).toBe(403);
+    const real = await call<{ dry_run: boolean; count: number }>('POST', url, { kind: 'note', dry_run: false });
+    expect(real.body).toMatchObject({ dry_run: false, count: 1 });
+    expect(mdb.repos.memory.get(note.id)).toBeUndefined();
+  });
+});
+
+describe('supersede after adding (VM-1938)', () => {
+  it('a run marks the similar decisions its new one replaces; all or none; checks', async () => {
+    const run = runToken();
+    const a = await add({ kind: 'decision', title: 'Test runs exclusive: threshold 15' }, run);
+    const b = await add({ kind: 'decision', title: 'Test runs every 2 h' }, run);
+    const c = await add({ kind: 'decision', title: 'Test runs nightly only' }, run);
+    const created = (await add({ kind: 'decision', title: 'Test runs beside dev' }, run)) as Memory & {
+      similar: { id: string }[];
+    };
+    expect(created.similar.map((s) => s.id).sort()).toEqual([a.id, b.id, c.id].sort());
+    const url = `/memory/${created.id}/supersede`;
+    const res = await call<{ items: Memory[] }>('POST', url, { ids: [a.id, b.id] }, run);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.items.map((m) => [m.id, m.superseded_by])).toEqual([
+      [a.id, created.id],
+      [b.id, created.id],
+    ]);
+    // All or none: one already superseded → 409, c stays current.
+    expect((await call('POST', url, { ids: [c.id, a.id] }, run)).status).toBe(409);
+    expect(mdb.repos.memory.get(c.id)?.superseded_by).toBeNull();
+    expect((await call('POST', url, { ids: [created.id] }, run)).status).toBe(400);
+    expect((await call('POST', url, { ids: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'] }, run)).status).toBe(400);
+    // A superseded entry cannot supersede others; another project's controller cannot reach it.
+    expect((await call('POST', `/memory/${a.id}/supersede`, { ids: [c.id] }, run)).status).toBe(409);
+    expect((await call('POST', url, { ids: [c.id] }, otherCtl)).status).toBe(403);
+  });
+});

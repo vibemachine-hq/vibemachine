@@ -1131,10 +1131,14 @@ function build() {
     /**
      * Fact review (VM-1764): a fact without `keep` or an expiry goes stale this many days after it was written or last
      * confirmed (`vibem memory confirm`); the project's weekly review notice lists the facts due within 7 days. null =
-     * facts never age.
+     * facts never age. Retention (VM-1926): only the newest `controller_summaries` controller session summaries of a
+     * project stay current (older ones go stale); superseded and stale entries are deleted `retired_delete_days` after
+     * they were retired (the daily `gc` job, a `memory.pruned` event per project); null = keep them.
      */
     memory: obj({
       fact_review_days: z.number().int().min(7).max(3650).nullable(),
+      controller_summaries: z.number().int().min(1).max(1000),
+      retired_delete_days: z.number().int().min(7).max(3650).nullable(),
     }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
@@ -1747,7 +1751,7 @@ export const DEFAULT_CONFIG: Config = {
   workshop: { sleep_after_days: 14, archive_after_days: null },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
   activity: { retention_days: 180 },
-  memory: { fact_review_days: 30 },
+  memory: { fact_review_days: 30, controller_summaries: 10, retired_delete_days: 90 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
