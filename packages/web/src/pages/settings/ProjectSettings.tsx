@@ -353,12 +353,17 @@ function General({
           dangerHref={`${base}?section=danger`}
           inheritHref={(path) => `/settings?setting=${encodeURIComponent(path)}`}
           subgroupNotes={{
-            cycle: <CycleLiveLine projectId={project.id} />,
-            parallelism: (
-              <ParallelismNote
-                lanesHref={`/projects/${encodeURIComponent(project.slug)}/board?view=lanes`}
-                clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')}
-              />
+            // The work cycle's switch and numbers lead the Cycle subgroup (VM-1724): lanes and the cluster cap with them.
+            cycle: (
+              <>
+                <CycleLiveLine projectId={project.id} />
+                <span className="mt-0.5 block">
+                  <ParallelismNote
+                    lanesHref={`/projects/${encodeURIComponent(project.slug)}/board?view=lanes`}
+                    clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')}
+                  />
+                </span>
+              </>
             ),
           }}
           hints={{

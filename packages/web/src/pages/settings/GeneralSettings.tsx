@@ -156,7 +156,8 @@ export function GeneralSettings({
         advancedByDefault={advancedByDefault}
         hints={{ 'cluster.scheduler': <SchedulerHint /> }}
         subgroupNotes={{
-          parallelism: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
+          // The work cycle's switch and numbers lead the Cycle subgroup (VM-1724): lanes and the cluster cap with them.
+          cycle: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
         }}
         extras={{
           limits: (

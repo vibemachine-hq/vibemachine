@@ -1533,7 +1533,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
-    'settings: Work cycle section — subgroups, live cycle line, derived run length, change the cycle size (VM-1646)',
+    'settings: Work cycle section — subgroups, the direct/parallel switch, live cycle line, derived run length, change the cycle size (VM-1646, VM-1724)',
     async () => {
       const w = watch(page);
       await page.goto(`${base()}/projects/shop/settings?advanced=1`);
@@ -1549,6 +1549,33 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       );
       await expect(section.getByRole('link', { name: 'Board › Lanes' })).toBeVisible();
       await check(page, w, info, 'settings-work-cycle');
+      // VM-1724: the direct/parallel switch with a line per mode and its two numbers lead Cycle, in Basic too.
+      await page.goto(`${base()}/settings`);
+      await settle(page);
+      const cycle = page.getByRole('region', { name: 'Work cycle' }).locator('[data-subgroup="cycle"]');
+      const mode = cycle.locator('[data-setting="workflow.mode"]');
+      await expect(mode.getByRole('radiogroup')).toBeVisible();
+      await expect(mode.getByTestId('choice-hints')).toContainText('Dev, merge and test take turns');
+      await expect(mode.getByTestId('choice-hints')).toContainText('Everything at once');
+      for (const key of ['workflow.max_dev_runs', 'workflow.max_merge_test_runs', 'cycle.max_hours']) {
+        await expect(cycle.locator(`[data-setting="${key}"]`)).toHaveCount(1);
+      }
+      await check(page, w, info, 'settings-work-cycle-switch');
+      type Wf = { version: number; data: { workflow?: { mode?: string } } };
+      const wf = async () => (await (await page.request.get(`${base()}/api/v1/config`)).json()) as Wf;
+      const was = (await wf()).data.workflow?.mode;
+      await mode.getByRole('radio', { name: 'Parallel', exact: true }).click();
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await expect.poll(async () => (await wf()).data.workflow?.mode).toBe('parallel');
+      {
+        // Back to how the seed had it (the seeded master is shared by the worker's tests).
+        const cur = await wf();
+        const r = await page.request.patch(`${base()}/api/v1/config`, {
+          data: { workflow: { mode: was ?? null } },
+          headers: { 'if-match': `"${cur.version}"` },
+        });
+        expect(r.ok(), 'reset workflow.mode').toBe(true);
+      }
       // The platform's longest dev phase: change, save, put back (cycle.size retired by VM-1786).
       await page.goto(`${base()}/settings`);
       await settle(page);
