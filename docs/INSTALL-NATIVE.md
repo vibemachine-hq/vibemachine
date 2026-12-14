@@ -19,7 +19,7 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
 curl -fsSL …/install.sh | sudo sh -s -- --native --role node --master http://192.0.2.10:3100 --token <join token>
 ```
 
-`install.sh --native` (task VM-1484) installs the latest release (`--version vX.Y.Z`, `X.Y.Z-nightly.YYYYMMDD` or
+`install.sh --native` (task VM-1484) installs the latest release (`--version vX.Y.Z`, `X.Y.Z-nightly.YYYYMMDD[.N]` or
 `nightly` for another): it downloads the release asset `vibemachine-<version>-linux-<arch>.tar.gz` and its `.sha256`,
 refuses a bundle that does not match, and runs the bundle's `install.sh` below. `--role master` (the default) installs
 `master+node`, `--role node` a node that joins (`--master`, `--token`, `--ca-sha256`, `--name` as printed by the

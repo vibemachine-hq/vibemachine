@@ -9,7 +9,7 @@
 # Options:
 #   --role master|node  what to install (default master); the master's Nodes › Add node prints the node line
 #   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), vX.Y.Z-rc.N, a nightly
-#                     X.Y.Z-nightly.YYYYMMDD or nightly (the newest nightly pre-release), or main / sha-<short>;
+#                     X.Y.Z-nightly.YYYYMMDD[.N] or nightly (the newest nightly pre-release), or main / sha-<short>;
 #                     a node takes its master's (the Add node line pins it)
 #   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node): compose files,
 #                     .env, the node's data dir
@@ -173,7 +173,8 @@ release_tag() {
   elif [ "$1" = nightly ]; then
     # VM-1476: no moving `nightly` git tag; GitHub lists releases newest first.
     fetch "$API_URL/releases" "$t" 2>/dev/null || true
-    sed -n 's/.*"tag_name": *"\([0-9][0-9.]*-nightly\.[0-9]\{8\}\)".*/\1/p' "$t" | head -n1
+    # A later pre-release of the same day is X.Y.Z-nightly.YYYYMMDD.N (VM-1949).
+    sed -n 's/.*"tag_name": *"\([0-9][0-9.]*-nightly\.[0-9]\{8\}\(\.[1-9][0-9]*\)\{0,1\}\)".*/\1/p' "$t" | head -n1
   else
     fetch "$API_URL/releases/latest" "$t" 2>/dev/null || true
     sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$t" | head -n1
@@ -182,11 +183,13 @@ release_tag() {
 }
 
 # ver_gt <a> <b>: version a is newer than b (X.Y.Z[-pre], a leading v ignored; a pre-release such as a nightly is older
-# than its release; pre-releases of one version compare as text, nightly.YYYYMMDD by date).
+# than its release; pre-releases of one version compare by semver's dot-separated parts, numbers as numbers:
+# nightly.20261214 < nightly.20261214.1 < nightly.20261214.10 < nightly.20261215, VM-1949).
 ver_gt() {
   awk -v a="${1#v}" -v b="${2#v}" '
     function core(s) { sub(/[-+].*/, "", s); return s }
     function pre(s) { sub(/[+].*/, "", s); return index(s, "-") ? substr(s, index(s, "-") + 1) : "" }
+    function num(s) { return s ~ /^[0-9]+$/ }
     BEGIN {
       split(core(a), x, "."); split(core(b), y, ".")
       for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
@@ -194,7 +197,14 @@ ver_gt() {
       if (pa == pb) exit 1
       if (pa == "") exit 0
       if (pb == "") exit 1
-      exit !(pa > pb)
+      n = split(pa, p, "."); m = split(pb, q, ".")
+      for (i = 1; i <= n && i <= m; i++) {
+        if (p[i] == q[i]) continue
+        if (num(p[i]) && num(q[i])) exit !(p[i] + 0 > q[i] + 0)
+        if (num(p[i]) != num(q[i])) exit num(p[i])
+        exit !(p[i] > q[i])
+      }
+      exit !(n > m)
     }'
 }
 is_semver() { printf '%s' "${1#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$'; }
@@ -267,7 +277,7 @@ if [ "$update" = 1 ]; then
     [ -n "$version" ] || die "could not find the newest ${channel:-stable} release on GitHub; pass --version vX.Y.Z"
   elif [ "$version" = nightly ]; then
     version="$(release_tag nightly)"
-    [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD"
+    [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD[.N]"
   fi
 fi
 if [ "$kind" = native ]; then
@@ -282,7 +292,7 @@ if [ "$kind" = native ]; then
   [ -n "$prefix" ] && [ -n "$arch" ] && [ -x "${nbin:-/usr/local/bin}/vibem" ] || die "$conf does not describe a working install"
   case "$version" in
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
-    *) die "a native install updates to a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD), not $version" ;;
+    *) die "a native install updates to a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
   say "VibeMachine $nrole (native, linux/$arch): ${current:-?} → ${version#v}"
   if [ "${current#v}" = "${version#v}" ] && [ "$force" = 0 ]; then
@@ -340,7 +350,7 @@ if [ "$native" = 1 ]; then
   fi
   case "$version" in
     v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
-    *) die "--native installs a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD), not $version" ;;
+    *) die "--native installs a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD[.N]), not $version" ;;
   esac
   name="vibemachine-${version#v}-linux-$arch"
   say "VibeMachine $version (native, linux/$arch)"
@@ -609,7 +619,7 @@ if [ -z "$version" ]; then
 fi
 if [ "$version" = nightly ]; then
   version="$(release_tag nightly)"
-  [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD"
+  [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD[.N]"
 fi
 say "VibeMachine $version"
 # The image tag of the version (VM-1403): a branch like feature/x is no Docker tag; [A-Za-z0-9_.-] only, at most 128,

@@ -105,6 +105,13 @@ describe('newestStable / isNewer', () => {
     expect(isNewer(nightly, null, { version: '0.5.1-nightly.20261208+aaaaaaaa', commit: SHA('a') })).toBe(true);
     expect(isNewer(nightly, null, { version: '0.5.1-nightly.20261209+bbbbbbbb', commit: SHA('b') })).toBe(false);
     expect(isNewer(nightly, null, { version: '0.5.1', commit: null })).toBe(false);
+    // A later pre-release of the same day (VM-1949): newer than the day's first, older than the next day's.
+    const later = { ...nightly, version: '0.5.1-nightly.20261209.1', tag: '0.5.1-nightly.20261209.1' };
+    expect(isNewer(later, null, { version: '0.5.1-nightly.20261209+bbbbbbbb', commit: SHA('b') })).toBe(true);
+    expect(isNewer(later, null, { version: '0.5.1-nightly.20261209.1+cccccccc', commit: SHA('c') })).toBe(false);
+    expect(isNewer(later, null, { version: '0.5.1-nightly.20261210+dddddddd', commit: SHA('d') })).toBe(false);
+    const tenth = { ...nightly, version: '0.5.1-nightly.20261209.10', tag: '0.5.1-nightly.20261209.10' };
+    expect(isNewer(tenth, null, { version: '0.5.1-nightly.20261209.9+eeeeeeee', commit: SHA('e') })).toBe(true);
   });
 });
 
@@ -118,7 +125,23 @@ describe('the prerelease channel (VM-1360)', () => {
       kind: 'nightly',
       nightly: '2026-12-09',
     });
-    for (const t of ['nightly', 'latest', 'main', 'sha-1234abcd', 'v0.6.0-beta.1', '0.6.0', 'v0.6.0-nightly.20261209'])
+    expect(prereleaseTag('0.6.1-nightly.20261209.2')).toEqual({
+      tag: '0.6.1-nightly.20261209.2',
+      version: '0.6.1-nightly.20261209.2',
+      kind: 'nightly',
+      nightly: '2026-12-09',
+    });
+    for (const t of [
+      'nightly',
+      'latest',
+      'main',
+      'sha-1234abcd',
+      'v0.6.0-beta.1',
+      '0.6.0',
+      'v0.6.0-nightly.20261209',
+      '0.6.1-nightly.20261209.0',
+      '0.6.1-nightly.20261209.x',
+    ])
       expect(prereleaseTag(t), t).toBeNull();
   });
 
@@ -135,6 +158,10 @@ describe('the prerelease channel (VM-1360)', () => {
     expect(v(['v0.6.0-rc.2', 'v0.6.0'])).toBe('v0.6.0');
     // Dates compare as numbers, across months and years.
     expect(v(['0.5.1-nightly.20261231', '0.5.1-nightly.20270101'])).toBe('0.5.1-nightly.20270101');
+    // Later pre-releases of one day (VM-1949): after the day's first, before the next day's, N as a number.
+    expect(v(['0.5.1-nightly.20261214', '0.5.1-nightly.20261214.1'])).toBe('0.5.1-nightly.20261214.1');
+    expect(v(['0.5.1-nightly.20261214.1', '0.5.1-nightly.20261215'])).toBe('0.5.1-nightly.20261215');
+    expect(v(['0.5.1-nightly.20261214.9', '0.5.1-nightly.20261214.10'])).toBe('0.5.1-nightly.20261214.10');
     expect(v(['main', 'latest'])).toBeUndefined();
   });
 

@@ -42,7 +42,7 @@ The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested
   waits for the Images run of `main`'s new head (at most 120 min). It ends with the pre-release tag
   `X.Y.Z-nightly.YYYYMMDD` (the `images` step's output `tags`, also in its log) or fails at the step whose CI run is
   not green, with that run's URL (a red Nightly leaves `main` alone). A day that has its pre-release already gets the
-  images but no second tag (images.yml never moves one): the step then logs that the commit has no tag. The forced
+  next `X.Y.Z-nightly.YYYYMMDD.N` (VM-1949; images.yml never moves a tag). The forced
   Nightly's green end also starts `nightly-promote` (its `ci` trigger); both merge the same commit, so the second finds
   it in `main` already and changes nothing. No deploy step: prod is updated by hand.
 
@@ -72,15 +72,22 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
   `.github/workflows/images.yml` (`scripts/image-release.mjs` with `nightlyVersion` of `scripts/nightly.mjs`).
   `X.Y.Z` is `package.json`'s version (VM-1479: `0.5.1` → `0.5.1-nightly.…`, newer than `v0.5.0`, older than
   `v0.5.1`; if `main` still carries a version that is tagged already, its next patch), or the rc's core during an rc
-  phase; the date is the build's (UTC). Image tags `main`, `nightly`, the
+  phase; the date is the build's (UTC). A later main push of the same day is `X.Y.Z-nightly.YYYYMMDD.N` (VM-1949,
+  below). Image tags `main`, `nightly`, the
   version and `sha-<short>`; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both images are out the
   job *Nightly pre-release* (VM-1476) tags the commit `X.Y.Z-nightly.YYYYMMDD` (install.sh `--version` and the
   self-update of install.sh installs read the compose files and install.sh by that name) and publishes a GitHub
   pre-release of it (never Latest: the newest stable release stays Latest) with the same files as a release and the
   changes since the previous pre-release as notes ([Release notes](#release-notes)). Nightly tags are immutable
-  (VM-1588): a second main push on the same day leaves that day's tag and pre-release untouched; its images get only
-  `sha-<short>`, `main` and `nightly`, and the *Release metadata* job says so in a notice. Masters on the `prerelease` channel offer it with those notes.
-  The newest 14 nightlies are kept: `scripts/prune-nightlies.sh` (same job) deletes older nightly pre-releases with
+  (VM-1588): a second main push on the same day leaves that day's tag and pre-release untouched and is published as
+  `X.Y.Z-nightly.YYYYMMDD.1`, a third as `….2` and so on (VM-1949: N = one above the highest of the day on GitHub;
+  the *Release metadata* job names the taken tags in a notice). Each gets its own image tags, git tag, build stamp
+  and GitHub pre-release with the changes since the previous pre-release (the day's earlier one). By semver
+  `0.5.2-nightly.20261214` < `0.5.2-nightly.20261214.1` < `0.5.2-nightly.20261214.10` < `0.5.2-nightly.20261215`, and
+  the master's update check, install.sh (`--version nightly`, `--update`) and `vibem self-update` order them so. A
+  re-run of a commit that has one of the day's tags publishes that tag again. Masters on the `prerelease` channel
+  offer the newest with its notes.
+  The newest 14 nightlies are kept (a `.N` pre-release counts as one of them): `scripts/prune-nightlies.sh` (same job) deletes older nightly pre-releases with
   their git tags, and older nightly tags without a pre-release (`VIBEM_NIGHTLY_KEEP`, `DRY_RUN=1` to see what it
   would delete); releases, rcs and the images on GHCR stay. The moving git tag `nightly` of earlier builds is gone
   (the image tag `nightly` stays).

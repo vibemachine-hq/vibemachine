@@ -274,6 +274,16 @@ describe('notes between two refs (VM-1477)', () => {
     expect(compareVersions('0.5.1-rc.2', '0.5.1-rc.10')).toBeLessThan(0);
     expect(compareVersions('0.5.1-nightly.20261211', '0.5.1-rc.1')).toBeLessThan(0);
     expect(compareVersions('1.0.0+abc', '1.0.0')).toBe(0);
+    // A later pre-release of the same day (VM-1949): after the day's first, before the next day's.
+    expect(tagVersion('0.5.2-nightly.20261214.1')).toBe('0.5.2-nightly.20261214.1');
+    expect(tagVersion('0.5.2-nightly.20261214.0')).toBeNull();
+    expect(compareVersions('0.5.2-nightly.20261214.1', '0.5.2-nightly.20261214')).toBeGreaterThan(0);
+    expect(compareVersions('0.5.2-nightly.20261214.1', '0.5.2-nightly.20261215')).toBeLessThan(0);
+    expect(compareVersions('0.5.2-nightly.20261214.10', '0.5.2-nightly.20261214.9')).toBeGreaterThan(0);
+    expect(previousTag('0.5.2-nightly.20261214.1', TAGS)).toBe('0.5.2-nightly.20261214');
+    expect(previousTag('0.5.2-nightly.20261214.2', [...TAGS, '0.5.2-nightly.20261214.1'])).toBe(
+      '0.5.2-nightly.20261214.1',
+    );
     // A nightly: the previous nightly.
     expect(previousTag('0.5.1-nightly.20261212', TAGS)).toBe('0.5.1-nightly.20261211');
     // The first nightly after a release: that release.
@@ -539,6 +549,13 @@ describe('github-release.sh', () => {
     expect(again.run({ TAG: '0.5.1-nightly.20261211', VIBEM_RELEASE_IMAGES_DONE: '1', GH_VIEW: '0' }).status).toBe(0);
     expect(again.calls().find((c) => c.startsWith('gh release edit'))).toContain('--prerelease --latest=false');
     expect(run({ TAG: '0.5.1-nightly.2026121' }).stderr).toContain('is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD');
+    // A later pre-release of the day (VM-1949).
+    const later = setup();
+    expect(later.run({ TAG: '0.5.1-nightly.20261211.1', VIBEM_RELEASE_IMAGES_DONE: '1' }).status).toBe(0);
+    expect(later.calls().find((c) => c.startsWith('gh release create'))).toContain(
+      'gh release create 0.5.1-nightly.20261211.1 --prerelease --latest=false',
+    );
+    expect(run({ TAG: '0.5.1-nightly.20261211.x' }).stderr).toContain('is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD');
   });
 });
 
@@ -573,6 +590,10 @@ describe('nightly pruning (VM-1476)', () => {
     expect(nightliesToPrune(tags, 14)).toEqual([]);
     const many = Array.from({ length: 20 }, (_, i) => `0.5.1-nightly.202612${String(i + 1).padStart(2, '0')}`);
     expect(nightliesToPrune(many)).toEqual(many.slice(0, 6));
+    // A day's later pre-releases (VM-1949) are nightlies of their own, ordered after the day's first.
+    const sameDay = ['0.5.2-nightly.20261214.1', '0.5.2-nightly.20261215', '0.5.2-nightly.20261214', 'v0.5.1'];
+    expect(nightliesToPrune(sameDay, 1)).toEqual(['0.5.2-nightly.20261214', '0.5.2-nightly.20261214.1']);
+    expect(nightliesToPrune(sameDay, 2)).toEqual(['0.5.2-nightly.20261214']);
   });
 
   it('prune-nightlies.sh deletes old pre-releases with their tags and old bare nightly tags', () => {

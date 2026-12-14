@@ -5633,3 +5633,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`GUARD_HOLD_MS`, a constant rather than a key: the settings page stays as small as VM-1758 wants) the run ends
   cleanly, never by a hard kill. The card (`guard-hold:<run>`) shows the outcome. A decided guard hit again falls back
   to the earlier rules (`api_calls` soft stop, creating calls refused); `stop_after_refusals` is unchanged.
+- **2026-12-14 — Same-day pre-releases get `X.Y.Z-nightly.YYYYMMDD.N` (task VM-1949, owner request 2026-12-14).**
+  Since VM-1588 a second main push on one day got only `sha-<short>`, `main` and `nightly`: no dated tag, no
+  pre-release, so masters saw no update and install.sh could not pick it. Now the first main push of a day keeps
+  `X.Y.Z-nightly.YYYYMMDD` and later ones get `….YYYYMMDD.1`, `.2`, … (one above the highest of the day on GitHub;
+  `scripts/image-release.mjs`), each with its image tags, git tag, build stamp and GitHub pre-release. Existing tags
+  stay immutable; a re-run of a commit republishes its own tag of the day. Semver puts `.N` after the day's first and
+  before the next day's (numeric N), so the update check, install.sh (`ver_gt` now compares pre-release parts like
+  semver), `vibem self-update` and the 14-nightlies retention (each `.N` counts) need no other rule.

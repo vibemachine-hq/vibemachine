@@ -8464,7 +8464,7 @@ command does it. Nodes keep their own update path (§17.12, the node page's Upda
 global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
 registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
 version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
-release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
+release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD[.N]` of develop, so never older than the newest
 release (a nightly with a GitHub pre-release, VM-1476: its notes, the changes since the previous pre-release,
 VM-1477; a nightly whose pre-release has no notes: its commit = its own git tag `X.Y.Z-nightly.YYYYMMDD`, its notes =
 the commit subjects since the running build; the
@@ -8478,8 +8478,9 @@ its newest `Nightly gate` is green (fast-forward where possible); a release only
 patch of package.json's version (an rc phase: the rc's core) and the date, tagged `main`, `nightly`, the version and
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
 pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; nightly tags are
-immutable, VM-1588: a second main push of the day publishes only `sha-<short>`, `main` and `nightly`, no dated tag and
-no pre-release; nightlies older than the newest 14 are deleted with their tags,
+immutable, VM-1588: a later main push of the same day is the next `X.Y.Z-nightly.YYYYMMDD.N`, N = 1, 2, …, with its
+own image tags, git tag and pre-release, VM-1949; semver orders it after the day's first and before the next day's;
+nightlies older than the newest 14 are deleted with their tags,
 `scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the

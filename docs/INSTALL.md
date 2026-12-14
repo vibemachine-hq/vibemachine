@@ -79,7 +79,7 @@ ones (and pulls the run image runs start on):
 
 ```sh
 mkdir -p vibemachine && cd vibemachine
-VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, nightly, X.Y.Z-nightly.YYYYMMDD or sha-<short>
+VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, nightly, X.Y.Z-nightly.YYYYMMDD[.N] or sha-<short>
 for f in docker-compose.yml docker-compose.release.yml; do
   curl -fsSLO "https://raw.githubusercontent.com/vibemachine-hq/vibemachine/$VIBEM_TAG/$f"
 done
@@ -289,7 +289,7 @@ standalone install updates as root, a Docker one as a user who may run `docker`)
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --update
-curl -fsSL …/install.sh | sudo sh -s -- --update --version v0.5.2        # a given release (or X.Y.Z-nightly.YYYYMMDD)
+curl -fsSL …/install.sh | sudo sh -s -- --update --version v0.5.2        # a given release (or X.Y.Z-nightly.YYYYMMDD[.N])
 curl -fsSL …/install.sh | sudo sh -s -- --update --channel prerelease    # the newest nightly or release candidate too
 ```
 

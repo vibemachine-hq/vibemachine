@@ -5,15 +5,15 @@
 # /api/v1/health and /version of the master; scripts/run-image-smoke.sh for the run image); only then the merge job
 # tags the multi-arch manifest:
 #   sha-<short>       every push to main (8 hex digits, as in the build identity); a release is this build (below)
-#   main, nightly, X.Y.Z-nightly.YYYYMMDD
+#   main, nightly, X.Y.Z-nightly.YYYYMMDD[.N]
 #                     a push to main = the pre-release (VM-1386: develop reaches main only after its nightly gate,
 #                     through the nightly-promote pipeline, VM-1388); stamped with that nightly version. Once both
 #                     images are published the commit gets the git tag `X.Y.Z-nightly.YYYYMMDD` (install.sh and the
 #                     install.sh self-update fetch a version's files by its tag name) and a GitHub pre-release with
 #                     the notes since the previous pre-release and the release files (VM-1476/VM-1477, job
-#                     prerelease); the newest 14 nightlies are kept. Nightly tags are immutable (VM-1588): a second
-#                     main push on the same day gets sha-<short>, main and nightly only, no dated tag and no
-#                     pre-release (the meta job's notice says so).
+#                     prerelease); the newest 14 nightlies are kept. Nightly tags are immutable (VM-1588): a later
+#                     main push on the same day gets the next X.Y.Z-nightly.YYYYMMDD.N (N = 1, 2, …; VM-1949) with
+#                     its own image tags, git tag and pre-release (the meta job's notice names the taken tags).
 #   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version): nothing is
 #                     built (VM-1589, release flow of 2026-12-10: a release is a tag on the tested main commit). The
 #                     job retag copies the commit's main build sha-<short> of both images to these tags byte for byte
@@ -85,7 +85,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # Main pushes look up v<package version> (VM-1479) and the day's nightly tag (VM-1588) on origin.
+      # Main pushes look up v<package version> (VM-1479) and the day's nightly tags (VM-1588, .N: VM-1949) on origin.
       - name: Tags and build stamp
         id: release
         run: node scripts/image-release.mjs ${{ github.ref == 'refs/heads/main' && '--release-tags-from origin' || '' }}
@@ -412,10 +412,10 @@ jobs:
           retention-days: 3
 
   # The pre-release of a main push (VM-1386, VM-1476): once both images are published, the commit gets its git tag
-  # X.Y.Z-nightly.YYYYMMDD and a GitHub pre-release (never latest) with the notes since the previous pre-release
+  # X.Y.Z-nightly.YYYYMMDD[.N] and a GitHub pre-release (never latest) with the notes since the previous pre-release
   # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. The tag is
-  # never moved (VM-1588): the meta job leaves `nightly` empty for a second main push on the same day, so this job only
-  # runs for the commit that owns the tag (a re-run finds it in place and pushes nothing new). retag is always skipped
+  # never moved (VM-1588): the meta job gives a later main push of the same day the next free `.N` (VM-1949), and a
+  # re-run of a commit its own tag of the day (found in place, nothing new pushed). retag is always skipped
   # on a main push and sits in the needs chain through bundles: without a status function GitHub's implicit success()
   # skipped this job on every nightly (VM-1711), hence !cancelled() and the explicit results.
   prerelease:
@@ -446,7 +446,7 @@ jobs:
 
       # Never forced (VM-1588): an existing tag must already be on this commit. The moving git tag `nightly` of earlier
       # builds is removed: masters find the newest nightly by its pre-release.
-      - name: Tag X.Y.Z-nightly.YYYYMMDD
+      - name: Tag X.Y.Z-nightly.YYYYMMDD[.N]
         run: |
           git tag "$TAG" "$SHA" 2>/dev/null || test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
           git push origin "refs/tags/$TAG"

@@ -74,6 +74,11 @@ the Updates inbox item, together with the command that installs it:
 Run the command on the host; take a backup first when your command does not. Nodes in containers follow the master
 by themselves (above).
 
+On the `prerelease` channel the master also offers nightlies: `X.Y.Z-nightly.YYYYMMDD` is the first pre-release of a
+day, and a later one of the same day is `X.Y.Z-nightly.YYYYMMDD.N` (N = 1, 2, …; VM-1949). A `.N` nightly is newer
+than that day's first and older than the next day's, so `--update --version 0.5.2-nightly.20261214.1` and
+`--update --version nightly` (the newest nightly) work like any other version ([`RELEASING.md`](RELEASING.md)).
+
 ## Backups
 
 The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in

@@ -44,7 +44,8 @@ export const GROUPS = /** @type {const} */ (['Security', 'Features', 'Fixes', 'O
 const SUBJECT = /^(?<type>[a-z]+)(?:\((?<scope>[^)]*)\))?(?<bang>!)?: (?<text>.+)$/;
 const KEY = /\b[A-Z][A-Z0-9]*-\d+\b/g;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
-const NIGHTLY = /^\d+\.\d+\.\d+-nightly\.\d{8}$/;
+/** A nightly tag, `….YYYYMMDD.N` for a later one of the same day (VM-1949). */
+const NIGHTLY = /^\d+\.\d+\.\d+-nightly\.\d{8}(?:\.[1-9]\d*)?$/;
 /** Commit types and scopes that only touch tests, CI or the release itself: folded into one count line. */
 const INTERNAL_TYPES = new Set(['test', 'ci', 'style']);
 const INTERNAL_SCOPES = new Set(['ci', 'e2e', 'test', 'tests', 'gate', 'lint', 'release', 'changelog']);
@@ -339,8 +340,8 @@ export function previousTag(tag, tags) {
 export const NIGHTLY_KEEP = 14;
 
 /**
- * The nightly tags to prune (VM-1476): every `X.Y.Z-nightly.YYYYMMDD` but the newest `keep` by version, oldest first.
- * Other tags are never touched.
+ * The nightly tags to prune (VM-1476): every `X.Y.Z-nightly.YYYYMMDD[.N]` but the newest `keep` by version, oldest
+ * first (a day's `.N` pre-releases count one each, VM-1949). Other tags are never touched.
  * @param {string[]} tags release tags and git tags (duplicates allowed)
  */
 export function nightliesToPrune(tags, keep = NIGHTLY_KEEP) {

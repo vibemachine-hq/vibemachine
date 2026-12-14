@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { VERSION } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { loadBuildInfo } from './build-info.js';
+import { loadBuildInfo, releaseOfImage } from './build-info.js';
 
 const root = join(import.meta.dirname, '../../..');
 const version = (file: string) => (JSON.parse(readFileSync(join(root, file), 'utf8')) as { version?: string }).version;
@@ -107,6 +107,15 @@ describe('build info (task 371)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('a nightly image retagged as a release reports the release, a later one of the day too (VM-1589, VM-1949)', () => {
+    expect(releaseOfImage('0.5.2-nightly.20261214', 'ghcr.io/vibemachine-hq/vibemachine:v0.5.2')).toBe('0.5.2');
+    expect(releaseOfImage('0.5.2-nightly.20261214.1', 'ghcr.io/vibemachine-hq/vibemachine:v0.5.2')).toBe('0.5.2');
+    expect(releaseOfImage('0.5.2-nightly.20261214.1', 'ghcr.io/vibemachine-hq/vibemachine:v0.5.3')).toBeNull();
+    expect(
+      releaseOfImage('0.5.2-nightly.20261214.1', 'ghcr.io/vibemachine-hq/vibemachine:0.5.2-nightly.20261214.1'),
+    ).toBeNull();
   });
 
   it('loads the stamp, else falls back to the constants; the image comes from VIBEM_IMAGE', () => {
