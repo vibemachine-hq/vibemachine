@@ -3163,7 +3163,9 @@ event's `data.placement`.
   State column use the later of both, and a successful `result` does not clear the limit while such a window is
   full (VM-738); a provider report (limits refresh or a run's rate windows) that carries every 5 h / weekly window
   the account has, each below 100 % and not `rejected`, turns a `limited` account `ok` before `limited_until`
-  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
+  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459); a report re-sent from an older
+  snapshot (a Codex rollout line's time, `rate_windows.observedAt`) from before the limit (after a master restart:
+  before the start) neither clears it nor overwrites the windows unless it shows a used-up window (VM-2031) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - Limit-aware placement (VM-1655, proposal VM-1597 §3.1 phase 1): a blocking window (5 h / weekly) reported at
