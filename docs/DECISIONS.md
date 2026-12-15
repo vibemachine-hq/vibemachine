@@ -5863,3 +5863,14 @@ for ever for its test. Such tasks (`waitsForDevWork`, `tasks/review-gate.ts`) no
 drain leaves them over unless their blockers are the cycle's own `include` fix-ups. Tasks that are only briefly
 untestable (an active run, a merge in flight, an offline device) still count, so dev phases do not run past
 `max_hours` because of them.
+
+### 2026-12-15 — Node account locks carry the process incarnation, not only the pid (VM-2034)
+
+In the node and master+node containers the agent gets the same pid on every restart (tini → entrypoint →
+`exec node`). A lock left by a crashed agent therefore looked like the new process's own live lock, and it blocked
+sessions or device logins until someone deleted the file. Each lock now also records a random incarnation of the
+writing process. A lock with this process's pid and another incarnation is stale. A lock with another pid is still
+judged by `kill(pid, 0)`. A session lease whose holder is a run kept for re-adoption (its run state has
+`adopt.leaseKey`) stays live until the re-adopting process takes it as its own. Locks of older node versions carry no
+incarnation and are stale when they have this process's pid. A boot id plus process start time was not used: it has
+no advantage for this process's own pid, and in tests several instances stand for one process.

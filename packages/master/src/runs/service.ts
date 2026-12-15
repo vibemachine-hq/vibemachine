@@ -3327,7 +3327,7 @@ export class RunService {
    * An interactive session was let go after its idle time or lost its node process (task 360): `idle` keeps it
    * resumable (no end, no merge); published as `run.idle`.
    */
-  idle(reported: Run, reason: string, actor: string): Run {
+  idle(reported: Run, reason: string, actor: string, opts: { limitKept?: boolean } = {}): Run {
     this.opts.repos.runs.setStopRequest(reported.id, null);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
@@ -3339,7 +3339,10 @@ export class RunService {
       return (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
     }
     const updated = this.atomic(() => {
-      const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason }) as Run;
+      // A session kept on a usage limit (VM-1677) is timed from here (VM-2030), not from when a master process first
+      // saw it: its 36 h end survives master restarts.
+      const kept = opts.limitKept ? { stamps: { limit_kept_at: new Date(this.now()).toISOString() } } : {};
+      const updated = this.opts.repos.runs.update(run.id, { status: 'idle', reason, ...kept }) as Run;
       this.opts.events?.publish({
         type: 'run.idle',
         actor,

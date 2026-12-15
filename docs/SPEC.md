@@ -2629,7 +2629,9 @@ dev|test|merge] [--global]`.
   short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
-  queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
+  queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
+  retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
+  master restart does not start them again; one whose node stays unreachable past the lost grace
   ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
   (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
   window is over (VM-1803). Quick ends (under
@@ -5931,8 +5933,10 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   GC of inactive projects' caches covers it.
   and `/vibem/account` (rw, the account dir) with `CLAUDE_CONFIG_DIR=/vibem/account/claude` or
   `CODEX_HOME=/vibem/account/codex` — env variables instead of `~` paths, so the session's uid/HOME does not matter.
-  Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid; a lock of a
-  dead node process is stale and taken over) and session leases `locks/<account>.shared/<session>.json` (task 486);
+  Locks: `locks/<account>.lock` (exclusive: device logins, conformance checks; O_EXCL, holder + node pid + the node
+  process's incarnation; a lock of a dead node process is stale and taken over — also one with the same pid from an
+  earlier process, as in a restarted container where the agent always gets the same pid, VM-2034; a session lease of a
+  run kept for re-adoption, VM-1661, stays until the new process re-adopts it) and session leases `locks/<account>.shared/<session>.json` (task 486);
   `acquire` waits FIFO up to a timeout. A mount source that is, contains or lies inside the node user's `~/.claude`,
   `~/.codex` or `~/.claude.json` is refused.
 - **vibem CLI in sessions** (task 302): the node copies its own self-contained CLI bundle (`$VIBEM_CLI_BUNDLE`, set to
