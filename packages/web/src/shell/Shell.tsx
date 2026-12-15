@@ -59,6 +59,7 @@ import { PHONE_BAR_ROW, PhoneBarSlot } from './phoneBar.js';
 import { useKeyboardUp, usePhoneFrame } from '../ui/media.js';
 import { useChromeSliding, useScrollChrome } from '../ui/scrollChrome.js';
 import { Sheet } from '../ui/Sheet.js';
+import { ErrorBoundary } from '../ui/ErrorBoundary.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
 export { sidebarLimit, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
@@ -264,7 +265,12 @@ export function Shell({ children }: { children: ReactNode }) {
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
             <StatusRegistry.Provider value={frame ? statusRegistry : null}>
-              <PageTitleContext.Provider value={setPageTitle}>{children}</PageTitleContext.Provider>
+              <PageTitleContext.Provider value={setPageTitle}>
+                {/* A render error stays in the page body; the shell keeps working (VM-2095). */}
+                <ErrorBoundary scope="page" resetKey={pathname}>
+                  {children}
+                </ErrorBoundary>
+              </PageTitleContext.Provider>
             </StatusRegistry.Provider>
           </PhoneBarSlot.Provider>
         </main>
