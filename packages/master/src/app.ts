@@ -3408,7 +3408,14 @@ export async function buildApp({
           if (allowed.includes(mode)) return;
           nodeService.patch(node.id, { settings: { 'runtime.allowed_modes': [...allowed, mode] } });
         },
-        start: (project, body) => runService.start(project, body, 'owner'),
+        start: (project, body, variant) => runService.start(project, body, 'owner', variant ? { variant } : {}),
+        // A design variant's item starts the variant that waits now (VM-2041), as the scheduler's side pass would.
+        sideWork: (project, mode) =>
+          mode === 'design'
+            ? (new TaskService({ db, ...(bus ? { events: bus } : {}) })
+                .variantWork(project.id)
+                .map(({ task, variant }) => ({ task: task.key, variant }))[0] ?? null)
+            : null,
         note: (item, text) => {
           const current = db.repos.inbox.get(item.id) ?? item;
           db.repos.inbox.update(item.id, {

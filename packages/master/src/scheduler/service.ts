@@ -311,6 +311,8 @@ export class Scheduler {
   private async pass(): Promise<SchedulerPass> {
     const result = await this.workPass();
     if (result.skipped === undefined || result.skipped === 'full') await this.sidePass(result);
+    // Once both slots noted their waits (VM-2041: a design variant's episode is the side pass's).
+    if (result.skipped === undefined) this.sweepWaits();
     return result;
   }
 
@@ -607,8 +609,14 @@ export class Scheduler {
       this.waits.delete(key);
       if (w.raised) this.waitEnded(w.project, w.stream, 'the work no longer waits for a node');
     }
-    if (side || this.waitsSwept || !this.opts.placementWait?.sweep) return;
-    // Once after start: items whose episode ended while the master was down.
+  }
+
+  /**
+   * Once after start, after a full pass of both slots (VM-948, VM-2041): items whose episode ended while the master was
+   * down resolve; those of every stream still waiting (work and side) stay.
+   */
+  private sweepWaits(): void {
+    if (this.waitsSwept || !this.opts.placementWait?.sweep) return;
     this.waitsSwept = true;
     try {
       this.opts.placementWait.sweep(new Set(this.waits.keys()));

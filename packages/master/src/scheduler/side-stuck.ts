@@ -3,7 +3,7 @@
  * the mode's runs for a reason the owner must fix (most often `runtime.allowed_modes`). One per project and mode and
  * episode (key `placement:<project id>:<mode>`); it resolves when a run of the mode starts or no ready task is left.
  */
-import type { Project, SideMode } from '@vibem/shared';
+import { configModeOf, type Project, type SideMode } from '@vibem/shared';
 
 export interface SideStuckInput {
   project: Pick<Project, 'id' | 'name'>;
@@ -31,7 +31,8 @@ export const sideStuckKey = (projectId: string, mode: SideMode) => `placement:${
 export function sideStuckItem(i: SideStuckInput): { key: string; title: string; context: string } {
   const Mode = `${i.mode[0]!.toUpperCase()}${i.mode.slice(1)}`;
   const fix = /runs not allowed/.test(i.reason)
-    ? `Fix: allow ${i.mode} runs on a node (node page → Placement → Allowed modes), or change the task's type.`
+    ? // Design variant runs are dev runs (VM-1839): the mode to allow is dev (VM-2041).
+      `Fix: allow ${configModeOf(i.mode)} runs on a node (node page → Placement → Allowed modes), or change the task's type.`
     : "Fix: give a node what the run needs (the nodes above say what is missing), or change the task's type.";
   return {
     key: sideStuckKey(i.project.id, i.mode),
