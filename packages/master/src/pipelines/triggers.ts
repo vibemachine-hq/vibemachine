@@ -31,7 +31,7 @@ import type { OutboxConsumer } from '../events/outbox.js';
 import { HealthItems } from '../inbox/health.js';
 import type { PipelineRunService } from './executor.js';
 import { dueSlot, verifyWebhookSignature } from './rules.js';
-import { eventMergeTo, matchingTrigger } from './service.js';
+import { matchingTrigger, triggerLookups } from './service.js';
 
 export const PIPELINE_CONSUMER = 'pipelines';
 export const PIPELINE_TICK_MS = 30_000;
@@ -40,7 +40,7 @@ export const PIPELINE_HOOK_MAX_BYTES = 64 * 1024;
 const DEFAULT_MAX_PER_HOUR = 10;
 
 export interface PipelineTriggerDeps {
-  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox' | 'repos'>;
+  repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox' | 'repos' | 'milestones'>;
   runs: PipelineRunService;
   /** Webhook keys by vault name. */
   secrets?: {
@@ -134,13 +134,12 @@ export class PipelineTriggers {
     if (row.actor.startsWith('pipeline:') || row.type.startsWith('pipeline.')) return [];
     const ctx = contextOf(row);
     const started: PipelineRun[] = [];
-    // The pushed repo's merge_to, looked up once per event (VM-1799).
-    let mergeTo: { value: string | undefined } | undefined;
-    const resolveMergeTo = (c: AutomationContext) => (mergeTo ??= { value: eventMergeTo(this.deps.repos, c) }).value;
+    // The pushed repo's merge_to, looked up once per event (VM-1799); task milestones (VM-2020).
+    const lookups = triggerLookups(this.deps.repos);
     for (const p of this.deps.repos.pipelines.list()) {
       if (!p.enabled) continue;
       if (p.project_id !== null && p.project_id !== row.project_id) continue;
-      const match = matchingTrigger(p, ctx, resolveMergeTo);
+      const match = matchingTrigger(p, ctx, lookups);
       if (!match) continue;
       const selected = { ...row, data: match.ctx.data as JsonObject };
       const res = this.fire(p, fireKey(row), triggerOf(match.trigger, selected), match.ctx);

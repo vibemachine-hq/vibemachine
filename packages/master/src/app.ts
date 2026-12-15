@@ -3603,6 +3603,14 @@ export async function buildApp({
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
   app.decorate('runMerges', runMerges);
+  // Run merges a previous master process queued but never ran (VM-2012): queued again once the app is ready.
+  if (runMerges) {
+    const merges = runMerges;
+    app.addHook('onReady', async () => {
+      const queued = merges.recoverPending();
+      if (queued) app.log.info({ queued }, 'queued run merges left by the previous master process');
+    });
+  }
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
@@ -5067,13 +5075,22 @@ export async function buildApp({
           });
           outbox?.register(pipelineTriggers.consumer());
           bus?.subscribe((event) => {
-            if (event.type !== 'inbox.answered') return;
+            if (event.type !== 'inbox.answered' && event.type !== 'inbox.resolved') return;
             const item = event.data as Partial<InboxItem> | undefined;
             if (item?.type !== 'approval' || item.gate !== PIPELINE_GATE) return;
             const runId = item.dedup_key?.startsWith(PIPELINE_APPROVAL_KEY)
               ? item.dedup_key.slice(PIPELINE_APPROVAL_KEY.length)
               : undefined;
-            if (!runId || !item.answer) return;
+            if (!runId) return;
+            if (event.type === 'inbox.resolved') {
+              // Closed without an answer (Resolve, Dismiss, bulk, VM-2017): SPEC §17.45.4 anything but approved →
+              // `rejected`. A card the executor closed itself belongs to a run that already left waiting_approval
+              // (decide() then does nothing); an answered card was decided by its `inbox.answered`.
+              if (item.answer) return;
+              setImmediate(() => pipelineRuns.decide(runId, false, 'anyone (card resolved without an answer)'));
+              return;
+            }
+            if (!item.answer) return;
             const ok = item.answer.option === 'approve' && item.answer.by === 'owner';
             setImmediate(() => pipelineRuns.decide(runId, ok, item.answer!.by));
           });

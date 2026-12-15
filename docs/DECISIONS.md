@@ -5794,6 +5794,24 @@ override the default is unchanged. The check is not in `TaskService.delete`, bec
 failed creates and history reverts call it without `tasks.delete`. Action ops already resolve their capabilities
 in `act`.
 
+### 2026-12-15 — Run merges survive a master restart (VM-2012)
+
+The run merge queue lived only in memory. A master restart between a run's end and its merge lost the merge for
+good, and test runs then took the run's tasks as merged. Before a run merge is queued (at the run's end, on an
+approved held merge, on a passed pre-merge gate, or an "Allow this once"), the master now writes
+`stamps.merge_pending` on the run. The hold task is completed only after that write. The mark is removed when the
+merge has run. When the app is ready, it queues marked runs again. It also queues runs that ended with work in the
+last 48 hours and have no merge outcome event; that covers runs from before the mark existed. A repeated merge
+answers `up_to_date`.
+
+### 2026-12-15 — A pipeline approval card closed without an answer rejects the run (VM-2017)
+
+Only an answered pipeline approval card reached `PipelineRunService.decide`. A Resolve, Dismiss or bulk resolve closed
+the card and left the run `waiting_approval` for ever; with `concurrency: skip` every later run was skipped. The
+master now treats an `inbox.resolved` pipeline approval card without an answer as "not approved": the run ends
+`rejected` (SPEC §17.45.4, the same rule VM-1270 set for confirmations). Cards the executor closes itself (cancel,
+replace) belong to runs that already left `waiting_approval`, so nothing changes for them.
+
 ### 2026-12-15 — Master messages the controller cannot take now are held, not lost (VM-2018)
 
 A fired controller follow-up and a chat follow-up's instruction are sent once: the follow-up is `fired` / the chat
