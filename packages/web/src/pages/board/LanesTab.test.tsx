@@ -83,7 +83,9 @@ describe('Lanes tab (VM-1014)', () => {
     expect(bar).toContain('2 of 3');
     expect(bar).toContain('(owner-set)');
     expect(bar).toContain('workflow.max_dev_runs');
-    expect(bar).toContain('href="/projects/shop/settings?section=models"');
+    expect(bar).toContain('href="/projects/shop/settings?setting=workflow.max_dev_runs"');
+    // VM-2077: the link names the real place, not the former Models section.
+    expect(bar).toContain('Settings › General › Work cycle › Max dev runs</a>');
     expect(bar).toContain('+ Lane</button>');
     expect(bar).not.toContain('aria-label="Lane A settings"');
     const html = render(<LaneDrawer project={project} laneKey="A" onClose={() => {}} />, both);
@@ -137,7 +139,7 @@ describe('Lanes tab (VM-1014)', () => {
     expect(off).not.toContain('+ Lane');
     expect(off).not.toContain('0 of 1');
     expect(off).toContain('Lanes off');
-    expect(off).toMatch(/<a[^>]*href="\/projects\/shop\/settings\?section=models"[^>]*>Allow lanes…<\/a>/);
+    expect(off).toMatch(/<a[^>]*href="\/projects\/shop\/settings\?setting=workflow\.max_dev_runs"[^>]*>Allow lanes…<\/a>/);
     const on = render(<LanesTab project={project} />, [], 2);
     expect(on).toContain('0 of 2');
     expect(on).toMatch(/<button[^>]*>\+ Lane<\/button>/);
