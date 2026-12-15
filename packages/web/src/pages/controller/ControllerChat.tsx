@@ -1252,7 +1252,7 @@ function ChatTranscript({
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
     <div className="px-2 py-2 max-md:pt-1">
-      {blocks.length === 0 && !snap.loading ? (
+      {blocks.length === 0 && !snap.loading && !snap.error ? (
         <p className="px-2 py-4 text-[13px] text-tx3">
           {live ? 'Waiting for the first reply…' : 'Nothing in this session yet.'}
         </p>
@@ -1262,6 +1262,7 @@ function ChatTranscript({
           live={live}
           loading={snap.loading}
           error={snap.error ? errorMessage(snap.error) : null}
+          onRetry={() => void snap.retry()}
           {...(toolbarIn !== undefined ? { toolbarIn } : {})}
         />
       )}

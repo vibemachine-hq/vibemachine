@@ -18,6 +18,8 @@ import {
   refreshOutcome,
   CHOICE_LABEL,
   priorityMoves,
+  priorityRanks,
+  rankTitle,
   windowUsage,
   accountKindLabel,
 } from './AccountsPage.js';
@@ -92,6 +94,23 @@ describe('accounts helpers', () => {
       { name: 'z', priority: 5 },
     ];
     expect(poolOrder(accts).map((a) => a.name)).toEqual(['c', 'a', 'b', 'z']);
+  });
+
+  it('places count distinct priorities from 1: equal ones share a place, gaps do not show (VM-2084)', () => {
+    const ranks = priorityRanks([
+      { id: 'a', priority: 0 },
+      { id: 'b', priority: 5 },
+      { id: 'c', priority: 5 },
+      { id: 'd', priority: 9 },
+    ]);
+    expect([...ranks]).toEqual([
+      ['a', 1],
+      ['b', 2],
+      ['c', 2],
+      ['d', 3],
+    ]);
+    expect(rankTitle(0, false)).toBe('priority 0');
+    expect(rankTitle(5, true)).toMatch(/most headroom goes first/);
   });
 
   it('moving an account renumbers the priorities in the new order, only the changed ones (VM-1728)', () => {

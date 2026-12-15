@@ -170,6 +170,7 @@ export function RunTranscript({
       fit={fit}
       loading={snap.loading}
       error={snap.error ? errorMessage(snap.error) : null}
+      onRetry={() => void snap.retry()}
       empty={empty}
     />
   );
@@ -390,6 +391,7 @@ export function TranscriptView({
   offline = false,
   loading = false,
   error = null,
+  onRetry,
   defaultExpanded = [],
   boxed = false,
   fit = false,
@@ -419,6 +421,8 @@ export function TranscriptView({
   fit?: boolean;
   loading?: boolean;
   error?: string | null;
+  /** Reads the transcript again; a Retry beside the error (VM-2091). */
+  onRetry?: () => void;
   /** Keys of tool rows expanded initially (tests, deep links). */
   defaultExpanded?: readonly string[];
 }) {
@@ -468,6 +472,8 @@ export function TranscriptView({
   }, [blocks, live]);
 
   const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats };
+  // The read failed before anything arrived: nothing is known, so no empty-state sentence and no zero counts.
+  const unknown = !!error && blocks.length === 0;
 
   const items = useMemo(() => withDays(groupTools(shown)), [shown]);
   const isOpen = useCallback(
@@ -513,18 +519,27 @@ export function TranscriptView({
 
   return (
     <section aria-label="Transcript" className="flex min-w-0 flex-col gap-3">
-      {/* No events at all on an ended run (VM-393): only the empty state, no filters and no zero stats. */}
-      {blocks.length === 0 && !live && !loading ? null : toolbarIn === undefined ? (
+      {/* No events at all on an ended run (VM-393): only the empty state, no filters and no zero stats. A failed read
+          with nothing read (VM-2091): only the error — the transcript is unknown, not empty. */}
+      {blocks.length === 0 && ((!live && !loading) || unknown) ? null : toolbarIn === undefined ? (
         <TranscriptToolbar {...toolbar} />
       ) : toolbarIn ? (
         createPortal(<TranscriptToolbar {...toolbar} compact />, toolbarIn)
       ) : null}
       {error ? (
-        <p role="alert" className="rounded-md border border-red/40 px-3 py-2 text-[13px] text-red">
-          {`Transcript could not be loaded: ${error}`}
+        <p
+          role="alert"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-red/40 px-3 py-2 text-[13px] text-red"
+        >
+          <span className="min-w-0 break-words">{`Transcript could not be loaded: ${error}`}</span>
+          {onRetry ? (
+            <button type="button" className="text-blue hover:underline max-md:min-h-11" onClick={onRetry}>
+              Retry
+            </button>
+          ) : null}
         </p>
       ) : null}
-      {shown.length === 0 ? (
+      {unknown ? null : shown.length === 0 ? (
         <p className="rounded-lg border border-dashed border-bd bg-s1 px-4 py-6 text-center text-[13px] text-tx2">
           {loading
             ? 'Loading the transcript…'

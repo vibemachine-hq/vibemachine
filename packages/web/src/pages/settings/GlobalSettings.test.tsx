@@ -94,9 +94,15 @@ const tokens = [
   },
 ] as unknown as ApiToken[];
 
-function render(path: string, gitProvider?: Record<string, unknown>, integrations: unknown[] = []) {
+function render(
+  path: string,
+  gitProvider?: Record<string, unknown>,
+  integrations: unknown[] = [],
+  configError?: Error,
+) {
   const c = new QueryClient();
   c.setQueryData(GLOBAL_CONFIG_KEY, doc);
+  if (configError) failQuery(c, GLOBAL_CONFIG_KEY, configError);
   c.setQueryData(SECRETS_KEY, secrets);
   c.setQueryData(TOKENS_KEY, tokens);
   c.setQueryData(PROJECTS_KEY, [{ id: P, slug: 'shop', name: 'Shop' } as Project]);
@@ -367,6 +373,26 @@ function render(path: string, gitProvider?: Record<string, unknown>, integration
     </QueryClientProvider>,
   );
 }
+
+/** A query whose read failed and is not retried on mount (the state after the client's retries). */
+function failQuery(c: QueryClient, key: readonly unknown[], error: Error) {
+  c.setDefaultOptions({ queries: { retryOnMount: false } });
+  c.getQueryCache().find({ queryKey: key })!.setState({ status: 'error', data: undefined, error, fetchStatus: 'idle' });
+}
+
+describe('a failed read of the global config (VM-2088)', () => {
+  it.each(['general', 'security', 'permissions', 'skills', 'prompts', 'tools'])(
+    '%s says the settings could not be loaded, with Retry, instead of showing defaults',
+    (section) => {
+      const html = render(`/settings?section=${section}`, undefined, [], new Error('Permission denied.'));
+      expect(html).toContain('data-testid="config-load-error"');
+      expect(html).toContain('Could not load the settings: Permission denied.');
+      expect(html).toContain('Retry');
+      // The Prompt builder's defaults (Minimal · DEFAULT) are not shown as the saved values.
+      expect(html).not.toContain('>DEFAULT<');
+    },
+  );
+});
 
 describe('global settings (task 326)', () => {
   it("sub-nav: the mockups' 14 sections in order (+ Diagnostics, VM-123, Registry, VM-206, Templates, VM-776, Permissions, VM-901); All keys became General › Advanced (tasks 376, 548)", () => {

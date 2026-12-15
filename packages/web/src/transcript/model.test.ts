@@ -454,6 +454,25 @@ describe('transcript loader', () => {
     expect(buildBlocks(snap.items, snap.facts).find((b) => b.type === 'tool')).toHaveProperty('result');
     loader.stop();
   });
+
+  it('a failed read keeps the error until Retry reads again (VM-2091)', async () => {
+    let fail = true;
+    const fetchPage: FetchPage = async () => {
+      if (fail) throw new Error('Permission denied.');
+      return page([{ seq: 1, events: [{ kind: 'text', text: 'a' }] }], 1);
+    };
+    const loader = new TranscriptLoader(fetchPage, () => {}, { raw: false });
+    await loader.start();
+    expect(loader.snapshot()).toMatchObject({ loading: false, items: [] });
+    expect(String(loader.snapshot().error)).toContain('Permission denied');
+    fail = false;
+    const again = loader.snapshot().retry();
+    expect(loader.snapshot()).toMatchObject({ loading: true, error: null });
+    await again;
+    expect(loader.snapshot()).toMatchObject({ loading: false, error: null });
+    expect(loader.snapshot().items.map((i) => i.seq)).toEqual([1]);
+    loader.stop();
+  });
 });
 
 describe('context compaction (task VM-77)', () => {
