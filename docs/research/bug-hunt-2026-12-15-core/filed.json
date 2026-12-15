@@ -174,5 +174,21 @@
  "K4": {
   "task": "VM-2038",
   "evidence": "01M9VW8ZZ1RFKS288VBF6X7YNN"
+ },
+ "K5": {
+  "task": "VM-2039",
+  "evidence": "01M9VW90P775T3805Y0P84HZZE"
+ },
+ "K6": {
+  "task": "VM-2040",
+  "evidence": "01M9VWBFQ2NETHGNSVPMBWPPYP"
+ },
+ "K7": {
+  "task": "VM-2041",
+  "evidence": "01M9VWBGR8GAJDXQR6GGTN29S8"
+ },
+ "K8": {
+  "task": "VM-2042",
+  "evidence": "01M9VWBHZDMDWR6ZE6X68PYYVY"
  }
 }
