@@ -165,7 +165,7 @@ describe('ProjectPage frame (task 62)', () => {
 
   it('header with name, rename, pause, run now and every tab; the active tab is marked', () => {
     const html = render('/projects/shop/board', (c) => c.setQueryData(projectKey('shop'), project({})));
-    expect(html).toContain('<h1');
+    expect(html).toContain('<h2'); // the page's h1 is the shell's top bar (VM-2056)
     expect(html).toContain('Shop');
     expect(html).toContain('aria-label="Rename project"');
     expect(html).toContain('Pause');

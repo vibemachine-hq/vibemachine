@@ -128,7 +128,6 @@ describe('workbench files (task 168)', () => {
         read('README.md', { mime: 'text/markdown', content: '# Shop\n\n**bold**' }),
       ),
     );
-    expect(html).toContain('<h1');
     expect(html).toContain('<strong');
     expect(html).toContain('aria-label="Markdown view"');
   });

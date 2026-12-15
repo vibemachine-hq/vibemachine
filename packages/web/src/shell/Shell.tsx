@@ -206,6 +206,9 @@ export function Shell({ children }: { children: ReactNode }) {
     // Project pages: the project's name instead of "Projects" (task 392).
     <TopBar
       title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
+      // The page's one h1 names the section too for screen readers ('Shop · Board', VM-2056); the page headers below
+      // it are h2.
+      detail={pathname.startsWith('/projects/') && pageTitle ? pageTitle.split(' · ').slice(1).join(' · ') : ''}
       live={live}
       frame={frame}
       q={searchText}
@@ -591,8 +594,11 @@ function TopBar({
   q,
   setQ,
   back = null,
+  detail = '',
 }: {
   title: string;
+  /** Read after the title by screen readers only (a project page's section or task). */
+  detail?: string;
   live: LiveState;
   frame: boolean;
   /** The desktop search field's text; Ctrl+K opens the palette with it (the palette lives in the Shell). */
@@ -627,7 +633,10 @@ function TopBar({
               </h1>
             </>
           ) : (
-            <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">{title}</h1>
+            <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">
+              {title}
+              {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
+            </h1>
           )}
           <Link
             to="/search"
@@ -650,7 +659,10 @@ function TopBar({
           <span className="md:hidden">
             <Logo compact />
           </span>
-          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">{title}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">
+            {title}
+            {detail ? <span className="sr-only">{` · ${detail}`}</span> : null}
+          </h1>
           <form role="search" onSubmit={submit} className="relative max-md:hidden">
             <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
             <input

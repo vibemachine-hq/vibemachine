@@ -29,6 +29,7 @@ import {
 import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
+import { shortRun } from './runs/model.js';
 import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { reposKey } from './repos/ReposPage.js';
@@ -228,7 +229,9 @@ export function ProjectPage() {
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
   const taskRef = taskPageRef(rest);
-  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? current.label}` : null);
+  // A run page names its run (VM-2056), as a task page names its task.
+  const runRef = tab.path === 'runs' && runId ? shortRun(runId) : null;
+  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? runRef ?? current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   const location = useLocation();
@@ -689,12 +692,13 @@ function ProjectHeader({
     // row's width and left the icons far right of a two-line name.
     // nowrap on the wrapper, normal inside the name: no line break between the last word and the icons.
     <div className={`min-w-0 text-[20px] leading-7 whitespace-nowrap ${compact ? 'flex items-center' : ''}`}>
-      <h1
+      {/* h2: the top bar holds the page's h1 ('Shop · Board', VM-2056). */}
+      <h2
         title={project.name}
         className={compact ? 'min-w-0 truncate font-[650]' : 'inline font-[650] whitespace-normal break-words'}
       >
         {project.name}
-      </h1>
+      </h2>
       <span className="ml-1.5 inline-flex gap-1.5 align-middle">
         <RenameAndPin project={project} onRename={() => setEditing(true)} />
       </span>

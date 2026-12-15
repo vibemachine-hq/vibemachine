@@ -1202,9 +1202,9 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
       {/* Phone (VM-704): name, pills and chips, then the facts line, then the actions — never actions inside the facts. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
+          <h2 className="min-w-0 text-[18px] font-[650] [overflow-wrap:anywhere] md:truncate" title={n.name}>
             {n.name}
-          </h1>
+          </h2>
           <RenameNode node={n} />
           <NodeStatePill state={nodeState(n)} />
           {allowsFullAccess(n) ? <FullAccessPill what="node" /> : null}

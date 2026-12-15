@@ -142,7 +142,7 @@ export function ProjectPhoneBar({
           <Link to={back.to} aria-label={back.label} title={back.label} className={ICON_BUTTON}>
             <ArrowLeft size={20} strokeWidth={1.8} aria-hidden="true" />
           </Link>
-          <h1 className="sr-only">{project.name}</h1>
+          <h1 className="sr-only">{`${project.name} · ${current.label}`}</h1>
           <button
             type="button"
             aria-haspopup="dialog"

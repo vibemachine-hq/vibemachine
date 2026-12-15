@@ -23,11 +23,14 @@ export const TOKENS_KEY = ['tokens', 'list'] as const;
 export function SettingsHeader({ section, action }: { section: string; action?: ReactNode }) {
   return (
     <div className="flex min-h-9 min-w-0 flex-wrap items-center gap-2">
-      <h1 className="text-[18px] font-[650]">Settings</h1>
-      <span className="text-tx3" aria-hidden="true">
-        /
-      </span>
-      <span className="min-w-0 truncate text-[15px] text-tx2">{section}</span>
+      {/* h2 under the top bar's h1 'Settings', naming the section (VM-2056). */}
+      <h2 className="flex min-w-0 items-center gap-2">
+        <span className="text-[18px] font-[650]">Settings</span>
+        <span className="text-tx3" aria-hidden="true">
+          /
+        </span>
+        <span className="min-w-0 truncate text-[15px] font-normal text-tx2">{section}</span>
+      </h2>
       <span className="flex-1" />
       {action}
     </div>

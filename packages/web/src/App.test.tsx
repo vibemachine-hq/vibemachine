@@ -145,6 +145,11 @@ describe('shell (task 60)', () => {
     expect(html).toMatch(/<main[^>]*id="main"[^>]*tabindex="-1"|<main[^>]*tabindex="-1"[^>]*id="main"/i);
   });
 
+  it("one h1 per page: the shell's top bar (VM-2056)", () => {
+    const html = render('/inbox');
+    expect(html.match(/<h1\b/g)).toHaveLength(1);
+  });
+
   it('the phone tab bar: Controller first with its icon, one tap to /controller and active there; Nodes in More (VM-1720)', () => {
     const tabBar = (html: string) => html.slice(html.lastIndexOf('<nav aria-label="Main"'));
     const tabs = (html: string) => [...tabBar(html).matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);

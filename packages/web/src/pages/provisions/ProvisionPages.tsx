@@ -567,7 +567,7 @@ function Header({ session: s }: { session: ProvisionSessionDetail }) {
   });
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
-      <h1 className="min-w-0 truncate text-[18px] font-[650]">Provisioning {s.probe_name}</h1>
+      <h2 className="min-w-0 truncate text-[18px] font-[650]">Provisioning {s.probe_name}</h2>
       <Pill tone={provisionTone(s.status)}>{s.status.replace(/_/g, ' ')}</Pill>
       <AgentPill session={s} />
       {s.probe_removed_at ? (
