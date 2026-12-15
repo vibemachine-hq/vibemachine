@@ -212,13 +212,23 @@ export function TaskDrawer({
   onOpen: (key: string) => void;
   onEdit: (t: Task) => void;
 }) {
+  const client = useQueryClient();
+  // A task deleted elsewhere answers 404 (VM-2076): it is gone, not stale. Then no refetch on every live event or
+  // window focus (the query is disabled for this key), and neither the cached copy nor the board's is shown as live.
+  const gone = isNotFound(client.getQueryState(taskKey(taskRef))?.error);
   const q = useQuery({
     queryKey: taskKey(taskRef),
     queryFn: () => api.ops.getTask({ params: { id: taskRef } }) as Promise<Task>,
     placeholderData: listed,
+    enabled: !gone,
   });
+  const deleted = gone || isNotFound(q.error);
+  // The last copy seen for this ref names what was deleted.
+  const seen = useRef<Task | undefined>(undefined);
   // The board list may be fresher (a move just landed): show whichever version is newer.
-  const task = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  const fresh = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
+  if (fresh && (fresh.key === taskRef || fresh.id === taskRef)) seen.current = fresh;
+  const task = deleted ? undefined : fresh;
   useEffect(() => {
     // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="dialog"]') && onClose();
@@ -312,11 +322,21 @@ export function TaskDrawer({
             onClose={onClose}
             phone={phone}
           />
-        ) : q.error ? (
+        ) : deleted && seen.current ? (
+          <div className="p-4">
+            <EmptyState title="Task deleted">
+              <span className="font-mono text-[12px]">{seen.current.key}</span> · {seen.current.title} was deleted; it
+              is no longer in {project.name}.{' '}
+              <button type="button" className="text-blue hover:underline" onClick={onClose}>
+                Back to the board
+              </button>
+            </EmptyState>
+          </div>
+        ) : q.error || deleted ? (
           // A missing task is an empty state with a way back to the board, not red error text (VM-413).
           <div className="p-4">
-            <EmptyState title={isNotFound(q.error) ? 'Task not found' : 'Task not loaded'}>
-              {isNotFound(q.error) ? (
+            <EmptyState title={deleted ? 'Task not found' : 'Task not loaded'}>
+              {deleted ? (
                 <>
                   There is no task “<span className="font-mono text-[12px] break-all">{taskRef}</span>” in{' '}
                   {project.name}.
