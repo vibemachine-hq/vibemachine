@@ -10,8 +10,9 @@ import type { Account, Project, Run, Task } from '@vibem/shared';
 import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useMe } from '../auth/AuthGate.js';
+import { ME_KEY, useMe } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
+import { useEventListener } from '../lib/events.js';
 import { Card, CardHeader } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
@@ -107,6 +108,12 @@ export function FirstRunChecklist() {
   const first = me.data?.first_run;
   // Only the owner sees it, and only until the first run succeeded.
   const show = first !== undefined && first.run_at === null;
+  const client = useQueryClient();
+  // The first run may end in a project the card does not show (an older one): `/auth/me` says when it did, so ask it
+  // again when a run ends instead of waiting for its minute of cache (VM-2049).
+  useEventListener((e) => {
+    if (show && e.type === 'run.ended') void client.invalidateQueries({ queryKey: ME_KEY });
+  });
   return show ? <Checklist /> : null;
 }
 

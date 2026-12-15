@@ -50,7 +50,10 @@ export function domainsOf(type: string): string[] {
   };
   // The 'Needs me' queue (VM-1752) follows the inbox and the chat requests (not every run event).
   const needs = domain === 'inbox' || domain === 'budget' || type === 'run.chat_request' ? ['needs-me'] : [];
-  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), ...needs, 'activity'])];
+  // A run that ended changes what it cost (VM-2049): task costs, the Usage page and the dashboard's token KPIs
+  // (`usage`), the accounts' token counts (`accounts`) and the Runs model scorecard (`cycle`).
+  const ended = type === 'run.ended' ? ['usage', 'accounts', 'cycle'] : [];
+  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), ...needs, ...ended, 'activity'])];
 }
 
 /**

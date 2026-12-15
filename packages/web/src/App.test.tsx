@@ -338,6 +338,8 @@ describe('live events (task 60, 179)', () => {
     // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
     expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'activity']);
+    // A run's end changes costs and usage (VM-2049); its other events do not.
+    expect(domainsOf('run.ended')).toEqual(['runs', 'tasks', 'usage', 'accounts', 'cycle', 'activity']);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
