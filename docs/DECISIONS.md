@@ -5833,3 +5833,12 @@ of VM-645 (`controller_pending`) when the controller cannot take them now: its s
 does. The owner's own messages keep the 409, because API.md tells clients to send again. Holding instead of keeping
 the follow-up waiting keeps delivery at most once, without a second delivered mark. The held-messages header now
 reads "at your usage limit or not running yet".
+
+### 2026-12-15 — Provider windows from before a limit do not clear it (VM-2031)
+
+Two Codex sessions share an account. The node re-sends a session's newest rollout windows every 5 minutes, and a
+sibling that made no model call since the limit re-sent its pre-limit snapshot (say 96 %). The master took that as a
+fresh free-windows report and set the account back to `ok` (VM-1459). Codex `rate_windows` events now carry the
+rollout line's time (`observedAt`). While an account is `limited`, a report older than the limit (the in-memory limit
+time, or the master's start after a restart) is ignored unless it shows a used-up window. A persisted limit time was
+not needed: the master start is a safe lower bound for limits learnt before it.

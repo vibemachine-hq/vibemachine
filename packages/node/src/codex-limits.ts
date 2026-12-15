@@ -43,18 +43,37 @@ export async function findRollout(codexHome: string, threadId: string): Promise<
 
 /** The newest `rate_limits` object in rollout text (any nesting), else null. */
 export function lastRateLimits(text: string): Record<string, unknown> | null {
+  return lastRateReport(text)?.limits ?? null;
+}
+
+/** {@link lastRateLimits} with the time of its rollout line (the snapshot's time, VM-2031), when the line has one. */
+function lastRateReport(text: string): { limits: Record<string, unknown>; at: string | undefined } | null {
   const lines = text.split('\n');
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!;
     if (!line.includes('"rate_limits"')) continue;
     try {
-      const found = findKey(JSON.parse(line), 'rate_limits');
-      if (found && typeof found === 'object') return found as Record<string, unknown>;
+      const o: unknown = JSON.parse(line);
+      const found = findKey(o, 'rate_limits');
+      if (found && typeof found === 'object') return { limits: found as Record<string, unknown>, at: lineTime(o) };
     } catch {
       // a cut first line of the tail, or a partial last line
     }
   }
   return null;
+}
+
+/** A rollout line's `timestamp` as an ISO time, or undefined. */
+function lineTime(o: unknown): string | undefined {
+  const ts = (o as { timestamp?: unknown } | null)?.timestamp;
+  if (typeof ts !== 'string') return undefined;
+  const ms = Date.parse(ts);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
+/** The windows with the snapshot's time (`observedAt`, VM-2031) when known. */
+function stamped(w: RateWindows | null, at: string | undefined): RateWindows | null {
+  return w && at ? { ...w, observedAt: at } : w;
 }
 
 function findKey(v: unknown, key: string): unknown {
@@ -94,8 +113,8 @@ export async function codexRateWindows(codexHome: string, threadId: string): Pro
       const len = Math.min(size, TAIL_BYTES);
       const buf = Buffer.alloc(len);
       await fh.read(buf, 0, len, size - len);
-      const limits = lastRateLimits(buf.toString('utf8'));
-      return limits ? rateWindowsOf(limits) : null;
+      const report = lastRateReport(buf.toString('utf8'));
+      return report ? stamped(rateWindowsOf(report.limits), report.at) : null;
     } finally {
       await fh.close();
     }
@@ -250,7 +269,8 @@ export class CodexRolloutTail {
       }
       const limits = findKey(o, 'rate_limits');
       if (limits && typeof limits === 'object') {
-        const w = rateWindowsOf(limits as Record<string, unknown>);
+        // The line's time goes along (VM-2031): a re-sent unchanged report is as old as its line, not as the poll.
+        const w = stamped(rateWindowsOf(limits as Record<string, unknown>), lineTime(o));
         if (w) this.pending = w;
       }
       const info = findKey(o, 'info') as Record<string, unknown> | undefined;
