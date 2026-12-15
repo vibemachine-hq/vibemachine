@@ -107,6 +107,27 @@ describe('Usage page accounts (VM-1008)', () => {
     expect(html).not.toMatch(/undefined|NaN/);
   });
 
+  it("the chart's label says 'unknown' without a % for an account without window data (VM-2059)", () => {
+    const html = render({
+      range: '24h',
+      since: iso(NOW - 86_400_000),
+      until: iso(NOW),
+      step_s: 900,
+      accounts: [
+        account({
+          name: 'codex-pi',
+          history: [{ at: iso(NOW), five_hour: null, weekly: null, limited_min: 20 }],
+          limited_min: 20,
+        }),
+      ],
+    });
+    expect(html).toContain('latest 5 h unknown, weekly unknown;');
+    expect(html).not.toContain('unknown%');
+    expect(
+      render({ range: '24h', since: iso(NOW - 86_400_000), until: iso(NOW), step_s: 900, accounts: [account({})] }),
+    ).toContain('latest 5 h 42%, weekly 93%;');
+  });
+
   it('loading and empty states', () => {
     expect(render(undefined)).toContain('Loading…');
     expect(render({ range: '24h', since: iso(NOW), until: iso(NOW), step_s: 900, accounts: [] })).toContain(
