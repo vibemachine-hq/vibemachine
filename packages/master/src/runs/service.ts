@@ -1545,10 +1545,6 @@ export class RunService {
     return 'warn';
   }
 
-  /**
-   * Hard-stops the soft-stopped runs whose window is over (VM-1656); called every wake-up tick (30 s), so a master
-   * restart keeps the deadline. Returns the runs it stopped.
-   */
   /** Keeps an undelivered stop pending on the run (VM-2014): {@link deliverPendingStop} sends it once the node is back. */
   private pendStop(run: Run, reason: string, actor: string, kill: boolean): Run {
     this.opts.repos.runs.setStopRequest(run.id, reason);
@@ -1589,6 +1585,11 @@ export class RunService {
     return true;
   }
 
+  /**
+   * Hard-stops the soft-stopped runs whose window is over (VM-1656); called every wake-up tick (30 s), so a master
+   * restart keeps the deadline. Stops pending on a disconnected node (VM-2014) are sent again. Returns the runs it
+   * stopped.
+   */
   async finishSoftStops(): Promise<Run[]> {
     const now = this.now();
     const out: Run[] = [];

@@ -5905,3 +5905,13 @@ earlier sweep rewrote, whose list is exactly the moved rules followed by the bui
 A list the owner changed since then is left alone. This applies to the global layer too: there the result is the same
 as before (no list means the built-in rules), except that a provider-only research/design setting is dropped with a
 note, as `modes.dev.provider` already was.
+
+### 2026-12-15 — Imports read older archives as their current form (VM-2028)
+
+Project and settings imports merged and diffed an archive's raw config. A pre-VM-1735 settings archive lost its run
+instructions without a trace: `patchGlobal` dropped `prompt_builder.extra` and the import reported it as applied.
+Importing a pre-VM-1784 project archive into a project kept the project's `workflow.*` over the archive's
+`parallel.*`, although the dry run listed the archived keys. Both imports now first move the instructions into rules
+prompts (`splitRuleExtras`, as template apply does) and then run `migrateConfigLayer`. This happens before the merge
+and the dry-run diff, and the import notes name each conversion. The archive's own rules prompts win over converted
+instructions of the same name.

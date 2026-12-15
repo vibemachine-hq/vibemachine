@@ -5303,7 +5303,10 @@ issue links, entity history (an archive with environments is refused since VM-99
 field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
 names the project uses, and the vault's redactor runs over every string. Danger switches never travel (VM-2026): export
 and import drop the preset markers (`permissions_presets`), the old `controllers.*` switches and the permission keys
-they wrote (import notes the switches that were on); they go on only with the owner password. Import creates a new project with new ids
+they wrote (import notes the switches that were on); they go on only with the owner password. An older archive's
+config is read as its current form before the merge and the dry run (VM-2028): pre-VM-1735 run instructions
+(`prompt_builder[.<mode>].extra`) become the project's rules prompts, retired keys their successors
+(`migrateConfigLayer`), each with a note. Import creates a new project with new ids
 (the same archive may come back to its own master); task keys keep their numbers under the new key prefix (the archived
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
@@ -5367,7 +5370,8 @@ with what happens to each, missing secrets/MCP servers/skills, notes) and then i
 Task VM-1543: `GET /settings/export` / `POST /settings/import` (owner only; CLI `vibem settings export [-o file]`,
 `vibem settings import <file> [--dry-run]`) carry what a new install needs besides its projects and its vault: the
 global config layer (danger switches, their `*_until`, the preset markers and the permission keys the presets wrote
-never, VM-2026: they go on only with the password), the integrations
+never, VM-2026: they go on only with the password; an older archive's config is read as its current form first and
+its pre-VM-1735 run instructions become the global rules prompts, VM-2028), the integrations
 (owner-made and migrated ones; built-in and env ones exist on every master) as `IntegrationCreate` bodies with their
 secret **names**, project restrictions by slug and an AI account's pool fields (priority, colour, plan), global prompts
 (current body), global skills, MCP servers (non-built-in), automations, schedules and pipelines, and the nodes'

@@ -321,8 +321,8 @@ describe('vibem run start / ls / show / stop (task 267)', () => {
     const json = await vibem(['run', 'show', run.id, '--json']);
     expect(JSON.parse(json.out.join('\n'))).toMatchObject({ project_id: project.id, node_id: node.id });
     const stop = await vibem(['run', 'stop', run.id]);
-    // No node is connected here, so the master ends it at once; a connected node's run says `stopping` (runs.test.ts).
-    expect(stop.out).toEqual([`${run.id} stopped: stopped by owner (node unreachable)`]);
+    // No node is connected here: the stop waits for the node to reconnect (VM-2014), the run keeps running.
+    expect(stop.out).toEqual([`${run.id} stopping: the node is not connected; the stop is sent when it is back`]);
     const one = await vibem(['run', 'stats', '--by', 'model', '--project', 'names-cli']);
     expect(one.out.at(-1)).toBe('1 run');
   });
