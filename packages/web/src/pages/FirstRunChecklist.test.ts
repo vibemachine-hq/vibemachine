@@ -75,9 +75,9 @@ describe('the checklist keeps the project it works on (VM-2071)', () => {
     expect(checklistProject([old, empty], { A: [{ status: 'ready' }], B: [] })).toBe(old);
     expect(checklistProject([empty, old], { A: [{ status: 'backlog' }] })).toBe(old);
   });
-  it('a project with a ready task comes first, then the newest with a task, else the newest', () => {
-    expect(checklistProject([old, newer], { A: [{ status: 'ready' }], C: [{ status: 'backlog' }] })).toBe(old);
-    expect(checklistProject([old, newer], { A: [{ status: 'backlog' }], C: [{ status: 'backlog' }] })).toBe(newer);
+  it('the newest project with a task, else the newest project', () => {
+    expect(checklistProject([old, newer], { A: [{ status: 'ready' }], C: [{ status: 'backlog' }] })).toBe(newer);
+    expect(checklistProject([old, empty, newer], { A: [{ status: 'done' }], B: [], C: [] })).toBe(old);
     expect(checklistProject([old, empty], {})).toBe(empty);
     expect(checklistProject([], {})).toBeNull();
   });

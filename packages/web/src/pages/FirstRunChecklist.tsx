@@ -107,21 +107,15 @@ export function progressText(steps: readonly ChecklistStep[]): string {
 export const CHECKLIST_PROJECTS = 20;
 
 /**
- * The project the checklist works on (VM-2071): the newest product project with a task — a ready one first, as the ready
- * check starts it — else the newest one. A new empty project never turns done steps undone; `tasks` holds the task
- * lists that answered, by project id.
+ * The project the checklist works on (VM-2071): the newest product project with a task, else the newest one. A new
+ * empty project never turns done steps undone; `tasks` holds the task lists that answered, by project id.
  */
 export function checklistProject<P extends Pick<Project, 'id' | 'created_at'>>(
   projects: readonly P[],
-  tasks: Readonly<Record<string, readonly Pick<Task, 'status'>[] | undefined>>,
+  tasks: Readonly<Record<string, readonly unknown[] | undefined>>,
 ): P | null {
   const newest = [...projects].sort((a, b) => b.created_at.localeCompare(a.created_at));
-  return (
-    newest.find((p) => (tasks[p.id] ?? []).some((t) => t.status === 'ready')) ??
-    newest.find((p) => (tasks[p.id] ?? []).length > 0) ??
-    newest[0] ??
-    null
-  );
+  return newest.find((p) => (tasks[p.id] ?? []).length > 0) ?? newest[0] ?? null;
 }
 
 export function FirstRunChecklist() {
@@ -188,7 +182,7 @@ function Checklist() {
   const failed = reads.find((q) => q.data === undefined && q.isError)?.error;
   const firstRunSeen =
     (runs.data ?? []).some((r) => r.status === 'succeeded' && r.mode !== 'controller' && r.mode !== 'chat') ||
-    Object.values(tasksBy).some((l) => (l ?? []).some((t) => t.status === 'review' || t.status === 'done'));
+    taskList.some((t) => t.status === 'review' || t.status === 'done');
   const steps = checklistSteps({
     accounts: accounts.data ? confirmed.length : null,
     pending: pending?.name ?? null,
