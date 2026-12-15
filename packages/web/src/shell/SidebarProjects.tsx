@@ -10,7 +10,7 @@
  * is read once per page load (task VM-47): opening projects from the sidebar never moves its rows.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { InboxItem, Project, Run } from '@vibem/shared';
+import type { Project, Run } from '@vibem/shared';
 import { Pin, PinOff } from 'lucide-react';
 import {
   useCallback,
@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../lib/api.js';
+import { openInboxByProject } from '../lib/inbox.js';
 import { LONG_PRESS_MS, TOUCH_SLOP, usePointerDrag } from '../ui/dnd.js';
 import { recentProjects, usePins, usePreferences } from '../ui/pins.js';
 import { useProjects } from '../ui/projects.js';
@@ -170,14 +171,7 @@ export function initials(name: string): string {
 export function useOpenInboxByProject() {
   return useQuery({
     queryKey: ['inbox', 'open-by-project'],
-    queryFn: async () => {
-      const res = (await api.ops.listInbox({
-        query: { status: 'open', limit: 200, fields: 'id,project_id' },
-      })) as { items: Pick<InboxItem, 'id' | 'project_id'>[] };
-      const out: Record<string, number> = {};
-      for (const i of res.items) if (i.project_id) out[i.project_id] = (out[i.project_id] ?? 0) + 1;
-      return out;
-    },
+    queryFn: openInboxByProject,
     staleTime: 30_000,
   });
 }
