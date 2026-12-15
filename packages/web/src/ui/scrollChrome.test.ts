@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHROME_SETTLE_MS, ChromeFollower, nextChromeHidden } from './scrollChrome.js';
+import { CHROME_INTENT_MS, CHROME_SETTLE_MS, ChromeFollower, nextChromeHidden } from './scrollChrome.js';
 
 describe('nextChromeHidden (VM-1627)', () => {
   it('scrolling down past the top area hides the chrome; up brings it back', () => {
@@ -76,5 +76,41 @@ describe('ChromeFollower (VM-1838)', () => {
     expect(f.scrolled(400, 2000, 76)).toBe(false);
     expect(f.scrolled(300, 2000, 76)).toBe(true);
     expect(f.hidden).toBe(false);
+  });
+});
+
+describe('ChromeFollower: only the owner moves the chrome (VM-2083)', () => {
+  const at = () => {
+    let t = 1_000;
+    return { now: () => t, wait: (ms: number) => (t += ms) };
+  };
+
+  it("the page's own jump to the end (a chat opening) keeps the chrome", () => {
+    const clock = at();
+    const f = new ChromeFollower(0, clock.now, true);
+    expect(f.scrolled(282, 282, 76)).toBe(false);
+    expect(f.hidden).toBe(false);
+    // The owner then scrolls up and down: measured from where the page is.
+    f.input();
+    clock.wait(16);
+    expect(f.scrolled(180, 282, 76)).toBe(false);
+    expect(f.scrolled(260, 282, 76)).toBe(true);
+    expect(f.hidden).toBe(true);
+  });
+
+  it("a flick's momentum is still the owner's; a scroll long after the last touch is not", () => {
+    const clock = at();
+    const f = new ChromeFollower(0, clock.now, true);
+    f.input();
+    // Momentum: scrolls keep coming after the finger left, each within the window of the one before.
+    for (let i = 1; i <= 10; i++) {
+      clock.wait(CHROME_INTENT_MS / 2);
+      f.scrolled(100 + i * 20, 2000, 76);
+    }
+    expect(f.hidden).toBe(true);
+    clock.wait(CHROME_SETTLE_MS + CHROME_INTENT_MS + 1);
+    // New messages followed long after: no direction.
+    expect(f.scrolled(80, 2000, 76)).toBe(false);
+    expect(f.hidden).toBe(true);
   });
 });
