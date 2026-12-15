@@ -393,8 +393,9 @@ export class HistoryService {
     }
     const run = () =>
       [...first.values()].map((rec) => {
-        const base = { entity: rec.entity, entity_id: rec.entity_id, applied: false };
         const later = this.repos.history.after(rec.entity, rec.entity_id, rec.seq);
+        const label = historyLabel(rec.entity, (later.at(-1) ?? rec).data);
+        const base = { entity: rec.entity, entity_id: rec.entity_id, ...(label ? { label } : {}), applied: false };
         const other = later.find((r) => r.actor !== input.actor);
         if (other) return { ...base, action: 'skip' as const, reason: `changed by ${other.actor} afterwards` };
         const last = later.at(-1) ?? rec;
@@ -443,4 +444,17 @@ export class HistoryService {
       data: { id },
     });
   }
+}
+
+/**
+ * A history entity by name from one of its recorded versions (VM-2074: the undo plan names what it changes, also
+ * entities deleted since): `SHO-3 · title` for tasks, `M1 · title` for milestones, the name of the rest.
+ */
+export function historyLabel(entity: string, data: Record<string, unknown>): string | undefined {
+  const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  if (entity === 'config') return 'Global settings';
+  const name = text(data.title) ?? text(data.name);
+  const key = entity === 'task' || entity === 'milestone' ? text(data.key) : undefined;
+  if (key && name) return `${key} · ${name}`;
+  return key ?? name;
 }

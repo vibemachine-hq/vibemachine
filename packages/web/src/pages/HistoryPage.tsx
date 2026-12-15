@@ -454,19 +454,24 @@ function Versions({
   );
 }
 
-/** The undone item by name: task key + title, project name, config scope (task 401); the raw id as its title. */
-function UndoTarget({ entity, id }: { entity: string; id: string }) {
+/**
+ * The undone item by name: the plan's own label (VM-2074: from the history, so milestones, skills and deleted tasks
+ * are named too); a master without labels: task key + title, project name, config scope (task 401). The raw id as
+ * its title.
+ */
+export function UndoTarget({ entity, id, label }: { entity: string; id: string; label?: string | undefined }) {
   const projects = useProjects();
   const task = useQuery({
     queryKey: ['tasks', 'one', id],
     queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
-    enabled: entity === 'task',
+    enabled: entity === 'task' && !label,
     retry: false,
     staleTime: 60_000,
   });
   const project = (projects.data ?? []).find((p) => p.id === id);
   let text = id;
-  if (entity === 'task' && task.data) text = `${task.data.key} · ${task.data.title}`;
+  if (label) text = label;
+  else if (entity === 'task' && task.data) text = `${task.data.key} · ${task.data.title}`;
   else if ((entity === 'project' || entity === 'config') && project) text = project.name;
   return (
     <span className={`min-w-0 truncate text-[12px] ${text === id ? 'font-mono' : ''}`} title={id}>
@@ -579,7 +584,7 @@ function UndoCard() {
                 >
                   <Pill tone={ACTION_TONE[i.action] ?? 'gray'}>{i.action}</Pill>
                   <span className="font-mono text-[12px] text-tx2">{i.entity}</span>
-                  <UndoTarget entity={i.entity} id={i.entity_id} />
+                  <UndoTarget entity={i.entity} id={i.entity_id} label={i.label} />
                   {i.to_version ? <span className="font-mono text-[12px] text-tx3">{`→ v${i.to_version}`}</span> : null}
                   {i.reason ? <span className="w-full text-[12px] text-tx3">{i.reason}</span> : null}
                   {!plan.dry_run && i.applied ? <Pill tone="green">applied</Pill> : null}

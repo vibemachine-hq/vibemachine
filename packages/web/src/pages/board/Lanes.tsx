@@ -258,8 +258,15 @@ export function lanesChipStyle(maxLanes: number): { className: string; style?: {
     : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
 }
 
-/** Where the owner raises `workflow.max_dev_runs`: the project's Models settings. */
-export const maxLanesHref = (project: Pick<Project, 'slug'>) => `/projects/${project.slug}/settings?section=models`;
+/**
+ * Where the owner raises `workflow.max_dev_runs` (VM-2077): the setting itself on the project's Settings › General
+ * (`?setting=` scrolls to it and highlights it), named by {@link MAX_LANES_PLACE}.
+ */
+export const maxLanesHref = (project: Pick<Project, 'slug'>) =>
+  `/projects/${encodeURIComponent(project.slug)}/settings?setting=workflow.max_dev_runs`;
+
+/** The place {@link maxLanesHref} opens, as the settings page names it. */
+export const MAX_LANES_PLACE = 'Settings › General › Work cycle › Max dev runs';
 
 /**
  * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per

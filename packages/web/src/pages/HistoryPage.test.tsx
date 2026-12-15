@@ -9,6 +9,7 @@ import { sortRows } from '../ui/sort.js';
 import { boardKey } from './board/model.js';
 import {
   HistoryPage,
+  UndoTarget,
   VERSION_SORT_COLUMNS,
   actorLabel,
   diffLines,
@@ -154,5 +155,25 @@ describe('history version sort (VM-1129)', () => {
     expect(v('time', 'asc')).toEqual([1, 2, 3]);
     expect(v('actor', 'asc')).toEqual([2, 1, 3]);
     expect(v('change', 'asc')).toEqual([1, 3, 2]);
+  });
+});
+
+describe('undo plan rows (VM-2074)', () => {
+  const row = (label?: string) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <UndoTarget entity="milestone" id="01M9WEJB4XV0Z7EXMZ5PTA1D6K" label={label} />
+      </QueryClientProvider>,
+    );
+
+  it("names the item by the plan's label, the id only as its title", () => {
+    const html = row('M0 · Hunt milestone v2');
+    expect(html).toContain('>M0 · Hunt milestone v2</span>');
+    expect(html).toContain('title="01M9WEJB4XV0Z7EXMZ5PTA1D6K"');
+    expect(html).not.toContain('font-mono');
+  });
+
+  it('falls back to the raw id without a label (an older master)', () => {
+    expect(row()).toContain('font-mono');
   });
 });
