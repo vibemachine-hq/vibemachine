@@ -25,6 +25,7 @@ import {
   RefreshCw,
   Search,
   Sun,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   createContext,
@@ -48,7 +49,7 @@ import { nextTheme, saveTheme, THEME_LABELS, useTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
-import { OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
+import { DEGRADED_DETAIL, OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
 import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
@@ -252,7 +253,7 @@ export function Shell({ children }: { children: ReactNode }) {
         ) : (
           <>
             {topBar}
-            {live === 'reconnecting' && <ReconnectBanner />}
+            {live === 'reconnecting' || live === 'degraded' ? <ReconnectBanner degraded={live === 'degraded'} /> : null}
             {update.state !== 'current' ? <UpdateBanner state={update.state} onReload={update.reload} /> : null}
             <DangerBanner />
             {/* Task 530: where runs would start — the Dashboard and project pages. */}
@@ -833,12 +834,21 @@ function LivePill({ state }: { state: LiveState }) {
     live: { text: 'live', color: 'var(--green)' },
     connecting: { text: 'connecting', color: 'var(--gray)' },
     reconnecting: { text: 'offline', color: 'var(--red)' },
+    degraded: { text: 'polling', color: 'var(--yellow)' },
   } as const;
   const s = map[state];
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-bd px-2 font-mono text-[11px] leading-[22px] text-tx2"
-      title={state === 'live' ? 'Live updates on' : state === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
+      title={
+        state === 'live'
+          ? 'Live updates on'
+          : state === 'connecting'
+            ? 'Connecting…'
+            : state === 'degraded'
+              ? 'Live updates unavailable: lists refresh every 15 s'
+              : 'Reconnecting…'
+      }
     >
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} aria-hidden="true" />
       {s.text}
@@ -908,15 +918,25 @@ export function remaining(iso: string, now = Date.now()): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
 }
 
-export function ReconnectBanner() {
+export function ReconnectBanner({ degraded = false }: { degraded?: boolean }) {
   return (
     <div
       role="status"
       className="flex shrink-0 items-center gap-2 border-b border-bd px-6 py-2 text-tx max-md:px-3"
-      style={{ background: 'color-mix(in srgb, var(--ac) 12%, transparent)' }}
+      style={{ background: `color-mix(in srgb, var(${degraded ? '--yellow' : '--ac'}) 12%, transparent)` }}
     >
-      <RefreshCw size={14} className="animate-spin text-ac" aria-hidden="true" />
-      {browserOffline() ? (
+      {degraded ? (
+        <AlertTriangle size={14} className="shrink-0 text-yellow" aria-hidden="true" />
+      ) : (
+        <RefreshCw size={14} className="shrink-0 animate-spin text-ac" aria-hidden="true" />
+      )}
+      {degraded ? (
+        // The master answers, only the events socket is refused (VM-2094): name the likely cause.
+        <span className="min-w-0">
+          <strong className="font-semibold">Live updates are unavailable.</strong>{' '}
+          <span className="text-tx2">{DEGRADED_DETAIL}</span>
+        </span>
+      ) : browserOffline() ? (
         // The browser has no network (VM-2090): actions fail at once instead of waiting, so say it.
         <span className="min-w-0">
           <strong className="font-semibold">Offline.</strong>{' '}

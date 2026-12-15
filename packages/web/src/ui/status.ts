@@ -61,6 +61,12 @@ export function browserOffline(): boolean {
   return globalThis.navigator?.onLine === false;
 }
 
+/** The socket is refused while the master answers (VM-2094): say so, and that lists refresh on their own. */
+export const DEGRADED_DETAIL =
+  "The master is reachable but the events connection is refused — check the proxy's WebSocket support. Lists refresh " +
+  'every 15 s meanwhile.';
+export const DEGRADED_TEXT = `Live updates are unavailable: ${DEGRADED_DETAIL.replace(/^The/, 'the')}`;
+
 export const OFFLINE_TEXT =
   'You are offline. Live updates pause, and changes are not sent: try them again when the connection is back.';
 
@@ -81,6 +87,15 @@ export function globalStatusItems(input: {
       tone: offline ? 'red' : 'blue',
       short: offline ? 'Offline' : 'Reconnecting…',
       text: offline ? OFFLINE_TEXT : 'Reconnecting to the master… Live updates pause meanwhile; nothing is lost.',
+      order: STATUS_ORDER.reconnecting,
+    });
+  }
+  if (input.live === 'degraded') {
+    out.push({
+      key: 'reconnecting',
+      tone: 'yellow',
+      short: 'No live updates',
+      text: DEGRADED_TEXT,
       order: STATUS_ORDER.reconnecting,
     });
   }
