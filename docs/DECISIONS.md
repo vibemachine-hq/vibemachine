@@ -5884,3 +5884,12 @@ ruleset, a stale old value). `recordProxyPush` then moved the run's pushed tip t
 4 MiB, inflated, side-band demuxed) and parses report-status. A `ng` ref, a failed unpack or a band-3 fatal error is
 audited `refused` with git's reason. An answer it cannot read (no report, over the cap) keeps the old HTTP or exit
 code verdict. The answer still streams to git unchanged.
+
+### 2026-12-15 — Idempotency-Key on every write, not only POST (VM-2004)
+
+The CLI retries a call after a network failure or a 502–504, but only POSTs carried an `Idempotency-Key` and only
+POSTs were deduplicated. If the master had applied a PATCH whose answer was then lost, the retry applied it again:
+`--append-description` appended twice, and an `--if-version` write reported a version conflict against its own
+write. Clients now send the key on PATCH, PUT and DELETE too, and the master stores and replays their first
+successful answer the same way (24 h per credential). We kept the retries instead of dropping them for non-POST
+calls: the command then succeeds instead of failing after a write that was applied.

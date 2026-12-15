@@ -46,7 +46,7 @@ export interface ClientOptions {
   /** Parse successful responses with the route's zod schema (throws `ApiError` code `invalid_response`; full client). */
   validateResponses?: boolean;
   /**
-   * `auto`: every POST without an explicit `idempotencyKey` gets a fresh random `Idempotency-Key` (SPEC §17.2; the
+   * `auto`: every write (POST, PATCH, PUT, DELETE) without an explicit `idempotencyKey` gets a fresh random `Idempotency-Key` (SPEC §17.2; the
    * CLI and MCP use one key per invocation so their own retries never duplicate).
    */
   idempotencyKeys?: 'auto';
@@ -72,7 +72,7 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   /** Sends `If-Match: "<n>"` — the write fails with `409 version_conflict` if the entity changed (SPEC §17.1). */
   ifVersion?: number;
-  /** `Idempotency-Key` for POST: retries with the same key replay the first response instead of running again. */
+  /** `Idempotency-Key` for writes (VM-2004: also PATCH, PUT, DELETE): retries with the same key replay the first response instead of running again. */
   idempotencyKey?: string;
 }
 
@@ -182,7 +182,7 @@ export function createClientCore(options: ClientOptions, validate?: ResponseVali
     if (token) headers.authorization = `Bearer ${token}`;
     if (reqOptions.ifVersion !== undefined) headers['if-match'] = `"${reqOptions.ifVersion}"`;
     const idemKey = reqOptions.idempotencyKey ?? (options.idempotencyKeys === 'auto' ? randomUuid() : undefined);
-    if (route.method === 'POST' && idemKey !== undefined) headers['idempotency-key'] = idemKey;
+    if (route.method !== 'GET' && idemKey !== undefined) headers['idempotency-key'] = idemKey;
     const init: FetchInit = { method: route.method, headers };
     if (route.body && input.body !== undefined) {
       headers['content-type'] = 'application/json';
