@@ -271,6 +271,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getUsageEfficiency: { operationId: 'getUsageEfficiency', method: 'GET', path: '/usage/efficiency', body: false },
   getAccountUsage: { operationId: 'getAccountUsage', method: 'GET', path: '/usage/accounts', body: false },
   getNodeUsage: { operationId: 'getNodeUsage', method: 'GET', path: '/usage/nodes', body: false },
+  uploadAttachment: { operationId: 'uploadAttachment', method: 'POST', path: '/uploads', body: false },
   uploadArtifact: { operationId: 'uploadArtifact', method: 'POST', path: '/runs/:id/artifacts', body: false },
   listArtifacts: { operationId: 'listArtifacts', method: 'GET', path: '/artifacts', body: false },
   getArtifact: { operationId: 'getArtifact', method: 'GET', path: '/artifacts/:id', body: false },

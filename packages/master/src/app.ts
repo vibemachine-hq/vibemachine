@@ -116,6 +116,7 @@ import { registerTestMachineRoutes } from './api/test-machines.js';
 import { registerArtifactRoutes } from './api/artifacts.js';
 import { registerNativeBundleRoutes } from './api/native-bundles.js';
 import { readArtifact, taskFilesLoader } from './runs/task-files.js';
+import { UploadStore } from './runs/uploads.js';
 import {
   PreviewSessions,
   registerPreviewHosts,
@@ -157,6 +158,7 @@ import { LaneService } from './lanes/index.js';
 import { AccountProbes, AccountService, SetupTokens, type AccountMode } from './accounts/index.js';
 import {
   attachmentArtifacts,
+  type AttachmentSources,
   ENDED_RUN_STATUSES,
   GlobalController,
   MERGE_HOLD_GATE,
@@ -1514,6 +1516,16 @@ export async function buildApp({
   const artifactService = db
     ? new ArtifactService({ repos: db.repos, store: artifactStore, ...(bus ? { events: bus } : {}), now })
     : undefined;
+  // Staged uploads of large attachments (task VM-2106): streamed to disk, attached to a message by id.
+  const uploadStore = artifactService ? new UploadStore({ dir: join(env.dataDir, 'uploads'), now }) : undefined;
+  const attachmentSources = (actor: string): AttachmentSources =>
+    uploadStore && artifactService
+      ? {
+          upload: (id) => uploadStore.get(id, actor),
+          tempPath: (suffix) => uploadStore.tempPath(suffix),
+          artifact: async (id) => uploadStore.stage(await artifactService.content(artifactService.load(id))),
+        }
+      : {};
   // CI-failure tasks carry the failing Actions job's log tail and highlights (VM-1382).
   if (db && bus) {
     const ciLogs = new CiLogAttacher({
@@ -2378,6 +2390,21 @@ export async function buildApp({
           ...(deviceService ? { devices: deviceService } : {}),
           ...(transcriptService ? { transcripts: transcriptService } : {}),
           ...(bus ? { events: bus } : {}),
+          // Large attachments stream from the artifact store into the run's workspace (task VM-2106): a file of the
+          // run's own messages or of one of its tasks, only for a run placed on the asking node.
+          ...(artifactService && db
+            ? {
+                attachmentContent: async (nodeId: string, runId: string, artifactId: string) => {
+                  const run = db.repos.runs.get(runId);
+                  if (!run || run.node_id !== nodeId) throw HttpError.notFound('run not found on this node');
+                  const a = db.repos.artifacts.get(artifactId);
+                  const ofRun = a?.run_id === run.id;
+                  const ofTask = a && a.run_id === null && a.task_ids.some((t) => run.task_ids.includes(t));
+                  if (!a || (!ofRun && !ofTask)) throw HttpError.notFound('attachment not found for this run');
+                  return artifactService.content(a);
+                },
+              }
+            : {}),
           ...(secretVault
             ? {
                 // Node env vars backed by an external secret ref (VM-1221) must name an existing secrets integration.
@@ -2778,7 +2805,7 @@ export async function buildApp({
         },
         // Message attachments (task 537): stored as artifacts of the run, text files redacted like logs.
         redact: (text: string) => redactor.redactString(text),
-        ...(artifactService ? { attachmentStore: attachmentArtifacts(artifactService) } : {}),
+        ...(artifactService ? { attachmentStore: attachmentArtifacts(artifactService), attachmentSources } : {}),
         ...(skillService
           ? { skillStamps: (project: Project, mode: Run['mode']) => skillService.forRun(project, mode).stamps }
           : {}),
@@ -6029,6 +6056,7 @@ export async function buildApp({
                 }).config.attachments,
               redact: (text) => redactor.redactString(text),
               now,
+              sources: attachmentSources,
             }),
           );
         }
@@ -6135,16 +6163,26 @@ export async function buildApp({
       if (db) registerWaitRoutes(api, { repos: db.repos });
       if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);
       if (db && artifactService) {
-        await registerArtifactRoutes(api, { repos: db.repos }, artifactService, {
-          // Task attachments (task VM-147) are validated like message attachments: the project's config.
-          limits: (projectId) =>
-            resolveConfig({
-              global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
-              project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
-            }).config.attachments,
-          redact: (text) => redactor.redactString(text),
-          now,
-        });
+        const attachmentLimits = (projectId: string | null) =>
+          resolveConfig({
+            global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+            ...(projectId
+              ? { project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides }
+              : {}),
+          }).config.attachments;
+        await registerArtifactRoutes(
+          api,
+          { repos: db.repos },
+          artifactService,
+          {
+            // Task attachments (task VM-147) are validated like message attachments: the project's config.
+            limits: attachmentLimits,
+            redact: (text) => redactor.redactString(text),
+            now,
+            sources: attachmentSources,
+          },
+          uploadStore ? { store: uploadStore, limits: attachmentLimits } : undefined,
+        );
       }
       if (db && authService && tokenService && bus)
         registerEventsWs(api, {

@@ -158,22 +158,27 @@ export class ArtifactService {
    */
   async attachToTask(input: {
     task: { id: string; key: string; project_id: string };
-    files: readonly { name: string; mime: string; kind: 'image' | 'file'; bytes: Buffer }[];
+    files: readonly {
+      name: string;
+      mime: string;
+      kind: 'image' | 'file';
+      size: number;
+      /** The content (task VM-2106: large files stay on disk and are streamed). */
+      data: () => AsyncIterable<Uint8Array>;
+    }[];
     actor: string;
   }): Promise<Artifact[]> {
     const out: Artifact[] = [];
     const max = this.opts.store.capabilities.maxBytes;
     for (const f of input.files) {
-      if (f.bytes.length > max) throw tooLarge(`attachment ${f.name} is larger than ${max} bytes`);
+      if (f.size > max) throw tooLarge(`attachment ${f.name} is larger than ${max} bytes`);
       const kind: ArtifactKind = f.kind === 'image' ? 'screenshot' : 'attachment';
       let stored;
       try {
         stored = await this.opts.store.put({
           key: `tasks/${input.task.id}/${f.name}`,
           mime: f.mime,
-          data: (async function* () {
-            yield new Uint8Array(f.bytes);
-          })(),
+          data: f.data(),
           maxBytes: max,
         });
       } catch (err) {

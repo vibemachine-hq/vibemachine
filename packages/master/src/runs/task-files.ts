@@ -4,7 +4,13 @@
  * `total_max_mb`; images (by type, of `image_types`) become image input, everything else a workspace file. What does
  * not fit is counted, so the prompt can say so.
  */
-import { ATTACHMENT_IMAGE_TYPES, type Artifact, type Config, type Task } from '@vibem/shared';
+import {
+  ATTACHMENT_IMAGE_TYPES,
+  ATTACHMENT_NODE_INLINE_BYTES,
+  type Artifact,
+  type Config,
+  type Task,
+} from '@vibem/shared';
 import type { TaskFiles } from './dispatch.js';
 
 const MB = 1024 * 1024;
@@ -37,14 +43,21 @@ export function taskFilesLoader(
         out.skipped++;
         continue;
       }
-      const bytes = await source.read(a);
-      seen.add(name);
-      total += bytes.length;
       const mime = a.mime.split(';')[0]!.trim().toLowerCase();
+      const kind = images.has(mime) ? 'image' : 'file';
+      seen.add(name);
+      // Large files are not read here: the node streams them from the store (task VM-2106).
+      if (kind === 'file' && a.size > ATTACHMENT_NODE_INLINE_BYTES) {
+        total += a.size;
+        out.files.push({ name: a.name, mime: a.mime, kind, size: a.size, artifact_id: a.id });
+        continue;
+      }
+      const bytes = await source.read(a);
+      total += bytes.length;
       out.files.push({
         name: a.name,
         mime: a.mime,
-        kind: images.has(mime) ? 'image' : 'file',
+        kind,
         size: bytes.length,
         data: bytes.toString('base64'),
         artifact_id: a.id,
