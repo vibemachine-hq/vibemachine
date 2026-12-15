@@ -12,6 +12,7 @@ import {
   type NetworkPolicy,
 } from '@vibem/shared';
 import { EXPLICIT_NULL, MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from '@vibem/shared/light';
+import { plainIssue } from '../lib/api.js';
 
 export type ConfigLayer = 'default' | 'global' | 'project' | 'mode' | 'task';
 
@@ -384,9 +385,32 @@ export function configFieldErrors(details: unknown): Map<string, string> {
     const { path, message } = d as { path?: unknown; message?: unknown };
     if (typeof path !== 'string' || typeof message !== 'string') continue;
     const key = path.replace(/^body\.?/, '');
-    if (!out.has(key)) out.set(key, message);
+    if (!out.has(key)) out.set(key, configIssueText(key, message));
   }
   return out;
+}
+
+/**
+ * A config issue in plain words with the setting's unit (VM-2096): "Too big: expected number to be <=24" on
+ * `attachments.file_max_mb` → "at most 24 MB".
+ */
+export function configIssueText(path: string, message: string): string {
+  const text = plainIssue(message);
+  const unit = settingMeta(path)?.unit;
+  return unit && /^(at most|at least|more than|less than) -?[\d.]+$/.test(text) ? `${text} ${unit}` : text;
+}
+
+/** A setting's readable name for a message ("Largest file"), else its config path. */
+export function configLabel(path: string): string {
+  return settingMeta(path)?.label ?? path;
+}
+
+/** The allowed range of a number setting as a hint beside its input (VM-2096): "0.1–24", "at least 1"; null if open. */
+export function numberRange(min: number | undefined, max: number | undefined): string | null {
+  if (min !== undefined && max !== undefined) return `${min}–${max}`;
+  if (max !== undefined) return `at most ${max}`;
+  if (min !== undefined && min > 0) return `at least ${min}`;
+  return null;
 }
 
 /** Guard numbers the level stands for (VM-1729): run guards per mode and the controller's. */

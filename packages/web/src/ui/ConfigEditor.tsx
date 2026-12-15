@@ -19,6 +19,7 @@ import {
   inactiveAllowNote,
   keyLabel,
   configFieldErrors,
+  configLabel,
   draftFromJson,
   draftToJson,
   invalidEdits,
@@ -445,8 +446,10 @@ function saveError(err: unknown): string {
   }
   const fields = err instanceof ApiError ? configFieldErrors(err.details) : NO_FIELD_ERRORS;
   if (fields.size === 0) return errorMessage(err);
+  // The setting's name and the reason in plain words (VM-2096: "Largest file: at most 24 MB.").
   const [path, message] = [...fields][0]!;
-  return `${path}: ${message}${fields.size > 1 ? ` (+${fields.size - 1} more)` : ''}`;
+  const more = fields.size > 1 ? ` (+${fields.size - 1} more)` : '';
+  return `${configLabel(path)}: ${message.replace(/[.\s]+$/, '')}.${more}`;
 }
 
 /** Where the unsaved edits of a config layer wait (VM-2073): this tab's session storage. */
