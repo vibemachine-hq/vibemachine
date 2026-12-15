@@ -19,11 +19,11 @@ import {
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useModal } from '../../ui/useModal.js';
-import { api, errorMessage } from '../../lib/api.js';
+import { errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { actionCounts, checkState, resultText, selectChoices, selectionText, type SelectItem } from './bulk.js';
-import { bulkItemLabel, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
+import { bulkItemLabel, sendInChunks, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
 export function SelectBox({
@@ -125,10 +125,8 @@ export function useSelection(visible: readonly string[]): Selection {
 export function useBulkApply() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (v: { action: InboxBulkAction; ids: string[]; reason?: string }) =>
-      api.ops.bulkInboxItems({
-        body: { action: v.action, ids: v.ids, ...(v.reason ? { reason: v.reason } : {}) },
-      }) as Promise<InboxBulkResult>,
+    // In pieces of at most INBOX_BULK_MAX ids (VM-2068).
+    mutationFn: (v: { action: InboxBulkAction; ids: string[]; reason?: string }) => sendInChunks(v),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['inbox'] });
       void qc.invalidateQueries({ queryKey: ['tasks'] });

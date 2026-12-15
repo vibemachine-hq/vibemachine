@@ -5,7 +5,14 @@
  * (`keepalive` on before-unload / page hide, a plain request when the inbox unmounts) — like single answers (`pending.ts`).
  */
 import { useQueryClient } from '@tanstack/react-query';
-import { bulkStep, INBOX_BULK_LABELS, type InboxBulkAction, type InboxBulkResult, type InboxItem } from '@vibem/shared';
+import {
+  bulkStep,
+  INBOX_BULK_LABELS,
+  INBOX_BULK_MAX,
+  type InboxBulkAction,
+  type InboxBulkResult,
+  type InboxItem,
+} from '@vibem/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { answerLabel, cardControls } from './answers.js';
@@ -57,24 +64,83 @@ const BULK_VERB: Record<InboxBulkAction, string> = {
 
 export type Send = (b: BulkRequest) => Promise<InboxBulkResult>;
 
-const sendBulk: Send = (b) =>
+/** One `POST /inbox/bulk` (at most `INBOX_BULK_MAX` ids). */
+const postBulk: Send = (b) =>
   api.ops.bulkInboxItems({
     body: { action: b.action, ids: b.ids, ...(b.reason ? { reason: b.reason } : {}) },
   }) as Promise<InboxBulkResult>;
 
-/** Last resort on page hide: a request that outlives the page (cookies go along, same origin). */
-function beacon(b: HeldBulk): void {
-  try {
-    void fetch('/api/v1/inbox/bulk', {
-      method: 'POST',
-      keepalive: true,
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json', 'idempotency-key': `held-bulk-${b.until}-${b.seq}` },
-      body: JSON.stringify({ action: b.action, ids: b.ids, ...(b.reason ? { reason: b.reason } : {}) }),
-    }).catch(() => undefined);
-  } catch {
-    // Nothing more to do while the page goes away.
+/** `ids` in pieces of at most `size` (the master takes `INBOX_BULK_MAX` per call, VM-2068). */
+export function bulkChunks(ids: readonly string[], size = INBOX_BULK_MAX): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
+  return out;
+}
+
+/** The results of several calls of one action as one. */
+export function mergeBulkResults(action: InboxBulkAction, parts: readonly InboxBulkResult[]): InboxBulkResult {
+  const runIds = [...new Set(parts.flatMap((p) => p.run_ids ?? []))];
+  return {
+    action,
+    dry_run: parts.some((p) => p.dry_run),
+    applied: parts.reduce((n, p) => n + p.applied, 0),
+    skipped: parts.reduce((n, p) => n + p.skipped, 0),
+    failed: parts.reduce((n, p) => n + p.failed, 0),
+    results: parts.flatMap((p) => p.results),
+    ...(runIds.length ? { run_ids: runIds } : {}),
+  };
+}
+
+/** A chunked send that failed after some pieces went through: `done` were applied, the rest was not sent. */
+export class BulkPartialError extends Error {
+  constructor(
+    readonly done: readonly string[],
+    override readonly cause: unknown,
+  ) {
+    super(`${done.length} sent; the rest not: ${errorMessage(cause)}`);
   }
+}
+
+/**
+ * A bulk action of any size (VM-2068): pieces of at most `INBOX_BULK_MAX` ids, one after the other, results merged.
+ * A failure on the first piece throws as is; a later one throws `BulkPartialError` naming what was already sent.
+ */
+export async function sendInChunks(
+  b: BulkRequest,
+  one: Send = postBulk,
+  size = INBOX_BULK_MAX,
+): Promise<InboxBulkResult> {
+  const parts: InboxBulkResult[] = [];
+  const done: string[] = [];
+  for (const ids of bulkChunks(b.ids, size)) {
+    try {
+      parts.push(await one({ ...b, ids }));
+    } catch (e) {
+      if (!done.length) throw e;
+      throw new BulkPartialError(done, e);
+    }
+    done.push(...ids);
+  }
+  return mergeBulkResults(b.action, parts);
+}
+
+const sendBulk: Send = (b) => sendInChunks(b);
+
+/** Last resort on page hide: requests that outlive the page (cookies go along, same origin), one per piece. */
+function beacon(b: HeldBulk): void {
+  bulkChunks(b.ids).forEach((ids, i) => {
+    try {
+      void fetch('/api/v1/inbox/bulk', {
+        method: 'POST',
+        keepalive: true,
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', 'idempotency-key': `held-bulk-${b.until}-${b.seq}-${i}` },
+        body: JSON.stringify({ action: b.action, ids, ...(b.reason ? { reason: b.reason } : {}) }),
+      }).catch(() => undefined);
+    } catch {
+      // Nothing more to do while the page goes away.
+    }
+  });
 }
 
 export interface HeldBulkActions {
@@ -157,7 +223,16 @@ export class BulkHolder {
         this.opts.onResult(r);
       },
       (e: unknown) => {
-        if (this.held?.seq === b.seq) this.set({ ...b, state: 'failed', error: errorMessage(e) });
+        if (this.held?.seq !== b.seq) return;
+        if (e instanceof BulkPartialError) {
+          // Retry sends only what did not go out; the sent part shows once the lists refresh.
+          const done = new Set(e.done);
+          const labels = Object.fromEntries(Object.entries(b.labels).filter(([id]) => !done.has(id)));
+          this.set({ ...b, ids: b.ids.filter((id) => !done.has(id)), labels, state: 'failed', error: errorMessage(e) });
+          void this.opts.refresh?.();
+          return;
+        }
+        this.set({ ...b, state: 'failed', error: errorMessage(e) });
       },
     );
   }
