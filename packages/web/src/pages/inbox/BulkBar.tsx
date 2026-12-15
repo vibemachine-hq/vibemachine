@@ -18,6 +18,7 @@ import {
 } from '@vibem/shared';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { useModal } from '../../ui/useModal.js';
 import { api, errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
 import { Button } from '../controls.js';
@@ -367,6 +368,9 @@ export function BulkConfirmDialog({
 }) {
   const id = useId();
   const [reason, setReason] = useState('');
+  const modalRoot = useRef<HTMLDivElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot);
   const summary = bulkSummary(items, action, action === 'resolve' ? reason : null);
   const protectedCount = action === 'resolve' ? items.filter((i) => isProtected(i)).length : 0;
   const optionLabel = (type: InboxType, key: string) => {
@@ -387,6 +391,7 @@ export function BulkConfirmDialog({
 
   return (
     <div
+      ref={modalRoot}
       className="fixed inset-0 z-50 flex items-center justify-center p-4 max-md:items-end max-md:p-0"
       style={{ background: 'var(--scrim)' }}
     >

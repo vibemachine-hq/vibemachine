@@ -7,7 +7,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { McpCheckList, McpServer, Secret, SecretInput } from '@vibem/shared';
 import { KeyRound, Trash2, X } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Note, Pill, toneVar } from '../../ui/kit.js';
@@ -77,6 +78,9 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
     queryFn: () => api.ops.getMcpChecks({ params: { name: server!.name } }) as Promise<McpCheckList>,
     enabled: !creating,
   });
+  const modalRoot = useRef<HTMLElement>(null);
+  // Focus in, Tab kept inside, the page behind inert, focus back on close (VM-2052).
+  useModal(modalRoot);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !removing && onClose();
     window.addEventListener('keydown', onKey);
@@ -150,6 +154,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
 
   return (
     <aside
+      ref={modalRoot}
       data-edit-scope
       role="dialog"
       aria-modal="true"

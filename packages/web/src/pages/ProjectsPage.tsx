@@ -8,6 +8,7 @@ import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared'
 import { slugify } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { isTopModal, useModal } from '../ui/useModal.js';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
@@ -479,8 +480,11 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const projectBody = firstProjectBody(form);
+  const root = useRef<HTMLDivElement>(null);
+  // Tab stays inside, the page behind is inert, focus returns to 'New' on close (VM-2052).
+  useModal(root);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && isTopModal(root.current) && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
@@ -504,6 +508,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
   };
   return (
     <div
+      ref={root}
       className="fixed inset-0 z-40 flex items-start justify-center p-4 pt-[12vh]"
       style={{ background: 'var(--scrim)' }}
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}

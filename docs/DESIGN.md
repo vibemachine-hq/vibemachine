@@ -490,6 +490,9 @@ palette still jumps to Activity, Jobs and History by name.
 ## 6. Behaviour rules
 - Phone width 390 px: no horizontal page scroll; tables and kanban scroll inside their own box.
 - Touch targets ≥ 44 px on phone; focus rings visible (2 px `--ac` outline, offset 2).
+- Modals (dialogs, sheets, modal drawers, the phone task drawer; `ui/useModal.ts`, VM-2052): focus moves in when one
+  opens, Tab and Shift+Tab stay inside, the page behind is `inert`, Escape closes only the top one, and focus returns
+  to the control that opened it (the menu's button when the opener was a menu item).
 - Numbers, ids, paths, commands, token counts always mono.
 - Relative times ("12 min") with absolute time in `title`.
 - Destructive actions (Stop run, Drain, Delete) confirm in a dialog naming the object.
