@@ -5701,3 +5701,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   re-adopts the run needs provider credentials for post-run Git. To avoid rotating tokens still in use, the master
   seals the provider environment under the vault key, bound to the run ID, separately from user-managed secrets.
   Startup restores redaction and drops inactive records. This requires the same database and master key.
+- 2026-12-15 (VM-2016). **Require trusted CI for pipelines and chat follow-ups.** A fork can use the same branch
+  and workflow names as the project. Webhooks and polls now apply the full VM-1538 rule before publishing a
+  completion. Only events bearing the positive verdict can start work, including on replay. A branch filter or
+  pinned run narrows the eligible runs without granting trust. Old events stay in the log for audit.

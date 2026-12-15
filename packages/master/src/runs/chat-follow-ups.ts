@@ -196,7 +196,10 @@ export class ChatFollowUps {
             limit: 500,
           })
           .map((e) => e.data as unknown as WorkflowRunEventData | null)
-          .find((d) => d && matchesWorkflow(d, w) && (!!w.ci_run || !(Date.parse(d.completed_at) < since)));
+          .find(
+            (d) =>
+              d?.trusted === true && matchesWorkflow(d, w) && (!!w.ci_run || !(Date.parse(d.completed_at) < since)),
+          );
         return hit ? { met: true, note: workflowRunNote(hit) } : null;
       }
     }

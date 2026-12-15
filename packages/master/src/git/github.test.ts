@@ -665,6 +665,8 @@ describe('GitHubProvider (VM-16)', () => {
           workflow_runs: [
             {
               id: 9,
+              event: 'pull_request',
+              head_repository: { full_name: 'other/shop' },
               name: 'Nightly',
               path: '.github/workflows/nightly.yml',
               head_branch: 'develop',
@@ -700,6 +702,9 @@ describe('GitHubProvider (VM-16)', () => {
     expect(runs).toEqual([
       {
         id: '9',
+        event: 'pull_request',
+        head_repo: 'other/shop',
+        fork: true,
         name: 'Nightly',
         file: 'nightly.yml',
         branch: 'develop',

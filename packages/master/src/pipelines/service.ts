@@ -865,6 +865,7 @@ export function triggerMatches(
       // A completed CI workflow run (VM-1845): by workflow name or file, branch, conclusion.
       return (
         ctx.type === WORKFLOW_RUN_EVENT &&
+        data.trusted === true &&
         matchesWorkflow(
           {
             workflow: str(data.workflow) ?? '',

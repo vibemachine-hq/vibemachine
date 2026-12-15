@@ -778,6 +778,11 @@ export class GitHubProvider implements GitProvider {
       if (!r.conclusion || !completed || Date.parse(completed) < since) continue;
       out.push({
         id: String(r.id),
+        event: r.event ?? '',
+        ...workflowOrigin(
+          r.head_repository?.full_name,
+          r.repository?.full_name || decodeURIComponent(repo.slice('/repos/'.length)),
+        ),
         name: r.name ?? r.display_title ?? 'workflow',
         ...(workflowFileOf(r.path) ? { file: workflowFileOf(r.path) } : {}),
         branch: r.head_branch ?? '',
@@ -1311,14 +1316,18 @@ interface GhJob {
   steps?: { name?: string; conclusion?: string | null }[] | null;
 }
 
-/** Where a run's code came from and who started it (VM-1538: a fork's output is untrusted). */
+/** Compare the head repository with the workflow owner for both webhooks and Actions polling (VM-2016). */
+export function workflowOrigin(head: unknown, own: unknown): Pick<CiRunInfo, 'head_repo' | 'fork'> {
+  if (typeof head !== 'string' || !head) return {};
+  return { head_repo: head, fork: typeof own !== 'string' || head.toLowerCase() !== own.toLowerCase() };
+}
+
 function ciOrigin(r: GhWorkflowRun): Pick<CiRunInfo, 'head_repo' | 'fork' | 'actor'> {
   const head = r.head_repository?.full_name ?? '';
   const own = r.repository?.full_name ?? '';
   const actor = r.triggering_actor?.login ?? r.actor?.login ?? '';
   return {
-    ...(head ? { head_repo: head } : {}),
-    ...(head && own ? { fork: head.toLowerCase() !== own.toLowerCase() } : {}),
+    ...(own ? workflowOrigin(head, own) : head ? { head_repo: head } : {}),
     ...(actor ? { actor } : {}),
   };
 }

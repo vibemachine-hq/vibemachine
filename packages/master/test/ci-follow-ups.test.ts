@@ -89,6 +89,7 @@ const repo = () => mdb.repos.repos.getByName(project.id, 'code')!;
 const at = (min: number) => new Date(Date.parse('2026-12-09T02:00:00.000Z') + min * 60_000).toISOString();
 const completed = (id: string, over: Partial<WorkflowRunInfo> = {}): WorkflowRunInfo => ({
   id,
+  event: 'schedule',
   name: 'Nightly',
   branch: 'develop',
   sha: 'a'.repeat(40),
@@ -102,6 +103,7 @@ const webhook = (run: WorkflowRunInfo, action = 'completed') => ({
   action,
   workflow_run: {
     id: Number(run.id),
+    event: run.event,
     name: run.name,
     conclusion: run.conclusion,
     head_branch: run.branch,
@@ -113,6 +115,16 @@ const webhook = (run: WorkflowRunInfo, action = 'completed') => ({
 });
 
 describe('--when ci: (VM-1421)', () => {
+  it('ignores untrusted completions even for a pinned run (VM-2016)', async () => {
+    const req = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', ci_run: '77' });
+    const bad = completed('77', { event: 'pull_request' });
+    expect(await ci.fromWebhook(repo(), webhook(bad))).toBe(false);
+    hostRuns.push(bad);
+    expect(await ci.poll()).toBe(0);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    expect(delivered).toHaveLength(0);
+  });
   it('parses ci:<workflow>[@<branch>][#<project>] and says it in words', () => {
     const now = Date.parse('2026-12-09T02:00:00Z');
     expect(parseFollowUpWhen('ci:Nightly@develop', now)).toEqual({

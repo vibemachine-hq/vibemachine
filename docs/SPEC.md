@@ -3571,7 +3571,8 @@ event's `data.placement`.
   case-insensitive, on that branch when given — that completed after it was registered, also one that was queued or
   running then; `:<run id>` waits for that one run only, also when it completed before; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
-  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, workflow_file?,
+  controller must name the project. Only runs trusted under §6.5 qualify, including for pinned follow-ups (VM-2016).
+  They become `git.workflow_run` events `{trusted: true, repo_id, repo, workflow, workflow_file?,
   branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
   every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
@@ -8372,7 +8373,9 @@ log like automations (§17.11; the consumer starts at the newest event, never re
   64 KiB); a bad signature answers 401 and starts nothing.
 - `ci {workflow, branch?, conclusion?}` (VM-1845) — a CI workflow run of the project's repos completed
   (`git.workflow_run`, VM-1421: the host's `workflow_run` webhook, or the Actions API polled every 2.5 min for projects
-  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). `workflow`
+  whose enabled pipelines have a `ci` trigger, runs since the pipeline's last change and at most 6 h back). Only runs
+  trusted under §6.5 qualify, even with an explicit branch filter. Both pipelines and chat follow-ups ignore older
+  events without a trust verdict (VM-2016). `workflow`
   is its name (`Nightly`) or file (`nightly.yml`); `branch` and `conclusion` (`success`, `failure`, `cancelled`,
   `timed_out`, …) default to any. `VIBEM_TRIGGER_REF`/`_SHA` are the run's branch and commit; its conclusion and URL
   are in the trigger data. Project pipelines only (a global one has no repos to watch).

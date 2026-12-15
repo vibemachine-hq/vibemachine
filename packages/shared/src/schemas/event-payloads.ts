@@ -605,6 +605,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     v1(
       'git.workflow_run',
       loose({
+        /** Only events with an explicit positive verdict may start work (VM-2016). */
+        trusted: z.literal(true).optional(),
         repo_id: Ulid,
         repo: z.string(),
         workflow: z.string(),
