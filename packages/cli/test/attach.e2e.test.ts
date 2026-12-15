@@ -84,7 +84,7 @@ describe('vibem --attach (task 551)', () => {
       ['image', 'image/png', 'shot.png'],
       ['file', 'text/plain', 'build.log'],
     ]);
-    expect(Buffer.from(attachments[0]!.data, 'base64').equals(PNG)).toBe(true);
+    expect(Buffer.from(attachments[0]!.data!, 'base64').equals(PNG)).toBe(true);
     // Stored as artifacts of the run (kind `attachment`).
     const artifacts = m.db.repos.artifacts.list({ run_id: chat.id });
     expect(artifacts.map((a) => [a.kind, a.mime]).sort()).toEqual([
@@ -118,7 +118,9 @@ describe('vibem --attach (task 551)', () => {
       'big.bin': new Uint8Array(25 * 1024 * 1024),
     });
     expect(big.code).toBe(1);
-    expect(big.err.join('\n')).toMatch(/cannot attach big\.bin: 25\.0 MB is over the 24 MB limit/);
+    // Over 2 MB the file is streamed to POST /uploads (VM-2106); the master refuses it against the project's
+    // file limit (default 10 MB) before any message is sent.
+    expect(big.err.join('\n')).toMatch(/big\.bin is larger than 10 MB \(config attachments\.file_max_mb\)/);
 
     expect((await vibem(['run', 'say', chat.id, ''])).code).toBe(2);
     expect(sent.length).toBe(before);

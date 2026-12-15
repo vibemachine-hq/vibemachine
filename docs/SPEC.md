@@ -1780,7 +1780,7 @@ controllers: { danger_mode: false, danger_mode_until: null, danger_mode_node: nu
 permissions_presets: { allow_approvals: null, allow_security_changes: null, allow_all: null }   # danger presets that are on in this layer: switch → expiry (VM-1928/VM-1929, §10 "Danger switches are permission presets"): set only via POST /config/danger with the owner password (default 60 min, at most 7 days), auto-revert, audited, red UI banner while on; on, the preset writes allow keys with permissions_until into permissions.<controller role> of the layer and this marker names them (no check reads it); allow_all also opens workflow.* and owner-only routes/actions except the owner-only capabilities (VM-290; never controllers.*, host_root_setup); config changes a preset allowed are audited `(controller under <switch>)`, `data.under_switch`; the old controllers.allow_* keys are migrated at start with a notice (VM-1929)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
-attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); sizes ≤ 24 MB
+attachments: { max_files: 10, image_types: [image/png, image/jpeg, image/gif, image/webp], image_max_px: 2000, image_max_mb: 5, file_max_mb: 10, total_max_mb: 20, file_types: ["*/*"] }   # chat attachments (§10, task 537): per message; images downscaled in the browser; file_types = mime patterns (text/*, application/pdf); image_max_mb ≤ 24, file_max_mb ≤ 100, total_max_mb ≤ 1024 (large files uploaded first and streamed to the node, VM-2106)
 schedule: { timezone: null, work_windows: [], quiet_hours: "23:00-08:00" }   # timezone: IANA (e.g. "Europe/Lisbon"), null = master host
 inbox: {                                      # §17.24 auto-resolve: minutes until the default applies; null = never
   auto_resolve_minutes: { question|decision: { low: 1440, normal: 2880, urgent: null },
@@ -6665,7 +6665,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   and/or all of the labels), so new matching tasks join it. Opening or changing a lane is refused (409, `details.reason`)
   when lanes are off (`lanes_disabled`), the owner-set number of open lanes is reached (`lane_limit`), a task is in
   another open lane or owned paths overlap (`lane_overlap`), or an unfinished task depends on one of another lane
-  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative and compared
+  (`lane_dependency`); a new set without open tasks or an unknown/finished task is 400 (a change that keeps the set, such as
+  a rename or another model, node or owned paths, is not refused for an idle lane, VM-2079). Path overlap is conservative and compared
   segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
   it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are
   compatible (`N*` vs `Nodes*` overlap, `Usage*` vs `Nodes*` not); a glob that ends first overlaps what lies below it

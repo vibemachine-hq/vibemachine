@@ -48,7 +48,9 @@ describe('vibem-mcp attachments (task 551)', () => {
       const att = tools.find((t) => t.name === name)!.inputSchema.properties.body.properties.attachments;
       expect(att.description, name).toMatch(/\{path\} of a local file/);
       expect(att.items.anyOf[0]).toMatchObject({ required: ['path'] });
-      expect(att.items.anyOf[1].required).toEqual(expect.arrayContaining(['name', 'data']));
+      // Inline data or a staged upload (VM-2106): only the name is required by the schema itself.
+      expect(att.items.anyOf[1].required).toEqual(expect.arrayContaining(['name']));
+      expect(Object.keys(att.items.anyOf[1].properties)).toEqual(expect.arrayContaining(['name', 'data', 'upload_id']));
     }
     const task = tools.find((t) => t.name === 'create_task')!.inputSchema;
     expect(JSON.stringify(task)).not.toContain('a local file');

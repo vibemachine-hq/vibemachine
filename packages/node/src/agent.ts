@@ -55,6 +55,7 @@ import {
   WATCHDOG_PROTOCOL,
   NODE_LOG_PROTOCOL,
   TEST_MACHINE_COPY_CHUNK_BYTES,
+  ATTACHMENT_STREAM_PROTOCOL,
 } from '@vibem/shared/node';
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
 import { nodeChannelUrl } from './join.js';
@@ -411,6 +412,18 @@ export interface NodeAgentOptions {
 /** The master protocol that answers `secrets.request.adopt` (VM-1661). */
 export const ADOPT_PROTOCOL = 47;
 
+/** How long an attachment stream may stay silent before the node gives up (task VM-2106). */
+const ATTACHMENT_IDLE_MS = 120_000;
+
+/** An `attachment.fetch` stream: chunks received and not yet consumed, how it ended, its waiter. */
+interface AttachmentStream {
+  queue: { seq: number; data: Buffer }[];
+  done: boolean;
+  size?: number;
+  error?: Error;
+  wake?: (() => void) | undefined;
+}
+
 export class SecretsError extends Error {
   constructor(
     readonly code: string,
@@ -486,6 +499,8 @@ export class NodeAgent {
     { resolve: (msg: NodeSecretsResultMessage) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
   >();
   private requestSeq = 0;
+  /** `attachment.fetch` streams waiting for their chunks (protocol 49, task VM-2106). */
+  private readonly attachmentStreams = new Map<string, AttachmentStream>();
   /** Tunnel streams of the current connection (task 158). */
   /** Run reports waiting for a connection (task 268). */
   private readonly runReports: (
@@ -684,6 +699,17 @@ export class NodeAgent {
     }
     if (msg.type === 'docker.action') {
       void this.dockerAction(ws, msg);
+      return;
+    }
+    if (msg.type === 'attachment.chunk' || msg.type === 'attachment.end') {
+      const st = this.attachmentStreams.get(msg.request_id);
+      if (!st) return;
+      if (msg.type === 'attachment.chunk') st.queue.push({ seq: msg.seq, data: Buffer.from(msg.data, 'base64') });
+      else if (msg.ok) {
+        st.done = true;
+        if (msg.size !== undefined) st.size = msg.size;
+      } else st.error = new Error(msg.error?.message ?? 'the master could not stream the attachment');
+      st.wake?.();
       return;
     }
     if (msg.type === 'secrets.result') {
@@ -1740,8 +1766,65 @@ export class NodeAgent {
     }, delay);
   }
 
+  /**
+   * The content of attachment `artifactId` of run `runId`, streamed from the master (protocol 49, task VM-2106) in
+   * chunks; each chunk is acknowledged once the consumer asks for the next, so at most the master's window is held.
+   * Throws when the master is older, the connection drops or the master refuses.
+   */
+  async *fetchAttachment(runId: string, artifactId: string): AsyncGenerator<Buffer> {
+    const ws = this.ws;
+    if (this._state !== 'connected' || !ws || ws.readyState !== OPEN) {
+      throw new Error('the node is not connected to the master');
+    }
+    if (this.proto < ATTACHMENT_STREAM_PROTOCOL) {
+      throw new Error(`the master (protocol ${this.proto}) cannot stream attachments`);
+    }
+    const requestId = `a${++this.requestSeq}-${artifactId}`.slice(0, 64);
+    const st: AttachmentStream = { queue: [], done: false };
+    this.attachmentStreams.set(requestId, st);
+    this.send({ type: 'attachment.fetch', request_id: requestId, run_id: runId, artifact_id: artifactId });
+    let received = 0;
+    try {
+      for (;;) {
+        const chunk = st.queue.shift();
+        if (chunk) {
+          received += chunk.data.length;
+          yield chunk.data;
+          if (this.ws !== ws) throw new Error('the connection to the master closed during the attachment');
+          this.send({ type: 'attachment.ack', request_id: requestId, seq: chunk.seq });
+          continue;
+        }
+        if (st.error) throw st.error;
+        if (st.done) {
+          if (st.size !== undefined && st.size !== received) {
+            throw new Error(`the attachment arrived incomplete (${received} of ${st.size} bytes)`);
+          }
+          return;
+        }
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            st.wake = undefined;
+            reject(new Error('the master stopped sending the attachment'));
+          }, ATTACHMENT_IDLE_MS);
+          timer.unref?.();
+          st.wake = () => {
+            clearTimeout(timer);
+            st.wake = undefined;
+            resolve();
+          };
+        });
+      }
+    } finally {
+      this.attachmentStreams.delete(requestId);
+    }
+  }
+
   /** Fails every waiting `requestSecrets` (the connection is gone; the master cannot answer on a new one). */
   private failSecretWaits(): void {
+    for (const st of this.attachmentStreams.values()) {
+      st.error = new Error('the connection to the master closed during the attachment');
+      st.wake?.();
+    }
     for (const wait of this.secretWaits.values()) {
       clearTimeout(wait.timer);
       wait.reject(new SecretsError('disconnected', 'the connection to the master closed before it answered'));

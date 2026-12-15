@@ -8,7 +8,13 @@
  * replaced with the segments the wildcards matched (`models.dev.claude.effort` → `{1}` = `dev`).
  */
 import { z } from 'zod';
-import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
+import {
+  ATTACHMENT_FILE_MAX_MB,
+  ATTACHMENT_IMAGE_TYPES,
+  ATTACHMENT_INLINE_MAX_MB,
+  ATTACHMENT_MAX_FILES,
+  ATTACHMENT_TOTAL_MAX_MB,
+} from '../schemas/attachment.js';
 import { PROVIDERS, providerName } from '../schemas/common.js';
 import { BACKUP_PARTS } from './enums.js';
 import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
@@ -1991,7 +1997,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       description:
         'Largest image after downscaling; the browser re-encodes images until they fit, the master refuses bigger ' +
         'ones (413).',
-      control: { kind: 'number', min: 0.1, max: ATTACHMENT_TOTAL_MAX_MB },
+      control: { kind: 'number', min: 0.1, max: ATTACHMENT_INLINE_MAX_MB },
       unit: 'MB',
       effect: 'immediate',
     },
@@ -1999,8 +2005,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Largest file',
       description:
         'Largest non-image attachment (logs, PDFs, archives). Files are saved into the session workspace under ' +
-        'attachments/<date>/ and named in the message.',
-      control: { kind: 'number', min: 0.1, max: ATTACHMENT_TOTAL_MAX_MB },
+        'attachments/<date>/ and named in the message. Large files are uploaded with progress and streamed to the ' +
+        'node, never held whole in memory.',
+      control: { kind: 'number', min: 0.1, max: ATTACHMENT_FILE_MAX_MB },
       unit: 'MB',
       effect: 'immediate',
     },

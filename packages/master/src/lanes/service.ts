@@ -410,13 +410,18 @@ export class LaneService {
 
   /**
    * Independence checks against the other open lanes (SPEC §17.35): a task set with at least one open task, no task
-   * in another lane, no unfinished dependency across lanes, owned paths disjoint from the other lanes'.
+   * in another lane, no unfinished dependency across lanes, owned paths disjoint from the other lanes'. The open-task
+   * rule applies to a new task set only (`self` given and `setChanged` false: a rename of an idle lane, VM-2079).
    */
-  private checkIndependent(candidate: Pick<Lane, 'project_id' | 'task_ids' | 'filter' | 'owned_paths'>, self?: Lane) {
+  private checkIndependent(
+    candidate: Pick<Lane, 'project_id' | 'task_ids' | 'filter' | 'owned_paths'>,
+    self?: Lane,
+    setChanged = true,
+  ) {
     const all = this.repos.tasks.list(candidate.project_id);
     const byId = new Map(all.map((t) => [t.id, t]));
     const mine = this.tasksOf(candidate, all);
-    if (!mine.some((t) => !FINISHED.has(t.status))) {
+    if (setChanged && !mine.some((t) => !FINISHED.has(t.status))) {
       throw HttpError.badRequest('the lane has no open tasks (give tasks or a filter that matches open tasks)');
     }
     const mineIds = new Set(mine.map((t) => t.id));
@@ -526,7 +531,10 @@ export class LaneService {
         owned_paths:
           patch.owned_paths !== undefined ? [...new Set(patch.owned_paths.map((p) => p.trim()))] : lane.owned_paths,
       };
-      this.checkIndependent(next, lane);
+      // Name, model, node, paths or the run profile alone keep the task set: an idle lane can still be edited (VM-2079).
+      const setChanged =
+        next.task_ids.join() !== lane.task_ids.join() || JSON.stringify(next.filter) !== JSON.stringify(lane.filter);
+      this.checkIndependent(next, lane, setChanged);
       const values = {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
         ...(patch.justification !== undefined && patch.justification.trim() !== lane.justification

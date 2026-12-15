@@ -9,7 +9,8 @@ import type { FastifyInstance } from 'fastify';
 import type { ArtifactService } from '../artifacts/service.js';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
-import { validateAttachments } from '../runs/attachments.js';
+import { attachmentData, validateAttachments, type AttachmentSources } from '../runs/attachments.js';
+import { mbLabel, UPLOAD_MB, type UploadStore } from '../runs/uploads.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -23,6 +24,14 @@ export interface TaskAttachmentDeps {
   limits: (projectId: string) => Config['attachments'];
   redact: (text: string) => string;
   now: () => number;
+  /** Staged uploads of the caller (task VM-2106). */
+  sources?: (actor: string) => AttachmentSources;
+}
+
+/** `POST /uploads` (task VM-2106): the staging store and the config `attachments` of a project (null = global). */
+export interface UploadDeps {
+  store: UploadStore;
+  limits: (projectId: string | null) => Config['attachments'];
 }
 
 export async function registerArtifactRoutes(
@@ -30,6 +39,7 @@ export async function registerArtifactRoutes(
   deps: RegisterDeps,
   artifacts: ArtifactService,
   attach?: TaskAttachmentDeps,
+  uploads?: UploadDeps,
 ): Promise<void> {
   await api.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -50,6 +60,42 @@ export async function registerArtifactRoutes(
         actor: actorOf(principal),
       });
     });
+    if (uploads) {
+      registerRoute(scope, routes.uploadAttachment, deps, async ({ query, request, reply, principal }) => {
+        if (!principal) throw new HttpError(401, 'unauthorized', 'authentication required');
+        let projectId: string | null = projectRestriction(principal.grant);
+        if (query.project) {
+          const project = deps.repos.projects.resolve(query.project);
+          if (!project || (projectId !== null && project.id !== projectId)) {
+            throw HttpError.notFound('project not found');
+          }
+          projectId = project.id;
+        } else if (principal.grant.kind === 'run') {
+          projectId = deps.repos.runs.get(principal.grant.run!)?.project_id ?? projectId;
+        }
+        const limits = uploads.limits(projectId);
+        // The larger of the file and image limits: the message's validation tells them apart by the content.
+        const mb = Math.max(limits.file_max_mb, limits.image_max_mb);
+        const length = Number(request.headers['content-length']);
+        const body = request.body as AsyncIterable<Uint8Array> | undefined;
+        try {
+          return await uploads.store.put({
+            name: query.name,
+            mime: request.headers['content-type'],
+            data: body ?? emptyBody(),
+            ...(Number.isFinite(length) && request.headers['content-length'] !== undefined ? { length } : {}),
+            maxBytes: mb * UPLOAD_MB,
+            limitLabel: `${mbLabel(mb)} (config attachments.${mb === limits.file_max_mb ? 'file' : 'image'}_max_mb)`,
+            actor: actorOf(principal),
+          });
+        } catch (err) {
+          // A refused upload leaves the rest of the body unread: close the connection instead of keeping a
+          // half-read request alive (the client stops sending, a server close does not wait for it).
+          reply.header('connection', 'close');
+          throw err;
+        }
+      });
+    }
   });
 
   registerRoute(api, routes.listArtifacts, deps, ({ query, principal }) => {
@@ -92,13 +138,18 @@ export async function registerArtifactRoutes(
   if (attach) {
     registerRoute(api, routes.addTaskAttachments, deps, async ({ params, body, principal }) => {
       const task = taskOf(params.id, principal?.grant as { kind: string; run?: string } | undefined);
-      const files = validateAttachments(
+      const files = await validateAttachments(
         body.attachments,
         attach.limits(task.project_id),
         attach.redact,
         new Date(attach.now()),
+        attach.sources?.(actorOf(principal)) ?? {},
       );
-      const items = await artifacts.attachToTask({ task, files, actor: actorOf(principal) });
+      const items = await artifacts.attachToTask({
+        task,
+        files: files.map((f) => ({ ...f, data: () => attachmentData(f) })),
+        actor: actorOf(principal),
+      });
       return { items, next_cursor: null };
     });
   }
