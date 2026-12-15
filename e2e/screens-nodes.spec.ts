@@ -833,14 +833,14 @@ test('nodes: node detail actions (rename, cordon, drain, remove)', { tag: '@smok
     await check(page, w, info, 'node-rename');
     await dialog.getByRole('button', { name: 'Rename' }).click();
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('heading', { level: 1, name: renamed })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: renamed })).toBeVisible();
     const old = await api<{ id: string; name: string }>(page, `/nodes/${node.name}`);
     expect(old).toMatchObject({ id: node.id, name: renamed });
     // Back to the seeded name (other screens use it).
     await page.getByRole('button', { name: `Rename ${renamed}` }).click();
     await page.getByRole('dialog').getByRole('textbox', { name: 'New name' }).fill(node.name);
     await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
-    await expect(page.getByRole('heading', { level: 1, name: node.name })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: node.name })).toBeVisible();
   });
   await step(
     page,

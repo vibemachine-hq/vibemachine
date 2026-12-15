@@ -853,7 +853,7 @@ test(
         await page.setViewportSize({ width: 1280, height: 800 });
         await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${kvRun.id}`);
         await settle(page);
-        const name = page.getByTestId('project-head').getByRole('heading', { level: 1 });
+        const name = page.getByTestId('project-head').getByRole('heading', { level: 2 });
         const lines = await name.evaluate((el) =>
           Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
         );
