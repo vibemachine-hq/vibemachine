@@ -41,6 +41,8 @@ describe('route capabilities (VM-898)', () => {
     // calls, routes whose finer rule a service resolves, reads every token needs).
     const scopeOnly = new Set([
       'getNextTask',
+      // Staging a large attachment (VM-2106): the message or task route that names its upload_id decides.
+      'uploadAttachment',
       // The atomic take (VM-1895): `next` + `start`, whose service resolves the start capability.
       'takeNextTask',
       'requestController',

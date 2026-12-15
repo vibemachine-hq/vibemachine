@@ -33,7 +33,7 @@ describe('task files for a run (task VM-150)', () => {
     );
     const out = await load(task);
     expect(out.skipped).toBe(0);
-    expect(out.files.map((f) => [f.name, f.kind, f.size, Buffer.from(f.data, 'base64').toString()])).toEqual([
+    expect(out.files.map((f) => [f.name, f.kind, f.size, Buffer.from(f.data!, 'base64').toString()])).toEqual([
       ['a1.log', 'file', 2, 'a1'],
       ['2.png', 'image', 2, 'a2'],
       ['d.svg', 'file', 2, 'a5'],

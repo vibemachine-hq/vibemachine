@@ -158,7 +158,7 @@ describe('RunService with attachments', () => {
   let stored: string[];
   const store: AttachmentStore = {
     put: (run, a) => {
-      stored.push(`${run.id}:${a.name}:${a.bytes.length}`);
+      stored.push(`${run.id}:${a.name}:${a.bytes!.length}`);
       return Promise.resolve(`01M8A00000000000000000AT${String(stored.length).padStart(2, '0')}`);
     },
   };
