@@ -1,5 +1,5 @@
 /** SPEC §12 owner credentials and login sessions. Hashing happens in the auth service; this layer stores hashes. */
-import { and, desc, eq, isNull, lte, ne } from 'drizzle-orm';
+import { and, desc, eq, isNull, lte, ne, sql } from 'drizzle-orm';
 import { owner, sessions } from '../schema.js';
 import type { RepoContext } from './context.js';
 
@@ -99,7 +99,16 @@ const sessionCols = {
 
 /** Owner login sessions, looked up by the hash of the cookie secret. */
 export function sessionRepository({ db, newId, now }: RepoContext) {
+  const expiry = db
+    .select({ expires_at: sessions.expires_at })
+    .from(sessions)
+    .where(eq(sessions.id, sql.placeholder('id')))
+    .prepare();
   return {
+    expiresAt(id: string): string | undefined {
+      return expiry.get({ id })?.expires_at;
+    },
+
     create(input: SessionInput): SessionRecord {
       const ts = now();
       return db

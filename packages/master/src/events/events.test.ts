@@ -6,6 +6,8 @@ import { WebSocket } from 'ws';
 import { listenOnTestPort } from '../../test/ports.js';
 import { fakeClock, memoryDb } from '../../test/db.js';
 import { buildApp } from '../app.js';
+import { SESSION_COOKIE } from '../auth/routes.js';
+import { hashSecret } from '../auth/service.js';
 import { TokenService } from '../auth/tokens.js';
 import type { MasterDatabase } from '../db/index.js';
 import { loadEnv } from '../env.js';
@@ -91,13 +93,15 @@ describe('EventBus', () => {
 describe('WebSocket /events', () => {
   let app: FastifyInstance;
   let tokens: TokenService;
+  let now: number;
   let base: string;
   const open: WebSocket[] = [];
 
   beforeEach(async () => {
-    tokens = new TokenService({ repos: mdb.repos });
+    now = Date.parse('2026-11-24T10:01:00Z');
+    tokens = new TokenService({ repos: mdb.repos, now: () => now });
     const env = loadEnv({ VIBEM_ROLE: 'master' });
-    app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, events: bus, tokens });
+    app = await buildApp({ env, logger: pino({ level: 'silent' }), db: mdb, events: bus, tokens, now: () => now });
     // Another worker may take the probed port before the bind: retry with the next one (VM-648).
     const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
     base = `ws://127.0.0.1:${port}/api/v1/events`;
@@ -109,10 +113,12 @@ describe('WebSocket /events', () => {
   });
 
   /** Opens a socket and collects its messages. */
-  async function connect(query: string, secret: string) {
+  async function connect(query: string, secret: string, via: 'token' | 'session' = 'token') {
     const messages: EventEnvelope[] = [];
     const waiters: Array<() => void> = [];
-    const ws = new WebSocket(base + query, { headers: { authorization: `Bearer ${secret}` } });
+    const ws = new WebSocket(base + query, {
+      headers: via === 'session' ? { cookie: `${SESSION_COOKIE}=${secret}` } : { authorization: `Bearer ${secret}` },
+    });
     open.push(ws);
     ws.on('message', (raw) => {
       messages.push(JSON.parse(String(raw)) as EventEnvelope);
@@ -138,6 +144,45 @@ describe('WebSocket /events', () => {
 
   const project = (slug: string) => mdb.repos.projects.create({ slug, name: slug });
   const owner = () => tokens.create({ scope: 'owner' }).secret;
+
+  it.each(['revoked token', 'ended run', 'expired token', 'signed-out session', 'expired session'])(
+    'stops live delivery after a %s (VM-2011)',
+    async (reason) => {
+      const p = project('alpha');
+      const run = mdb.repos.runs.create({
+        project_id: p.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+      });
+      const expires_at = new Date(now + 60000).toISOString();
+      const session = reason.endsWith('session');
+      const credential = tokens.create({ scope: reason === 'ended run' ? `run:${run.id}` : 'owner', expires_at });
+      const login = session
+        ? mdb.repos.sessions.create({ hash: hashSecret(credential.secret), expires_at })
+        : undefined;
+      const c = await connect('?topics=task', credential.secret, session ? 'session' : 'token');
+      const publish = () => bus.publish({ type: 'task.created', project_id: p.id, actor: 'owner' });
+      publish();
+      await c.until(1);
+      const closed = new Promise<number>((resolve) => c.ws.once('close', resolve));
+      if (reason === 'ended run') mdb.repos.runs.update(run.id, { status: 'succeeded' });
+      else if (reason.startsWith('expired')) now += 60000;
+      else {
+        const res = await app.inject({
+          method: 'DELETE',
+          url: login ? `/api/v1/auth/sessions/${login.id}` : `/api/v1/tokens/${credential.token.id}`,
+          headers: { authorization: `Bearer ${owner()}` },
+        });
+        expect(res.statusCode).toBe(200);
+      }
+      publish();
+      expect(await closed).toBe(WS_CLOSE.unauthorized);
+      expect(c.messages.map((m) => m.type)).toEqual(['task.created']);
+    },
+  );
 
   it('a client receives task.updated in order and resumes after reconnect', async () => {
     const p = project('alpha');
@@ -274,7 +319,9 @@ describe('WebSocket /events', () => {
     mdb.transaction(() => {
       for (let i = 0; i <= 10_000; i++) insert.run(`bulk-${i}`);
     });
-    const ws = new WebSocket(`${base}?since_seq=0`, { headers: { authorization: `Bearer ${secret}` } });
+    const ws = new WebSocket(`${base}?since_seq=0`, {
+      headers: { authorization: `Bearer ${secret}` },
+    });
     open.push(ws);
     const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)));
     expect(code).toBe(WS_CLOSE.resyncRequired);
@@ -289,7 +336,9 @@ describe('WebSocket /events', () => {
     const seqs = mdb.repos.events.list({ order: 'asc' }).map((e) => e.seq);
     // Retention deleted the first two: a client that saw only the first one missed the second.
     mdb.sqlite.prepare('DELETE FROM events WHERE seq <= ?').run(seqs[1]);
-    const ws = new WebSocket(`${base}?since_seq=${seqs[0]}`, { headers: { authorization: `Bearer ${secret}` } });
+    const ws = new WebSocket(`${base}?since_seq=${seqs[0]}`, {
+      headers: { authorization: `Bearer ${secret}` },
+    });
     open.push(ws);
     const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)));
     expect(code).toBe(WS_CLOSE.resyncRequired);

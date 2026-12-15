@@ -89,7 +89,17 @@ export interface RunListFilter {
 }
 
 export function runRepository({ db, newId, now }: RepoContext) {
+  // The events stream rechecks its run grant on every live delivery. Avoid loading the run's full JSON.
+  const subject = db
+    .select({ id: runs.id, project_id: runs.project_id, status: runs.status })
+    .from(runs)
+    .where(eq(runs.id, sql.placeholder('id')))
+    .prepare();
   return {
+    tokenSubject(id: string) {
+      return subject.get({ id });
+    },
+
     create(input: RunInput): RunRecord {
       return withStamps(
         db

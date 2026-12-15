@@ -5691,3 +5691,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   point to the common ancestor of the pushed branch and the target fetched from the recorded remote, when it
   descends from the session base. The agent can change its clone's tracking refs, so those cannot establish which
   changes came from upstream. An unavailable target leaves the original session comparison in place.
+- 2026-12-15 (VM-2011). **Event sockets lose access with their credential.** The master checks the original token
+  or session by ID before replay, before each matching live delivery and on the 30-second ping. A ping alone would
+  leave a window for post-revocation events. Read-only checks preserve session expiry and avoid storing a second
+  copy of the bearer or cookie secret. A dead credential closes the stream with code 4401.

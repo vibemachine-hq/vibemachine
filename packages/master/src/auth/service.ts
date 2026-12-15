@@ -271,6 +271,12 @@ export class AuthService {
     });
   }
 
+  /** Passive streams must not count as activity or extend a browser login. */
+  sessionActive(id: string): boolean {
+    const expiry = this.repos.sessions.expiresAt(id);
+    return expiry !== undefined && Date.parse(expiry) > this.now();
+  }
+
   /** Resolves a cookie secret to a live session (refreshing it), or undefined. */
   resolveSession(secret: string | undefined): SessionRecord | undefined {
     return this.checkSession(secret)?.session;

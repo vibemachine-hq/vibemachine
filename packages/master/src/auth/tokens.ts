@@ -100,14 +100,24 @@ export class TokenService {
     return n;
   }
 
+  /** Recheck a stream's original token without retaining its secret or updating last_used_at. */
+  active(id: string): boolean {
+    const token = this.repos.apiTokens.get(id);
+    return !!token && !!this.liveGrant(token, this.now());
+  }
+
+  private liveGrant(token: ApiToken, now: number): Grant | undefined {
+    if (token.expires_at && Date.parse(token.expires_at) <= now) return undefined;
+    return this.grantFor(token.scope);
+  }
+
   /** Resolves a bearer secret to its grant, or undefined if unknown, expired, or its run/project/node is gone. */
   resolve(secret: string | undefined): TokenGrant | undefined {
     if (!secret || !secret.startsWith(TOKEN_SECRET_PREFIX)) return undefined;
     const token = this.repos.apiTokens.findByHash(hashSecret(secret));
     if (!token) return undefined;
     const now = this.now();
-    if (token.expires_at && Date.parse(token.expires_at) <= now) return undefined;
-    const grant = this.grantFor(token.scope);
+    const grant = this.liveGrant(token, now);
     if (!grant) return undefined;
     if (!token.last_used_at || now - Date.parse(token.last_used_at) >= TOKEN_TOUCH_INTERVAL_MS) {
       this.repos.apiTokens.touch(token.id, new Date(now).toISOString());
@@ -126,7 +136,7 @@ export class TokenService {
         if (parsed.project === null) return { kind: 'controller', project: null };
         return this.repos.projects.get(parsed.project) ? { kind: 'controller', project: parsed.project } : undefined;
       case 'run': {
-        const run = this.repos.runs.get(parsed.run);
+        const run = this.repos.runs.tokenSubject(parsed.run);
         if (!run || TERMINAL_RUN_STATUSES.has(run.status)) return undefined;
         return { kind: 'run', run: run.id, project: run.project_id };
       }
