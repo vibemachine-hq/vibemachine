@@ -1,0 +1,841 @@
+[
+ {
+  "id": "G1",
+  "prio": 2,
+  "area": "Git / per-task merge on review",
+  "title": "Per-task merge on review merges the run branch tip, not the reviewed commit, on SSH remotes, own-credential remotes and Gitea/Forgejo",
+  "files": [
+   "git-generic-review-merges-tip.test.ts"
+  ],
+  "fail": "SSH remote: expected { status: 'fast_forward', \u2026 } to match { main_is_later: false } (main got the later commit); Gitea: expected [ 'head of vibem/run-\u2026' ] to deeply equal []",
+  "where": "packages/master/src/runs/merge.ts:1057 integrate() passes sha only when git.capabilities.mergeCommit or generic; app.ts:3140-3152 nodeMerge drops input.sha; git/ssh-merge.ts:25 SshMergeInput and shared node-protocol.ts:1704 NodeGitMergeMessage have no sha; merge.ts:1102 records task.merged.sha = item.sha anyway",
+  "impact": "Commits pushed after the reviewed one (the next task's partial work, e.g. pushed while the merge waited behind 503 merge_pending) land on merge_to unreviewed and untested, while task.merged records the older sha.",
+  "expected": "SPEC \u00a76.5 per-task merge: the master \"merges that commit into merge_to\" (its tip or an ancestor); DECISIONS VM-1405: hosts that merge only branch heads refuse when the head moved, never an untested commit.",
+  "fix": "For hosts without mergeCommit, compare the branch head with item.sha and do not merge when they differ (as pipelines/targets/git.ts:295 does); pass sha through SshMerger.merge and the node git.merge and merge that commit after an ancestry check.",
+  "dup": "vibem task similar: none open; no match in December bugs (VM-1405/VM-1451 unrelated).",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/merge.ts,packages/master/src/git/ssh-merge.ts,packages/master/src/app.ts,packages/shared/src/schemas/node-protocol.ts,packages/node/src/**"
+ },
+ {
+  "id": "G2",
+  "prio": 3,
+  "area": "Git / proxy push recording",
+  "title": "A proxy push the upstream refuses per ref (ng in report-status, HTTP 200) is audited ok and moves run.pushed to a sha the remote lacks",
+  "files": [
+   "git-proxy-push-ng-recorded-ok.test.ts"
+  ],
+  "fail": "expected { audit_ok: true, pushed: 'second (not on the remote)' } to deeply equal { audit_ok: false, pushed: 'first' }",
+  "where": "packages/master/src/git/read-proxy.ts:432 done(status === 200, \u2026) and :1125 servePush (report-status not parsed); runs/git-status.ts:131-141 recordProxyPush; app.ts:1427-1440 onPush publishes run.agent_push \"agent push ok\"",
+  "impact": "After a declining pre-receive hook / push protection / ruleset, the run's Branches card shows a sha the remote lacks as pushed, the event log says \"agent push ok\" and run_pushed chat follow-ups fire.",
+  "expected": "VM-944 and recordProxyPush doc: \"a push through the master's git proxy the upstream took\"; the card shows what the remote has.",
+  "fix": "Parse the upstream report-status (unpack ok, ok/ng per ref, side-band demuxed) before auditing; record only refs reported ok and audit ng as refused with git's reason.",
+  "dup": "none open; VM-1721 listed it as an unconfirmed suspicion (not filed).",
+  "evidence": "none live (all run.agent_push events since 12-11 are ok)",
+  "paths": "packages/master/src/git/read-proxy.ts,packages/master/src/runs/git-status.ts"
+ },
+ {
+  "id": "G3",
+  "prio": 2,
+  "area": "Git / review sync (CLI) and per-task merge",
+  "title": "Reviewing a task whose commit an earlier review of the same run already merged leaves it without a merged record: hidden from test runs and reopened by a failed run",
+  "files": [
+   "git-review-after-merged-head-unmerged.test.ts"
+  ],
+  "fail": "expected b_merged_record \"fb43\u2026\", b_skipped_by_test_runs null, b_after_failed_run \"review\"; received null, \"its run \u2026 is still running; its work is merged when the run ends\", \"ready\"",
+  "where": "packages/cli/src/review-sync.ts:119 syncRepo (if (!ahead) return nothing) and :229 reviewInRun (review(null): no integrate); consumers tasks/test-scope.ts:171 unmergedReview, tasks/release.ts:121 reopenUnmergedReview",
+  "impact": "Two tasks fixed by one commit (or a task needing no new commit): the second review records no merge although its work is on merge_to; test runs skip it until the run ends and a failed or lost run sends it back to ready, so merged work is redone.",
+  "expected": "SPEC \u00a76.5: \"a recorded or already contained sha answers up_to_date, so a repeated review is safe\"; tasks merged on review are test work at once; a failed run loses at most its current task.",
+  "fix": "When HEAD is already in origin/<merge_to> and is the pushed tip, still send integrate {repo, sha: HEAD} (the master answers up_to_date and records it); or record merged on a plain review when the pushed tip is contained in merge_to.",
+  "dup": "none open; VM-1721 unconfirmed suspicion (not filed); VM-653 (cancelled) is the merge-task case.",
+  "evidence": "none live",
+  "paths": "packages/cli/src/review-sync.ts,packages/master/src/api/tasks.ts,packages/master/src/runs/merge.ts"
+ },
+ {
+  "id": "G4",
+  "prio": 2,
+  "area": "Git / pipelines merge trigger and own-merge detection",
+  "title": "Per-task merges on review never fire a pipeline merge trigger (built-in repos) and are reported as outside pushes (webhook and polled repos)",
+  "files": [
+   "git-merge-trigger-misses-review-merges.test.ts",
+   "pipe-merge-trigger-per-task-merge.test.ts"
+  ],
+  "fail": "deploys: expected 1, received 0 (events task.merged, run.merged up_to_date, run.integrated); webhook/poll after a per-task merge: expected 1 to be +0 repo.pushed",
+  "where": "packages/master/src/pipelines/triggers.ts:151-157 realMerge drops the run-end run.merged (up_to_date after per-task merges); pipelines/service.ts:846-857 never listens to task.merged; git/ref-events.ts:22-37 ownMergeShas reads run.merged, config.synced, memory.exported but not task.merged",
+  "impact": "Under work cycle v2 \"deploy after merge\" pipelines on built-in repos stop deploying; on GitHub/Gitea webhook or polled repos each per-task merge counts as an outside repo.pushed (merge triggers fire per review as outside pushes).",
+  "expected": "SPEC \u00a717.45.3: merge fires when \"a repo's merge branch moved\", VibeMachine's own merges included and left out of repo.pushed; SPEC \u00a76.5 / VM-1603: \"deploy after merges\" still fires once per run.",
+  "fix": "Add task.merged shas to ownMergeShas and fire merge triggers on task.merged (or once per run on run.integrated when per-task merges moved merge_to).",
+  "dup": "none open; VM-1799 and VM-1273 (done) are different.",
+  "evidence": "live since 2026-12-14 12:00Z: 25 of 27 run.merged events are up_to_date (e.g. 01M9VKNKYVME0VDXB76ZD4D7KC, 01M9VKNCGQR6NVKFJ9847N3F9J), with 54 task.merged and 27 run.integrated; this project has no merge-triggered pipeline, so no deploy was missed here",
+  "paths": "packages/master/src/pipelines/**,packages/master/src/git/ref-events.ts"
+ },
+ {
+  "id": "G5",
+  "prio": 1,
+  "area": "Git / proxy push force check",
+  "title": "After a per-task fast-forward merge, the proxy refuses the run's normal fast-forward push as a force push: the run can never push again",
+  "files": [
+   "git-proxy-push-ff-after-review-merge.test.ts"
+  ],
+  "fail": "expected { code: 1, refused: true } to deeply equal { code: +0, refused: false }",
+  "where": "packages/master/src/git/receive-pack.ts:321-326 checkPush and :219 reaches(): the old tip is looked for only among the pushed commits, but the path new -> \u2026 -> old runs through merge_to commits the upstream already has",
+  "impact": "A run whose tip was fast-forward merged on review and that then fast-forwards to merge_to (git pull / merge origin/<merge_to> before its next commit, or review-sync with no own commit) is refused \"non-fast-forward: force pushes are not allowed\" on every later push, vibem task review and the node's post-run push included: the rest of the run's work cannot reach the remote.",
+  "expected": "DECISIONS 2026-12-06 (VM-806): the force check is exact for every normal push; only a real rewrite is refused.",
+  "fix": "When new does not reach old within the pack, also accept it when old is an ancestor of the pack's boundary commits the upstream has (merge-base --is-ancestor in the merge-scan mirror), or when old is contained in merge_to.",
+  "dup": "none open; VM-806 (done) introduced the check.",
+  "evidence": "none live",
+  "paths": "packages/master/src/git/receive-pack.ts,packages/master/src/git/read-proxy.ts"
+ },
+ {
+  "id": "G6",
+  "prio": 2,
+  "area": "Git / held run-end merge",
+  "title": "A held run-end merge (failed pre-merge gate or the owner's Decline) rejects the run's tasks already merged on review, so merged work is redone",
+  "files": [
+   "git-held-merge-rejects-merged-review-tasks.test.ts"
+  ],
+  "fail": "expected { a: 'ready', b: 'ready' } to deeply equal { a: 'review', b: 'ready' } (both the failed gate and the Decline test)",
+  "where": "packages/master/src/runs/merge.ts:808-824 settleGate (rejects every review/verified task: \"the work of run X was not merged\") and :875-878 afterHoldAnswer on Decline",
+  "impact": "A task whose work is already on merge_to is rejected to ready with a false message and another run redoes it.",
+  "expected": "SPEC \u00a76.5 \"After per-task merges\": tasks merged on review are test work at once; a failed run loses at most its current task (VM-1789 fixed the same in reopenUnmergedReview).",
+  "fix": "In both loops skip tasks with a merged record of this run (the release.ts:121 check) and word the note for the held repos only.",
+  "dup": "none open; same class as VM-1789 (done, other code path).",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/merge.ts"
+ },
+ {
+  "id": "G7",
+  "prio": 3,
+  "area": "Git / conflict branch cleanup",
+  "title": "Conflict branch cleanup asks the master's default git provider, not the project's own integration: stale merge tasks stay ready",
+  "files": [
+   "git-conflict-cleanup-wrong-provider.test.ts"
+  ],
+  "fail": "asked_default_host [\"deleteMergedBranch:p-workspace:vibem/run-\u2026->main\"], deleted_on_project_host [], merge_task \"ready\" (expected [branch], [], \"review\")",
+  "where": "packages/master/src/runs/merge.ts:1217 cleanupConflictBranches uses this.opts.git while merge() (:396) and integrate() (:959) use gitFor.forProject",
+  "impact": "For projects on their own git integration, merged conflict branches are never deleted and their stale merge tasks stay ready for a merge run; the default host is asked about another host's repo.",
+  "expected": "VM-195 (cleanup settles stale merge tasks: \"it goes to review for the test run \u2014 never to another merge run\"); task 411 / VM-1358 per-project providers.",
+  "fix": "Pass the provider merge() resolved, or use this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/merge.ts"
+ },
+ {
+  "id": "C1",
+  "prio": 1,
+  "area": "CLI review sync \u00d7 path guard (research/design work in dev runs)",
+  "title": "vibem task review in a dev run of research or design work merges the moved merge_to into the run branch, so the path guard refuses the run and nothing is merged",
+  "files": [
+   "cli-review-research-merge-trips-path-guard.test.ts"
+  ],
+  "fail": "expected [ \"workspace:packages/app/src/index.ts\" ] to deeply equal [] (the guard sees another task's file); control (merge_to did not move) passes",
+  "where": "packages/cli/src/commands/tasks.ts:535-541 reviewWithMerge checks only run.mode === \"dev\"; packages/cli/src/review-sync.ts:114-140 syncRepo merges origin/<merge_to>; packages/node/src/workspace.ts:1380-1382 changedPaths diffs against the session base (runs.ts:4472 postRun); packages/master/src/runs/dispatch.ts:797-813 pathGuard refuses",
+  "impact": "Every research/design dev run whose review comes after any other task merged (frequent with parallel dev runs and per-task merges) fails \"dev run of research work refused \u2026 not merged\"; the proposal stays on the run branch and the task sits in review; the same changed_paths also raise false run.lane_warning events.",
+  "expected": "DECISIONS 2026-12-13 (VM-1839): the path guard judges the whole run branch at its end; the review of that kind does not merge per task (skipped), the run end merges after the guard; SPEC \"Path guard and merge\".",
+  "fix": "Skip review-sync for research/design work in the CLI (expose the work kind on getRun), and/or let the node diff against the merge base with the current merge_to instead of the session base.",
+  "dup": "vibem task similar: none open; VM-223/VM-521/VM-1839 are done features.",
+  "evidence": "none live",
+  "paths": "packages/cli/src/review-sync.ts,packages/cli/src/commands/tasks.ts,packages/node/src/workspace.ts"
+ },
+ {
+  "id": "N1",
+  "prio": 2,
+  "area": "Node / run output loop (clone step markers)",
+  "title": "The node treats a clone marker anywhere in any output line as a clone step: transcript lines that quote it are dropped, and a final result quoting it hangs the run",
+  "files": [
+   "node-clone-marker-swallows-transcript.test.ts"
+  ],
+  "fail": "tool_result line kept: expected false to be true; final result ends the turn (stdin closed): expected false to be true; control without a marker passes",
+  "where": "packages/node/src/clone-plan.ts:89-91 parseCloneLine (line.indexOf(CLONE_MARKER)); CloneStepTracker.feed ~151-205; packages/node/src/runs.ts:3842 feeds every session line and skips channel.runEvent/tallyEvent/settleInput for a match",
+  "impact": "An agent that cats, greps or tests files containing the marker text (this repo's clone tests, run logs) loses those lines from the transcript and the run gets bogus workspace steps; a final result quoting it never closes stdin, so a Claude run hangs until its time limit and its result/usage/limit detection is skipped.",
+  "expected": "clone-plan.ts / runs.ts comments (VM-951): only the clone step's own marker lines, printed before the agent starts, leave the transcript.",
+  "fix": "Match the marker only at the start of a non-JSON line and stop feeding the tracker once the clone step finished or the agent's first stream event arrived.",
+  "dup": "none open; VM-1148 (done) unrelated.",
+  "evidence": "none live",
+  "paths": "packages/node/src/clone-plan.ts,packages/node/src/runs.ts"
+ },
+ {
+  "id": "C2",
+  "prio": 2,
+  "area": "CLI / HTTP client retries",
+  "title": "The CLI retries PATCH/PUT/DELETE writes without an idempotency key: a lost answer applies the write twice or reports a version conflict for its own write",
+  "files": [
+   "cli-patch-retry-applies-twice.test.ts"
+  ],
+  "fail": "task set --append-description: expected 'First part.\\n\\nSecond part.\\n\\nSecond\u2026' to be 'First part.\\n\\nSecond part.'; --if-version: exit 1 'version_conflict: stale version: expected 1, current is 2' although applied",
+  "where": "packages/cli/src/context.ts:82-83 RETRY_STATUSES {0,502,503,504}, RETRIES 2, retry at :304; packages/shared/src/client/core.ts:185 idempotency-key only for POST; packages/master/src/api/register.ts:444 idempotencyContext only for POST",
+  "impact": "After a 502/504 or socket reset, --append-description/--append-acc duplicate text, --if-version writes exit 1 on the run's own write, and other non-idempotent PATCH/PUT/DELETE calls run twice.",
+  "expected": "context.ts call() doc: the key is \"reused for the retries (network failures, 502\u2013504), so a retry never runs twice\"; SPEC \u00a717.2.",
+  "fix": "Send the key on every write and dedupe non-POST routes too, or do not auto-retry PATCH/PUT/DELETE on 0/502/504.",
+  "dup": "none open; VM-325 and VM-1772 (done) unrelated.",
+  "evidence": "none live",
+  "paths": "packages/cli/src/context.ts,packages/shared/src/client/**,packages/master/src/api/register.ts"
+ },
+ {
+  "id": "C3",
+  "prio": 2,
+  "area": "CLI / review sync on an empty remote",
+  "title": "vibem task review in a dev run fails when the remote has no merge_to branch yet (a new project's first run): the task never reaches review",
+  "files": [
+   "cli-review-empty-remote-fails.test.ts"
+  ],
+  "fail": "expected 'threw: git fetch origin main failed \u2026 fatal: couldn't find remote ref refs/heads/main' to be +0",
+  "where": "packages/cli/src/review-sync.ts:117 syncRepo runs git fetch origin +refs/heads/<merge_to> through must(), which throws on a missing remote ref; reviewInRun rejects and the command exits 1",
+  "impact": "The first task of a project with an empty remote (onboarding: first project, first run) cannot be reviewed with the documented command; every retry fails the same way unless the agent guesses --no-merge.",
+  "expected": "VM-69 / Repo.warnings remote_empty: \"the first run starts without history and its merge creates the branch\"; git/builtin.ts:382 \"the merge creates it at the head\".",
+  "fix": "Treat a missing remote merge_to as nothing to merge: push the run branch and review (integrate creates the branch, or review unmerged so the run-end merge creates it).",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/cli/src/review-sync.ts"
+ },
+ {
+  "id": "C4",
+  "prio": 3,
+  "area": "CLI / call-context header",
+  "title": "Inside a run a write with a long non-ASCII argument fails with HTTP 431: the call-context header exceeds the server's header limit",
+  "files": [
+   "cli-call-context-header-breaks-writes.test.ts"
+  ],
+  "fail": "expected 'error: http_431: Request Header Fields Too Large' not to match /431|header/i; controls (same note outside a run, short note in a run) pass",
+  "where": "packages/cli/src/context.ts:114-125 callContextHeader on every write in a run; packages/shared/src/api/call-context.ts:17,26 caps fields at 2000 characters, then URI-encodes the JSON (9 bytes per CJK character) past node's 16 KiB header limit",
+  "impact": "A run's task note, handoff, task add -d or memory add with about 1800+ CJK characters is refused before any route runs; the write is lost.",
+  "expected": "call-context.ts doc (VM-1767): the header is only context for an owner_action card and never makes a write fail.",
+  "fix": "Cap the header by encoded byte size (truncate fields by encoded length) or drop it when too large.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/cli/src/context.ts,packages/shared/src/api/call-context.ts"
+ },
+ {
+  "id": "C5",
+  "prio": 3,
+  "area": "CLI / approve-request --json",
+  "title": "vibem approve-request --json prints a plain \"approved by\" line after the JSON on stdout once the owner approves",
+  "files": [
+   "cli-approve-request-json-not-json.test.ts"
+  ],
+  "fail": "SyntaxError: Unexpected non-whitespace character after JSON at position 903 (line 45 column 1)",
+  "where": "packages/cli/src/commands/inbox.ts:194 waitForApproval uses ctx.out for the approved line (approve-request at :811)",
+  "impact": "Scripts and agents parsing --json fail right after the approval they waited for.",
+  "expected": "inbox.ts:183 doc: \"Progress goes to stderr so --json output stays the item\".",
+  "fix": "Print the approved line to stderr, as waitForAnswers does.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/cli/src/commands/inbox.ts"
+ },
+ {
+  "id": "R1",
+  "prio": 1,
+  "area": "Rights / controller session tokens",
+  "title": "A controller session stopped while its node is unreachable keeps a valid controller token for good",
+  "files": [
+   "rights-controller-token-survives-stop.test.ts"
+  ],
+  "fail": "expected 201 to be 401 (the stopped session's token still files a task)",
+  "where": "packages/master/src/runs/service.ts:1218 RunService.stop ends the run \"(node unreachable)\" without revoking tokens; packages/master/src/auth/tokens.ts:125 grantFor: the controller case never checks the run's status (the run case does); revokeRunTokens (:94) is called only from dispatcher paths",
+  "impact": "A project or global controller session stopped during a node partition leaves a controller:<project> / controller:global token without expiry: whoever holds it (the container on that node, a leaked env) keeps controller rights (create, cancel, steer work, start runs, answer questions).",
+  "expected": "tokens.ts revokeRunTokens doc: tokens of a run are deleted when the run ends or goes idle, the controller:<project> session token included; API.md: session token \"revoked when the session idles or ends\".",
+  "fix": "Revoke a run's tokens on every terminal transition (RunService.end), and let grantFor refuse a controller token named \"run <id>\" whose run is terminal or idle.",
+  "dup": "none open or done.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/service.ts,packages/master/src/auth/tokens.ts"
+ },
+ {
+  "id": "R2",
+  "prio": 2,
+  "area": "Rights / exclusive task claims",
+  "title": "Run actions outside checkClaim's lists skip the claim and checkout checks: a dev run blocks or parks a task another run holds (block, wait-owner, blocking inbox item) and a test run completes or rejects with done/reject what verify would refuse",
+  "files": [
+   "rights-run-blocks-task-another-run-holds.test.ts",
+   "rights-run-wait-owner-on-task-another-run-holds.test.ts",
+   "race-test-done-bypasses-verify-guards.test.ts",
+   "race-test-session-stale-own-task.test.ts (test \"the old session cannot reject the rework its checkout does not have\")"
+  ],
+  "fail": "block: expected { status: 200, task: 'blocked' } to deeply equal { status: 409, task: 'in_progress' }; holders expected [ '<holder>' ] got two; blocking inbox item: expected 'blocked' to be 'in_progress'; wait-owner: { status: 200, task: 'waiting' } instead of 409; test-run done: { status: 200 } instead of 409 holder / 409 not_in_checkout / 409 browser_check_missing; reject of rework not in checkout: 200 instead of 409 not_in_checkout",
+  "where": "packages/master/src/tasks/service.ts:2165 checkClaim (work actions start/review/release/handoff only, block passes); :2551 doAct claimForRun for any run action; :3074-3131 waitOwner never calls checkClaim then claims; packages/master/src/inbox/service.ts:603-607 InboxService.create blocks linked tasks as a controller actor; tasks/service.ts:2162 checkTestScope (not_in_checkout, VM-1962) runs for verify only; api/tasks.ts:319-331 browser evidence (VM-161) and checkVerificationReported (VM-1746) apply to verify only although done (review \u2192 done) has the same outcome",
+  "impact": "Any dev run can park a sibling run's task (blocked, or waiting with an owner check in the owner's inbox for work it does not own) and then holds it too: two holders, the real holder's work stalls. A second test session can close with done a task another session verifies; a session can mark done or reject work its checkout lacks (a reject costs an attempt); UI tasks close without a screenshot.",
+  "expected": "SPEC \u00a712.1: tasks.review = \"review / block own\"; inbox.create: \"an owner check only via tasks.wait_owner on its own task\"; DECISIONS 2026-12-14 (VM-1772): a task one active run holds is refused to the others with 409 taken_by_run. VM-333/VM-1772: a review task goes to one session; VM-1962: a session cannot verify a review that arrived after its checkout; API.md footnote 1 (VM-161, VM-1746 gates).",
+  "fix": "Run checkClaim for block and wait_owner before claiming; in InboxService.create apply the claim check with the run actor (or skip tasks another active run holds) instead of acting as a controller. Treat done like verify (claim, checkout, browser and verification gates) and reject like verify for the checkout check; add block to the work actions.",
+  "dup": "none open; VM-1772/1893/1895/1940/1960 (done) do not cover block or wait-owner; VM-1510 (backlog) is the data-layer claim CAS.",
+  "evidence": "none live",
+  "paths": "packages/master/src/tasks/service.ts,packages/master/src/inbox/service.ts"
+ },
+ {
+  "id": "R3",
+  "prio": 2,
+  "area": "Rights / permission enforcement on bulk task operations",
+  "title": "An owner's explicit deny of tasks.create or tasks.delete closes the single routes but not POST /tasks/bulk",
+  "files": [
+   "rights-bulk-ops-ignore-route-capability-deny.test.ts"
+  ],
+  "fail": "dev run denied tasks.create: expected { filed: true, tasks: ['Add a sitemap'] } to deeply equal { filed: false, tasks: [] }; project controller denied tasks.delete: expected { deleted: true } to deeply equal { deleted: false, task: 'Checkout page' } (the single routes answer 403 first)",
+  "where": "packages/master/src/tasks/service.ts:2982-2994 doBulk create calls this.create without tasks.create; :3007 delete calls doDelete (:2076) without tasks.delete; the capabilities live only in the route guard (packages/master/src/auth/permission-routes.ts:18,:27); bulkTasks needs only tasks.create_bulk (:19)",
+  "impact": "An owner who locks a role out of filing or deleting tasks is bypassed by any token of that role through the bulk route, destructive deletes by a project controller included (likely tasks.edit on bulk updates too, not tested).",
+  "expected": "DECISIONS 2026-12-07 (VM-880): bulk create ops are \"each checked by the same create path as a single create\"; SPEC \u00a712: an explicit deny closes what a role reaches by default.",
+  "fix": "Check the per-op capability inside TaskService (tasks.create in create, tasks.delete in delete, tasks.edit for edits), or let doBulk apply the single routes' capability map per op.",
+  "dup": "none open; VM-1118 (done) unrelated.",
+  "evidence": "none live",
+  "paths": "packages/master/src/tasks/service.ts,packages/master/src/auth/**"
+ },
+ {
+  "id": "R4",
+  "prio": 1,
+  "area": "Rights / events WebSocket",
+  "title": "The events WebSocket keeps streaming after its token is revoked or its run ended",
+  "files": [
+   "rights-revoked-token-keeps-event-stream.test.ts"
+  ],
+  "fail": "expected [ 'task.created' ] to not include 'task.created' (owner token revoked; REST with it already answers 401); same after the run whose token opened the socket ended",
+  "where": "packages/master/src/events/ws.ts:134 resolves the token once at the upgrade (preValidation \u2192 subscriptionFor); :159 bus.subscribe sends every later event without re-checking; nothing closes sockets on token.revoked, auth.session_revoked/sessions_revoked or a run end",
+  "impact": "A leaked owner API token revoked by the owner keeps the live event stream of every project (tasks, inbox items with context and answers, run events) until the holder disconnects; run and project tokens keep their project's stream after the run ended; browser sessions signed out elsewhere very likely too (same path, not tested).",
+  "expected": "API.md DELETE /tokens/:id (revoke); tokens.ts resolve: undefined once revoked or its run is gone; SPEC \u00a711 \"Password change and sessions\": other sessions are signed out.",
+  "fix": "Keep sockets by token, session and run id and close them (e.g. 4401) on token deletion, session revocation and run end; or re-resolve the credential on the 30 s ping and terminate when gone.",
+  "dup": "none open or done; VM-1284 (done) is the per-run read filter of /events.",
+  "evidence": "none live",
+  "paths": "packages/master/src/events/ws.ts,packages/master/src/auth/**"
+ },
+ {
+  "id": "S1",
+  "prio": 1,
+  "area": "Restart / run-end merge",
+  "title": "A master restart before the run-end merge runs loses the merge for good, and test runs then treat the run's tasks as merged",
+  "files": [
+   "restart-run-end-merge-lost.test.ts"
+  ],
+  "fail": "expected { merged: [], outcomes: [] } to deeply equal { merged: [ 'vibem/run-\u2026' ], outcomes: [ 'run.merged' ] }; control (the restarted master merges the run when asked) passes",
+  "where": "packages/master/src/runs/dispatch.ts:787 onExit ends the run then :852 mergeEnded \u2192 void merges.afterRun(run); packages/master/src/runs/merge.ts:306 queue (in-memory Map), :336 afterRun, :352 enqueue; dispatch.ts:690 ignores a resent exit of an ended run; app.ts ~2875-2889 recovers queued runs but no pending merges",
+  "impact": "Any master restart (self-update, deploy, OOM, crash) between run.exit and the merge: the run stays succeeded with branches and commits but is never merged, and test runs verify tasks whose code is not on merge_to. Same in-memory path (code read): the owner's Merge on a held merge, a gate settled through the API, \"Allow this once\" after a secret-scan block.",
+  "expected": "SPEC \u00a76.5 / merge.ts header (task 52): after a run ended with work, every project repo with commits on the pushed run branch is merged into its merge_to.",
+  "fix": "Persist the merge intent with runs.end and before every enqueue (e.g. stamps.merge_pending), clear it on the outcome event, and re-enqueue pending merges at startup (a repeated merge answers up_to_date).",
+  "dup": "none open; VM-1277/1801/1803 (done) are different.",
+  "evidence": "none live: every ended run since 2026-12-13 has a merge event; no work run ended inside the 3 master version changes since then",
+  "paths": "packages/master/src/runs/merge.ts,packages/master/src/runs/dispatch.ts,packages/master/src/app.ts"
+ },
+ {
+  "id": "S2",
+  "prio": 1,
+  "area": "Restart / git proxy grants and run git credentials",
+  "title": "A master restart drops every active run's git grants: the proxy answers 401 to run and node tokens, and a run re-adopted after the restart gets no git credentials",
+  "files": [
+   "restart-git-grants-lost.test.ts"
+  ],
+  "fail": "re-adopted run env: expected VIBEM_GIT_USER/ORIGIN/PUSH_TOKEN, got only VIBEM_NODE/PROJECT/RUN_ID; node token of an SSH repo: expected 401 not to be 401; run's own push (vibem task review): expected 401 not to be 401",
+  "where": "packages/master/src/git/read-proxy.ts:132 grants = new Map (issue :141, issueNode :164, access :190, 401 at :323); app.ts:1375 new GitReadProxy per process; packages/master/src/runs/dispatch.ts:249 gitEnv = new Map filled only by issueGitCredentials (:1018-1038); sessionEnv adopt branch (:966-978) spreads the empty gitEnv; node runs.ts adoption (~3194-3215), postRun (4444-4508), sshProxy (598-620)",
+  "impact": "Every run active during a master restart: agent pushes and vibem task review fail with 401 for the rest of the run (tasks cannot reach review or the per-task merge); for SSH and GitHub App repos the node's post-run push through the node proxy token fails and the node deletes the session dir (work lost, tasks redone); a re-adopted run (node update after a master update) has no push credentials at all.",
+  "expected": "SPEC \u00a74.2: the node token outlives the run's own tokens for post-run git and salvage (6 h); DECISIONS VM-804: the proxy token lives as long as the run; SPEC \u00a76.1 step 4: a re-adopted run gets the run's env and finishes as usual (post-run git).",
+  "fix": "Store proxy grants (hashed) in the DB with run, project, push branch and expiry; when sessionEnv({adopt}) finds no gitEnv, rebuild it (issueRepoTokens with the run's deterministic names plus readProxyEnv, as RunSalvage.adopt does) or re-issue on node reconnect.",
+  "dup": "none open; VM-1515 (backlog, HA failover design) and the VM-1066 inventory note the memory-only state without a bug task.",
+  "evidence": "7 live re-adoptions on 2026-12-14 (e.g. runs 01M9T24CH2RG35RW7QG1NYY8FM, 01M9SBZP94EWVQ8K2PFEF7JE91) kept their git env only because the master had not restarted; their env used VIBEM_GIT_NODE_PROXY_REPOS",
+  "paths": "packages/master/src/git/read-proxy.ts,packages/master/src/runs/dispatch.ts,packages/master/src/app.ts,packages/master/src/db/**"
+ },
+ {
+  "id": "S3",
+  "prio": 2,
+  "area": "Restart / stop while the node is disconnected",
+  "title": "A stop that falls due while the node is only momentarily disconnected ends the run \"stopped (node unreachable)\" and drops what the node pushes on reconnect",
+  "files": [
+   "restart-stop-while-node-away-loses-merge.test.ts"
+  ],
+  "fail": "expected { merged: [], branches: {} } to deeply equal { branches: { workspace: 'vibem/run-\u2026' }, merged: [ 'vibem/run-\u2026' ] }",
+  "where": "packages/master/src/runs/service.ts:1218 stop(): if (!delivered) end(\u2026, \"stopped\", \"(node unreachable)\"), reached from finishSoftStops (~1515-1580) on the 30 s tick; NodeService.request rejects at once when not connected; dispatch.ts:897-910 onNodeSessions kills the live session; dispatch.ts:690 onExit drops its exit, so no merge",
+  "impact": "A soft stop (budget, guard, controller, pipeline) due while the node agent restarts for an update, or on the first tick after a master restart before the node reconnected: the run ends stopped, its tasks are released and redone, its pushed branch is never merged; if the node agent restarted, adopt and salvage are refused and the node deletes the committed work.",
+  "expected": "SPEC \u00a717.19 soft stops: checked every 30 s so a master restart keeps the deadline; the node interrupts the run, pushes what was committed and reports the exit, and the run merges as usual with the stop's reason.",
+  "fix": "While the node is only disconnected (not past the unreachable grace) keep the run running with the stop pending and deliver it from onNodeSessions; or accept and merge a late exit of a run ended \"(node unreachable)\"; at least end it lost so salvage keeps the work.",
+  "dup": "none open.",
+  "evidence": "none live (39 stopped runs since 2026-12-01, none \"node unreachable\")",
+  "paths": "packages/master/src/runs/service.ts,packages/master/src/runs/dispatch.ts"
+ },
+ {
+  "id": "S4",
+  "prio": 3,
+  "area": "Restart / salvage tokens",
+  "title": "Salvage provider tokens are never revoked when the master restarted between issuing them and run.salvaged",
+  "files": [
+   "restart-salvage-token-not-revoked.test.ts"
+  ],
+  "fail": "expected [ Array(1) ] to include 'revoke alpha vibem-run-\u2026-salvage'",
+  "where": "packages/master/src/runs/salvage.ts:64 pending (in-memory Map); adopt (:84-110) issues vibem-run-<id>-salvage; onSalvaged (:129-141) revokes only through pending.get",
+  "impact": "A write-capable machine-account token for the project's repos stays valid at the git provider (no expiry by default).",
+  "expected": "API.md run.salvaged and SPEC \u00a73.3 (VM-155): on run.salvaged the master revokes the tokens.",
+  "fix": "When pending has no entry, derive the slug and salvageTokenName(run.id) from the run row, as endGit does for a run's own tokens after a restart.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/salvage.ts"
+ },
+ {
+  "id": "P1",
+  "prio": 1,
+  "area": "Pipelines / ci trigger and CI trust",
+  "title": "A pipeline ci trigger fires on a fork pull request's CI run and its node steps check out and run the fork's commit with the pipeline's env and secrets",
+  "files": [
+   "pipe-ci-trigger-fork-run.test.ts"
+  ],
+  "fail": "expected { started: 1, checkouts: [ { commits: { app: \"aaaa\u2026\" } } ] } to deeply equal { started: +0, checkouts: [] }",
+  "where": "packages/master/src/pipelines/service.ts:864 triggerMatches (ci: workflow name, branch name, conclusion only); git/ci-workflow-runs.ts:76 workflowRunOf and :146 fromWebhook keep no event/head repo/fork flag (github.ts:758 poll the same); webhooks/git.ts:528 records workflow_run without trust; git/ci-trust.ts:33 ciRunTrust exists (used for CI failure intake) but not here; pipelines/targets/node.ts:72 stepCheckout checks out trigger.sha",
+  "impact": "Anyone who can open a pull request from a fork with a branch named like the trigger branch and a workflow of the trigger's name starts e.g. \"deploy when CI on main is green\": the node step runs the fork's code with the pipeline's secrets and targets. ci: chat follow-ups fire on such runs too (code read).",
+  "expected": "SPEC \u00a76.5 \"Trusted CI output\" (VM-1538): fork pull request runs and pull_request*/workflow_run runs stay untrusted; SPEC \u00a717.45.3: VIBEM_TRIGGER_REF/_SHA are the run's branch and commit of this repo.",
+  "fix": "Carry event and head repo (fork flag) into WorkflowRunInfo from webhook and poll; let ci triggers and ci: follow-ups match only runs ciRunTrust judges trusted (at least non-fork runs).",
+  "dup": "none open; VM-1538/VM-1845 (done) are the features.",
+  "evidence": "none live",
+  "paths": "packages/master/src/pipelines/**,packages/master/src/git/ci-workflow-runs.ts,packages/master/src/git/github.ts,packages/master/src/webhooks/git.ts"
+ },
+ {
+  "id": "P2",
+  "prio": 2,
+  "area": "Pipelines / approval cards",
+  "title": "Resolving a pipeline approval card without an answer leaves the run waiting_approval for ever; with concurrency skip every later run is skipped",
+  "files": [
+   "pipe-approval-card-dismissed.test.ts"
+  ],
+  "fail": "first \"waiting_approval\" (expected \"rejected\"), second \"skipped: run \u2026 of careful is waiting_approval (concurrency skip)\" (expected waiting_approval)",
+  "where": "packages/master/src/app.ts:5068 only inbox.answered calls pipelineRuns.decide; inbox/service.ts:1362 resolve() accepts the card and emits only inbox.resolved; pipelines/executor.ts:59 ACTIVE includes waiting_approval and start() :449 counts it",
+  "impact": "After a Resolve (owner, controller, bulk) there is no card left; skip pipelines never run again, queue pipelines wait behind the stuck run until someone cancels it through the API.",
+  "expected": "SPEC \u00a717.45.4: approved \u2192 it runs, anything else \u2192 rejected (VM-1270 fixed the same class for confirmations).",
+  "fix": "Treat a resolved or expired pipeline-run:<id> approval card as decide(runId, false), or refuse to resolve such cards without an answer.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/app.ts,packages/master/src/inbox/service.ts,packages/master/src/pipelines/executor.ts"
+ },
+ {
+  "id": "P3",
+  "prio": 2,
+  "area": "Follow-ups / controller delivery",
+  "title": "A fired follow-up's message to the project controller is lost when delivery fails (session queued or starting, start refused): the follow-up shows fired/answered and nothing retries",
+  "files": [
+   "pipe-followup-controller-starting-lost.test.ts",
+   "pipe-chat-followup-controller-starting-lost.test.ts"
+  ],
+  "fail": "run follow-up: { status: \"fired\", kept: false, logged: [\"the controller session is queued; send the message once it runs\"] }; chat follow-up: reached false, state \"answered\", logged [\"no nodes have joined this master\"]",
+  "where": "packages/master/src/tasks/followups.ts:370-376 fire(): void sendController(\u2026).catch(onError) after settling fired; runs/chat-requests.ts:974 checkFollowUp marks answered then deliver, a failure only logs; the 409 controller_starting comes from runs/service.ts:2959-2962 controllerSayNow",
+  "impact": "A condition that comes true while the controller session is queued/starting (or cannot start) never reaches the controller although the follow-up and its chat card say fired: silent lost work.",
+  "expected": "SPEC \u00a74.3: the project controller gets a message (held for its usage limit like any) to do it; VM-1002: the master delivers the instruction; API.md: 409 controller_starting means send again once it runs.",
+  "fix": "On controller_starting or a refused start hold the text like holdForLimit (controllerPending), or keep the follow-up waiting and retry on the next sweep; guard double delivery with a delivered mark.",
+  "dup": "none open; VM-1792/1793/1298 (done) differ.",
+  "evidence": "none live",
+  "paths": "packages/master/src/tasks/followups.ts,packages/master/src/runs/chat-requests.ts,packages/master/src/runs/service.ts"
+ },
+ {
+  "id": "P4",
+  "prio": 2,
+  "area": "Runbooks and schedules / pause",
+  "title": "A scheduled (or device-triggered) runbook starts its session in a paused project, while the project's start_run schedule is refused",
+  "files": [
+   "pipe-scheduled-runbook-ignores-pause.test.ts"
+  ],
+  "fail": "expected error /project_paused|is paused/, got \"no nodes have joined this master\" (passed the pause check; the start_run action gets \"project shop is paused\")",
+  "where": "packages/master/src/runs/service.ts:699 start(): pause check only when !interactive && automaticStart(actor); runbook chats are interactive; schedules/service.ts:391 runbook action \u2192 runbooks/service.ts:173 run \u2192 startChat; runbook:<id> actors (device triggers) are not in automaticStart (:375)",
+  "impact": "Pausing a project does not stop its scheduled or device-triggered runbooks: they start sessions that spend provider limits and act on devices.",
+  "expected": "SPEC \u00a73 (VM-939): paused stops the automatic starts \u2014 scheduler, OOM retries, schedules and automations get 409 project_paused.",
+  "fix": "Apply the pause check to automatic actors on interactive starts too and count runbook: as automatic.",
+  "dup": "none open; VM-939 (done) is the feature.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/service.ts,packages/master/src/runbooks/**,packages/master/src/schedules/**"
+ },
+ {
+  "id": "P5",
+  "prio": 2,
+  "area": "Pipelines / task trigger",
+  "title": "The pipeline task trigger's milestone filter is never checked: the pipeline starts for tasks of any milestone",
+  "files": [
+   "pipe-task-trigger-milestone-ignored.test.ts"
+  ],
+  "fail": "expected { m1: 1, none: 1, m2: 1 } to deeply equal { m1: +0, none: +0, m2: 1 }",
+  "where": "packages/master/src/pipelines/service.ts:833-843 triggerMatches task case checks to, task_type, labels, never milestone (schema packages/shared/src/schemas/pipeline.ts:470, editor PipelineEditor.tsx:584 offer it)",
+  "impact": "Release or deploy pipelines scoped to a milestone run for every task that reaches the status.",
+  "expected": "SPEC \u00a717.45.3: task {to, labels?, type?, milestone?}.",
+  "fix": "Resolve the trigger milestone (key, title or id) and compare with task.milestone_id, like the milestone_done case.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/pipelines/service.ts"
+ },
+ {
+  "id": "T1",
+  "prio": 1,
+  "area": "Task claims / parallel runs",
+  "title": "A run's task_ids entry counts as a live claim after it was steered off or before it started the task: it can next/start/review (merging its old branch)/hand off/release a task another run holds",
+  "files": [
+   "race-stale-claim.test.ts",
+   "race-stale-claim-integrate.test.ts",
+   "race-run-start-for-held-task.test.ts",
+   "race-test-session-stale-own-task.test.ts",
+   "race-stale-run-end-reopens-merged.test.ts"
+  ],
+  "fail": "start/review/handoff of a task another run holds: 200 instead of 409 taken_by_run; integrate review by the steered-off run merges its old branch ({ merged_by: <old run>, task: review } instead of 409); run started for a held task gets it as own; stale test session is handed rework not in its checkout; failed old run reopens the merged rework",
+  "where": "packages/master/src/tasks/service.ts:2163 checkClaim (run.task_ids.includes \u2192 return); :644 select own-task loop; :2129-2131 idempotent start; :2550-2551 doAct adds to task_ids, only the run's own release removes; api/tasks.ts:367 review route; tasks/test-scope.ts:237 claimedByOtherTests; tasks/release.ts:151 heldElsewhere (releaseRunTasks, reopenUnmergedReview, reconcileOrphanTasks); runs/salvage.ts:164,:330-339; runs/service.ts:731-732 start with body.task; runs/dispatch.ts:1752-1755 startNow",
+  "impact": "Steered-off runs (rejected, owner release) act on a task another run reworks: wrong merges of old branches, two runs on one task, a test session looping on rework not in its checkout, run-end cleanup of a stale lister reopening merged rework.",
+  "expected": "VM-1772/VM-1893/VM-1895 exclusive claims; checkClaim comment: a steered-off run may not come back; API.md tasks/next (VM-655): a rejected task is ready dev work, not its own; SPEC \u00a74.3 a holder is never orphaned; VM-1789.",
+  "fix": "One \"current holder\" notion: listing counts only while no other active run took the task since (or prune task_ids on steer-off, reject, owner release, status change, take-over); use it in select, idempotent start, claimedByOtherTests, heldElsewhere, reopenUnmergedReview, salvage, runs.start {task} (409 taken_by_run), dispatch.",
+  "dup": "none open; VM-1940/1772/1893/1895/655/1789 (done) are related.",
+  "evidence": "none live",
+  "paths": "packages/master/src/tasks/**,packages/master/src/runs/service.ts,packages/master/src/runs/dispatch.ts,packages/master/src/runs/salvage.ts,packages/master/src/api/tasks.ts"
+ },
+ {
+  "id": "T2",
+  "prio": 2,
+  "area": "Runs / OOM retry",
+  "title": "The OOM retry takes the killed run's first task that is not done or cancelled, which can be a task it already reviewed and merged, not the task it was killed on",
+  "files": [
+   "race-oom-retry-wrong-task.test.ts"
+  ],
+  "fail": "retry task [ <T1 review> ] instead of [ <T2 in_progress> ]; test sessions told \"ALP-1 is not merged yet: its run <retry> is still queued\"; a failed retry sends T1 to ready",
+  "where": "packages/master/src/runs/service.ts:3674-3679 startOomRetry (open = first task not done/cancelled); knock-on tasks/test-scope.ts:147 unmergedReview, tasks/release.ts:103 reopenUnmergedReview",
+  "impact": "The retry does not continue the killed task, hides merged-on-review work from every test session while queued/running, and a failed retry reopens that merged task (work redone).",
+  "expected": "SPEC \u00a74.7.1 (VM-322): the retry runs again with its first open task (salvage.ts:25 OPEN excludes review); VM-1603/1605; VM-1789.",
+  "fix": "Dev/merge retries pick the ready/in_progress task at kill time, test retries a review task; never list a task the killed run merged per task.",
+  "dup": "none open; VM-1274/1275 concern the reservation.",
+  "evidence": "none live (no run.oom_retry since 12-01)",
+  "paths": "packages/master/src/runs/service.ts"
+ },
+ {
+  "id": "T3",
+  "prio": 2,
+  "area": "Task actions / steering holders",
+  "title": "The owner's or a controller's cancel, block and reopen of a task a running run holds do not steer the run off it (only release and status edits do)",
+  "files": [
+   "race-owner-action-no-steer.test.ts"
+  ],
+  "fail": "cancel/block/reopen: steered [] (expected [<run>]); reference test (status edit steers) passes",
+  "where": "packages/master/src/tasks/service.ts:2575-2585 steerHolders only for release by owner/controller; status edits steer at :2045",
+  "impact": "The run keeps spending on a cancelled or blocked task and its review fails; after a reopen another run gets the task while the old holder works on (with T1 both act on it).",
+  "expected": "SPEC \u00a74.3 (VM-344): a run holding the task is never orphaned: a running one is steered off; API.md footnote 1.",
+  "fix": "Call steerHolders for every status-changing owner/controller action.",
+  "dup": "none open; VM-344 (done).",
+  "evidence": "none live",
+  "paths": "packages/master/src/tasks/service.ts"
+ },
+ {
+  "id": "T4",
+  "prio": 3,
+  "area": "Scheduler / device-task starts",
+  "title": "The scheduler's device/GPU task question skips the parallel overlap guard in projects without lanes",
+  "files": [
+   "race-device-task-skips-overlap.test.ts"
+  ],
+  "fail": "expected 'P-2' not to be 'P-2' (the same question with {lane: null} answers P-3)",
+  "where": "packages/master/src/app.ts:3233-3237 deviceTask asks next(project, \"dev\", {}) when lane is undefined; scheduler/service.ts:610-613 withDeviceTask; tasks/service.ts:721-726 applies the guard only for context.lane === null",
+  "impact": "A device task overlapping another run's in-progress task gets its own dev run beside it: conflicts and duplicate work.",
+  "expected": "VM-1644 (tasks/service.ts:719-720 comment): the main-stream question skips tasks linked to or overlapping a task in progress in another run.",
+  "fix": "Pass {lane: null} for main-stream starts in projects without lanes (deviceTask, withDeviceTask).",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/app.ts,packages/master/src/scheduler/service.ts"
+ },
+ {
+  "id": "M1",
+  "prio": 1,
+  "area": "Config history revert (regression of VM-603)",
+  "title": "History revert/undo of a config layer skips the PATCH /config rules: pre-VM-1929 danger switches come back as presets without the password, explicit denies and the dangerous-grant confirmation are bypassed, audits and {layer, paths} are missing",
+  "files": [
+   "migr-revert-old-danger-switch.test.ts",
+   "migr-revert-skips-grant-checks.test.ts",
+   "migr-revert-ignores-explicit-deny.test.ts",
+   "migr-revert-event-no-paths.test.ts"
+  ],
+  "fail": "revert to controllers.allow_approvals/allow_all answers 200 and the next sweep turns on the preset; nodes.host_exec grant restored without 409 dangerous_grant or permissions.changed; full_access on without project.full_access audit; global controller denied config.write_security reverts network to full (200, expected 403); config.changed data { reverted: true } without layer/paths",
+  "where": "packages/master/src/history/service.ts:255 apply(): config case :334-353 writer from {owner, globalController}, raw repos.config.put, event {reverted:true}; project case :290-318 raw projects.update; config/service.ts:480 checkConfigLayerWrite \u2192 :439 checkDangerPatch checks only danger_mode*/permissions_presets since VM-1929 (719aab6f); PATCH path (patchGlobal :634, patchProject :860) migrates via deprecatedKeys, confirms dangerous grants, audits; api/config.ts:23-46 writer from explicit permissions; config/danger-migration.ts:22 startup sweep turns stored controllers.allow_* into a 7-day preset",
+  "impact": "(a) A revert to a pre-VM-1929 version turns allow_all/allow_approvals on at the next start without the password or danger audit; (b) the global controller bypasses an explicit deny via revert/undo; (c) dangerous grants and full_access return without confirmation or audit; (d) update check, tools preinstall, package sync, budget holds and limit drift miss reverted values.",
+  "expected": "DECISIONS 2026-12-03 (VM-603): a history revert of config follows PATCH /config and never turns a danger switch on; SPEC \u00a717.18; SPEC \u00a712 / VM-900 / VM-898; decision 67; API.md PATCH /config event {layer, paths}.",
+  "fix": "Route revert/undo of config and project.config_overrides through one ConfigService replace-layer method doing what PATCH does (migrate, same writer, owner-only/danger/dangerous-grant checks with a confirm flag, audits, {layer, paths, reverted}); minimal: checkDangerPatch treats any old switch key turning truthy as a switch going on.",
+  "dup": "none open; regression of VM-603 (done, P0) through VM-1929.",
+  "evidence": "none live",
+  "paths": "packages/master/src/history/service.ts,packages/master/src/config/**"
+ },
+ {
+  "id": "M2",
+  "prio": 2,
+  "area": "Danger presets in project import, templates and the settings archive",
+  "title": "Danger presets travel through project import, save-as-template and the settings archive (VM-1929 presets are a marker plus allow keys, which these copy paths keep)",
+  "files": [
+   "migr-import-danger-preset.test.ts",
+   "migr-template-preset.test.ts",
+   "migr-settings-archive-preset-keys.test.ts"
+  ],
+  "fail": "imported project layer has permissions_presets.allow_all (archive taken during a preset, or pre-VM-1929 controllers.allow_all \u2192 preset at the next start); template carries the preset and its whole config is skipped on apply (new project {}); settings archive import drops the whole config (\"grants dangerous permissions\")",
+  "where": "packages/master/src/projects/import.ts:932 verbatim config_overrides (new project), :386-389/:911-916 deepMerge (existing); projects/template-service.ts:37 NOT_COPIED lacks permissions_presets and preset keys (:224 save, :347 apply via patchProject \u2192 403); config/settings-archive.ts:358 withoutDanger keeps permissions/permissions_until of the preset (:99 export, :128 import, :256 patchGlobal)",
+  "impact": "An imported project gets an active preset without the password; a template saved during a preset silently drops its whole config on every later use; a settings archive taken during a global preset loses its config part on import.",
+  "expected": "SPEC \u00a717.14 / DECISIONS: saving never copies danger switches; SPEC \u00a717.16.1: danger switches never travel, they go on only with the password; SPEC \u00a710.",
+  "fix": "One shared withoutDangerKeys(layer) (presets, old switches with _until, danger_mode*, the preset-owned keys via syncPresetKeys) used by project export/import, template save/apply and the settings archive, with notes on what was dropped.",
+  "dup": "none open; VM-789 (done) differs.",
+  "evidence": "none live",
+  "paths": "packages/master/src/projects/**,packages/master/src/config/settings-archive.ts"
+ },
+ {
+  "id": "M3",
+  "prio": 2,
+  "area": "Config migration (VM-1840 side modes)",
+  "title": "The side-mode migration writes the built-in model rules into a project layer, so the owner's global model_policy.rules stop applying to that project",
+  "files": [
+   "migr-side-mode-rules-override-global.test.ts"
+  ],
+  "fail": "read path: expected rules to include \"ui work: more effort\" (global rule); sweep stores [research rule, \u20264 built-in rules] in the project layer",
+  "where": "packages/shared/src/config/merge.ts:1203 migrateSideModes, :1331 rules = [...newRules, ...(rules ?? DEFAULT_CONFIG.model_policy.rules)]; master config/migrate.ts sweepConfigLayers stores it",
+  "impact": "A project whose layer had modes.research|design.model/effort and no rules silently and permanently stops using the global model rules (model and effort of every dev run change).",
+  "expected": "merge.ts migrateConfigLayer doc and migrate.ts (VM-1601): each layer is read on its own so inheritance keeps its meaning; nothing is silently reinterpreted.",
+  "fix": "For a non-global layer map the old model into that layer's models.research|design.<provider> row (VM-1957) instead of a rule; never seed DEFAULT_CONFIG rules into a non-global layer.",
+  "dup": "none open.",
+  "evidence": "live project layer has no model_policy.rules (not affected)",
+  "paths": "packages/shared/src/config/merge.ts,packages/master/src/config/migrate.ts"
+ },
+ {
+  "id": "M4",
+  "prio": 2,
+  "area": "Project and settings import of older archives",
+  "title": "Imports do not migrate an older archive's config: pre-VM-1735 run instructions are lost and old keys lose to the project's new keys although the dry run lists them",
+  "files": [
+   "migr-import-old-rule-extras.test.ts",
+   "migr-import-into-old-keys-lose.test.ts"
+  ],
+  "fail": "project import stores prompt_builder.dev.extra, rules.dev undefined; settings import reports prompt_builder.extra applied, global rules undefined; import into a project keeps workflow.mode direct over the archived parallel.dev_runs 3 (dry run listed it)",
+  "where": "packages/master/src/projects/import.ts:932 stores the archived config verbatim; :386-389 deepMerge and the dry-run diff on raw old keys; config/settings-archive.ts:256 \u2192 config/service.ts:634 deprecatedKeys drops prompt_builder.extra without creating rules (template apply converts: template-service.ts:327 splitRuleExtras)",
+  "impact": "Run instructions silently lost after importing a project or settings archive from before VM-1735; import into an existing project keeps the project's workflow.* over the archive's parallel.* while the dry run says otherwise.",
+  "expected": "SPEC \u00a717.16: the archive wins per key; older archives are supported (VM-1545); template-service.ts:327: pre-VM-1735 instructions become the project's rules.",
+  "fix": "Normalize the archived config on every import path: migrateConfigLayer before merge and diff, splitRuleExtras \u2192 putRules, conversions in the notes.",
+  "dup": "none open; VM-1545 (done) differs.",
+  "evidence": "none live",
+  "paths": "packages/master/src/projects/import.ts,packages/master/src/config/settings-archive.ts"
+ },
+ {
+  "id": "L1",
+  "prio": 2,
+  "area": "Kept sessions / resume checks",
+  "title": "A run kept on a usage limit is resumed without the start checks: a run pinned to an account without fallback moves to another account, and a kept run resumes during a daily budget hold",
+  "files": [
+   "limits-kept-session-ignores-account-pin.test.ts",
+   "limits-kept-session-resumes-in-budget-hold.test.ts"
+  ],
+  "fail": "pinned run resumed on claude-a (expected no resume); kept session resumed during the budget hold (expected none); control (unpinned run moves) passes",
+  "where": "packages/master/src/app.ts:3985 LimitedSessions another = accounts.select without the pin; runs/limit-resume.ts:94,106 tick; runs/service.ts:3250 resumeLimited without budgetHold; usage/budget.ts:249 the hold stops only active runs",
+  "impact": "Pinned runs continue on another account (other quota and model) at every limit; kept runs spend past the daily/cluster budget cap.",
+  "expected": "SPEC run profiles (VM-1910/1911): without allow_fallback the run does not fall back; SPEC \u00a76.4 budget hold: active runs stop, scheduler skips, a start gets 409; VM-1803.",
+  "fix": "Run the start's checks before a resume: pass stamps.account_pin unless the profile allows fallback (else wait), and do not resume while budgetHold(project) is set.",
+  "dup": "none open; VM-1803/1804 (done) related.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/limit-resume.ts,packages/master/src/app.ts,packages/master/src/runs/service.ts"
+ },
+ {
+  "id": "L2",
+  "prio": 2,
+  "area": "Kept sessions / 36 h end",
+  "title": "The 36 h end of a kept session is not enforced: every master restart restarts the clock, and a session whose resume keeps failing is retried every 5 min for ever",
+  "files": [
+   "limits-kept-session-36h-reset-by-restart.test.ts",
+   "restart-limit-kept-expiry-restarts.test.ts",
+   "limits-kept-session-failing-resume-never-ends.test.ts"
+  ],
+  "fail": "kept 60 h across two restarts and never ended: expected [] to deeply equal [ \"r1\" ]; 481 failed resumes over 40 h, never ended",
+  "where": "packages/master/src/runs/limit-resume.ts:65,:85 since (in memory, from the first tick of this process); :98-111 the age check runs only when no account is found, a failed resume only sets failed and retries",
+  "impact": "A weekly-limited run on a master restarting more often than every 36 h, or a run whose resume always fails (vault secret gone, node_outdated, node refusing), holds its tasks for days or for ever until the owner stops it.",
+  "expected": "SPEC \u00a76.4 kept sessions (VM-1677): a failed resume is retried after 5 min; a run no account could resume within 36 h ends limited (tasks back to the queue); \"so a long (weekly) limit does not hold them for days\".",
+  "fix": "Measure the keep age from a stored time (the idle transition or a limit_kept_at stamp) and check it at the top of each tick for every kept run before choosing an account or retrying.",
+  "dup": "none open (found by two reviewers).",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/limit-resume.ts"
+ },
+ {
+  "id": "L3",
+  "prio": 2,
+  "area": "Accounts / Codex limit windows",
+  "title": "A sibling run's re-sent pre-limit Codex windows clear the limit another run just hit, so new runs land on the limited account",
+  "files": [
+   "limits-stale-codex-windows-clear-limit.test.ts"
+  ],
+  "fail": "expected 'ok' to be 'limited' (run X's 100 % overwritten at 10:05 by run Y's 09:57 snapshot at 96 %, re-sent)",
+  "where": "packages/node/src/codex-limits.ts:219 CodexRolloutTail.read re-sends unchanged windows every 5 min without a snapshot time; packages/master/src/accounts/service.ts:1109-1150 recordProviderLimits overwrites windows by name, reportsFreeWindows \u2192 clearLimit (:1148-1150)",
+  "impact": "Two Codex sessions on one account (task 486): within 5 minutes the limit is undone; placement and LimitedSessions use the account, hit the limit again, and the state flaps.",
+  "expected": "VM-1796: evidence from before a limit must not clear it; VM-1459: clear only on free windows the provider reports (a stale snapshot is not one).",
+  "fix": "Send the rollout line's timestamp with the windows and ignore reports older than the account's limit; never clear on an unchanged re-sent snapshot.",
+  "dup": "none open; VM-1796/1984/1459 (done) related.",
+  "evidence": "none live",
+  "paths": "packages/node/src/codex-limits.ts,packages/master/src/accounts/service.ts"
+ },
+ {
+  "id": "L4",
+  "prio": 3,
+  "area": "Accounts / credit exhaustion",
+  "title": "An account that runs out of credits turns exhausted without an inbox item for the owner",
+  "files": [
+   "limits-credits-exhausted-no-inbox-item.test.ts (test \"an account that ran out of credits raises an inbox item for the owner\"; the other test is unconfirmed)"
+  ],
+  "fail": "expected [] to have a length of 1 but got +0",
+  "where": "packages/master/src/accounts/service.ts:1088 observe: reason credits \u2192 setState exhausted, no item",
+  "impact": "An API-key account leaves the rotation silently; with no other account the only item is the limit wait (\"nothing to do\") while a top-up is needed.",
+  "expected": "SPEC \u00a76.4: \"Spend/credit exhaustion \u2192 account exhausted, inbox item\".",
+  "fix": "Raise one item per exhausted account naming the account and the provider message; clear it when usable again.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/accounts/service.ts"
+ },
+ {
+  "id": "L5",
+  "prio": 2,
+  "area": "Accounts / reset time parsing",
+  "title": "A provider reset time that passed seconds ago is read as the same time tomorrow: the account is limited for 24 h",
+  "files": [
+   "limits-reset-just-passed-rolls-to-tomorrow.test.ts"
+  ],
+  "fail": "resetAt 2026-12-15T21:19:00.000Z read at 21:19:37: expected 86363000 to be less than 3600000 (both the parser and the account test)",
+  "where": "packages/agent-adapters/src/limits.ts:77-81 resetFromText picks the first day whose time is strictly later than now; LimitedSessions resumes exactly at limited_until",
+  "impact": "Seen live: the Codex account was excluded from placement for a day and its kept sessions waited or moved.",
+  "expected": "SPEC \u00a76.4: limited_until is the provider's reset (VM-738).",
+  "fix": "Treat a parsed time a few minutes in the past as now plus a short backoff, not tomorrow; resume a little after limited_until.",
+  "dup": "none open; VM-738/1795 (done) related.",
+  "evidence": "Codex dev run 01M9TSMA76FVF4FAX3DVF7NKNJ: events 65977 (17:57:56 limited until 2026-12-14T21:19), 66342 (21:19:30 limit_resumed), 66345 (21:19:37 \"limited \u2192 limited until 2026-12-15T21:19:00.000Z\", text \"try again at 9:19 PM.\"), 66349 (23:12:30 resumed)",
+  "paths": "packages/agent-adapters/src/limits.ts,packages/master/src/runs/limit-resume.ts"
+ },
+ {
+  "id": "L6",
+  "prio": 2,
+  "area": "Node / account locks",
+  "title": "Node account locks are judged by pid only: in a restarted node container the agent gets the same pid, so a lock left by a crash never goes stale",
+  "files": [
+   "limits-account-lock-stale-same-pid.test.ts"
+  ],
+  "fail": "expected \"leased\", received \"account \u2026 is in use by login-01DEVICE\"; expected \"locked\", received \"account \u2026 is in use by 01RUNA\u2026\"",
+  "where": "packages/node/src/data-dir.ts:762 AccountLocks.alive = process.kill(pid, 0) (used :608,:623,:630,:648,:674); nothing cleans locks/ at startup; images/vibemachine/entrypoint.sh:140 exec node under tini gives the same pid on every restart (compose restart: unless-stopped)",
+  "impact": "After a node container crash/OOM during a device login every session of that account is refused on that node; after a crash with sessions running, device logins and conformance checks are refused \u2014 until the owner deletes the lock files. Native systemd nodes are not affected.",
+  "expected": "SPEC \u00a717.30: a lock of a dead node process is stale and taken over.",
+  "fix": "Write a per-process instance id into each lock (random at start, or boot id plus process start time) and treat other instances' locks as stale; or clear own locks at startup except leases of re-adopted runs.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/node/src/data-dir.ts"
+ },
+ {
+  "id": "K1",
+  "prio": 2,
+  "area": "Scheduler / kept sessions and run slots",
+  "title": "Runs kept on a usage limit hold no slot: the scheduler starts another dev run beside them (direct mode, max_dev_runs), pause-after-cycle fires at once, and their resume exceeds cluster.max_parallel_runs",
+  "files": [
+   "sched-kept-run-not-counted.test.ts",
+   "sched-drain-ignores-kept-run.test.ts",
+   "limits-kept-session-resume-ignores-run-cap.test.ts"
+  ],
+  "fail": "a second dev run started beside the kept session (direct and max_dev_runs 1); the pause point fired at once; the kept session resumed beside the running run (cap 1)",
+  "where": "packages/master/src/scheduler/service.ts:65 ACTIVE_STATUSES (queued/starting/running) for running lists (directStarts :1197, parallel room) and :326-329 free slots; runs/mode.ts:162 directRuns; projects/pause-points.ts:41 ACTIVE_RUN and :453 drainWaits (idle only with takeover); runs/limit-resume.ts:75/:106 and runs/service.ts:3250 resume without room/pause/slot checks",
+  "impact": "Two main-stream dev runs in direct mode, more than max_dev_runs, more work runs than cluster.max_parallel_runs and node max_runs after a reset; pause after cycle fires while the kept run still holds its task and the run later resumes in the paused project.",
+  "expected": "SPEC \u00a76.2/\u00a717.35 (one dev run or one per lane in direct; max_dev_runs caps dev runs); SPEC \u00a77 cluster.max_parallel_runs; VM-1677 (a kept session is the same run); VM-945 pause after cycle; precedent VM-1794.",
+  "fix": "One \"holds a slot\" helper (queued/starting/running or isLimitKept) for the scheduler lists, directRuns, lane busy and drainWaits; and/or resume only when the project and cluster have room and the project is not paused.",
+  "dup": "none open (found by two reviewers); VM-1794 (done) same class.",
+  "evidence": "none live",
+  "paths": "packages/master/src/scheduler/service.ts,packages/master/src/runs/mode.ts,packages/master/src/projects/pause-points.ts,packages/master/src/runs/limit-resume.ts"
+ },
+ {
+  "id": "K2",
+  "prio": 2,
+  "area": "Scheduler / pipeline agent step runs",
+  "title": "Pipeline agent step runs are counted as task-loop and test-pass runs: they stall the project, use up the direct-mode test phase, block auto-stream dev runs and take the test gate role",
+  "files": [
+   "sched-pipeline-step-runs-in-loop.test.ts",
+   "sched-pipeline-step-takes-gate-role.test.ts"
+  ],
+  "fail": "three pass verdicts: { stalled: true } (expected false); review task lost its test phase (expected test); parallel: expected [] to deeply equal [ \"dev\" ]; gate successor \"step\" (expected \"tasks\"); first session of a new pass gets \"tasks\" (expected \"gate\")",
+  "where": "packages/master/src/runs/stall.ts:123-133; runs/mode.ts:162 directRuns and tasks/review-gate.ts:82 devPhaseStart; scheduler/service.ts:1379 mainCanStart (and :988); runs/test-gate.ts:18-39 testRoleFor/gateSuccessor fed from runs/service.ts:1012 and :3393; tasks/cycles.ts:203 cycleRunEvent (code read)",
+  "impact": "Three agent-step checks stall and pause the project; a pipeline test step uses up the review tasks' test phase in direct mode; any active step run blocks every auto-stream dev run; the gate role goes to a step run, or a new pass loses its full gate.",
+  "expected": "SPEC \u00a717.45.10 (VM-1190): the step's run has no task, no review queue, no test role; SPEC \u00a717.35 / VM-657: the gate runs once per pass, at least once.",
+  "fix": "Add !r.pipeline_step to the run lists of stall counting, directRuns/devPhaseStart, mainCanStart, testRoleFor/gateSuccessor and cycleRunEvent.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/**,packages/master/src/scheduler/service.ts,packages/master/src/tasks/**"
+ },
+ {
+  "id": "K3",
+  "prio": 2,
+  "area": "Cycle gate and pause points",
+  "title": "Review tasks no test run can take still count as test work: direct mode deadlocks past cycle.max_hours and pause-after-cycle never ends",
+  "files": [
+   "sched-cycle-gate-untestable-review.test.ts",
+   "sched-drain-untestable-review.test.ts"
+  ],
+  "fail": "\"work cycle full: the dev phase is over\u2026\" refuses the dependency the review task waits for (selectMode test_held); drain lists \"DRA-2 in review, waits for a test run\" for ever",
+  "where": "packages/master/src/tasks/review-gate.ts:61 cycleState and :91 closedDevPhase (count every review task; cycleFullReason); projects/pause-points.ts:486 drainWaits",
+  "impact": "A review task waiting for a ready dependency (or an offline device, open subtasks) blocks the dev run of that dependency while no test is due: nothing ever starts; pause after cycle waits for ever.",
+  "expected": "SPEC \u00a76.2 cycle gate (holds only while a following phase has work); VM-1540 (an untestable review task makes no test due); precedent VM-1873/1874.",
+  "fix": "Count only testable review tasks (the test_held/testable-count rule of selectMode) in closedDevPhase/cycleFullReason and drainWaits.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/tasks/review-gate.ts,packages/master/src/projects/pause-points.ts"
+ },
+ {
+  "id": "K4",
+  "prio": 2,
+  "area": "Scheduler / direct mode",
+  "title": "The direct-mode fallback test start (\"verify instead\") skips the direct-mode rules: a profiled dev run starts beside it and it ignores merges in flight",
+  "files": [
+   "sched-direct-profile-beside-test.test.ts"
+  ],
+  "fail": "dev and test started together in direct mode; [ \"test\", \"dev\" ] includes \"test\" while merges of ended runs are in flight (VM-1141)",
+  "where": "packages/master/src/scheduler/service.ts:1225 directStarts returns a test start while the chosen mode is dev; :399 the in-flight-merges filter checks mode merge|test only; :416-420 profile starts check mode dev and the running list, not the planned test start",
+  "impact": "A profile dev run (VM-1912) runs beside a test session in direct mode; the test session starts on a merge_to the in-flight merges have not reached and rejects work it should verify (the VM-1141 path).",
+  "expected": "VM-1785 acceptance: dev \u2192 merge \u2192 test phases never overlap; SPEC \u00a76.2/\u00a717.35 \"in direct a test pass runs alone\"; VM-1141.",
+  "fix": "Decide the effective mode before the filters, apply the merging check to every test start, and in direct mode skip profileStarts when a non-dev start is planned.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/scheduler/service.ts"
+ },
+ {
+  "id": "K5",
+  "prio": 2,
+  "area": "Schedules / cron across DST",
+  "title": "Cron schedules break across DST: the repeated hour fires twice and a day-restricted midnight fire after a spring-forward day is lost",
+  "files": [
+   "sched-cron-dst.test.ts"
+  ],
+  "fail": "30 2 * * * Europe/Berlin fires at 00:30Z and 01:30Z on 2026-10-25; 0 0 * * 1 Europe/Berlin: expected '2027-03-28T22:00:00.000Z', got '2027-04-04T22:00:00.000Z'; New York 0 0 * * 1-5: expected 2027-03-15T04:00Z, got 2027-03-16T04:00Z; ScheduleService tick runs twice",
+  "where": "packages/shared/src/config/cron.ts:152 nextCronTime steps absolute time; the next-local-midnight jump at :160 ((23-hour)*60+(60-minute) minutes) is an hour off on DST days; nothing tracks a fired wall-clock minute; master schedules/service.ts:253 tick",
+  "impact": "Twice a year schedules in the repeated hour run their start_run/create_task/runbook actions twice; midnight schedules restricted to the day after the change skip a week.",
+  "expected": "SPEC \u00a717.38 and cron.ts header: \"A DST gap skips the missing minutes; a repeated hour fires once\".",
+  "fix": "Walk by local calendar date (next local midnight from the time zone) and only accept candidates whose local date-time is later than that of after.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/shared/src/config/cron.ts,packages/master/src/schedules/service.ts"
+ },
+ {
+  "id": "K6",
+  "prio": 3,
+  "area": "Kept sessions / cycles",
+  "title": "A resumed kept session gets a new started_at and a second run.started: the direct dev phase clock restarts and a resumed test session ends its own pass",
+  "files": [
+   "sched-resume-moves-phase-start.test.ts"
+  ],
+  "fail": "the dev phase clock restarted at the resume: expected null not to be null; cycles [ \"1:done\", \"2:testing\" ] instead of [ \"1:testing\" ]",
+  "where": "packages/master/src/runs/dispatch.ts:582-586 onStatus sets started_at on resume and :618 publishes run.started again; readers tasks/review-gate.ts:82 devPhaseStart, tasks/cycles.ts:203-208 cycleRunEvent",
+  "impact": "A dev phase that waited for a limit reset gets a fresh cycle.max_hours budget; a resumed test session closes its own cycle as tested and opens a new one.",
+  "expected": "SPEC \u00a76.2 / VM-1723 (phase measured from its start); VM-1677 (the same run continued); precedent VM-1805 (fixed only in the stall monitor).",
+  "fix": "Keep the first started_at and store the segment start separately; skip cycle handling of a resume's run.started.",
+  "dup": "none open; VM-1805 (done) same root, other reader.",
+  "evidence": "none live",
+  "paths": "packages/master/src/runs/dispatch.ts,packages/master/src/tasks/**"
+ },
+ {
+  "id": "K7",
+  "prio": 3,
+  "area": "Scheduler / design variant placement-wait items",
+  "title": "Design variant placement-wait items: the start-up sweep resolves items of variants that still wait, and their fixes act on the retired design mode (Allow design runs, Start now starts a plain dev run)",
+  "files": [
+   "sched-wait-sweep-side-items.test.ts",
+   "sched-variant-wait-fixes-wrong-mode.test.ts"
+  ],
+  "fail": "resolved placement-wait:<p>:design although the variant waits; allow adds [ \"design\" ] (expected [ \"dev\" ]); start { mode: \"dev\" } without task P-1",
+  "where": "packages/master/src/scheduler/service.ts:585 settleWaits(false) in the work pass (:466/:535) before the side pass; app.ts:3375 resolves items not live; scheduler/placement-wait-fixes.ts:54 allowMode(node, parsed.mode), :62 configModeOf(parsed.mode) without task; labels from stream.mode in placement-wait.ts",
+  "impact": "After a master restart the owner's item for a variant that still cannot be placed closes and comes back later; \"Allow design runs\" does not help and \"Start now\" starts a dev run that takes other work.",
+  "expected": "SchedulerOptions.placementWait: sweep resolves only episodes that ended while the master was down (VM-948); VM-1839/1840 variant runs are dev runs; placement-wait-fixes.ts header.",
+  "fix": "Sweep after the side pass (or include side waits in live); map the side stream to its run mode (dev) and pass the variant task to start (update placement-wait.test.ts \"allow adds the mode\").",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/scheduler/**,packages/master/src/app.ts"
+ },
+ {
+  "id": "K8",
+  "prio": 3,
+  "area": "Lanes / merge conflict pause",
+  "title": "A lane paused on its own merge conflict resumes when a different conflict's merge lands",
+  "files": [
+   "sched-lane-pause-repointed-resumes-early.test.ts"
+  ],
+  "fail": "the lane resumed with its own conflict M1 unresolved: expected null to be '01M86FZDWR\u2026'",
+  "where": "packages/master/src/lanes/service.ts:594-621 pauseForConflict overwrites paused.task_id with the newest merge task; :627-649 resumeMerged and :656 refresh check only that task",
+  "impact": "The lane starts its next dev run (and in an ordered lane with wait_for_merge its next task) while its own conflict is unresolved.",
+  "expected": "SPEC \u00a717.35 lanes (VM-480): a conflict pauses the lane until the branch of the run that worked on the merge task lands (likely bug: the SPEC is silent on a second unrelated conflict).",
+  "fix": "Keep the set of pending merge tasks per lane and resume only when all landed or finished.",
+  "dup": "none open.",
+  "evidence": "none live",
+  "paths": "packages/master/src/lanes/service.ts"
+ }
+]
