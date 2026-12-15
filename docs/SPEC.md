@@ -5255,7 +5255,8 @@ Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only
 overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
 milestones and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
 server or skill selected in the config that this master lacks) is skipped and noted in `project.template_applied`.
-Saving copies the project's entities except owner-only machine settings (danger switches, `full_access`,
+Saving copies the project's entities except owner-only machine settings (danger switches: the preset markers and the
+permission keys they wrote, VM-2026, also dropped when an older template is applied; `full_access`,
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
 checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
 global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
@@ -5281,7 +5282,9 @@ automations, runbooks, schedules, pause points, task notes, project pipelines, w
 issue links, entity history (an archive with environments is refused since VM-991); `--artifacts` adds the artifact manifest
 (metadata only; not imported), `--transcripts` the finished runs with their transcript entries. Column names are the API
 field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
-names the project uses, and the vault's redactor runs over every string. Import creates a new project with new ids
+names the project uses, and the vault's redactor runs over every string. Danger switches never travel (VM-2026): export
+and import drop the preset markers (`permissions_presets`), the old `controllers.*` switches and the permission keys
+they wrote (import notes the switches that were on); they go on only with the owner password. Import creates a new project with new ids
 (the same archive may come back to its own master); task keys keep their numbers under the new key prefix (the archived
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
@@ -5344,7 +5347,8 @@ with what happens to each, missing secrets/MCP servers/skills, notes) and then i
 #### 17.16.1 Master settings export / import
 Task VM-1543: `GET /settings/export` / `POST /settings/import` (owner only; CLI `vibem settings export [-o file]`,
 `vibem settings import <file> [--dry-run]`) carry what a new install needs besides its projects and its vault: the
-global config layer (danger switches and their `*_until` never: they go on only with the password), the integrations
+global config layer (danger switches, their `*_until`, the preset markers and the permission keys the presets wrote
+never, VM-2026: they go on only with the password), the integrations
 (owner-made and migrated ones; built-in and env ones exist on every master) as `IntegrationCreate` bodies with their
 secret **names**, project restrictions by slug and an AI account's pool fields (priority, colour, plan), global prompts
 (current body), global skills, MCP servers (non-built-in), automations, schedules and pipelines, and the nodes'
