@@ -20,7 +20,7 @@ import type {
 } from '@vibem/shared';
 import { MEMORY_PRUNE_LISTED, SIMILAR_DECISIONS_MAX, STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
-import { ftsQuery, ftsTerms } from '../db/repositories/memory.js';
+import { ftsTerms, searchQuery } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -165,7 +165,7 @@ export class MemoryService {
           { hide_superseded: !query.include_superseded, hide_stale: !query.include_stale && !query.q?.trim() }),
     });
     if (query.q === undefined || query.q.trim() === '') return all.map((memory) => ({ memory, rank: null }));
-    const match = ftsQuery(query.q);
+    const match = searchQuery(query.q);
     if (match === null) return [];
     const ranks = new Map(this.repos.memory.search(project.id, match).map((r) => [r.id, r.rank]));
     return all

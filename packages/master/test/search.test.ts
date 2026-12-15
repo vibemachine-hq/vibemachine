@@ -122,6 +122,57 @@ describe('GET /search', () => {
     expect(await search(`q=${encodeURIComponent('"* OR NEAR(')}`)).toEqual([]);
   });
 
+  it('finds a CJK word inside a title and emoji: substrings the tokenizer never keeps as tokens (VM-2061)', async () => {
+    for (let n = 1; n <= 3; n++) {
+      await call('POST', '/projects/sync-music/tasks', {
+        title: `修复购物车在切换语言后显示错误的价格和运费 #${n}`,
+        allow_duplicate: true,
+      });
+    }
+    await call('POST', '/projects/sync-music/tasks', { title: 'Emoji in product names 🛒🎁🔥 break the index' });
+    await call('POST', '/projects/sync-music/tasks', {
+      title: 'Checkout copy',
+      description: '購入ボタンの文言を変更する。カートの説明',
+    });
+    await call('POST', '/inbox', { type: 'question', title: '发票使用哪种日期格式？ (1)', project_id: music.id });
+    await call('POST', '/projects/sync-music/memory', { kind: 'decision', title: '日期格式 is ISO 8601' });
+    const q = async (text: string, extra = '') => {
+      const { status, body } = await call('GET', `/search?q=${encodeURIComponent(text)}${extra}`);
+      expect(status).toBe(200);
+      return body;
+    };
+
+    const cart = await q('购物车');
+    expect(cart.items.map((i) => i.title).sort()).toEqual(
+      [1, 2, 3].map((n) => `修复购物车在切换语言后显示错误的价格和运费 #${n}`),
+    );
+    expect(cart.counts).toMatchObject({ task: 3, inbox: 0, memory: 0 });
+    expect(cart.items[0]!.snippet).toContain('修复购物车在切换');
+    // Inbox and memory too, title hits first; a word in a description is found as well.
+    const date = await q('日期格式');
+    expect(date.items.map((i) => i.type).sort()).toEqual(['inbox', 'memory']);
+    expect(date.items.every((i) => i.rank < -1)).toBe(true);
+    const kana = (await q('カート')).items;
+    expect(kana.map((i) => i.title)).toEqual(['Checkout copy']);
+    expect(kana[0]!.rank).toBe(-1);
+    expect(kana[0]!.snippet).toContain('カートの説明');
+    // Emoji, each on its own, with or without a variation selector.
+    for (const e of ['🛒', '🎁', '🔥', '🔥\uFE0F']) {
+      expect((await q(e)).items.map((i) => i.title)).toEqual(['Emoji in product names 🛒🎁🔥 break the index']);
+    }
+    // Mixed with Latin words: both must match (FTS for the word, a substring for the rest).
+    expect((await q('emoji 🎁')).items).toHaveLength(1);
+    expect((await q('product 购物车')).items).toEqual([]);
+    expect((await q('修复 #2')).items.map((i) => i.title)).toEqual(['修复购物车在切换语言后显示错误的价格和运费 #2']);
+    expect((await q('Emoji 🎁')).items[0]!.snippet).toMatch(/Emoji.*🎁/);
+    // Filters and paging hold for substring queries.
+    expect((await q('购物车', '&types=inbox')).items).toEqual([]);
+    expect((await q('购物车', '&project=other')).items).toEqual([]);
+    expect((await q('购物车', '&limit=2')).items).toHaveLength(2);
+    expect((await q('购物车', '&limit=2&offset=2')).items).toHaveLength(1);
+    expect((await q('不存在的词')).items).toEqual([]);
+  });
+
   it('a project controller sees only its project; runs search their project without what they may not read', async () => {
     await seed();
     const items = await search('q=conflict', ctl);
@@ -303,6 +354,11 @@ describe('transcript search (task VM-9)', () => {
     expect((await search('q=turnstile', ctl)).map((h) => h.id)).toEqual([run.id]);
     // Runs count once per run, however many entries match (VM-699).
     expect((await call('GET', '/search?q=turnstile&types=run')).body.counts).toEqual({ run: 1 });
+    // A CJK word inside a transcript line (VM-2061).
+    runWith(music, task, ['', '我修复了购物车的运费计算。']);
+    const cjk = await search(`q=${encodeURIComponent('运费')}&types=run`);
+    expect(cjk).toHaveLength(1);
+    expect(cjk[0]!.snippet).toBe('我修复了购物车的\uE000运费\uE001计算。');
   });
 
   it('backfills runs indexed before (gc) and drops a run from the index when retention removes its transcript', async () => {
