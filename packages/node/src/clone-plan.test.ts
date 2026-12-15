@@ -19,6 +19,7 @@ import {
   cloneExitReason,
   CLONE_FAILED_EXIT,
   CloneStepTracker,
+  cloneMarkerAt,
   parseCloneLine,
   watchCloneStep,
   writeClonePlan,
@@ -478,6 +479,16 @@ describe('clone step stalls and concurrency (VM-1560)', () => {
 });
 
 describe('clone step markers on the node (VM-951)', () => {
+  it('a marker counts only at the start of a line or after git progress with a carriage return (VM-2003)', () => {
+    expect(parseCloneLine('Receiving objects: 100% (3/3)\rvibem: clone: ok 12')).toEqual({ kind: 'ok', ms: 12 });
+    expect(parseCloneLine('vibem: clone: ok 12\r')).toEqual({ kind: 'ok', ms: 12 });
+    // Quoted in a tool result or the agent's text (a JSON stream line), or after other text: not a marker.
+    expect(parseCloneLine('{"type":"result","result":"prints vibem: clone: ok 1500"}')).toBeUndefined();
+    expect(parseCloneLine("        'vibem: clone: started 1 repo(s)',")).toBeUndefined();
+    expect(parseCloneLine('note: vibem: clone: warning x')).toBeUndefined();
+    expect(cloneMarkerAt('{"a":"vibem: clone: ok 1"}')).toBe(-1);
+  });
+
   it('parses every marker and ignores other lines', () => {
     expect(parseCloneLine('{"type":"result"}')).toBeUndefined();
     expect(parseCloneLine('vibem: clone: started 2 repo(s)')).toEqual({ kind: 'started', repos: 2 });
