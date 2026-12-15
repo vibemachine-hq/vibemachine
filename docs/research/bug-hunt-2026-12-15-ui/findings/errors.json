@@ -38,7 +38,7 @@
    "id": "E2",
    "severity": "P3",
    "title": "Lists state zero counts while loading or after a failed read: Projects \"0 projects · 0 active\", Inbox \"0 need you\" and 0 on every chip, Pipelines 0; Needs me stuck on \"Loading…\"",
-   "screen": "/projects, /inbox, /needs-me",
+   "screen": "/projects, /inbox, /needs-me, /pipelines, /settings?section=automations, /settings?section=skills, Board header",
    "viewports": [
     "1280",
     "390"
@@ -49,7 +49,7 @@
    ],
    "steps": "1. Seeded master (4 projects, 9 open inbox items). 2. Make GET /api/v1/projects fail (500 after retries, or 403) and open /projects. 3. Make GET /api/v1/inbox fail and open /inbox. 4. Make GET /api/v1/needs-me fail and open /needs-me. 5. Slow network (every GET answered after 6 s): open the same pages and /pipelines and /controller.",
    "expected": "While a list did not load, its header and filter chips show no number (or \"–\"), the summary line names the failure, and the error offers Retry like Inbox and Search do.",
-   "actual": "/projects: \"0 projects · 0 active · 0 paused\" and chips All 0, Active 0, Paused 0, Done 0, Archived 0, Trash 0 above \"Internal error.\" (no Retry). /inbox: \"0 need you 0 FYI 0 urgent\", All 0 / Needs me 0 / FYI 0 and every type chip 0 above \"Could not load the inbox…\". /needs-me: the summary stays \"Loading…\" forever above \"Permission denied.\", no Retry. While loading (slow network) the same zero counts show for seconds on /projects, /inbox (\"Needs me 0 · FYI 0 · All 0\"), /pipelines (\"Pipelines 0\"), and the global Controller says \"Your first message starts the session.\" before its session state is known.",
+   "actual": "/projects: \"0 projects · 0 active · 0 paused\" and chips All 0, Active 0, Paused 0, Done 0, Archived 0, Trash 0 above \"Internal error.\" (no Retry). /inbox: \"0 need you 0 FYI 0 urgent\", All 0 / Needs me 0 / FYI 0 and every type chip 0 above \"Could not load the inbox…\". /needs-me: the summary stays \"Loading…\" forever above \"Permission denied.\", no Retry. While loading (slow network) the same zero counts show for seconds on /projects, /inbox (\"Needs me 0 · FYI 0 · All 0\"), /pipelines (\"Pipelines 0\"), and the global Controller says \"Your first message starts the session.\" before its session state is known. Same pattern in Settings: Automations \"Rules 0 · every project … Permission denied. … No executions yet. Schedules 0\"; Skills \"All 0 · Built-in 0 · Custom 0 · Overrides 0 · Permission denied. Loading…\" (Loading… stays beside the error); the Board header \"0 tasks · Lanes: 0 open\" when the task list fails.",
    "cause": "packages/web/src/pages/ProjectsPage.tsx:160-162 (all.length of an empty list when projects.error); packages/web/src/pages/NeedsMePage.tsx:89-93 (q.data ? … : \"Loading…\" also when q.error) and :175 (error line without Retry); packages/web/src/pages/InboxPage.tsx header counts from the empty list",
    "paths": [
     "packages/web/src/pages/ProjectsPage.tsx",
@@ -248,6 +248,34 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/wrong/wp-run-syncmusic-under-shop-1280-light.png"
    ],
    "dup": "checked (task similar --all): VM-425, VM-1260, VM-424, VM-623, VM-393 — cosmetics, none about a wrong project in the URL"
+  },
+  {
+   "id": "E10",
+   "severity": "P2",
+   "title": "No error boundary in the web UI: one render error in one card blanks the whole app (no sidebar, no message, no reload button)",
+   "screen": "Every page (shown on /projects/shop/board at 1280 light and /inbox at 390 dark)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master. 2. Let one item of a list answer carry an unexpected value, as a version-skewed master, a cached old bundle or a bad row would: GET /api/v1/projects/<id>/tasks with labels: null on the first task, or GET /api/v1/inbox with options: null on the first item (Playwright route.fetch + modified JSON). 3. Open /projects/shop/board, resp. /inbox.",
+   "expected": "The broken card (or at most the page body) shows 'Something went wrong here' with Reload, the shell (sidebar, header, navigation) stays usable and the error is logged.",
+   "actual": "TypeError: Cannot read properties of null (reading 'slice') on the board, (reading 'some') in the inbox; React unmounts the whole tree: an empty white (light) or black (dark) page with no text at all (body innerText length 0), no navigation and no hint to reload. VM-1072 (Inbox blank after a Discuss re-render) was one earlier instance of the same consequence.",
+   "cause": "No error boundary anywhere: grep ErrorBoundary/componentDidCatch/getDerivedStateFromError/errorElement in packages/web/src finds nothing; packages/web/src/App.tsx:90-102 renders Shell and Routes without one.",
+   "paths": [
+    "packages/web/src/App.tsx",
+    "packages/web/src/shell/Shell.tsx",
+    "packages/web/src/ui/**"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/crash/crash-board-itlabelsnull-1280-light.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/crash/crash-inbox-options-390-dark.png"
+   ],
+   "dup": "checked (task similar --all, search 'error boundary', 'blank page'): VM-1072 (done: one specific Inbox crash, fixed — the missing boundary remains), others cosmetics; no open task"
   }
  ],
  "suspicions": []

@@ -95,7 +95,82 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/hdr-_projects_shop_controller-844x390.png"
    ],
    "dup": "checked: VM-1627 (done: built the collapse on scroll), VM-114 (done: chat stick-to-bottom during touch), VM-2060 (ready: focused control under the bottom tab bar, different), VM-425 (done: cosmetics); no task about the chrome hiding on open"
+  },
+  {
+   "id": "S4",
+   "severity": "P3",
+   "title": "Account priority has two numberings: Settings › Limits › Account priority shows the raw priority (0, 1), Integrations › AI › Account pool shows positions (1, 2) for the same order",
+   "screen": "/settings?section=limits (Account priority card) and /integrations/ai (Account pool, # column)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master (claude-max priority 0, codex-pi priority 1). 2. Open /settings?section=limits and scroll to Account priority. 3. Follow its 'change on Accounts →' link to /integrations/ai and read the # column of the Account pool.",
+   "expected": "One number per account on both screens (either the priority or the position), and equal priorities visibly equal (the pool picks among them by headroom).",
+   "actual": "The card reads '0 claude-max', '1 codex-pi'; the page it links to reads '1 claude-max', '2 codex-pi' (the real priority only in the tooltip 'priority 0'). With equal priorities the pool still shows 1, 2, an order that does not exist; with gaps (0, 5) the two screens disagree further.",
+   "cause": "packages/web/src/pages/settings/GeneralSettings.tsx:271-273 ({a.priority}, since VM-1728 on 2026-12-14) vs packages/web/src/pages/AccountsPage.tsx:461-467 (Rank renders index + 1, title 'priority N')",
+   "paths": [
+    "packages/web/src/pages/settings/GeneralSettings.tsx",
+    "packages/web/src/pages/AccountsPage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/Z2.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/acctprio-1280-dark.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/integrations-ai-1280-light.png"
+   ],
+   "dup": "checked: VM-361 (done: two editors of account order; its card then numbered 1, 2 — the raw number came with VM-1728), VM-1250, VM-430, VM-732 (other cosmetics); no task about the two numberings"
+  },
+  {
+   "id": "S5",
+   "severity": "P3",
+   "title": "Usage with an unknown ?project=: a dozen requests still go out and 404 (console errors), the tiles stay '…' and the 7-day chart is titled 'Cost per hour'",
+   "screen": "/usage?project=<slug that does not exist> (a stale link or a deleted project)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master. 2. Open /usage?project=no-such-project. 3. Watch the console and network; read the tiles and the chart title.",
+   "expected": "Once the project list says the slug does not exist (the selector already shows 'no-such-project (not found)' and the note 'nothing matches this filter. Show all projects', VM-1989), the page sends no per-project queries, shows one clear empty/error state instead of loading placeholders, and the chart title names the period's bucket ('Cost per day · 7 days').",
+   "actual": "12 requests with project=no-such-project (runs/stats ×2, runs, usage ×2, usage/breakdown ×5, usage/efficiency ×2) answer 404 and log 12 console errors; 'Project not found.' is shown twice; the four tiles keep '…' as if loading; the chart card says 'Cost per hour · 7 days' (the unit falls back to hour without a report; also flashes while any period loads).",
+   "cause": "packages/web/src/pages/UsagePage.tsx:381-392 (the queries are built from ?project= without waiting for projectScope to resolve) and :651-652 (unit = report?.by ?? 'hour' instead of the period's own bucket)",
+   "paths": [
+    "packages/web/src/pages/UsagePage.tsx"
+   ],
+   "shots": [
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/z-usage-stale.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/sweep/usage-stale-slug-1280-light.png"
+   ],
+   "dup": "checked: VM-1989 (done: the selector and note for a stale slug; requests, tiles and unit unchanged), VM-433, VM-1010 (other Usage items); none open"
   }
  ],
- "suspicions": []
+ "suspicions": [
+  {
+   "title": "Task actions offer 'Reopen' for an in-progress task (drawer, task page, phone sheet); it moves the task back to ready",
+   "why_unconfirmed": "By design per packages/web/src/pages/board/model.ts:55-59 (VM-885: the board offers reopen instead of release); a wording question for the owner, not a defect. Part 1 noted the same for backlog tasks."
+  },
+  {
+   "title": "Run page › Details of an ended test run says 'No task verified yet (a test run checks the tasks in review).'",
+   "why_unconfirmed": "Copy nit: noTaskText (packages/web/src/pages/runs/RunPage.tsx:701-715) ignores whether the run ended; 'yet' reads wrong on a failed or succeeded run. Too small for a task of its own."
+  },
+  {
+   "title": "Run log › Secrets step: the comma between name chips wraps to the start of the next line (', VIBEM_TOKEN') at 390",
+   "why_unconfirmed": "Cosmetic nit seen once on run ba8j1hdk at 390; not filed."
+  },
+  {
+   "title": "New task dialog › Verification placeholder 'run scripts/cluster-it.sh' names a script of VibeMachine's own repo in every project",
+   "why_unconfirmed": "Placeholder copy (packages/web/src/pages/board/TaskForm.tsx); harmless example, owner's call."
+  },
+  {
+   "title": "Dashboard Runs tile '0 running · no node ready · 3 away · 1 session' beside 'Live runs 4'",
+   "why_unconfirmed": "Consistent once 'away' is read as 'on unreachable nodes' (Nodes says '3 on unreachable nodes'); a wording question, not wrong data."
+  }
+ ]
 }

@@ -50,7 +50,7 @@
    "id": "B2",
    "verified": true,
    "severity": "P3",
-   "title": "'Needs you' counts disagree across Dashboard (224), Inbox (218 need you) and Needs me (195); recommended 92 in the Inbox vs 72 on Needs me",
+   "title": "'Needs you' counts disagree between Dashboard, Inbox and Needs me (seed: 7 / 1 / 4; 224 open items: 224 / 218 / 195): three definitions of 'needs you'",
    "screen": "/ (Needs you KPI), /inbox (header and Needs me tab), /needs-me (header, Accept all recommended), sidebar badges",
    "viewports": [
     "1280",
@@ -60,9 +60,9 @@
     "light",
     "dark"
    ],
-   "steps": "1. Bulk seed plus 95 open questions (224 open inbox items: 6 FYI — report, digest, update, assumption, 2 health; 26 stale because their task is done). 2. Open /, /inbox and /needs-me, read the counts. 3. In /inbox click Select, open Select ▾.",
+   "steps": "Seed: 1. start-master.sh … seed. 2. Open /, /inbox and /needs-me and read the counts (sidebar badge too). Bulk: 1. Bulk seed plus 95 open questions (224 open inbox items: 6 FYI — report, digest, update, assumption, 2 health; 26 stale because their task is done). 2. Open /, /inbox and /needs-me, read the counts. 3. In /inbox click Select, open Select ▾.",
    "expected": "One meaning of 'needs you' and one number for it everywhere (or labels that say what each number counts); the recommended count of the Inbox and Needs me agree.",
-   "actual": "Dashboard 'Needs you 224 · 33 urgent' (390: '224 need you'): every open item, FYI and stale included. Inbox '218 need you · 6 FYI · 33 urgent · 26 stale', tab 'Needs me 218': FYI types out, stale in. Needs me page '195 owner actions across projects' and the sidebar 'Needs me' badge: stale out (−26) but health and assumption in (+3): 218 − 26 + 3 = 195. Inbox Select ▾ 'With a recommended option 92' vs Needs me 'Accept all recommended (72)' (stale in vs out). Inbox chip 'Health 2' vs Needs me chip 'Health 3'. Before the master's stale sweep ran (first minutes after start) Needs me counted the stale items too (126 vs 100 later on the same data), so the number also jumps without any change.",
+   "actual": "Seed master (FL7): Dashboard 'Needs you 7 · 2 urgent'; sidebar 'Needs me 4' and /needs-me '4 owner actions across projects' (Questions 1, Health 3); Inbox '1 need you · 6 FYI', segment 'Needs me 1' (Questions 0, Limits 1). Same at 390 dark (tab bar badge 4, '7 need you' on the dashboard). Health items count as FYI in the Inbox but as owner actions on Needs me. Bulk master (B2): Dashboard 'Needs you 224 · 33 urgent' (390: '224 need you'): every open item, FYI and stale included. Inbox '218 need you · 6 FYI · 33 urgent · 26 stale', tab 'Needs me 218': FYI types out, stale in. Needs me page '195 owner actions across projects' and the sidebar 'Needs me' badge: stale out (−26) but health and assumption in (+3): 218 − 26 + 3 = 195. Inbox Select ▾ 'With a recommended option 92' vs Needs me 'Accept all recommended (72)' (stale in vs out). Inbox chip 'Health 2' vs Needs me chip 'Health 3'. Before the master's stale sweep ran (first minutes after start) Needs me counted the stale items too (126 vs 100 later on the same data), so the number also jumps without any change.",
    "cause": "Three definitions: packages/web/src/pages/DashboardPage.tsx:187-189 (every open item, listInboxAll); packages/web/src/pages/inbox/grouping.ts:22-30 and :189-199 (FYI_TYPES assumption, health, node, update, digest, report, notice are not 'need you'; stale counted); packages/shared/src/needs-me.ts:19-30 and :62-73 (NEEDS_ME_INBOX_TYPES includes health, assumption, node; stale, muted and handled items excluded) used by GET /needs-me (packages/master/src/inbox/needs-me.ts) and the badge (packages/web/src/pages/needs-me/query.ts:18).",
    "paths": [
     "packages/web/src/pages/DashboardPage.tsx",
@@ -72,11 +72,14 @@
    ],
    "shots": [
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-counts-1280-light.png",
-    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-dash-390-dark.png",
-    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-needsme-390-dark.png"
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/flows/fl7-a-sheet.png",
+    "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/bulk/b2-dash-390-dark.png"
    ],
-   "dup": "checked: VM-1752 (done: built the Needs me queue, different), VM-929 (done: inbox Needs me / FYI split, different), VM-690, VM-1027, VM-430 (different); none open. Same root as FL7 (flows pass): one task.",
-   "note": "One task together with FL7 (sidebar badge / Needs me page 6 vs Inbox Needs me tab 3 on the seed master: same three definitions)."
+   "dup": "checked: VM-1752 (done: built the Needs me queue, different), VM-929 (done: inbox Needs me / FYI split, different), VM-690, VM-1027, VM-430 (different); none open. Same root as FL7 (flows pass): one task. FL7 (flows pass, seed master) is the same root and is merged here. checked: vibem task similar --all and search 'needs me count': VM-1752/VM-929/VM-1440 (the features, done), VM-690 (paging): none open about the disagreement",
+   "note": "One task together with FL7 (sidebar badge / Needs me page 6 vs Inbox Needs me tab 3 on the seed master: same three definitions).",
+   "merged": [
+    "FL7"
+   ]
   },
   {
    "id": "B3",
