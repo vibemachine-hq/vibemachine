@@ -77,6 +77,23 @@ if '--write' in sys.argv:
     md = os.path.join(HERE, 'findings.md')
     doc = open(md).read()
     begin, end = '<!-- BEGIN report.py -->', '<!-- END report.py -->'
+    # The summary paragraph: filed tasks by priority, findings that wait, suspicions.
+    allf = [(a, f) for a in areas for f in json.load(open(os.path.join(FINDINGS, f'{a}.json'))).get('findings', [])]
+    keys = {}
+    for _, f in allf:
+        k = filed.get(f['id'])
+        if k and not f.get('duplicate_of'):
+            keys.setdefault(k, f.get('severity', 'P3'))
+    by = {p: sum(1 for v in keys.values() if v == p) for p in ('P1', 'P2', 'P3')}
+    waiting = [f['id'] for _, f in allf if not filed.get(f['id']) and not f.get('duplicate_of') and f.get('verified') is not False]
+    susp = sum(len(json.load(open(os.path.join(FINDINGS, f'{a}.json'))).get('suspicions', [])) for a in areas)
+    summary = (f"**{len(keys)} bug tasks filed** in M33 (labels `ui`, `bug-hunt`) for {sum(1 for _, f in allf if filed.get(f['id']))} "
+               f"confirmed findings: {by['P1']} P1, {by['P2']} P2, {by['P3']} P3. ")
+    summary += (f"{len(waiting)} confirmed findings wait unfiled (the run's task guard): {', '.join(waiting)}. " if waiting else '')
+    summary += f"{susp} unconfirmed suspicions are listed apart and not filed."
+    if '<!-- BEGIN summary -->' in doc:
+        h, rest = doc.split('<!-- BEGIN summary -->', 1)
+        doc = h + '<!-- BEGIN summary -->\n' + summary + '\n<!-- END summary -->' + rest.split('<!-- END summary -->', 1)[1]
     if begin in doc and end in doc:
         head, rest = doc.split(begin, 1)
         tail = rest.split(end, 1)[1]
