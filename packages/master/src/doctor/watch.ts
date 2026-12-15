@@ -114,7 +114,9 @@ export class HealthWatch {
         const { item, created, muted } = health.raise({
           key,
           title: `${c.title}${c.node_name && !c.title.includes(c.node_name) ? ` (${c.node_name})` : ''}: ${c.status === 'fail' ? 'failing' : 'warning'}`,
-          context: `${c.detail}\n\nFix: ${c.fix ?? '—'}\n\nSeen on ${streak} checks in a row by the health watch; this item resolves itself once the check passes again.`,
+          // No streak counter in the facts (VM-2062): a repeat with the same facts only refreshes the last-seen time
+          // every HEALTH_SEEN_EVERY_MS instead of rewriting the item (and logging inbox.updated) on every tick.
+          context: `${c.detail}\n\nFix: ${c.fix ?? '—'}\n\nThe health watch sees it on every check; this item resolves itself once the check passes again.`,
           urgency,
           ...(c.node_id ? { node_id: c.node_id } : {}),
         });

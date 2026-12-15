@@ -1361,8 +1361,9 @@ function SwimColumns({
                 className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3 ${phoneFolded ? 'max-md:hidden' : ''}`}
                 style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
               >
-                <span className="line-clamp-2 max-w-full text-[13px] font-medium break-words">
-                  <span className="mr-1.5 font-mono text-[11px] font-normal text-tx3">{t.key}</span>
+                {/* The key never breaks; a title of one long word wraps anywhere after it (VM-2066). */}
+                <span className="line-clamp-2 max-w-full text-[13px] font-medium [overflow-wrap:anywhere]">
+                  <span className="mr-1.5 font-mono text-[11px] font-normal whitespace-nowrap text-tx3">{t.key}</span>
                   {t.title}
                 </span>
                 <span className="flex flex-wrap items-center gap-1">
