@@ -426,7 +426,12 @@ export function ControllerChat({
       ? 'Fresh context — your next message starts a new session with a summary.'
       : closed
         ? 'This chat ended — what it committed merges like a run. Start a new chat to go on.'
-        : sessionHint(run, nodeDown, hadEarlier);
+        : session.data === undefined
+          ? // Not known yet (VM-2087): no "first message" claim before the session state is read.
+            session.isError
+            ? 'Could not read the session state.'
+            : 'Loading the session…'
+          : sessionHint(run, nodeDown, hadEarlier);
   // The status bar's slot for the transcript's filters and stats (task VM-76).
   const [toolbarIn, setToolbarIn] = useState<HTMLDivElement | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);

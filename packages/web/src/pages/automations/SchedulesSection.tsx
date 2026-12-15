@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Note, StatusPill } from '../../ui/kit.js';
+import { LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { cronWeekdayNumbers } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
@@ -147,7 +147,7 @@ export function SchedulesSection({ project }: { project: Project | null }) {
     <AutomationSection
       id="Schedules"
       title="Schedules"
-      count={`${items.length} · times in ${tz}`}
+      count={`${list.data ? `${items.length} · ` : ''}times in ${tz}`}
       actions={items.length ? add : undefined}
       empty={
         list.isPending || list.error || items.length > 0 ? undefined : (
@@ -171,8 +171,13 @@ export function SchedulesSection({ project }: { project: Project | null }) {
         ) : null
       }
     >
-      {list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
+      {list.error && !list.data ? (
+        <LoadError
+          what="the schedules"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : (

@@ -127,6 +127,25 @@ describe('ProjectsPage (task 62)', () => {
   it('empty list invites to create a project', () => {
     expect(render('/projects', (c) => c.setQueryData(PROJECTS_KEY, []))).toContain('No projects yet');
   });
+
+  it('a list that did not load shows no counts; a failed read says so and offers Retry (VM-2087)', () => {
+    const loading = render('/projects', () => {});
+    expect(loading).toContain('Loading projects…');
+    expect(loading).not.toContain('0 projects');
+    expect(loading).not.toMatch(/font-mono text-tx3">0</);
+    const failed = render('/projects', (c) => {
+      // An errored query stays errored on mount (the page's own Retry asks again).
+      c.setQueryDefaults(PROJECTS_KEY, { retryOnMount: false });
+      c.getQueryCache()
+        .build(c, { queryKey: PROJECTS_KEY })
+        .setState({ status: 'error', error: new Error('Internal error.'), fetchStatus: 'idle' });
+    });
+    expect(failed).toContain('Could not load the projects</p>');
+    expect(failed).toContain('Could not load the projects: Internal error.');
+    expect(failed).toContain('>Retry</button>');
+    expect(failed).not.toContain('0 projects');
+    expect(failed).not.toMatch(/font-mono text-tx3">0</);
+  });
 });
 
 describe('ProjectPage frame (task 62)', () => {

@@ -113,6 +113,23 @@ function render(path: string, items: InboxItem[] | null, extra?: (c: QueryClient
 }
 
 describe('inbox screen (task 67)', () => {
+  it('a list that did not load shows no counts in the header or on any chip (VM-2087)', () => {
+    const loading = render('/inbox', null);
+    expect(loading).toContain('data-testid="count-unknown"');
+    expect(loading).not.toContain('data-testid="count-needs"');
+    expect(loading).not.toMatch(/font-mono text-tx3">0</);
+    const failed = render('/inbox', null, (c) => {
+      // An errored query stays errored on mount (the page's own Retry asks again).
+      c.setQueryDefaults(inboxListKey('open', null, null, 1), { retryOnMount: false });
+      c.getQueryCache()
+        .build(c, { queryKey: inboxListKey('open', null, null, 1) })
+        .setState({ status: 'error', error: new Error('Permission denied.'), fetchStatus: 'idle' });
+    });
+    expect(failed).toContain('Could not load the inbox</span>');
+    expect(failed).toContain('Retry');
+    expect(failed).not.toMatch(/font-mono text-tx3">0</);
+  });
+
   it('recognizes stale and malformed deep links as missing inbox items', () => {
     expect(isMissingInboxItem(new ApiError(404, 'not_found', 'inbox item not found'))).toBe(true);
     expect(isMissingInboxItem(new ApiError(400, 'invalid_id', 'invalid id'))).toBe(true);

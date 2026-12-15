@@ -16,7 +16,7 @@ import { lineDiff } from '../../transcript/diff.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { rowsOf } from '../../ui/config.js';
-import { Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Chip, EmptyState, LoadError, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import {
   contentProblem,
@@ -122,13 +122,28 @@ export function SkillsPanel({
             key={f.key}
             active={filter === f.key}
             onClick={() => setFilter(f.key)}
-            count={f.key === 'all' ? skills.length : skills.filter((s) => skillKind(s) === f.key).length}
+            count={
+              !list.data
+                ? undefined
+                : f.key === 'all'
+                  ? skills.length
+                  : skills.filter((s) => skillKind(s) === f.key).length
+            }
           >
             {f.label}
           </Chip>
         ))}
       </div>
-      {list.error ? <Note tone="red">{errorMessage(list.error)}</Note> : null}
+      {list.error && !list.data ? (
+        <LoadError
+          what="the skills"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
+      ) : list.error ? (
+        <Note tone="red">{errorMessage(list.error)}</Note>
+      ) : null}
       {list.data && shown.length === 0 && !current && selected !== 'new' ? (
         // A filter with no skills: one full-width empty state with its next action, not a small card beside a
         // missing editor (VM-735).
@@ -151,7 +166,9 @@ export function SkillsPanel({
         <div className="flex min-w-0 items-start gap-4 max-lg:flex-col">
           <section className="flex w-[260px] shrink-0 flex-col gap-2 max-lg:w-full" aria-label="Skills">
             {!list.data ? (
-              <Note>Loading…</Note>
+              list.error ? null : (
+                <Note>Loading…</Note>
+              )
             ) : shown.length === 0 ? (
               <Note>No skills of this kind.</Note>
             ) : (

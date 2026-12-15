@@ -3,6 +3,7 @@
  * theme tokens only (styles.css); pills are text on a 14 % tint of their colour, so they read in both themes.
  */
 import type { ReactNode } from 'react';
+import { errorMessage } from '../lib/api.js';
 
 export type Tone = 'gray' | 'tx2' | 'tx3' | 'blue' | 'yellow' | 'teal' | 'green' | 'red' | 'ac';
 
@@ -341,6 +342,36 @@ export function Note({ children, tone = 'tx3' }: { children: ReactNode; tone?: T
   return (
     <p className="px-4 py-3 text-[13px]" style={{ color: VAR[tone] }}>
       {children}
+    </p>
+  );
+}
+
+/**
+ * A list that could not be read (VM-2087): what failed, why and Retry, like the Inbox. `what` names the list
+ * ("the projects"); `retrying` disables Retry while the request is out again.
+ */
+export function LoadError({
+  what,
+  error,
+  onRetry,
+  retrying = false,
+}: {
+  what: string;
+  error: unknown;
+  onRetry: () => void;
+  retrying?: boolean;
+}) {
+  return (
+    <p className="px-4 py-3 text-[13px]" style={{ color: VAR.red }} role="alert" data-testid="load-error">
+      {`Could not load ${what}: ${errorMessage(error)}`}{' '}
+      <button
+        type="button"
+        className="font-semibold text-ac hover:underline disabled:opacity-50"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? 'Retrying…' : 'Retry'}
+      </button>
     </p>
   );
 }

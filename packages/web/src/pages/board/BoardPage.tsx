@@ -384,6 +384,7 @@ export function BoardPage({
                           <LanesPanel
                             project={project}
                             lanes={openLanes}
+                            known={lanes.data !== undefined}
                             maxLanes={maxLanes}
                             runs={runs.data ?? []}
                             tasks={all}
@@ -399,6 +400,7 @@ export function BoardPage({
                       milestones={ms}
                       labels={allLabels(all)}
                       cycles={allCycles(all)}
+                      known={tasks.data !== undefined}
                       count={shown.length}
                       total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
                       stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
@@ -429,6 +431,7 @@ export function BoardPage({
                       <LanesPanel
                         project={project}
                         lanes={openLanes}
+                        known={lanes.data !== undefined}
                         maxLanes={maxLanes}
                         runs={runs.data ?? []}
                         tasks={all}
@@ -604,6 +607,7 @@ function Toolbar({
   milestones,
   labels,
   cycles = [],
+  known,
   count,
   total,
   stuck,
@@ -619,6 +623,8 @@ function Toolbar({
   labels: string[];
   /** Work cycles the project's tasks belong to, newest first (VM-1647). */
   cycles?: number[];
+  /** The tasks loaded: else no count shows (VM-2087). */
+  known: boolean;
   count: number;
   total: number;
   /** Blocked + waiting tasks (the chip's count). */
@@ -631,7 +637,8 @@ function Toolbar({
   /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
   viewExtra?: ReactNode;
 }) {
-  const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
+  // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
+  const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   const views = useBoardViews(view);
   const isPhone = useMediaQuery(PHONE_QUERY);
   // Phones in landscape (VM-1634) get the same one row: the height is what is short there.
@@ -657,7 +664,7 @@ function Toolbar({
             aria-hidden="true"
             title={countText}
           >
-            {count === total ? total : `${count}/${total}`}
+            {!known ? '' : count === total ? total : `${count}/${total}`}
           </span>
           <span className="sr-only">{countText}</span>
         </label>
