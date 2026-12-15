@@ -224,6 +224,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex h-full min-h-0 bg-bg text-tx">
+      <SkipLink />
       <Sidebar rail={rail} onToggle={toggleRail} counts={counts} pathname={pathname} />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         {frame ? (
@@ -260,8 +261,10 @@ export function Shell({ children }: { children: ReactNode }) {
         )}
         <main
           id="main"
+          // The skip link's target (VM-2054): focusable from script only, so the next Tab is the page's first control.
+          tabIndex={-1}
           data-chrome={chromeHidden ? 'hidden' : undefined}
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
             <StatusRegistry.Provider value={frame ? statusRegistry : null}>
@@ -278,6 +281,25 @@ export function Shell({ children }: { children: ReactNode }) {
       <BottomTabs counts={counts} pathname={pathname} hidden={keyboard} />
       <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={searchText} />
     </div>
+  );
+}
+
+/**
+ * 'Skip to content' (VM-2054, WCAG 2.4.1): the first Tab stop of every page, shown only while focused; it moves the
+ * focus to the page body (`#main`) past the sidebar and the top bar. No hash navigation: the router keeps the URL.
+ */
+export function SkipLink() {
+  return (
+    <a
+      href="#main"
+      onClick={(e) => {
+        e.preventDefault();
+        document.getElementById('main')?.focus({ preventScroll: true });
+      }}
+      className="sr-only rounded-md bg-ac text-[13px] font-semibold text-ac-tx shadow-xl focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:px-3 focus:py-2"
+    >
+      Skip to content
+    </a>
   );
 }
 

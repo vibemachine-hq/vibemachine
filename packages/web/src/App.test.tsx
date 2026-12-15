@@ -137,6 +137,14 @@ describe('shell (task 60)', () => {
     expect(inbox).not.toMatch(/Global controller/i);
   });
 
+  it("the first Tab stop is 'Skip to content', before the sidebar, and its target #main is focusable (VM-2054)", () => {
+    const html = render('/inbox');
+    const first = html.match(/<(a|button|input|select|textarea)\b[^>]*>/)?.[0] ?? '';
+    expect(first).toContain('href="#main"');
+    expect(html.indexOf('Skip to content')).toBeLessThan(html.indexOf('<nav'));
+    expect(html).toMatch(/<main[^>]*id="main"[^>]*tabindex="-1"|<main[^>]*tabindex="-1"[^>]*id="main"/i);
+  });
+
   it('the phone tab bar: Controller first with its icon, one tap to /controller and active there; Nodes in More (VM-1720)', () => {
     const tabBar = (html: string) => html.slice(html.lastIndexOf('<nav aria-label="Main"'));
     const tabs = (html: string) => [...tabBar(html).matchAll(/<a [^>]*href="(\/[^"?]*)"/g)].map((m) => m[1]);
