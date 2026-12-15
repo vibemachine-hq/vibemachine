@@ -6,7 +6,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { RULE_MODES, rulesPromptName, type Project, type Prompt, type RuleMode } from '@vibem/shared';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ProvenanceBadge } from '../../ui/ConfigEditor.js';
@@ -104,6 +104,15 @@ export function RulesPanel({ project }: { project: Project | null }) {
   );
 }
 
+/**
+ * The editor text after the saved rule changed from `prev` to `saved` (VM-1987): a draft that still showed `prev`
+ * (nothing typed, or a revert) follows the new version; one with edits of its own — typed while a save was in flight,
+ * or open while another tab saved — is kept as an unsaved draft, never overwritten.
+ */
+export function nextDraft(draft: string, prev: string, saved: string): string {
+  return draft.trim() === prev.trim() ? saved : draft;
+}
+
 function RuleCard({
   project,
   section,
@@ -119,15 +128,23 @@ function RuleCard({
   const name = rulesPromptName(section.mode);
   const saved = own?.body ?? '';
   const [draft, setDraft] = useState(saved);
-  useEffect(() => setDraft(saved), [saved]);
+  const prevSaved = useRef(saved);
+  useEffect(() => {
+    const prev = prevSaved.current;
+    prevSaved.current = saved;
+    setDraft((d) => nextDraft(d, prev, saved));
+  }, [saved]);
   const dirty = draft.trim() !== saved.trim();
   const [showHistory, setShowHistory] = useState(false);
   const [reverting, setReverting] = useState<number | null>(null);
-  const invalidate = () => {
-    void qc.invalidateQueries({ queryKey: ['prompts'] });
-    void qc.invalidateQueries({ queryKey: ['harness'] });
-    void qc.invalidateQueries({ queryKey: ['rules'] });
-  };
+  // Awaited by the mutations: Save stays pending until the new version is loaded, so a second save never sends
+  // the old version as ifVersion (VM-1987).
+  const invalidate = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['prompts'] }),
+      qc.invalidateQueries({ queryKey: ['harness'] }),
+      qc.invalidateQueries({ queryKey: ['rules'] }),
+    ]);
   const history = useQuery({
     queryKey: ['rules', 'history', project?.id ?? 'global', name, own?.version ?? 0],
     enabled: showHistory && Boolean(own),
