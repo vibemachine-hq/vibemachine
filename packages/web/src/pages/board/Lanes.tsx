@@ -282,9 +282,12 @@ export function LanesPanel({
   tasks,
   milestones,
   chips,
+  known = true,
 }: {
   project: Project;
   lanes: readonly LaneView[];
+  /** The lanes loaded: else the chip names no count (VM-2087). */
+  known?: boolean;
   maxLanes: number;
   runs: readonly Run[];
   tasks: readonly Task[];
@@ -346,7 +349,7 @@ export function LanesPanel({
             open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
           }`}
         >
-          {`Lanes: ${lanes.length} open`}
+          {known ? `Lanes: ${lanes.length} open` : 'Lanes'}
           {paused.length ? (
             <span
               className={`size-1.5 rounded-full ${stuck ? 'bg-red' : 'bg-yellow'}`}

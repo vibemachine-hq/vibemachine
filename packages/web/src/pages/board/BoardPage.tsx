@@ -59,7 +59,7 @@ import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { runProfileSet } from '@vibem/shared';
 import { RunProfileBadge } from '../../ui/RunProfile.js';
-import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, LoadError, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -384,6 +384,7 @@ export function BoardPage({
                           <LanesPanel
                             project={project}
                             lanes={openLanes}
+                            known={lanes.data !== undefined}
                             maxLanes={maxLanes}
                             runs={runs.data ?? []}
                             tasks={all}
@@ -399,6 +400,7 @@ export function BoardPage({
                       milestones={ms}
                       labels={allLabels(all)}
                       cycles={allCycles(all)}
+                      known={tasks.data !== undefined}
                       count={shown.length}
                       total={all.filter((t) => filter.showCancelled || t.status !== 'cancelled').length}
                       stuck={all.filter((t) => t.status === 'blocked' || t.status === 'waiting').length}
@@ -429,6 +431,7 @@ export function BoardPage({
                       <LanesPanel
                         project={project}
                         lanes={openLanes}
+                        known={lanes.data !== undefined}
                         maxLanes={maxLanes}
                         runs={runs.data ?? []}
                         tasks={all}
@@ -449,7 +452,14 @@ export function BoardPage({
                       {moved}
                     </p>
                     {started ? <StartedNote project={project} run={started} /> : null}
-                    {tasks.error ? (
+                    {tasks.error && !tasks.data ? (
+                      <LoadError
+                        what="the tasks"
+                        error={tasks.error}
+                        retrying={tasks.isFetching}
+                        onRetry={() => void tasks.refetch()}
+                      />
+                    ) : tasks.error ? (
                       <Note tone="red">{errorMessage(tasks.error)}</Note>
                     ) : tasks.isPending ? (
                       <Note>Loading tasks…</Note>
@@ -604,6 +614,7 @@ function Toolbar({
   milestones,
   labels,
   cycles = [],
+  known,
   count,
   total,
   stuck,
@@ -619,6 +630,8 @@ function Toolbar({
   labels: string[];
   /** Work cycles the project's tasks belong to, newest first (VM-1647). */
   cycles?: number[];
+  /** The tasks loaded: else no count shows (VM-2087). */
+  known: boolean;
   count: number;
   total: number;
   /** Blocked + waiting tasks (the chip's count). */
@@ -631,7 +644,8 @@ function Toolbar({
   /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
   viewExtra?: ReactNode;
 }) {
-  const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
+  // No number before the tasks loaded (VM-2087): the list below says Loading… or why it failed.
+  const countText = !known ? '' : count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   const views = useBoardViews(view);
   const isPhone = useMediaQuery(PHONE_QUERY);
   // Phones in landscape (VM-1634) get the same one row: the height is what is short there.
@@ -657,7 +671,7 @@ function Toolbar({
             aria-hidden="true"
             title={countText}
           >
-            {count === total ? total : `${count}/${total}`}
+            {!known ? '' : count === total ? total : `${count}/${total}`}
           </span>
           <span className="sr-only">{countText}</span>
         </label>

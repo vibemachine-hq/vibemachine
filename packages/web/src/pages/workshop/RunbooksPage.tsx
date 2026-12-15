@@ -13,7 +13,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Note, Pill } from '../../ui/kit.js';
+import { LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -90,7 +90,7 @@ export function RunbooksPage({
     <AutomationSection
       id="Runbooks"
       title="Runbooks"
-      count={items.length}
+      count={list.data ? items.length : undefined}
       empty={
         list.isPending || list.error || items.length > 0 ? undefined : (
           <span>
@@ -114,8 +114,13 @@ export function RunbooksPage({
         ) : null
       }
     >
-      {list.error ? (
-        <Note tone="red">{errorMessage(list.error)}</Note>
+      {list.error && !list.data ? (
+        <LoadError
+          what="the runbooks"
+          error={list.error}
+          retrying={list.isFetching}
+          onRetry={() => void list.refetch()}
+        />
       ) : list.isPending ? (
         <Note>Loading…</Note>
       ) : items.length === 0 ? null : (

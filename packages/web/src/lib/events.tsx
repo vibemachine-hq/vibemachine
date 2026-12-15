@@ -2,12 +2,29 @@
  * Live updates (DESIGN §3, SPEC §17.27, task 179): one WebSocket to `/api/v1/events` with the session cookie. Events
  * invalidate the queries of their domain (`inbox.answered` → queries keyed `['inbox', …]`); a dropped socket shows a
  * "reconnecting" state and reconnects with back-off, replaying from the last seen `seq` (a master restart or upgrade
- * loses nothing); when the master asks for a resync, every query is refetched.
+ * loses nothing); when the master asks for a resync, every query is refetched. When the socket keeps failing while the
+ * master answers over REST (a proxy without WebSocket upgrades, VM-2094), the state is `degraded`: the shell names the
+ * cause and the shown queries are refetched every {@link POLL_MS} until the socket opens again.
  */
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 
-export type LiveState = 'connecting' | 'live' | 'reconnecting';
+export type LiveState = 'connecting' | 'live' | 'reconnecting' | 'degraded';
+
+/** Failed socket attempts in a row before the master is asked over REST whether it is up (VM-2094). */
+export const PROBE_AFTER = 3;
+/** How often the shown queries are refetched while the socket is refused but the master answers. */
+export const POLL_MS = 15_000;
+
+/** Whether the master answers over REST (`GET /api/v1/health`): a refused socket then is the proxy's, not the master. */
+export async function masterReachable(fetchFn: typeof fetch = globalThis.fetch): Promise<boolean> {
+  try {
+    const res = await fetchFn('/api/v1/health', { credentials: 'same-origin', cache: 'no-store' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 /** Close code the master uses when the client is too far behind (`WS_CLOSE.resyncRequired`). */
 const RESYNC_REQUIRED = 4410;
@@ -134,6 +151,15 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
     let stopped = false;
     let pending = new Set<string>();
     let flush: ReturnType<typeof setTimeout> | undefined;
+    // Socket refused, master up (VM-2094): poll the shown queries instead of waiting for events.
+    let poll: ReturnType<typeof setInterval> | undefined;
+    const degrade = (on: boolean) => {
+      if (on && poll === undefined) poll = setInterval(() => void client.refetchQueries({ type: 'active' }), POLL_MS);
+      if (!on && poll !== undefined) {
+        clearInterval(poll);
+        poll = undefined;
+      }
+    };
 
     const connect = () => {
       socket = new WebSocket(eventsUrl(location, lastSeq));
@@ -141,6 +167,7 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
         // After a drop the cached data may be stale (events while away are replayed, but be sure).
         if (attempt > 0) void client.invalidateQueries();
         attempt = 0;
+        degrade(false);
         setState('live');
       };
       socket.onmessage = (msg) => {
@@ -168,14 +195,25 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
         // here as a plain drop): ask `/auth/me` again, so the app shows the sign-in instead of reconnecting forever
         // (VM-2089). The key is AuthGate's ME_KEY (not imported: the gate imports the app's pages).
         if (ev.code !== 1000) void client.invalidateQueries({ queryKey: ['auth', 'me'] });
-        setState('reconnecting');
+        // Already degraded: stay so (no flicker to "offline" on every refused attempt) unless the probe says otherwise.
+        if (poll === undefined) setState('reconnecting');
         timer = setTimeout(connect, backoffMs(attempt++));
+        if (attempt >= PROBE_AFTER && globalThis.navigator?.onLine !== false) {
+          void masterReachable().then((up) => {
+            if (stopped || socket?.readyState === WebSocket.OPEN) return;
+            degrade(up);
+            setState(up ? 'degraded' : 'reconnecting');
+          });
+        }
       };
     };
     connect();
     // The browser's own offline state (VM-2090): the socket may outlive a dropped network for a while, so the pill says
     // offline at once; back online, a socket waiting for its next attempt reconnects now instead of after the back-off.
-    const offline = () => setState('reconnecting');
+    const offline = () => {
+      degrade(false);
+      setState('reconnecting');
+    };
     const online = () => {
       if (stopped) return;
       if (socket?.readyState === WebSocket.OPEN) {
@@ -194,6 +232,7 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
       stopped = true;
       clearTimeout(timer);
       clearTimeout(flush);
+      degrade(false);
       socket?.close();
     };
   }, [client, enabled, listeners]);

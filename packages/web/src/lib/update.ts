@@ -302,7 +302,7 @@ export function useBuildWatch(client: QueryClient, live: string): { state: Updat
   // After the event stream reconnects (a master restart is the usual deploy).
   const prevLive = useRef(live);
   useEffect(() => {
-    if (prevLive.current === 'reconnecting' && live === 'live') void w.check();
+    if ((prevLive.current === 'reconnecting' || prevLive.current === 'degraded') && live === 'live') void w.check();
     prevLive.current = live;
   }, [live, w]);
 

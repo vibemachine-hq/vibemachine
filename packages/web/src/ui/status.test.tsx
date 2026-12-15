@@ -182,3 +182,17 @@ describe('the browser offline (VM-2090)', () => {
     expect(item()).toMatchObject({ short: 'Reconnecting…', tone: 'blue' });
   });
 });
+
+describe('socket refused, master reachable (VM-2094)', () => {
+  it('names the cause and that lists refresh, not "reconnecting" forever', () => {
+    const [item] = globalStatusItems({
+      live: 'degraded',
+      update: 'current',
+      scheduler: undefined,
+      showScheduler: false,
+    });
+    expect(item).toMatchObject({ short: 'No live updates', tone: 'yellow' });
+    expect(item!.text).toContain('the master is reachable but the events connection is refused');
+    expect(item!.text).toContain('WebSocket support');
+  });
+});
