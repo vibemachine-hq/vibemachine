@@ -267,7 +267,9 @@ export function Shell({ children }: { children: ReactNode }) {
           // The skip link's target (VM-2054): focusable from script only, so the next Tab is the page's first control.
           tabIndex={-1}
           data-chrome={chromeHidden ? 'hidden' : undefined}
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
+          // Phone: the fixed bottom tabs (52 px + border) cover the end of #main. The bottom padding lets the content end
+          // above them; the scroll padding keeps a control scrolled into view by Tab above them too (VM-2060, WCAG 2.4.11).
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] outline-none px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))] max-md:scroll-pb-[calc(64px+env(safe-area-inset-bottom))]"
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
             <StatusRegistry.Provider value={frame ? statusRegistry : null}>
