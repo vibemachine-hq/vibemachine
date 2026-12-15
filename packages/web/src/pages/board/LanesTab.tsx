@@ -24,6 +24,7 @@ import {
   lanesChipStyle,
   laneColor,
   lanesKey,
+  MAX_LANES_PLACE,
   maxLanesHref,
   OpenLaneDialog,
   PausedLine,
@@ -93,7 +94,7 @@ export function LanesTab({ project }: { project: Project }) {
         <span className="text-[12px] text-tx3">
           <code className="font-mono">workflow.max_dev_runs</code> is set by you in{' '}
           <Link to={maxLanesHref(project)} className="text-blue hover:underline">
-            Settings → Models
+            {MAX_LANES_PLACE}
           </Link>
           ; merges are serialized and test sessions run exclusively.
         </span>
