@@ -337,15 +337,28 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf('inbox.answered')).toEqual(['inbox', 'tasks', 'needs-me', 'activity']);
     // The 'Needs me' queue follows chat requests too, not every run event (VM-1752).
     expect(domainsOf('run.chat_request')).toEqual(['runs', 'tasks', 'needs-me', 'activity']);
-    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'activity']);
-    // A run's end changes costs and usage (VM-2049); its other events do not.
-    expect(domainsOf('run.ended')).toEqual(['runs', 'tasks', 'usage', 'accounts', 'cycle', 'activity']);
+    // A run's start and end move the header's Running line, phase and cycle chip (VM-2050); its end changes costs and
+    // usage (VM-2049); its transcript lines do neither.
+    expect(domainsOf('run.started')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.ended')).toEqual([
+      'runs',
+      'tasks',
+      'usage',
+      'accounts',
+      'cycle',
+      'scheduler',
+      'next-mode',
+      'activity',
+    ]);
+    expect(domainsOf('run.released')).toEqual(['runs', 'tasks', 'scheduler', 'next-mode', 'cycle', 'activity']);
+    expect(domainsOf('run.event')).toEqual(['runs', 'tasks', 'activity']);
+    expect(domainsOf('config.changed')).toEqual(['config', 'scheduler', 'activity']);
     expect(domainsOf('node.updated')).toEqual(['nodes', 'activity']);
     // Milestone queries are keyed `['milestones', …]`; task changes move milestone progress (task 64).
     expect(domainsOf('milestone.done')).toEqual(['milestones', 'tasks', 'activity']);
     expect(domainsOf('task.updated')).toEqual(['tasks', 'milestones', 'activity']);
     // Project changes can drop a pinned project (task 539); pin changes of another device refetch the pins.
-    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'activity']);
+    expect(domainsOf('project.updated')).toEqual(['projects', 'preferences', 'scheduler', 'next-mode', 'activity']);
     expect(domainsOf('preferences.changed')).toEqual(['preferences', 'activity']);
     // Activity-only types (project.paused) arrive as `activity` envelopes carrying the row (task 502).
     expect(domainTypeOf({ type: 'activity', data: { type: 'project.paused', project_id: 'beta' } })).toBe(
@@ -354,6 +367,8 @@ describe('live events (task 60, 179)', () => {
     expect(domainsOf(domainTypeOf({ type: 'activity', data: { type: 'project.resumed' } }))).toEqual([
       'projects',
       'preferences',
+      'scheduler',
+      'next-mode',
       'activity',
     ]);
     expect(domainTypeOf({ type: 'activity', data: null })).toBe('activity');

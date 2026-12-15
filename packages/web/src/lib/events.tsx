@@ -34,6 +34,9 @@ const ROOT: Record<string, string> = {
   probe: 'provisions',
 };
 
+/** Run events that change which runs are live (not the high-volume `run.event` / `run.log`). */
+const RUN_LIFECYCLE: ReadonlySet<string> = new Set(['run.queued', 'run.started', 'run.ended', 'run.released']);
+
 /** Query-key roots an event touches (its domain, related domains, plus the activity feed which shows every event). */
 export function domainsOf(type: string): string[] {
   const domain = type.split('.')[0] ?? type;
@@ -46,14 +49,19 @@ export function domainsOf(type: string): string[] {
     task: ['milestones'],
     milestone: ['tasks'],
     // Archiving or trashing a project drops it from the pinned list (task 539).
-    project: ['preferences'],
+    project: ['preferences', 'scheduler', 'next-mode'],
+    // The scheduler line reads `GET /scheduler` (VM-2050: its own root, so a run event does not refetch all config).
+    config: ['scheduler'],
   };
   // The 'Needs me' queue (VM-1752) follows the inbox and the chat requests (not every run event).
   const needs = domain === 'inbox' || domain === 'budget' || type === 'run.chat_request' ? ['needs-me'] : [];
   // A run that ended changes what it cost (VM-2049): task costs, the Usage page and the dashboard's token KPIs
   // (`usage`), the accounts' token counts (`accounts`) and the Runs model scorecard (`cycle`).
   const ended = type === 'run.ended' ? ['usage', 'accounts', 'cycle'] : [];
-  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), ...needs, ...ended, 'activity'])];
+  // A run that is queued, starts or ends moves the project header's Running line (`scheduler`), its work cycle phase
+  // (`next-mode`) and cycle chip (`cycle`) at once instead of on their 15-30 s polls (VM-2050).
+  const lifecycle = RUN_LIFECYCLE.has(type) ? ['scheduler', 'next-mode', 'cycle'] : [];
+  return [...new Set([ROOT[domain] ?? domain, ...(extra[domain] ?? []), ...needs, ...ended, ...lifecycle, 'activity'])];
 }
 
 /**
