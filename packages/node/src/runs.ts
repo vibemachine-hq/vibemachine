@@ -225,13 +225,14 @@ export interface RunExecutorOptions {
       branch: string,
       base: string,
     ): Promise<{ sha: string; message: string }[]>;
-    /** Paths the run branch changes since `base` (task 475); optional. */
+    /** Paths changed by the run, excluding merged upstream changes (VM-2002). */
     changedPaths?(
       slug: string,
       sessionId: string,
       repo: WorkspaceRepo,
       branch: string,
       base: string,
+      pushed?: boolean,
     ): Promise<string[]>;
     push?(
       slug: string,
@@ -4457,6 +4458,7 @@ export class RunExecutor {
     for (const prepared of ws.repos) {
       const repo = run.repos.find((r) => r.name === prepared.name);
       if (!repo || prepared.readonly || repo.role === 'reference' || !prepared.branch) continue;
+      let hasChanges = false;
       try {
         const found = await list.call(
           this.opts.workspace,
@@ -4467,36 +4469,40 @@ export class RunExecutor {
           prepared.base,
         );
         for (const c of found) commits.push({ repo: repo.name, sha: c.sha, message: c.message.slice(0, 1000) });
-        if (found.length > 0 && changedPaths) {
-          try {
-            const paths = await changedPaths.call(
-              this.opts.workspace,
-              run.project_slug,
-              run.id,
-              repo,
-              prepared.branch,
-              prepared.base,
-            );
-            changed[repo.name] = paths.map((p) => p.slice(0, 1000));
-          } catch (err) {
-            this.opts.log?.(`run ${run.id}: listing changed paths of ${repo.name} failed: ${(err as Error).message}`);
-          }
+        if (found.length === 0) continue;
+        hasChanges = true;
+        if (push) {
+          await push.call(
+            this.opts.workspace,
+            run.project_slug,
+            run.id,
+            repo,
+            prepared.branch,
+            remoteCreds[repo.name] ?? credentials,
+            ssh,
+          );
+          branches[repo.name] = prepared.branch;
         }
-        if (found.length === 0 || !push) continue;
-        await push.call(
-          this.opts.workspace,
-          run.project_slug,
-          run.id,
-          repo,
-          prepared.branch,
-          remoteCreds[repo.name] ?? credentials,
-          ssh,
-        );
-        branches[repo.name] = prepared.branch;
       } catch (err) {
         const text = `${repo.name}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 2000);
         errors.push(text);
         this.opts.log?.(`run ${run.id}: post-run git: ${text}`);
+      }
+      if (hasChanges && changedPaths) {
+        try {
+          const paths = await changedPaths.call(
+            this.opts.workspace,
+            run.project_slug,
+            run.id,
+            repo,
+            prepared.branch,
+            prepared.base,
+            branches[repo.name] === prepared.branch,
+          );
+          changed[repo.name] = paths.map((p) => p.slice(0, 1000));
+        } catch (err) {
+          this.opts.log?.(`run ${run.id}: listing changed paths of ${repo.name} failed: ${(err as Error).message}`);
+        }
       }
     }
     return {

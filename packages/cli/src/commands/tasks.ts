@@ -538,7 +538,8 @@ async function reviewWithMerge(ctx: Context, key: string, note: string | undefin
   const runId = env.VIBEM_RUN_ID;
   if (!branch || !runId) return null;
   const run = await ctx.call('getRun', { params: { id: runId } });
-  if (run.mode !== 'dev') return null;
+  // Guarded work merges only after the run-end path check. Older masters omit work_kind.
+  if (run.mode !== 'dev' || run.work_kind === 'research' || run.work_kind === 'design') return null;
   const plan = await readPlan(env, process.cwd());
   if (!plan) return null;
   const workspace = plan.repos.find((r) => r.role === 'workspace');

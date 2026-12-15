@@ -79,6 +79,38 @@ function runGit(cwd: string, env: Record<string, string>, ...args: string[]) {
 }
 
 describe('WorkspaceManager (tasks 35, 154)', () => {
+  it.each([false, true])('reports only run edits after review sync (merge_to moved: %s, VM-2002)', async (moved) => {
+    const origin = remote('ws', { 'src/app.ts': 'seed' });
+    const r = repo({ name: 'workspace', role: 'workspace', path: '.', remote: origin });
+    const branch = 'vibem/run-A';
+    const ws = await wm.prepare({ projectSlug: 'p', sessionId: 'A', branch, repos: [r] });
+    const base = ws.repos[0]!.base;
+    const commit = (dir: string, ...args: string[]) => git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args);
+    await mkdir(join(ws.dir, 'docs/research'), { recursive: true });
+    const proposal = 'docs/research/cache.md';
+    await writeFile(join(ws.dir, proposal), 'Proposal');
+    git(ws.dir, 'add', proposal);
+    commit(ws.dir, 'commit', '-qm', 'Research');
+    if (moved) {
+      const other = join(remotes, 'ws-seed');
+      await writeFile(join(other, 'src/app.ts'), 'upstream');
+      commit(other, 'commit', '-qam', 'Product change');
+      git(other, 'push', '-q', origin, 'main');
+      git(ws.dir, 'fetch', '-q', 'origin', 'main');
+      commit(ws.dir, 'merge', '--no-edit', 'origin/main');
+    }
+    const paths = (pushed: boolean) => wm.changedPaths('p', 'A', r, branch, base, pushed);
+    expect(await paths(false)).toEqual([proposal]);
+    await wm.push('p', 'A', r, branch);
+    expect(await paths(true)).toEqual([proposal]);
+    // A run's own edit to that same file must still trip the guard, even if its local tracking ref lies.
+    await writeFile(join(ws.dir, 'src/app.ts'), 'run edit');
+    commit(ws.dir, 'commit', '-qam', 'Outside write_paths');
+    git(ws.dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    await wm.push('p', 'A', r, branch);
+    expect(await paths(true)).toEqual([proposal, 'src/app.ts']);
+  });
+
   it('prepares a session: workspace + code worktrees on the run branch, reference detached, nested repos excluded', async () => {
     const ws = remote('ws', { 'CLAUDE.md': 'rules\n' });
     const code = remote('code', { 'src/a.ts': 'export {}\n' });

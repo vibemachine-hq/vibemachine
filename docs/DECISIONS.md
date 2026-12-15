@@ -5685,3 +5685,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   its commit's tag and pushes nothing. The job therefore has `contents: write`. A build that fails after the claim
   leaves a nightly tag without a pre-release; a re-run of that commit publishes it, and the prune step removes such
   tags like any old nightly tag.
+- 2026-12-15 (VM-2002). **Exclude merged upstream changes from run-end path checks.** Research and design reviews
+  skip the CLI's per-task sync because their merge waits for the path guard (VM-1839). An agent can also merge
+  the target manually. For both the guard and lane warnings, the node therefore advances the session comparison
+  point to the common ancestor of the pushed branch and the target fetched from the recorded remote, when it
+  descends from the session base. The agent can change its clone's tracking refs, so those cannot establish which
+  changes came from upstream. An unavailable target leaves the original session comparison in place.

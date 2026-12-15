@@ -2777,7 +2777,8 @@ dev|test|merge] [--global]`.
   the Nightly's logs on develop merges normally. The CI-failure intake applies the same rule (§17.13).
 - **Per-task merge on review (task VM-1603, workflow v2, owner decision 1 of 2026-12-11, proposal VM-1592 §4.1):** a
   dev run's `POST /tasks/:id/review` may name `integrate: [{repo, sha}]` (from `vibem task review`, which first brings
-  the run branch up to date with `merge_to` and pushes it). The master queues the merge with the project's other
+  the run branch up to date with `merge_to` and pushes it, except for research and design work which skips both
+  steps and omits `integrate`, VM-2002). The master queues the merge with the project's other
   merges (`MergeService.integrateTask`), runs the secret scan above and merges that commit into `merge_to`
   (fast-forward, else a clean merge commit) **without deleting the run branch**. The branch is the one the node
   reported (`run.branches`, set at the run end) or, while the run goes on, the pushed tip `run.pushed` that a plain
@@ -6661,7 +6662,9 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   are paused gets them in the reason, to report in its summary instead of "no merge requests". When dev is the chosen mode but its work only waits in streams that cannot start
   (paused lanes) and nothing of the project runs, a test session starts instead if there is something to verify
   (tasks in review, dev runs since the last test); otherwise the pass reports why nothing starts (task 478). Parallel
-  runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`); paths
+  runs of one project on one node share no repo (VM-955); a session's own staging repo serializes push on demand and post-run git (task 477). The node reports the paths each pushed repo changed (`run.exit.changed_paths`).
+  To exclude upstream changes brought into the run branch, the node compares against its merge base with the
+  fetched `merge_to` when that advances the session base (VM-2002). Paths
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
 - Parallel mode (`workflow.mode` parallel; tasks VM-183, VM-1608, VM-1786; `direct` = the phases of §6.2): dev, merge
   and test runs run at once, each as soon as its work is ready and up to its limit, within `cluster.max_parallel_runs`,

@@ -1,6 +1,7 @@
 // CLI e2e (task 195): task, next, handoff/assume, milestone, request and history commands against a real test master.
 import type { HistoryUndoResult, Project, Task, TaskBulkResult } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import * as reviewSync from '../src/review-sync.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -448,6 +449,36 @@ describe('vibem task revert and scoped run edits (VM-886)', () => {
     const scoped = await vibem(['task', 'set', other, '--acc', 'mine now'], { env: dev });
     expect(scoped.code).toBe(1);
     expect(scoped.err.join('\n')).toContain(`vibem task note ${other}`);
+  });
+});
+
+describe('dev review sync (VM-2002)', () => {
+  it.each(['research', 'design', 'feature'])('checks the clone plan only for ordinary dev work (%s)', async (type) => {
+    const p = await project(`Review ${type}`);
+    const task = m.db.repos.tasks.create({ project_id: p.id, title: 'Review task', type } as never);
+    const run = m.db.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const env = {
+      VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret,
+      VIBEM_RUN_ID: run.id,
+      VIBEM_GIT_PUSH_BRANCH: 'vibem/run-A',
+    };
+    const started = await vibem(['task', 'start', task.key], { env });
+    expect(started.code, started.err.join('\n')).toBe(0);
+    const plan = vi.spyOn(reviewSync, 'readPlan').mockResolvedValue(null);
+    try {
+      const result = await vibem(['task', 'review', task.key], { env });
+      expect(result.code, result.err.join('\n')).toBe(0);
+      expect(plan).toHaveBeenCalledTimes(type === 'feature' ? 1 : 0);
+    } finally {
+      plan.mockRestore();
+    }
   });
 });
 

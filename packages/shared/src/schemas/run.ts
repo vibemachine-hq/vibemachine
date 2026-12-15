@@ -876,6 +876,8 @@ export const Run = named(
      * design run; only `GET /runs/:id` carries it (lists leave it out). Controller and chat summaries are memory.
      */
     summary: z.string().nullable().optional(),
+    /** GET /runs/:id only. Guarded work defers integration until the run ends (VM-2002). */
+    work_kind: z.enum(['dev', 'research', 'design']).optional(),
   }),
   'One agent session in a container (SPEC §4.6)',
 );
