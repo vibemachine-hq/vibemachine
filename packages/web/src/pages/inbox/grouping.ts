@@ -111,8 +111,13 @@ export interface ProjectGroup<T> {
   projectId: string | null;
   project: InboxProjectRef | null;
   tasks: TaskGroup<T>[];
+  /** Open items only (VM-2072): what still needs the owner, and open FYI. */
   needs: number;
   fyi: number;
+  /** Items that are no longer open, by status (the Answered and Archive views count these, VM-2072). */
+  answered: number;
+  resolved: number;
+  expired: number;
   urgent: number;
   blocking: number;
   /** The soonest auto-answer of an open item that needs the owner, or null. */
@@ -147,6 +152,9 @@ export function groupInbox<T extends Groupable>(items: readonly T[], sort: Inbox
         byTask: new Map(),
         needs: 0,
         fyi: 0,
+        answered: 0,
+        resolved: 0,
+        expired: 0,
         urgent: 0,
         blocking: 0,
         autoAt: null,
@@ -163,7 +171,8 @@ export function groupInbox<T extends Groupable>(items: readonly T[], sort: Inbox
     }
     (isFyi(item.type) ? t.fyi : t.needs).push(item);
     if (item.created_at < t.oldest) t.oldest = item.created_at;
-    if (isFyi(item.type)) p.fyi++;
+    if (item.status !== 'open') p[item.status]++;
+    else if (isFyi(item.type)) p.fyi++;
     else p.needs++;
     if (item.status === 'open' && item.urgency === 'urgent') p.urgent++;
     if (item.status === 'open' && item.blocking) p.blocking++;
