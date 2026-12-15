@@ -13,7 +13,9 @@ JetBrains Mono for identifiers, numbers, commands, paths, metrics. No gradients,
 
 ## 2. Tokens
 Expose as CSS custom properties on `.vm-dark` / `.vm-light` (root class chosen from user setting → `prefers-color-scheme`
-→ dark) and map them in `tailwind.config` (`colors: { bg: 'var(--bg)', s1: 'var(--s1)', … }`).
+→ dark) and map them in `tailwind.config` (`colors: { bg: 'var(--bg)', s1: 'var(--s1)', … }`). The theme control (sidebar
+footer, phone More) cycles System → Light → Dark; System follows an OS switch live, and `<meta name="theme-color">` takes
+the shown theme's `--bg` (VM-2082).
 
 | Token | Dark | Light | Use |
 |---|---|---|---|

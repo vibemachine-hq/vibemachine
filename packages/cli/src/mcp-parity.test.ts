@@ -21,6 +21,7 @@ const CLI_ONLY_OPS: Partial<Record<OperationId, string>> = {
   getVersion: 'public route (no token): `vibem status`',
   setDangerSwitch: "owner-only danger switches: never a model's tool",
   uploadArtifact: 'raw binary body; MCP sessions attach files with add_task_attachments ({path})',
+  uploadAttachment: 'raw binary body (VM-2106); MCP sessions attach files inline as {path}',
 };
 
 const SRC = new URL('.', import.meta.url).pathname;
