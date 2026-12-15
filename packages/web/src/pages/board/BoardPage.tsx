@@ -799,13 +799,14 @@ function FiltersButton({
         <span className="max-md:sr-only">Filters</span>
         {active ? <span className="font-mono text-tx3">{active}</span> : null}
       </button>
+      {/* z-[45]: above the task drawer (z-40, VM-2097), which hid half of the filters while a task was open. */}
       {open ? (
         <div
           id="board-filters"
           role="dialog"
           aria-label="Filters"
           style={sheet}
-          className={`z-30 flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
+          className={`z-[45] flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
             isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute left-0 mt-1 w-72'
           }`}
         >
@@ -1178,7 +1179,7 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
           role="dialog"
           aria-label="Board settings"
           style={sheet}
-          className={`z-30 flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
+          className={`z-[45] flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
             isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute right-0 mt-1 w-72'
           }`}
         >
