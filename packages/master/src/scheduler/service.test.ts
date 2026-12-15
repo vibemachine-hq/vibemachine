@@ -16,7 +16,8 @@ import { cycleFullReason } from '../tasks/review-gate.js';
 import { unclaimedReview } from '../tasks/test-scope.js';
 import { isVariant } from '../tasks/design-variants.js';
 import { BudgetMonitor } from '../usage/budget.js';
-import { DeviceService, requiredDevices } from '../nodes/devices.js';
+import { deviceTaskFor } from './device-task.js';
+import { DeviceService } from '../nodes/devices.js';
 import { UsageService } from '../usage/service.js';
 import { ownerFixable, Scheduler, streakMs, type SchedulerOptions } from './service.js';
 import { HealthItems } from '../inbox/health.js';
@@ -381,12 +382,7 @@ describe('device tasks (VM-2)', () => {
   };
   const deviceScheduler = () =>
     scheduler({
-      deviceTask: (p, lane, mode) => {
-        if (mode === 'test')
-          return new TaskService({ db: mdb }).next(p.id, 'test', { hardware: true }).task?.key ?? null;
-        const next = new TaskService({ db: mdb }).next(p.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
-      },
+      deviceTask: (p, lane, mode) => deviceTaskFor(new TaskService({ db: mdb }), p.id, lane, mode),
     });
 
   it('a task waiting for a missing device starts once it is plugged in, on the node that has it', async () => {
@@ -1291,12 +1287,7 @@ describe('GPU requests in placement (VM-271)', () => {
     } as never);
     const tasks = new TaskService({ db: mdb });
     const s = scheduler({
-      deviceTask: (pr, lane) => {
-        const next = new TaskService({ db: mdb }).next(pr.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
-          ? next.task.key
-          : null;
-      },
+      deviceTask: (pr, lane, mode) => deviceTaskFor(new TaskService({ db: mdb }), pr.id, lane, mode),
     });
 
     // Not exposed yet: no node can give it, so there is no work and nothing starts.

@@ -84,7 +84,7 @@ export interface SchedulerOptions {
    * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
    * on a node with its devices; a run started without it never picks it up (it would not get the devices).
    */
-  deviceTask?: (project: Project, lane: string | null | undefined, mode?: 'dev' | 'test') => string | null;
+  deviceTask?: (project: Project, lane: string | null, mode?: 'dev' | 'test') => string | null;
   /**
    * Run profiles (VM-1912): the next ready dev task of a stream (a lane's ULID, null = the main stream) whose effective
    * run profile has a key outside `except`, with that key, else null (`tasks/next` with `profile: {except}`). Such a
@@ -618,7 +618,9 @@ export class Scheduler {
   private withDeviceTask(project: Project, mode: string, st: Candidate['starts'][number]): Candidate['starts'][number] {
     const m = st.body.mode ?? mode;
     if ((m !== 'dev' && m !== 'test') || st.body.task) return st;
-    const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null), m);
+    // A start without a lane (a project without lanes) is the main stream too (VM-2024): `null` keeps the main-stream
+    // filters of `tasks/next` (VM-1644's parallel overlap guard, run profiles) on the device question.
+    const key = this.opts.deviceTask!(project, st.lane?.id ?? null, m);
     return key ? { ...st, body: { ...st.body, task: key } } : st;
   }
 

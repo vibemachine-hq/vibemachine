@@ -7,6 +7,7 @@
 import type { Run, Task } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
+import { deviceTaskFor } from '../../../../packages/master/src/scheduler/device-task.js';
 import { TaskService } from '../../../../packages/master/src/tasks/service.js';
 import { memoryDb } from '../../../../packages/master/test/db.js';
 
@@ -68,8 +69,7 @@ it("the scheduler's device-task question skips a task overlapping another run's 
   const svc = new TaskService({ db });
   // The main-stream question (lane null, `hasDevWork`) skips B while A is in progress and offers C…
   expect(svc.next(projectId, 'dev', { lane: null }).task?.key).toBe(c.key);
-  // …but the device-task question (app.ts deviceTask: `lane === undefined ? {} : { lane }`) answers B, so
-  // `withDeviceTask` turns the planned main-stream start into a dedicated run for B beside A.
-  const device = svc.next(projectId, 'dev', {});
-  expect(device.task?.key).not.toBe(b.key);
+  // …and so does the device-task question (VM-2024: `deviceTaskFor`, the main stream asked with `lane: null` in a
+  // project without lanes too), so `withDeviceTask` does not turn the start into a dedicated run for B beside A.
+  expect(deviceTaskFor(svc, projectId, null)).not.toBe(b.key);
 });

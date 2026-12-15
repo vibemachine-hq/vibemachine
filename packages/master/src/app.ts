@@ -64,6 +64,7 @@ import type { WebpushDeps } from './integrations/notify-webpush.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
 import { projectConfigOf } from './runs/side-modes.js';
+import { deviceTaskFor } from './scheduler/device-task.js';
 import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
 import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
@@ -418,7 +419,7 @@ import {
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
-import { DeviceService, requiredDevices } from './nodes/devices.js';
+import { DeviceService } from './nodes/devices.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
@@ -3232,22 +3233,8 @@ export async function buildApp({
       // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
       cycleFull: (project) => cycleFullReason(db.repos, project, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
-      deviceTask: (project, lane, mode) => {
-        // Test sessions (VM-502): a review task that requires hardware a ready node can give now.
-        if (mode === 'test')
-          return (
-            new TaskService({ db, laneScope, ...pacingOpt }).next(project.id, 'test', { hardware: true }).task?.key ??
-            null
-          );
-        const next = new TaskService({ db, laneScope, ...pacingOpt }).next(
-          project.id,
-          'dev',
-          lane === undefined ? {} : { lane },
-        );
-        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
-          ? next.task.key
-          : null;
-      },
+      deviceTask: (project, lane, mode) =>
+        deviceTaskFor(new TaskService({ db, laneScope, ...pacingOpt }), project.id, lane, mode),
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
       // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait — ones a test run can take
