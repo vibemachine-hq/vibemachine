@@ -547,7 +547,8 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
 - Runs: `POST /projects/:id/runs {lane}` starts a dev run in an open lane (409 `lane_closed` / `lane_mode`); runs
   carry `lane_id` (`filter[lane_id]` on `GET /runs`).
 - Events: `lane.opened`, `lane.updated`, `lane.closed` (`auto: true` when its task set finished), `lane.paused` /
-  `lane.resumed` (merge conflicts), `run.lane_warning` (a lane run changed paths outside its lane); `run.path_guard` `{mode, write_paths, outside, unlisted}` (VM-112: a side run changed paths outside `modes.<mode>.write_paths` — it ends `failed`, nothing is merged); the justification is
+  `lane.resumed` (merge conflicts; a lane involved in several conflicts keeps `paused.task_id` = the first merge task
+  and `paused.task_ids` = every merge task it waits for, and resumes only when none is left, VM-2042), `run.lane_warning` (a lane run changed paths outside its lane); `run.path_guard` `{mode, write_paths, outside, unlisted}` (VM-112: a side run changed paths outside `modes.<mode>.write_paths` — it ends `failed`, nothing is merged); the justification is
   stored as a `decision` memory entry (`memory.created`). MCP: tool group `lanes` (in the project controller's default
   allowlist).
 

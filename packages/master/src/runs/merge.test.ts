@@ -555,6 +555,45 @@ describe('paused lanes resume when the merge run lands (VM-480)', () => {
     lanes.refresh(projectId, 'system');
     expect(state()).toBeNull();
   });
+
+  it('a lane paused on its own conflict waits for it after another conflict involving it landed (VM-2042)', async () => {
+    const { a, lanes, service, state } = setup();
+    const lane = () => lanes.openLanes(projectId).find((l) => l.id === a.id)!;
+    const own = await conflict(service, a.id);
+    // A main-stream run conflicts on another file the lane owns: the lane waits for both merge tasks.
+    const other = await conflict(service, null, ['web/b.ts']);
+    expect(lane().paused).toMatchObject({
+      task_id: own.id,
+      task_ids: [own.id, other.id],
+      reason: `merge conflicts: ${own.key}, ${other.key}`,
+    });
+    // The other conflict's merge run lands: the lane stays paused on its own conflict.
+    mdb.repos.tasks.update(other.id, { status: 'review' } as never);
+    await service.afterRun(endedRun('succeeded', ['workspace'], 'merge', [other.id]));
+    expect(state()).toBe(own.id);
+    expect(lane().paused).toMatchObject({ reason: `merge conflict: ${own.key}` });
+    expect(lane().paused?.task_ids).toBeUndefined();
+    expect(mdb.repos.events.list({ type: 'lane.resumed' })).toHaveLength(0);
+    // Its own merge run lands: the lane resumes.
+    mdb.repos.tasks.update(own.id, { status: 'review' } as never);
+    await service.afterRun(endedRun('succeeded', ['workspace'], 'merge', [own.id]));
+    expect(state()).toBeNull();
+    expect(mdb.repos.events.list({ type: 'lane.resumed' }).map((e) => e.summary)).toEqual([
+      `lane A resumed: ${own.key} merged into main`,
+    ]);
+  });
+
+  it('a finished merge task of a lane waiting for two releases only that one (VM-2042)', async () => {
+    const { a, lanes, service, state } = setup();
+    const own = await conflict(service, a.id);
+    const other = await conflict(service, null, ['web/b.ts']);
+    mdb.repos.tasks.update(other.id, { status: 'cancelled' } as never);
+    lanes.refresh(projectId, 'system');
+    expect(state()).toBe(own.id);
+    mdb.repos.tasks.update(own.id, { status: 'done' } as never);
+    lanes.refresh(projectId, 'system');
+    expect(state()).toBeNull();
+  });
 });
 
 describe('a lost merge run does not leave its lane paused (VM-632)', () => {

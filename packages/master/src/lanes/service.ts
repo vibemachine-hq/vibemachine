@@ -589,10 +589,11 @@ export class LaneService {
   /**
    * A merge conflict (task 475): the run's own lane and every open lane owning a conflicting file pause until the
    * branch of the run that resolves the merge task lands in the merge branch ({@link resumeMerged}, VM-480) or the
-   * merge task is done or cancelled — the scheduler starts no run in a paused lane.
+   * merge task is done or cancelled — the scheduler starts no run in a paused lane. A lane already paused on another
+   * conflict waits for both (VM-2042): only a merge run's own re-conflict replaces the merge tasks it worked on.
    */
   pauseForConflict(
-    run: { project_id: string; lane_id: string | null },
+    run: { project_id: string; lane_id: string | null; task_ids?: readonly string[] },
     taskKey: string,
     files: readonly string[],
   ): Lane[] {
@@ -602,11 +603,15 @@ export class LaneService {
     );
     const paused: Lane[] = [];
     for (const lane of involved) {
-      if (lane.paused?.task_id && lane.paused.task_id === task?.id) continue;
-      const reason = `merge conflict: ${taskKey}`;
+      const before = pendingMerges(lane);
+      // The run's own merge tasks are re-pointed to the new conflict; the lane's other conflicts stay.
+      const kept = before.filter((id) => !run.task_ids?.includes(id));
+      const pending = task && !kept.includes(task.id) ? [...kept, task.id] : kept;
+      if (lane.paused && pending.length === before.length && pending.every((id, n) => id === before[n])) continue;
+      const reason = mergeReason(this.repos, pending, taskKey);
       const updated = this.atomic(() => {
         const u = this.repos.lanes.update(lane.id, {
-          paused: { reason, task_id: task?.id ?? null, at: new Date(this.now()).toISOString() },
+          paused: pauseOf(pending, reason, new Date(this.now()).toISOString()),
         })!;
         this.publish('lane.paused', u, 'system', `lane ${u.key} paused: ${reason}`, {
           id: u.id,
@@ -623,29 +628,42 @@ export class LaneService {
 
   /**
    * The branch of a run that worked on lanes' merge tasks landed in its merge branch (VM-480): those lanes resume now,
-   * while the merge task still waits in review for its test run. Returns the resumed lanes.
+   * while the merge task still waits in review for its test run — a lane that waits for another conflict's merge task
+   * too stays paused on that one (VM-2042). Returns the resumed lanes.
    */
   resumeMerged(run: { project_id: string; task_ids: readonly string[] }, bases: readonly string[]): Lane[] {
     const resumed: Lane[] = [];
     for (const lane of this.openLanes(run.project_id)) {
-      const taskId = lane.paused?.task_id;
-      if (!taskId || !run.task_ids.includes(taskId)) continue;
-      const key = this.repos.tasks.get(taskId)?.key ?? 'merge task';
-      const reason = `${key} merged into ${bases.join(', ')}`;
-      resumed.push(
-        this.atomic(() => {
-          const u = this.repos.lanes.update(lane.id, { paused: null })!;
-          this.publish('lane.resumed', u, 'system', `lane ${u.key} resumed: ${reason}`, {
-            id: u.id,
-            key: u.key,
-            reason,
-            task_id: taskId,
-          });
-          return u;
-        }),
-      );
+      const pending = pendingMerges(lane);
+      const landed = pending.filter((id) => run.task_ids.includes(id));
+      if (landed.length === 0) continue;
+      const keys = landed.map((id) => this.repos.tasks.get(id)?.key ?? 'merge task').join(', ');
+      const u = this.settle(lane, pending, landed, `${keys} merged into ${bases.join(', ')}`, 'system');
+      if (!u.paused) resumed.push(u);
     }
     return resumed;
+  }
+
+  /**
+   * A lane's merge tasks `done` no longer hold it: it resumes when none is left (`lane.resumed`), else it stays paused
+   * on the rest. Returns the lane.
+   */
+  private settle(lane: Lane, pending: readonly string[], done: readonly string[], why: string, actor: string): Lane {
+    const rest = pending.filter((id) => !done.includes(id));
+    return this.atomic(() => {
+      if (rest.length > 0) {
+        const at = lane.paused?.at ?? new Date(this.now()).toISOString();
+        return this.repos.lanes.update(lane.id, { paused: pauseOf(rest, mergeReason(this.repos, rest), at) })!;
+      }
+      const u = this.repos.lanes.update(lane.id, { paused: null })!;
+      this.publish('lane.resumed', u, actor, `lane ${u.key} resumed: ${why}`, {
+        id: u.id,
+        key: u.key,
+        reason: why,
+        task_id: done[0] ?? null,
+      });
+      return u;
+    });
   }
 
   /**
@@ -657,20 +675,40 @@ export class LaneService {
     if (lanes.length === 0) return;
     const all = this.repos.tasks.list(projectId);
     for (const lane of lanes) {
-      if (lane.paused?.task_id) {
-        const merge = all.find((t) => t.id === lane.paused!.task_id);
-        if (!merge || FINISHED.has(merge.status)) {
-          this.atomic(() => {
-            const u = this.repos.lanes.update(lane.id, { paused: null })!;
-            this.publish('lane.resumed', u, actor, `lane ${u.key} resumed: ${merge?.key ?? 'merge task'} finished`, {
-              id: u.id,
-              key: u.key,
-            });
-          });
-        }
+      const pending = pendingMerges(lane);
+      const finished = pending.filter((id) => {
+        const merge = all.find((t) => t.id === id);
+        return !merge || FINISHED.has(merge.status);
+      });
+      if (finished.length > 0) {
+        const keys = finished.map((id) => all.find((t) => t.id === id)?.key ?? 'merge task').join(', ');
+        this.settle(lane, pending, finished, `${keys} finished`, actor);
       }
       const tasks = this.tasksOf(lane, all);
       if (tasks.length > 0 && tasks.every((t) => FINISHED.has(t.status))) this.close(lane, undefined, actor, true);
     }
   }
+}
+
+/** The merge tasks a paused lane waits for (VM-2042): `paused.task_ids`, else its `task_id`. */
+function pendingMerges(lane: Pick<Lane, 'paused'>): string[] {
+  const p = lane.paused;
+  if (!p) return [];
+  return p.task_ids?.length ? [...p.task_ids] : p.task_id ? [p.task_id] : [];
+}
+
+function pauseOf(pending: readonly string[], reason: string, at: string): NonNullable<Lane['paused']> {
+  return {
+    reason,
+    task_id: pending[0] ?? null,
+    ...(pending.length > 1 ? { task_ids: [...pending] } : {}),
+    at,
+  };
+}
+
+/** `merge conflict: VM-1` / `merge conflicts: VM-1, VM-4`; `fallback` names a conflict whose task is unknown. */
+function mergeReason(repos: Pick<Repositories, 'tasks'>, pending: readonly string[], fallback = 'merge task'): string {
+  const keys = pending.map((id) => repos.tasks.get(id)?.key ?? id);
+  if (keys.length === 0) return `merge conflict: ${fallback}`;
+  return `merge conflict${keys.length > 1 ? 's' : ''}: ${keys.join(', ')}`;
 }
