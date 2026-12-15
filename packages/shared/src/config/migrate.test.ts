@@ -797,15 +797,47 @@ describe('research and design mode keys (VM-1840)', () => {
     expect(config.model_policy.rules[0]).toMatchObject({ when: { types: ['research'] } });
   });
 
-  it('a model of the side mode without rules in the layer goes first in the built-in rules', () => {
-    const { doc } = migrateConfigLayer({ modes: { design: { provider: 'codex' } } });
-    const rules = (doc as { model_policy: { rules: unknown[] } }).model_policy.rules;
-    expect(rules[0]).toEqual({
-      when: { modes: ['dev'], types: ['design'] },
-      set: { provider: 'codex' },
-      reason: 'design task (was modes.design)',
+  it('a model of the side mode in a layer without rules goes to its model table row, not a rules list (VM-2027)', () => {
+    const { doc, changes } = migrateConfigLayer({
+      modes: { design: { provider: 'codex', effort: 'high' }, research: { model: 'claude-sonnet-5-5' } },
+      models: { design: { codex: { effort: 'low' } } },
     });
-    expect(rules.slice(1)).toEqual(DEFAULT_CONFIG.model_policy.rules);
+    // No rules list: the layer keeps inheriting the global (or built-in) rules. The provider picks the column and
+    // goes (VM-1906); a cell the layer sets itself wins.
+    expect(doc).toEqual({
+      models: { design: { codex: { effort: 'low' } }, research: { claude: { model: 'claude-sonnet-5-5' } } },
+    });
+    expect(changes.map((c) => c.note)).toEqual(
+      expect.arrayContaining([
+        '`modes.design.effort` high dropped: `models.design` is set in the same layer',
+        '`modes.design.provider` codex dropped: the provider of a run is the provider of the account it gets, by account priority (VM-1906, VM-1728)',
+        '`modes.research.model` claude-sonnet-5-5 → `models.research.claude.model` (research tasks are dev work; the layer has no model rules of its own, so it keeps inheriting them)',
+      ]),
+    );
+    expect(validateConfigOverrides(doc).ok).toBe(true);
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+  });
+
+  it('repairs a layer an earlier sweep gave the moved rule plus a copy of the built-in rules (VM-2027)', () => {
+    const swept = {
+      model_policy: {
+        rules: [
+          {
+            when: { modes: ['dev'], types: ['research'] },
+            set: { model: 'claude-sonnet-5-5' },
+            reason: 'research task (was modes.research)',
+          },
+          ...structuredClone(DEFAULT_CONFIG.model_policy.rules),
+        ],
+      },
+    };
+    const { doc, changes } = migrateConfigLayer(swept);
+    expect(doc).toEqual({ models: { research: { claude: { model: 'claude-sonnet-5-5' } } } });
+    expect(changes[0]!.note).toMatch(/undone: the layer had no model rules of its own/);
+    // A list the owner changed after the sweep is the owner's: left alone.
+    const edited = structuredClone(swept);
+    edited.model_policy.rules.pop();
+    expect(migrateConfigLayer(edited).changes).toEqual([]);
   });
 
   it('a layer without research or design keys is left as it is', () => {

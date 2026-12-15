@@ -2234,7 +2234,9 @@ is the dev run's. A different model for such tasks is a `model_policy` rule `whe
 **Migration (VM-1840):** `migrateConfigLayer` rewrites a stored layer that still has the old mode keys, each change
 with a notice: `modes.<kind>.write_paths|max_tasks` (design also `approval|concurrency|variants`) move to
 `task_types.<kind>`, `guards.run.<kind>` to `task_types.<kind>.guards`, a `modes.<kind>` provider/model/effort becomes a
-model rule for dev runs of that type (first in the layer's rules), a model rule's `when.modes` research/design becomes
+model rule for dev runs of that type (first in the layer's rules; a layer without rules of its own gets the model
+table's `models.<kind>` row instead, so it keeps inheriting the rules, and a layer an earlier sweep gave the rule plus a
+copy of the built-in rules is repaired the same way, VM-2027), a model rule's `when.modes` research/design becomes
 dev with that type, and every other research/design copy (`enabled`, `task_types`, `max_run_minutes`, `run_as`,
 `runtime`, `network`, `placement`, `limits.fallback`, `context_limits`, `mcp`, `skills`,
 `vibem_mcp.tools`, `prompt_builder`) is dropped: dev runs use the dev value. A value already set under `task_types` in

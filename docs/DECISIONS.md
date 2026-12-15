@@ -5893,3 +5893,15 @@ POSTs were deduplicated. If the master had applied a PATCH whose answer was then
 write. Clients now send the key on PATCH, PUT and DELETE too, and the master stores and replays their first
 successful answer the same way (24 h per credential). We kept the retries instead of dropping them for non-POST
 calls: the command then succeeds instead of failing after a write that was applied.
+
+### 2026-12-15 — An old research/design model in a layer without rules goes to the model table row (VM-2027)
+
+VM-1840 moved a layer's `modes.research|design` model and effort into a model rule. In a layer without rules of its
+own it wrote that rule followed by the built-in rules. Arrays replace in the merge, so a project layer stopped
+inheriting the owner's global `model_policy.rules`. Such a layer now gets the VM-1957 model table row
+(`models.<kind>.<provider>`; the provider picks the column and is dropped, as VM-1906 decided for every mode) and
+keeps inheriting the rules. A layer that already has rules still gets the rule first in its own list. A layer an
+earlier sweep rewrote, whose list is exactly the moved rules followed by the built-in rules, is repaired the same way.
+A list the owner changed since then is left alone. This applies to the global layer too: there the result is the same
+as before (no list means the built-in rules), except that a provider-only research/design setting is dropped with a
+note, as `modes.dev.provider` already was.
