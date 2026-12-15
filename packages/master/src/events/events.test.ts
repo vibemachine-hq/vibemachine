@@ -184,6 +184,25 @@ describe('WebSocket /events', () => {
     },
   );
 
+  it.each(['one session revoked', 'the other sessions revoked'])(
+    'closes a signed-out session at once, without waiting for an event (VM-2089): %s',
+    async (how) => {
+      const expires_at = new Date(now + 60000).toISOString();
+      const credential = tokens.create({ scope: 'owner', expires_at });
+      const login = mdb.repos.sessions.create({ hash: hashSecret(credential.secret), expires_at });
+      const c = await connect('?topics=task', credential.secret, 'session');
+      const closed = new Promise<number>((resolve) => c.ws.once('close', resolve));
+      const one = how === 'one session revoked';
+      const res = await app.inject({
+        method: one ? 'DELETE' : 'POST',
+        url: one ? `/api/v1/auth/sessions/${login.id}` : '/api/v1/auth/sessions/sign-out-others',
+        headers: { authorization: `Bearer ${owner()}` },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(await closed).toBe(WS_CLOSE.unauthorized);
+    },
+  );
+
   it('a client receives task.updated in order and resumes after reconnect', async () => {
     const p = project('alpha');
     const secret = owner();

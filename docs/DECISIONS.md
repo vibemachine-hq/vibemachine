@@ -5942,3 +5942,13 @@ that foreign key (the project's still removes them with the project). Deleting a
 and running runs, so nothing runs for a pipeline that no longer exists. The run page shows such a run as read-only
 with the pipeline marked deleted. The VM-1582 data migration that removes the system self-update pipeline now
 removes its runs explicitly.
+
+### 2026-12-15 — A signed-out browser session notices at once (VM-2089)
+
+VM-2011 closed a revoked session's event socket only at its next matching event or ping (up to 30 s), and the web
+client took that close for a network drop: it reconnected with back-off forever while every card read
+"Authentication required.". Now a session sign-out (one revoked, the others signed out, a password change, a logout)
+makes the master recheck its open event sockets at once, so the signed-out ones close with 4401 right away. The web
+client asks `/auth/me` again on every socket close and every 401 answer; a session that ended while the app is open
+gets a "You were signed out" sign-in over the still mounted page (drafts and the route kept), and the sign-in
+refetches everything and reconnects. Sign out on the device itself still shows the plain sign-in card.

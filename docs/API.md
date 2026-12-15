@@ -1269,7 +1269,8 @@ any `--json` answer is `--field <name>`; several are `--fields a,b`.
   A breaking change bumps the version and ships a conversion to the previous one for a release; durable consumers
   (webhooks, automations) declare the versions they understand and get converted payloads.
 - The server rechecks the original token or session before replay, each matching live event and each ping
-  (VM-2011). Passive listening does not extend the session.
+  (VM-2011), and right after a session sign-out (revoke, sign out others, password change, logout: those sockets
+  close with `4401` at once, VM-2089). Passive listening does not extend the session.
 - Close codes: `4401` invalid credential (including revocation, expiry or run end) → authenticate again,
   `4410` too far behind (> 10 000 events to replay, or `since_seq` behind the oldest event the activity
   log retention kept, VM-1505) → reload state, reconnect without `since_seq`;

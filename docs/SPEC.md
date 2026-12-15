@@ -4888,7 +4888,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
    consume the outbox with persisted cursors, so nothing is lost on restart; replay from any `seq`.
    Live WebSocket clients get events only after commit and resume with `since_seq`. A revoked or expired token or
    browser session, including a token of an ended run, stops delivery before the next event and closes the socket
-   with `4401` by the next ping (VM-2011). Durable consumers keep their
+   with `4401` by the next ping (VM-2011); a browser session signed out by the owner (one revoked, the others signed
+   out, a password change, a logout) closes at once (VM-2089). Durable consumers keep their
    cursor in `outbox_cursors` and are delivered at least once (handlers must be idempotent).
 4. **Extension interfaces.** `ProviderAdapter`, `Runtime`, `GitProvider`, `NotificationChannel`, `TriggerSource`,
    `ArtifactStore`, `ContextProvider`, `IntegrationStrategy` are TypeScript interfaces in `packages/shared` with a

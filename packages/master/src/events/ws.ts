@@ -28,7 +28,7 @@ const KNOWN_TOPICS = new Set<string>([...EVENT_TYPES, ...EVENT_TYPES.map((t) => 
 
 export interface EventsWsOptions {
   bus: EventBus;
-  auth: Pick<AuthService, 'sessionActive'>;
+  auth: Pick<AuthService, 'sessionActive'> & Partial<Pick<AuthService, 'onSessionsEnded'>>;
   tokens: Pick<TokenService, 'active'>;
   repos: Pick<Repositories, 'projects' | 'runs'>;
   /** `runs.read` overrides (VM-898); without it run tokens read every run of their project, like the REST reads. */
@@ -129,6 +129,12 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
   const { bus, repos, permissions } = opts;
   const pingMs = opts.pingIntervalMs ?? PING_INTERVAL_MS;
   const subs = new WeakMap<FastifyRequest, Subscription>();
+  // Each open socket's login check: a sign-out closes the signed-out sockets at once (VM-2089), not at their next event.
+  const rechecks = new Set<() => boolean>();
+  const unlisten = opts.auth.onSessionsEnded?.(() => {
+    for (const check of [...rechecks]) check();
+  });
+  if (unlisten) api.addHook('onClose', async () => unlisten());
 
   api.get(
     '/events',
@@ -167,6 +173,7 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
 
       // Replay and subscribe in one synchronous step: publishing is synchronous too, so nothing falls in between.
       if (!authenticated()) return;
+      rechecks.add(authenticated);
       if (sub.sinceSeq !== undefined) {
         const backlog = bus.replay(sub.sinceSeq, sub.filter, REPLAY_LIMIT + 1);
         // Too far behind, or behind the oldest kept event (pruned by retention, VM-1505): the client reloads state.
@@ -196,6 +203,7 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
       ping.unref();
 
       socket.on('close', () => {
+        rechecks.delete(authenticated);
         clearInterval(ping);
         unsubscribe();
       });

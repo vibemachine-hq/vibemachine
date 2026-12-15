@@ -3,9 +3,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { AppRoutes, makeQueryClient } from './App.js';
+import { AppRoutes, makeQueryClient, onUnauthorized } from './App.js';
 import { ApiError } from './lib/api.js';
-import { LoginPage, SetupPage, loginError } from './auth/AuthGate.js';
+import { LoginPage, ME_KEY, SetupPage, gateView, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
 import { badgeText, isActive, titleOf } from './shell/nav.js';
@@ -19,6 +19,36 @@ const render = (path: string, client = new QueryClient()) =>
       </StaticRouter>
     </QueryClientProvider>,
   );
+
+describe('a session signed out while the app is open (VM-2089)', () => {
+  const stale = (c: QueryClient) => c.getQueryState(ME_KEY)?.isInvalidated;
+  it('a 401 on any query asks /auth/me again; 403, other errors and /auth/me itself do not', async () => {
+    const c = makeQueryClient();
+    c.setQueryData(ME_KEY, { authenticated: true });
+    const fail = (key: string[], err: unknown) =>
+      c.fetchQuery({ queryKey: key, queryFn: () => Promise.reject(err), retry: false }).catch(() => undefined);
+    await fail(['inbox'], new ApiError(403, 'forbidden', 'Permission denied.'));
+    await fail(['nodes'], new Error('network'));
+    expect(stale(c)).toBe(false);
+    await fail(['tasks'], new ApiError(401, 'unauthorized', 'Authentication required.'));
+    expect(stale(c)).toBe(true);
+  });
+  it('a 401 on a write too; the /auth/me query itself is left alone', () => {
+    const c = makeQueryClient();
+    c.setQueryData(ME_KEY, { authenticated: true });
+    onUnauthorized(c, new ApiError(401, 'unauthorized', 'x'), ME_KEY);
+    expect(stale(c)).toBe(false);
+    onUnauthorized(c, new ApiError(401, 'unauthorized', 'x'));
+    expect(stale(c)).toBe(true);
+  });
+  it('the gate: app when signed in; overlay when the session ended under the open app; the card otherwise', () => {
+    expect(gateView({ authenticated: true }, false, false)).toBe('app');
+    expect(gateView({ authenticated: false }, true, false)).toBe('overlay');
+    expect(gateView({ authenticated: false }, false, false)).toBe('login');
+    // Sign out on this device: the plain card, the app goes.
+    expect(gateView({ authenticated: false }, true, true)).toBe('login');
+  });
+});
 
 describe('health badge (VM-145)', () => {
   it('shows open system health items in the top bar on every page, linking to the filtered inbox', () => {

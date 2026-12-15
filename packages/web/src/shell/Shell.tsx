@@ -36,7 +36,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router';
-import { ME_KEY } from '../auth/AuthGate.js';
+import { ME_KEY, noteSignOut } from '../auth/AuthGate.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll } from '../lib/inbox.js';
 import { useNeedsMeCount } from '../pages/needs-me/query.js';
@@ -537,6 +537,7 @@ export function SignOutButton({ rail = false, row = false }: { rail?: boolean; r
   const logout = useMutation({
     mutationFn: () => api.ops.authLogout(),
     onSettled: () => {
+      noteSignOut();
       clearDrafts(); // drafts stay on this machine only while signed in (task VM-83)
       void client.invalidateQueries({ queryKey: ME_KEY });
     },
