@@ -773,9 +773,8 @@ export class PipelineService {
     if (row.project_id && event.project_id !== row.project_id) {
       return { type: event.type, event_seq: seq, matches: false, detail: `event ${seq} belongs to another project` };
     }
-    const ctx = contextOf(event);
-    const hit = row.triggers.find((t) => triggerMatches(t, ctx, (c) => eventMergeTo(this.deps.repos, c)));
-    if (!hit) {
+    const match = matchingTrigger(row, contextOf(event), (c) => eventMergeTo(this.deps.repos, c));
+    if (!match) {
       return {
         type: event.type,
         event_seq: seq,
@@ -783,6 +782,7 @@ export class PipelineService {
         detail: `no trigger of the pipeline matches ${event.type}`,
       };
     }
+    const { trigger: hit, ctx } = match;
     if (ctx.actor.startsWith('pipeline:')) {
       return {
         type: hit.type,
@@ -818,6 +818,44 @@ export function eventMergeTo(repos: Pick<Repositories, 'repos'>, ctx: Automation
 }
 
 /**
+ * Runs publish one run.merged per repo, then one run.integrated including the work merged on review.
+ * Match that batch once per pipeline, projecting the selected repo into the usual merge fields for
+ * conditions and trigger variables. Terminal merges and external pushes keep their individual events.
+ */
+export function matchingTrigger(
+  p: Pipeline,
+  ctx: AutomationContext,
+  mergeTo: (ctx: AutomationContext) => string | undefined,
+) {
+  if (ctx.type !== 'run.integrated') {
+    const trigger = p.triggers.find((t) => triggerMatches(t, ctx, mergeTo));
+    return trigger ? { trigger, ctx } : null;
+  }
+  const data = ctx.data as {
+    mode?: string;
+    repos?: { repo: string; base: string; branch?: string; status: string; sha?: string }[];
+  };
+  if (!ctx.run_id || data.mode === 'pull_request' || !Array.isArray(data.repos)) return null;
+  let first: { trigger: PipelineTrigger; ctx: AutomationContext } | null = null;
+  for (const trigger of p.triggers) {
+    if (trigger.type !== 'merge') continue;
+    for (const m of data.repos) {
+      if (m.status !== 'merged' && m.status !== 'fast_forward') continue;
+      if (trigger.repo && trigger.repo !== m.repo) continue;
+      if (trigger.branch && trigger.branch !== m.base && trigger.branch !== m.branch) continue;
+      const selected = {
+        ...ctx,
+        data: { ...data, repo: m.repo, base: m.base, branch: m.branch, result: { status: m.status, sha: m.sha } },
+      };
+      const match = { trigger, ctx: selected };
+      if (whenMatches({ events: [ctx.type], if: p.rules.if ?? {} } as never, selected)) return match;
+      first ??= match;
+    }
+  }
+  return first; // preserve the normal conditions verdict for the plan and the fire log
+}
+
+/**
  * Whether an event is one a trigger fires on (§17.45.3; schedules, webhooks and manual runs have no event).
  * `mergeTo` resolves the pushed repo's `merge_to` (`eventMergeTo`); a push fires a `merge` trigger without `branch`
  * only on that branch (or `data.merge_to` when the event carries one), never on a hard-coded `main`.
@@ -845,6 +883,10 @@ export function triggerMatches(
       return ctx.type === 'milestone.done' && (!t.milestone || [data.key, data.title, data.id].includes(t.milestone));
     case 'merge': {
       if (ctx.type !== 'run.merged' && ctx.type !== 'repo.pushed') return false;
+      if (ctx.type === 'run.merged') {
+        const status = (data.result as { status?: string } | undefined)?.status;
+        if (ctx.run_id || (status !== 'merged' && status !== 'fast_forward')) return false;
+      }
       if (t.repo && str(data.repo) !== t.repo) return false;
       if (ctx.type === 'repo.pushed') {
         const branch = str(data.branch);

@@ -5731,3 +5731,9 @@ would leave a race with the next push.
 When no writable repository has new commits, review still requests integration for each HEAD already in
 `merge_to` that matches the remote run branch tip. This lets the master record the contained commit on each
 task. When reviewing new work, the CLI continues to omit unchanged repositories (VM-1604).
+
+## 2026-12-15 — Merge pipelines include review merges (VM-1998)
+
+Use the run integration summary to fire each matching merge pipeline once, including when all changes landed
+at review. Keep the reviewed commit for task tracking and record the actual resulting tip separately so webhook
+and polling deliveries of our own merges do not start extra pipelines.

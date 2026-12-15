@@ -42,6 +42,7 @@ import type {
 import { preGateDecision, preGateLine, type PreGateConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { reviewMoves } from '../git/ref-events.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { PromptService } from '../prompts/index.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
@@ -917,6 +918,7 @@ export class MergeService {
           repo: m.repo,
           base: m.base,
           status: m.result.status,
+          branch: m.branch,
           ...('sha' in m.result && m.result.sha ? { sha: m.result.sha } : {}),
         })),
         ...(terminal ? { terminal_id: run.id } : {}),
@@ -924,23 +926,24 @@ export class MergeService {
     });
   }
 
-  /** The repos the run's tasks merged on review (VM-1603), newest commit per repo, as run-end merge results. */
+  /** The latest actual move per repo, even if a later review reported up_to_date or replaced a task record. */
   private mergedOnReview(run: Run): RepoMerge[] {
     if (this.terminals.has(run.id)) return [];
-    const newest = new Map<string, TaskMerge & { repo: string }>();
-    for (const id of run.task_ids) {
-      for (const [repo, m] of Object.entries(this.opts.repos.tasks.get(id)?.merged ?? {})) {
-        if (m.run_id !== run.id) continue;
-        const seen = newest.get(repo);
-        if (!seen || seen.at < m.at) newest.set(repo, { ...m, repo });
+    const newest = new Map<string, RepoMerge>();
+    const events =
+      this.opts.repos.events?.list({ type: 'task.merged', project_id: run.project_id, run_id: run.id, order: 'asc' }) ??
+      [];
+    for (const event of events) {
+      for (const move of reviewMoves(event.data)) {
+        newest.set(move.repo, {
+          repo: move.repo,
+          base: move.base,
+          branch: run.branches?.[move.repo] ?? run.pushed?.[move.repo]?.branch ?? '',
+          result: { status: move.status, sha: move.sha },
+        });
       }
     }
-    return [...newest.values()].map((m) => ({
-      repo: m.repo,
-      branch: run.branches?.[m.repo] ?? '',
-      base: m.base,
-      result: { status: 'merged', sha: m.sha },
-    }));
+    return [...newest.values()];
   }
 
   /**
@@ -962,7 +965,7 @@ export class MergeService {
     const sources = untrustedSources(repos, fresh);
     const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
     const out: TaskIntegration[] = [];
-    const landed: (TaskMerge & { repo: string; status: string })[] = [];
+    const landed: (TaskMerge & { repo: string; status: string; merge_sha: string | null })[] = [];
     let merged: Record<string, TaskMerge> = { ...(repos.tasks.get(task.id)?.merged ?? {}) };
     const log = (repo: string, branch: string, state: 'ok' | 'warn' | 'failed', what: string) =>
       this.opts.runLog?.record(run.id, { step: 'merge', state, detail: `${task.key}: ${branch} (${repo}) ${what}` });
@@ -1107,7 +1110,12 @@ export class MergeService {
       const at = new Date(this.opts.now?.() ?? Date.now()).toISOString();
       const record: TaskMerge = { sha: item.sha, at, run_id: run.id, base: repo.merge_to, paths: paths.slice(0, 500) };
       merged = { ...merged, [repo.name]: record };
-      landed.push({ ...record, repo: repo.name, status: result.status });
+      landed.push({
+        ...record,
+        repo: repo.name,
+        status: result.status,
+        merge_sha: result.status === 'up_to_date' ? null : result.sha,
+      });
       const sha = result.status === 'up_to_date' ? item.sha : (result.sha ?? item.sha);
       log(
         repo.name,
@@ -1133,7 +1141,14 @@ export class MergeService {
           task_id: task.id,
           key: task.key,
           run_id: run.id,
-          repos: landed.map((m) => ({ repo: m.repo, base: m.base, status: m.status, sha: m.sha, paths: m.paths })),
+          repos: landed.map((m) => ({
+            repo: m.repo,
+            base: m.base,
+            status: m.status,
+            sha: m.sha,
+            merge_sha: m.merge_sha,
+            paths: m.paths,
+          })),
           waited_ms: Math.max(0, (this.opts.now?.() ?? Date.now()) - asked),
         },
       });

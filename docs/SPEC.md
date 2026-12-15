@@ -5231,7 +5231,7 @@ unchanged.
 Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
 `created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
 generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s
-later (so the `run.merged` of a merge that caused the push is recorded first) and skipped when `after` is one of
+later (so the `task.merged` or `run.merged` of a merge that caused the push is recorded first) and skipped when `after` is one of
 VibeMachine's own recent commits — a merge of that repo, or a file commit of `config.synced`/`memory.exported`.
 Gitea delivers commit-status webhooks from 1.23 on; with 1.22 the hook carries the event but never fires it.
 
@@ -6358,7 +6358,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
 - **Events without webhooks**: `generic` remotes are polled (configurable interval) for external pushes.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
   and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
-  `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
+  `task.merged`, `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
   push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads. SSH remotes are polled
   too (VM-964): `git ls-remote` over SSH with the repo's key (its own vault key, else the project's deploy key) and the
   pinned host keys only, from the master like the merges below. Mirror pushes (task 335) fetch an SSH source the same
@@ -8371,9 +8371,10 @@ log like automations (§17.11; the consumer starts at the newest event, never re
 - `task {to: verified|done, labels?, type?, milestone?}` — a task reaches the status (`task.updated` with `data.to`,
   `task.done`).
 - `milestone_done {milestone?}` — `milestone.done`.
-- `merge {repo?, branch?}` — a repo's merge branch moved: `run.merged` (post-run merges and merge runs: VibeMachine's
-  own merges, which `repo.pushed` leaves out) or `repo.pushed` on `merge_to` (the owner's or another client's pushes);
-  `branch` overrides `merge_to`; `VIBEM_TRIGGER_SHA` is the new head.
+- `merge {repo?, branch?}` — once per pipeline at `run.integrated` for real moves during review or run end
+  (VM-1998). In trigger order, the first matching moved repo satisfying the conditions supplies the new head
+  (`VIBEM_TRIGGER_SHA`). Standalone terminal merges use `run.merged`. External pushes use `repo.pushed` on
+  `merge_to` unless `branch` overrides it. Pushes from VibeMachine's own merges are excluded.
 - `tag {repo?, pattern (glob)}` — a tag was pushed (`repo.tagged`, new with VM-989: the built-in server's hook and the
   provider webhooks report tag refs).
 - `schedule {cron}` — the §17.38 cron syntax and timezone, evaluated by the schedules tick (missed fires collapse into

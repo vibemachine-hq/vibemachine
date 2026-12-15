@@ -31,7 +31,7 @@ import type { OutboxConsumer } from '../events/outbox.js';
 import { HealthItems } from '../inbox/health.js';
 import type { PipelineRunService } from './executor.js';
 import { dueSlot, verifyWebhookSignature } from './rules.js';
-import { eventMergeTo, triggerMatches } from './service.js';
+import { eventMergeTo, matchingTrigger } from './service.js';
 
 export const PIPELINE_CONSUMER = 'pipelines';
 export const PIPELINE_TICK_MS = 30_000;
@@ -140,20 +140,13 @@ export class PipelineTriggers {
     for (const p of this.deps.repos.pipelines.list()) {
       if (!p.enabled) continue;
       if (p.project_id !== null && p.project_id !== row.project_id) continue;
-      const t = p.triggers.find((x) => triggerMatches(x, ctx, resolveMergeTo) && this.realMerge(x, ctx));
-      if (!t) continue;
-      const res = this.fire(p, fireKey(row), triggerOf(t, row), ctx);
+      const match = matchingTrigger(p, ctx, resolveMergeTo);
+      if (!match) continue;
+      const selected = { ...row, data: match.ctx.data as JsonObject };
+      const res = this.fire(p, fireKey(row), triggerOf(match.trigger, selected), match.ctx);
       if (res.outcome === 'run') started.push(res.run);
     }
     return started;
-  }
-
-  /** `run.merged` is also published for a deleted merged branch: only real merges count. */
-  private realMerge(t: PipelineTrigger, ctx: AutomationContext): boolean {
-    if (t.type !== 'merge' || ctx.type !== 'run.merged') return true;
-    const status = ((ctx.data as Record<string, unknown> | undefined)?.result as Record<string, unknown> | undefined)
-      ?.status;
-    return status === 'merged' || status === 'fast_forward';
   }
 
   /**

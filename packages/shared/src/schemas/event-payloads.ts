@@ -140,6 +140,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
             base: z.string(),
             status: z.string(),
             sha: z.string().nullable(),
+            /** New merge branch tip, distinct from the reviewed sha (VM-1998). */
+            merge_sha: z.string().nullable().optional(),
             paths: z.array(z.string()),
           }),
         ),
@@ -556,7 +558,15 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       'run.integrated',
       loose({
         mode: z.string(),
-        repos: z.array(loose({ repo: z.string(), base: z.string(), status: z.string(), sha: z.string().optional() })),
+        repos: z.array(
+          loose({
+            repo: z.string(),
+            base: z.string(),
+            branch: z.string().optional(),
+            status: z.string(),
+            sha: z.string().optional(),
+          }),
+        ),
         terminal_id: z.string().optional(),
       }),
     ),

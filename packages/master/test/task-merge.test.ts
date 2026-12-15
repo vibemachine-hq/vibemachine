@@ -11,6 +11,11 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { EventBus } from '../src/events/bus.js';
+import { publishRefUpdates, ownMergeShas } from '../src/git/ref-events.js';
+import { JobService } from '../src/jobs/index.js';
+import { PipelineRunService } from '../src/pipelines/executor.js';
+import { PipelineService } from '../src/pipelines/service.js';
+import { PipelineTriggers } from '../src/pipelines/triggers.js';
 import { FakeGitProvider } from '../src/git/index.js';
 import type { ProxyPushAudit } from '../src/git/read-proxy.js';
 import { gateHoldTaskTitle, MergeService } from '../src/runs/merge.js';
@@ -312,9 +317,75 @@ describe('MergeService.integrateTask (VM-1603)', () => {
     expect(mdb.repos.tasks.get(task.id)!.merged ?? null).toBeNull();
   });
 
+  it.each(['merged', 'fast_forward'] as const)(
+    'fires once on review moves (%s) and ignores their push notifications (VM-1998)',
+    async (status) => {
+      const pipelines = new PipelineService({ repos: mdb.repos });
+      const jobs = new JobService({ db: mdb, kinds: { only: ['pipeline_run'] } });
+      const runs = new PipelineRunService({ repos: mdb.repos, pipelines, jobs, targets: {} });
+      const triggers = new PipelineTriggers({ repos: mdb.repos, runs });
+      const deploy = pipelines.create(
+        {
+          project: project.slug,
+          yaml: `
+name: deploy
+triggers: [{type: merge, repo: workspace}]
+steps: [{name: deploy, target: {node: {}}, run: 'true'}]`,
+        },
+        { kind: 'owner', actor: 'owner', project: null },
+      );
+      const tasks = [startedTask('first'), startedTask('second'), startedTask('same commit')];
+      const run = devRun(tasks.map((t) => t.id));
+      const key = `p-workspace:vibem/run-${run.id}`;
+      const repo = mdb.repos.repos.getByName(project.id, 'workspace')!;
+      const tips = status === 'merged' ? ['merged-first', 'merged-second'] : [SHA, SHA2];
+      for (const [index, sha] of [SHA, SHA2].entries()) {
+        const tip = tips[index]!;
+        git.mergeOutcomes.set(key, { status, sha: tip });
+        await merges.integrateTask(run, tasks[index]!, [{ repo: 'workspace', sha }]);
+        expect(
+          publishRefUpdates(
+            { repos: mdb.repos, events },
+            repo,
+            [{ ref: 'refs/heads/main', before: 'old', after: tip }],
+            'remote',
+          ),
+        ).toBe(0);
+      }
+      const own = ownMergeShas(mdb.repos, repo, mdb.clock!());
+      expect(own).toEqual(new Set(tips));
+      expect(ownMergeShas(mdb.repos, repo, mdb.clock!() + 25 * 3600000).size).toBe(0);
+      git.mergeOutcomes.set(key, { status: 'up_to_date' });
+      await merges.integrateTask(run, tasks[2]!, [{ repo: 'workspace', sha: SHA2 }]);
+      const ended = mdb.repos.runs.update(run.id, { status: 'succeeded' })!;
+      await merges.afterRun(ended);
+      for (const row of mdb.repos.events.list({ order: 'asc' })) {
+        if (row.type !== 'run.integrated') expect(triggers.onEvent(row)).toHaveLength(0);
+        else {
+          expect(triggers.onEvent(row)).toHaveLength(1);
+          expect(triggers.onEvent(row)).toHaveLength(0);
+        }
+      }
+      const started = mdb.repos.pipelineRuns.list(deploy.id);
+      expect(started).toHaveLength(1);
+      expect(started[0]?.trigger).toMatchObject({ type: 'merge', sha: tips[1], ref: 'main' });
+    },
+  );
+
+  it('a review already contained before this run causes no deploy (VM-1998)', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'up_to_date' });
+    await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    await merges.afterRun(mdb.repos.runs.update(run.id, { status: 'succeeded' })!);
+    expect(mdb.repos.events.list({ type: 'run.integrated' })).toHaveLength(0);
+    expect(ownMergeShas(mdb.repos, mdb.repos.repos.getByName(project.id, 'workspace')!, mdb.clock!()).size).toBe(0);
+  });
+
   it('the run end merges the leftovers, deletes the branch and still publishes run.integrated once', async () => {
     const task = startedTask();
     const run = devRun([task.id]);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'merged', sha: SHA2 });
     await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
     const ended = mdb.repos.runs.update(run.id, { status: 'succeeded' } as never) as Run;
     git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'up_to_date' });
@@ -326,7 +397,7 @@ describe('MergeService.integrateTask (VM-1603)', () => {
     expect(integrated).toHaveLength(1);
     // The repo merged on review counts as landed by this run (deploy after merges fires once per run).
     expect((integrated[0]!.data as { repos: unknown[] }).repos).toEqual([
-      { repo: 'workspace', base: 'main', status: 'merged', sha: SHA },
+      { repo: 'workspace', base: 'main', branch: `vibem/run-${run.id}`, status: 'merged', sha: SHA2 },
     ]);
   });
 

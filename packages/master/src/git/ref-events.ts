@@ -8,14 +8,37 @@ import type { Repo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 
-/** How long `run.merged` events count as "our" merge commits. */
+/** Real branch moves in a task.merged event. The reviewed sha need not be the merge commit (VM-1998). */
+export function reviewMoves(
+  data: unknown,
+): { repo: string; base: string; status: 'merged' | 'fast_forward'; sha: string | null }[] {
+  const entries = (
+    data as {
+      repos?: { repo: string; base: string; status: string; sha: string | null; merge_sha?: string | null }[];
+    } | null
+  )?.repos;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((m) => {
+    if (m.status !== 'merged' && m.status !== 'fast_forward') return [];
+    return [
+      {
+        repo: m.repo,
+        base: m.base,
+        status: m.status,
+        sha: m.merge_sha ?? (m.status === 'fast_forward' ? m.sha : null),
+      },
+    ];
+  });
+}
+
+/** How long merge events count as "our" merge commits. */
 const OWN_MERGE_WINDOW_MS = 24 * 3600_000;
 
 /** Events whose `data.commit` is a commit the master itself made with the provider's file API (VM-784). */
 const OWN_FILE_COMMIT_EVENTS = ['config.synced', 'memory.exported'];
 
 /**
- * Commits VibeMachine itself produced in `repo` recently: its merges (`run.merged` events of the repo) and the files it
+ * Commits VibeMachine itself produced in `repo` recently: its merges (`run.merged` and `task.merged` events of the repo) and the files it
  * committed through the provider API (`config.synced`, `memory.exported` of the project; a sha names one commit, so no
  * repo match is needed). The poller and the push webhooks (VM-784) do not report them as outside pushes.
  */
@@ -25,6 +48,9 @@ export function ownMergeShas(repos: Pick<Repositories, 'events'>, repo: Repo, no
   for (const e of repos.events.list({ type: 'run.merged', project_id: repo.project_id, since })) {
     const data = e.data as { repo?: string; result?: { sha?: string } } | null;
     if (data?.repo === repo.name && data.result?.sha) out.add(data.result.sha);
+  }
+  for (const e of repos.events.list({ type: 'task.merged', project_id: repo.project_id, since })) {
+    for (const move of reviewMoves(e.data)) if (move.repo === repo.name && move.sha) out.add(move.sha);
   }
   for (const type of OWN_FILE_COMMIT_EVENTS) {
     for (const e of repos.events.list({ type, project_id: repo.project_id, since })) {
@@ -70,7 +96,7 @@ export function publishRefUpdates(
   updates: readonly RefUpdate[],
   where: string,
 ): number {
-  const own = ownMergeShas(deps.repos, repo, (deps.now ?? Date.now)());
+  const own = ownMergeShas(deps.repos, repo, (deps.now ?? deps.repos.events.nowMs)());
   const runPrefix = repo.agent_branch_pattern.split('{run}')[0] ?? '';
   let n = 0;
   for (const u of updates) {

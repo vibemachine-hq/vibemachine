@@ -235,6 +235,8 @@ export interface EventListFilter {
 /** Append-only activity / audit log. */
 export function eventRepository({ db, newId, now }: RepoContext) {
   return {
+    /** Use the same clock as durable event timestamps for relative lookbacks. */
+    nowMs: () => Date.parse(now()),
     append(input: EventInput): ActivityEvent {
       return db
         .insert(events)
