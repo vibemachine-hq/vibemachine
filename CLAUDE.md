@@ -20,7 +20,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   licence check + secret scan + public-tree deny-list check + tree files check (no core dumps, Python bytecode or files > 5 MiB, VM-678/VM-636) + migration journal order (`scripts/migrations-check.mjs`,
   `--fix` re-stamps after a merge) + docs UI paths (`scripts/docs-ui-paths.mjs`: every `A › B` path in README, INSTALL*,
   OPERATIONS names a navigation entry / settings section, VM-1667) + build (`--fast` skips the build) + performance budgets (`pnpm perf`, warns only on > 20 %
-  regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
+  regressions vs `perf/baseline.json`; on a busy node the ms timings are shown as `BUSY`, not judged, and the CLI is
+  judged by `cli_node_ratio`, VM-2112; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged. `VIBEM_GATE_CI=1` is the
   CI mode of GitHub Actions (`.github/workflows/ci.yml`, VM-60): same steps without e2e and perf unless asked for.
   `VIBEM_GATE_STEPS=install,lint,…` runs only the named steps (VM-1497): CI and the Nightly run the gate as parallel
