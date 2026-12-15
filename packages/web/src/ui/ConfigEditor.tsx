@@ -6,7 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument } from '@vibem/shared';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
@@ -19,6 +19,8 @@ import {
   inactiveAllowNote,
   keyLabel,
   configFieldErrors,
+  draftFromJson,
+  draftToJson,
   invalidEdits,
   invalidEditsMessage,
   showValue,
@@ -444,13 +446,50 @@ function saveError(err: unknown): string {
   return `${path}: ${message}${fields.size > 1 ? ` (+${fields.size - 1} more)` : ''}`;
 }
 
-/** Pending edits of one config layer and their save (one merge patch with If-Match on the document's version). */
+/** Where the unsaved edits of a config layer wait (VM-2073): this tab's session storage. */
+export const configDraftKey = (scope: string) => `vm-config-draft:${scope}`;
+
+function readDraft(scope: string | undefined): Map<string, PendingEdit> {
+  if (!scope || typeof sessionStorage === 'undefined') return new Map();
+  try {
+    return draftFromJson(sessionStorage.getItem(configDraftKey(scope)));
+  } catch {
+    return new Map();
+  }
+}
+
+/**
+ * Pending edits of one config layer and their save (one merge patch with If-Match on the document's version).
+ * `draftScope` (`global`, `project:<id>`; VM-2073): the edits outlive the page — leaving through a link, Back or a
+ * reload keeps them as a draft until Save or Discard (pasted secrets excepted), and closing the tab asks first.
+ */
 export function useConfigEditing(
   doc: ConfigDocument | undefined,
   patch: (body: Record<string, unknown>, version: number, force?: boolean) => Promise<unknown>,
+  draftScope?: string,
 ): ConfigEditing {
   const qc = useQueryClient();
-  const [pending, setPending] = useState<Map<string, PendingEdit>>(new Map());
+  const [pending, setPending] = useState<Map<string, PendingEdit>>(() => readDraft(draftScope));
+  useEffect(() => {
+    if (!draftScope || typeof sessionStorage === 'undefined') return;
+    try {
+      const text = draftToJson(pending);
+      if (text) sessionStorage.setItem(configDraftKey(draftScope), text);
+      else sessionStorage.removeItem(configDraftKey(draftScope));
+    } catch {
+      // Storage full or off: the edits still live on this page.
+    }
+  }, [draftScope, pending]);
+  useEffect(() => {
+    if (pending.size === 0) return;
+    // Closing the tab (or leaving the app) would lose them: the browser asks first.
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [pending.size]);
   const [selected, setSelected] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: (v: {

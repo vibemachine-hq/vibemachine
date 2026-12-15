@@ -128,11 +128,14 @@ export function ProjectSettings({ project }: { project: Project }) {
     setParams(next, { replace: true });
   }, [alias, params, setParams]);
   const doc = useProjectConfig(project.id);
-  const editing = useConfigEditing(doc.data, (body, version, force) =>
-    api.ops.patchProjectConfig(
-      { params: { id: project.id }, body: body as never, ...(force ? { query: { force: true } as never } : {}) },
-      { ifVersion: version },
-    ),
+  const editing = useConfigEditing(
+    doc.data,
+    (body, version, force) =>
+      api.ops.patchProjectConfig(
+        { params: { id: project.id }, body: body as never, ...(force ? { query: { force: true } as never } : {}) },
+        { ifVersion: version },
+      ),
+    `project:${project.id}`,
   );
   const historyHref = `/activity/history?entity=project&project=${encodeURIComponent(project.slug)}`;
   // Recent changes with who/when and Revert per key (VM-1751): the panel under General, a line under each field.

@@ -105,7 +105,23 @@ export function pruneDrafts(now = Date.now(), kv: DraftKV | null = local(), maxA
 export function clearDrafts(kv: DraftKV | null = local(), store: DraftAttachmentStore | null = idbStore()): void {
   if (kv) for (const k of draftKeys(kv)) kv.removeItem(k);
   void store?.clear().catch(() => undefined);
+  clearConfigDrafts();
   announce();
+}
+
+/** Unsaved settings edits kept in this tab (VM-2073, `vm-config-draft:<scope>`) go at sign-out too. */
+function clearConfigDrafts(): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    const keys: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k?.startsWith('vm-config-draft:')) keys.push(k);
+    }
+    for (const k of keys) sessionStorage.removeItem(k);
+  } catch {
+    // Storage off: nothing kept.
+  }
 }
 
 // ── Attachments (IndexedDB) ───────────────────────────────────────────────────────────────────────────────────────

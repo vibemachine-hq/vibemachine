@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  draftFromJson,
+  draftToJson,
   buildPatch,
   configFieldErrors,
   displayValue,
@@ -160,5 +162,31 @@ describe('invalid staged edits (task VM-282)', () => {
       'Morning digest (notifications.digest) is not valid: expected HH:MM. Fix it or undo it to save.',
     );
     expect(invalidEditsMessage([])).toBeNull();
+  });
+});
+
+describe('unsaved edits kept as a draft (VM-2073)', () => {
+  it('round-trips set and reset edits; nothing pending is no draft', () => {
+    const pending = new Map<string, PendingEdit>([
+      ['cluster.max_parallel_runs', { kind: 'set', value: 7 }],
+      ['limits.context_warn', { kind: 'reset' }],
+      ['modes.dev.max_run_minutes', { kind: 'set', value: 'x', invalid: 'a number' }],
+    ]);
+    expect(draftFromJson(draftToJson(pending))).toEqual(pending);
+    expect(draftToJson(new Map())).toBeNull();
+  });
+
+  it('never keeps a pasted secret; a broken draft reads as none', () => {
+    const pending = new Map<string, PendingEdit>([
+      ['notifications.ntfy.token_secret', { kind: 'set', value: { value: 'tk_live_123' } }], // secret-scan: allow (fake)
+      ['pipelines.hooks', { kind: 'set', value: [{ name: 'a', secret: { value: 'x' } }] }],
+      ['cluster.max_parallel_runs', { kind: 'set', value: 3 }],
+    ]);
+    const text = draftToJson(pending)!;
+    expect(text).not.toContain('tk_live_123');
+    expect([...draftFromJson(text).keys()]).toEqual(['cluster.max_parallel_runs']);
+    expect(draftToJson(new Map([['s', { kind: 'set', value: { value: 'only' } }]]))).toBeNull();
+    expect(draftFromJson('{oops').size).toBe(0);
+    expect(draftFromJson('[[1,{"kind":"set","value":1}],["a",{"kind":"nope"}]]').size).toBe(0);
   });
 });
