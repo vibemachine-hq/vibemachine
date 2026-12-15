@@ -37,4 +37,14 @@ describe('AccountPriorityCard', () => {
     expect(html.indexOf('>a<')).toBeLessThan(html.indexOf('>b<'));
     expect(html).not.toContain('Could not load');
   });
+
+  it('numbers accounts by their place in the pool like the Accounts page, equal priorities alike (VM-2084)', () => {
+    const html = view({ accounts: [account('a', 0), account('b', 5), account('c', 5)] });
+    const places = [...html.matchAll(/title="(priority [^"]*)"[^>]*>(\d+)</g)].map((m) => [m[2], m[1]]);
+    expect(places).toEqual([
+      ['1', 'priority 0'],
+      ['2', expect.stringMatching(/^priority 5 · same place as another account/)],
+      ['2', expect.stringMatching(/^priority 5 · same place/)],
+    ]);
+  });
 });
