@@ -7125,7 +7125,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
 - **Expression**: five fields `minute hour day month weekday` (`*`, lists, ranges, steps, `jan`/`mon` names, Sunday
   0 or 7; day-of-month and weekday both restricted = either matches) or `@hourly`/`@daily`/`@weekly`/`@monthly`/
   `@yearly`, evaluated in the owner's timezone (`schedule.timezone`, null = the master host's). A DST gap skips the
-  missing minutes; a repeated hour fires once. A timezone change recomputes every next fire.
+  missing minutes; a repeated hour fires once (only a wall-clock time later than the last fire counts, so `*/N`
+  schedules skip its second pass too, VM-2039). A timezone change recomputes every next fire.
 - **Action** (one): `create_task {title, description?, priority?}`, `inbox {title, context?}`, `start_run {mode?}`,
   `runbook {runbook_id, inputs?}` (ask-first by default,
   §17.34) or `event` (nothing but the event). Project actions need a
