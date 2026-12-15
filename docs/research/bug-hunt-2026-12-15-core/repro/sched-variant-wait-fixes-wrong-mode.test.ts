@@ -41,6 +41,8 @@ it('the fixes of a waiting design variant act on dev runs and on the variant its
       started.push(body);
       return Promise.resolve({ id: 'r1', status: 'queued' } as never);
     },
+    // As app.ts wires it (VM-2041): the design variant that waits now.
+    sideWork: () => ({ task: variant.key, variant: null }),
     note: () => undefined,
   });
   const answer = (option: string) =>

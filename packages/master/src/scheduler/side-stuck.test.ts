@@ -33,7 +33,7 @@ describe('sideStuckItem', () => {
     expect(item.context).toContain('Waiting design tasks: VM-712.');
     expect(item.context).toContain('Parents held back by them: VM-425 (waits for VM-712).');
     expect(item.context).toContain(
-      "Fix: allow design runs on a node (node page → Placement → Allowed modes), or change the task's type.",
+      "Fix: allow dev runs on a node (node page → Placement → Allowed modes), or change the task's type.",
     );
     expect(item.context).toContain('resolves itself when a design run of the project starts or no ready design task');
   });
