@@ -293,7 +293,8 @@
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/crash/crash-board-itlabelsnull-1280-light.png",
     "/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M9WDXVQ7FDBTR7RCME5CX36T/ws/.hunt/shots/errors/crash/crash-inbox-options-390-dark.png"
    ],
-   "dup": "checked (task similar --all, search 'error boundary', 'blank page'): VM-1072 (done: one specific Inbox crash, fixed — the missing boundary remains), others cosmetics; no open task"
+   "dup": "checked (task similar --all, search 'error boundary', 'blank page'): VM-1072 (done: one specific Inbox crash, fixed — the missing boundary remains), others cosmetics; no open task",
+   "not_duplicate": true
   }
  ],
  "suspicions": [
