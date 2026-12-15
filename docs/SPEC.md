@@ -6665,7 +6665,8 @@ when parts are independent, and then up to `workflow.max_dev_runs` dev runs of t
   and/or all of the labels), so new matching tasks join it. Opening or changing a lane is refused (409, `details.reason`)
   when lanes are off (`lanes_disabled`), the owner-set number of open lanes is reached (`lane_limit`), a task is in
   another open lane or owned paths overlap (`lane_overlap`), or an unfinished task depends on one of another lane
-  (`lane_dependency`); a set without open tasks or an unknown/finished task is 400. Path overlap is conservative and compared
+  (`lane_dependency`); a new set without open tasks or an unknown/finished task is 400 (a change that keeps the set, such as
+  a rename or another model, node or owned paths, is not refused for an idle lane, VM-2079). Path overlap is conservative and compared
   segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
   it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are
   compatible (`N*` vs `Nodes*` overlap, `Usage*` vs `Nodes*` not); a glob that ends first overlaps what lies below it

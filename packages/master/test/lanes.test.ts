@@ -217,6 +217,29 @@ describe('independence checks', () => {
 describe('lifecycle', () => {
   beforeEach(() => allowLanes(2));
 
+  it('an open lane without open tasks keeps its name, model, node and paths editable; a new empty set is refused (VM-2079)', async () => {
+    const t = await task({ title: 'audio', labels: ['audio'] });
+    await call('POST', L, {
+      name: 'Audio',
+      filter: { labels: ['audio'] },
+      owned_paths: ['audio/**'],
+      justification: why,
+    });
+    // The filter matches nothing open any more (the label moved), the lane stays open and idle.
+    expect((await call('PATCH', `/tasks/${t.id}`, { labels: [] }, owner)).status).toBe(200);
+    expect((await call('GET', `${L}/A`)).body).toMatchObject({ status: 'open' });
+    const renamed = await call('PATCH', `${L}/A`, {
+      name: 'Audio output',
+      model: 'claude-opus-5-5',
+      owned_paths: ['audio/**', 'sound/**'],
+    });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body).toMatchObject({ name: 'Audio output', model: 'claude-opus-5-5' });
+    const refilter = await call('PATCH', `${L}/A`, { filter: { labels: ['nothing'] } });
+    expect(refilter.status).toBe(400);
+    expect(JSON.stringify(refilter.body)).toContain('no open tasks');
+  });
+
   it('keeps the justification in history (no decision), closes by hand and on its own when the set is finished', async () => {
     const a = await task({ title: 'a' });
     const b = await task({ title: 'b' });
