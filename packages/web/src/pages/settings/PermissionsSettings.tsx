@@ -523,7 +523,7 @@ function Matrix({
   if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
   return (
     <Card className="overflow-x-auto">
-      <table className="w-full border-collapse text-left">
+      <table className="w-full border-collapse text-start">
         <thead className="sticky top-0 z-[1] bg-s1">
           <tr className="border-b border-bd">
             <th scope="col" className="min-w-[200px] px-3 py-2 text-[12px] font-semibold text-tx2">
@@ -655,8 +655,8 @@ export function SourcesTable({
   if (caps.length === 0) return <Note>No capability matches the filter.</Note>;
   return (
     <Card className="overflow-x-auto">
-      <table className="w-full border-collapse text-left">
-        <caption className="px-3 py-2 text-left text-[12px] text-tx3">
+      <table className="w-full border-collapse text-start">
+        <caption className="px-3 py-2 text-start text-[12px] text-tx3">
           The value in effect now, where it comes from and when that expires. Danger switches and danger mode open some
           capabilities to controllers beyond what is set here.
         </caption>
@@ -670,7 +670,7 @@ export function SourcesTable({
                 key={r}
                 scope="col"
                 title={ROLE_LABELS[r]}
-                className="min-w-[76px] px-1 py-2 text-left align-bottom text-[11px] font-semibold text-tx2"
+                className="min-w-[76px] px-1 py-2 text-start align-bottom text-[11px] font-semibold text-tx2"
               >
                 {roles.length === 1 ? ROLE_LABELS[r] : ROLE_SHORT[r]}
               </th>

@@ -161,7 +161,7 @@ export function ProjectGroupView({
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={onToggle}
-            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-2 pl-3 text-left max-md:min-h-12"
+            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 py-2 pl-3 text-start max-md:min-h-12"
           >
             <Chevron open={open} />
             {platform ? (
@@ -245,7 +245,7 @@ export function TaskGroupView({
             aria-expanded={open}
             aria-controls={bodyId}
             onClick={onToggle}
-            className="flex min-h-11 w-full min-w-0 items-center gap-1.5 px-1 text-left text-[12px] text-tx2"
+            className="flex min-h-11 w-full min-w-0 items-center gap-1.5 px-1 text-start text-[12px] text-tx2"
           >
             <span className="min-w-0 flex-1 truncate">
               <span className="font-semibold text-tx">{line}</span>
@@ -289,7 +289,7 @@ export function TaskGroupView({
           aria-expanded={open}
           aria-controls={bodyId}
           onClick={onToggle}
-          className="flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-s2 max-md:min-h-12 max-md:items-start max-md:py-2"
+          className="flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-start hover:bg-s2 max-md:min-h-12 max-md:items-start max-md:py-2"
         >
           <Chevron open={open} />
           <span className="flex min-w-0 flex-1 items-center gap-2 max-md:flex-col max-md:items-start max-md:gap-0.5">

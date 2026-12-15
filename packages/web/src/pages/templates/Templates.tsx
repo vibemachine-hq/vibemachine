@@ -121,7 +121,7 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
                   tabIndex={rovingTabIndex(list, i, (x) => x.name === value)}
                   title={`${t.name}: ${t.description}`}
                   onClick={() => onChange(t.name)}
-                  className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-left hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
+                  className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-start hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}
                 >
                   {/* The whole title, wrapped (VM-1819: 'Node.js + TypeScr…' was cut and the tooltip needs a hover). */}
                   <span className="flex w-full min-w-0 items-start gap-1">

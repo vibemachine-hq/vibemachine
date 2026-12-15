@@ -350,7 +350,7 @@ function useNarrow<T extends HTMLElement>(px: number): [(el: T | null) => void, 
   return [ref, narrow];
 }
 
-const th = 'px-2 py-1.5 text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase';
+const th = 'px-2 py-1.5 text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase';
 const td = 'px-2 py-2 align-middle';
 
 function ContainerTable({
@@ -422,7 +422,7 @@ function ContainerTable({
                   <tr className="bg-s2">
                     <th
                       colSpan={compact ? cols - 2 : cols}
-                      className="px-4 py-1 text-left text-[12px] font-semibold text-tx2"
+                      className="px-4 py-1 text-start text-[12px] font-semibold text-tx2"
                     >
                       {`${g.label} · ${g.items.length}`}
                     </th>
@@ -784,7 +784,7 @@ function MoreMenu({ label, items, disabled }: { label: string; items: MoreItem[]
         <div
           role="menu"
           aria-label={label}
-          className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-bd bg-s1 py-1 text-left shadow-xl"
+          className="absolute right-0 z-30 mt-1 w-40 rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
         >
           {items.map((it) => (
             <button

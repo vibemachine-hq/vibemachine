@@ -254,7 +254,7 @@ function TaskPopover({
       style={
         place ? { left: place.left, top: place.top, width: place.width } : { left: -9999, top: 0, width: POP_WIDTH }
       }
-      className="fixed z-50 flex flex-col gap-2 rounded-lg border border-bd bg-s1 p-3 text-left text-[13px] font-normal whitespace-normal text-tx shadow-xl"
+      className="fixed z-50 flex flex-col gap-2 rounded-lg border border-bd bg-s1 p-3 text-start text-[13px] font-normal whitespace-normal text-tx shadow-xl"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <span className="font-mono text-[12px] font-semibold text-tx2">{p.key}</span>

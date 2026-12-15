@@ -1928,7 +1928,7 @@ function InboxCard({
         <RowButton
           onClick={onSelect}
           aria-current={selected ? 'true' : undefined}
-          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-left hover:bg-s2 max-md:min-h-12 ${
+          className={`flex w-full min-w-0 flex-col gap-1.5 px-3 py-2.5 text-start hover:bg-s2 max-md:min-h-12 ${
             onDiscuss ? 'pr-11 max-md:pr-14' : ''
           }`}
         >
@@ -2084,7 +2084,7 @@ function OptionButtons({
             disabled={disabled}
             aria-pressed={selected !== undefined ? picked : undefined}
             onClick={() => onPick(o.key)}
-            className={`flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-md border px-3 py-1.5 text-left text-[13px] disabled:opacity-60 max-md:min-h-12 max-md:text-[14px] ${
+            className={`flex min-h-9 w-full min-w-0 items-center gap-2.5 rounded-md border px-3 py-1.5 text-start text-[13px] disabled:opacity-60 max-md:min-h-12 max-md:text-[14px] ${
               primary
                 ? 'justify-center border-ac bg-ac font-semibold text-ac-tx hover:bg-ac2'
                 : picked

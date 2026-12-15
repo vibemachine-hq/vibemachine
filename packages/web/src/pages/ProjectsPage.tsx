@@ -256,7 +256,7 @@ function NewMenu({ onPick }: { onPick: (kind: NewKind) => void }) {
         setOpen(false);
         onPick(kind);
       }}
-      className="flex w-full flex-col px-3 py-2 text-left hover:bg-s2"
+      className="flex w-full flex-col px-3 py-2 text-start hover:bg-s2"
     >
       <span className="text-[13px] font-semibold">{title}</span>
       <span className="text-[12px] text-tx3">{hint}</span>
@@ -380,7 +380,7 @@ function ProjectRow({
           'no runs yet'
         )}
       </div>
-      <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-left">
+      <div className="text-right font-mono text-[12px] text-tx2 max-lg:text-start">
         {tokens(today)}
         <span className="text-tx3 lg:hidden"> tok today</span>
       </div>
@@ -442,7 +442,7 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
                 setOpen(false);
                 it.run();
               }}
-              className="flex h-9 w-full items-center px-3 text-left text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
+              className="flex h-9 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
             >
               {it.label}
             </button>

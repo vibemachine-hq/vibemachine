@@ -231,7 +231,7 @@ function TableRows({ rows }: { rows: readonly DbTableStats[] }) {
     <div className="overflow-x-auto px-4 pb-3">
       <table className="w-full border-collapse text-[13px] md:min-w-[420px]" data-testid="db-tables">
         <thead>
-          <tr className="text-left text-[12px] text-tx3">
+          <tr className="text-start text-[12px] text-tx3">
             <th className="py-1 font-normal">Table</th>
             <th className={`py-1 pl-3 font-normal ${NUM}`}>Rows</th>
             <th className={`py-1 pl-3 font-normal ${NUM}`}>Size</th>

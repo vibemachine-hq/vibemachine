@@ -194,7 +194,7 @@ export function TestReport({ report: r }: { report: JunitReport }) {
           <col className="w-[72px] max-md:w-[60px]" />
         </colgroup>
         <thead>
-          <tr className="border-b border-bd text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+          <tr className="border-b border-bd text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase">
             <th className="py-1.5 pr-2">Suite</th>
             <th className="px-1 text-right" title="Passed">
               <span className="max-md:hidden">Passed</span>
@@ -295,7 +295,7 @@ function ArtifactsTable({ items: all }: { items: readonly Artifact[] }) {
           <col className="w-[80px]" />
         </colgroup>
         <thead>
-          <tr className="border-b border-bd text-left text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+          <tr className="border-b border-bd text-start text-[11px] font-semibold tracking-wide text-tx3 uppercase">
             <SortTh className="py-1.5 pr-2 pl-4" label="Artifact" k="name" {...sortProps} />
             <SortTh className="px-2" label="Kind" k="kind" {...sortProps} />
             <SortTh className="px-2 text-right" label="Size" k="size" right {...sortProps} />
@@ -431,7 +431,7 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
                 aria-pressed={s.id === current.id}
                 aria-label={`Show ${s.name}`}
                 onClick={() => setSelected(s.id)}
-                className={`flex w-full min-w-0 flex-col gap-1 rounded-md border p-1.5 text-left hover:bg-s2 ${
+                className={`flex w-full min-w-0 flex-col gap-1 rounded-md border p-1.5 text-start hover:bg-s2 ${
                   s.id === current.id ? 'border-[var(--ac)] ring-1 ring-[var(--ac)]' : 'border-bd'
                 }`}
               >

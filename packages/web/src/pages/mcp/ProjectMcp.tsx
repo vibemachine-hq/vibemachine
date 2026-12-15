@@ -63,7 +63,7 @@ export function ProjectMcp({ project, doc }: { project: Project; doc: ConfigDocu
         <ScrollX hint="Swipe the table for more modes">
           <table className="w-full text-[13px]" aria-label="MCP servers per mode">
             <thead>
-              <tr className="border-b border-bd text-left text-[12px] text-tx3">
+              <tr className="border-b border-bd text-start text-[12px] text-tx3">
                 <th className="sticky left-0 z-[1] bg-s1 px-4 py-2 font-normal">Server</th>
                 {MCP_MODES.map((m) => (
                   <th key={m} className="w-20 px-1 py-2 text-center font-normal max-md:w-14 max-md:px-0">

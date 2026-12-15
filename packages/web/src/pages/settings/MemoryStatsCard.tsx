@@ -160,7 +160,7 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table aria-label="Peak memory per mode" className="w-full text-left">
+            <table aria-label="Peak memory per mode" className="w-full text-start">
               <thead className="text-[11px] tracking-wide text-tx3 uppercase">
                 <tr>
                   <th className="pr-2 pb-1 font-[600]">Mode</th>

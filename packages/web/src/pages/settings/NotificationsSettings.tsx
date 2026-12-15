@@ -502,7 +502,7 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
         </ul>
       ) : (
         <ScrollX hint="Swipe the table for more channels">
-          <table className="w-full text-left text-[13px]" aria-label="Notification routing">
+          <table className="w-full text-start text-[13px]" aria-label="Notification routing">
             <thead className="text-[12px] text-tx3">
               <tr className="border-b border-bd">
                 <th className="px-4 py-2 font-normal">Event</th>
@@ -539,7 +539,7 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
             </tbody>
             <tfoot className="border-t-2 border-bd">
               <tr>
-                <th scope="row" className="px-4 py-2 text-left font-normal">
+                <th scope="row" className="px-4 py-2 text-start font-normal">
                   <span className="block">Approve from here</span>
                   <span className="block text-[12px] text-tx3">
                     approval items get Approve/Reject buttons in this channel · owner only

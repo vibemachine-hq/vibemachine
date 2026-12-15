@@ -283,7 +283,7 @@ export function MemoryPage({ project }: { project: Project }) {
                 type="button"
                 onClick={() => set('entry', 'state')}
                 aria-current={entryId === 'state' ? 'true' : undefined}
-                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left max-md:min-h-11 ${
+                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-start max-md:min-h-11 ${
                   entryId === 'state' ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
                 }`}
               >
@@ -379,7 +379,7 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
       type="button"
       onClick={onOpen}
       aria-current={active ? 'true' : undefined}
-      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-left max-md:gap-0.5 ${
+      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-start max-md:gap-0.5 ${
         active ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
       } ${superseded || stale ? 'opacity-60' : ''}`}
     >
@@ -887,7 +887,7 @@ function SupersededList({ memory: m, project }: { memory: Memory; project: Proje
         <button
           key={old.id}
           type="button"
-          className="flex min-w-0 items-center gap-2 text-left text-[13px] hover:underline"
+          className="flex min-w-0 items-center gap-2 text-start text-[13px] hover:underline"
           onClick={() =>
             setParams(
               (p) => {

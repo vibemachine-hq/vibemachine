@@ -37,7 +37,7 @@ const HEADING_PX = 40;
 
 export function navClass(active: boolean, rail: boolean): string {
   return [
-    'relative flex items-center gap-2.5 rounded-md text-left',
+    'relative flex items-center gap-2.5 rounded-md text-start',
     rail ? 'h-10 w-10 justify-center' : 'h-[34px] w-full px-2.5 max-md:h-11',
     active ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx',
   ].join(' ');
@@ -619,7 +619,7 @@ function ProjectMenu({
             <button
               type="button"
               role="menuitem"
-              className="flex h-8 w-full items-center px-3 text-left text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
+              className="flex h-8 w-full items-center px-3 text-start text-[13px] text-tx hover:bg-s2 focus:bg-s2 focus:outline-none"
               onClick={() => {
                 onClose();
                 it.run();

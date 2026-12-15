@@ -272,7 +272,7 @@ export function ProjectTools({
           <button
             type="button"
             onClick={() => setWhole(true)}
-            className="w-full border-t border-bd px-4 py-2 text-left text-[12px] text-blue hover:underline"
+            className="w-full border-t border-bd px-4 py-2 text-start text-[12px] text-blue hover:underline"
           >
             {`Show the whole catalog (${shown.length})`}
           </button>

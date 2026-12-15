@@ -264,7 +264,7 @@ export function AboutSettings() {
           <p className="px-4 py-3 text-[13px] text-tx3">{nodes.data ? 'No nodes.' : 'Loading…'}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px]" aria-label="Node versions">
+            <table className="w-full text-start text-[13px]" aria-label="Node versions">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Node</th>

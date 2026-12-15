@@ -461,7 +461,7 @@ export function SettingsGroups({
                   aria-expanded={collapsedOpen}
                   aria-controls="settings-advanced-body"
                   onClick={() => setCollapsedOpen((o) => !o)}
-                  className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-left hover:bg-s2"
+                  className="flex w-full min-w-0 items-center gap-3 px-4 py-3 text-start hover:bg-s2"
                 >
                   <span className="min-w-0 flex-1">
                     <span className="block text-[14px] font-semibold text-tx">
@@ -492,7 +492,7 @@ export function SettingsGroups({
               key={group}
               type="button"
               onClick={() => setAdvanced(true)}
-              className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-left text-[13px] text-tx2 hover:bg-s2"
+              className="flex items-center justify-between rounded-lg border border-dashed border-bd px-4 py-2.5 text-start text-[13px] text-tx2 hover:bg-s2"
             >
               <span>
                 <span className="font-semibold text-tx">

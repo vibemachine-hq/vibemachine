@@ -130,7 +130,7 @@ export function McpSettings({ onAddIntegration }: { onAddIntegration?: () => voi
                 const kind = mcpKind(s);
                 const sum = checkSummary(checks[i]?.data?.checks, s.tool_allowlist);
                 const from = generatedFrom(s.source);
-                const rowClass = 'flex min-w-0 flex-1 flex-col items-start gap-0.5 text-left max-md:basis-full';
+                const rowClass = 'flex min-w-0 flex-1 flex-col items-start gap-0.5 text-start max-md:basis-full';
                 const head = (
                   <>
                     <span className="flex min-w-0 flex-wrap items-center gap-1.5">

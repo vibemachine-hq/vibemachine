@@ -107,7 +107,7 @@ export function SettingsSubNav<K extends string>({
             type="button"
             aria-current={it.key === value ? 'page' : undefined}
             onClick={() => onChange(it.key)}
-            className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-left text-[13px] whitespace-nowrap max-md:h-11 ${
+            className={`flex h-8 items-center gap-2 rounded-md px-2.5 text-start text-[13px] whitespace-nowrap max-md:h-11 ${
               it.key === value ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:bg-s2 hover:text-tx'
             }`}
           >

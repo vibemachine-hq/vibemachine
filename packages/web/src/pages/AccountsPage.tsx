@@ -403,7 +403,7 @@ export function AccountsPage() {
           />
           {reorder.error ? <Note tone="red">{patchError(reorder.error)}</Note> : null}
           <div className="max-md:hidden">
-            <table className="w-full table-fixed text-left text-[13px]">
+            <table className="w-full table-fixed text-start text-[13px]">
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
                   {/* Rank + two 28 px arrows + padding (task 416: 84 px let the arrows overflow into Account). */}

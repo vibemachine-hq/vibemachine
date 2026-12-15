@@ -149,7 +149,7 @@ export function ProjectPhoneBar({
             aria-expanded={sheet === 'sections'}
             aria-label={`${project.name}: ${current.label}${count ? ` ${count.long}` : ''}${state ? `, ${state}` : ''}. Switch section or project`}
             onClick={() => setSheet('sections')}
-            className="flex h-11 min-w-0 flex-1 flex-col justify-center rounded-md px-1 text-left leading-tight hover:bg-s2"
+            className="flex h-11 min-w-0 flex-1 flex-col justify-center rounded-md px-1 text-start leading-tight hover:bg-s2"
           >
             <span className="truncate text-[15px] font-[650]" title={project.name}>
               {project.name}

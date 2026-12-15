@@ -313,7 +313,7 @@ function StepList({
                 aria-expanded={shown.has(s.name)}
                 aria-label={`${shown.has(s.name) ? 'Hide' : 'Show'} log of ${s.name}`}
                 onClick={() => toggle(s.name)}
-                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left max-md:min-h-11 max-md:basis-full"
+                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-start max-md:min-h-11 max-md:basis-full"
               >
                 {shown.has(s.name) ? (
                   <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />

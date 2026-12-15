@@ -344,7 +344,7 @@ function TemplatePicker({ onClose, onPick }: { onClose: () => void; onPick: (t: 
             <button
               type="button"
               onClick={() => onPick(t)}
-              className="flex w-full flex-col rounded-md border border-bd px-3 py-2 text-left hover:bg-s2"
+              className="flex w-full flex-col rounded-md border border-bd px-3 py-2 text-start hover:bg-s2"
             >
               <span className="text-[13px] font-semibold text-tx">{t.label}</span>
               <span className="text-[12px] text-tx3">{`${t.rule.when.events.join(', ')} → ${actionSummary(t.rule.then)}`}</span>

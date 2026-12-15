@@ -150,7 +150,7 @@ export function Secrets({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-[13px] max-md:block max-md:min-w-0">
+            <table className="w-full min-w-[640px] text-start text-[13px] max-md:block max-md:min-w-0">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>
@@ -612,7 +612,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           <Note>No owner or controller tokens yet. Create one for the vibem CLI on another machine.</Note>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-[13px] max-md:block">
+            <table className="w-full text-start text-[13px] max-md:block">
               <thead className="text-[12px] text-tx3 max-md:hidden">
                 <tr className="border-b border-bd">
                   <th className="px-4 py-2 font-normal">Name</th>

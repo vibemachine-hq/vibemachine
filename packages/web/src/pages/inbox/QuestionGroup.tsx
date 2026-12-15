@@ -86,7 +86,7 @@ export function QuestionGroup({
         aria-expanded={open}
         aria-controls={bodyId}
         onClick={() => setOpen((o) => !o)}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left hover:bg-s2 max-md:min-h-12"
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-start hover:bg-s2 max-md:min-h-12"
       >
         {open ? (
           <ChevronDown size={14} aria-hidden className="shrink-0 text-tx2" />

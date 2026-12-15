@@ -116,7 +116,7 @@ export function LoginsMatrix({ accounts, nodes }: { accounts: readonly Account[]
       ) : (
         <>
           <div className="overflow-x-auto max-md:hidden">
-            <table className="w-full text-left text-[13px]" style={{ minWidth: 320 + nodes.length * 150 }}>
+            <table className="w-full text-start text-[13px]" style={{ minWidth: 320 + nodes.length * 150 }}>
               <thead className="text-[12px] text-tx3">
                 <tr className="border-b border-bd">
                   <th className="w-[200px] px-4 py-2 font-normal">Account</th>

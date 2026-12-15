@@ -9,7 +9,7 @@ import { isTopModal, useModal } from './useModal.js';
 
 /** One 48 px row of a sheet (DESIGN §2 touch size): icon, label, a count or hint at the end. */
 export const SHEET_ROW =
-  'flex min-h-12 w-full items-center gap-3 px-4 text-left text-[14px] text-tx hover:bg-s2 focus-visible:bg-s2';
+  'flex min-h-12 w-full items-center gap-3 px-4 text-start text-[14px] text-tx hover:bg-s2 focus-visible:bg-s2';
 /**
  * The current row: a filled background, a bold label (the artboard's `.opt.on`) and the accent bar of the active tab
  * at its start edge, so the current section reads at a glance in light and dark (VM-1776).

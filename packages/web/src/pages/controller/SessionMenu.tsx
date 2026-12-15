@@ -51,7 +51,7 @@ export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
         <div
           role="menu"
           aria-label="Session actions"
-          className="absolute right-0 z-30 mt-1 w-64 max-w-[calc(100vw-24px)] rounded-lg border border-bd bg-s1 py-1 text-left shadow-xl"
+          className="absolute right-0 z-30 mt-1 w-64 max-w-[calc(100vw-24px)] rounded-lg border border-bd bg-s1 py-1 text-start shadow-xl"
         >
           {items.map((it) => (
             <button
@@ -65,7 +65,7 @@ export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
                 setOpen(false);
                 it.onSelect();
               }}
-              className={`flex min-h-11 w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-s2 disabled:cursor-not-allowed disabled:opacity-50 ${it.danger ? 'text-red' : 'text-tx'}`}
+              className={`flex min-h-11 w-full items-start gap-2.5 px-3 py-2 text-start hover:bg-s2 disabled:cursor-not-allowed disabled:opacity-50 ${it.danger ? 'text-red' : 'text-tx'}`}
             >
               <span className="mt-0.5 shrink-0" aria-hidden="true">
                 {it.icon}

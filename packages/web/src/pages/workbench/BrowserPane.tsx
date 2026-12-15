@@ -409,7 +409,7 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
                 aria-selected={t.id === targetId}
                 tabIndex={rovingTabIndex(targets, i, (x) => x.id === targetId)}
                 onClick={() => selectTab(t.id)}
-                className="min-w-0 truncate text-left"
+                className="min-w-0 truncate text-start"
                 title={t.url}
               >
                 {t.title || t.url || 'New tab'}
