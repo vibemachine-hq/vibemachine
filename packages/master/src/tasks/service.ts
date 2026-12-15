@@ -1384,8 +1384,10 @@ export class TaskService {
         const t = this.repos.tasks.get(id);
         if (!t || superseded(run, t) || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id))
           continue;
-        // Its work in that repo was merged on review by this run (VM-1603): nothing to wait for.
-        if (repo && t.merged?.[repo]?.run_id === run.id) continue;
+        // Its work in that repo was merged on review by this run (VM-1603): nothing to wait for. A task without a repo
+        // (a held run-end merge) holds only the commits after the per-task merges (VM-2000).
+        const merged = Object.entries(t.merged ?? {}).filter(([, m]) => m?.run_id === run.id);
+        if (repo ? merged.some(([r]) => r === repo) : merged.length > 0) continue;
         const updated = this.repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] }) ?? t;
         this.publish('task.updated', updated, who, `${t.key} waits for merge task ${merge.key}`, {
           fields: ['depends_on'],

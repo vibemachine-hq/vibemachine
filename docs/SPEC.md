@@ -2858,8 +2858,10 @@ dev|test|merge] [--global]`.
   (queued, secret scan, no second gate); `failed` merges nothing, cancels the hold task and sends every review task
   of the held run back to `ready` with the failures (the ones naming the task first) and the unmerged branch to
   continue from; both publish `run.pre_gate`. Every review task goes back, not only those a failure names, because
-  none of the run's work is on the merge branch and a review task without its work would be verified against code
-  that is not there; the failures say whose test broke, so no extra fix task is filed. **Test work (VM-1706):** a
+  none of its held work is on the merge branch and a review task without its work would be verified against code
+  that is not there; a task merged on review (its `merged` record names this run) stays in review, does not wait for
+  the hold, and is not sent back by a failed gate or the owner's Decline either: its work is on the merge branch
+  (VM-2000); the failures say whose test broke, so no extra fix task is filed. **Test work (VM-1706):** a
   pending gate hold makes a test due right after merges (mode choice below, `inputs.pre_gates`); `tasks/next` of a
   test run carries `pre_gates [{hold, run_id, reasons, repos [{repo, branch, base}], commands}]` and `vibem next`
   prints them first with the steps (a scratch branch from `origin/<base>`, merge each held branch, the commands in

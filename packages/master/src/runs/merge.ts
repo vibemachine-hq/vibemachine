@@ -810,10 +810,12 @@ export class MergeService {
     for (const id of run.task_ids) {
       const t = repos.tasks.get(id);
       if (!t || (t.status !== 'review' && t.status !== 'verified')) continue;
+      // Its work is on the merge branch already (merged on review, VM-1603): only the held commits failed (VM-2000).
+      if (mergedOnReview(run, t)) continue;
       const own = failures.filter((f) => f.task === t.key);
       const rest = failures.filter((f) => f.task !== t.key);
       const text =
-        `The ${summary}, so the work of run ${run.id} was not merged. It is still on ${branches || 'the run branch'}: ` +
+        `The ${summary}, so the held work of run ${run.id} was not merged. It is still on ${branches || 'the run branch'}: ` +
         'fetch and merge it to continue from it, fix what the gate found and review again.' +
         (own.length ? `\n\nFailures of this task:\n${own.map(failLine).join('\n')}` : '') +
         (rest.length
@@ -875,7 +877,8 @@ export class MergeService {
       if (hold && hold.status !== 'done' && hold.status !== 'cancelled') act(hold, 'cancel', why);
       for (const id of run.task_ids) {
         const t = this.opts.repos.tasks.get(id);
-        if (t && (t.status === 'review' || t.status === 'verified')) act(t, 'reject', why);
+        // A task merged on review keeps its place: its work is on the merge branch (VM-2000).
+        if (t && (t.status === 'review' || t.status === 'verified') && !mergedOnReview(run, t)) act(t, 'reject', why);
       }
       return [];
     }
@@ -1228,7 +1231,8 @@ export class MergeService {
       const t = repos.tasks.get(id);
       if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
       // Its work in this repo is on the merge branch already (merged on review, VM-1603): nothing to wait for.
-      if (repo && t.merged?.[repo]?.run_id === run.id) continue;
+      // A hold (no repo) holds only the commits after the per-task merges (VM-2000).
+      if (repo ? t.merged?.[repo]?.run_id === run.id : mergedOnReview(run, t)) continue;
       repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] });
     }
   }
@@ -1539,4 +1543,12 @@ function isSshRemote(remote: string): boolean {
 
 function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n…`;
+}
+
+/**
+ * Whether `task`'s work merged into a merge branch on review in `run` (VM-1603): a held run-end merge then holds only
+ * the commits after it, so neither a failed gate nor a Decline sends the task back (VM-2000, as VM-1789 for ended runs).
+ */
+function mergedOnReview(run: Run, task: Task): boolean {
+  return Object.values(task.merged ?? {}).some((m) => m?.run_id === run.id);
 }

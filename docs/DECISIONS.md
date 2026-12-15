@@ -5750,3 +5750,11 @@ narrows VM-806's "a push that only moves the branch to a commit the upstream alr
 when it is a fast-forward. A real rewrite is still refused. A commit the upstream lacks fails the fetch, which
 counts as no. The master image has git (the VM-806 note that it lacks one is stale). Asking `merge_to` alone would
 not cover fast-forwards to other branches.
+
+### 2026-12-15 — A held run-end merge leaves the tasks merged on review alone (VM-2000)
+
+VM-1704 sends every review task of a held run back because none of the run's work was on the merge branch. Per-task
+merges (VM-1603) made that untrue: a task merged on review has its work on `merge_to`, and the hold covers only the
+commits after it. Such a task (a `merged` record naming the run) no longer depends on the hold. A failed pre-merge
+gate or the owner's Decline does not send it back either; the other review tasks still go back as before. This is
+the same rule VM-1789 applied to runs that end before their branch merges.
