@@ -9,7 +9,7 @@ import { TEXT_LIMITS } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
-import { ApiError, api, errorMessage } from '../lib/api.js';
+import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
@@ -236,12 +236,19 @@ export function ProjectPage() {
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   const location = useLocation();
-  if (q.error || q.data === null) {
+  // Not found only for an unknown slug or a 404; any other failed read is "not loaded" with Retry (VM-2093).
+  const notFound = q.data === null || (!!q.error && isNotFound(q.error));
+  if (notFound || (q.error && q.data === undefined)) {
     return (
-      <EmptyState title="Project not found">
-        {q.data === null || (q.error instanceof ApiError && q.error.status === 404)
-          ? `There is no project “${slug}”.`
-          : errorMessage(q.error)}{' '}
+      <EmptyState title={notFound ? 'Project not found' : 'Project not loaded'}>
+        {notFound ? `There is no project “${slug}”.` : errorMessage(q.error)}{' '}
+        {notFound ? null : (
+          <>
+            <Button onClick={() => void q.refetch()} disabled={q.isFetching}>
+              {q.isFetching ? 'Retrying…' : 'Retry'}
+            </Button>{' '}
+          </>
+        )}
         <Link className="text-blue hover:underline" to="/projects">
           All projects
         </Link>
