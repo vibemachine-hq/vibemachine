@@ -5793,3 +5793,13 @@ its own capability, with the target task's project. An explicit deny fails the o
 override the default is unchanged. The check is not in `TaskService.delete`, because the bulk rollback of a run's
 failed creates and history reverts call it without `tasks.delete`. Action ops already resolve their capabilities
 in `act`.
+
+### 2026-12-15 — Run merges survive a master restart (VM-2012)
+
+The run merge queue lived only in memory. A master restart between a run's end and its merge lost the merge for
+good, and test runs then took the run's tasks as merged. Before a run merge is queued (at the run's end, on an
+approved held merge, on a passed pre-merge gate, or an "Allow this once"), the master now writes
+`stamps.merge_pending` on the run. The hold task is completed only after that write. The mark is removed when the
+merge has run. When the app is ready, it queues marked runs again. It also queues runs that ended with work in the
+last 48 hours and have no merge outcome event; that covers runs from before the mark existed. A repeated merge
+answers `up_to_date`.

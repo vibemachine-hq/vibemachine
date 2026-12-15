@@ -187,6 +187,16 @@ export function untrustedSources(
 
 /** Run outcomes whose commits are merged (a failed run's partial work stays on its branch). */
 const MERGED_OUTCOMES = new Set(['succeeded', 'stopped', 'limited']);
+/** Events that record a run merge's outcome (a run with none never got its run-end merge, VM-2012). */
+const MERGE_OUTCOME_EVENTS = [
+  'run.merged',
+  'run.merge_conflict',
+  'run.merge_failed',
+  'run.merge_held',
+  'run.pr_opened',
+];
+/** An unmarked run (ended before the pending mark existed) counts only this long after its end. */
+const RECOVER_UNMARKED_MS = 48 * 3_600_000;
 
 export interface RepoMerge {
   repo: string;
@@ -335,7 +345,89 @@ export class MergeService {
 
   /** Queues the merge of an ended run (one project at a time); resolves with what happened per repo. */
   afterRun(run: Run): Promise<RepoMerge[]> {
-    return this.enqueue(run.project_id, () => this.merge(run));
+    return this.queueMerge(run);
+  }
+
+  /**
+   * Queues a run merge with its intent written on the run first (`stamps.merge_pending`, VM-2012), removed when the
+   * merge ran: a master restart in between queues it again ({@link recoverPending}).
+   */
+  private queueMerge(run: Run, again?: Again): Promise<RepoMerge[]> {
+    const id = this.markPending(run, again);
+    return this.enqueue(run.project_id, async () => {
+      try {
+        return await this.merge(run, again);
+      } finally {
+        if (id) this.clearPending(run.id, id);
+      }
+    });
+  }
+
+  private markPending(run: Run, again?: Again): string | null {
+    if (this.terminals.has(run.id)) return null;
+    const stored = this.opts.repos.runs.get(run.id) as Run | undefined;
+    if (!stored) return null;
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    const entry = {
+      id,
+      at: new Date(this.opts.now?.() ?? Date.now()).toISOString(),
+      ...(again ? { repos: [...again.repos], allow: [...again.allow], approved: again.approved } : {}),
+    };
+    this.opts.repos.runs.update(run.id, {
+      stamps: { merge_pending: [...(stored.stamps?.merge_pending ?? []), entry].slice(-50) },
+    });
+    return id;
+  }
+
+  private clearPending(runId: string, id: string): void {
+    const stored = this.opts.repos.runs.get(runId) as Run | undefined;
+    const pending = stored?.stamps?.merge_pending;
+    if (!pending?.some((p) => p.id === id)) return;
+    const rest = pending.filter((p) => p.id !== id);
+    this.opts.repos.runs.update(
+      runId,
+      rest.length ? { stamps: { merge_pending: rest } } : { unstamp: ['merge_pending'] },
+    );
+  }
+
+  /**
+   * After a master restart (VM-2012): queues the run merges the previous process had not finished — the ones marked
+   * pending on their run, and (runs from before the mark) a run that ended with work within
+   * {@link RECOVER_UNMARKED_MS} and has no merge outcome event at all. A repeated merge answers `up_to_date`.
+   * Returns how many merges it queued.
+   */
+  recoverPending(): number {
+    const { repos } = this.opts;
+    const now = this.opts.now?.() ?? Date.now();
+    let queued = 0;
+    const marked = repos.runs.list({ merge_pending: true }) as Run[];
+    const recent = repos.runs.list({ ended_since: new Date(now - RECOVER_UNMARKED_MS).toISOString() }) as Run[];
+    for (const run of [...marked, ...recent.filter((r) => !marked.some((m) => m.id === r.id))]) {
+      if (!MERGED_OUTCOMES.has(run.status)) continue;
+      const pending = run.stamps?.merge_pending ?? [];
+      for (const p of pending) {
+        const again = p.repos ? { repos: p.repos, allow: p.allow ?? [], approved: p.approved === true } : undefined;
+        void this.enqueue(run.project_id, async () => {
+          try {
+            return await this.merge(run, again);
+          } finally {
+            this.clearPending(run.id, p.id);
+          }
+        }).catch((err: unknown) =>
+          this.opts.log?.('recovered run merge failed', { run_id: run.id, error: String(err) }),
+        );
+        queued++;
+      }
+      if (pending.length || !run.ended_at || now - Date.parse(run.ended_at) > RECOVER_UNMARKED_MS) continue;
+      if (!Object.keys(run.branches ?? {}).length || !(run.commits ?? []).length) continue;
+      const outcomes = repos.events?.list({ run_id: run.id, types: MERGE_OUTCOME_EVENTS, limit: 1 }) ?? [];
+      if (outcomes.length || !repos.events) continue;
+      void this.afterRun(run).catch((err: unknown) =>
+        this.opts.log?.('recovered run merge failed', { run_id: run.id, error: String(err) }),
+      );
+      queued++;
+    }
+    return queued;
   }
 
   /**
@@ -379,7 +471,7 @@ export class MergeService {
       return Promise.resolve([]);
     }
     // Reached only after the owner saw the run (a held merge is approved before its secret scan runs).
-    return this.enqueue(run.project_id, () => this.merge(run, { repos: [repo], allow, approved: true }));
+    return this.queueMerge(run, { repos: [repo], allow, approved: true });
   }
 
   /** Whether merges of the project are queued or running (task VM-183: a concurrent test session waits for them). */
@@ -793,14 +885,9 @@ export class MergeService {
       .filter((r) => run.branches?.[r.name] && (run.commits ?? []).some((c) => c.repo === r.name))
       .map((r) => r.name);
     if (report.result === 'passed') {
+      // Queued (and marked on the run, VM-2012) before the hold task is completed: a restart in between merges it.
+      const next = this.queueMerge(run, { repos: heldRepos, allow: [], approved: true });
       act(hold, 'done', `The ${summary}${report.note ? `\n\n${report.note}` : ''}`);
-      const prev = this.queue.get(run.project_id) ?? Promise.resolve();
-      const next = prev.then(() => this.merge(run, { repos: heldRepos, allow: [], approved: true }));
-      const settled = next.catch(() => undefined);
-      this.queue.set(run.project_id, settled);
-      void settled.then(() => {
-        if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
-      });
       return { merges: await next, rejected: [] };
     }
     const failLine = (f: (typeof failures)[number]) => `- ${f.test}${f.message ? `: ${f.message.split('\n')[0]}` : ''}`;
@@ -883,16 +970,11 @@ export class MergeService {
       return [];
     }
     if (option !== MERGE_HOLD_APPROVE || !heldRepos.length) return [];
+    // Queued (and marked on the run, VM-2012) before the hold task is completed: a restart in between merges it.
+    const next = this.queueMerge(run, { repos: heldRepos, allow: [], approved: true });
     if (hold && hold.status !== 'done' && hold.status !== 'cancelled') {
       act(hold, 'done', `The owner reviewed run ${run.id} and approved the merge${note ? `: ${note}` : '.'}`);
     }
-    const prev = this.queue.get(run.project_id) ?? Promise.resolve();
-    const next = prev.then(() => this.merge(run, { repos: heldRepos, allow: [], approved: true }));
-    const settled = next.catch(() => undefined);
-    this.queue.set(run.project_id, settled);
-    void settled.then(() => {
-      if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
-    });
     return next;
   }
 

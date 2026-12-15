@@ -85,6 +85,10 @@ export interface RunListFilter {
   since?: string;
   /** Created before this timestamp (VM-1012). */
   until?: string;
+  /** Ended at or after this timestamp (VM-2012). */
+  ended_since?: string;
+  /** Only runs with a pending run merge (`stamps.merge_pending`, VM-2012). */
+  merge_pending?: boolean;
   limit?: number;
 }
 
@@ -161,6 +165,8 @@ export function runRepository({ db, newId, now }: RepoContext) {
             filter.mode ? eq(runs.mode, filter.mode) : undefined,
             filter.since ? gte(runs.created_at, filter.since) : undefined,
             filter.until ? lt(runs.created_at, filter.until) : undefined,
+            filter.ended_since ? gte(runs.ended_at, filter.ended_since) : undefined,
+            filter.merge_pending ? sql`json_extract(${runs.stamps}, '$.merge_pending') is not null` : undefined,
           ),
         )
         .orderBy(desc(runs.created_at), desc(runs.id));
