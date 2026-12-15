@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Account } from '@vibem/shared';
 import { loginConfirmed } from './AccountLogins.js';
-import { checklistSteps, progressText } from './FirstRunChecklist.js';
+import { checklistProject, checklistSteps, progressText } from './FirstRunChecklist.js';
 
 describe('first-run checklist mirrors the wizard (VM-1657, VM-1750)', () => {
   const none = { accounts: 0, project: null, tasks: 0, running: false, firstRun: false };
@@ -64,5 +64,21 @@ describe('only confirmed logins count (VM-1855)', () => {
     const step = checklistSteps({ ...none, pending: 'codex-main' })[1]!;
     expect(step).toMatchObject({ done: false, note: 'Login not finished: codex-main' });
     expect(checklistSteps({ ...none, accounts: 1, pending: 'codex-main' })[1]!.note).not.toContain('Login');
+  });
+});
+
+describe('the checklist keeps the project it works on (VM-2071)', () => {
+  const old = { id: 'A', created_at: '2026-12-01T00:00:00Z' };
+  const empty = { id: 'B', created_at: '2026-12-02T00:00:00Z' };
+  const newer = { id: 'C', created_at: '2026-12-03T00:00:00Z' };
+  it('a newer empty project does not replace the one with a task', () => {
+    expect(checklistProject([old, empty], { A: [{ status: 'ready' }], B: [] })).toBe(old);
+    expect(checklistProject([empty, old], { A: [{ status: 'backlog' }] })).toBe(old);
+  });
+  it('the newest project with a task, else the newest project', () => {
+    expect(checklistProject([old, newer], { A: [{ status: 'ready' }], C: [{ status: 'backlog' }] })).toBe(newer);
+    expect(checklistProject([old, empty, newer], { A: [{ status: 'done' }], B: [], C: [] })).toBe(old);
+    expect(checklistProject([old, empty], {})).toBe(empty);
+    expect(checklistProject([], {})).toBeNull();
   });
 });
