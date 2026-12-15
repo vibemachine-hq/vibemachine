@@ -11,8 +11,10 @@ import {
   NON_FAST_FORWARD,
   parsePack,
   parseReceivePack,
+  parseReportStatus,
   reaches,
   refusalResponse,
+  reportRefusal,
   sizeText,
   withNoThin,
   ZERO_SHA,
@@ -230,5 +232,48 @@ describe('withNoThin (VM-1271)', () => {
       '20 KiB',
       '5.0 MiB',
     ]);
+  });
+});
+
+describe('parseReportStatus / reportRefusal (VM-1996)', () => {
+  const pkt = (d: Buffer | string) => {
+    const b = Buffer.from(d);
+    return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, '0')), b]);
+  };
+  const FLUSH = Buffer.from('0000');
+  const lines = (...l: string[]) => Buffer.concat([...l.map((x) => pkt(`${x}\n`)), FLUSH]);
+  const band = (n: number, data: Buffer | string) => pkt(Buffer.concat([Buffer.from([n]), Buffer.from(data)]));
+
+  it('reads a plain report: every ref ok, or a ng ref with its reason', () => {
+    const ok = parseReportStatus(lines('unpack ok', 'ok refs/heads/a'), false)!;
+    expect(ok).toEqual({ unpack: 'ok', refs: [{ ref: 'refs/heads/a', ok: true }] });
+    expect(reportRefusal(ok)).toBeNull();
+    const ng = parseReportStatus(lines('unpack ok', 'ng refs/heads/a pre-receive hook declined'), false)!;
+    expect(ng.refs).toEqual([{ ref: 'refs/heads/a', ok: false, reason: 'pre-receive hook declined' }]);
+    expect(reportRefusal(ng)).toBe('the upstream refused the push (refs/heads/a: pre-receive hook declined)');
+  });
+
+  it('demuxes side-band: progress on band 2 is skipped, the report may be split over band-1 packets', () => {
+    const report = lines('unpack ok', 'ng refs/heads/a GH013: Repository rule violations found');
+    const answer = Buffer.concat([
+      band(2, 'remote: checking\n'),
+      band(1, report.subarray(0, 7)),
+      band(1, report.subarray(7)),
+      FLUSH,
+    ]);
+    const got = parseReportStatus(answer, true)!;
+    expect(reportRefusal(got)).toMatch(/refs\/heads\/a: GH013/);
+  });
+
+  it('a failed unpack and a fatal band-3 error are refusals; an answer without a report tells nothing', () => {
+    expect(
+      reportRefusal(
+        parseReportStatus(lines('unpack index-pack abnormal exit', 'ng refs/heads/a unpacker error'), false)!,
+      ),
+    ).toMatch(/unpack index-pack abnormal exit; refs\/heads\/a: unpacker error/);
+    const fatal = parseReportStatus(Buffer.concat([band(3, 'disk full'), FLUSH]), true)!;
+    expect(reportRefusal(fatal)).toMatch(/disk full/);
+    expect(parseReportStatus(Buffer.from('not pkt lines'), false)).toBeNull();
+    expect(parseReportStatus(Buffer.from('0000'), true)).toBeNull();
   });
 });

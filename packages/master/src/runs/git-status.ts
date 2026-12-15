@@ -125,7 +125,8 @@ export function recordPushedTip(runs: PushedRuns, runId: string, repo: string, t
 }
 
 /**
- * A push through the master's git proxy the upstream took (VM-806 audit, `result: ok`): the run's own branch moved
+ * A push through the master's git proxy the upstream took (VM-806 audit, `result: ok`: HTTP 200 and every ref `ok` in
+ * the upstream's report-status, VM-1996): the run's own branch moved
  * to the pushed sha — by the agent's `git push`, or by its node (`node`: push on demand, post-run push, salvage).
  */
 export function recordProxyPush(
