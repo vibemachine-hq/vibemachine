@@ -2628,7 +2628,9 @@ dev|test|merge] [--global]`.
   short prompt ("the usage limit reset / this session moved to account …; continue where you stopped, do not start
   over"), event `run.limit_resumed {account_id, moved, from_account_id?}`; the transcript continues. A failed resume
   is retried after 5 min; a run no account could resume within 36 h ends `limited` as before (its tasks back to the
-  queue, what it pushed merged, the node drops the worktree); one whose node stays unreachable past the lost grace
+  queue, what it pushed merged, the node drops the worktree), also one whose resumes keep failing (the first failed
+  retry past 36 h ends it). The 36 h count from the keep stored on the run (`stamps.limit_kept_at`, VM-2030), so a
+  master restart does not start them again; one whose node stays unreachable past the lost grace
   ends `lost` with the node's other runs. Stopping it ends it like any idle run; a run soft-stopped before it was kept
   (budget, guard, controller, pipeline: `stamps.soft_stop`) is never resumed and ends `stopped` when its 2-minute
   window is over (VM-1803). Quick ends (under

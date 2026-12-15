@@ -786,7 +786,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // A work run whose node kept its session on a usage limit (VM-1677): it waits idle, LimitedSessions resumes it
     // after the reset or on another account of the provider (no new run re-reading the task, no merge yet).
     if (msg.outcome === 'limited' && msg.session_kept && run.session_ref && this.opts.runs.idle) {
-      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`);
+      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`, { limitKept: true });
       return;
     }
     // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.

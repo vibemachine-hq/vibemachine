@@ -134,6 +134,11 @@ export const RunStamps = named(
     /** Historical task links that no longer give this run a claim (VM-2021). */
     withdrawn_task_ids: z.array(Ulid).optional(),
     /**
+     * When a work run's session was last kept on a usage limit (VM-1677, VM-2030): the 36 h end of the kept session is
+     * timed from it, across master restarts.
+     */
+    limit_kept_at: z.string().max(40).optional(),
+    /**
      * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
      * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
      * allowance (absent = the run-end merge of every repo).
