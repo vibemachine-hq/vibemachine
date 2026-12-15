@@ -52,3 +52,49 @@ describe('cron (task 104)', () => {
     ]);
   });
 });
+
+describe('cron across DST (VM-2039, found by bug hunt VM-1993)', () => {
+  it('a repeated hour fires once: 30 2 * * * in Europe/Berlin on 2026-10-25 (02:00-02:59 happens twice)', () => {
+    // 02:30 CEST = 00:30Z; the clocks go back at 03:00 CEST (01:00Z) to 02:00 CET; 02:30 CET = 01:30Z the same day.
+    expect(nextCronTimes('30 2 * * *', at('2026-10-24T12:00:00Z'), 'Europe/Berlin').map(iso)).toEqual([
+      '2026-10-25T00:30:00.000Z',
+      '2026-10-26T01:30:00.000Z',
+      '2026-10-27T01:30:00.000Z',
+    ]);
+  });
+
+  it('every 15 min skips the second pass of the repeated hour', () => {
+    const fires = nextCronTimes('*/15 * * * *', at('2026-10-25T00:40:00Z'), 'Europe/Berlin', 3).map(iso);
+    // 02:45 CEST, then 03:00 CET (02:00Z): the repeated 02:00-02:45 CET are skipped.
+    expect(fires).toEqual(['2026-10-25T00:45:00.000Z', '2026-10-25T02:00:00.000Z', '2026-10-25T02:15:00.000Z']);
+  });
+
+  it('a gap skips the missing minutes: 30 2 * * * in Europe/Berlin on 2027-03-28 has no 02:30', () => {
+    expect(iso(nextCronTime('30 2 * * *', at('2027-03-27T12:00:00Z'), 'Europe/Berlin'))).toBe(
+      '2027-03-29T00:30:00.000Z',
+    );
+  });
+
+  it('the Monday after a spring-forward Sunday keeps its midnight fire: 0 0 * * 1 in Europe/Berlin', () => {
+    // 2027-03-28 is a Sunday with 23 h. Monday 2027-03-29 00:00 CEST = 2027-03-28T22:00Z.
+    expect(iso(nextCronTime('0 0 * * 1', at('2027-03-27T12:00:00Z'), 'Europe/Berlin'))).toBe(
+      '2027-03-28T22:00:00.000Z',
+    );
+  });
+
+  it('same in America/New_York: 0 0 * * 1-5 fires on Monday 2027-03-15 (DST starts Sunday 2027-03-14)', () => {
+    expect(iso(nextCronTime('0 0 * * 1-5', at('2027-03-13T17:00:00Z'), 'America/New_York'))).toBe(
+      '2027-03-15T04:00:00.000Z',
+    );
+  });
+
+  it('a zone whose midnight is missing on its spring-forward day skips only that day', () => {
+    // America/Santiago moves 00:00 → 01:00 on 2026-09-06: that day has no 00:00 (a gap skips missing minutes); every
+    // other day fires once at its midnight.
+    const fires = nextCronTimes('0 0 * * *', at('2026-09-01T12:00:00Z'), 'America/Santiago', 10);
+    expect(fires).toHaveLength(10);
+    const gaps = fires.slice(1).map((f, i) => Math.round((f - fires[i]!) / 3_600_000));
+    expect(gaps.filter((g) => g < 23 || g > 25)).toEqual([47]);
+    expect(fires.map(iso)).toContain('2026-09-07T03:00:00.000Z');
+  });
+});
