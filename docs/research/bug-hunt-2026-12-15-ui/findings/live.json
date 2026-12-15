@@ -1,0 +1,111 @@
+{
+ "area": "live",
+ "status": "confirmed by the lead (reproduced 2-3 times, cause read in code)",
+ "covered": [
+  "Replay node (live-node.sh) on a seeded master: 8 dev runs started through the API while Dashboard, project Runs, Board, Nodes, node page, Activity, Needs me, Usage, task page and the run page were open (1280 light, 390 dark, 1280 dark); each page's text after the run ended compared with its text after a reload",
+  "Run page live: starting → running → succeeded without a reload (status pill, Live tab, composer, transcript, cost) — fine",
+  "Node metrics on Nodes, node page and the Dashboard Nodes card update live — fine",
+  "Board columns follow a run's start (ready → in progress) and end — fine",
+  "Inbox item raised and answered through the API while Dashboard, Inbox, Needs me and Board were open: badges, counts and lists follow without a reload — fine",
+  "Node of a live run killed (SIGKILL) and restarted: unreachable after ~60 s on every open page, the run page warns 'node offline' (VM-1233 fix holds), back to ready and the run to lost — fine",
+  "Master restarted with Board and Dashboard open: pill offline/Reconnecting…, back to live after the back-off, a task created afterwards appears on the open board — fine",
+  "Project controller chat on the replay node: message shown at once, composer cleared, session starts, transcript streams, session ends, folds into 'Show earlier session' after a reload — fine",
+  "Two devices edit one task: the second save answers 409 and the dialog says 'The task changed while you were editing. Reload it (your changes are dropped)'; no lost update — fine",
+  "Typed but unsent text survives live updates of the same domain (inbox answer note, task note, controller composer, board search, memory search) — fine"
+ ],
+ "not_covered": [
+  "Workbench Terminal/Browser with a live node (the replay node has no Docker)",
+  "Research and design runs live"
+ ],
+ "findings": [
+  {
+   "id": "L1",
+   "severity": "P3",
+   "title": "A run's end does not refresh cost and usage numbers: the board card and task page cost and the Usage page keep the old totals until a reload",
+   "screen": "Project Board (/projects/shop/board), task page (/projects/shop/tasks/SHO-2), Usage (/usage)",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master + live-node.sh. 2. Open /projects/shop/board (SHO-2 shows its cost) and /usage. 3. Start a dev run of Shop (it takes SHO-2); wait until it ends. 4. Wait 10 s more without a reload. 5. Reload.",
+   "expected": "When a run of a task ends, the task's cost on its card and task page and the Usage totals follow (SPEC §17.27: events invalidate the queries of their domain).",
+   "actual": "Board card $0.0017 live vs $0.0034 after the reload (1280 light); $0.0034 vs $0.0051 (390 dark); $0.0051 vs $0.0068 (1280 dark). Usage: 'Shop 12 runs 551k' live vs '13 588k' after the reload; 'SHO-2 · 3 runs $0.0051' vs '4 runs $0.0068'. The run page itself shows the new cost.",
+   "cause": "packages/web/src/lib/events.tsx:39-53 (domainsOf: run.* → runs, tasks, activity only); packages/web/src/pages/board/TaskCost.tsx:13-23 (key ['usage','task-costs',id], staleTime 60 s, no refetch); packages/web/src/pages/UsagePage.tsx:224 (['usage','page',…])",
+   "shots": [],
+   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+  },
+  {
+   "id": "L2",
+   "severity": "P3",
+   "title": "Project header lags run starts and ends by 15-30 s and contradicts itself meanwhile ('Running: 2 dev runs' beside 'Test phase: 1 test run active')",
+   "screen": "Project header on Board, Runs, task and run pages; phone status strip",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master + live-node.sh (the seed's 'Test after a dev session' automation starts a test run when a dev run ends). 2. Open /projects/shop/board. 3. Start a dev run of Shop; read the 'Running:' line and the phase line every 5 s until 75 s after the end (observe.mjs prints it). 4. Reload.",
+   "expected": "The Running line, phase line, cycle chip and the 'Runs N live' tab follow a run's start and end within a second or two and never contradict each other.",
+   "actual": "While the dev run ran: 'Running: 2 dev runs … Test phase: 1 test run active' for 20+ s. At the end: 'Running: 2 dev runs … Dev phase · 1 min of 4 h: waiting for 2 dev runs, then merge and test' for ~15 s although the dev run had ended and a test run had started; the phase line followed after up to 30 s. 'cycle 1 · 1' live vs 'cycle 1 · 0' after a reload; 'Runs 2 live' vs '1 live'; the phone strip 'dev phase' vs 'test phase'.",
+   "cause": "packages/web/src/ui/scheduler.tsx:27-35 (Running line from GET /scheduler, key ['config','scheduler'], refetchInterval 15 s); packages/web/src/ui/phase.tsx:12-20 (phase line, ['next-mode', id], refetchInterval 30 s); neither key root is invalidated by run.* events (events.tsx domainsOf)",
+   "shots": [],
+   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+  },
+  {
+   "id": "L3",
+   "severity": "P3",
+   "title": "Sidebar project rows cut the live run's mode to 'contr…' (controller session) and 'resea…' (research run): the mode column is a fixed 44 px",
+   "screen": "Sidebar › Pinned/Recent projects (every page)",
+   "viewports": [
+    "1280"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. A project with a live controller session (send a message in /projects/shop/controller with live-node.sh running). 2. Look at the project's row in the sidebar while the session runs.",
+   "expected": "The row names the mode in full or in a short form that fits, like dev and test.",
+   "actual": "'Shop 5 contr…' while the controller session runs; dev, test and idle fit. A research run reads 'resea…' (8 mono characters do not fit 44 px either).",
+   "cause": "packages/web/src/shell/SidebarProjects.tsx:112 (meta = run.mode) and :451 (w-11 truncate, 11 px mono); also :526 (drag preview)",
+   "shots": [],
+   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+  },
+  {
+   "id": "L4",
+   "severity": "P3",
+   "title": "Stall pause: every 3 more no-progress runs raise another '<project>: 3 runs without progress' card while the earlier ones stay open; only the newest card's answer ends the cooldown",
+   "screen": "Inbox (/inbox?project=shop), Needs me, Dashboard Needs-you card",
+   "viewports": [
+    "1280",
+    "390"
+   ],
+   "themes": [
+    "light",
+    "dark"
+   ],
+   "steps": "1. Seeded master + live-node.sh. 2. Start dev runs of Shop that make no progress until a stall pause is raised (3 runs, counting the automation's test runs). 3. During the cooldown start 3 more no-progress runs (owner starts are allowed), twice. 4. Open /inbox?project=shop.",
+   "expected": "One open stall card per project (a newer pause updates or replaces the open card), and 'Resume now' on any open stall card ends the pause it names.",
+   "actual": "Three open blocked cards 'Shop: 3 runs without progress' (raised 08:04, 08:08, 08:11) naming different cooldown ends (until 09:04 / 09:08 / 09:11), dedup_key null. cooldownUntil() reads only the newest stall event's item, so 'Resume now' on an older card answers it but leaves the pause (visible with the scheduler on; this master's scheduler was off, so the effect itself was not seen on screen).",
+   "cause": "packages/master/src/runs/stall.ts:107-171 (check() creates a new item every time, earlier items stay open) and :96-104 (cooldownUntil reads only the newest stall's item)",
+   "shots": [],
+   "note": "Screenshots were lost with the run container (/tmp); re-shoot with observe.mjs before filing."
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Dashboard Live runs polls GET /runs/:id/monitor for runs whose node is unreachable (409) or cannot inspect (502) and logs console errors",
+   "why_unconfirmed": "Seen only with the replay node (no inspect) and after killing the node; a Docker node answers the monitor. Same class as VM-1256."
+  },
+  {
+   "title": "After a master restart the UI stays 'offline · Reconnecting…' up to 30 s although the master is back (back-off 1→30 s, no retry on focus or online)",
+   "why_unconfirmed": "Design choice of events.tsx backoffMs; the page recovered and refetched by itself."
+  }
+ ]
+}

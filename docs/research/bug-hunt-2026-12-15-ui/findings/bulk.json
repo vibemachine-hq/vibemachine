@@ -1,0 +1,58 @@
+{
+ "area": "bulk",
+ "status": "reported by the bulk fork on the seed-bulk.mjs master; screenshots lost: verify, re-shoot and check duplicates before filing",
+ "covered": [
+  "Project bulk: Board kanban/list/milestones with 160 tasks, task page with long, unbroken, RTL and emoji titles, Runs list with 180 runs, Inbox and Needs me with 120+ items, Memory with 120 entries, Activity, Usage, Search, Dashboard, Projects, command palette, long and non-Latin input in forms"
+ ],
+ "not_covered": [
+  "Lanes view with many lanes",
+  "Rendering-time measurements were not reported as findings"
+ ],
+ "findings": [
+  {
+   "id": "B4",
+   "severity": "P2",
+   "title": "Inbox bulk actions on more than 200 selected items always fail: Resolve on 219 items gives 'Not sent: 218 items · Invalid request body.' because POST /inbox/bulk takes at most 200 ids; Retry and Needs me 'Accept all recommended' also send everything in one request"
+  },
+  {
+   "id": "B1",
+   "severity": "P3",
+   "title": "Search and the command palette find no CJK word inside a title or question (购物车, 日期格式 → 'No results' while 21 tasks and 30 inbox items contain them); emoji searches never match",
+   "cause": "SQLite full-text tokenizer unicode61 (per the fork)"
+  },
+  {
+   "id": "B2",
+   "severity": "P3",
+   "title": "'Needs you' counts disagree: Dashboard 129, Inbox 123, Needs me 100 (the Dashboard counts every open item, Needs me excludes stale ones); Inbox 'With a recommended option 92' vs Needs me 'Accept all recommended (72)'",
+   "note": "Merge with FL7 (and the lost sweep S1) into one task."
+  },
+  {
+   "id": "B3",
+   "severity": "P3",
+   "title": "Name fields accept 200 characters but the master takes 100, and the UI shows only 'Invalid request body.' (seen for New project, Rename project and New schedule; same mismatch in code for New workshop, the setup wizard, automation rules and runbooks)"
+  },
+  {
+   "id": "B5",
+   "severity": "P3",
+   "title": "While a node is offline, Activity gets an identical 'inbox.updated · Node pi5-master is offline' row every 2 minutes"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Long titles clipped without a tooltip on Usage and the Board list",
+   "why_unconfirmed": "From a DOM scan; no screenshot looked at."
+  },
+  {
+   "title": "Projects › Sort select's accessible name reads 'SortPriorityNameNewest'",
+   "why_unconfirmed": "Outside the fork's area, not checked further."
+  },
+  {
+   "title": "The page behind the New project dialog is not inert",
+   "why_unconfirmed": "Outside the fork's area, not checked further."
+  },
+  {
+   "title": "A backlog task offers 'Reopen', and on the phone its main button is 'Mark done'",
+   "why_unconfirmed": "Outside the fork's area, not checked further."
+  }
+ ]
+}
