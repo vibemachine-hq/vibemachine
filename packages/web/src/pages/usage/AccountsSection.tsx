@@ -63,6 +63,11 @@ export function forecastText(
 }
 
 const pct = (u: number | null) => (u === null ? null : Math.round(Math.min(1, u) * 100));
+/** A use as text: '42%', or the fallback alone when unknown (never 'unknown%', VM-2059). */
+export const pctText = (u: number | null, unknown: string) => {
+  const p = pct(u);
+  return p === null ? unknown : `${p}%`;
+};
 
 function WindowRow({ w, color, now }: { w: AccountUsageWindow; color: string; now: number }) {
   const p = pct(w.utilization);
@@ -237,8 +242,8 @@ function HistoryChart({ a, stepS, axis }: { a: AccountUsage; stepS: number; axis
       >
         {shown ? (
           <span className="truncate">
-            {atLabel(shown.at, stepS)} · 5 h <span className="font-mono text-tx">{pct(shown.five_hour) ?? '—'}%</span> ·
-            weekly <span className="font-mono text-tx">{pct(shown.weekly) ?? '—'}%</span>
+            {atLabel(shown.at, stepS)} · 5 h <span className="font-mono text-tx">{pctText(shown.five_hour, '—')}</span>{' '}
+            · weekly <span className="font-mono text-tx">{pctText(shown.weekly, '—')}</span>
             {shown.limited_min ? ` · limited ${minutesLabel(shown.limited_min)}` : ''}
           </span>
         ) : (
@@ -255,7 +260,7 @@ function HistoryChart({ a, stepS, axis }: { a: AccountUsage; stepS: number; axis
         preserveAspectRatio="none"
         className="block h-[96px] w-full overflow-visible border-b border-bd"
         role="img"
-        aria-label={`${a.name}: use of the 5 h and weekly windows over the range; latest 5 h ${pct(latest.five_hour) ?? 'unknown'}%, weekly ${pct(latest.weekly) ?? 'unknown'}%; at its limit ${minutesLabel(a.limited_min)}`}
+        aria-label={`${a.name}: use of the 5 h and weekly windows over the range; latest 5 h ${pctText(latest.five_hour, 'unknown')}, weekly ${pctText(latest.weekly, 'unknown')}; at its limit ${minutesLabel(a.limited_min)}`}
         onMouseLeave={() => setHover(null)}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
