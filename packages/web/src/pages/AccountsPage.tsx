@@ -94,6 +94,21 @@ export function poolOrder<A extends Pick<Account, 'name' | 'priority'>>(accounts
 }
 
 /**
+ * The place of each account in the pool (VM-2084): 1 for the lowest priority, the next distinct priority 2, and so on.
+ * Equal priorities share a place (of those the pool takes the one with the most headroom), gaps (0, 5) do not show.
+ * The Accounts pool and the Account priority card of Settings › Limits both number accounts by it.
+ */
+export function priorityRanks<A extends Pick<Account, 'id' | 'priority'>>(accounts: A[]): Map<string, number> {
+  const places = [...new Set(accounts.map((a) => a.priority))].sort((a, b) => a - b);
+  return new Map(accounts.map((a) => [a.id, places.indexOf(a.priority) + 1]));
+}
+
+/** The hover text of a place: the stored priority and, for a shared place, how the pool picks. */
+export function rankTitle(priority: number, shared: boolean): string {
+  return `priority ${priority}${shared ? ' · same place as another account: the one with the most headroom goes first' : ''}`;
+}
+
+/**
  * The priority changes of moving `name` one place up (-1) or down (+1) in the pool (VM-1728): every account gets its
  * new position as priority, only the ones whose priority changes are listed. Empty at the edges.
  */
@@ -344,6 +359,7 @@ export function AccountsPage() {
     now,
     today,
     rename: setRenaming,
+    ranks: priorityRanks(pool),
   };
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
@@ -455,13 +471,17 @@ type RowCtx = {
   now: number;
   today: Map<string, number | undefined>;
   rename: (a: Account) => void;
+  /** Place per account id (`priorityRanks`). */
+  ranks: Map<string, number>;
 };
 type RowProps = { a: Account; five: Win; week: Win; index: number; ctx: RowCtx };
 
-function Rank({ index, priority }: { index: number; priority: number }) {
+function Rank({ a, ranks }: { a: Account; ranks: Map<string, number> }) {
+  const rank = ranks.get(a.id) ?? 0;
+  const shared = [...ranks.values()].filter((r) => r === rank).length > 1;
   return (
-    <span className="w-5 shrink-0 font-mono text-[12px] text-tx3" title={`priority ${priority}`}>
-      {index + 1}
+    <span className="w-5 shrink-0 font-mono text-[12px] text-tx3" title={rankTitle(a.priority, shared)}>
+      {rank}
     </span>
   );
 }
@@ -472,7 +492,7 @@ function OrderButtons({ a, index, ctx, rank = true }: Pick<RowProps, 'a' | 'inde
     'inline-flex size-7 items-center justify-center rounded text-tx2 hover:bg-s3 disabled:opacity-30 max-md:size-11 max-md:rounded-md max-md:border max-md:border-bd max-md:bg-s1';
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5 max-md:gap-1.5">
-      {rank ? <Rank index={index} priority={a.priority} /> : null}
+      {rank ? <Rank a={a} ranks={ctx.ranks} /> : null}
       <button
         type="button"
         className={cls}
@@ -849,7 +869,7 @@ function AccountCard({ a, five, week, index, ctx }: RowProps) {
       <div className="flex min-w-0 items-start gap-2">
         {/* As tall as the name row (its 36 px edit button), so the number sits on the name's line (VM-433). */}
         <span className="flex h-9 items-center">
-          <Rank index={index} priority={a.priority} />
+          <Rank a={a} ranks={ctx.ranks} />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <div className={offCls(a)}>

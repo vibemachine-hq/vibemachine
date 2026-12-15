@@ -12,6 +12,12 @@ export const CHROME_TOP_PX = 56;
 export const CHROME_JITTER_PX = 6;
 /** The chrome's slide (`duration-200` in the shell) plus a few frames: the scrolls it causes in this time are its own. */
 export const CHROME_SETTLE_MS = 300;
+/**
+ * How long after the owner's last touch, wheel or key (or the last scroll that followed one: momentum) a scroll is
+ * theirs (VM-2083). Other scrolls are the page's own — a chat jumping to its end when it opens, new messages followed —
+ * and move no chrome.
+ */
+export const CHROME_INTENT_MS = 1000;
 
 /**
  * The next hidden state after `#main` scrolled from `last` to `top` (`max` = the largest scroll position, `chrome` =
@@ -39,18 +45,31 @@ export class ChromeFollower {
   hidden = false;
   private last: number;
   private settleUntil = -Infinity;
+  private inputAt = -Infinity;
 
   constructor(
     top: number,
     private readonly now: () => number = () => performance.now(),
+    /** Only scrolls the owner drives move the chrome (VM-2083): `input()` marks their touches, wheels and keys. */
+    private readonly needsInput = false,
   ) {
     this.last = top;
   }
 
+  /** The owner touched, turned the wheel or pressed a key: the scrolls of the next moments are theirs. */
+  input(): void {
+    this.inputAt = this.now();
+  }
+
   /** `#main` is at `top` now; returns whether the hidden state changed. */
   scrolled(top: number, max: number, chrome: number): boolean {
+    const now = this.now();
+    // The page scrolling itself (a chat opening at its end, VM-2083): followed, but no direction.
+    const own = this.needsInput && now - this.inputAt > CHROME_INTENT_MS;
+    // Momentum after a flick keeps scrolling without touches: each of its scrolls extends the owner's window.
+    if (this.needsInput && !own) this.inputAt = now;
     // A hold keeping a deep-linked row in view scrolls the page itself: no direction, keep the state (VM-1682).
-    if (holdingInView() || this.now() < this.settleUntil) {
+    if (own || holdingInView() || now < this.settleUntil) {
       this.last = top;
       return false;
     }
@@ -76,7 +95,12 @@ export function useScrollChrome(on: boolean, reset: unknown, chrome = 0): boolea
     setHidden(false);
     const main = typeof document === 'undefined' ? null : document.getElementById('main');
     if (!on || !main) return;
-    const follower = new ChromeFollower(main.scrollTop);
+    const follower = new ChromeFollower(main.scrollTop, undefined, true);
+    const input = () => follower.input();
+    const opts = { passive: true, capture: true } as const;
+    for (const type of ['touchstart', 'touchmove', 'wheel', 'pointerdown'] as const)
+      main.addEventListener(type, input, opts);
+    document.addEventListener('keydown', input, true);
     let frame = 0;
     const onScroll = () => {
       if (frame) return;
@@ -90,6 +114,10 @@ export function useScrollChrome(on: boolean, reset: unknown, chrome = 0): boolea
     main.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       main.removeEventListener('scroll', onScroll);
+      for (const type of ['touchstart', 'touchmove', 'wheel', 'pointerdown'] as const) {
+        main.removeEventListener(type, input, opts);
+      }
+      document.removeEventListener('keydown', input, true);
       if (frame) cancelAnimationFrame(frame);
     };
   }, [on, reset]);
