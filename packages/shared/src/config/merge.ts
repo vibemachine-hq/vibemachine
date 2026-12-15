@@ -1193,10 +1193,30 @@ const SIDE_COPIES: readonly (readonly string[])[] = [
 ];
 
 /**
+ * The model rules an earlier sweep moved from `modes.research|design` into a layer without rules of its own, when the
+ * layer's list is exactly those rules followed by the built-in ones (VM-2027); null otherwise.
+ */
+function sweptSideRules(
+  rules: readonly unknown[],
+): { kind: SideKind; set: Record<string, unknown>; rule: Record<string, unknown> }[] | null {
+  const moved: { kind: SideKind; set: Record<string, unknown>; rule: Record<string, unknown> }[] = [];
+  for (const rule of rules) {
+    if (!isPlainObject(rule) || !isPlainObject(rule.when) || !isPlainObject(rule.set)) break;
+    const kind = SIDE_KINDS.find((k) => rule.reason === `${k} task (was modes.${k})`);
+    if (!kind || !sameJson(rule.when, { modes: ['dev'], types: [kind] })) break;
+    moved.push({ kind, set: rule.set, rule });
+  }
+  if (moved.length === 0) return null;
+  return sameJson(rules.slice(moved.length), DEFAULT_CONFIG.model_policy.rules) ? moved : null;
+}
+
+/**
  * Research and design are task types of dev runs (VM-1840): a layer's `modes.research|design` move to
  * `task_types.<kind>` (paths, task count, design approval, variants and their concurrency; a `task_types` key set in the
- * same layer wins), their provider/model/effort to a model rule for dev runs of that type (first in the layer's rules,
- * or the built-in ones), `guards.run.<kind>` to `task_types.<kind>.guards`; a model rule's `when.modes` research/design
+ * same layer wins), their provider/model/effort to a model rule for dev runs of that type first in the layer's own
+ * rules — a layer without rules gets the model table's `models.<kind>` row instead (VM-2027: a rules list there would
+ * replace the inherited rules; the provider picks the column and goes, VM-1906) and a layer an earlier sweep gave
+ * `[those rules, …the built-in rules]` is repaired the same way —, `guards.run.<kind>` to `task_types.<kind>.guards`; a model rule's `when.modes` research/design
  * becomes dev with that task type; the other per-mode copies (network, MCP, skills, accounts, …) go: dev runs use the
  * dev value. Each change gets a notice.
  */
@@ -1222,6 +1242,47 @@ function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChan
   };
   let next = out;
   const newRules: Record<string, unknown>[] = [];
+  const hasRules = isPlainObject(out.model_policy) && Array.isArray(out.model_policy.rules);
+  // Rows of the model table this layer gets (VM-2027), by row and provider; a cell the layer sets itself wins.
+  const ownModels = isPlainObject(out.models) ? out.models : {};
+  const rows: Record<string, Record<string, Record<string, unknown>>> = {};
+  const toRow = (kind: SideKind, set: Record<string, unknown>, from: string) => {
+    const columns: readonly Provider[] = isProvider(set.provider)
+      ? [set.provider]
+      : typeof set.model === 'string' && modelProvider(set.model)
+        ? [modelProvider(set.model)!]
+        : PROVIDERS;
+    for (const field of ['model', 'effort'] as const) {
+      if (!(field in set)) continue;
+      const uses: string[] = [];
+      for (const p of columns) {
+        const row = ownModels[kind];
+        const cell = isPlainObject(row) ? row[p] : undefined;
+        if ((isPlainObject(cell) && field in cell) || rows[kind]?.[p]?.[field] !== undefined) continue;
+        ((rows[kind] ??= {})[p] ??= {})[field] = set[field];
+        uses.push(`models.${kind}.${p}.${field}`);
+      }
+      changes.push({
+        key: `${from}.${field}`,
+        value: set[field],
+        use: uses[0] ?? null,
+        note: uses.length
+          ? `\`${from}.${field}\` ${shown(set[field])} → ${uses.map((u) => `\`${u}\``).join(' and ')} (${kind} tasks are ` +
+            'dev work; the layer has no model rules of its own, so it keeps inheriting them)'
+          : `\`${from}.${field}\` ${shown(set[field])} dropped: \`models.${kind}\` is set in the same layer`,
+      });
+    }
+    if ('provider' in set) {
+      changes.push({
+        key: `${from}.provider`,
+        value: set.provider,
+        use: null,
+        note:
+          `\`${from}.provider\` ${shown(set.provider)} dropped: the provider of a run is the provider of the account ` +
+          'it gets, by account priority (VM-1906, VM-1728)',
+      });
+    }
+  };
   if (isPlainObject(next.modes) && SIDE_KINDS.some((k) => k in (next.modes as object))) {
     const modes: Record<string, unknown> = { ...next.modes };
     for (const kind of SIDE_KINDS) {
@@ -1240,6 +1301,10 @@ function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChan
         else drop(key, v, `${SIDE_GONE}; ${SIDE_FIELD_WHY[k] ?? 'the setting is gone'}`);
       }
       if (Object.keys(set).length === 0) continue;
+      if (!hasRules) {
+        toRow(kind, set, `modes.${kind}`);
+        continue;
+      }
       const rule = { when: { modes: ['dev'], types: [kind] }, set, reason: `${kind} task (was modes.${kind})` };
       newRules.push(rule);
       changes.push({
@@ -1328,10 +1393,41 @@ function migrateSideModes(out: Record<string, unknown>, changes: ConfigLayerChan
       return { ...rule, when };
     });
   }
-  if (newRules.length > 0) rules = [...newRules, ...(rules ?? structuredClone(DEFAULT_CONFIG.model_policy.rules))];
+  if (newRules.length > 0) rules = [...newRules, ...(rules ?? [])];
+  // Repair (VM-2027): an earlier sweep stored `[the moved rules, …exactly the built-in rules]` in a layer that had none.
+  const swept = rules ? sweptSideRules(rules) : null;
+  if (swept) {
+    for (const { kind, set, rule } of swept) {
+      changes.push({
+        key: 'model_policy.rules',
+        value: rule,
+        use: `models.${kind}`,
+        note:
+          `the model rule "${String(rule.reason)}" and the copy of the built-in rules after it are undone: the layer ` +
+          'had no model rules of its own, so it inherits them again (VM-2027)',
+      });
+      toRow(kind, set, `model_policy.rules "${String(rule.reason)}"`);
+    }
+    rules = null;
+  }
   const before = isPlainObject(policy) ? policy.rules : undefined;
   if (rules && rules !== before) {
     next = { ...next, model_policy: { ...(isPlainObject(policy) ? policy : {}), rules } };
+  } else if (swept && isPlainObject(policy)) {
+    const { rules: _gone, ...rest } = policy;
+    next = { ...next, model_policy: rest };
+  }
+  if (Object.keys(rows).length > 0) {
+    const models: Record<string, unknown> = { ...ownModels };
+    for (const [kind, cells] of Object.entries(rows)) {
+      const own = isPlainObject(ownModels[kind]) ? ownModels[kind] : {};
+      const merged: Record<string, unknown> = { ...own };
+      for (const [p, cell] of Object.entries(cells)) {
+        merged[p] = { ...cell, ...(isPlainObject(own[p]) ? own[p] : {}) };
+      }
+      models[kind] = merged;
+    }
+    next = { ...next, models };
   }
   const kinds = SIDE_KINDS.filter((k) => Object.keys(moved[k]).length > 0);
   if (kinds.length > 0) {
