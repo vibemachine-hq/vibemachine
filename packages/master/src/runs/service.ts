@@ -76,6 +76,7 @@ import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { newId } from '../db/ids.js';
 import { releaseRunTasks, reopenUnmergedReview, type ReleaseDeps } from '../tasks/release.js';
+import { revokeRunTokenRows } from '../auth/tokens.js';
 import { wakeWorkshop } from '../projects/workshop.js';
 import type { EventBus } from '../events/index.js';
 import type { ModeChoice } from './mode.js';
@@ -207,7 +208,7 @@ export interface RunDispatcher {
 export interface RunServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'runs' | 'projects' | 'tasks' | 'nodes' | 'config'> &
-    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending'>>;
+    Partial<Pick<Repositories, 'repos' | 'devices' | 'events' | 'accounts' | 'controllerPending' | 'apiTokens'>>;
   accounts?: Pick<AccountService, 'select'> & Partial<Pick<AccountService, 'explain' | 'choose' | 'providerFor'>>;
   events?: EventBus;
   /** Nodes with a live channel (default: every `ready` node). */
@@ -3754,6 +3755,8 @@ export class RunService {
         reason,
         ended_at: new Date(this.now()).toISOString(),
       }) as Run;
+      // Its tokens die with it on every path that ends it, also when its node is out of reach (VM-2008).
+      if (this.opts.repos.apiTokens) revokeRunTokenRows(this.opts.repos.apiTokens, run.id);
       // Its tasks still in progress go back to ready (task VM-128): nothing else would give them out again.
       releaseRunTasks(
         { repos: this.opts.repos as ReleaseDeps['repos'], events: this.opts.events, now: this.now },

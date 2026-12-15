@@ -5766,3 +5766,11 @@ there, so the first task could not reach review. A missing remote branch (`git l
 pushes the run branch and reviews the task unmerged; the run-end merge creates the branch, as VM-69 describes. The
 CLI does not integrate on review here, because only the built-in git creates a missing base on merge and external
 providers may not. Any other fetch failure still fails the review.
+
+### 2026-12-15 — A run's tokens die on every end, and a controller session token is checked against its run (VM-2008)
+
+Only the dispatcher's paths revoked a run's tokens. A controller session the owner stopped while its node was out
+of reach ended in RunService and kept its `controller:<project>` token for good. Now every terminal transition
+(RunService's end record) deletes the run's tokens. The token check also refuses a controller token named
+`run <id>` whose run has ended or is idle. That covers any path that misses the revoke. A controller token with
+such a name but no such run (an owner's own token) is unaffected.

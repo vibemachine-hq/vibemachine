@@ -36,6 +36,22 @@ export const TERMINAL_RUN_STATUSES: ReadonlySet<RunStatus> = new Set([
   'limited',
 ]);
 
+/** The name of a controller session's token (`run <id>`, task 76). */
+const SESSION_TOKEN_NAME = /^run (\S+)$/;
+
+/**
+ * Deletes the tokens of a run: its `run:<id>` tokens and the `controller:<project>` session token of a controller run
+ * (named `run <id>`). Returns how many were removed. Every terminal transition calls it (RunService, VM-2008).
+ */
+export function revokeRunTokenRows(apiTokens: Repositories['apiTokens'], runId: string): number {
+  let n = 0;
+  for (const t of apiTokens.list({ scope: `run:${runId}` })) if (apiTokens.delete(t.id)) n++;
+  for (const t of apiTokens.list()) {
+    if (t.scope.startsWith('controller:') && t.name === `run ${runId}` && apiTokens.delete(t.id)) n++;
+  }
+  return n;
+}
+
 /** `last_used_at` is written at most this often per token. */
 export const TOKEN_TOUCH_INTERVAL_MS = 60_000;
 
@@ -92,12 +108,7 @@ export class TokenService {
    * `controller:<project>` session token of a controller run (named `run <id>`, task 76). Returns how many were removed.
    */
   revokeRunTokens(runId: string): number {
-    let n = 0;
-    for (const t of this.repos.apiTokens.list({ scope: `run:${runId}` })) if (this.repos.apiTokens.delete(t.id)) n++;
-    for (const t of this.repos.apiTokens.list()) {
-      if (t.scope.startsWith('controller:') && t.name === `run ${runId}` && this.repos.apiTokens.delete(t.id)) n++;
-    }
-    return n;
+    return revokeRunTokenRows(this.repos.apiTokens, runId);
   }
 
   /** Recheck a stream's original token without retaining its secret or updating last_used_at. */
@@ -108,7 +119,7 @@ export class TokenService {
 
   private liveGrant(token: ApiToken, now: number): Grant | undefined {
     if (token.expires_at && Date.parse(token.expires_at) <= now) return undefined;
-    return this.grantFor(token.scope);
+    return this.grantFor(token.scope, token.name);
   }
 
   /** Resolves a bearer secret to its grant, or undefined if unknown, expired, or its run/project/node is gone. */
@@ -125,16 +136,24 @@ export class TokenService {
     return { token, grant };
   }
 
-  /** The live grant of a stored scope; undefined when its subject no longer exists or the run has ended. */
-  private grantFor(scope: string): Grant | undefined {
+  /**
+   * The live grant of a stored scope; undefined when its subject no longer exists or the run has ended. A controller
+   * session token (named `run <id>`, task 76) dies with its session too: ended or idle (VM-2008), whether or not the
+   * path that ended it revoked it.
+   */
+  private grantFor(scope: string, name: string | null = null): Grant | undefined {
     const parsed = parseTokenScope(scope);
     switch (parsed?.kind) {
       case 'owner':
       case 'join':
         return { kind: parsed.kind };
-      case 'controller':
+      case 'controller': {
+        const session = name ? SESSION_TOKEN_NAME.exec(name)?.[1] : undefined;
+        const run = session ? this.repos.runs.tokenSubject(session) : undefined;
+        if (run && (TERMINAL_RUN_STATUSES.has(run.status) || run.status === 'idle')) return undefined;
         if (parsed.project === null) return { kind: 'controller', project: null };
         return this.repos.projects.get(parsed.project) ? { kind: 'controller', project: parsed.project } : undefined;
+      }
       case 'run': {
         const run = this.repos.runs.tokenSubject(parsed.run);
         if (!run || TERMINAL_RUN_STATUSES.has(run.status)) return undefined;
