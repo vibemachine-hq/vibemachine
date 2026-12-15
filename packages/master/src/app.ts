@@ -5085,8 +5085,7 @@ export async function buildApp({
               // `rejected`. A card the executor closed itself belongs to a run that already left waiting_approval
               // (decide() then does nothing); an answered card was decided by its `inbox.answered`.
               if (item.answer) return;
-              const by = event.actor ?? 'inbox';
-              setImmediate(() => pipelineRuns.decide(runId, false, `${by} (card resolved without an answer)`));
+              setImmediate(() => pipelineRuns.decide(runId, false, 'anyone (card resolved without an answer)'));
               return;
             }
             if (!item.answer) return;
