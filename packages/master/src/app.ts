@@ -1372,7 +1372,7 @@ export async function buildApp({
   }
   // Read-only git proxy (tasks VM-236/VM-237/VM-804): every run fetches its project's repos (the global controller:
   // every project's) through the master with a per-run read token; provider and repo credentials stay here.
-  const gitReadProxy = db ? new GitReadProxy() : undefined;
+  const gitReadProxy = db ? new GitReadProxy(now, db.repos.gitGrants) : undefined;
   // Load limit of pack transfers through the proxy (VM-857): master-wide config, read on every admission.
   const gitProxyLimiter = db
     ? new GitProxyLimiter(() => {

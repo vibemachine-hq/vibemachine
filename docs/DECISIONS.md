@@ -5695,3 +5695,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   or session by ID before replay, before each matching live delivery and on the 30-second ping. A ping alone would
   leave a window for post-revocation events. Read-only checks preserve session expiry and avoid storing a second
   copy of the bearer or cookie secret. A dead credential closes the stream with code 4401.
+- 2026-12-15 (VM-2013). **Keep active runs' Git access across master restarts.** A running container cannot pick up
+  a replacement proxy token. The master persists SHA-256 hashes of run and node tokens with the original scope,
+  branch and node expiry. The run grant ends with the run and the node grant still covers salvage. A node that
+  re-adopts the run needs provider credentials for post-run Git. To avoid rotating tokens still in use, the master
+  seals the provider environment under the vault key, bound to the run ID, separately from user-managed secrets.
+  Startup restores redaction and drops inactive records. This requires the same database and master key.

@@ -42,6 +42,7 @@ const SECRET_PATTERNS: RegExp[] = [
   /sk-ant-[A-Za-z0-9_-]{8,}/g, // Anthropic keys
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}/g, // OpenAI keys
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
+  /vg[rn]_[A-Za-z0-9_-]{32}/g, // Git proxy tokens remain valid after restart, when only hashes are available.
   /vbm_[A-Za-z0-9_-]{16,}/g, // VibeMachine API and join tokens (`TOKEN_SECRET_PREFIX`)
   /\bvibem_[A-Za-z0-9_-]{16,}/g, // legacy VibeMachine token shape
   /(\bBearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,

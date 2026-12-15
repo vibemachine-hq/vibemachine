@@ -1993,3 +1993,25 @@ export const masterUpdates = sqliteTable(
   },
   (t) => [index('master_updates_at_ix').on(t.at)],
 );
+
+// VM-2013. Node grants also cover non-run sessions and survive the run for salvage.
+export const gitProxyGrants = sqliteTable(
+  'git_proxy_grants',
+  {
+    hash: text('hash').primaryKey(),
+    session_id: text('session_id').notNull(),
+    node: bool('node').notNull(),
+    scope: text('scope', { enum: ['project', 'all'] }).notNull(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    branch: text('branch'),
+    expires_at: integer('expires_at'),
+  },
+  (t) => [uniqueIndex('git_proxy_grants_session').on(t.session_id, t.node)],
+);
+
+export const runGitEnv = sqliteTable('run_git_env', {
+  run_id: text('run_id')
+    .primaryKey()
+    .references(() => runs.id, { onDelete: 'cascade' }),
+  value_enc: text('value_enc').notNull(),
+});

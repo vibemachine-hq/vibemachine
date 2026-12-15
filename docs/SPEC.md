@@ -644,6 +644,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   path is `/git-proxy/<repo>.git` (the run's project; `<repo>` = the repo name or the last segment of its remote) or
   `/git-proxy/<slug>/<repo>.git`. Upstream the master uses the repo's own vault credential (a generic remote), else the
   project's provider credential where the project has provider access, else none; no credential reaches the run.
+  **Master restart (VM-2013).** The master stores hashes of run and node proxy tokens with their original grants
+  and expiry. Agent grants are valid only for starting or running runs. Node grants retain their separate salvage
+  lifetime. The master seals the provider Git environment with the vault key and run ID for node re-adoption,
+  restores it for active runs on startup, and deletes it at run end. Re-adoption keeps the running agent's tokens.
   **SSH remotes (task VM-960)** — `ssh://…` and scp-like `user@host:path`, named like the others — are served too,
   for fetch and for the agent's push of its own run branch (task VM-962): the run still talks smart HTTP to the proxy,
   and for each request the master opens one SSH channel to the remote with the project's deploy key and only the

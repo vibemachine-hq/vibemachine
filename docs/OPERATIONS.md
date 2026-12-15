@@ -33,8 +33,9 @@ docker compose -p vibem --profile master up -d --build
 docker exec vibem-master-1 vibem doctor
 ```
 
-Upgrade when no runs are active (or accept that active runs end as `lost`; their tasks go back to the queue and their
-work branches are salvaged by the node). A restart of a node agent alone (an update, a crash) keeps its Docker runs:
+For the first upgrade to a build with VM-2013, let active runs finish first. Older masters kept Git grants only in
+memory. Subsequent restarts preserve active runs' Git grants when the database and master key are retained.
+A restart of a node agent (an update, a crash) keeps its Docker runs:
 the new process re-adopts their containers and the runs finish normally, as long as the master still lists them
 (it gives a node's runs up after it was unreachable for the grace, `VIBEM_NODE_LOST_AFTER_S`). Rebuild the run image with every upgrade: runs use the tools and helpers of the
 version that built it. Nodes in containers are upgraded the same way on their machine

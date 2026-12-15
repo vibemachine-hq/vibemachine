@@ -3,7 +3,7 @@
  * regular mode) and the vault credentials of generic remotes must never enter a run container, and runs never push from
  * their container anyway (task 238: their node pushes), so the container only needs fetch: the master serves
  * `GET /git-proxy/[<slug>/]<repo>.git/info/refs?service=git-upload-pack` and `POST …/git-upload-pack`, authorised by a
- * **per-run read token** (random, kept as a SHA-256 hash in memory, revoked at run end), and streams them to the repo's
+ * **per-run read token** (random, kept as a SHA-256 hash, revoked at run end), and streams them to the repo's
  * remote with the master's credential for it. Every run type gets one (VM-804): its scope is the run's own project
  * (all repos, all branches, also ones pushed after the session started), or every project for the global controller.
  * Pushes (`git-receive-pack`) need a push grant of the run's own branch (VM-806; SSH remotes too, VM-962); a repo
@@ -20,6 +20,7 @@ import { request as httpsRequest } from 'node:https';
 import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { Repositories } from '../db/index.js';
 import { checkPush, parseReceivePack, refusalResponse, withNoThin, type ReceivePackRequest } from './receive-pack.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
@@ -131,7 +132,28 @@ const PATH = new RegExp(`^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git(/info/refs|/
 export class GitReadProxy {
   private readonly grants = new Map<string, Grant>();
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    private readonly now: () => number = Date.now,
+    private readonly store?: Repositories['gitGrants'],
+  ) {}
+
+  private save(token: string, grant: Grant): void {
+    // Non-run agent tokens (scripts and terminals) have no durable session lifetime.
+    const digest = hash(token);
+    if (!this.store || (!grant.node && grant.projectId)) {
+      this.grants.set(digest, grant);
+      return;
+    }
+    this.store.save({
+      hash: digest,
+      session_id: grant.runId,
+      node: !!grant.node,
+      scope: grant.scope,
+      project_id: grant.projectId ?? null,
+      branch: grant.push?.branch ?? null,
+      expires_at: grant.expiresAt ?? null,
+    });
+  }
 
   /**
    * A fresh token for a run (an earlier one of the run is revoked): reads in `scope`, and pushes to `push.branch` of
@@ -147,7 +169,7 @@ export class GitReadProxy {
     this.revoke(runId);
     const token = `vgr_${randomBytes(24).toString('base64url')}`;
     this.prune();
-    this.grants.set(hash(token), {
+    this.save(token, {
       runId,
       scope,
       ...(push ? { push: { branch: push.branch } } : {}),
@@ -165,7 +187,7 @@ export class GitReadProxy {
     this.revokeNode(sessionId);
     this.prune();
     const token = `vgn_${randomBytes(24).toString('base64url')}`;
-    this.grants.set(hash(token), {
+    this.save(token, {
       runId: sessionId,
       scope: 'project',
       projectId,
@@ -178,19 +200,32 @@ export class GitReadProxy {
 
   /** Ends every token of a run (run end) except its node token. */
   revoke(runId: string): void {
+    this.store?.revoke(runId, false);
     for (const [h, g] of this.grants) if (g.runId === runId && !g.node) this.grants.delete(h);
   }
 
   /** Ends the node token of a session (salvaged, terminal pushed). */
   revokeNode(sessionId: string): void {
+    this.store?.revoke(sessionId, true);
     for (const [h, g] of this.grants) if (g.runId === sessionId && g.node) this.grants.delete(h);
   }
 
   /** The grant of a token, if it is live. */
   access(token: string): Grant | undefined {
-    const grant = this.grants.get(hash(token));
+    const digest = hash(token);
+    const row = this.store?.get(digest);
+    const grant: Grant | undefined = row
+      ? {
+          runId: row.session_id,
+          scope: row.scope,
+          ...(row.node ? { node: true } : {}),
+          ...(row.project_id ? { projectId: row.project_id } : {}),
+          ...(row.branch ? { push: { branch: row.branch } } : {}),
+          ...(row.expires_at !== null ? { expiresAt: row.expires_at } : {}),
+        }
+      : this.grants.get(digest);
     if (grant?.expiresAt !== undefined && grant.expiresAt <= this.now()) {
-      this.grants.delete(hash(token));
+      this.revokeNode(grant.runId);
       return undefined;
     }
     return grant;
@@ -198,6 +233,7 @@ export class GitReadProxy {
 
   private prune(): void {
     const now = this.now();
+    this.store?.prune(now);
     for (const [h, g] of this.grants) if (g.expiresAt !== undefined && g.expiresAt <= now) this.grants.delete(h);
   }
 }
