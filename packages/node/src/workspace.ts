@@ -45,6 +45,7 @@ import {
   DEFAULT_GIT_IDENTITY,
   GENERATED_RULES_FILES,
   gitIdentityEnv,
+  mergeHead,
   generatedRules,
   isCoreDumpPath,
   isGeneratedRules,
@@ -1479,6 +1480,7 @@ export class WorkspaceManager {
       base: string;
       title: string;
       deleteHead?: boolean;
+      sha?: string;
       credentials?: GitCredentials;
       /** Author and committer of a merge commit (VM-1337); default {@link NODE_DEFAULT_GIT_IDENTITY}. */
       identity?: GitIdentity;
@@ -1506,6 +1508,7 @@ export class WorkspaceManager {
       base: string;
       title: string;
       deleteHead?: boolean;
+      sha?: string;
       credentials?: GitCredentials;
       identity?: GitIdentity;
     },
@@ -1535,12 +1538,15 @@ export class WorkspaceManager {
         (out) => out.trim(),
         () => null,
       );
-    const head = await resolve(input.head);
+    const tip = await resolve(input.head);
     const base = await resolve(input.base);
-    if (!head) return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
+    if (!tip) return { status: 'missing', message: `${repo.name}: branch ${input.head} does not exist` };
+    const head = await mergeHead((args) => this.run(['-C', dir, ...args]), tip, input.sha);
+    if (!head)
+      return { status: 'missing', message: `${repo.name}: commit ${input.sha} is not on branch ${input.head}` };
     const remote = [...this.remoteArgs(repo, env), ...credentialArgs(input.credentials)];
     const deleteHead = async () => {
-      if (!input.deleteHead) return;
+      if (!input.deleteHead || head !== tip) return;
       await this.run(['-C', dir, ...remote, 'push', '--quiet', repo.remote, `:refs/heads/${input.head}`], {
         env,
       }).catch(() => undefined);

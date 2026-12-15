@@ -364,6 +364,8 @@ one project.
   that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
   runs never work one task.
 - Node protocol 46 adds streamed test-machine file transfers (`test_machine.copy.*`): 45 KiB chunks use per-chunk acknowledgements for backpressure, while tar data stays out of JSON payloads larger than the channel limit. The run-scoped API checks that the machine belongs to the active run before opening a Docker archive stream (VM-1534).
+- Node protocol 48 adds `git.merge.sha` (VM-1995). The master sends a pinned merge only to a node that supports
+  it. A protocol 47 node can still merge a branch at run end.
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
   cordoned (`cordon_reason: protocol_mismatch`), UI offers "update node"; its next compatible hello uncordons it
   (event "node <name> is back: protocol N", task VM-450).
@@ -2789,7 +2791,10 @@ dev|test|merge] [--global]`.
   `git push` through the master's git proxy or `vibem run push` recorded (VM-1715); with neither the repo answers
   `error` naming `vibem run push`. The named commit must be a commit of that branch — its tip or an ancestor (VM-1788:
   the secret scan and the untrusted hold look at the run's own branch, so a commit of another branch would land
-  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. A merged repo is recorded on the task
+  unchecked); the providers' `mergeBranch` refuses any other `sha` and the repo answers `error`. SSH merges on the master and
+  credentialed merges on the node check ancestry in the fetched repository before updating the target (VM-1995).
+  Providers without `mergeCommit` (Gitea and Forgejo) return `skipped` for per-task merges because a branch may
+  change between checking it and merging it. Their branches merge at run end. A merged repo is recorded on the task
   as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
   published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
   nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run

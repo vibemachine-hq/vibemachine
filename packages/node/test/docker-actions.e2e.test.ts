@@ -383,9 +383,12 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 47 (VM-1661) only adds `secrets.request.adopt` (a 46 node never re-adopts runs); a 46 node keeps every
-    // other message. The pin makes the next protocol bump re-check what N-1 keeps.
-    expect(PROTOCOL_VERSION - 1).toBe(46);
+    // Protocol 48 adds git.merge.sha. Older nodes strip it, so never send a pinned merge to them.
+    expect(PROTOCOL_VERSION - 1).toBe(47);
+    await expect(t.app.nodes!.gitMerge(t.nodeId, { ...mergeInput, sha: 'a'.repeat(40) })).rejects.toMatchObject({
+      details: { reason: 'node_outdated' },
+    });
+    await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({ statusCode: 502 });
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
     expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(PROTOCOL_VERSION - 1);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
@@ -403,6 +406,9 @@ describe('docker actions over the node channel (task 233)', () => {
     });
     expect(await t.app.nodes!.gitMerge(t.nodeId, mergeInput)).toEqual({ status: 'fast_forward', sha: 'abc' });
     expect(seen[0]).toMatchObject({ type: 'git.merge', ...mergeInput });
+    const sha = 'a'.repeat(40);
+    await t.app.nodes!.gitMerge(t.nodeId, { ...mergeInput, sha, delete_head: false });
+    expect(seen[1]).toMatchObject({ sha, delete_head: false });
     answer = () => Promise.reject(new Error('push rejected'));
     await expect(t.app.nodes!.gitMerge(t.nodeId, mergeInput)).rejects.toMatchObject({
       statusCode: 502,

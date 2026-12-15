@@ -1013,6 +1013,15 @@ export class MergeService {
       }
       const generic = Boolean(repo.credential) || isSshRemote(repo.remote);
       const remote = generic || !repo.provider_access ? null : remoteName(repo);
+      // A branch-head-only host could advance between a check and the merge. Leave it to run end (VM-1995).
+      if (!generic && mergeBranch && remote && !git.capabilities.mergeCommit) {
+        out.push({
+          repo: repo.name,
+          status: 'skipped',
+          message: `the Git provider cannot merge a specific commit; ${later}`,
+        });
+        continue;
+      }
       if (generic ? !this.opts.nodeMerge : !remote || !mergeBranch) {
         out.push({
           repo: repo.name,
@@ -1054,7 +1063,7 @@ export class MergeService {
           title: `Merge ${task.key} (${branch}) into ${repo.merge_to}`,
           // The run goes on on its branch (VM-1603): the run-end merge deletes it.
           deleteHead: false,
-          ...(git.capabilities.mergeCommit || generic ? { sha: item.sha } : {}),
+          sha: item.sha,
           ...(identity ? { identity } : {}),
         };
         result = generic

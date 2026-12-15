@@ -1710,6 +1710,11 @@ export const NodeGitMergeMessage = z.object({
   base: z.string().min(1).max(255),
   title: z.string().max(500),
   delete_head: z.boolean(),
+  /** Protocol 48 (VM-1995). Older nodes would silently merge the branch tip instead. */
+  sha: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
   credentials: z.object({ username: z.string().max(255), password: z.string().max(65536) }).nullable(),
   /** Author and committer of the merge commit (task VM-1337); older nodes ignore it and use their default. */
   git_identity: NodeGitIdentity.optional(),

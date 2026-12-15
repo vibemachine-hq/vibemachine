@@ -1010,6 +1010,22 @@ describe('node-side merges (task 333)', () => {
     expect(await readFile(join(next.dir, 'repo', 'README.md'), 'utf8')).toBe('hello\n');
   });
 
+  it('merges only the reviewed ancestor and refuses other branches before creating a base (VM-1995)', async () => {
+    const bare = remote('review', { 'a.txt': 'a' });
+    const r = repo({ name: 'code', remote: bare });
+    const input = { head: 'vibem/run-1', base: 'new-base', title: 'Review' };
+    const sha = commitOn(bare, input.head, { 'a.txt': 'reviewed' }, 'main');
+    const later = commitOn(bare, input.head, { 'b.txt': 'partial' });
+    const other = commitOn(bare, 'other', { 'c.txt': 'other' }, 'main');
+    for (const invalid of [other, 'HEAD', 'f'.repeat(40)]) {
+      expect(await wm.mergeBranch('p', r, { ...input, sha: invalid })).toMatchObject({ status: 'missing' });
+      expect(branches(bare)).not.toContain(input.base);
+    }
+    expect(await wm.mergeBranch('p', r, { ...input, sha: sha.slice(0, 12) })).toEqual({ status: 'fast_forward', sha });
+    expect(head(bare, input.base)).toBe(sha);
+    expect(head(bare, input.head)).toBe(later);
+  });
+
   it('fast-forwards, merges with a merge commit, reports conflicts, up to date and missing branches', async () => {
     const bare = remote('m', { 'a.txt': 'a\n', 'b.txt': 'b\n' });
     const r = repo({ name: 'code', remote: bare });

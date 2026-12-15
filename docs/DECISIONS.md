@@ -5718,3 +5718,10 @@ check their checkout for rejection as well as verification. Run cleanup and salv
 A revert or applied undo replaces the whole layer through the same checks and audits as PATCH. Legacy switches
 are migrated before validation so the next restart cannot enable a preset. The owner can confirm a dangerous
 permission grant with `--yes`. Turning on a danger switch still requires the separate password flow.
+
+### 2026-12-15 — Pin per-task merges to the reviewed commit (VM-1995)
+
+SSH and node-side merges verify the named commit against the fetched run branch. The master requires protocol
+48 for a pinned node merge because older nodes would ignore the SHA. A provider that can merge only a branch
+head skips per-task integration and keeps its usual run-end merge. Checking the head in a separate request
+would leave a race with the next push.

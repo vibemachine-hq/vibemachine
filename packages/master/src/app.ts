@@ -3147,6 +3147,7 @@ export async function buildApp({
                     base: input.base,
                     title: input.title,
                     delete_head: input.deleteHead === true,
+                    ...(input.sha !== undefined ? { sha: input.sha } : {}),
                     credentials: mergeCredentials(repo, run.node_id ?? ''),
                     ...(input.identity ? { git_identity: input.identity } : {}),
                   }),

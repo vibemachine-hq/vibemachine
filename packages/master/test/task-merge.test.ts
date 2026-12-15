@@ -121,6 +121,54 @@ describe('MergeService.integrateTask (VM-1603)', () => {
   });
   afterEach(() => mdb.close());
 
+  it.each(['ssh', 'credential'])(
+    'forwards the reviewed SHA to a %s merge and records it only on success (VM-1995)',
+    async (kind) => {
+      const repo = mdb.repos.repos.list(project.id).find((r) => r.name === 'workspace')!;
+      mdb.repos.repos.update(
+        repo.id,
+        kind === 'ssh' ? { remote: 'ssh://git@git.example.com/p.git' } : { credential: 'GIT_REMOTE' },
+      );
+      const task = startedTask();
+      const run = devRun([task.id]);
+      git.capabilities.mergeCommit = false;
+      const generic = new MergeService({
+        repos: mdb.repos,
+        git,
+        tasks: new TaskService({ db: mdb, events }),
+        events,
+        nodeMerge: async (_run, _repo, input) => {
+          expect(input).toMatchObject({ head: run.branches?.workspace, deleteHead: false, sha: expect.any(String) });
+          return input.sha === SHA
+            ? { status: 'fast_forward', sha: SHA }
+            : { status: 'missing', message: 'not on the run branch' };
+        },
+      });
+      const integrate = (sha: string) => generic.integrateTask(run, task, [{ repo: 'workspace', sha }]);
+      expect(await integrate(SHA2)).toMatchObject([{ status: 'error' }]);
+      expect(mdb.repos.tasks.get(task.id)?.merged?.workspace).toBeUndefined();
+      expect(await integrate(SHA)).toMatchObject([{ status: 'fast_forward', sha: SHA }]);
+      expect(mdb.repos.tasks.get(task.id)?.merged?.workspace?.sha).toBe(SHA);
+      expect(git.merges).toEqual([]);
+    },
+  );
+
+  it('leaves branch-only hosts to run end even if the head still matches at check time (VM-1995)', async () => {
+    git.capabilities.mergeCommit = false;
+    const task = startedTask();
+    const run = devRun([task.id]);
+    const ref = `p-workspace:vibem/run-${run.id}`;
+    for (const tip of [SHA2, SHA]) {
+      git.heads.set(ref, tip);
+      git.history.set(ref, [tip, SHA]);
+      expect(await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }])).toMatchObject([
+        { status: 'skipped' },
+      ]);
+      expect(git.merges).toEqual([]);
+      expect(mdb.repos.tasks.get(task.id)?.merged?.workspace).toBeUndefined();
+    }
+  });
+
   it('merges the named commit into merge_to (fast-forward or merge commit), keeps the branch, records and publishes', async () => {
     const task = startedTask();
     const run = devRun([task.id]);
