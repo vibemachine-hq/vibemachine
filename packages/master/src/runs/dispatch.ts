@@ -614,6 +614,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   onStatus(nodeId: string, msg: NodeRunStatusMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
+    // A session kept on a usage limit starts again (VM-1677): the same run continued, not a new start (VM-2040).
+    const resumed = !!run.started_at;
     const apply = () => {
       const updated = this.opts.repos.runs.update(run.id, {
         status: 'running',
@@ -621,6 +623,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         // What the node ran (task 156); older nodes send only the image.
         ...(msg.image_digest ? { image_digest: msg.image_digest } : {}),
         stamps: {
+          ...(resumed ? {} : { first_started_at: msg.at }),
           image: msg.image,
           ...(msg.cli_version !== undefined ? { cli_version: msg.cli_version } : {}),
           ...(msg.cli_source !== undefined ? { cli_source: msg.cli_source } : {}),
@@ -655,7 +658,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         run_id: run.id,
         node_id: nodeId,
         summary: `${run.mode} run started (${run.provider} ${run.model})`,
-        data: { run: updated, image: msg.image } as unknown as JsonObject,
+        data: { run: updated, image: msg.image, ...(resumed ? { resumed: true } : {}) } as unknown as JsonObject,
       });
     };
     if (this.opts.events) this.opts.events.atomic(apply);

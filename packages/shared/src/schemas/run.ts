@@ -139,6 +139,11 @@ export const RunStamps = named(
      */
     limit_kept_at: z.string().max(40).optional(),
     /**
+     * When the run first started (VM-2040): `started_at` is the start of the current segment, a session kept on a
+     * usage limit and resumed (VM-1677) gets a new one; the direct-mode dev phase is measured from the first start.
+     */
+    first_started_at: z.string().max(40).optional(),
+    /**
      * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
      * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
      * allowance (absent = the run-end merge of every repo).
