@@ -47,7 +47,7 @@ import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
-import { globalStatusItems } from '../ui/status.js';
+import { OFFLINE_TEXT, browserOffline, globalStatusItems } from '../ui/status.js';
 import { useProjectByRef } from '../ui/projects.js';
 import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
@@ -875,10 +875,18 @@ export function ReconnectBanner() {
       style={{ background: 'color-mix(in srgb, var(--ac) 12%, transparent)' }}
     >
       <RefreshCw size={14} className="animate-spin text-ac" aria-hidden="true" />
-      <span className="min-w-0">
-        <strong className="font-semibold">Reconnecting to the master…</strong>{' '}
-        <span className="text-tx2">Live updates pause meanwhile; nothing is lost.</span>
-      </span>
+      {browserOffline() ? (
+        // The browser has no network (VM-2090): actions fail at once instead of waiting, so say it.
+        <span className="min-w-0">
+          <strong className="font-semibold">Offline.</strong>{' '}
+          <span className="text-tx2">{OFFLINE_TEXT.replace('You are offline. ', '')}</span>
+        </span>
+      ) : (
+        <span className="min-w-0">
+          <strong className="font-semibold">Reconnecting to the master…</strong>{' '}
+          <span className="text-tx2">Live updates pause meanwhile; nothing is lost.</span>
+        </span>
+      )}
     </div>
   );
 }

@@ -1,10 +1,10 @@
 // Web shell (task 60): navigation, rail on dense screens, auth screens, live-event helpers, theme resolution.
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationObserver, QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes, makeQueryClient, onUnauthorized } from './App.js';
-import { ApiError } from './lib/api.js';
+import { ApiError, errorMessage } from './lib/api.js';
 import { LoginPage, ME_KEY, SetupPage, gateView, loginError } from './auth/AuthGate.js';
 import { backoffMs, domainTypeOf, domainsOf, eventsUrl } from './lib/events.js';
 import { resolveTheme, storedTheme } from './lib/theme.js';
@@ -47,6 +47,38 @@ describe('a session signed out while the app is open (VM-2089)', () => {
     expect(gateView({ authenticated: false }, false, false)).toBe('login');
     // Sign out on this device: the plain card, the app goes.
     expect(gateView({ authenticated: false }, true, true)).toBe('login');
+  });
+});
+
+describe('offline actions (VM-2090)', () => {
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    vi.unstubAllGlobals();
+  });
+  it('a write while the browser is offline fails at once instead of waiting to be sent later', async () => {
+    onlineManager.setOnline(false);
+    const c = makeQueryClient();
+    let sent = 0;
+    const m = new MutationObserver(c, {
+      mutationFn: () => {
+        sent++;
+        return Promise.reject(new ApiError(0, 'network_error', 'Failed to fetch'));
+      },
+    });
+    await expect(m.mutate()).rejects.toThrow('Failed to fetch');
+    expect(sent).toBe(1);
+    expect(m.getCurrentResult().isPaused).toBe(false);
+    // Nothing is left to resume when the connection is back.
+    onlineManager.setOnline(true);
+    await c.resumePausedMutations();
+    expect(sent).toBe(1);
+  });
+  it('a network error says "offline" when the browser knows it is', () => {
+    const err = new ApiError(0, 'network_error', 'Failed to fetch');
+    vi.stubGlobal('navigator', { onLine: false });
+    expect(errorMessage(err)).toBe('You are offline: nothing was sent. Try again when the connection is back.');
+    vi.stubGlobal('navigator', { onLine: true });
+    expect(errorMessage(err)).toBe('The master is not reachable.');
   });
 });
 

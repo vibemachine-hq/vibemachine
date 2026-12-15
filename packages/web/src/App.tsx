@@ -43,6 +43,9 @@ export function makeQueryClient(): QueryClient {
         retry: (count, err) => count < 3 && !(err instanceof ApiError && err.status >= 400 && err.status < 500),
         refetchOnWindowFocus: true,
       },
+      // An action is sent now or fails now (VM-2090): TanStack's default 'online' mode paused it while the browser was
+      // offline ("Saving…" forever) and sent it when the connection returned, even after its dialog was cancelled.
+      mutations: { networkMode: 'always' },
     },
   });
   return client;

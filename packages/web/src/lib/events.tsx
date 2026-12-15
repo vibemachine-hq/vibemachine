@@ -162,7 +162,24 @@ export function EventsProvider({ children, enabled }: { children: ReactNode; ena
       };
     };
     connect();
+    // The browser's own offline state (VM-2090): the socket may outlive a dropped network for a while, so the pill says
+    // offline at once; back online, a socket waiting for its next attempt reconnects now instead of after the back-off.
+    const offline = () => setState('reconnecting');
+    const online = () => {
+      if (stopped) return;
+      if (socket?.readyState === WebSocket.OPEN) {
+        setState('live');
+        return;
+      }
+      if (socket) return; // connecting: its open or close decides
+      clearTimeout(timer);
+      connect();
+    };
+    globalThis.addEventListener?.('offline', offline);
+    globalThis.addEventListener?.('online', online);
     return () => {
+      globalThis.removeEventListener?.('offline', offline);
+      globalThis.removeEventListener?.('online', online);
       stopped = true;
       clearTimeout(timer);
       clearTimeout(flush);

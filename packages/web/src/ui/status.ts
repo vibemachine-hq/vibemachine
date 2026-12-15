@@ -56,6 +56,14 @@ export function schedulerIsOff(s: Pick<SchedulerStatus, 'setting' | 'locked_by'>
   return !!s && (s.setting === 'off' || s.locked_by !== null);
 }
 
+/** The browser reports no network (`navigator.onLine`); false when it cannot tell. */
+export function browserOffline(): boolean {
+  return globalThis.navigator?.onLine === false;
+}
+
+export const OFFLINE_TEXT =
+  'You are offline. Live updates pause, and changes are not sent: try them again when the connection is back.';
+
 /** The shell's items: the event socket, a newer build and the global scheduler switch. */
 export function globalStatusItems(input: {
   live: LiveState;
@@ -66,11 +74,13 @@ export function globalStatusItems(input: {
 }): StatusItem[] {
   const out: StatusItem[] = [];
   if (input.live === 'reconnecting') {
+    // The browser itself has no network (VM-2090): say offline, and that actions are not sent.
+    const offline = browserOffline();
     out.push({
       key: 'reconnecting',
-      tone: 'blue',
-      short: 'Reconnecting…',
-      text: 'Reconnecting to the master… Live updates pause meanwhile; nothing is lost.',
+      tone: offline ? 'red' : 'blue',
+      short: offline ? 'Offline' : 'Reconnecting…',
+      text: offline ? OFFLINE_TEXT : 'Reconnecting to the master… Live updates pause meanwhile; nothing is lost.',
       order: STATUS_ORDER.reconnecting,
     });
   }
