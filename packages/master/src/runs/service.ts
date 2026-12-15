@@ -426,6 +426,7 @@ export class RunService {
   private pendingArmed = false;
   /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
   private pendingUnsubscribe: (() => void) | null = null;
+  private startedUnsubscribe: (() => void) | null = null;
   /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
   private noteItem: ((itemId: string, text: string) => void) | null = null;
   /** Context for a controller's next owner message (VM-1035: outcomes of approved calls), by controller actor. */
@@ -2539,7 +2540,7 @@ export class RunService {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { meta?: JsonObject } = {},
+    opts: { meta?: JsonObject; hold_if_unavailable?: boolean } = {},
   ): Promise<Run> {
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
     if (sent.run) return sent.run;
@@ -2595,13 +2596,22 @@ export class RunService {
    * extra data of its `run.input` event when it goes in alone (the chat request it answers, VM-1150).
    * `skip_if_limited` (VM-1939): a message that is only worth it now — when the controller is limited it is dropped
    * instead of held (`skipped`), and nothing held goes in with it.
+   * `hold_if_unavailable` (VM-2018): a message nobody sends again (a fired follow-up, a system notice) is held the
+   * same way when the controller cannot take it now — its session is queued or starting (409 `controller_starting`)
+   * or a fresh one is refused (no node) — and goes in once a controller session runs (`run.started`) or at the next
+   * retry. `text: null` (delivering what is held) always keeps what is held on such a refusal.
    */
   async controllerSend(
     project: Project,
     text: string | null,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { item_id?: string | null; meta?: JsonObject; skip_if_limited?: boolean } = {},
+    opts: {
+      item_id?: string | null;
+      meta?: JsonObject;
+      skip_if_limited?: boolean;
+      hold_if_unavailable?: boolean;
+    } = {},
   ): Promise<ControllerDelivery> {
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
@@ -2643,7 +2653,13 @@ export class RunService {
       );
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
-      if (!refused) throw err;
+      if (!refused) {
+        const why = unavailable(err);
+        if (why && !opts.skip_if_limited && (opts.hold_if_unavailable || text === null)) {
+          return this.holdUnavailable(project, fresh, why, current);
+        }
+        throw err;
+      }
       if (opts.skip_if_limited) {
         // The held messages stay held; only this one is dropped.
         return { run: current, queued: null, skipped: refused };
@@ -2741,6 +2757,48 @@ export class RunService {
       run: current,
       queued: { until: limit.until, reason: limit.reason, note, count: held.length },
     };
+  }
+
+  /**
+   * Persists messages the controller cannot take now (VM-2018: its session is starting, or no session can start) and
+   * arms the retry; a controller session that starts delivers them at once (`startPendingDelivery`).
+   */
+  private holdUnavailable(
+    project: Project,
+    messages: readonly TurnMessage[],
+    reason: string,
+    current: Run | null,
+  ): ControllerDelivery {
+    const store = this.opts.repos.controllerPending!;
+    const note = `The controller cannot take messages now (${reason}); queued, it goes in once a controller session runs.`;
+    for (const m of messages) {
+      store.create({
+        project_id: project.id,
+        text: m.text,
+        actor: m.actor,
+        inbox_item_id: m.item_id,
+        reason,
+        limited_until: null,
+        redelivery: false,
+        created_at: m.created_at,
+      });
+      if (m.item_id) this.noteItem?.(m.item_id, note);
+    }
+    const count = store.list(project.id).length;
+    if (!messages.length) {
+      this.opts.log?.('controller cannot take held messages now', { project_id: project.id, reason, count });
+    } else {
+      this.opts.events?.publish({
+        type: 'controller.pending',
+        actor: 'system',
+        project_id: project.id,
+        ...(current ? { run_id: current.id } : {}),
+        summary: `controller cannot take messages now (${reason}), ${count} message${count === 1 ? '' : 's'} queued`,
+        data: { count, limited_until: null },
+      });
+    }
+    this.armPending();
+    return { run: current, queued: { until: null, reason, note, count } };
   }
 
   /** Held messages reached the controller: removed from the queue, their items told. */
@@ -2870,6 +2928,14 @@ export class RunService {
         const account = row.data?.account;
         if (account?.state === 'ok' && account.enabled !== false) this.armPending(0);
       }) ?? null;
+    // A controller session runs now (VM-2018): what was held while it was queued or starting goes in.
+    this.startedUnsubscribe ??=
+      this.opts.events?.subscribe((e) => {
+        // `run.started` is a WebSocket type: it arrives as itself, its data the event's (`{ run, image }`).
+        if (e.type !== 'run.started' || !e.project_id) return;
+        if ((e.data as { run?: { mode?: string } } | undefined)?.run?.mode !== 'controller') return;
+        if (this.opts.repos.controllerPending?.list(e.project_id).length) this.armPending(0);
+      }) ?? null;
     this.armPending();
   }
 
@@ -2877,6 +2943,8 @@ export class RunService {
     this.pendingArmed = false;
     this.pendingUnsubscribe?.();
     this.pendingUnsubscribe = null;
+    this.startedUnsubscribe?.();
+    this.startedUnsubscribe = null;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = null;
   }
@@ -4139,4 +4207,13 @@ export function retryResources(r: RunResources): WantedResources {
       : r.requests,
     ...(s ? { services: s } : {}),
   };
+}
+
+/**
+ * Why the controller cannot take a message now (VM-2018), or null: its session is queued or starting (409
+ * `controller_starting`), or a fresh session was refused (409/503, e.g. no node can take it). Held and sent again.
+ */
+function unavailable(err: unknown): string | null {
+  if (!(err instanceof HttpError) || (err.statusCode !== 409 && err.statusCode !== 503)) return null;
+  return err.message.slice(0, 300);
 }

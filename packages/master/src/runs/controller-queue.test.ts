@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import { ClaudeCodeAdapter } from '@vibem/agent-adapters';
 import type { ActivityEvent, Node, Project, Run } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -170,7 +170,9 @@ describe('controller queue at a usage limit (VM-645)', () => {
     expect(sent).toHaveLength(2);
     expect(sent[1]).toMatchObject({ kind: 'resume', run: session.id });
     const text = sent[1]!.text;
-    expect(text).toMatch(/^_Messages held while you were at your usage limit, oldest first; those marked "again"/);
+    expect(text).toMatch(
+      /^_Messages held while you were at your usage limit or not running yet, oldest first; those marked "again"/,
+    );
     expect(text.indexOf('merge the lost branch')).toBeLessThan(text.indexOf('move VM-564 to review'));
     expect(text).toContain('--- 1. from run:R1 at 2026-12-03 16:25 Z (again):');
     expect(text).toContain('--- 2. from run:R2 at 2026-12-03 16:30 Z:');
@@ -494,5 +496,66 @@ describe('controller queue helpers (VM-645)', () => {
     expect(nextCheckIn([{ limited_until: RESET }], now)).toBe(15 * 60_000);
     expect(nextCheckIn([{ limited_until: '2026-12-03T16:30:00.000Z' }], now)).toBe(5 * 60_000 + 30_000);
     expect(nextCheckIn([{ limited_until: '2026-12-03T16:00:00.000Z' }], now)).toBe(30_000);
+  });
+});
+
+describe('controller that cannot take a message now (VM-2018)', () => {
+  const queuedSession = () =>
+    mdb.repos.runs.create({
+      project_id: shop.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'queued',
+    } as never) as Run;
+
+  it('a starting session refuses the message (409) unless it may be held; a held one goes in once it runs', async () => {
+    svc.startPendingDelivery();
+    const session = queuedSession();
+    await expect(svc.controllerSend(shop, 'owner text', 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'controller_starting' },
+    });
+    expect(mdb.repos.controllerPending.list(shop.id)).toEqual([]);
+
+    const out = await svc.controllerSend(shop, 'follow-up fired: do it now', 'system', [], {
+      hold_if_unavailable: true,
+    });
+    expect(out.run?.id).toBe(session.id);
+    expect(out.queued).toMatchObject({ until: null, count: 1 });
+    expect(mdb.repos.controllerPending.list(shop.id)).toMatchObject([
+      { text: 'follow-up fired: do it now', actor: 'system', limited_until: null, redelivery: false },
+    ]);
+    expect(sent).toEqual([]);
+
+    // The node reports the session running (dispatch publishes run.started): the held message goes in, once.
+    running(session);
+    const now = mdb.repos.runs.update(session.id, { node_id: mdb.repos.nodes.list()[0]!.id } as never) as Run;
+    events.publish({
+      type: 'run.started',
+      actor: 'node:pi',
+      project_id: shop.id,
+      run_id: now.id,
+      summary: 'controller run started',
+      data: { run: now } as never,
+    });
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ kind: 'input', run: session.id });
+    expect(sent[0]!.text).toContain('follow-up fired: do it now');
+    expect(mdb.repos.controllerPending.list(shop.id)).toEqual([]);
+    await settle();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('a refused fresh session (no node) holds the message; delivering what is held keeps it', async () => {
+    mdb.repos.nodes.update(mdb.repos.nodes.list()[0]!.id, { status: 'offline' } as never);
+    const out = await svc.controllerSend(shop, 'deploy finished', 'system', [], { hold_if_unavailable: true });
+    expect(out.queued).not.toBeNull();
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(1);
+    // The retry while the node is still away: nothing thrown, nothing lost.
+    expect(await svc.deliverPending()).toBe(0);
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(1);
+    expect(sent).toEqual([]);
   });
 });
