@@ -14,8 +14,6 @@
 import { and, eq, getTableColumns, isNull } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import {
-  DANGER_SWITCHES,
-  OLD_SWITCH_KEYS,
   SETTINGS_ARCHIVE_ENTITIES,
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_VERSION,
@@ -29,6 +27,7 @@ import {
   type SettingsImportItem,
   type SettingsImportResult,
 } from '@vibem/shared';
+import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
 import { migrationState, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import type { EventBus } from '../events/bus.js';
@@ -125,7 +124,10 @@ export class SettingsArchiver {
 
     // Config: merged into this master's; danger switches never (an archive edited by hand included).
     const before = (repos.config.get()?.data ?? {}) as Row;
-    const incoming = withoutDanger(archive.config);
+    const stripped = withoutDangerKeys(archive.config as JsonObject);
+    const incoming = stripped.doc as Row;
+    const droppedNote = dangerDroppedNote(stripped.dropped, 'imported');
+    if (droppedNote) notes.push(droppedNote);
     const merged = deepMerge(before, incoming);
     const config = configChanges(before, merged);
     // Applied last: it may name the integrations created below (notification channels).
@@ -354,19 +356,9 @@ function secretUses(config: Row, entities: Record<SettingsArchiveEntity, Row[]>)
     .map(([name, where]) => ({ name, where: [...where].sort() }));
 }
 
-/** The config without its danger switches (they go on only with the password, SPEC §17.18). */
+/** The config without its danger switches and the keys they opened (they go on only with the password, SPEC §17.18). */
 function withoutDanger(data: Row): Row {
-  // The presets' markers (VM-1929) go too; their permission keys expire with them.
-  const { permissions_presets: _presets, ...out } = data;
-  const controllers = out.controllers as Row | undefined;
-  if (!controllers || typeof controllers !== 'object') return out;
-  const rest = { ...controllers };
-  for (const sw of [...DANGER_SWITCHES, ...OLD_SWITCH_KEYS]) {
-    delete rest[sw];
-    delete rest[`${sw}_until`];
-  }
-  delete rest.danger_mode_node;
-  return { ...out, controllers: rest };
+  return withoutDangerKeys(data as JsonObject).doc as Row;
 }
 
 /** The JSON merge patch that turns `before` into `after` (only additions and changes: a merge never removes). */

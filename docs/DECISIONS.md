@@ -5812,6 +5812,17 @@ master now treats an `inbox.resolved` pipeline approval card without an answer a
 `rejected` (SPEC §17.45.4, the same rule VM-1270 set for confirmations). Cards the executor closes itself (cancel,
 replace) belong to runs that already left `waiting_approval`, so nothing changes for them.
 
+### 2026-12-15 — Danger presets travel through no archive or template (VM-2026)
+
+Since VM-1929 a danger switch is a preset marker (`permissions_presets.<switch>`) plus `allow` keys in `permissions`
+/ `permissions_until`. Project export/import copied the config layer as is, so an imported project got an active
+preset without the password (and a pre-VM-1929 `controllers.allow_all` became a 7-day preset at the next start).
+Save-as-template stripped only `controllers`, so a template saved during a preset failed its whole config on apply,
+and the settings archive kept the preset's keys, so its config import failed. One helper, `withoutDangerKeys`
+(`auth/presets.ts`), now drops the markers, the old switches with their `_until`, danger mode and the keys whose
+expiry is one of those times; project export and import, template save and apply and the settings archive use it.
+The owner's own permission keys stay. Imports and template applies note the switches that were on.
+
 ### 2026-12-15 — Master messages the controller cannot take now are held, not lost (VM-2018)
 
 A fired controller follow-up and a chat follow-up's instruction are sent once: the follow-up is `fired` / the chat

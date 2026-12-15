@@ -15,6 +15,7 @@ import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { FOLLOWUP_WHEN_PATTERN } from '@vibem/shared';
 import type {
   GitProvider,
+  JsonObject,
   Project,
   ProjectArchive,
   ProjectArchiveBundle,
@@ -23,6 +24,7 @@ import type {
   RepoMirror,
   TranscriptEntry,
 } from '@vibem/shared';
+import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
 import { formatTaskKey, type MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
 import { HttpError } from '../errors.js';
@@ -141,7 +143,27 @@ interface PlannedRepo {
 export class ProjectImporter {
   constructor(private readonly opts: ProjectImporterOptions) {}
 
-  async import(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+  async import(given: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+    // Danger switches never travel (VM-2026, SPEC §10/§17.16.1): an archive taken while a preset was on, or a
+    // pre-VM-1929 one with `controllers.allow_all`, must not turn it on here without the owner password.
+    const archived = given.archive.project.config_overrides;
+    const stripped =
+      archived && typeof archived === 'object' && !Array.isArray(archived)
+        ? withoutDangerKeys(archived as JsonObject)
+        : undefined;
+    const input =
+      stripped && stripped.doc !== archived
+        ? {
+            ...given,
+            archive: { ...given.archive, project: { ...given.archive.project, config_overrides: stripped.doc } },
+          }
+        : given;
+    const result = await this.importArchive(input, actor);
+    const note = stripped && dangerDroppedNote(stripped.dropped, 'imported');
+    return note ? { ...result, notes: [note, ...result.notes] } : result;
+  }
+
+  private async importArchive(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
     if (input.archive.source.internal) return this.importInternal(input, actor);
     if (input.into !== undefined) return this.importInto(input, actor);
     const { archive } = input;
