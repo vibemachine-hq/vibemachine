@@ -410,6 +410,10 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [archiving, setArchiving] = useState(false);
+  const unarchive = useMutation({
+    mutationFn: () => api.ops.resumeProject({ params: { id: project.id } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] }),
+  });
   const archive = useMutation({
     mutationFn: () => api.ops.archiveProject({ params: { id: project.id } }),
     onSuccess: () => {
@@ -427,12 +431,26 @@ function DangerZone({ project, doc }: { project: Project; doc: ConfigDocument | 
         <CardHeader title="Archive project" />
         <div className="flex flex-wrap items-center gap-3 px-4 py-3">
           <p className="min-w-0 flex-1 text-[13px] text-tx2">
-            The scheduler stops starting runs; tasks, memory and history stay readable.
+            {project.status === 'archived'
+              ? 'Archived: the scheduler starts no runs; tasks, memory and history stay readable. Unarchive makes it active again.'
+              : 'The scheduler stops starting runs; tasks, memory and history stay readable.'}
           </p>
-          <Button kind="danger" disabled={project.status === 'archived'} onClick={() => setArchiving(true)}>
-            {project.status === 'archived' ? 'Archived' : 'Archive…'}
-          </Button>
+          {project.status === 'archived' ? (
+            // Archive is the undoable choice (VM-2099): undo it where it was done.
+            <Button onClick={() => unarchive.mutate()} disabled={unarchive.isPending}>
+              {unarchive.isPending ? 'Unarchiving…' : 'Unarchive'}
+            </Button>
+          ) : (
+            <Button kind="danger" onClick={() => setArchiving(true)}>
+              Archive…
+            </Button>
+          )}
         </div>
+        {unarchive.isError ? (
+          <p role="alert" className="px-4 pb-3 text-[13px] text-red">
+            {errorMessage(unarchive.error)}
+          </p>
+        ) : null}
       </Card>
       <DeleteProjectCard project={project} />
       {archiving ? (

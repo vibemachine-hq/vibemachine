@@ -14,7 +14,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
 import { PROVIDER_KIND, useGitProviders } from '../ui/git.js';
-import { PROJECTS_KEY, useProjects } from '../ui/projects.js';
+import { PROJECTS_KEY, reactivateLabel, useProjects } from '../ui/projects.js';
 import { usePins } from '../ui/pins.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { startOfToday } from './DashboardPage.js';
@@ -388,7 +388,7 @@ function ProjectRow({
   );
 }
 
-/** The row's "⋯" menu (task 539): Pin / Unpin, Open board, Settings. */
+/** The row's "⋯" menu (task 539): Pin / Unpin, Resume / Unarchive / Reopen (VM-2099), Open board, Settings. */
 function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: boolean; onTogglePin: () => void }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -405,10 +405,17 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  const qc = useQueryClient();
+  const reactivate = project.kind === 'workshop' ? null : reactivateLabel(project.status);
+  const resume = useMutation({
+    mutationFn: () => api.ops.resumeProject({ params: { id: project.id } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['projects'] }),
+  });
   const href = `/projects/${encodeURIComponent(project.slug)}`;
   const pinnable = project.status === 'active' || project.status === 'paused' || project.status === 'done';
   const items: { label: string; run: () => void }[] = [
     ...(pinnable || pinned ? [{ label: pinned ? 'Unpin project' : 'Pin project', run: onTogglePin }] : []),
+    ...(reactivate ? [{ label: `${reactivate} project`, run: () => resume.mutate() }] : []),
     { label: 'Open board', run: () => void navigate(`${href}/board`) },
     { label: 'Settings', run: () => void navigate(`${href}/settings`) },
   ];
@@ -442,6 +449,14 @@ function RowMenu({ project, pinned, onTogglePin }: { project: Project; pinned: b
           ))}
         </div>
       )}
+      {resume.isError && !open ? (
+        <p
+          role="alert"
+          className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 px-3 py-2 text-[12px] text-red shadow-xl"
+        >
+          {`${reactivate ?? 'Resume'} failed: ${errorMessage(resume.error)}`}
+        </p>
+      ) : null}
     </div>
   );
 }

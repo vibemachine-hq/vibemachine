@@ -15,7 +15,7 @@ import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
 import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
-import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
+import { PROJECTS_KEY, projectKey, projectRefQuery, reactivateLabel, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import {
@@ -644,9 +644,11 @@ function ProjectHeader({
     client.setQueryData(projectKey(p.slug), p);
     void client.invalidateQueries({ queryKey: PROJECTS_KEY });
   };
+  const reactivate = workshop ? null : reactivateLabel(project.status);
   const pause = useMutation({
+    // Paused, archived and done projects turn active again; an active one pauses (VM-2099).
     mutationFn: () =>
-      project.status === 'paused'
+      reactivateLabel(project.status)
         ? api.ops.resumeProject({ params: { id: project.id } })
         : api.ops.pauseProject({ params: { id: project.id } }),
     onSuccess: refresh,
@@ -732,16 +734,16 @@ function ProjectHeader({
         <PromoteButton project={project} onDone={refresh} />
       ) : (
         <>
-          {project.status === 'paused' && (
+          {reactivate && (
             <button
               type="button"
               onClick={() => pause.mutate()}
               disabled={pause.isPending}
-              title="Resume the project"
+              title={`${reactivate} the project: it becomes active again`}
               className="inline-flex h-9 items-center gap-1.5 rounded-md border border-bd px-3 text-[13px] text-tx hover:bg-s2 disabled:opacity-50 max-md:h-11 max-md:w-11 max-md:justify-center max-md:px-0"
             >
               <Play size={14} aria-hidden="true" />
-              <span className="max-md:sr-only">Resume</span>
+              <span className="max-md:sr-only">{reactivate}</span>
             </button>
           )}
           {project.status === 'active' && (
@@ -839,10 +841,11 @@ function ProjectHeader({
                     }
               }
               pause={
-                workshop || (project.status !== 'active' && project.status !== 'paused')
+                workshop || (project.status !== 'active' && !reactivate)
                   ? null
                   : {
-                      paused: project.status === 'paused',
+                      paused: reactivate !== null,
+                      resumeLabel: reactivate ?? 'Resume',
                       disabled: pause.isPending || afterCycle.isPending,
                       draining,
                       onPause: () => pause.mutate(),

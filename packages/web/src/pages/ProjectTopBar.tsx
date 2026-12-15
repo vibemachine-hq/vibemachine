@@ -327,7 +327,10 @@ export interface MenuRun {
 
 /** Pause / Resume in the project menu: null where there is none. */
 export interface MenuPause {
+  /** Not active: the button turns it active again (paused, archived or done, VM-2099). */
   paused: boolean;
+  /** Resume, Unarchive or Reopen. */
+  resumeLabel?: string;
   disabled: boolean;
   draining: boolean;
   onPause: () => void;
@@ -443,7 +446,7 @@ export function ProjectMenuBody({
             ) : null}
             {pause?.paused ? (
               <button type="button" disabled={pause.disabled} onClick={act(pause.onResume)} className={button}>
-                <Play size={15} aria-hidden="true" /> Resume
+                <Play size={15} aria-hidden="true" /> {pause.resumeLabel ?? 'Resume'}
               </button>
             ) : pause ? (
               <button
