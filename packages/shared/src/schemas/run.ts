@@ -133,6 +133,33 @@ export const RunStamps = named(
   z.object({
     /** Historical task links that no longer give this run a claim (VM-2021). */
     withdrawn_task_ids: z.array(Ulid).optional(),
+    /**
+     * When a work run's session was last kept on a usage limit (VM-1677, VM-2030): the 36 h end of the kept session is
+     * timed from it, across master restarts.
+     */
+    limit_kept_at: z.string().max(40).optional(),
+    /**
+     * When the run first started (VM-2040): `started_at` is the start of the current segment, a session kept on a
+     * usage limit and resumed (VM-1677) gets a new one; the direct-mode dev phase is measured from the first start.
+     */
+    first_started_at: z.string().max(40).optional(),
+    /**
+     * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
+     * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
+     * allowance (absent = the run-end merge of every repo).
+     */
+    merge_pending: z
+      .array(
+        z.object({
+          id: z.string().max(64),
+          at: z.string().max(64),
+          repos: z.array(z.string().max(200)).max(100).optional(),
+          allow: z.array(z.string().max(500)).max(1000).optional(),
+          approved: z.boolean().optional(),
+        }),
+      )
+      .max(50)
+      .optional(),
     /** VibeMachine version of the master that created the run. */
     vibem_version: z.string().nullable(),
     /** `vibem_version` of the node that ran it. */
@@ -255,6 +282,20 @@ export const RunStamps = named(
         actor: z.string(),
         at: z.string(),
         until: z.string(),
+      })
+      .optional(),
+    /**
+     * A stop that could not reach the run's node (VM-2014): the node was disconnected (its agent restarting for an
+     * update, or not reconnected yet after a master restart). The run keeps running with the stop pending and the
+     * master sends it when the node reports the session again (or on the next 30 s tick); a node that stays away past
+     * the unreachable grace loses the run as before. `kill` = the stop was a kill. Absent when none is pending.
+     */
+    stop_pending: z
+      .object({
+        reason: z.string(),
+        actor: z.string(),
+        kill: z.boolean(),
+        at: z.string(),
       })
       .optional(),
     /**

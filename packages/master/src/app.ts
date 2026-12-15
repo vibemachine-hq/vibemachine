@@ -64,6 +64,7 @@ import type { WebpushDeps } from './integrations/notify-webpush.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
 import { projectConfigOf } from './runs/side-modes.js';
+import { deviceTaskFor } from './scheduler/device-task.js';
 import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
 import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
@@ -323,6 +324,7 @@ import { GitProxyLimiter } from './git/proxy-limiter.js';
 import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
+import { gitPushAncestry } from './git/push-ancestry.js';
 import {
   DeployKeys,
   HOST_KEY_FAILURE,
@@ -417,12 +419,13 @@ import {
 } from './api/provision.js';
 import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
-import { DeviceService, requiredDevices } from './nodes/devices.js';
+import { DeviceService } from './nodes/devices.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
-import { LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
+import { keptMoveAllowed, LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
+import { claimIds } from './tasks/claims.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -1424,6 +1427,12 @@ export async function buildApp({
           }).config;
           return { maxBlobBytes: git.push_max_blob_mb * 1048576, maxBytes: git.push_max_mb * 1048576 };
         },
+        // A fast-forward through commits the upstream has (after a per-task merge, VM-1999) is asked of the upstream.
+        ancestry: gitPushAncestry({
+          dir: join(env.dataDir, 'git-proxy-ancestry'),
+          ssh: { dir: join(env.dataDir, 'ssh-ancestry'), onHostKeyFailure: (remote) => sshHostKeyFailure(remote) },
+          log: (msg) => app.log.warn({ git_push: msg }, 'git proxy push ancestry'),
+        }),
         onPush: (push) => {
           app.log.info({ git_push: push }, 'git proxy push');
           // The run's Branches card shows what the remote has (task VM-944).
@@ -3224,22 +3233,8 @@ export async function buildApp({
       // `vibem next`'s work cycle gate (VM-1873): no dev run starts that would get `cycle_full` and end empty.
       cycleFull: (project) => cycleFullReason(db.repos, project, now()),
       // Device tasks (VM-2) and GPU tasks (VM-435) get a run of their own on a node with their devices / GPUs.
-      deviceTask: (project, lane, mode) => {
-        // Test sessions (VM-502): a review task that requires hardware a ready node can give now.
-        if (mode === 'test')
-          return (
-            new TaskService({ db, laneScope, ...pacingOpt }).next(project.id, 'test', { hardware: true }).task?.key ??
-            null
-          );
-        const next = new TaskService({ db, laneScope, ...pacingOpt }).next(
-          project.id,
-          'dev',
-          lane === undefined ? {} : { lane },
-        );
-        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
-          ? next.task.key
-          : null;
-      },
+      deviceTask: (project, lane, mode) =>
+        deviceTaskFor(new TaskService({ db, laneScope, ...pacingOpt }), project.id, lane, mode),
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
       // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait — ones a test run can take
@@ -3413,7 +3408,14 @@ export async function buildApp({
           if (allowed.includes(mode)) return;
           nodeService.patch(node.id, { settings: { 'runtime.allowed_modes': [...allowed, mode] } });
         },
-        start: (project, body) => runService.start(project, body, 'owner'),
+        start: (project, body, variant) => runService.start(project, body, 'owner', variant ? { variant } : {}),
+        // A design variant's item starts the variant that waits now (VM-2041), as the scheduler's side pass would.
+        sideWork: (project, mode) =>
+          mode === 'design'
+            ? (new TaskService({ db, ...(bus ? { events: bus } : {}) })
+                .variantWork(project.id)
+                .map(({ task, variant }) => ({ task: task.key, variant }))[0] ?? null)
+            : null,
         note: (item, text) => {
           const current = db.repos.inbox.get(item.id) ?? item;
           db.repos.inbox.update(item.id, {
@@ -3596,6 +3598,14 @@ export async function buildApp({
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
   app.decorate('runMerges', runMerges);
+  // Run merges a previous master process queued but never ran (VM-2012): queued again once the app is ready.
+  if (runMerges) {
+    const merges = runMerges;
+    app.addHook('onReady', async () => {
+      const queued = merges.recoverPending();
+      if (queued) app.log.info({ queued }, 'queued run merges left by the previous master process');
+    });
+  }
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
@@ -3983,8 +3993,15 @@ export async function buildApp({
       idle: () => db.repos.runs.list({ status: 'idle' }) as Run[],
       account: (id) => db.repos.accounts.get(id),
       usable: (account, run) => accounts.usable(account, query(run)),
-      another: (run, current) =>
-        accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' }) ?? null,
+      another: (run, current) => {
+        const next = accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' });
+        if (!next) return null;
+        // A strict pin of its tasks' run profiles keeps the session waiting for the pinned account (VM-2029).
+        const lane = run.lane_id ? (db.repos.lanes.get(run.lane_id) ?? null) : null;
+        const profiles = db.repos.tasks.getMany(claimIds(run)).map((t) => effectiveRunProfile(t, lane));
+        return keptMoveAllowed(run, next, profiles, db.repos.accounts) ? next : null;
+      },
+      held: (run) => runs.resumeHold(run),
       connected: (nodeId) => nodes.connected(nodeId),
       resume: async (run, message, moveTo) => {
         await runs.resumeLimited(run, message, 'system', moveTo);
@@ -4625,7 +4642,9 @@ export async function buildApp({
             : {}),
           ...(runService
             ? {
-                sendController: (project: Project, text: string) => runService.controllerSend(project, text, 'system'),
+                // VM-2018: nobody sends it again, so a controller that cannot take it now gets it once a session runs.
+                sendController: (project: Project, text: string) =>
+                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
               }
             : {}),
           onError: (err) => app.log.warn({ err }, 'follow-up check failed'),
@@ -4660,10 +4679,17 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           notice: (projectId, text, taskIds) =>
             inbox.notice(projectId, { text, tasks: taskIds }, { kind: 'controller', actor: 'system' }),
+          // Nobody sends a diagnosis again: a controller that cannot take it now (queued, starting, no node) gets it
+          // held in its queue (VM-2045, like follow-ups VM-2018).
           ...(runService
-            ? { sendProject: (project: Project, text: string) => runService.controllerSend(project, text, 'system') }
+            ? {
+                sendProject: (project: Project, text: string) =>
+                  runService.controllerSend(project, text, 'system', [], { hold_if_unavailable: true }),
+              }
             : {}),
-          ...(globalController ? { sendGlobal: (text: string) => globalController.say(text, 'system') } : {}),
+          ...(globalController
+            ? { sendGlobal: (text: string) => globalController.say(text, 'system', [], { hold_if_unavailable: true }) }
+            : {}),
           now,
           onError: (err) => app.log.warn({ err }, 'failure diagnosis failed'),
         });
@@ -5058,13 +5084,22 @@ export async function buildApp({
           });
           outbox?.register(pipelineTriggers.consumer());
           bus?.subscribe((event) => {
-            if (event.type !== 'inbox.answered') return;
+            if (event.type !== 'inbox.answered' && event.type !== 'inbox.resolved') return;
             const item = event.data as Partial<InboxItem> | undefined;
             if (item?.type !== 'approval' || item.gate !== PIPELINE_GATE) return;
             const runId = item.dedup_key?.startsWith(PIPELINE_APPROVAL_KEY)
               ? item.dedup_key.slice(PIPELINE_APPROVAL_KEY.length)
               : undefined;
-            if (!runId || !item.answer) return;
+            if (!runId) return;
+            if (event.type === 'inbox.resolved') {
+              // Closed without an answer (Resolve, Dismiss, bulk, VM-2017): SPEC §17.45.4 anything but approved →
+              // `rejected`. A card the executor closed itself belongs to a run that already left waiting_approval
+              // (decide() then does nothing); an answered card was decided by its `inbox.answered`.
+              if (item.answer) return;
+              setImmediate(() => pipelineRuns.decide(runId, false, 'anyone (card resolved without an answer)'));
+              return;
+            }
+            if (!item.answer) return;
             const ok = item.answer.option === 'approve' && item.answer.by === 'owner';
             setImmediate(() => pipelineRuns.decide(runId, ok, item.answer!.by));
           });
@@ -5959,10 +5994,13 @@ export async function buildApp({
             // The request the message answers rides on its `run.input` event (VM-1150).
             const opts = link ? { meta: { ...link } } : {};
             if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, opts);
+            // The master's own deliveries (a fired follow-up, VM-2018) are sent once: a controller that cannot take
+            // them now (starting, no node) gets them once a session runs; the owner's get the 409 and send again.
+            const held = actor === 'system' ? { ...opts, hold_if_unavailable: true } : opts;
             if (run.mode === 'controller') {
               return project.internal && global
-                ? global.say(text, actor, attachments, opts)
-                : runs.controllerSay(project, text, actor, attachments, opts);
+                ? global.say(text, actor, attachments, held)
+                : runs.controllerSay(project, text, actor, attachments, held);
             }
             throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
               reason: 'session_ended',

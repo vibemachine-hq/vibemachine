@@ -430,7 +430,7 @@ interface IdempotencyContext {
 }
 
 /**
- * `Idempotency-Key` on POST (SPEC §17.2): replays the stored response of the same principal + key, rejects the key
+ * `Idempotency-Key` on writes (POST, PATCH, PUT, DELETE; SPEC §17.2): replays the stored response of the same principal + key, rejects the key
  * with another request (422 `idempotency_mismatch`) or while the first request still runs (409). Undefined when the
  * header is absent or not applicable (public routes, token creation).
  */
@@ -442,7 +442,8 @@ function idempotencyContext(
 ): IdempotencyContext | undefined {
   const header = request.headers['idempotency-key'];
   const repo = deps.repos.idempotency;
-  if (header === undefined || route.method !== 'POST' || !repo || !request.principal) return undefined;
+  // Every write (VM-2004: a PATCH, PUT or DELETE whose answer got lost is retried too), never a read.
+  if (header === undefined || route.method === 'GET' || !repo || !request.principal) return undefined;
   if (NOT_IDEMPOTENT.has(route.operationId)) return undefined;
   const key = Array.isArray(header) ? header.join(',') : header;
   if (!IDEMPOTENCY_KEY.test(key)) {

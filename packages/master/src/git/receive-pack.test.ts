@@ -6,11 +6,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  boundaryCommits,
   checkPush,
+  NON_FAST_FORWARD,
   parsePack,
   parseReceivePack,
+  parseReportStatus,
   reaches,
   refusalResponse,
+  reportRefusal,
   sizeText,
   withNoThin,
   ZERO_SHA,
@@ -105,6 +109,30 @@ describe('checkPush (VM-806)', () => {
     const banded = refusalResponse({ ...both, capabilities: ['side-band-64k'] }, refused);
     expect(banded.subarray(4, 5)[0]).toBe(2);
     expect(banded.toString()).toContain('ng refs/heads/main');
+  });
+
+  it('a fast-forward through commits the remote has: boundary commits, and refs the upstream confirmed (VM-1999)', () => {
+    writeFileSync(join(repo, 'next.txt'), 'next\n');
+    git(repo, ['add', 'next.txt']);
+    git(repo, ['commit', '-q', '-m', 'three']);
+    const three = text(repo, 'rev-parse', 'HEAD');
+    git(repo, ['reset', '-q', '--hard', two]);
+    // The client leaves `two` out (the remote has it): from `three` the pack stands on `two`, not on `one`.
+    const { objects } = parsePack(packOf(`${three}\n^${two}`));
+    expect(reaches(objects, three, one)).toBe(false);
+    expect(boundaryCommits(objects, three)).toEqual([two]);
+    // A push of a commit the remote already has: the pack is empty, the commit itself is the boundary.
+    expect(boundaryCommits(new Map(), two)).toEqual([two]);
+    const req = parseReceivePack(
+      body([`${one} ${three} refs/heads/vibem/run-1`], 'report-status', packOf(`${three}\n^${two}`)),
+    );
+    expect([...checkPush(req, rules).values()]).toEqual([NON_FAST_FORWARD]);
+    const fastForward = new Set(['refs/heads/vibem/run-1']);
+    expect(checkPush(req, { ...rules, fastForward }).size).toBe(0);
+    // Confirmed refs still get every other check.
+    expect([...checkPush(req, { ...rules, fastForward, maxBlobBytes: 2 }).values()][0]).toMatch(
+      /next\.txt: .* over the blob limit/,
+    );
   });
 });
 
@@ -204,5 +232,48 @@ describe('withNoThin (VM-1271)', () => {
       '20 KiB',
       '5.0 MiB',
     ]);
+  });
+});
+
+describe('parseReportStatus / reportRefusal (VM-1996)', () => {
+  const pkt = (d: Buffer | string) => {
+    const b = Buffer.from(d);
+    return Buffer.concat([Buffer.from((b.length + 4).toString(16).padStart(4, '0')), b]);
+  };
+  const FLUSH = Buffer.from('0000');
+  const lines = (...l: string[]) => Buffer.concat([...l.map((x) => pkt(`${x}\n`)), FLUSH]);
+  const band = (n: number, data: Buffer | string) => pkt(Buffer.concat([Buffer.from([n]), Buffer.from(data)]));
+
+  it('reads a plain report: every ref ok, or a ng ref with its reason', () => {
+    const ok = parseReportStatus(lines('unpack ok', 'ok refs/heads/a'), false)!;
+    expect(ok).toEqual({ unpack: 'ok', refs: [{ ref: 'refs/heads/a', ok: true }] });
+    expect(reportRefusal(ok)).toBeNull();
+    const ng = parseReportStatus(lines('unpack ok', 'ng refs/heads/a pre-receive hook declined'), false)!;
+    expect(ng.refs).toEqual([{ ref: 'refs/heads/a', ok: false, reason: 'pre-receive hook declined' }]);
+    expect(reportRefusal(ng)).toBe('the upstream refused the push (refs/heads/a: pre-receive hook declined)');
+  });
+
+  it('demuxes side-band: progress on band 2 is skipped, the report may be split over band-1 packets', () => {
+    const report = lines('unpack ok', 'ng refs/heads/a GH013: Repository rule violations found');
+    const answer = Buffer.concat([
+      band(2, 'remote: checking\n'),
+      band(1, report.subarray(0, 7)),
+      band(1, report.subarray(7)),
+      FLUSH,
+    ]);
+    const got = parseReportStatus(answer, true)!;
+    expect(reportRefusal(got)).toMatch(/refs\/heads\/a: GH013/);
+  });
+
+  it('a failed unpack and a fatal band-3 error are refusals; an answer without a report tells nothing', () => {
+    expect(
+      reportRefusal(
+        parseReportStatus(lines('unpack index-pack abnormal exit', 'ng refs/heads/a unpacker error'), false)!,
+      ),
+    ).toMatch(/unpack index-pack abnormal exit; refs\/heads\/a: unpacker error/);
+    const fatal = parseReportStatus(Buffer.concat([band(3, 'disk full'), FLUSH]), true)!;
+    expect(reportRefusal(fatal)).toMatch(/disk full/);
+    expect(parseReportStatus(Buffer.from('not pkt lines'), false)).toBeNull();
+    expect(parseReportStatus(Buffer.from('0000'), true)).toBeNull();
   });
 });

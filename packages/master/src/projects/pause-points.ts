@@ -33,11 +33,16 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { awaitingDesignReview } from '../tasks/design-review.js';
+import { waitsForDevWork } from '../tasks/review-gate.js';
 import { unmergedReview } from '../tasks/test-scope.js';
+import { isKeptWorkRun } from '../runs/mode.js';
 
 type Repos = Pick<Repositories, 'pausePoints' | 'tasks' | 'milestones' | 'projects' | 'inbox' | 'runs'>;
 
-/** Run statuses that keep a drain going (VM-945); an `idle` run counts only while the owner has it taken over. */
+/**
+ * Run statuses that keep a drain going (VM-945); an `idle` run counts while the owner has it taken over or while it is
+ * kept on a usage limit (VM-2035).
+ */
 const ACTIVE_RUN = ['queued', 'starting', 'running'] as const;
 /** Sessions that never take part in a cycle: they do not hold a drain (VM-945). */
 const SESSION_MODES = new Set(['chat', 'controller']);
@@ -437,7 +442,8 @@ export function drainingProject(repos: Partial<Pick<Repositories, 'pausePoints'>
 /**
  * What a drain still waits for (VM-945), one line each, empty when the cycle is over: active runs of the project
  * (chats and controllers aside), merges of ended runs in flight, merge tasks of the cycle, the cycle's tasks in
- * review (their merge or their test; a design waiting for its review item is the owner's, not the cycle's) and, with
+ * review (their merge or their test; a design waiting for its review item is the owner's, not the cycle's, and a task
+ * waiting for dev work the drain does not move is left over, VM-2037) and, with
  * `fixups: include`, the cycle's tasks a test run sent back to ready.
  */
 export function drainWaits(
@@ -452,7 +458,8 @@ export function drainWaits(
   const key = (id: string) => repos.tasks.get(id)?.key ?? id;
   const runs: Run[] = [
     ...ACTIVE_RUN.flatMap((status) => repos.runs.list({ project_id: projectId, status })),
-    ...repos.runs.list({ project_id: projectId, status: 'idle' }).filter((r) => r.takeover),
+    // Taken over (task 81) or kept on a usage limit with its tasks (VM-1677, VM-2035).
+    ...repos.runs.list({ project_id: projectId, status: 'idle' }).filter((r) => r.takeover || isKeptWorkRun(r)),
   ].filter((r) => !SESSION_MODES.has(r.mode));
   for (const r of runs) {
     const tasks = r.task_ids.map(key);
@@ -482,6 +489,10 @@ export function drainWaits(
     }
     if (t.status !== 'review' || design.has(t.id)) continue;
     if (runs.some((r) => r.task_ids.includes(t.id))) continue; // named with its run above
+    // A review task waiting for dev work the drain does not move (VM-2037: a ready, blocked or backlog dependency or
+    // subtask outside the cycle's fixups) can never be tested in it: left over, not a test the drain waits for.
+    const movable = (b: Task) => point.trigger.fixups === 'include' && cycle.has(b.id) && b.status === 'ready';
+    if (waitsForDevWork(repos, t).some((b) => !movable(b))) continue;
     const why = unmerged.get(t.id);
     out.push(why ? `${t.key} in review, waits for its merge` : `${t.key} in review, waits for a test run`);
   }

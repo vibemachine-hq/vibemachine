@@ -576,6 +576,9 @@ export class InboxService {
       throw new HttpError(400, 'validation_failed', 'option keys must be unique');
     }
     const blocking = input.blocking ?? input.type === 'blocked';
+    // A run blocks only tasks no other active run holds (VM-2009): the holder check alone (409 taken_by_run), not the
+    // run's role table, so a test session still blocks its own review task.
+    if (blocking) for (const t of tasks) this.opts.tasks.checkClaim(t, who, 'block');
     const urgency = input.urgency ?? 'normal';
     const auto = this.autoResolve(input, projectId, urgency);
 
@@ -604,7 +607,11 @@ export class InboxService {
       for (const t of tasks) {
         const current = this.repos.tasks.get(t.id) ?? t;
         if (blocking && current.status !== 'blocked' && this.opts.tasks.canAct(current, 'block', system)) {
-          this.opts.tasks.act(current, 'block', system, `blocked by inbox item: ${item.title}`, { blockedBy: item });
+          this.opts.tasks.act(current, 'block', system, `blocked by inbox item: ${item.title}`, {
+            blockedBy: item,
+            // The run asking keeps its task: it waits for the answer, it is not told to stop (VM-2047).
+            ...(who.kind === 'run' && who.runId ? { byRun: who.runId } : {}),
+          });
         } else if (!blocking && item.type === 'question' && item.default_option) {
           const label = options.find((o) => o.key === item.default_option)?.label ?? item.default_option;
           this.opts.tasks.addAssumption(

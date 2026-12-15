@@ -305,7 +305,7 @@ export const lanes = sqliteTable(
     run_profile: json<RunProfile>('run_profile'),
     justification: text('justification').notNull(),
     decision_id: text('decision_id'),
-    paused: json<{ reason: string; task_id: string | null; at: string }>('paused'),
+    paused: json<{ reason: string; task_id: string | null; task_ids?: string[]; at: string }>('paused'),
     created_by: text('created_by').notNull(),
     created_at: text('created_at').notNull(),
     closed_at: text('closed_at'),

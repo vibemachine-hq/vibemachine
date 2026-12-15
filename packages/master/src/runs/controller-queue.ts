@@ -88,7 +88,7 @@ export function pendingMessage(
   if (held.length === 0) return next?.text ?? '';
   const again = held.some((m) => m.redelivery);
   const lines = [
-    `_Messages held while you were at your usage limit, oldest first${
+    `_Messages held while you were at your usage limit or not running yet, oldest first${
       again ? '; those marked "again" reached you in a turn that failed on the limit, so parts may be done already' : ''
     }._`,
   ];

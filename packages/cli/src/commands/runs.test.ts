@@ -107,6 +107,9 @@ describe('run stop and show helpers (task 275)', () => {
     const { shortDigest, stopLine } = await import('./runs.js');
     const base = { id: 'R1', status: 'running', reason: null } as never as Run;
     expect(stopLine(base)).toBe('R1 stopping (the node stops the session)');
+    // A stop that waits for a disconnected node (VM-2014).
+    const pending = { ...base, stamps: { stop_pending: { reason: 'stopped by owner', actor: 'owner', kill: false } } };
+    expect(stopLine(pending as never)).toBe('R1 stopping: the node is not connected; the stop is sent when it is back');
     expect(stopLine({ ...base, status: 'stopped', reason: 'stopped by owner' } as Run)).toBe(
       'R1 stopped: stopped by owner',
     );

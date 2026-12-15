@@ -16,7 +16,8 @@ import { cycleFullReason } from '../tasks/review-gate.js';
 import { unclaimedReview } from '../tasks/test-scope.js';
 import { isVariant } from '../tasks/design-variants.js';
 import { BudgetMonitor } from '../usage/budget.js';
-import { DeviceService, requiredDevices } from '../nodes/devices.js';
+import { deviceTaskFor } from './device-task.js';
+import { DeviceService } from '../nodes/devices.js';
 import { UsageService } from '../usage/service.js';
 import { ownerFixable, Scheduler, streakMs, type SchedulerOptions } from './service.js';
 import { HealthItems } from '../inbox/health.js';
@@ -381,12 +382,7 @@ describe('device tasks (VM-2)', () => {
   };
   const deviceScheduler = () =>
     scheduler({
-      deviceTask: (p, lane, mode) => {
-        if (mode === 'test')
-          return new TaskService({ db: mdb }).next(p.id, 'test', { hardware: true }).task?.key ?? null;
-        const next = new TaskService({ db: mdb }).next(p.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && requiredDevices(next.task).length > 0 ? next.task.key : null;
-      },
+      deviceTask: (p, lane, mode) => deviceTaskFor(new TaskService({ db: mdb }), p.id, lane, mode),
     });
 
   it('a task waiting for a missing device starts once it is plugged in, on the node that has it', async () => {
@@ -1291,12 +1287,7 @@ describe('GPU requests in placement (VM-271)', () => {
     } as never);
     const tasks = new TaskService({ db: mdb });
     const s = scheduler({
-      deviceTask: (pr, lane) => {
-        const next = new TaskService({ db: mdb }).next(pr.id, 'dev', lane === undefined ? {} : { lane });
-        return next.task && (requiredDevices(next.task).length > 0 || next.task.requirements?.gpu)
-          ? next.task.key
-          : null;
-      },
+      deviceTask: (pr, lane, mode) => deviceTaskFor(new TaskService({ db: mdb }), pr.id, lane, mode),
     });
 
     // Not exposed yet: no node can give it, so there is no work and nothing starts.
@@ -2356,6 +2347,52 @@ describe('Scheduler with run profiles (VM-1912): runs never mix profiles, a dedi
     now += 60_000;
     expect((await profiled().tick()).started).toHaveLength(0);
     expect(active().some((r) => taskOf(r) === keys.pinned)).toBe(false);
+  });
+});
+
+describe('direct mode: the "verify instead" fallback runs alone (VM-2038)', () => {
+  // Only a profiled dev task is ready and a task waits in review: dev is chosen, no plain stream can start, so
+  // directStarts plans a test session — it must neither get a profile dev run beside it nor start while merges of
+  // ended runs are in flight (VM-1141).
+  const tasks = () => new TaskService({ db: mdb });
+  let merging = false;
+  const direct = () =>
+    scheduler({
+      merging: () => merging,
+      lanes: { open: () => [], hasDevWork: (id, lane) => tasks().next(id, 'dev', { lane }).task !== null },
+      profileTask: (pr, lane, except) => {
+        const t = tasks().next(pr.id, 'dev', { lane, profile: { except } }).task;
+        const key = t ? runProfileKey(t.run_profile) : null;
+        return t && key ? { task: t.key, profile: key } : null;
+      },
+    });
+
+  beforeEach(async () => {
+    merging = false;
+    node('pi', 8);
+    setGlobal({ cluster: { max_parallel_runs: 8 } });
+    const p = project('direct-prof', { work: false });
+    mdb.repos.projects.update(p.id, { config_overrides: { workflow: { mode: 'direct', max_dev_runs: 3 } } } as never);
+    // The dev phase's run handed a task in and ended; the next ready task wants effort max (a run profile).
+    const dev = await runs.start(mdb.repos.projects.get(p.id)!, { mode: 'dev' }, 'owner');
+    mdb.repos.runs.update(dev.id, { status: 'running', started_at: new Date(now - 30 * 60_000).toISOString() });
+    runs.end(mdb.repos.runs.get(dev.id)!, 'succeeded', 'done', 'test');
+    mdb.repos.tasks.create({ project_id: p.id, title: 'handed in', status: 'review' } as never);
+    mdb.repos.tasks.create({
+      project_id: p.id,
+      title: 'hard one',
+      status: 'ready',
+      run_profile: { effort: 'max', allow_fallback: false },
+    } as never);
+  });
+
+  it('starts the test session alone, no profile dev run beside it', async () => {
+    expect((await direct().tick()).started.map((x) => x.mode)).toEqual(['test']);
+  });
+
+  it('starts no test session while merges of ended runs are in flight', async () => {
+    merging = true;
+    expect((await direct().tick()).started.map((x) => x.mode)).not.toContain('test');
   });
 });
 

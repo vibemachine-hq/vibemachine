@@ -9,7 +9,7 @@
  * test due: the choice says why test waits instead. A pending pre-merge gate (VM-1706, a hold task of
  * `merge.pre_gate`) makes a test due right after merges. The work cycle size went with VM-1786.
  */
-import { type Config, type NextModeView, type ScheduledMode, type WorkMode } from '@vibem/shared';
+import { type Config, type NextModeView, type Run, type ScheduledMode, type WorkMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
@@ -158,14 +158,31 @@ const emptyInput = (now: number): Omit<ModeInput, 'cycle'> => ({
   now,
 });
 
-/** The project's runs for {@link directChoice} (runs listed newest first). */
+/**
+ * A dev, merge or test run kept idle on a usage limit (VM-1677; `isLimitKept` without its soft-stopped ones): it is the
+ * same run and keeps its tasks, so the project's own rules (direct phases, `max_dev_runs`, lanes, the pause drain)
+ * count it as active; cluster and node slots do not until it resumes (VM-2035).
+ */
+export function isKeptWorkRun(r: Pick<Run, 'status' | 'mode' | 'takeover' | 'stamps'>): boolean {
+  return (
+    r.status === 'idle' &&
+    (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') &&
+    r.takeover !== true &&
+    !r.stamps?.soft_stop
+  );
+}
+
+/** The project's runs for {@link directChoice} (runs listed newest first); kept runs count as active (VM-2035). */
 export function directRuns(repos: Pick<Repositories, 'runs'>, projectId: string): DirectRuns {
   const work = repos.runs
     .list({ project_id: projectId })
-    .filter((r) => r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test');
+    // Pipeline agent step runs (VM-1190) are no phase of the loop (VM-2036).
+    .filter((r) => (r.mode === 'dev' || r.mode === 'merge' || r.mode === 'test') && !r.pipeline_step);
   const active = { dev: 0, merge: 0, test: 0 };
   for (const r of work) {
-    if (r.status === 'queued' || r.status === 'starting' || r.status === 'running') active[r.mode as WorkMode] += 1;
+    if (r.status === 'queued' || r.status === 'starting' || r.status === 'running' || isKeptWorkRun(r)) {
+      active[r.mode as WorkMode] += 1;
+    }
   }
   return { active, last: (work[0]?.mode as WorkMode | undefined) ?? null, devSince: devPhaseStart(work) };
 }

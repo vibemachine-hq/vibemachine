@@ -37,7 +37,7 @@ afterEach(async () => {
 it('answering "allow" adds the mode to the node and resolves the item (VM-948)', async () => {
   const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
   const deck = mdb.repos.nodes.create({ name: 'steamdeck', url: 'http://steamdeck', arch: 'amd64' } as never);
-  mdb.repos.nodes.update(deck.id, { settings: { 'runtime.allowed_modes': ['dev', 'test', 'merge'] } } as never);
+  mdb.repos.nodes.update(deck.id, { settings: { 'runtime.allowed_modes': ['test', 'merge'] } } as never);
   const reason =
     'no node can take the run: steamdeck: design runs not allowed (node setting runtime.allowed_modes); master: cordoned';
   const { item } = new HealthItems({ repos: mdb.repos }).raise({
@@ -64,11 +64,10 @@ it('answering "allow" adds the mode to the node and resolves the item (VM-948)',
     after = mdb.repos.inbox.get(item.id);
   }
   expect(after?.status).toBe('resolved');
-  expect(after?.context).toContain('Fixed: Allowed design runs on steamdeck');
+  expect(after?.context).toContain('Fixed: Allowed dev runs on steamdeck');
   expect(nodeSetting(mdb.repos.nodes.get(deck.id)!.settings, 'runtime.allowed_modes')).toEqual([
-    'dev',
     'test',
     'merge',
-    'design',
+    'dev',
   ]);
 });

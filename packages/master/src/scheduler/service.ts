@@ -42,7 +42,7 @@ import {
 } from '@vibem/shared';
 import type { DesignVariant } from '../tasks/design-variants.js';
 import type { Repositories } from '../db/index.js';
-import type { ModeChoice } from '../runs/mode.js';
+import { isKeptWorkRun, type ModeChoice } from '../runs/mode.js';
 import type { RunService } from '../runs/service.js';
 import { NO_PLACEMENT, placementWaitKey, type WaitStream } from './placement-wait.js';
 
@@ -84,7 +84,7 @@ export interface SchedulerOptions {
    * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
    * on a node with its devices; a run started without it never picks it up (it would not get the devices).
    */
-  deviceTask?: (project: Project, lane: string | null | undefined, mode?: 'dev' | 'test') => string | null;
+  deviceTask?: (project: Project, lane: string | null, mode?: 'dev' | 'test') => string | null;
   /**
    * Run profiles (VM-1912): the next ready dev task of a stream (a lane's ULID, null = the main stream) whose effective
    * run profile has a key outside `except`, with that key, else null (`tasks/next` with `profile: {except}`). Such a
@@ -311,6 +311,8 @@ export class Scheduler {
   private async pass(): Promise<SchedulerPass> {
     const result = await this.workPass();
     if (result.skipped === undefined || result.skipped === 'full') await this.sidePass(result);
+    // Once both slots noted their waits (VM-2041: a design variant's episode is the side pass's).
+    if (result.skipped === undefined) this.sweepWaits();
     return result;
   }
 
@@ -334,10 +336,18 @@ export class Scheduler {
       return { ...result, skipped: 'full', yielded: this.yielding(active, now) };
     }
     const activeOf = new Map<string, Run[]>();
-    for (const r of active) activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
+    const idle = repos.runs.list({ status: 'idle' });
+    // A run kept on a usage limit (VM-1677) is the project's active run for its own rules (one stream, direct phases,
+    // max_dev_runs, lanes; VM-2035) but holds no cluster slot while it waits: LimitedSessions resumes it into room.
+    // A pipeline agent step's run (VM-1190) takes a cluster slot but is no run of the project's loop (VM-2036): no task,
+    // no stream, no test phase.
+    for (const r of [...active, ...idle.filter(isKeptWorkRun)]) {
+      if (r.pipeline_step) continue;
+      activeOf.set(r.project_id, [...(activeOf.get(r.project_id) ?? []), r]);
+    }
     // A run the owner took over (task 81) pauses its project's loop until release, idle or not (no slot counted).
     const takenOver = new Set<string>();
-    for (const r of repos.runs.list({ status: 'idle' })) if (r.takeover) takenOver.add(r.project_id);
+    for (const r of idle) if (r.takeover) takenOver.add(r.project_id);
 
     const candidates: Candidate[] = [];
     for (const project of repos.projects.list()) {
@@ -396,8 +406,13 @@ export class Scheduler {
       // branch, which settles its merge task — another merge run would find nothing to do.
       // A test session waits too (VM-1141): started before the ended dev run's branch is in merge_to, it would check
       // out the old merge_to and reject the work it was meant to verify.
-      if ((mode === 'merge' || mode === 'test') && this.opts.merging?.(project.id)) {
-        starts = starts.filter((st) => st.body.mode === 'dev');
+      // Every merge/test start counts, also the "verify instead" fallback of a dev choice (VM-2038).
+      const mergeOrTest = (st: Candidate['starts'][number]) => {
+        const m = st.body.mode ?? mode;
+        return m === 'merge' || m === 'test';
+      };
+      if (starts.some(mergeOrTest) && this.opts.merging?.(project.id)) {
+        starts = starts.filter((st) => !mergeOrTest(st));
       }
       // A test session starting now may bring parallel ones (task VM-333) when enough review tasks wait for them.
       if (!concurrent && mode === 'test' && starts.length > 0) {
@@ -412,11 +427,13 @@ export class Scheduler {
         }
       }
       // Run profiles (VM-1912): a ready task whose profile no active dev run has gets a dev run of its own, within the
-      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode.
+      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode nor
+      // beside a planned test session outside parallel mode (VM-2038: the "verify instead" fallback runs alone).
       const profiles =
         !!this.opts.profileTask &&
         (mode === 'dev' || concurrent) &&
         !(choice.phase && running.some((r) => r.mode !== 'dev')) &&
+        !(!concurrent && starts.some(mergeOrTest)) &&
         !this.cycleGate(project);
       if (profiles) {
         if (!concurrent && !choice.phase && lanes.length === 0 && !auto && mode === 'dev') {
@@ -592,8 +609,14 @@ export class Scheduler {
       this.waits.delete(key);
       if (w.raised) this.waitEnded(w.project, w.stream, 'the work no longer waits for a node');
     }
-    if (side || this.waitsSwept || !this.opts.placementWait?.sweep) return;
-    // Once after start: items whose episode ended while the master was down.
+  }
+
+  /**
+   * Once after start, after a full pass of both slots (VM-948, VM-2041): items whose episode ended while the master was
+   * down resolve; those of every stream still waiting (work and side) stay.
+   */
+  private sweepWaits(): void {
+    if (this.waitsSwept || !this.opts.placementWait?.sweep) return;
     this.waitsSwept = true;
     try {
       this.opts.placementWait.sweep(new Set(this.waits.keys()));
@@ -610,7 +633,9 @@ export class Scheduler {
   private withDeviceTask(project: Project, mode: string, st: Candidate['starts'][number]): Candidate['starts'][number] {
     const m = st.body.mode ?? mode;
     if ((m !== 'dev' && m !== 'test') || st.body.task) return st;
-    const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null), m);
+    // A start without a lane (a project without lanes) is the main stream too (VM-2024): `null` keeps the main-stream
+    // filters of `tasks/next` (VM-1644's parallel overlap guard, run profiles) on the device question.
+    const key = this.opts.deviceTask!(project, st.lane?.id ?? null, m);
     return key ? { ...st, body: { ...st.body, task: key } } : st;
   }
 

@@ -21,7 +21,20 @@ import type { Socket } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Repositories } from '../db/index.js';
-import { checkPush, parseReceivePack, refusalResponse, withNoThin, type ReceivePackRequest } from './receive-pack.js';
+import {
+  boundaryCommits,
+  checkPush,
+  NON_FAST_FORWARD,
+  parsePack,
+  parseReceivePack,
+  answerCapture,
+  parseReportStatus,
+  refusalResponse,
+  reportRefusal,
+  withNoThin,
+  type ReceivePackRequest,
+} from './receive-pack.js';
+import type { PushAncestry } from './push-ancestry.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
@@ -268,7 +281,11 @@ export interface ProxyPushAudit {
   /** `<ref> <old>..<new>` per command. */
   updates: { ref: string; old: string; new: string }[];
   bytes: number;
-  /** `ok` = the upstream took it (HTTP 200; per-ref results are in git's own report), else why not. */
+  /**
+   * `ok` = the upstream took every ref (HTTP 200 and its report-status says `unpack ok` and `ok` per ref, VM-1996);
+   * `refused` = the proxy's checks or the upstream refused it (a `ng` ref: a hook, push protection, a ruleset), `reason`
+   * says why; `upstream_error` = the exchange failed.
+   */
   result: 'ok' | 'refused' | 'upstream_error';
   reason?: string;
   /** Pushed by the session's node with its node token (post-run push, salvage: VM-963), not by the agent. */
@@ -282,6 +299,11 @@ export interface ProxyPushOptions {
   /** The limits that apply to the run's project (`git.push_max_blob_mb`, `git.push_max_mb`). */
   limits(runId: string): { maxBlobBytes: number; maxBytes: number };
   onPush?(audit: ProxyPushAudit): void;
+  /**
+   * Asks the upstream whether a push the pack alone cannot show as a fast-forward is one (VM-1999: history through
+   * `merge_to` commits the upstream has; {@link gitPushAncestry}); absent = such pushes are refused as non-fast-forward.
+   */
+  ancestry?: PushAncestry;
 }
 
 function tokenOf(request: FastifyRequest): string | undefined {
@@ -456,8 +478,14 @@ async function serve(
     // the project's deploy key (VM-962): the same rules, limits and audit for both.
     const send: PushSender = found.ssh
       ? (body, done) =>
-          void bridge!.serve(request, reply, found.ssh, false, slot, { service: 'git-receive-pack', body, done })
-      : (body, done) =>
+          void bridge!.serve(request, reply, found.ssh, false, slot, {
+            service: 'git-receive-pack',
+            body,
+            done,
+            capture: true,
+          })
+      : (body, done) => {
+          let answer: Buffer | null = null;
           forward(
             request,
             reply,
@@ -465,9 +493,12 @@ async function serve(
             found.authorization,
             body,
             (status, error) =>
-              done(status === 200, status === 200 ? undefined : (error ?? `upstream HTTP ${status ?? '?'}`)),
+              done(status === 200, status === 200 ? undefined : (error ?? `upstream HTTP ${status ?? '?'}`), answer),
             slot,
+            false,
+            (a) => (answer = a),
           );
+        };
     return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send, grant.node);
   }
   if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
@@ -594,6 +625,8 @@ function forward(
   done?: (status: number | undefined, error?: string) => void,
   slot?: GitProxySlot,
   noThin = false,
+  /** A push's answer (VM-1996): its bytes (inflated, up to 4 MiB) before `done`; null = too big. */
+  capture?: (answer: Buffer | null) => void,
 ): void {
   const headers: Record<string, string> = {
     'user-agent': String(request.headers['user-agent'] ?? 'git/vibem-proxy'),
@@ -669,9 +702,12 @@ function forward(
     // Streamed with backpressure (VM-857): never more than the socket buffers in memory.
     if (slot) ures.on('data', (chunk: Buffer) => slot.bytes('down', chunk.length));
     if (watch) ures.on('data', (chunk: Buffer) => (watch.view.read(chunk.length), watch.view.wrote(chunk.length)));
+    const captured = capture ? answerCapture() : undefined;
+    if (captured) ures.on('data', captured.add);
     ures.pipe(res);
     ures.on('end', () => {
       watch?.stop();
+      if (capture) capture(captured!.answer(out['content-encoding']));
       done?.(ures.statusCode);
     });
     // pipe() never ends the client's answer when the upstream connection is cut mid-answer: without this the client
@@ -1089,7 +1125,26 @@ async function readBody(request: FastifyRequest, max: number): Promise<{ body: B
  * Sends a checked push (the inflated receive-pack request) upstream and streams the upstream's report back; `done`
  * tells whether the upstream took it (`ok`; per-ref results are in git's own report) or why not.
  */
-type PushSender = (body: Buffer, done: (ok: boolean, reason?: string) => void) => void;
+/** Sends a checked push upstream; `done` gets whether the exchange worked and the upstream's answer (VM-1996). */
+type PushSender = (body: Buffer, done: (ok: boolean, reason?: string, answer?: Buffer | null) => void) => void;
+
+/**
+ * How a sent push ended (VM-1996): HTTP 200 alone is no success — receive-pack reports refused refs (`ng`: a declining
+ * hook, push protection, a ruleset, a stale old value) and a failed unpack in its report-status, which is read here.
+ */
+export function pushOutcome(
+  req: Pick<ReceivePackRequest, 'capabilities'>,
+  ok: boolean,
+  reason: string | undefined,
+  answer: Buffer | null | undefined,
+): { result: ProxyPushAudit['result']; reason?: string } {
+  if (!ok) return { result: 'upstream_error', ...(reason ? { reason } : {}) };
+  if (!answer) return { result: 'ok' };
+  const sideband = req.capabilities.includes('side-band-64k') || req.capabilities.includes('side-band');
+  const report = parseReportStatus(answer, sideband);
+  const refused = report ? reportRefusal(report) : null;
+  return refused ? { result: 'refused', reason: refused.slice(0, 2000) } : { result: 'ok' };
+}
 
 /**
  * An agent's push (task VM-806): the request is held in memory (at most `git.push_max_mb`), its ref commands and pack
@@ -1100,7 +1155,7 @@ type PushSender = (body: Buffer, done: (ok: boolean, reason?: string) => void) =
 async function servePush(
   request: FastifyRequest,
   reply: FastifyReply,
-  found: { project: string },
+  found: ResolvedUpstream,
   repo: string,
   runId: string,
   branch: string,
@@ -1144,6 +1199,8 @@ async function servePush(
   } else {
     try {
       refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes });
+      const fastForward = await upstreamFastForwards(req, refused, found, push.ancestry);
+      if (fastForward.size) refused = checkPush(req, { branch, maxBlobBytes: limits.maxBlobBytes, fastForward });
     } catch (err) {
       const reason = `the pack could not be checked (${err instanceof Error ? err.message : String(err)})`;
       refused = new Map(req.commands.map((c) => [c.ref, reason]));
@@ -1157,9 +1214,28 @@ async function servePush(
       .header('cache-control', 'no-cache')
       .send(refusalResponse(req, refused));
   }
-  send(body, (ok, reason) =>
-    audit({ updates, bytes: body.length, result: ok ? 'ok' : 'upstream_error', ...(ok ? {} : { reason }) }),
-  );
+  send(body, (ok, reason, answer) => audit({ updates, bytes: body.length, ...pushOutcome(req, ok, reason, answer) }));
+}
+
+/**
+ * The refs refused only as non-fast-forward whose old commit the upstream shows under the pack's boundary commits
+ * (VM-1999); empty when any other refusal stands (the push is refused anyway) or nothing is confirmed.
+ */
+async function upstreamFastForwards(
+  req: ReceivePackRequest,
+  refused: ReadonlyMap<string, string>,
+  found: ResolvedUpstream,
+  ancestry: PushAncestry | undefined,
+): Promise<Set<string>> {
+  const confirmed = new Set<string>();
+  if (!ancestry || !refused.size || [...refused.values()].some((r) => r !== NON_FAST_FORWARD)) return confirmed;
+  const { objects } = req.pack ? parsePack(req.pack) : { objects: new Map() };
+  for (const c of req.commands) {
+    if (!refused.has(c.ref)) continue;
+    if (!(await ancestry(found, c.old, boundaryCommits(objects, c.new)))) return new Set();
+    confirmed.add(c.ref);
+  }
+  return confirmed;
 }
 
 /**

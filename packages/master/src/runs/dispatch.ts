@@ -133,10 +133,11 @@ export interface NodeRunDispatcherOptions {
   /** Post-run merge into `merge_to` (task 52); without it run branches stay unmerged. */
   merges?: Pick<MergeService, 'afterRun'> & Partial<Pick<MergeService, 'afterTerminal'>>;
   nodes: Pick<NodeService, 'startRun' | 'stopRun'> &
-    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
+    Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus' | 'connected'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
-  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup'>>;
+  runs: Pick<RunService, 'end'> &
+    Partial<Pick<RunService, 'idle' | 'stopRequested' | 'retrySetup' | 'deliverPendingStop'>>;
   /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
   limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
@@ -460,6 +461,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     if (devices.length || gpus.length) payload.devices = [...devices, ...gpus];
   }
 
+  /** Whether the node's channel is up now (VM-2014); unknown (no NodeService) counts as not connected. */
+  nodeConnected(nodeId: string): boolean {
+    return this.opts.nodes.connected?.(nodeId) ?? false;
+  }
+
   async stop(run: Run, reason: string, kill = false): Promise<boolean> {
     if (!run.node_id) return false;
     return this.opts.nodes.stopRun(run.node_id, run.id, reason, kill).catch(() => false);
@@ -608,6 +614,8 @@ export class NodeRunDispatcher implements RunDispatcher {
   onStatus(nodeId: string, msg: NodeRunStatusMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status) || run.status === 'running') return;
+    // A session kept on a usage limit starts again (VM-1677): the same run continued, not a new start (VM-2040).
+    const resumed = !!run.started_at;
     const apply = () => {
       const updated = this.opts.repos.runs.update(run.id, {
         status: 'running',
@@ -615,6 +623,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         // What the node ran (task 156); older nodes send only the image.
         ...(msg.image_digest ? { image_digest: msg.image_digest } : {}),
         stamps: {
+          ...(resumed ? {} : { first_started_at: msg.at }),
           image: msg.image,
           ...(msg.cli_version !== undefined ? { cli_version: msg.cli_version } : {}),
           ...(msg.cli_source !== undefined ? { cli_source: msg.cli_source } : {}),
@@ -649,7 +658,7 @@ export class NodeRunDispatcher implements RunDispatcher {
         run_id: run.id,
         node_id: nodeId,
         summary: `${run.mode} run started (${run.provider} ${run.model})`,
-        data: { run: updated, image: msg.image } as unknown as JsonObject,
+        data: { run: updated, image: msg.image, ...(resumed ? { resumed: true } : {}) } as unknown as JsonObject,
       });
     };
     if (this.opts.events) this.opts.events.atomic(apply);
@@ -786,7 +795,7 @@ export class NodeRunDispatcher implements RunDispatcher {
     // A work run whose node kept its session on a usage limit (VM-1677): it waits idle, LimitedSessions resumes it
     // after the reset or on another account of the provider (no new run re-reading the task, no merge yet).
     if (msg.outcome === 'limited' && msg.session_kept && run.session_ref && this.opts.runs.idle) {
-      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`);
+      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`, { limitKept: true });
       return;
     }
     // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.
@@ -938,7 +947,11 @@ export class NodeRunDispatcher implements RunDispatcher {
     }
     for (const status of ['starting', 'running'] as const) {
       for (const run of this.opts.repos.runs.list({ node_id: nodeId, status }) as Run[]) {
-        if (live.has(run.id)) continue;
+        if (live.has(run.id)) {
+          // A stop that came due while the node was away (VM-2014) goes out now; the exit merges as usual.
+          if (run.stamps?.stop_pending) void this.opts.runs.deliverPendingStop?.(run);
+          continue;
+        }
         this.opts.tokens.revokeRunTokens(run.id);
         this.endGit(run.id);
         this.opts.devices?.release(run.id);

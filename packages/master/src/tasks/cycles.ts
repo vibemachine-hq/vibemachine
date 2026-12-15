@@ -168,7 +168,7 @@ export function cycleLine(c: ProjectCycles): string | null {
 function otherTestActive(repos: CycleRepos, projectId: string, runId: string): boolean {
   if (!repos.runs) return false;
   return ACTIVE_RUN.flatMap((status) => repos.runs!.list({ project_id: projectId, mode: 'test', status })).some(
-    (r) => r.id !== runId,
+    (r) => r.id !== runId && !r.pipeline_step,
   );
 }
 
@@ -187,6 +187,7 @@ function earlierTestStarted(repos: CycleRepos, run: Run): boolean {
   return STARTED_RUN.flatMap((status) => repos.runs!.list({ project_id: run.project_id, mode: 'test', status })).some(
     (r) =>
       r.id !== run.id &&
+      !r.pipeline_step &&
       r.started_at !== null &&
       (mine === null || r.started_at < mine || (r.started_at === mine && r.id < run.id)),
   );
@@ -201,8 +202,12 @@ function earlierTestStarted(repos: CycleRepos, run: Run): boolean {
  * pass (VM-1974): sessions queued with it, or started after it, join the new one.
  */
 export function cycleRunEvent(repos: CycleRepos, type: string, run: Run | null | undefined, now: number): void {
-  if (!run || run.mode !== 'test' || !repos.cycles) return;
+  // A pipeline agent step's test run (VM-1190) is no test pass (VM-2036).
+  if (!run || run.mode !== 'test' || run.pipeline_step || !repos.cycles) return;
   if (type === 'run.started') {
+    // A session kept on a usage limit that resumed (VM-2040) is the same run: its pass goes on.
+    const first = run.stamps?.first_started_at;
+    if (first && run.started_at && first !== run.started_at) return;
     const project = repos.projects.get(run.project_id);
     if (!project) return;
     if (repos.runs && !earlierTestStarted(repos, run)) testPassEnded(repos, run.project_id);

@@ -24,8 +24,12 @@ export function limitFromText(text: string, now: Date): TextLimit | null {
  * Reset times in provider limit messages (SPEC §6.4, a text fallback for `seconds_until_reset`):
  * `Claude AI usage limit reached|1795609800` (epoch seconds), `resets 3:30pm`, `resets at 3pm (Europe/Lisbon)`,
  * `resets Mon 12:00am`, `resets Dec 6, 9am`, Codex's `try again at 3:05 PM`, `try again at Dec 6th, 2026 9:00 AM` and `try again in 2 days 3 hours 5 minutes`. Wall-clock times are taken in the zone in parentheses (IANA name), else UTC, and resolve
- * to the next such moment after `now`.
+ * to the next such moment after `now` — except one that passed at most {@link RESET_JUST_PASSED_MS} ago: the texts give
+ * the reset to the minute, so a limit hit again right after it means "about now", which becomes `now` plus
+ * {@link RESET_BACKOFF_MS}, never the same time tomorrow (VM-2033).
  */
+export const RESET_JUST_PASSED_MS = 10 * 60_000;
+export const RESET_BACKOFF_MS = 2 * 60_000;
 const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
@@ -68,6 +72,7 @@ export function resetFromText(text: string, now: Date): string | undefined {
     const years = m[4] ? [Number(m[4])] : [today.y, today.y + 1];
     for (const y of years) {
       const at = zonedToUtc(y, month, day, hour, minute, zone);
+      if (justPassed(at, now)) return backoff(now);
       if (m[4] || at.getTime() > now.getTime()) return at.toISOString();
     }
     return undefined;
@@ -78,9 +83,20 @@ export function resetFromText(text: string, now: Date): string | undefined {
     const day = new Date(Date.UTC(today.y, today.m, today.d + add));
     if (weekday >= 0 && day.getUTCDay() !== weekday) continue;
     const at = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), hour, minute, zone);
+    if (add === 0 && justPassed(at, now)) return backoff(now);
     if (at.getTime() > now.getTime()) return at.toISOString();
   }
   return undefined;
+}
+
+/** A shown reset at or a few minutes before `now` (VM-2033): the window resets about now. */
+function justPassed(at: Date, now: Date): boolean {
+  const ago = now.getTime() - at.getTime();
+  return ago >= 0 && ago <= RESET_JUST_PASSED_MS;
+}
+
+function backoff(now: Date): string {
+  return new Date(now.getTime() + RESET_BACKOFF_MS).toISOString();
 }
 
 function isZone(z: string): boolean {

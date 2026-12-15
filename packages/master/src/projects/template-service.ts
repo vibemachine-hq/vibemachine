@@ -22,6 +22,7 @@ import {
 } from '@vibem/shared';
 import type { MasterDatabase } from '../db/index.js';
 import * as t from '../db/schema.js';
+import { dangerDroppedNote, withoutDangerKeys } from '../auth/presets.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { GitProvider } from '../git/provider.js';
@@ -220,7 +221,11 @@ export class TemplateService {
   /** Save as template: the project's entities, workspace files from the body or its workspace repo. */
   async saveFromProject(project: Project, body: ProjectTemplateSave, actor: string): Promise<ProjectTemplate> {
     const { repos } = this.deps.db;
-    const config = { ...((project.config_overrides ?? {}) as Record<string, unknown>) };
+    // The danger presets and the permission keys they wrote first (VM-2026): they read the controllers' old switches.
+    const config = { ...withoutDangerKeys((project.config_overrides ?? {}) as JsonObject).doc } as Record<
+      string,
+      unknown
+    >;
     for (const key of NOT_COPIED) delete config[key];
     const files = body.files ?? (await this.workspaceFiles(project));
     const bundle = ProjectTemplateBundle.parse({
@@ -325,7 +330,11 @@ export class TemplateService {
     }
     // A template saved before VM-1735 holds its run instructions in the config: they become the project's rules.
     const split = splitRuleExtras(b.config);
-    const config = split.layer ?? b.config;
+    // A template saved before VM-2026 may carry a danger preset: never applied, the rest of its config is (SPEC §17.14).
+    const stripped = withoutDangerKeys((split.layer ?? b.config) as JsonObject);
+    const config = stripped.doc as Record<string, unknown>;
+    const dangerNote = dangerDroppedNote(stripped.dropped, 'applied from a template');
+    if (dangerNote) notes.push(dangerNote);
     const prompts = [
       ...b.prompts,
       ...split.rules

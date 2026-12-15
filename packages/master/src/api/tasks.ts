@@ -317,7 +317,13 @@ export function registerTaskRoutes(
     }
     // A test run verifies a UI task only with a screenshot from the run, or says why not (task VM-161).
     let note = body.note;
-    if (name === 'verify' && grant?.kind === 'run') {
+    // A test run's `done` of a review closes it like verify: the same gates (VM-2009).
+    const closesReview =
+      name === 'done' &&
+      grant?.kind === 'run' &&
+      task.status === 'review' &&
+      deps.repos.runs.get(grant.run)?.mode === 'test';
+    if ((name === 'verify' || closesReview) && grant?.kind === 'run') {
       const noBrowser = (body as { no_browser?: boolean }).no_browser;
       const project = deps.repos.projects.get(task.project_id);
       if (project) {

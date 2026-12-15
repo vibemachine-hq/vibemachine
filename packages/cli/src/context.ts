@@ -271,8 +271,9 @@ export class Context {
   }
 
   /**
-   * Calls an operation: `--if-version` becomes If-Match on writes, POSTs carry an Idempotency-Key unique per call of
-   * this invocation and reused for the retries (network failures, 502–504), so a retry never runs twice.
+   * Calls an operation: `--if-version` becomes If-Match on writes, writes (POST, PATCH, PUT, DELETE; VM-2004) carry an
+   * Idempotency-Key unique per call of this invocation and reused for the retries (network failures, 502–504), so a
+   * retry never runs twice.
    */
   call<K extends OperationId>(
     operationId: K,

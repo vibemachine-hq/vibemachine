@@ -81,8 +81,13 @@ export const Lane = named(
     justification: z.string(),
     /** The `decision` memory entry older lanes recorded at opening; null since VM-1595. */
     decision_id: Ulid.nullable(),
-    /** Set while a merge conflict involving the lane is unresolved (its merge task). */
-    paused: z.object({ reason: z.string(), task_id: Ulid.nullable(), at: Timestamp }).nullable(),
+    /**
+     * Set while a merge conflict involving the lane is unresolved (its merge task). `task_ids` (VM-2042): every merge
+     * task the lane waits for when more than one conflict involves it (`task_id` is the first); absent = only `task_id`.
+     */
+    paused: z
+      .object({ reason: z.string(), task_id: Ulid.nullable(), task_ids: z.array(Ulid).optional(), at: Timestamp })
+      .nullable(),
     created_by: z.string(),
     created_at: Timestamp,
     closed_at: Timestamp.nullable(),
