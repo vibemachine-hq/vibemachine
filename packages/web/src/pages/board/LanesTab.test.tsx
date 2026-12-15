@@ -139,7 +139,9 @@ describe('Lanes tab (VM-1014)', () => {
     expect(off).not.toContain('+ Lane');
     expect(off).not.toContain('0 of 1');
     expect(off).toContain('Lanes off');
-    expect(off).toMatch(/<a[^>]*href="\/projects\/shop\/settings\?setting=workflow\.max_dev_runs"[^>]*>Allow lanes…<\/a>/);
+    expect(off).toMatch(
+      /<a[^>]*href="\/projects\/shop\/settings\?setting=workflow\.max_dev_runs"[^>]*>Allow lanes…<\/a>/,
+    );
     const on = render(<LanesTab project={project} />, [], 2);
     expect(on).toContain('0 of 2');
     expect(on).toMatch(/<button[^>]*>\+ Lane<\/button>/);
