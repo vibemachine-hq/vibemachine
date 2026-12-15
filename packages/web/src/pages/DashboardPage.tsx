@@ -8,7 +8,9 @@
  * and the usage total are also polled, as they change without domain events the UI listens for.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { inboxNeedsMe } from '@vibem/shared';
 import type { Account, InboxItem, Node, Run, SchedulerStatus, UsageReport } from '@vibem/shared';
+import { useNeedsMe } from './needs-me/query.js';
 import {
   CalendarRange,
   ChevronRight,
@@ -232,17 +234,28 @@ export function DashboardPage() {
   // at 1280 px); the title spells them out.
   const awayRuns = running - used + kpi.unreachable + kpi.cordoned;
   const awayShort = awayRuns ? ` · ${awayRuns} away` : '';
-  const openItems = d.inbox.data ?? [];
-  // Every open inbox item counts — the same number as the Needs you card's "N open" (task 398). Unknown until the
-  // inbox loaded: a failed or slow read is '–', never "0 need you" (VM-2086).
-  const inboxKnown = d.inbox.data !== undefined;
+  // One meaning of 'needs you' (VM-2080): the Needs me queue — its count is the sidebar badge's and the Needs me
+  // page's (open owner actions of the inbox and pending chat requests; FYI and stale items left out). Unknown until it
+  // loaded: a failed or slow read is '–', never "0 need you" (VM-2086).
+  const openItems = (d.inbox.data ?? []).filter((i) => inboxNeedsMe(i));
+  const needsMe = useNeedsMe();
+  const needsCount = needsMe.data?.count;
+  const inboxKnown = needsCount !== undefined;
   const runsKnown = d.runs.data !== undefined;
-  const questions = inboxKnown ? openItems.length : '–';
+  const questions = inboxKnown ? needsCount : '–';
   const urgent = openItems.filter((i) => i.urgency === 'urgent').length;
   const t = d.usage.data?.totals;
   const tokTotal = t ? t.input + t.output + t.cache_read + t.cache_write : undefined;
 
-  const needs = <NeedsYou items={openItems} loading={d.inbox.isPending} error={d.inbox.error} projects={projects} />;
+  const needs = (
+    <NeedsYou
+      items={openItems}
+      count={needsCount ?? openItems.length}
+      loading={d.inbox.isPending}
+      error={d.inbox.error}
+      projects={projects}
+    />
+  );
   const nodes = <NodesCard nodes={d.nodes.data} loading={d.nodes.isPending} error={d.nodes.error} />;
   const accounts = <AccountsCard accounts={d.accounts.data} loading={d.accounts.isPending} error={d.accounts.error} />;
 
@@ -276,7 +289,7 @@ export function DashboardPage() {
         <span>
           <b className="font-mono text-[14px] text-tx">{questions}</b> need you
           {urgent ? <span className="text-red">{` · ${urgent} urgent`}</span> : null}
-          {inboxKnown ? null : <Unloaded error={d.inbox.error} />}
+          {inboxKnown ? null : <Unloaded error={needsMe.error} />}
         </span>
         <span>
           <b className="font-mono text-[14px] text-tx">{d.doneToday.data ?? '–'}</b> done
@@ -333,11 +346,11 @@ export function DashboardPage() {
           value={questions}
           sub={
             !inboxKnown ? (
-              <UnloadedSub error={d.inbox.error} />
+              <UnloadedSub error={needsMe.error} />
             ) : urgent ? (
               <span className="text-red">{urgent} urgent</span>
             ) : (
-              'open inbox items'
+              'owner actions'
             )
           }
         />
@@ -620,24 +633,28 @@ export function topItems(items: InboxItem[], n = 3): InboxItem[] {
 
 function NeedsYou({
   items,
+  count,
   loading,
   error,
   projects,
 }: {
+  /** The inbox's owner actions (the card shows the top 3). */
   items: InboxItem[];
+  /** The Needs me count (VM-2080: chat requests too), linked to the queue. */
+  count: number;
   loading: boolean;
   error: unknown;
   projects: ProjectMap;
 }) {
   const top = topItems(items);
   return (
-    <Card className={items.length ? 'border-[color-mix(in_srgb,var(--ac)_45%,var(--bd))]' : ''}>
+    <Card className={count ? 'border-[color-mix(in_srgb,var(--ac)_45%,var(--bd))]' : ''}>
       <CardHeader
         title="Needs you"
         right={
-          items.length > 0 ? (
-            <Link to="/inbox" className="inline-flex items-center text-blue hover:underline">
-              {items.length} open <ChevronRight size={14} aria-hidden="true" />
+          count > 0 ? (
+            <Link to="/needs-me" className="inline-flex items-center text-blue hover:underline">
+              {count} open <ChevronRight size={14} aria-hidden="true" />
             </Link>
           ) : null
         }

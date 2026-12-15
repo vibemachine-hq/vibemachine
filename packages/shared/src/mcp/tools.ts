@@ -68,6 +68,8 @@ export const MCP_EXCLUDED_GROUPS: readonly string[] = ['auth', 'tokens', 'secret
 // `integrationMcp` (VM-821) is the proxy to an integration's own MCP server: runs reach it as an MCP server of its own.
 const EXCLUDED_OPS = new Set<string>([
   'uploadArtifact',
+  // Raw body (VM-2106); vibem-mcp sends `{path}` attachments inline.
+  'uploadAttachment',
   'setDangerSwitch',
   'lookupTasks',
   'previewRun',

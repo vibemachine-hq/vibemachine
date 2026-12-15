@@ -2,9 +2,11 @@
  * Inbox grouping, filters and order (task VM-929, design VM-928): pure helpers, unit-tested. Items group by project
  * (global items under *Platform*), then by their first linked task (*Not tied to a task* without one). A card ranks
  * urgent → blocking → soonest auto-answer → oldest; a task group by its best card, a project group by its best task
- * group. *Needs me* vs *FYI* splits the item types. VM-1129: also by status (the VM-1015 order: open first, then
+ * group. *Needs me* vs *FYI* splits the item types; open items that wait for nobody (stale, muted, handled) are FYI
+ * like the Needs me queue leaves them out (VM-2080). VM-1129: also by status (the VM-1015 order: open first, then
  * expired, resolved), type or title, newest first within each.
  */
+import { inboxNeedsMe } from '@vibem/shared';
 import type { InboxItem, InboxProjectRef, InboxTaskRef, InboxType } from '@vibem/shared';
 import { statusRank } from '../../ui/sort.js';
 
@@ -40,10 +42,27 @@ export const INBOX_SORTS: Record<InboxSort, string> = {
   title: 'By title',
 };
 
+/** Whether items of a type are FYI (the type chips of the Needs me / FYI views). */
 export function isFyi(type: InboxType): boolean {
   return (FYI_TYPES as readonly string[]).includes(type);
 }
-export function matchesShow(type: InboxType, show: InboxShow): boolean {
+
+type Splittable = Pick<InboxItem, 'type' | 'status'> &
+  Partial<Pick<InboxItem, 'stale_reason' | 'muted_until' | 'handled_by'>>;
+
+/**
+ * Whether an item is FYI rather than waiting for the owner: its type, and (VM-2080) an open item that waits for
+ * nobody — stale, muted or an owner check the controller is doing — as the Needs me queue leaves it out.
+ */
+export function itemIsFyi(item: Splittable, now = Date.now()): boolean {
+  if (isFyi(item.type)) return true;
+  return item.status === 'open' && !inboxNeedsMe(item, now);
+}
+export function matchesShow(item: Splittable, show: InboxShow): boolean {
+  return show === 'all' || (show === 'fyi') === itemIsFyi(item);
+}
+/** Whether a type chip belongs to a view (switching views drops a chip of the other one). */
+export function typeMatchesShow(type: InboxType, show: InboxShow): boolean {
   return show === 'all' || (show === 'fyi') === isFyi(type);
 }
 export function parseShow(v: string | null): InboxShow {
@@ -60,7 +79,7 @@ export function typesOf(show: InboxShow): readonly InboxType[][] {
 }
 
 type Rankable = Pick<InboxItem, 'id' | 'type' | 'urgency' | 'blocking' | 'status' | 'auto_resolve_at' | 'created_at'> &
-  Partial<Pick<InboxItem, 'title'>>;
+  Partial<Pick<InboxItem, 'title' | 'stale_reason' | 'muted_until' | 'handled_by'>>;
 
 /** When an open item that needs the owner answers itself (agent decisions confirm themselves: not an auto-answer). */
 export function autoAnswerAt(item: Pick<InboxItem, 'type' | 'status' | 'auto_resolve_at'>): string | null {
@@ -169,10 +188,10 @@ export function groupInbox<T extends Groupable>(items: readonly T[], sort: Inbox
       t = { key: tk, task, needs: [], fyi: [], oldest: item.created_at };
       p.byTask.set(tk, t);
     }
-    (isFyi(item.type) ? t.fyi : t.needs).push(item);
+    (itemIsFyi(item) ? t.fyi : t.needs).push(item);
     if (item.created_at < t.oldest) t.oldest = item.created_at;
     if (item.status !== 'open') p[item.status]++;
-    else if (isFyi(item.type)) p.fyi++;
+    else if (itemIsFyi(item)) p.fyi++;
     else p.needs++;
     if (item.status === 'open' && item.urgency === 'urgent') p.urgent++;
     if (item.status === 'open' && item.blocking) p.blocking++;
@@ -195,12 +214,12 @@ export function groupInbox<T extends Groupable>(items: readonly T[], sort: Inbox
 }
 
 /** Counts of the header and the Segmented: items that need the owner, FYI, urgent (open). */
-export function inboxCounts(items: readonly Pick<InboxItem, 'type' | 'urgency' | 'status'>[]) {
+export function inboxCounts(items: readonly (Splittable & Pick<InboxItem, 'urgency'>)[]) {
   let needs = 0;
   let fyi = 0;
   let urgent = 0;
   for (const i of items) {
-    if (isFyi(i.type)) fyi++;
+    if (itemIsFyi(i)) fyi++;
     else needs++;
     if (i.status === 'open' && i.urgency === 'urgent') urgent++;
   }

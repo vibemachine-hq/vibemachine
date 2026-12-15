@@ -61,7 +61,8 @@ describe('selection helpers', () => {
     const ids = Object.fromEntries(choices.map((c) => [c.key, c.ids.length]));
     expect(ids).toEqual({
       all: 4,
-      fyi: 1,
+      // A stale item is FYI (VM-2080), as Needs me leaves it out.
+      fyi: 2,
       recommended: 2,
       stale: 1,
       'type:assumption': 1,

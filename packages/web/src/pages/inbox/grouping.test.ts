@@ -9,6 +9,8 @@ import {
   inText,
   loadCollapsed,
   matchesShow,
+  typeMatchesShow,
+  itemIsFyi,
   parseShow,
   parseSort,
   typesOf,
@@ -46,12 +48,28 @@ function item(over: Partial<InboxItem> = {}): InboxItem {
 const task = (id: string, key = id) => ({ id, key, title: `Task ${key}`, status: 'waiting' });
 
 describe('filters', () => {
+  // VM-2080: an open item that waits for nobody (stale, muted, handled by the controller) is FYI, as the Needs me queue
+  // leaves it out; closed items keep their type's side.
+  it('an open item the Needs me queue leaves out is FYI', () => {
+    const q = item({ type: 'question' });
+    expect(itemIsFyi(q)).toBe(false);
+    expect(itemIsFyi({ ...q, stale_reason: 'task SH-1 is done' })).toBe(true);
+    expect(itemIsFyi({ ...q, handled_by: 'controller' })).toBe(true);
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    expect(itemIsFyi({ ...q, muted_until: later })).toBe(true);
+    expect(itemIsFyi({ ...q, status: 'answered', stale_reason: 'x' })).toBe(false);
+    expect(itemIsFyi(item({ type: 'assumption' }))).toBe(true);
+    expect(matchesShow({ ...q, stale_reason: 'x' }, 'needs')).toBe(false);
+    expect(matchesShow({ ...q, stale_reason: 'x' }, 'fyi')).toBe(true);
+    expect(inboxCounts([q, { ...q, stale_reason: 'x' }, item({ type: 'digest' })])).toMatchObject({ needs: 1, fyi: 2 });
+  });
+
   it('splits needs me and FYI', () => {
-    expect(matchesShow('question', 'needs')).toBe(true);
-    expect(matchesShow('owner_task', 'fyi')).toBe(false);
-    expect(matchesShow('assumption', 'fyi')).toBe(true);
-    expect(matchesShow('health', 'needs')).toBe(false);
-    expect(matchesShow('health', 'all')).toBe(true);
+    expect(typeMatchesShow('question', 'needs')).toBe(true);
+    expect(typeMatchesShow('owner_task', 'fyi')).toBe(false);
+    expect(typeMatchesShow('assumption', 'fyi')).toBe(true);
+    expect(typeMatchesShow('health', 'needs')).toBe(false);
+    expect(typeMatchesShow('health', 'all')).toBe(true);
     expect(typesOf('all')).toHaveLength(2);
     expect(typesOf('fyi')[0]).toContain('digest');
     expect(parseShow('fyi')).toBe('fyi');
@@ -151,7 +169,7 @@ describe('helpers', () => {
     expect(fyiAck(item({ type: 'question' }))).toBeNull();
     // Notices (VM-882): FYI, never "Needs you"; OK all reads them.
     expect(isFyi('notice')).toBe(true);
-    expect(matchesShow('notice', 'needs')).toBe(false);
+    expect(typeMatchesShow('notice', 'needs')).toBe(false);
     expect(fyiAck(item({ type: 'notice', options: [{ key: 'ok', label: 'OK' }] }))).toEqual({
       kind: 'answer',
       option: 'ok',

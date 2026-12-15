@@ -3,14 +3,21 @@
  * how the selection reads. Pure, so the bar and the tests share them; what an action does with each item is
  * `bulkStep` / `bulkSummary` from `@vibem/shared` (the master applies the same rules).
  */
-import { bulkCount, INBOX_BULK_ACTIONS, type InboxBulkAction, type InboxItem, type InboxType } from '@vibem/shared';
-import { isFyi } from './grouping.js';
+import {
+  bulkCount,
+  INBOX_BULK_ACTIONS,
+  inboxNeedsMe,
+  type InboxBulkAction,
+  type InboxItem,
+  type InboxType,
+} from '@vibem/shared';
+import { itemIsFyi } from './grouping.js';
 
 export type SelectItem = Pick<
   InboxItem,
   'id' | 'type' | 'status' | 'options' | 'default_option' | 'gate' | 'has_owner_value' | 'account_id'
 > &
-  Partial<Pick<InboxItem, 'recommended_option' | 'stale_reason'>>;
+  Partial<Pick<InboxItem, 'recommended_option' | 'stale_reason' | 'muted_until' | 'handled_by'>>;
 
 export interface SelectChoice {
   key: string;
@@ -23,11 +30,12 @@ export function selectChoices(items: readonly SelectItem[], typeLabel: (t: Inbox
   const open = items.filter((i) => i.status === 'open');
   const out: SelectChoice[] = [
     { key: 'all', label: 'All visible', ids: open.map((i) => i.id) },
-    { key: 'fyi', label: 'All FYI', ids: open.filter((i) => isFyi(i.type)).map((i) => i.id) },
+    { key: 'fyi', label: 'All FYI', ids: open.filter((i) => itemIsFyi(i)).map((i) => i.id) },
     {
       key: 'recommended',
       label: 'With a recommended option',
-      ids: open.filter((i) => bulkCount([i], 'accept_recommended') > 0).map((i) => i.id),
+      // What Needs me's *Accept all recommended* takes (VM-2080): items of its queue (not stale, muted or handled).
+      ids: open.filter((i) => inboxNeedsMe(i) && bulkCount([i], 'accept_recommended') > 0).map((i) => i.id),
     },
     { key: 'stale', label: 'Stale', ids: open.filter((i) => !!i.stale_reason).map((i) => i.id) },
   ];
