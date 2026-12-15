@@ -15,6 +15,7 @@ import {
   Info,
   LogOut,
   SlidersHorizontal,
+  Monitor,
   Moon,
   ShieldAlert,
   MoreHorizontal,
@@ -43,7 +44,7 @@ import { useNeedsMeCount } from '../pages/needs-me/query.js';
 import { useLiveState, type LiveState } from '../lib/events.js';
 import { listenForWorkerNavigation, promptInstall, useInstallState } from '../lib/pwa.js';
 import { useBuildWatch, type UpdateState } from '../lib/update.js';
-import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
+import { nextTheme, saveTheme, THEME_LABELS, useTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner, useSchedulerStatus, useSetScheduler } from '../ui/scheduler.js';
 import { StatusRegistry, StatusStrip, useStatusRegistry, type PageStatus } from '../ui/StatusStrip.js';
@@ -501,28 +502,26 @@ export function InstallButton({ rail = false, row = false }: { rail?: boolean; r
 /** Row look of the phone More page (task 392): same height, padding, icon size and colour as its links. */
 export const MORE_ROW = 'flex h-12 w-full items-center gap-3 px-4 text-start text-tx';
 
+/**
+ * The theme control (VM-2082): System (follows the OS, live), Light and Dark in turn; the label names the setting in
+ * use, the tooltip what a click picks.
+ */
 export function ThemeButton({ rail = false, row = false }: { rail?: boolean; row?: boolean }) {
-  const [theme, setTheme] = useState<'dark' | 'light'>(() =>
-    typeof document === 'undefined' ? 'dark' : applyTheme(storedTheme()),
-  );
-  const next = theme === 'dark' ? 'light' : 'dark';
+  const { setting, shown } = useTheme();
+  const next = nextTheme(setting);
+  const Icon = setting === 'system' ? Monitor : setting === 'light' ? Sun : Moon;
+  const now = setting === 'system' ? `${THEME_LABELS.system} (${shown} now)` : THEME_LABELS[setting];
+  const hint = `${now}: switch to ${THEME_LABELS[next].toLowerCase()}`;
   return (
     <button
       type="button"
       className={row ? MORE_ROW : navClass(false, rail)}
-      onClick={() => {
-        saveTheme(next);
-        setTheme(next);
-      }}
-      aria-label={`Switch to ${next} theme`}
-      title={`Switch to ${next} theme`}
+      onClick={() => saveTheme(next)}
+      aria-label={hint}
+      title={hint}
     >
-      {theme === 'dark' ? (
-        <Sun size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      ) : (
-        <Moon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
-      )}
-      {!rail && <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>}
+      <Icon size={row ? 18 : NAV_ICON} strokeWidth={1.8} className={`shrink-0 ${row ? 'text-tx2' : ''}`} />
+      {!rail && <span>{THEME_LABELS[setting]}</span>}
     </button>
   );
 }
