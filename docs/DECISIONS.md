@@ -5853,3 +5853,24 @@ stop when the node reports the session again, and the 30 s soft-stop tick retrie
 soft stop's window is over (the session already had its wrap-up turn), and otherwise as it was asked. Runs on a node
 past the unreachable grace are lost as before. A stop that fails on a connected node (it has no such session) still
 ends the run at once. This replaces the documented "ends at once while the node is unreachable" in API.md.
+
+### 2026-12-15 — Review tasks waiting for dev work hold no cycle gate or drain (VM-2037)
+
+In `workflow.mode` direct, the cycle gate counted every dev task in review. That included a task waiting for a
+dependency or subtask that is still ready, blocked or in the backlog. No test run can take such a task (VM-1540), so
+past `cycle.max_hours` nothing started, not even the dependency it waited for. A pause after cycle likewise waited
+for ever for its test. Such tasks (`waitsForDevWork`, `tasks/review-gate.ts`) now hold no dev phase closed, and a
+drain leaves them over unless their blockers are the cycle's own `include` fix-ups. Tasks that are only briefly
+untestable (an active run, a merge in flight, an offline device) still count, so dev phases do not run past
+`max_hours` because of them.
+
+### 2026-12-15 — Node account locks carry the process incarnation, not only the pid (VM-2034)
+
+In the node and master+node containers the agent gets the same pid on every restart (tini → entrypoint →
+`exec node`). A lock left by a crashed agent therefore looked like the new process's own live lock, and it blocked
+sessions or device logins until someone deleted the file. Each lock now also records a random incarnation of the
+writing process. A lock with this process's pid and another incarnation is stale. A lock with another pid is still
+judged by `kill(pid, 0)`. A session lease whose holder is a run kept for re-adoption (its run state has
+`adopt.leaseKey`) stays live until the re-adopting process takes it as its own. Locks of older node versions carry no
+incarnation and are stale when they have this process's pid. A boot id plus process start time was not used: it has
+no advantage for this process's own pid, and in tests several instances stand for one process.

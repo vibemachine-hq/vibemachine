@@ -11,7 +11,7 @@ import { HostSetups } from './host/setup.js';
 import { join } from 'node:path';
 import { BrowserManager } from './browsers.js';
 import { homedir, hostname } from 'node:os';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { startHostPty } from './host-pty.js';
 import { TerminalManager } from './terminals.js';
 import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
@@ -221,7 +221,12 @@ export interface NodeCapabilitiesInput {
 
 export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOptions {
   // Sessions of this node share a node-login account (task 486); `VIBEM_ACCOUNT_SHARING=0` keeps one session each.
-  const accountLockOpts = { shareSessions: input.env.VIBEM_ACCOUNT_SHARING?.trim() !== '0' };
+  const runStateDir = join(input.dataDir.path('terminals'), 'runs');
+  const accountLockOpts = {
+    shareSessions: input.env.VIBEM_ACCOUNT_SHARING?.trim() !== '0',
+    // A run kept for re-adoption (VM-1661) keeps its lease across the node restart until it is re-adopted (VM-2034).
+    adoptable: (holder: string) => adoptableRun(runStateDir, holder),
+  };
   const engine = (timeoutMs: number) => new DockerEngine({ timeoutMs });
   const inventoryEngine = input.inventory ? undefined : engine(10_000);
   const monitor = new RunMonitor(input.monitorEngine ?? engine(15_000), {
@@ -310,7 +315,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     // Open workspace terminals survive a node restart as bookkeeping (task 498).
     terminalStateDir: input.dataDir.path('terminals'),
     // Live runs' checkouts survive a node restart as bookkeeping: their work is salvaged (task VM-155).
-    runStateDir: join(input.dataDir.path('terminals'), 'runs'),
+    runStateDir,
     imageInfo: input.imageInfo ?? engineImageInfo(engine(15_000)),
     ensureTool: (name, version) => tools.ensure(name, version),
     // Catalog tools only (claude, codex); other providers (tests' fakes) bring their own CLI.
@@ -696,4 +701,17 @@ async function gitMerge(workspace: WorkspaceManager, msg: NodeGitMergeMessage): 
 /** The container this node runs in (its hostname is the container id inside Docker), null outside one. */
 function ownContainer(): string | null {
   return existsSync('/.dockerenv') || existsSync('/run/.containerenv') ? hostname() : null;
+}
+
+/** Whether `<runStateDir>/<holder>.json` is a run kept for re-adoption with an account lease (VM-2034). */
+function adoptableRun(runStateDir: string, holder: string): boolean {
+  if (!/^[0-9A-Z]{26}$/.test(holder)) return false;
+  try {
+    const state = JSON.parse(readFileSync(join(runStateDir, `${holder}.json`), 'utf8')) as {
+      adopt?: { leaseKey?: unknown };
+    };
+    return typeof state.adopt?.leaseKey === 'string';
+  } catch {
+    return false;
+  }
 }
