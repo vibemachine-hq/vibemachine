@@ -372,7 +372,9 @@ export const APPROVALS_WARNING =
  */
 function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const phone = useMediaQuery(PHONE_QUERY);
-  const integrations = useIntegrations().data;
+  const lookup = useIntegrations();
+  // A failed lookup leaves only what the rows name: the table says so and can retry (VM-1991).
+  const integrations = lookup.data;
   const routeOf = (e: string) =>
     (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [];
   const routed = new Set(NOTIFY_EVENTS.flatMap((e) => routeOf(e)));
@@ -439,6 +441,19 @@ function NotificationTableCard({ rows, editing }: { rows: readonly ConfigRow[]; 
   return (
     <Card>
       <CardHeader title="What notifies, where" />
+      {lookup.error ? (
+        <p role="alert" className="border-b border-bd px-4 py-2.5 text-[12px] break-words text-red">
+          {`Could not load the integrations, so connected channels may be missing below: ${errorMessage(lookup.error).replace(/[.\s]+$/, '')}. `}
+          <button
+            type="button"
+            className="text-blue hover:underline disabled:opacity-60 max-md:py-2"
+            disabled={lookup.isFetching}
+            onClick={() => void lookup.refetch()}
+          >
+            {lookup.isFetching ? 'Retrying…' : 'Retry'}
+          </button>
+        </p>
+      ) : null}
       {routed.size === 0 ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
           No event is ticked for any channel, so nothing is sent.
