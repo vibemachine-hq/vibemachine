@@ -68,6 +68,7 @@ import {
 } from './model.js';
 import { VirtualList } from './VirtualList.js';
 import { useOwnerEdit } from './ownerEdit.js';
+import { rovingTabIndex } from '../ui/ariaKeys.js';
 
 // ── data ──────────────────────────────────────────────────────────────────
 
@@ -266,12 +267,13 @@ function TranscriptToolbar({
           aria-label="Show"
           className="hidden shrink-0 rounded-md border border-bd bg-s2 p-0.5 @4xl:inline-flex"
         >
-          {FILTERS.map((f) => (
+          {FILTERS.map((f, i) => (
             <button
               key={f.id}
               type="button"
               role="radio"
               aria-checked={filter === f.id}
+              tabIndex={rovingTabIndex(FILTERS, i, (x) => x.id === filter)}
               onClick={() => setFilter(f.id)}
               className={`inline-flex h-6 items-center gap-1 rounded px-2 text-[12px] ${
                 filter === f.id ? 'bg-s3 font-semibold text-tx' : 'text-tx2 hover:text-tx'

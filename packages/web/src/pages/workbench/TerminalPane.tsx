@@ -33,6 +33,7 @@ import {
   withCtrl,
 } from './terminal-model.js';
 import { WorkspaceBanner } from './WorkspaceHelpers.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 /** Run events that change which run terminals exist or accept input (task 490). */
 const RUN_STATE_EVENTS = new Set(['run.started', 'run.takeover', 'run.released', 'run.ended', 'run.idle']);
@@ -145,7 +146,7 @@ export function TerminalPane({ project }: { project: Project }) {
       <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1fr)_280px]">
         <section className="flex min-w-0 flex-col" aria-label="Terminals">
           <div className="flex min-w-0 items-end gap-1 overflow-x-auto" role="tablist" aria-label="Terminal sessions">
-            {list.map((t) => (
+            {list.map((t, i) => (
               <span
                 key={t.id}
                 className={`inline-flex h-8 max-w-[240px] min-w-[112px] flex-1 basis-0 max-md:min-w-[140px] items-center gap-1.5 rounded-t-md border border-b-0 pr-1 pl-2.5 text-[12px] max-md:h-10 ${
@@ -156,6 +157,7 @@ export function TerminalPane({ project }: { project: Project }) {
                   type="button"
                   role="tab"
                   aria-selected={t === current}
+                  tabIndex={rovingTabIndex(list, i, (x) => x === current)}
                   onClick={() => setChosen(t.id)}
                   className="inline-flex min-w-0 flex-1 items-center gap-1.5"
                   title={`${tabLabel(t)} — ${t.container}`}

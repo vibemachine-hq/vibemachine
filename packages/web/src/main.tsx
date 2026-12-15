@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
 import { startPwa } from './lib/pwa.js';
+import { installAriaKeys } from './ui/ariaKeys.js';
 import { applyTheme, storedTheme } from './lib/theme.js';
 // Self-hosted fonts (decision 62, OFL-1.1, THIRD_PARTY.md): woff2 subsets bundled by Vite, no external requests.
 import '@fontsource-variable/inter';
@@ -9,6 +10,8 @@ import '@fontsource-variable/jetbrains-mono';
 import './styles.css';
 
 applyTheme(storedTheme());
+// Arrow keys in menus, radio groups and tab lists on every page (VM-2053).
+installAriaKeys(document);
 // Service worker + install prompt (task 85); not in the dev server, whose modules must never be cached.
 if (import.meta.env.PROD) startPwa();
 const root = document.getElementById('root');

@@ -56,6 +56,7 @@ import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } fro
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
+import { rovingTabIndex } from '../ui/ariaKeys.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -355,13 +356,14 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
         </button>
         {sheet ? (
           <Sheet title="View" label="View" onClose={() => setSheet(false)}>
-            <div role="radiogroup" aria-label="View">
-              {views.map((v) => (
+            <div role="radiogroup" aria-label="View" data-arrows="focus">
+              {views.map((v, i) => (
                 <button
                   key={v}
                   type="button"
                   role="radio"
                   aria-checked={v === view}
+                  tabIndex={rovingTabIndex(views, i, (x) => x === view)}
                   onClick={() => {
                     setSheet(false);
                     pick(v);

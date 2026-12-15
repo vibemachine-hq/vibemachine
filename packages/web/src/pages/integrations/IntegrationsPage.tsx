@@ -87,6 +87,7 @@ import {
   cardHealthError,
   sentence,
 } from './model.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
 export const PROVIDERS_KEY = ['integrations', 'providers'] as const;
@@ -836,12 +837,13 @@ export function IntegrationDialog({
             <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
               <legend className="mb-1">Sign-in</legend>
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Sign-in">
-                {choice!.auth.map((m) => (
+                {choice!.auth.map((m, i, all) => (
                   <button
                     key={m}
                     type="button"
                     role="radio"
                     aria-checked={method === m}
+                    tabIndex={rovingTabIndex(all, i, (x) => x === method)}
                     onClick={() => setMethod(m)}
                     className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
                       method === m ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'
@@ -996,12 +998,13 @@ export function IntegrationDialog({
             <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
               <legend className="mb-1">Changes (pushes, issues, pull requests)</legend>
               <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Changes">
-                {INTEGRATION_EVENT_MODES.map((m) => (
+                {INTEGRATION_EVENT_MODES.map((m, i) => (
                   <button
                     key={m}
                     type="button"
                     role="radio"
                     aria-checked={eventMode === m}
+                    tabIndex={rovingTabIndex(INTEGRATION_EVENT_MODES, i, (x) => x === eventMode)}
                     onClick={() => setEventMode(m)}
                     className={`h-9 rounded-md border px-3 text-[13px] max-md:h-11 ${
                       eventMode === m

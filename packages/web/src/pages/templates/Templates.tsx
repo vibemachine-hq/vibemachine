@@ -12,6 +12,7 @@ import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export const TEMPLATES_KEY = ['templates', 'list'] as const;
 export const DEFAULT_TEMPLATE_NAME: string = DEFAULT_TEMPLATE;
@@ -109,7 +110,7 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
             aria-labelledby="template-picker-label"
             className="grid grid-cols-3 gap-2 p-0.5 max-sm:grid-cols-2 sm:max-h-[262px] sm:overflow-y-auto"
           >
-            {list.map((t) => {
+            {list.map((t, i) => {
               const on = t.name === value;
               return (
                 <button
@@ -117,6 +118,7 @@ export function TemplatePicker({ value, onChange }: { value: string; onChange: (
                   type="button"
                   role="radio"
                   aria-checked={on}
+                  tabIndex={rovingTabIndex(list, i, (x) => x.name === value)}
                   title={`${t.name}: ${t.description}`}
                   onClick={() => onChange(t.name)}
                   className={`flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s2 px-2.5 py-2 text-left hover:bg-s3 ${on ? 'border-ac ring-1 ring-ac' : 'border-bd'}`}

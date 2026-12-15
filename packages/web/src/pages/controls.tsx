@@ -5,6 +5,7 @@
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
+import { rovingTabIndexes } from '../ui/ariaKeys.js';
 
 /** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
 export function Tag({
@@ -71,18 +72,24 @@ export function Segmented<T extends string>({
   /** Full width with equal segments on phones. */
   fill?: boolean;
 }) {
+  // One Tab stop; the arrow keys move between the options (ui/ariaKeys.ts, VM-2053).
+  const stops = rovingTabIndexes(
+    options.map((o) => o === value),
+    options.map((o) => !disabled && unavailable?.[o] === undefined),
+  );
   return (
     <div
       role="radiogroup"
       aria-label={label}
       className={`inline-flex w-fit max-w-full rounded-md border border-bd bg-s2 p-0.5 max-md:p-px ${fill ? 'max-md:flex max-md:w-full' : ''}`}
     >
-      {options.map((o) => (
+      {options.map((o, i) => (
         <button
           key={o}
           type="button"
           role="radio"
           aria-checked={o === value}
+          tabIndex={stops[i]}
           disabled={disabled || unavailable?.[o] !== undefined}
           title={unavailable?.[o]}
           onClick={() => o !== value && onChange(o)}

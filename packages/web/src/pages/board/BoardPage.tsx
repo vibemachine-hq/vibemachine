@@ -137,6 +137,7 @@ import {
 } from './model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { useSimple } from '../../ui/uiMode.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -1048,13 +1049,14 @@ function ViewSheetButton({
       </button>
       {open ? (
         <Sheet title="View" label="View" onClose={() => setOpen(false)}>
-          <div role="radiogroup" aria-label="View">
-            {views.map((v) => (
+          <div role="radiogroup" aria-label="View" data-arrows="focus">
+            {views.map((v, i) => (
               <button
                 key={v}
                 type="button"
                 role="radio"
                 aria-checked={v === view}
+                tabIndex={rovingTabIndex(views, i, (x) => x === view)}
                 onClick={() => {
                   setOpen(false);
                   set('view', v === 'kanban' ? null : v);
@@ -1302,12 +1304,13 @@ function Kanban({
         // padding) while the cards scroll.
         className="flex shrink-0 gap-0.5 overflow-x-auto rounded-md border border-bd bg-s2 p-0.5 max-md:sticky max-md:border-0 max-md:p-0 max-md:-top-3 max-md:z-10 md:hidden"
       >
-        {views.map((v) => (
+        {views.map((v, i) => (
           <button
             key={v.column.id}
             type="button"
             role="tab"
             aria-selected={v.column.id === (inView ?? active)}
+            tabIndex={rovingTabIndex(views, i, (x) => x.column.id === (inView ?? active))}
             onClick={() => {
               setChosen(v.column.id);
               if (v.column.target === 'done' && phoneDone === 'folded') setPhoneDone('latest');

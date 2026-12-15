@@ -29,6 +29,7 @@ import { allowedText, gitRemoteCredentials } from '../integrations/model.js';
 import { PermissionsList } from '../integrations/PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
 
@@ -535,12 +536,13 @@ function ProviderDialog({
           <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
             <legend className="mb-1">Kind</legend>
             <div className="flex gap-1.5" role="radiogroup" aria-label="Kind">
-              {(Object.keys(ADD_KINDS) as AddedKind[]).map((k) => (
+              {(Object.keys(ADD_KINDS) as AddedKind[]).map((k, i, all) => (
                 <button
                   key={k}
                   type="button"
                   role="radio"
                   aria-checked={kind === k}
+                  tabIndex={rovingTabIndex(all, i, (x) => x === kind)}
                   onClick={() => pickKind(k)}
                   className={`h-9 flex-1 rounded-md border px-3 text-[13px] max-md:h-11 ${
                     kind === k ? 'border-ac bg-s2 font-[650] text-tx' : 'border-bd bg-s1 text-tx2 hover:border-tx3'

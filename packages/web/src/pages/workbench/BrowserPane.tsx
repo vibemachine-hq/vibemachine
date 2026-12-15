@@ -30,6 +30,7 @@ import {
   type CdpTarget,
   type FrameMetadata,
 } from './cdp.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 export const browsersKey = (projectId: string) => ['browsers', 'project', projectId] as const;
 
@@ -395,7 +396,7 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
           role="tablist"
           aria-label="Browser tabs"
         >
-          {targets.map((t) => (
+          {targets.map((t, i) => (
             <span
               key={t.id}
               className={`inline-flex h-8 max-w-[220px] min-w-0 shrink-0 items-center gap-1.5 rounded-t-md px-2.5 text-[12px] ${
@@ -406,6 +407,7 @@ function BrowserFrame({ project, session }: { project: Project; session: Browser
                 type="button"
                 role="tab"
                 aria-selected={t.id === targetId}
+                tabIndex={rovingTabIndex(targets, i, (x) => x.id === targetId)}
                 onClick={() => selectTab(t.id)}
                 className="min-w-0 truncate text-left"
                 title={t.url}

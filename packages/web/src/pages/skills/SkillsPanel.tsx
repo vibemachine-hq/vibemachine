@@ -33,6 +33,7 @@ import {
   type SkillMode,
   type SkillRow,
 } from './model.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 type KindFilter = 'all' | SkillKind;
 const FILTERS: { key: KindFilter; label: string }[] = [
@@ -423,12 +424,13 @@ function SkillEditor({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-1 px-3.5 pt-2" role="tablist" aria-label="Skill files">
-        {['SKILL.md', ...fileNames].map((f) => (
+        {['SKILL.md', ...fileNames].map((f, i, all) => (
           <span key={f} className="inline-flex items-center">
             <button
               type="button"
               role="tab"
               aria-selected={tab === f}
+              tabIndex={rovingTabIndex(all, i, (x) => x === tab)}
               onClick={() => setTab(f)}
               className={`inline-flex h-6 items-center rounded-full px-2.5 font-mono text-[11px] max-md:h-9 ${
                 tab === f ? 'bg-s3 font-semibold text-tx' : 'text-tx3 hover:bg-s2'

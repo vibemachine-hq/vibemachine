@@ -46,6 +46,7 @@ import {
 import { useLiveSearchParams } from '../../ui/searchParams.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Sheet, SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON } from '../../ui/Sheet.js';
+import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -158,13 +159,14 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
       {phone && more ? (
         <Sheet title="Milestones" label="Sort and graph" onClose={() => setMore(false)}>
           <p className={SHEET_LABEL}>Sort</p>
-          <div role="radiogroup" aria-label="Sort milestones">
-            {(['order', 'progress', 'due'] as const).map((v) => (
+          <div role="radiogroup" aria-label="Sort milestones" data-arrows="focus">
+            {(['order', 'progress', 'due'] as const).map((v, i, all) => (
               <button
                 key={v}
                 type="button"
                 role="radio"
                 aria-checked={sort === v && !graph}
+                tabIndex={rovingTabIndex(all, i, (x) => sort === x && !graph)}
                 onClick={() => {
                   setMore(false);
                   setParams(
