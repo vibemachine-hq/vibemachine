@@ -1381,7 +1381,7 @@ reserve: { cpus: 0, memory_mb: <adaptive>, disk_gb: 20 }         # used to compu
   end step warns (task VM-313).
   **Automatic retry after an OOM kill** (task VM-322, owner 2026-12-01; config `resources.oom_retry` `on` (default) |
   `off`, project override): a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once —
-  same mode, its first open task, handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
+  same mode, its first open task (not one it merged on review: that stays test work, VM-2022), handoff kept — with `ceil(limit × 1.5)` MB, capped at the per-run max of the node it
   goes to: the same node when its per-run max is above the old limit and its free allocatable memory (allocatable −
   requests of its queued/starting/running runs) covers the new limit, else the first other ready node that fits (by
   name). The retry stamps `resources.limit_source: oom_retry` and `oom_retry_of`; the project setting is not changed.

@@ -3873,9 +3873,17 @@ export class RunService {
   private async startOomRetry(run: Run, plan: Extract<OomRetryPlan, { retry: true }>): Promise<Run | null> {
     try {
       const project = this.projectOf(run);
+      // The task it was killed on (VM-2022): not one it finished and merged on review (VM-1603/1605), which stays test
+      // work (release and salvage skip those too, VM-1789). Its in-progress task is back in ready by now.
       const open = claimIds(run)
         .map((id) => this.opts.repos.tasks.get(id))
-        .find((t) => t && t.status !== 'done' && t.status !== 'cancelled');
+        .find(
+          (t) =>
+            t &&
+            t.status !== 'done' &&
+            t.status !== 'cancelled' &&
+            !Object.values(t.merged ?? {}).some((m) => m?.run_id === run.id),
+        );
       const retry = await this.start(
         project,
         {
