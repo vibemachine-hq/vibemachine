@@ -182,9 +182,9 @@ describe('usage CSV and chart windows (VM-1012)', () => {
 
 describe('UsagePage', () => {
   const project = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
-  function render(path: string) {
+  function render(path: string, { withReport = true, listed = true } = {}) {
     const c = new QueryClient();
-    c.setQueryData(PROJECTS_KEY, [project]);
+    if (listed) c.setQueryData(PROJECTS_KEY, [project]);
     const now = Date.now();
     const period = periodOf(new URLSearchParams(path.split('?')[1] ?? ''), now);
     const since = period.since;
@@ -216,7 +216,7 @@ describe('UsagePage', () => {
       series: [usagePoint(new Date(now - 86_400_000).toISOString(), 12.5, 2_000_000)],
       totals: { ...usagePoint('', 12.5, 2_000_000), unpriced: 2 } as never,
     };
-    c.setQueryData(['usage', 'page', chartStart(period, now), null, 'day', null, false], report);
+    if (withReport) c.setQueryData(['usage', 'page', chartStart(period, now), null, 'day', null, false], report);
     c.setQueryData(
       ['runs', 'usage-page', since, null, null],
       [
@@ -262,6 +262,23 @@ describe('UsagePage', () => {
     expect(html).toContain('Runs of the range by their whole cost, also what they spent outside it.');
     expect(html).toContain('href="/projects/shop/runs/01RUN000000000000000000001"');
     expect(html).not.toContain('undefined');
+  });
+
+  it('a slug that is no project: one note, no tiles, chart or sections; the list loading: one line (VM-2085)', () => {
+    const gone = render('/usage?project=gone');
+    expect(gone).toContain('No project “gone”: nothing matches this filter.');
+    expect(gone).not.toContain('data-testid="usage-kpis"');
+    expect(gone).not.toContain('Cost per');
+    expect(gone).not.toContain('Project not found');
+    const loading = render('/usage?project=shop', { listed: false });
+    expect(loading).toContain('Loading…');
+    expect(loading).not.toContain('data-testid="usage-kpis"');
+    expect(render('/usage?project=shop')).toContain('data-testid="usage-kpis"');
+  });
+
+  it("the chart names the period's bucket before its report is there (VM-2085)", () => {
+    expect(render('/usage', { withReport: false })).toContain('Cost per day · 7 days');
+    expect(render('/usage?range=24h', { withReport: false })).toContain('Cost per hour');
   });
 });
 

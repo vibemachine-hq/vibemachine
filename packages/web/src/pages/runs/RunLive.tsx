@@ -166,6 +166,7 @@ function LiveBody({
             boxed
             loading={snap.loading}
             error={snap.error ? errorMessage(snap.error) : null}
+            onRetry={() => void snap.retry()}
           />
           {steer}
         </div>
