@@ -27,6 +27,27 @@ describe('first-run checklist mirrors the wizard (VM-1657, VM-1750)', () => {
   });
 });
 
+describe('a failed read is unknown, never undone (VM-2086)', () => {
+  const all = { accounts: 1, project: { name: 'A' }, tasks: 1, running: false, firstRun: false };
+  it('accounts failed: the account step is unknown, the others keep their state', () => {
+    const steps = checklistSteps({ ...all, accounts: null, failed: 'Permission denied.' });
+    expect(steps[1]).toMatchObject({ key: 'account', done: false, unknown: true });
+    expect(steps[1]!.note).toBe('Could not check: Permission denied.');
+    expect(steps.filter((s) => s.done).map((s) => s.key)).toEqual(['setup', 'project', 'task']);
+    expect(progressText(steps)).toBe('3 of 5 done · 1 unknown');
+  });
+  it('projects failed: project, task and run are unknown', () => {
+    const steps = checklistSteps({ ...all, project: undefined });
+    expect(steps.filter((s) => s.unknown).map((s) => s.key)).toEqual(['project', 'task', 'run']);
+    expect(steps[2]!.note).toBe('Could not check: the read failed');
+  });
+  it('tasks or runs failed: their steps are unknown', () => {
+    expect(checklistSteps({ ...all, tasks: null })[3]!.unknown).toBe(true);
+    expect(checklistSteps({ ...all, firstRun: null })[4]!.unknown).toBe(true);
+    expect(checklistSteps(all).some((s) => s.unknown)).toBe(false);
+  });
+});
+
 describe('only confirmed logins count (VM-1855)', () => {
   const a = (over: Partial<Account>) =>
     ({ secret: null, state: 'ok', nodes: [], node_states: {}, ...over }) as unknown as Account;

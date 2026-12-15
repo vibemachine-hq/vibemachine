@@ -27,8 +27,8 @@ export interface NavItem {
 }
 
 export type NavBadge = 'inbox' | 'needs';
-/** The counters the shell shows on its entries. */
-export type NavCounts = Partial<Record<NavBadge, number | undefined>>;
+/** The counters the shell shows on its entries: `undefined` while loading, `null` when the read failed (VM-2086). */
+export type NavCounts = Partial<Record<NavBadge, number | null | undefined>>;
 
 /**
  * 'Needs me' (VM-1752: every open owner action in one queue) comes first, then the Controller (role
@@ -86,7 +86,9 @@ export function isActive(to: string, pathname: string): boolean {
 }
 
 /** Badge text: hidden at 0, capped at 99+. */
-export function badgeText(n: number | undefined): string | null {
+export function badgeText(n: number | null | undefined): string | null {
+  // A failed read (VM-2086) is a '?', never the same as nothing open.
+  if (n === null) return '?';
   if (!n) return null;
   return n > 99 ? '99+' : String(n);
 }

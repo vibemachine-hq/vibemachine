@@ -204,6 +204,8 @@ describe('shell (task 60)', () => {
     expect(defaultRail(1280)).toBe(false);
     expect(defaultRail(1024)).toBe(true);
     expect([badgeText(0), badgeText(undefined), badgeText(7), badgeText(250)]).toEqual([null, null, '7', '99+']);
+    // A failed read is a '?', not nothing (VM-2086).
+    expect(badgeText(null)).toBe('?');
     expect(titleOf('/projects/sync-music/board')).toBe('Projects');
     expect(titleOf('/controller')).toBe('Controller');
     expect(titleOf('/zzz')).toBe('Not found');

@@ -42,9 +42,21 @@ export function navClass(active: boolean, rail: boolean): string {
   ].join(' ');
 }
 
-export function Badge({ n, small = false }: { n: number | undefined; small?: boolean }) {
+export function Badge({ n, small = false }: { n: number | null | undefined; small?: boolean }) {
   const text = badgeText(n);
   if (!text) return null;
+  if (n === null) {
+    // The count did not load (VM-2086): a muted '?', so "nothing open" is not claimed.
+    return (
+      <span
+        className={`rounded-full border border-bd font-mono font-bold text-tx3 ${small ? 'px-1 text-[10px] leading-[12px]' : 'px-1.5 text-[11px] leading-[16px]'}`}
+        aria-label="count unknown (could not load)"
+        title="Could not load the count"
+      >
+        ?
+      </span>
+    );
+  }
   return (
     <span
       className={`rounded-full bg-ac font-mono font-bold text-ac-tx ${small ? 'px-1 text-[10px] leading-[14px]' : 'px-1.5 text-[11px] leading-[18px]'}`}

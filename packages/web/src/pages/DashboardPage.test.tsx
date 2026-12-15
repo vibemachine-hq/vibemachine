@@ -281,6 +281,53 @@ describe('DashboardPage (task 61)', () => {
   });
 });
 
+describe('missing data is not a fact (VM-2086)', () => {
+  const failed = (c: QueryClient, key: readonly unknown[]) =>
+    c
+      .getQueryCache()
+      .build(c, { queryKey: key as unknown[] })
+      .setState({ status: 'error', error: new Error('Permission denied.'), fetchStatus: 'idle' });
+  const kpi = (html: string, label: string) => html.slice(html.indexOf(`>${label}</div>`)).slice(0, 400);
+
+  it('a failed inbox or runs read is a dash with "not loaded", and the status is unknown', () => {
+    const html = render((c) => {
+      // A failed query would be optimistically "pending" again on mount: keep it failed for the static render.
+      c.setDefaultOptions({ queries: { retryOnMount: false } });
+      failed(c, DASH_KEYS.inbox);
+      failed(c, DASH_KEYS.runs);
+      c.setQueryData(DASH_KEYS.nodes, []);
+    });
+    expect(kpi(html, 'Needs you')).toMatch(/font-semibold">–<\/div>/);
+    expect(kpi(html, 'Needs you')).toContain('not loaded: Permission denied.');
+    expect(kpi(html, 'Runs')).toMatch(/font-semibold">–<\/div>/);
+    expect(html).not.toContain('open inbox items');
+    expect(html).not.toContain('running · no node ready');
+    expect(html).toContain('Status unknown');
+    // The phone line: no "0 need you", no "0 running".
+    expect(html).not.toMatch(/>0<\/b> need you/);
+    expect(html).toMatch(/>–<\/b> need you/);
+    expect(html).toMatch(/>–<\/b> running/);
+  });
+
+  it('while loading: dashes and "loading…", no status strip either way', () => {
+    const html = render(() => {});
+    expect(kpi(html, 'Needs you')).toContain('loading…');
+    expect(kpi(html, 'Runs')).toContain('loading…');
+    expect(html).not.toContain('Status unknown');
+    expect(html).not.toMatch(/>0<\/b> need you/);
+  });
+
+  it('loaded: the numbers as before', () => {
+    const html = render((c) => {
+      c.setQueryData(DASH_KEYS.inbox, [item({ urgency: 'urgent' }), item({ id: 'I2' })]);
+      c.setQueryData(DASH_KEYS.runs, []);
+    });
+    expect(kpi(html, 'Needs you')).toMatch(/font-semibold">2<\/div>/);
+    expect(html).toMatch(/>2<\/b> need you/);
+    expect(html).not.toContain('not loaded');
+  });
+});
+
 describe('Live runs empty text (VM-409)', () => {
   const sched = (over: Partial<SchedulerStatus> = {}): SchedulerStatus =>
     ({ enabled: true, setting: 'on', locked_by: null, reason: null, projects: [], ...over }) as SchedulerStatus;
