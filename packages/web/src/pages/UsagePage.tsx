@@ -5,7 +5,7 @@
  * and the chart's split by account (VM-740, `GET /usage?group=account`) live in the URL.
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
-import type { Account, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
+import type { Account, Project, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
@@ -284,6 +284,98 @@ function useTasks(ids: readonly string[]): Map<string, Task> {
 /** Rows per breakdown table. */
 const ROWS = 15;
 
+// ── Project scope (VM-1989) ───────────────────────────────────────────────────────────────────────────────────────
+
+type ScopeState = 'all' | 'listed' | 'loading' | 'unlisted' | 'unknown';
+
+/**
+ * What the project filter of the URL is, against the project list: none (all), one of the list, the list still
+ * loading or failed (unlisted: the data is filtered, the selector cannot name it) or a slug the list lacks (unknown).
+ */
+export function projectScope(
+  project: string | null,
+  projects: readonly Pick<Project, 'slug' | 'name'>[] | undefined,
+  error: unknown,
+): ScopeState {
+  if (!project) return 'all';
+  if (projects?.some((p) => p.slug === project)) return 'listed';
+  if (projects) return 'unknown';
+  return error ? 'unlisted' : 'loading';
+}
+
+/** The project selector: the selected scope stays explicit when the list is missing or lacks it (VM-1989). */
+export function ProjectScope({
+  project,
+  projects,
+  error,
+  onChange,
+}: {
+  project: string | null;
+  projects: readonly Pick<Project, 'id' | 'slug' | 'name'>[] | undefined;
+  error: unknown;
+  onChange: (slug: string | null) => void;
+}) {
+  const state = projectScope(project, projects, error);
+  return (
+    <select
+      aria-label="Project"
+      value={project ?? ''}
+      onChange={(e) => onChange(e.target.value || null)}
+      className="h-8 w-[240px] max-w-full min-w-0 truncate rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:ml-auto"
+    >
+      <option value="">All projects</option>
+      {project && state !== 'listed' ? (
+        <option value={project}>{state === 'unknown' ? `${project} (not found)` : project}</option>
+      ) : null}
+      {(projects ?? []).map((p) => (
+        <option key={p.id} value={p.slug}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** Says why the selector cannot name the scope — the list failed, or the slug is not a project — with a way out. */
+export function ProjectScopeNote({
+  project,
+  projects,
+  error,
+  onClear,
+}: {
+  project: string | null;
+  projects: readonly Pick<Project, 'slug' | 'name'>[] | undefined;
+  error: unknown;
+  onClear: () => void;
+}) {
+  const state = projectScope(project, projects, error);
+  const message =
+    state === 'unknown'
+      ? `No project “${project}”: nothing matches this filter.`
+      : error
+        ? `Could not load the project list: ${errorMessage(error).replace(/[.\s]+$/, '')}.${project ? ` Showing usage of “${project}” only.` : ''}`
+        : null;
+  if (!message) return null;
+  return (
+    <p
+      role="alert"
+      data-testid="usage-project-note"
+      className="-mt-1 text-[12px] break-words"
+      style={{ color: toneVar(state === 'unknown' ? 'yellow' : 'red') }}
+    >
+      {message}
+      {project ? (
+        <>
+          {' '}
+          <button type="button" className="text-blue hover:underline max-md:py-2" onClick={onClear}>
+            Show all projects
+          </button>
+        </>
+      ) : null}
+    </p>
+  );
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function UsagePage() {
@@ -311,7 +403,7 @@ export function UsagePage() {
       },
       { replace: true },
     );
-  const projects = useProjects().data ?? [];
+  const projectList = useProjects();
   const totals = useStats('project', period, project);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;
   const prevTotals = useStats('project', prev, project);
@@ -361,23 +453,22 @@ export function UsagePage() {
             />
           </div>
         ) : null}
-        <select
-          aria-label="Project"
-          value={project ?? ''}
-          onChange={(e) => set('project', e.target.value || null)}
-          className="h-8 w-[240px] max-w-full min-w-0 truncate rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:ml-auto"
-        >
-          <option value="">All projects</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.slug}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <ProjectScope
+          project={project}
+          projects={projectList.data}
+          error={projectList.error}
+          onChange={(slug) => set('project', slug)}
+        />
       </div>
       <p className="-mt-1 text-[12px] text-tx3" data-testid="usage-period">
         {`${period.key === 'today' ? 'Today' : period.key === 'custom' ? period.label : `Last ${period.label}`} · changes compared with ${vs}`}
       </p>
+      <ProjectScopeNote
+        project={project}
+        projects={projectList.data}
+        error={projectList.error}
+        onClear={() => set('project', null)}
+      />
       {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
       <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
         <Kpi
