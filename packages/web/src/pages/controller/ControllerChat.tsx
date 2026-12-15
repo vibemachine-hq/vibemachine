@@ -47,7 +47,7 @@ import { OwnerEditProvider, type OwnerEdit } from '../../transcript/ownerEdit.js
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
-import { Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
@@ -812,7 +812,7 @@ export function ControllerChat({
             >
               The session stops. What it committed on its branch is merged into the base branch like a run's work
               (conflicts become merge tasks).
-              {doEnd.error ? <p className="mt-2 text-red">{errorMessage(doEnd.error)}</p> : null}
+              {doEnd.error ? <ErrorLine className="mt-2">{errorMessage(doEnd.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
           {confirmStop ? (
@@ -830,7 +830,7 @@ export function ControllerChat({
             >
               The session stops now, without a summary. Your next message starts a new session (Fresh context instead
               writes a summary first).
-              {doStop.error ? <p className="mt-2 text-red">{errorMessage(doStop.error)}</p> : null}
+              {doStop.error ? <ErrorLine className="mt-2">{errorMessage(doStop.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
           {confirmRefresh ? (
@@ -849,7 +849,7 @@ export function ControllerChat({
               This session ends. VibeMachine writes a summary — your last messages, open items and recent decisions —
               and your next message starts a fresh session that reads it. Use it when the conversation got long or off
               track.
-              {doRefresh.error ? <p className="mt-2 text-red">{errorMessage(doRefresh.error)}</p> : null}
+              {doRefresh.error ? <ErrorLine className="mt-2">{errorMessage(doRefresh.error)}</ErrorLine> : null}
             </Dialog>
           ) : null}
           {confirmActor ? <Confirmations actor={confirmActor} /> : null}
@@ -1421,7 +1421,7 @@ function CompactButton({
               className="resize-y rounded-md border border-bd bg-s2 px-2 py-1.5 text-[13px] text-tx"
             />
           </label>
-          {error ? <p className="text-[12px] text-red">{error}</p> : null}
+          {error ? <ErrorLine className="text-[12px]">{error}</ErrorLine> : null}
           <div className="flex justify-end">
             <Button kind="primary" type="submit" disabled={pending}>
               Compact

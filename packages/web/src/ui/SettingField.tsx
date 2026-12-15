@@ -48,7 +48,7 @@ import {
   type ConfigRow,
 } from './config.js';
 import { DanglingRefs, useDangling } from './dangling.js';
-import { Pill } from './kit.js';
+import { ErrorLine, Pill } from './kit.js';
 import { GlossaryText } from './Glossary.js';
 import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
@@ -1929,7 +1929,7 @@ export function SettingField({
           {`Overridden by the environment (${row.env_override.name}): ${showValue(row.env_override.value)} — the stored value has no effect.`}
         </p>
       ) : null}
-      {shownError ? <p className="text-[12px] text-red">{shownError}</p> : null}
+      {shownError ? <ErrorLine className="text-[12px]">{shownError}</ErrorLine> : null}
       {help ? (
         <section
           aria-label={`About ${meta.label}`}

@@ -877,7 +877,9 @@ function RunPermissions({ run }: { run: Run }) {
           {q.isPending ? (
             '…'
           ) : q.error ? (
-            <span className="text-red">{errorMessage(q.error)}</span>
+            <span role="alert" className="text-red">
+              {errorMessage(q.error)}
+            </span>
           ) : changed.length === 0 ? (
             'Shipped defaults'
           ) : (

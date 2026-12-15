@@ -23,7 +23,7 @@ import {
 import { Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../lib/api.js';
-import { Pill } from '../ui/kit.js';
+import { ErrorLine, Pill } from '../ui/kit.js';
 import { Button, Dialog, Segmented } from './controls.js';
 
 const INPUT =
@@ -217,7 +217,7 @@ export function NodeMountsPanel({ node: n }: { node: Node }) {
               ? `New runs on ${n.name} no longer get ${dialog.mount.source} at ${dialog.mount.target}. Running ones keep it until they end.`
               : `New runs on ${n.name} no longer get ${dialog.env.name}. Running ones keep it until they end.`}
           </p>
-          {change.error ? <p className="mt-2 text-[13px] text-red">{errorMessage(change.error)}</p> : null}
+          {change.error ? <ErrorLine className="mt-2 text-[13px]">{errorMessage(change.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -375,8 +375,8 @@ function MountDialog({
             onChange={(e) => setDescription(e.target.value)}
           />
         </label>
-        {problem ? <p className="text-[13px] break-words text-red">{problem}</p> : null}
-        {!problem && error ? <p className="text-[13px] break-words text-red">{errorMessage(error)}</p> : null}
+        {problem ? <ErrorLine className="text-[13px] break-words">{problem}</ErrorLine> : null}
+        {!problem && error ? <ErrorLine className="text-[13px] break-words">{errorMessage(error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -472,8 +472,8 @@ function EnvDialog({
           <p className="text-[12px] text-tx3">Visible to owners and controllers: use a vault secret for tokens.</p>
         )}
         <ScopeFields projects={projects} setProjects={setProjects} modes={modes} setModes={setModes} />
-        {problem ? <p className="text-[13px] break-words text-red">{problem}</p> : null}
-        {!problem && error ? <p className="text-[13px] break-words text-red">{errorMessage(error)}</p> : null}
+        {problem ? <ErrorLine className="text-[13px] break-words">{problem}</ErrorLine> : null}
+        {!problem && error ? <ErrorLine className="text-[13px] break-words">{errorMessage(error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

@@ -30,7 +30,7 @@ import {
   type ConfigChangeScope,
 } from './configChanges.js';
 import { ago, fullTime } from './format.js';
-import { Card, CardHeader, Pill } from './kit.js';
+import { Card, CardHeader, ErrorLine, Pill } from './kit.js';
 
 export interface ConfigChanges {
   changes: readonly ConfigChange[];
@@ -176,7 +176,7 @@ function RevertDialog({
           : `Sets it back to ${valueText(change.path, change.before)} (now ${valueText(change.path, change.after)}).`}{' '}
         The revert is saved as a new version; nothing is lost.
       </p>
-      {error ? <p className="mt-2 text-[12px] text-red">{error}</p> : null}
+      {error ? <ErrorLine className="mt-2 text-[12px]">{error}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -228,7 +228,7 @@ export function RecentChangesPanel() {
         }
       />
       {ctx.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(ctx.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(ctx.error)}</ErrorLine>
       ) : ctx.loading ? (
         <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
       ) : changes.length === 0 ? (

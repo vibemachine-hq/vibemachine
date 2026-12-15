@@ -15,6 +15,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 const FILLER = new Set([
   'a',
@@ -244,7 +245,7 @@ export function NewWorkshopDialog({ onClose }: { onClose: () => void }) {
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : create.error ? (
-          <p className="text-red">{errorMessage(create.error)}</p>
+          <ErrorLine>{errorMessage(create.error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

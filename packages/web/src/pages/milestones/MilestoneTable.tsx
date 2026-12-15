@@ -14,7 +14,7 @@ import { errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type PointerDrag } from '../../ui/dnd.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { actorLabel, ago } from '../../ui/format.js';
-import { Pill, StatusPill, toneVar } from '../../ui/kit.js';
+import { ErrorLine, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import {
@@ -519,7 +519,7 @@ export function CheckDialog({ m, onClose }: { m: MilestoneView; onClose: () => v
         onChange={(e) => setNote(e.target.value)}
         className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
       />
-      {save.error ? <p className="mt-2 text-red">{errorMessage(save.error)}</p> : null}
+      {save.error ? <ErrorLine className="mt-2">{errorMessage(save.error)}</ErrorLine> : null}
     </Dialog>
   );
 }

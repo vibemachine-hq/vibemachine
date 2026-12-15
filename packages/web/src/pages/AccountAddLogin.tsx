@@ -17,6 +17,7 @@ import { fullTime } from '../ui/format.js';
 import { countdown } from './AccountLogins.js';
 import { NoReadyNode, useHasReadyNode } from './NoReadyNode.js';
 import { Button } from './controls.js';
+import { ErrorLine } from '../ui/kit.js';
 
 /** Where the token goes: a new Claude subscription account or an existing Claude account (id or name). */
 export type SetupTarget = { create: NonNullable<SetupTokenFinish['create']> } | { account: string };
@@ -274,7 +275,7 @@ export function LoginProblemView({
 }) {
   return (
     <div role="alert" className="flex flex-col gap-2">
-      <p className="text-[12px] break-words text-red">{problem.message}</p>
+      <ErrorLine className="text-[12px] break-words">{problem.message}</ErrorLine>
       <div className="flex flex-wrap gap-2">
         {problem.restart ? <Button onClick={onRestart}>Start again</Button> : null}
         {problem.node ? (

@@ -114,7 +114,11 @@ function HeldRow({
           <span className="text-[12px] text-blue">{`Installing ${u.tool} ${u.latest} and smoke-testing it…`}</span>
         ) : null}
         {unavailable ? <span className="text-[12px] text-tx3">{unavailable}</span> : null}
-        {error ? <span className="text-[12px] text-red [overflow-wrap:anywhere]">{errorMessage(error)}</span> : null}
+        {error ? (
+          <span role="alert" className="text-[12px] text-red [overflow-wrap:anywhere]">
+            {errorMessage(error)}
+          </span>
+        ) : null}
       </div>
       <div className="flex shrink-0 gap-2 max-md:[&>*]:flex-1">
         <Button

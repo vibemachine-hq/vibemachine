@@ -1,6 +1,15 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { allowsFullAccess, CardHeader, RunPlacePills, RunStatusPill, statusTone } from './kit.js';
+import { ApiError } from '../lib/api.js';
+import {
+  allowsFullAccess,
+  CardHeader,
+  ErrorLine,
+  faultProps,
+  RunPlacePills,
+  RunStatusPill,
+  statusTone,
+} from './kit.js';
 
 describe('RunPlacePills (task 467)', () => {
   it('host and root badges; nothing for a container run as a user', () => {
@@ -55,5 +64,29 @@ describe('CardHeader wrap (VM-763, VM-1828)', () => {
     expect(html).toContain('flex-wrap');
     expect(html).toContain('max-w-full');
     expect(renderToString(<CardHeader title="T" right={<span>r</span>} />)).not.toContain('flex-wrap');
+  });
+});
+
+describe('ErrorLine and faultProps (VM-2103)', () => {
+  it('an error line is an alert, keeps its classes red and carries the id fields point at', () => {
+    const html = renderToString(
+      <ErrorLine id="e1" className="mt-2 text-[12px]" data-save-error>
+        Name: already taken
+      </ErrorLine>,
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain('id="e1"');
+    expect(html).toContain('class="mt-2 text-[12px] text-red"');
+    expect(html).toContain('data-save-error="true"');
+    expect(renderToString(<ErrorLine>x</ErrorLine>)).toBe('<p role="alert" class="text-red">x</p>');
+  });
+
+  it('only the field the refusal names is marked invalid', () => {
+    const refused = new ApiError(400, 'validation_failed', 'x', { field: 'title' });
+    expect(faultProps(refused, 'title', 'err')).toEqual({ 'aria-invalid': true, 'aria-describedby': 'err' });
+    expect(faultProps(refused, ['name', 'title'], 'err')).toEqual({ 'aria-invalid': true, 'aria-describedby': 'err' });
+    expect(faultProps(refused, 'key', 'err')).toEqual({});
+    expect(faultProps(new ApiError(500, 'internal', 'boom'), 'title', 'err')).toEqual({});
+    expect(faultProps(null, 'title', 'err')).toEqual({});
   });
 });

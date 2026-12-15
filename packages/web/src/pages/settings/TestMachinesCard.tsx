@@ -8,7 +8,7 @@ import { nodeSettingMeta, type ConfigDocument, type Node, type Project } from '@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { allowsTestMachines, Card, CardHeader, Pill } from '../../ui/kit.js';
+import { allowsTestMachines, Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 
 /** What a test machine is and what it may do (the SPEC wording, §17.43). */
@@ -93,7 +93,7 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
         <p className="text-red">{TEST_MACHINES_WARNING}</p>
         <p>{`On the node (Allow test machines): ${NODE_TEST_MACHINES_TEXT}`}</p>
         <p data-testid="test-machine-nodes-confirm">{nodesLine}</p>
-        {save.error ? <p className="text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine>{errorMessage(save.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   ) : null;
@@ -151,7 +151,9 @@ export function TestMachinesCard({ project, doc }: { project: Project; doc: Conf
         {nodesLine}
         {' Only you can change this; a controller’s change is refused.'}
       </div>
-      {save.error && !confirming ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+      {save.error && !confirming ? (
+        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(save.error)}</ErrorLine>
+      ) : null}
       {dialog}
     </Card>
   );

@@ -17,6 +17,7 @@ import { LOGIN_HELP, SetupTokenLogin } from './AccountAddLogin.js';
 import { CopyRow, DeviceLoginDialog } from './AccountLogins.js';
 import { Button, Dialog, Segmented } from './controls.js';
 import { useNodeList } from './NodesPage.js';
+import { ErrorLine } from '../ui/kit.js';
 
 export type Credential = 'secret' | 'node';
 
@@ -383,7 +384,7 @@ export function AddAccountDialog({ onClose, onCreated }: { onClose: () => void; 
             />
           </>
         ) : null}
-        {create.error ? <p className="text-[12px] text-red">{errorMessage(create.error)}</p> : null}
+        {create.error ? <ErrorLine className="text-[12px]">{errorMessage(create.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -400,9 +401,11 @@ function TestStep({ account, onClose }: { account: Account; onClose: () => void 
   });
   const r = test.data;
   let outcome: ReactNode = null;
-  if (test.error) outcome = <p className="text-[12px] text-red">{errorMessage(test.error)}</p>;
+  if (test.error) outcome = <ErrorLine className="text-[12px]">{errorMessage(test.error)}</ErrorLine>;
   else if (r?.status === 'failed')
-    outcome = <p className="text-[12px] text-red">{`The test call failed on ${r.node_name}: ${r.reason ?? ''}`}</p>;
+    outcome = (
+      <ErrorLine className="text-[12px]">{`The test call failed on ${r.node_name}: ${r.reason ?? ''}`}</ErrorLine>
+    );
   else if (r)
     outcome = (
       <p role="status" className="text-[12px] font-semibold text-green">
@@ -537,7 +540,7 @@ export function CredentialDialog({ account, onClose }: { account: Account; onClo
               </span>
             ) : null}
           </label>
-          {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+          {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
           <button type="submit" hidden />
         </form>
       )}

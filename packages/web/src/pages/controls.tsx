@@ -6,6 +6,7 @@ import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { isTopModal, useModal } from '../ui/useModal.js';
 import { rovingTabIndexes } from '../ui/ariaKeys.js';
+import { ErrorLine } from '../ui/kit.js';
 
 /** Mono 11 px on s3 — labels; taints in orange text. Optional remove button. */
 export function Tag({
@@ -356,7 +357,7 @@ export function TagListEditor({
           Add
         </Button>
       </form>
-      {error ? <p className="mt-1 text-[12px] text-red">{error}</p> : null}
+      {error ? <ErrorLine className="mt-1 text-[12px]">{error}</ErrorLine> : null}
     </div>
   );
 }

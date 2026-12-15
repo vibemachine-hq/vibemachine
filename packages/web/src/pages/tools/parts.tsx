@@ -8,7 +8,7 @@ import { Check, ChevronDown, Plus, Search, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
-import { Card, CardHeader, Pill, toneVar } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Pill, toneVar } from '../../ui/kit.js';
 import { Button, INPUT } from '../controls.js';
 import { NODES_KEYS } from '../NodesPage.js';
 import {
@@ -253,7 +253,7 @@ export function ToolRequests({ project }: { project: Project | null }) {
           </div>
         );
       })}
-      {answer.error ? <p className="text-[12px] text-red">{errorMessage(answer.error)}</p> : null}
+      {answer.error ? <ErrorLine className="text-[12px]">{errorMessage(answer.error)}</ErrorLine> : null}
     </section>
   );
 }
@@ -403,10 +403,10 @@ export function NixSearch({
               : 'Type a package name or what it does. A package that is not in the catalog is listed as nix:<attr>.'}
           </p>
         ) : res.error ? (
-          <p className="flex flex-wrap items-center gap-2 text-[13px] text-red">
+          <ErrorLine className="flex flex-wrap items-center gap-2 text-[13px]">
             {errorMessage(res.error)}
             <Button onClick={() => void res.refetch()}>Retry</Button>
-          </p>
+          </ErrorLine>
         ) : !res.data ? (
           <p className="flex flex-wrap items-center gap-2 text-[13px] text-tx3">
             {building ? (
@@ -478,7 +478,7 @@ export function NixSearch({
             })}
           </ul>
         )}
-        {change.error ? <p className="pt-2 text-[12px] text-red">{errorMessage(change.error)}</p> : null}
+        {change.error ? <ErrorLine className="pt-2 text-[12px]">{errorMessage(change.error)}</ErrorLine> : null}
       </div>
     </Card>
   );

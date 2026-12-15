@@ -8,12 +8,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run, Runbook, RunbookInput, RunbookTrigger, Schedule } from '@vibem/shared';
 import { TEXT_LIMITS } from '@vibem/shared';
 import { BookOpen, Play, Plus, X } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { LoadError, Note, Pill } from '../../ui/kit.js';
+import { ErrorLine, faultProps, LoadError, Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -234,7 +234,7 @@ function RunbookRow({
             ? `Its ${schedules.length} schedule${schedules.length > 1 ? 's' : ''} will fail until you delete or change them. `
             : ''}
           Past chats and their summaries stay.
-          {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine className="mt-2">{errorMessage(remove.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </AutomationRow>
@@ -318,7 +318,7 @@ export function RunbookRunNow({
         </Button>
       )}
       {run.error && !running && !row ? (
-        <p className="basis-full text-[12px] text-red">{errorMessage(run.error)}</p>
+        <ErrorLine className="basis-full text-[12px]">{errorMessage(run.error)}</ErrorLine>
       ) : null}
       {running ? (
         <RunDialog
@@ -354,7 +354,11 @@ export function RunbookPolicy({ project, runbook: rb }: { project: Project; runb
         disabled={policy.isPending}
         onChange={(p) => policy.mutate(p)}
       />
-      {policy.error ? <span className="text-[12px] text-red">{errorMessage(policy.error)}</span> : null}
+      {policy.error ? (
+        <span role="alert" className="text-[12px] text-red">
+          {errorMessage(policy.error)}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -414,7 +418,7 @@ function RunDialog({
         {missing.length ? (
           <p className="text-yellow">{`Fill ${missing.join(', ')}.`}</p>
         ) : error ? (
-          <p className="text-red">{errorMessage(error)}</p>
+          <ErrorLine>{errorMessage(error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>
@@ -475,6 +479,7 @@ function RunbookDialog({
   const [expect, setExpect] = useState(runbook?.expected_result ?? '');
   const [device, setDevice] = useState(runbook?.trigger?.device ?? '');
   const problem = runbookFormProblem(name, steps, rows) ?? runbookTriggerProblem(device, rows);
+  const errId = `${useId()}-err`;
   const save = useMutation({
     mutationFn: async () => {
       const body = {
@@ -529,6 +534,7 @@ function RunbookDialog({
           Name
           <input
             value={name}
+            {...faultProps(save.error, 'name', errId)}
             maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Re-apply debloat"
@@ -541,6 +547,7 @@ function RunbookDialog({
           </span>
           <textarea
             value={steps}
+            {...faultProps(save.error, 'prompt', errId)}
             rows={5}
             onChange={(e) => setSteps(e.target.value)}
             placeholder={'Connect to the TV at {{ip}} with adb.\nUninstall the packages in debloat.txt.\nReboot.'}
@@ -594,12 +601,19 @@ function RunbookDialog({
         </fieldset>
         <label className="flex flex-col gap-1">
           Needs (tools, comma-separated)
-          <input value={needs} onChange={(e) => setNeeds(e.target.value)} placeholder="adb" className={INPUT} />
+          <input
+            value={needs}
+            {...faultProps(save.error, 'requires', errId)}
+            onChange={(e) => setNeeds(e.target.value)}
+            placeholder="adb"
+            className={INPUT}
+          />
         </label>
         <label className="flex flex-col gap-1">
           Expected result
           <input
             value={expect}
+            {...faultProps(save.error, 'expected_result', errId)}
             maxLength={4000}
             onChange={(e) => setExpect(e.target.value)}
             placeholder="No ad apps left after the reboot"
@@ -610,6 +624,7 @@ function RunbookDialog({
           Run when this device comes online (its label, name or vendor:product; empty = never)
           <input
             value={device}
+            {...faultProps(save.error, 'trigger', errId)}
             maxLength={100}
             onChange={(e) => setDevice(e.target.value)}
             placeholder="TCL TV"
@@ -624,7 +639,7 @@ function RunbookDialog({
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
-          <p className="text-red">{errorMessage(save.error)}</p>
+          <ErrorLine id={errId}>{errorMessage(save.error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

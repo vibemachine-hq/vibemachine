@@ -12,7 +12,7 @@ import { Settings2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useMe } from '../../auth/AuthGate.js';
 import { api, errorMessage } from '../../lib/api.js';
-import { Pill } from '../../ui/kit.js';
+import { ErrorLine, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 import {
   headerProblem,
@@ -89,7 +89,7 @@ export function McpForAgents({ entry: i }: { entry: Integration }) {
       <McpSummary view={view} on={on} entryName={entryName} credential={i.auth.method !== 'none'} />
       {!owner ? <p className="text-[11px] text-tx3">Only the owner changes it.</p> : null}
       {toggle.error ? (
-        <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(toggle.error)}</p>
+        <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{errorMessage(toggle.error)}</ErrorLine>
       ) : null}
       {dialog ? <McpDialog entry={i} view={view} enable={dialog.enable} onClose={() => setDialog(null)} /> : null}
     </section>
@@ -582,7 +582,7 @@ function McpDialog({
           </span>
         </label>
         {save.error ? (
-          <p className="text-[13px] [overflow-wrap:anywhere] text-red">{errorMessage(save.error)}</p>
+          <ErrorLine className="text-[13px] [overflow-wrap:anywhere]">{errorMessage(save.error)}</ErrorLine>
         ) : null}
         <button type="submit" hidden />
       </form>

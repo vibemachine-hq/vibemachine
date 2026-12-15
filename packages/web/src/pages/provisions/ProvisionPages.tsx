@@ -28,7 +28,7 @@ import { Composer } from '../../ui/Composer.js';
 import { useDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, type Tone } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { Button, Dialog } from '../controls.js';
 
@@ -331,7 +331,7 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
             </ul>
           ) : null}
           {undo ? (
-            <p className={done.uninstalled ? 'text-tx2' : 'text-red'}>
+            <p role={done.uninstalled ? 'status' : 'alert'} className={done.uninstalled ? 'text-tx2' : 'text-red'}>
               {done.uninstalled
                 ? 'The probe was uninstalled from the machine.'
                 : 'The probe could not be uninstalled: remove vibem-probe.service on the machine by hand.'}
@@ -368,7 +368,7 @@ function RemoveMachineDialog({ probe, onClose }: { probe: Probe; onClose: () => 
               className="h-10 rounded-md border border-bd bg-bg px-3 text-[13px] text-tx"
             />
           </label>
-          {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
         </div>
       )}
     </Dialog>

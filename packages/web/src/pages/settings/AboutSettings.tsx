@@ -12,7 +12,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useMe } from '../../auth/AuthGate.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, NodeStatePill, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, NodeStatePill, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
 import { MasterHistoryCard } from './MasterHistoryCard.js';
@@ -259,7 +259,7 @@ export function AboutSettings() {
       <Card>
         <CardHeader title="Nodes" right={<span className="font-mono">{list.length || ''}</span>} />
         {nodes.error ? (
-          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(nodes.error)}</p>
+          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(nodes.error)}</ErrorLine>
         ) : list.length === 0 ? (
           <p className="px-4 py-3 text-[13px] text-tx3">{nodes.data ? 'No nodes.' : 'Loading…'}</p>
         ) : (

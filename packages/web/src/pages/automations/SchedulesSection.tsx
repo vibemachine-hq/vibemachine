@@ -19,7 +19,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { LoadError, Note, StatusPill } from '../../ui/kit.js';
+import { ErrorLine, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { cronWeekdayNumbers } from '../../ui/SettingField.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
@@ -305,7 +305,7 @@ function ScheduleRow({
           }
         >
           The schedule stops firing. What it created stays.
-          {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine className="mt-2">{errorMessage(remove.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </AutomationRow>
@@ -544,7 +544,7 @@ function ScheduleDialog({
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
-          <p className="text-red">{errorMessage(save.error)}</p>
+          <ErrorLine>{errorMessage(save.error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

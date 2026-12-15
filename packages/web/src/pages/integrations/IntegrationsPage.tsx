@@ -28,7 +28,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, clock, fullTime } from '../../ui/format.js';
-import { Card, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { Card, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { SecretField } from '../../ui/SecretField.js';
@@ -425,7 +425,9 @@ function IntegrationCard({
         ) : null}
         <McpForAgents entry={i} />
         <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
-        {healthError ? <p className="text-[12px] [overflow-wrap:anywhere] text-red">{sentence(healthError)}</p> : null}
+        {healthError ? (
+          <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{sentence(healthError)}</ErrorLine>
+        ) : null}
         {resultText !== null ? (
           <p
             role="status"
@@ -434,7 +436,7 @@ function IntegrationCard({
             {sentence(resultText)}
           </p>
         ) : null}
-        {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
+        {toggle.error ? <ErrorLine className="text-[12px]">{errorMessage(toggle.error)}</ErrorLine> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
         {added && routedEvents.length === 0 ? <RouteHint /> : null}
         {needsIntegrationCard(i) ? (
@@ -547,7 +549,7 @@ function RemoveDialog({
           </span>
         </label>
       ) : null}
-      {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+      {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -1035,9 +1037,9 @@ export function IntegrationDialog({
           ) : null}
           <AllowedProjectsField projects={projects} allowed={allowed} onChange={setAllowed} />
           {saveRest ? (
-            <p data-save-error className="text-[13px] [overflow-wrap:anywhere] text-red">
+            <ErrorLine className="text-[13px] [overflow-wrap:anywhere]" data-save-error>
               {saveRest}
-            </p>
+            </ErrorLine>
           ) : null}
           <button type="submit" hidden />
         </form>

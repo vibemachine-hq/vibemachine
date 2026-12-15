@@ -24,7 +24,7 @@ import {
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
+import { Card, ErrorLine, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { GlossaryTerm } from '../../ui/Glossary.js';
 import { Button, Dialog } from '../controls.js';
 import { EMPTY_PROFILE, profileBody, type RunProfileForm } from '../../ui/runProfile.js';
@@ -874,7 +874,7 @@ export function CloseLaneDialog({ project, lane, onClose }: { project: Project; 
         <b className="text-tx">{lane.name}</b>: its {lane.progress.open} open task
         {lane.progress.open === 1 ? '' : 's'} go back to the main stream. A run already working in the lane finishes.
       </p>
-      {close.error ? <p className="mt-2 text-[12px] text-red">{errorMessage(close.error)}</p> : null}
+      {close.error ? <ErrorLine className="mt-2 text-[12px]">{errorMessage(close.error)}</ErrorLine> : null}
     </Dialog>
   );
 }

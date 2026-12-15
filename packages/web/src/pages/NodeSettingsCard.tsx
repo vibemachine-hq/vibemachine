@@ -24,7 +24,7 @@ import { Pencil, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { SettingsSubNav } from '../ui/ConfigEditor.js';
-import { Card, CardHeader } from '../ui/kit.js';
+import { Card, CardHeader, ErrorLine } from '../ui/kit.js';
 import { Button, Dialog, Segmented, TagListEditor, Toggle } from './controls.js';
 import { NodeMountsPanel } from './NodeMountsPanel.js';
 import { STICKY_SAVE_BAR } from '../ui/phoneBars.js';
@@ -328,7 +328,9 @@ export function NodeSettingsCard({
           built in, <b className="text-tx2">detected</b> = measured on the machine, <b className="text-tx2">node</b> =
           set here.
         </p>
-        {conflict && !editing && changed.length === 0 ? <p className="text-[12px] text-red">{conflict}</p> : null}
+        {conflict && !editing && changed.length === 0 ? (
+          <ErrorLine className="text-[12px]">{conflict}</ErrorLine>
+        ) : null}
         {shown.length === 0 ? (
           <p className="rounded-lg border border-bd bg-s1 px-4 py-3 text-[13px] text-tx3">
             No setting matches “{query.trim()}”.
@@ -472,7 +474,7 @@ export function NodeSettingsCard({
               </li>
             ))}
           </ul>
-          {patch.error ? <p className="mt-2 text-red">{errorMessage(patch.error)}</p> : null}
+          {patch.error ? <ErrorLine className="mt-2">{errorMessage(patch.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -830,7 +832,7 @@ function SettingDialog({
           Applies to {m.applies}.
         </p>
         {problem ? <p className="text-[13px] text-red">{problem}</p> : null}
-        {!problem && error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+        {!problem && error ? <ErrorLine className="text-[13px]">{errorMessage(error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

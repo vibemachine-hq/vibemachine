@@ -9,7 +9,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, PeakMemoryStats, Project, ProjectMemoryStats } from '@vibem/shared';
 import { MEMORY_SUGGESTION_MIN_RUNS } from '@vibem/shared';
 import { api, errorMessage } from '../../lib/api.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 
 const mbText = (v: number | null | undefined) =>
@@ -212,7 +212,7 @@ export function MemoryStatsCard({ project, doc }: { project: Project; doc: Confi
             ) : null}
           </div>
         ) : null}
-        {apply.error ? <p className="mt-2 text-[12px] text-red">{errorMessage(apply.error)}</p> : null}
+        {apply.error ? <ErrorLine className="mt-2 text-[12px]">{errorMessage(apply.error)}</ErrorLine> : null}
       </div>
     </Card>
   );

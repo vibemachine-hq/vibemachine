@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 
 export const AUTH_SESSIONS_KEY = ['auth', 'sessions'] as const;
@@ -135,7 +135,7 @@ function ChangePassword() {
           {mismatch ? <span className="text-red">The passwords do not match.</span> : null}
           <span>{`At least ${PASSWORD_MIN_LENGTH} characters, 12+ recommended. Other sessions are signed out after the change.`}</span>
         </p>
-        {change.error ? <p className="text-[12px] text-red">{errorMessage(change.error)}</p> : null}
+        {change.error ? <ErrorLine className="text-[12px]">{errorMessage(change.error)}</ErrorLine> : null}
         {done ? (
           <Note tone="green">
             {`Password changed${done.sessions_signed_out ? ` — ${done.sessions_signed_out} other session${done.sessions_signed_out === 1 ? '' : 's'} signed out` : ''}.`}
@@ -186,7 +186,7 @@ function Sessions() {
         }
       />
       {q.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : !q.data ? (
         <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
       ) : list.length === 0 ? (
@@ -259,7 +259,7 @@ function Sessions() {
         </table>
       )}
       {one.error || others.error ? (
-        <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(one.error ?? others.error)}</p>
+        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(one.error ?? others.error)}</ErrorLine>
       ) : null}
     </Card>
   );

@@ -10,7 +10,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT } from '../controls.js';
 import { rovingTabIndex } from '../../ui/ariaKeys.js';
 
@@ -351,7 +351,7 @@ function DeleteTemplateDialog({ template, onClose }: { template: ProjectTemplate
       }
     >
       <p>Projects already created from it keep everything they got. New projects can no longer start from it.</p>
-      {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+      {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -479,7 +479,7 @@ export function SaveAsTemplateDialog({
           Workspace files come from the workspace repo's merge branch. Machine settings (danger switches, full access,
           test machines) and MCP server definitions are not copied.
         </p>
-        {save.error ? <p className="text-red">{saveErrorMessage(save.error, name)}</p> : null}
+        {save.error ? <ErrorLine>{saveErrorMessage(save.error, name)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

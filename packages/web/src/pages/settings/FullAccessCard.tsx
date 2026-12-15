@@ -8,7 +8,7 @@ import { FULL_ACCESS_NOTE, type ConfigDocument, type Node, type Project } from '
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
-import { allowsFullAccess, Card, CardHeader, FullAccessPill } from '../../ui/kit.js';
+import { allowsFullAccess, Card, CardHeader, ErrorLine, FullAccessPill } from '../../ui/kit.js';
 import { Button, Dialog, Toggle } from '../controls.js';
 
 export const FULL_ACCESS_WARNING =
@@ -95,7 +95,9 @@ export function FullAccessCard({ project, doc }: { project: Project; doc: Config
         )}
         {' Only you can change this; every change and every such run is audited.'}
       </div>
-      {save.error && !confirming ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+      {save.error && !confirming ? (
+        <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(save.error)}</ErrorLine>
+      ) : null}
       {confirming ? (
         <Dialog
           title={`Full machine access for ${project.name}?`}
@@ -115,7 +117,7 @@ export function FullAccessCard({ project, doc }: { project: Project; doc: Config
           <div className="flex flex-col gap-2">
             <p className="text-red">{FULL_ACCESS_WARNING}</p>
             <p>{FULL_ACCESS_NOTE.docker}</p>
-            {save.error ? <p className="text-red">{errorMessage(save.error)}</p> : null}
+            {save.error ? <ErrorLine>{errorMessage(save.error)}</ErrorLine> : null}
           </div>
         </Dialog>
       ) : null}

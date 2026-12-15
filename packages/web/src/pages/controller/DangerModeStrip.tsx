@@ -49,7 +49,11 @@ export function DangerModeStrip() {
       >
         Stop now
       </button>
-      {stop.error ? <span className="w-full text-red">{errorMessage(stop.error)}</span> : null}
+      {stop.error ? (
+        <span role="alert" className="w-full text-red">
+          {errorMessage(stop.error)}
+        </span>
+      ) : null}
     </div>
   );
 }

@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { api, errorMessage, isNotFound } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
-import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
+import { EmptyState, ErrorLine, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
 import { indicatorBox, resetMainScroll, slideIndicator, useSwitchFade, type IndicatorBox } from '../ui/motion.js';
 import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
@@ -1122,7 +1122,7 @@ function PromoteButton({ project, onDone }: { project: Project; onDone: (p: Proj
             It becomes a product: milestones and the board drive it and the scheduler starts dev and test runs on its
             own. Files, chats, memory and runbooks stay. This cannot be undone.
           </p>
-          {promote.error ? <p className="mt-2 text-red">{errorMessage(promote.error)}</p> : null}
+          {promote.error ? <ErrorLine className="mt-2">{errorMessage(promote.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </>

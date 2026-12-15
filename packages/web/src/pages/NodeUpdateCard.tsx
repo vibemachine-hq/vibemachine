@@ -11,7 +11,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago } from '../ui/format.js';
-import { Card, CardHeader, Note, StatusPill, toneVar } from '../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, StatusPill, toneVar } from '../ui/kit.js';
 import { Button, Dialog } from './controls.js';
 
 type UpdateState = NonNullable<Node['update']>;
@@ -110,7 +110,7 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
             container)
           </span>
         </label>
-        {start.error ? <p className="break-words text-red">{errorMessage(start.error)}</p> : null}
+        {start.error ? <ErrorLine className="break-words">{errorMessage(start.error)}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -211,8 +211,8 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
               {Math.round(job.progress.percent)}% · {job.progress.message}
             </p>
           ) : null}
-          {job?.status === 'failed' && job.error ? <p className="break-words text-red">{job.error}</p> : null}
-          {q.error ? <p className="break-words text-red">{errorMessage(q.error)}</p> : null}
+          {job?.status === 'failed' && job.error ? <ErrorLine className="break-words">{job.error}</ErrorLine> : null}
+          {q.error ? <ErrorLine className="break-words">{errorMessage(q.error)}</ErrorLine> : null}
           {q.data?.lines.length ? (
             <pre
               className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-bd bg-bg p-2 font-mono text-[11px] leading-[1.45] text-tx2"

@@ -31,21 +31,22 @@ import { JoinTokensCard } from './JoinTokensCard.js';
 import { AddNodeDialog } from './provisions/AddNodeDialog.js';
 import { ProvisionDetail, ProvisionsCard } from './provisions/ProvisionPages.js';
 import {
+  allowsFullAccess,
   Card,
   CardHeader,
   EmptyState,
+  ErrorLine,
+  FullAccessPill,
   ModePill,
+  NodeStatePill,
   Note,
   Pill,
   ResourceMeter,
-  StaleMeters,
-  NodeStatePill,
-  allowsFullAccess,
-  FullAccessPill,
   RunStatusPill,
+  SCROLL_FADE,
+  StaleMeters,
   tempTone,
   toneVar,
-  SCROLL_FADE,
 } from '../ui/kit.js';
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
@@ -908,7 +909,11 @@ function MainProblemFix({ node: n }: { node: Node }) {
       <Button disabled={fix.isPending} label={`${p.fix.label} ${n.name}`} onClick={() => fix.mutate(p.fix!.action)}>
         {p.fix.label}
       </Button>
-      {fix.error ? <span className="text-[11.5px] text-red">{errorMessage(fix.error)}</span> : null}
+      {fix.error ? (
+        <span role="alert" className="text-[11.5px] text-red">
+          {errorMessage(fix.error)}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -948,7 +953,7 @@ function ProblemsCard({ node: n }: { node: Node }) {
           </li>
         ))}
       </ul>
-      {fix.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(fix.error)}</p> : null}
+      {fix.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(fix.error)}</ErrorLine> : null}
     </Card>
   );
 }
@@ -1248,7 +1253,9 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
         </div>
         <NodeFacts node={n} />
       </div>
-      {action.error && !confirm ? <p className="mt-2 text-[12px] text-red">{errorMessage(action.error)}</p> : null}
+      {action.error && !confirm ? (
+        <ErrorLine className="mt-2 text-[12px]">{errorMessage(action.error)}</ErrorLine>
+      ) : null}
       {nav}
       {confirm && (
         <Dialog
@@ -1276,7 +1283,7 @@ function NodeHeader({ node: n, nav }: { node: Node; nav?: ReactNode }) {
               one and end, instead of working until its time limit.
             </p>
           ) : null}
-          {action.error ? <p className="mt-2 text-red">{errorMessage(action.error)}</p> : null}
+          {action.error ? <ErrorLine className="mt-2">{errorMessage(action.error)}</ErrorLine> : null}
         </Dialog>
       )}
     </Card>
@@ -1509,7 +1516,7 @@ function RemoveNode({ node: n }: { node: Node }) {
                   className="h-8 rounded-md border border-bd bg-bg px-2.5 font-mono text-[13px] max-md:h-11"
                 />
               </label>
-              {remove.error ? <p className="text-red">{errorMessage(remove.error)}</p> : null}
+              {remove.error ? <ErrorLine>{errorMessage(remove.error)}</ErrorLine> : null}
             </div>
           )}
         </Dialog>
@@ -2400,7 +2407,7 @@ function RenameNode({ node }: { node: Node }) {
               Runs, logins, devices and placement keep the node. The machine may keep its old name in its own config: a
               re-join under it re-registers this node.
             </p>
-            {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+            {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
             <button type="submit" hidden />
           </form>
         </Dialog>

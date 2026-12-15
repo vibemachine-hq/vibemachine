@@ -12,7 +12,7 @@ import { Link, useSearchParams } from 'react-router';
 import { ApiError, api, errorField, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -168,7 +168,7 @@ function GitAccountLine({ project }: { project: Project }) {
               {`${live} run${live === 1 ? ' is' : 's are'} live and hold${live === 1 ? 's' : ''} tokens of this account: stop ${live === 1 ? 'it' : 'them'} or wait for the end first.`}
             </p>
           ) : null}
-          {reissue.error ? <p className="mt-2 text-red">{errorMessage(reissue.error)}</p> : null}
+          {reissue.error ? <ErrorLine className="mt-2">{errorMessage(reissue.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -318,7 +318,7 @@ export function ReposPage({ project }: { project: Project }) {
               </span>
             </label>
           ) : null}
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -512,7 +512,7 @@ function IntegrationField({ repo: r, project }: { repo: Repo; project: Project }
             ? `Runs open a pull request into ${r.merge_to}; you review and merge it on the provider.`
             : `Runs merge into ${r.merge_to} after the run.`}
       </p>
-      {error ? <p className="text-[12px] text-red sm:pl-[122px]">{error}</p> : null}
+      {error ? <ErrorLine className="text-[12px] sm:pl-[122px]">{error}</ErrorLine> : null}
     </div>
   );
 }
@@ -723,7 +723,7 @@ function RepoDialog({
             ) : null}
           </div>
         )}
-        {error && !shownAt ? <p className="text-red">{error}</p> : null}
+        {error && !shownAt ? <ErrorLine>{error}</ErrorLine> : null}
       </div>
     </Dialog>
   );
@@ -766,7 +766,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
             <Button onClick={() => setShow(true)}>Show key</Button>
           </div>
         ) : key.error ? (
-          <p className="text-[13px] text-red">{errorMessage(key.error)}</p>
+          <ErrorLine className="text-[13px]">{errorMessage(key.error)}</ErrorLine>
         ) : !key.data ? (
           <p className="text-[13px] text-tx3">Loading…</p>
         ) : (
@@ -810,7 +810,7 @@ function DeployKeyCard({ project, usesSsh }: { project: Project; usesSsh: boolea
           }
         >
           <p>The old key stops working at once; runs on ssh remotes fail until you add the new public key.</p>
-          {rotate.error ? <p className="mt-2 text-red">{errorMessage(rotate.error)}</p> : null}
+          {rotate.error ? <ErrorLine className="mt-2">{errorMessage(rotate.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>

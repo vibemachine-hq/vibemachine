@@ -31,7 +31,7 @@ import { ConfigSyncFact, ConfigSyncPanel, useConfigSync } from './ConfigSyncPane
 import { SaveAsTemplateCard } from '../templates/Templates.js';
 import { ExportProjectCard } from '../projects/ProjectArchive.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, StatusPill } from '../../ui/kit.js';
 import { ConfigLoadError } from './ConfigLoadError.js';
 import { Button, Dialog } from '../controls.js';
 import { ProjectMcp } from '../mcp/ProjectMcp.js';
@@ -512,7 +512,7 @@ function DangerZone({
           }
         >
           <p>No new runs start in an archived project. Running runs finish.</p>
-          {archive.error ? <p className="mt-2 text-red">{errorMessage(archive.error)}</p> : null}
+          {archive.error ? <ErrorLine className="mt-2">{errorMessage(archive.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>

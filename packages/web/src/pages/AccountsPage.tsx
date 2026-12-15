@@ -25,7 +25,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjectMap } from '../ui/projects.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 import { AddAccountDialog, CredentialDialog } from './AccountAdd.js';
@@ -1012,7 +1012,7 @@ function OnLimitCard({ doc, loading, error }: { doc: ConfigDocument | undefined;
             />
             {limits.on_limit && <span className="text-tx2">{POLICY_TEXT[limits.on_limit]}</span>}
           </div>
-          {patch.error ? <p className="text-[12px] text-red">{patchError(patch.error)}</p> : null}
+          {patch.error ? <ErrorLine className="text-[12px]">{patchError(patch.error)}</ErrorLine> : null}
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12px]">
             {/* The fallback is the other provider's cell of the model table (VM-1675): no per-mode list. */}
             <dt className="text-tx3">Fallback</dt>
@@ -1163,7 +1163,7 @@ function EditAccountDialog({ account, others, onClose }: { account: Account; oth
             same priority share the work, the one with the most headroom first.
           </span>
         </label>
-        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

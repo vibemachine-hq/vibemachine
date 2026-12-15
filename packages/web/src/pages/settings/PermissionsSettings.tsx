@@ -29,7 +29,7 @@ import { useMemo, useState } from 'react';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { fullTime, until as untilText } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
 
 type Layer = 'global' | 'project';
@@ -312,7 +312,11 @@ export function PermissionsSettings({
           <span className="min-w-0 flex-1 text-[13px]">
             {`${pending.size} unsaved permission change${pending.size === 1 ? '' : 's'}`}
           </span>
-          {blockingError ? <span className="w-full text-[12px] text-red">{errorMessage(blockingError)}</span> : null}
+          {blockingError ? (
+            <span role="alert" className="w-full text-[12px] text-red">
+              {errorMessage(blockingError)}
+            </span>
+          ) : null}
           <Button onClick={() => setPending(new Map())} disabled={save.isPending}>
             Discard
           </Button>
@@ -848,7 +852,7 @@ function DangerDialog({
           ))}
         </select>
       </label>
-      {error ? <p className="mt-2 text-red">{errorMessage(error)}</p> : null}
+      {error ? <ErrorLine className="mt-2">{errorMessage(error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -949,7 +953,7 @@ function PresetDialog({
           </label>
         </>
       ) : null}
-      {apply.error ? <p className="mt-2 text-red">{errorMessage(apply.error)}</p> : null}
+      {apply.error ? <ErrorLine className="mt-2">{errorMessage(apply.error)}</ErrorLine> : null}
     </Dialog>
   );
 }

@@ -10,7 +10,7 @@ import type { ActivityEvent, Automation, HistoryEntry, HistoryUndoResult, Milest
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
-import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
+import { Card, CardHeader, EmptyState, ErrorLine, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -430,7 +430,7 @@ function Versions({
         {latest.op === 'delete' ? (
           <p className="border-t border-bd px-3 py-2 text-[12px] text-tx3">Deleted — it cannot be reverted here.</p>
         ) : null}
-        {revert.error ? <p className="px-3 pb-2 text-[12px] text-red">{errorMessage(revert.error)}</p> : null}
+        {revert.error ? <ErrorLine className="px-3 pb-2 text-[12px]">{errorMessage(revert.error)}</ErrorLine> : null}
       </Card>
       {confirm && previous ? (
         <Dialog
@@ -565,7 +565,7 @@ function UndoCard() {
           Preview
         </Button>
       </div>
-      {run.error ? <p className="px-4 pb-3 text-[12px] text-red">{errorMessage(run.error)}</p> : null}
+      {run.error ? <ErrorLine className="px-4 pb-3 text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
       {plan ? (
         <div className="border-t border-bd">
           <p className="px-4 pt-3 pb-1.5 text-[13px] font-semibold">

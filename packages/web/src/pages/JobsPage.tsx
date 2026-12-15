@@ -14,7 +14,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime, until } from '../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
@@ -347,7 +347,11 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
           Retry
         </Button>
       ) : null}
-      {error ? <span className="basis-full text-[12px] text-red">{errorMessage(error)}</span> : null}
+      {error ? (
+        <span role="alert" className="basis-full text-[12px] text-red">
+          {errorMessage(error)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -577,7 +581,7 @@ function JobDrawer({
           )}
         </section>
         {cancel.error || retry.error ? (
-          <p className="text-[12px] text-red">{errorMessage(cancel.error ?? retry.error)}</p>
+          <ErrorLine className="text-[12px]">{errorMessage(cancel.error ?? retry.error)}</ErrorLine>
         ) : null}
       </div>
       <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-bd px-4 py-3">

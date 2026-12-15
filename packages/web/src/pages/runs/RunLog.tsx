@@ -304,7 +304,12 @@ export function errorLines(output: string): string {
  */
 export function FailedStep({ run, href }: { run: Pick<Run, 'id' | 'reason'>; href: string }) {
   const q = useRunLog(run.id);
-  if (q.error) return <span className="text-[12px] text-red">{errorMessage(q.error)}</span>;
+  if (q.error)
+    return (
+      <span role="alert" className="text-[12px] text-red">
+        {errorMessage(q.error)}
+      </span>
+    );
   if (!q.data) return <span className="text-[12px] text-tx3">Loading…</span>;
   const failed = [...q.data.items].reverse().find((e) => e.state === 'failed' && e.step !== 'end');
   const end = [...q.data.items].reverse().find((e) => e.step === 'end');

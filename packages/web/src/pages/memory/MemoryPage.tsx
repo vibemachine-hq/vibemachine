@@ -16,7 +16,7 @@ import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Chip, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Card, Chip, EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
@@ -618,7 +618,7 @@ function EntryView({
             Agents no longer see it. To record that a decision changed, <strong>Supersede</strong> it instead — the old
             entry stays as history.
           </p>
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>
@@ -715,7 +715,7 @@ function EditDialog({ memory: m, onClose }: { memory: Memory; onClose: () => voi
       }
     >
       <FormFields form={form} set={set} withKind={false} />
-      {save.error ? <p className="mt-2 text-red">{conflictText(save.error)}</p> : null}
+      {save.error ? <ErrorLine className="mt-2">{conflictText(save.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -793,7 +793,7 @@ function EntryDialog({
           }
         />
       ) : null}
-      {create.error ? <p className="mt-2 text-red">{errorMessage(create.error)}</p> : null}
+      {create.error ? <ErrorLine className="mt-2">{errorMessage(create.error)}</ErrorLine> : null}
     </Dialog>
   );
 }
@@ -963,7 +963,7 @@ function StateView({ project }: { project: Project }) {
                 Save
               </Button>
             </div>
-            {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+            {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
           </>
         ) : q.data.body.trim() ? (
           <Markdown text={q.data.body} className="text-[14px]" />
@@ -1024,7 +1024,7 @@ function useMemoryExport(project: Project): { run: () => void; pending: boolean;
           {explain && blocked ? (
             <p>{blocked}</p>
           ) : exp.error ? (
-            <p className="text-red">{errorMessage(exp.error)}</p>
+            <ErrorLine>{errorMessage(exp.error)}</ErrorLine>
           ) : result ? (
             <>
               <p>

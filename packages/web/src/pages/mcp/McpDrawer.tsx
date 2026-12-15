@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useModal } from '../../ui/useModal.js';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Note, Pill, toneVar } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill, toneVar } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { useNodesQuery } from '../../ui/nodeDown.js';
 import { Button, Dialog, INPUT, Segmented } from '../controls.js';
@@ -421,8 +421,8 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
               {noNode ? (
                 <p className="text-[12px] text-tx3">No node is connected: a check runs on a connected node.</p>
               ) : null}
-              {check.error ? <p className="text-[12px] text-red">{errorMessage(check.error)}</p> : null}
-              {install.error ? <p className="text-[12px] text-red">{errorMessage(install.error)}</p> : null}
+              {check.error ? <ErrorLine className="text-[12px]">{errorMessage(check.error)}</ErrorLine> : null}
+              {install.error ? <ErrorLine className="text-[12px]">{errorMessage(install.error)}</ErrorLine> : null}
               {checks.data?.checks.length ? (
                 <ul className="flex flex-col gap-2">
                   {checks.data.checks.map((c) => (
@@ -503,7 +503,7 @@ export function McpDrawer({ server, onClose }: { server: McpServer | null; onClo
               </span>
             </label>
           ) : null}
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </aside>

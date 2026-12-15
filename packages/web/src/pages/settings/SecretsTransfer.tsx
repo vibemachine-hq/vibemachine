@@ -9,6 +9,7 @@ import { Download, Upload } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 const field =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
@@ -138,7 +139,7 @@ function ExportSecretsDialog({ onClose }: { onClose: () => void }) {
               {problem ?? 'Ready.'}
             </span>
           </label>
-          {exp.error ? <p className="text-[12px] text-red">{errorMessage(exp.error)}</p> : null}
+          {exp.error ? <ErrorLine className="text-[12px]">{errorMessage(exp.error)}</ErrorLine> : null}
           <button type="submit" hidden />
         </form>
       )}
@@ -247,7 +248,7 @@ function ImportSecretsDialog({ onClose }: { onClose: () => void }) {
                 {file?.name ?? 'no file chosen'}
               </span>
             </span>
-            {fileError ? <p className="text-[12px] text-red [overflow-wrap:anywhere]">{fileError}</p> : null}
+            {fileError ? <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{fileError}</ErrorLine> : null}
             <label className="flex flex-col gap-1">
               <span className="text-[12px] text-tx3">Passphrase</span>
               <input
@@ -275,7 +276,7 @@ function ImportSecretsDialog({ onClose }: { onClose: () => void }) {
             </label>
           </>
         )}
-        {run.error ? <p className="text-[12px] text-red">{errorMessage(run.error)}</p> : null}
+        {run.error ? <ErrorLine className="text-[12px]">{errorMessage(run.error)}</ErrorLine> : null}
         {plan ? <ImportPlan plan={plan} /> : null}
         <button type="submit" hidden />
       </form>

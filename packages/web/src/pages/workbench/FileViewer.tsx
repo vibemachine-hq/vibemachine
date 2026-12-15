@@ -13,7 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { CodeLine, langOf } from '../../transcript/highlight.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { copyText } from '../../ui/clipboard.js';
-import { Card, Note, Pill } from '../../ui/kit.js';
+import { Card, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { plural } from '../../ui/format.js';
 import { Button, Segmented } from '../controls.js';
 import {
@@ -75,7 +75,7 @@ export function FileViewer({
     return (
       <Card>
         <ViewerHeader path={path} />
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(file.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(file.error)}</ErrorLine>
       </Card>
     );
   }
@@ -456,7 +456,7 @@ export function ImageCompare({
         }}
       >
         {p.error ? (
-          <p className="self-center text-[13px] text-red">{p.error}</p>
+          <ErrorLine className="self-center text-[13px]">{p.error}</ErrorLine>
         ) : p.src ? (
           <img
             src={p.src}

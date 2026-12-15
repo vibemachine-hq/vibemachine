@@ -2049,7 +2049,11 @@ function StalePill({ count, project, mutations }: { count: number; project: stri
           {clear.isPending ? 'Clearing…' : 'Clear'}
         </button>
       </span>
-      {clear.isError ? <span className="text-red">{errorMessage(clear.error)}</span> : null}
+      {clear.isError ? (
+        <span role="alert" className="text-red">
+          {errorMessage(clear.error)}
+        </span>
+      ) : null}
     </div>
   );
 }

@@ -13,7 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { ago, plural } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog, INPUT, Tag } from '../controls.js';
 import { configValue, stageValue } from '../settings/GeneralSettings.js';
 import { useNodeList } from '../NodesPage.js';
@@ -118,13 +118,13 @@ function MigrationBanner() {
             ))}
             {m.custom_added.length ? <p>{`New custom catalog entries: ${m.custom_added.join(', ')}.`}</p> : null}
             {lost.length ? (
-              <p className="text-red">
+              <ErrorLine>
                 {`A profile would lose packages (${lost.map((p) => `${p.node_name ?? 'cluster'}: ${p.lost.join(', ')}`).join('; ')}) — apply is refused.`}
-              </p>
+              </ErrorLine>
             ) : (
               <p className="text-green">No node loses a package.</p>
             )}
-            {apply.error ? <p className="text-red">{errorMessage(apply.error)}</p> : null}
+            {apply.error ? <ErrorLine>{errorMessage(apply.error)}</ErrorLine> : null}
           </div>
         </Dialog>
       ) : null}
@@ -185,7 +185,11 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
           <RefreshCw size={14} aria-hidden="true" className={preview.isPending ? 'animate-spin' : ''} />
           Update…
         </Button>
-        {preview.error ? <span className="text-[12px] text-red">{errorMessage(preview.error)}</span> : null}
+        {preview.error ? (
+          <span role="alert" className="text-[12px] text-red">
+            {errorMessage(preview.error)}
+          </span>
+        ) : null}
       </div>
       <div className="flex flex-wrap items-center gap-3 border-t border-bd px-4 py-2.5 text-[13px]">
         <span className="flex min-w-0 flex-col">
@@ -240,7 +244,7 @@ function RevisionCard({ current, channel }: { current: string | null; channel: s
               </ul>
             </div>
           )}
-          {move.error ? <p className="pt-2 text-red">{errorMessage(move.error)}</p> : null}
+          {move.error ? <ErrorLine className="pt-2">{errorMessage(move.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>
@@ -306,7 +310,9 @@ function StoresCard() {
       </p>
       {note ? <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">{note}</p> : null}
       {(sync.error ?? gc.error) ? (
-        <p className="border-b border-bd px-4 py-2 text-[12px] text-red">{errorMessage(sync.error ?? gc.error)}</p>
+        <ErrorLine className="border-b border-bd px-4 py-2 text-[12px]">
+          {errorMessage(sync.error ?? gc.error)}
+        </ErrorLine>
       ) : null}
       {overview.error ? (
         <Note tone="red">{errorMessage(overview.error)}</Note>

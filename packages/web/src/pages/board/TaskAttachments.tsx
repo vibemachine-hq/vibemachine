@@ -15,6 +15,7 @@ import { Lightbox } from '../../ui/Lightbox.js';
 import { Button } from '../controls.js';
 import { contentUrl } from '../runs/RunArtifacts.js';
 import { shortRun } from '../runs/model.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 export const taskAttachmentsKey = (id: string) => ['tasks', id, 'attachments'] as const;
 export const attachmentCountsKey = (projectId: string) => ['artifacts', 'task-counts', projectId] as const;
@@ -116,7 +117,7 @@ export function TaskAttachments({
     <span className="font-mono normal-case">{total || ''}</span>,
     <div className="relative flex flex-col gap-2.5" {...att.dropProps}>
       <DropOverlay att={att} />
-      {list.error ? <p className="text-[12px] text-red">{errorMessage(list.error)}</p> : null}
+      {list.error ? <ErrorLine className="text-[12px]">{errorMessage(list.error)}</ErrorLine> : null}
       {groups.own.length ? (
         <ArtifactGrid
           items={groups.own}
@@ -128,7 +129,7 @@ export function TaskAttachments({
         // Only when nothing is attached at all: run screenshots below are attachments too (VM-549).
         <p className="text-[12px] text-tx3">No files attached to this task yet.</p>
       )}
-      {remove.error ? <p className="text-[12px] text-red">{errorMessage(remove.error)}</p> : null}
+      {remove.error ? <ErrorLine className="text-[12px]">{errorMessage(remove.error)}</ErrorLine> : null}
       {/* Paste target: the drawer has no text field for files, so this box takes Ctrl+V and drops. */}
       <div
         tabIndex={0}
@@ -148,7 +149,7 @@ export function TaskAttachments({
             </Button>
           ) : null}
         </div>
-        {upload.error ? <p className="text-[12px] text-red">{errorMessage(upload.error)}</p> : null}
+        {upload.error ? <ErrorLine className="text-[12px]">{errorMessage(upload.error)}</ErrorLine> : null}
       </div>
       {groups.runs.map((g) => (
         <div key={g.runId} className="flex min-w-0 flex-col gap-1.5">

@@ -12,7 +12,7 @@ import { Check, EllipsisVertical, GitFork, Pencil, Plus, Search, Trash2, X } fro
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
-import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, faultProps, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
@@ -563,7 +563,7 @@ function DeleteMilestone({ m, onDeleted }: { m: MilestoneView; onDeleted: () => 
           }
         >
           {`Its ${m.progress.total} task${m.progress.total === 1 ? '' : 's'} keep existing without a milestone.`}
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -659,6 +659,7 @@ export function MilestoneFormDialog({
             </label>
             <input
               id={f('key')}
+              {...faultProps(save.error, 'key', f('err'))}
               value={form.key}
               onChange={(e) => setForm((x) => ({ ...x, key: e.target.value }))}
               placeholder={`empty = ${nextKey(all)}`}
@@ -672,6 +673,7 @@ export function MilestoneFormDialog({
           </label>
           <input
             id={f('title')}
+            {...faultProps(save.error, 'title', f('err'))}
             ref={title}
             value={form.title}
             maxLength={200}
@@ -686,6 +688,7 @@ export function MilestoneFormDialog({
           </label>
           <textarea
             id={f('acc')}
+            {...faultProps(save.error, 'acceptance', f('err'))}
             value={form.acceptance}
             rows={4}
             onChange={(e) => setForm((x) => ({ ...x, acceptance: e.target.value }))}
@@ -704,16 +707,16 @@ export function MilestoneFormDialog({
         ) : null}
         {/* Enter in a field submits. */}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />
-        {invalid ? <p className="text-[13px] text-red">{invalid}</p> : null}
+        {invalid ? <ErrorLine className="text-[13px]">{invalid}</ErrorLine> : null}
         {save.error ? (
-          <p role="alert" className="text-[13px] text-red">
+          <ErrorLine id={f('err')} className="text-[13px]">
             {conflict ? 'The milestone changed while you were editing. ' : errorMessage(save.error)}
             {conflict ? (
               <button type="button" onClick={reload} className="text-blue hover:underline">
                 Reload it (your changes are dropped)
               </button>
             ) : null}
-          </p>
+          </ErrorLine>
         ) : null}
       </form>
     </Dialog>

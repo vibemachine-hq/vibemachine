@@ -14,7 +14,7 @@ import { api, errorMessage } from '../lib/api.js';
 import { ChatRequestCard } from '../transcript/ChatRequestCard.js';
 import { Markdown } from '../transcript/markdown.js';
 import { ago, plural } from '../ui/format.js';
-import { Chip, EmptyState, LoadError, Pill, type Tone } from '../ui/kit.js';
+import { Chip, EmptyState, ErrorLine, LoadError, Pill, type Tone } from '../ui/kit.js';
 import { Button, INPUT } from './controls.js';
 import { sendInChunks } from './inbox/bulk-pending.js';
 import { CardAnswers } from './inbox/CardAnswers.js';
@@ -132,7 +132,7 @@ export function NeedsMePage() {
           )
         ) : null}
       </header>
-      {acceptAll.error ? <p className="text-[12px] text-red">{errorMessage(acceptAll.error)}</p> : null}
+      {acceptAll.error ? <ErrorLine className="text-[12px]">{errorMessage(acceptAll.error)}</ErrorLine> : null}
       {notice ? (
         <p role="status" className="flex items-center gap-1.5 text-[12px] text-green">
           <CircleCheck size={14} aria-hidden /> {notice}
@@ -174,7 +174,7 @@ export function NeedsMePage() {
       {q.error && !q.data ? (
         <LoadError what="what needs you" error={q.error} retrying={q.isFetching} onRetry={() => void q.refetch()} />
       ) : q.error ? (
-        <p className="text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : null}
       {q.data && !all.length ? (
         <EmptyState title="Nothing needs you">
@@ -323,7 +323,7 @@ function InboxAnswer({ item, onDone, onOpen }: { item: InboxItem; onDone: () => 
         </div>
       ) : null}
       {answer.error || acknowledge.error ? (
-        <p className="px-3 pb-2.5 text-[12px] text-red">{errorMessage(answer.error ?? acknowledge.error)}</p>
+        <ErrorLine className="px-3 pb-2.5 text-[12px]">{errorMessage(answer.error ?? acknowledge.error)}</ErrorLine>
       ) : null}
     </>
   );

@@ -16,12 +16,12 @@ import type {
 import { TEXT_LIMITS } from '@vibem/shared';
 import { WORK_MODES } from '@vibem/shared';
 import { Activity, Plus, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, LoadError, Note, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, faultProps, LoadError, Note, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
@@ -270,7 +270,7 @@ function RuleRow({
               </span>
             </label>
           ) : null}
-          {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
+          {remove.error ? <ErrorLine className="mt-2">{errorMessage(remove.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </AutomationRow>
@@ -523,6 +523,7 @@ function RuleDialog({
     },
   });
   const placeholders = kind !== 'start_run';
+  const errId = `${useId()}-err`;
   return (
     <Dialog
       title={rule ? `Edit “${rule.name}”` : 'New rule'}
@@ -542,6 +543,7 @@ function RuleDialog({
           Name
           <input
             value={name}
+            {...faultProps(save.error, 'name', errId)}
             maxLength={TEXT_LIMITS.name}
             onChange={(e) => setName(e.target.value)}
             className={INPUT}
@@ -553,6 +555,7 @@ function RuleDialog({
           </span>
           <input
             value={events}
+            {...faultProps(save.error, 'when', errId)}
             onChange={(e) => setEvents(e.target.value)}
             placeholder="run.ended, task.updated"
             className={`${INPUT} font-mono`}
@@ -562,6 +565,7 @@ function RuleDialog({
           If — conditions, one per line, all must hold (optional)
           <textarea
             value={conditions}
+            {...faultProps(save.error, 'when', errId)}
             rows={2}
             onChange={(e) => setConditions(e.target.value)}
             placeholder={'data.run.mode = dev\ndata.run.status = succeeded, stopped'}
@@ -604,6 +608,7 @@ function RuleDialog({
           At most per hour
           <input
             value={perHour}
+            {...faultProps(save.error, 'max_per_hour', errId)}
             inputMode="numeric"
             onChange={(e) => setPerHour(e.target.value.replace(/\D/g, ''))}
             className={INPUT}
@@ -612,7 +617,7 @@ function RuleDialog({
         {problem ? (
           <p className="text-yellow">{problem}</p>
         ) : save.error ? (
-          <p className="text-red">{errorMessage(save.error)}</p>
+          <ErrorLine id={errId}>{errorMessage(save.error)}</ErrorLine>
         ) : null}
       </div>
     </Dialog>

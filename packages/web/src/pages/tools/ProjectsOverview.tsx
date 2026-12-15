@@ -69,7 +69,9 @@ export function ProjectsOverview({ rows, editing }: { rows: readonly ConfigRow[]
                   </span>
                   <span className="flex min-w-0 flex-1 flex-wrap gap-1">
                     {error ? (
-                      <span className="text-[12px] text-red">{errorMessage(error)}</span>
+                      <span role="alert" className="text-[12px] text-red">
+                        {errorMessage(error)}
+                      </span>
                     ) : entries.length ? (
                       entries.map((e) => <Tag key={e.entry}>{e.entry}</Tag>)
                     ) : (

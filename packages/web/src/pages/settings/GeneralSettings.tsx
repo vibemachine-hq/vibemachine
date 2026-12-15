@@ -16,7 +16,7 @@ import { ParallelismNote } from './WorkCycle.js';
 import { FallbackReadiness, fallbackActive } from './FallbackReadiness.js';
 import { MODEL_TABLE_KEYS, ModelTable } from './ModelTable.js';
 import type { ConfigRow } from '../../ui/config.js';
-import { Card, CardHeader, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
 import { ACCOUNTS_KEYS, poolOrder, priorityRanks, rankTitle, stateTone } from '../AccountsPage.js';
 import { AccountLabel } from '../../ui/accountColors.js';
@@ -248,15 +248,15 @@ export function AccountPriorityCard({
           }
         />
         {!list && error ? (
-          <p
-            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px] text-red"
+          <ErrorLine
+            className="flex flex-wrap items-center gap-2 px-4 py-3 text-[13px]"
             data-testid="account-priority-error"
           >
             {`Could not load the accounts: ${errorMessage(error)}`}
             <Button onClick={onRetry} disabled={retrying}>
               {retrying ? 'Retrying…' : 'Retry'}
             </Button>
-          </p>
+          </ErrorLine>
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : accounts.length === 0 ? (

@@ -11,7 +11,7 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
 import { SecretsTransferButtons } from './SecretsTransfer.js';
@@ -139,7 +139,7 @@ export function Secrets({
           }
         />
         {q.error ? (
-          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : list.length === 0 ? (
@@ -294,7 +294,7 @@ export function Secrets({
             {GENERATED_SECRETS[removing]?.rotate ??
               'Runs, accounts and repos that use this secret stop working until it is set again.'}
           </p>
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -396,7 +396,7 @@ function RenameSecretDialog({
           </p>
         ) : null}
         {save.error ? (
-          <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(save.error)}</p>
+          <ErrorLine className="text-[12px] [overflow-wrap:anywhere]">{errorMessage(save.error)}</ErrorLine>
         ) : null}
         <button type="submit" hidden />
       </form>
@@ -532,7 +532,7 @@ export function SecretDialog({
           </fieldset>
         )}
         {put.error ? (
-          <p className="text-[12px] text-red">{errorMessage(put.error)}</p>
+          <ErrorLine className="text-[12px]">{errorMessage(put.error)}</ErrorLine>
         ) : reserved ? (
           <p className="text-[12px] text-red">{DEPLOY_KEY_PREFIX}* names are reserved for project deploy keys.</p>
         ) : current && !replacing ? (
@@ -605,7 +605,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           </div>
         ) : null}
         {q.error ? (
-          <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+          <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
         ) : !q.data ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : shown.length === 0 ? (
@@ -703,7 +703,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
           }
         >
           <p>Clients using this token get 401 at once.</p>
-          {revoke.error ? <p className="mt-2 text-red">{errorMessage(revoke.error)}</p> : null}
+          {revoke.error ? <ErrorLine className="mt-2">{errorMessage(revoke.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </div>
@@ -753,7 +753,7 @@ function RenameTokenDialog({ token, onClose }: { token: ApiToken; onClose: () =>
           />
         </label>
         <p className="text-[12px] text-tx3">Only the label changes; clients keep using the same token and scope.</p>
-        {save.error ? <p className="text-[12px] text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine className="text-[12px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -852,7 +852,7 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
           </label>
         </div>
         <p className="text-[12px] text-tx3">The token is shown once after creating it; store it where you need it.</p>
-        {create.error ? <p className="text-[12px] text-red">{errorMessage(create.error)}</p> : null}
+        {create.error ? <ErrorLine className="text-[12px]">{errorMessage(create.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>

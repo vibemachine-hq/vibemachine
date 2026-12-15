@@ -19,7 +19,7 @@ import { Check, Pencil, PlugZap, Plus, ShieldAlert, Star, Trash2, X } from 'luci
 import { useState, type FormEvent } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Card, CardHeader, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
@@ -147,7 +147,7 @@ function ProvidersCard() {
         }
       />
       {q.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : !list ? (
         <Note>Loading…</Note>
       ) : (
@@ -281,7 +281,7 @@ function ProvidersCard() {
             })}
           </ul>
           {makeDefault.error ? (
-            <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(makeDefault.error)}</p>
+            <ErrorLine className="px-4 pb-3 text-[13px]">{errorMessage(makeDefault.error)}</ErrorLine>
           ) : null}
         </div>
       )}
@@ -324,7 +324,7 @@ function ProvidersCard() {
               </span>
             </label>
           ) : null}
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>
@@ -609,7 +609,7 @@ function ProviderDialog({
             Make it the default for new projects
           </label>
         )}
-        {save.error ? <p className="text-[13px] text-red">{errorMessage(save.error)}</p> : null}
+        {save.error ? <ErrorLine className="text-[13px]">{errorMessage(save.error)}</ErrorLine> : null}
         <button type="submit" hidden />
       </form>
     </Dialog>
@@ -631,7 +631,7 @@ function ProviderCard() {
         }
       />
       {q.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : !p ? (
         <Note>Loading…</Note>
       ) : (
@@ -774,7 +774,7 @@ export function TestRemote() {
             remote; the host key is pinned on the first run.
           </p>
         ) : test.error ? (
-          <p className="text-red">{errorMessage(test.error)}</p>
+          <ErrorLine>{errorMessage(test.error)}</ErrorLine>
         ) : r ? (
           r.ok ? (
             <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -826,7 +826,7 @@ function KnownHosts() {
     <Card>
       <CardHeader title="SSH host keys" right={<span className="font-mono">{q.data?.length ?? ''}</span>} />
       {q.error ? (
-        <p className="px-4 py-3 text-[13px] text-red">{errorMessage(q.error)}</p>
+        <ErrorLine className="px-4 py-3 text-[13px]">{errorMessage(q.error)}</ErrorLine>
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : q.data.length === 0 ? (
@@ -875,7 +875,7 @@ function KnownHosts() {
           ))}
         </ul>
       )}
-      {accept.error ? <p className="px-4 pb-3 text-[13px] text-red">{errorMessage(accept.error)}</p> : null}
+      {accept.error ? <ErrorLine className="px-4 pb-3 text-[13px]">{errorMessage(accept.error)}</ErrorLine> : null}
       {forget ? (
         <Dialog
           title={`Forget ${forget}?`}
@@ -890,7 +890,7 @@ function KnownHosts() {
           }
         >
           <p>The next run that connects to this host pins whatever key it offers then.</p>
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+          {del.error ? <ErrorLine className="mt-2">{errorMessage(del.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </Card>

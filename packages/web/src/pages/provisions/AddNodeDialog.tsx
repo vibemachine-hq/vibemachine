@@ -20,7 +20,7 @@ import { useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
-import { Note, Pill } from '../../ui/kit.js';
+import { ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { hardwareLine, PROVISION_KEYS } from './ProvisionPages.js';
 import { clock } from '../../ui/format.js';
@@ -328,7 +328,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
               {start.error ? <Note tone="red">{errorMessage(start.error)}</Note> : null}
               {stuck ? (
                 <div className="flex flex-col gap-2 rounded-md border border-red px-3 py-2.5" role="alert">
-                  <p className="break-words text-[13px] text-red">{stuck.error}</p>
+                  <ErrorLine className="break-words text-[13px]">{stuck.error}</ErrorLine>
                   <div className="flex flex-wrap items-center gap-2">
                     <Button disabled={retry.isPending} onClick={() => retry.mutate({ id: stuck.id, force: false })}>
                       Start the agent
@@ -343,7 +343,7 @@ function Autonomous({ onClose }: { onClose: () => void }) {
                     />
                   ) : null}
                   {retry.error && !forceableOf(retry.error) ? (
-                    <p className="break-words text-[13px] text-red">{errorMessage(retry.error)}</p>
+                    <ErrorLine className="break-words text-[13px]">{errorMessage(retry.error)}</ErrorLine>
                   ) : null}
                 </div>
               ) : null}

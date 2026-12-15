@@ -96,7 +96,11 @@ export function SchedulerBanner({ projectSlug }: { projectSlug?: string } = {}) 
             Turn on
           </button>
         )}
-        {set.error ? <span className="w-full text-[12px] text-red">{errorMessage(set.error)}</span> : null}
+        {set.error ? (
+          <span role="alert" className="w-full text-[12px] text-red">
+            {errorMessage(set.error)}
+          </span>
+        ) : null}
       </div>
     </div>
   );

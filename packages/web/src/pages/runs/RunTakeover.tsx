@@ -13,6 +13,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from './model.js';
 import { useRunAction } from './RunStop.js';
+import { ErrorLine } from '../../ui/kit.js';
 
 const WORK_MODES = new Set(['dev', 'test', 'merge']);
 
@@ -56,7 +57,7 @@ export function TakeoverButton({ run }: { run: Run }) {
             The agent is interrupted, its session and worktree are kept and the project&apos;s loop pauses. Your
             messages continue the same session; Release ends it and its commits merge like a run&apos;s.
           </p>
-          {take.error ? <p className="mt-2 text-red">{errorMessage(take.error)}</p> : null}
+          {take.error ? <ErrorLine className="mt-2">{errorMessage(take.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </>
@@ -90,7 +91,7 @@ export function ReleaseButton({ run }: { run: Run }) {
           }
         >
           <p>The session ends, what it committed merges like a run&apos;s work and the project loop resumes.</p>
-          {release.error ? <p className="mt-2 text-red">{errorMessage(release.error)}</p> : null}
+          {release.error ? <ErrorLine className="mt-2">{errorMessage(release.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </>

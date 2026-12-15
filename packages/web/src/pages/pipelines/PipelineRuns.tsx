@@ -11,7 +11,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { EmptyState, ErrorLine, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import {
   defaultRerunStep,
@@ -263,7 +263,7 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
         >
           A new run of version {run.pipeline_version} with the same trigger, commits and variables. The steps before{' '}
           <span className="font-mono">{rerunFrom}</span> are skipped and their outputs copied.
-          {rerun.error ? <p className="mt-2 break-words text-red">{errorMessage(rerun.error)}</p> : null}
+          {rerun.error ? <ErrorLine className="mt-2 break-words">{errorMessage(rerun.error)}</ErrorLine> : null}
         </Dialog>
       ) : null}
     </section>
