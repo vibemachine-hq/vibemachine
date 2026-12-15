@@ -133,6 +133,23 @@ export const RunStamps = named(
   z.object({
     /** Historical task links that no longer give this run a claim (VM-2021). */
     withdrawn_task_ids: z.array(Ulid).optional(),
+    /**
+     * Run merges queued and not finished yet (VM-2012): written before the merge is queued, removed when it ran; a
+     * restarted master queues them again. `repos`/`allow`/`approved`: a held merge the owner approved or a secret-scan
+     * allowance (absent = the run-end merge of every repo).
+     */
+    merge_pending: z
+      .array(
+        z.object({
+          id: z.string().max(64),
+          at: z.string().max(64),
+          repos: z.array(z.string().max(200)).max(100).optional(),
+          allow: z.array(z.string().max(500)).max(1000).optional(),
+          approved: z.boolean().optional(),
+        }),
+      )
+      .max(50)
+      .optional(),
     /** VibeMachine version of the master that created the run. */
     vibem_version: z.string().nullable(),
     /** `vibem_version` of the node that ran it. */

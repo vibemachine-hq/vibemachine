@@ -3603,6 +3603,14 @@ export async function buildApp({
   app.decorate('scheduler', scheduler);
   app.decorate('runs', runService);
   app.decorate('runMerges', runMerges);
+  // Run merges a previous master process queued but never ran (VM-2012): queued again once the app is ready.
+  if (runMerges) {
+    const merges = runMerges;
+    app.addHook('onReady', async () => {
+      const queued = merges.recoverPending();
+      if (queued) app.log.info({ queued }, 'queued run merges left by the previous master process');
+    });
+  }
   if (nodeService && mcpService) mcpService.nodes = nodeService;
   // MCP installs on nodes run as jobs (task 257).
   if (jobs && mcpService) jobs.register(MCP_INSTALL_JOB, mcpInstallRunner(mcpService));
