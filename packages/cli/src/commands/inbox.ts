@@ -191,7 +191,10 @@ async function waitForApproval(ctx: Context, item: InboxItem): Promise<number> {
     const current = await ctx.call('getInboxItem', { params: { id: item.id } });
     const answer = current.answer;
     if (answer?.option === 'approve') {
-      ctx.out(`approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`);
+      const line = `approved by ${answer.by}${answer.text ? `: ${answer.text}` : ''}`;
+      // With --json stdout stays the item (VM-2007): the line goes to stderr like the other progress.
+      if (ctx.json) ctx.io.err(line);
+      else ctx.out(line);
       return 0;
     }
     if (answer || current.status === 'resolved') {

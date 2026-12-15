@@ -210,7 +210,8 @@ describe('vibem propose / approve-request', () => {
       const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
       const sleep = io.sleep!;
       io.sleep = async (ms) => {
-        const id = /([0-9A-Z]{26})/.exec(io.stdout[0] ?? '')?.[1];
+        const out = io.stdout.join('\n');
+        const id = (/"id":\s*"([0-9A-Z]{26})"/.exec(out) ?? /([0-9A-Z]{26})/.exec(io.stdout[0] ?? ''))?.[1];
         if (answer && id) {
           await fetch(`${m.url}/api/v1/inbox/${id}/answer`, {
             method: 'POST',
@@ -227,6 +228,11 @@ describe('vibem propose / approve-request', () => {
     expect(ok.code).toBe(0);
     expect(ok.err[0]).toMatch(/^waiting for the owner to answer [0-9A-Z]{26} \(gate publish\)…$/);
     expect(ok.out.at(-1)).toBe('approved by owner: go ahead');
+    // --json: stdout stays the item, the approved line goes to stderr (VM-2007).
+    const json = await waitWith({ option: 'approve', text: 'go ahead' }, ['--json']);
+    expect(json.code).toBe(0);
+    expect((JSON.parse(json.out.join('\n')) as { gate?: string }).gate).toBe('publish');
+    expect(json.err.at(-1)).toBe('approved by owner: go ahead');
 
     const no = await waitWith({ option: 'reject', text: 'not now' });
     expect(no.code).toBe(1);
