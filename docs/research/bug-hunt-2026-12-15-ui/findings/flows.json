@@ -1,0 +1,90 @@
+{
+ "area": "flows",
+ "status": "reported by the flows fork (own masters, clicked in the browser); NOT yet checked for duplicates (the fork ran no 'vibem task similar'), screenshots lost: verify, re-shoot and check duplicates before filing",
+ "covered": [
+  "Fresh install: setup wizard 5 steps, first project, first task, dashboard checklist (1280)",
+  "New project (blank, template, validation, taken name)",
+  "Tasks: create, edit, status changes, notes, delete/cancel, task page and drawer",
+  "Inbox answers of several kinds from Inbox, Needs me and the dashboard",
+  "Settings change and revert from Recent changes and History undo",
+  "Memory, milestones, lanes, schedules, runbook in an empty section (VM-1815 did not come back)"
+ ],
+ "not_covered": [
+  "Secrets add/replace/delete (dialog opened only)",
+  "API tokens",
+  "Lane edit, milestone close, adding an automation rule",
+  "Search for new items",
+  "Setup wizard at 390",
+  "Adding integrations, node join tokens or accounts"
+ ],
+ "findings": [
+  {
+   "id": "FL1",
+   "severity": "P2",
+   "title": "Dashboard 'Tasks done today' never counts a task the owner or a run moves to done: it counts task.done activity events, which the master never writes",
+   "note": "The fork suggests it may be P1 (wrong data shown as truth)."
+  },
+  {
+   "id": "FL2",
+   "severity": "P3",
+   "title": "New project: the name hint promises folder/repos 'shop' for a name that is already taken; the project is silently created as shop-2, a second project also named 'Shop'"
+  },
+  {
+   "id": "FL3",
+   "severity": "P3",
+   "title": "Dashboard 'Get to the first run' checklist goes backwards when a second project is created: First task turns undone and the later steps with it"
+  },
+  {
+   "id": "FL4",
+   "severity": "P3",
+   "title": "Inbox › Answered (and Archive): the project group header still says '1 need you' for a group whose only item is answered"
+  },
+  {
+   "id": "FL5",
+   "severity": "P2",
+   "title": "Settings: unsaved changes are dropped without a warning when you leave Settings (any sidebar link, a reload or closing the tab); the 'N unsaved changes' bar gives no guard"
+  },
+  {
+   "id": "FL6",
+   "severity": "P3",
+   "title": "History › Undo by actor / time range: the preview names milestones and deleted tasks by raw ULID ('delete milestone 01M9…') and the page logs a 404"
+  },
+  {
+   "id": "FL7",
+   "severity": "P3",
+   "title": "'Needs me' means two different things: the sidebar badge and the Needs me page count 6 (health, agent decisions, node items included) while the Inbox 'Needs me' tab counts 3",
+   "note": "Overlaps bulk B2 and the lost sweep S1: one task."
+  },
+  {
+   "id": "FL8",
+   "severity": "P3",
+   "title": "Settings › Recent changes: reverting a permission says 'it inherits the default again (now deny)' without naming the default (allow); 'not set' vs 'not set in this layer' mixed",
+   "note": "Left over from VM-1833 (done): file as a regression of VM-1833 if it reproduces."
+  },
+  {
+   "id": "FL9",
+   "severity": "P3",
+   "title": "A task drawer left open on another device keeps showing a task deleted elsewhere as live (status, Start / Run now / Add note enabled) and refetches a 404 on every live update"
+  },
+  {
+   "id": "FL10",
+   "severity": "P3",
+   "title": "Board › Lanes: 'workflow.max_dev_runs is set by you in Settings → Models' links to a Settings section that does not exist (?section=models)"
+  },
+  {
+   "id": "FL11",
+   "severity": "P3",
+   "title": "Automation › Schedules: the list shows only the raw cron for the forms the dialog itself suggests ('0 9 * * mon', '@weekly'), while numeric weekdays read 'every Monday at 06:00'"
+  }
+ ],
+ "suspicions": [
+  {
+   "title": "Cancelling a task from the kanban card menu (Move to… › Cancelled) or the drawer has no confirmation and no feedback: the card just vanishes",
+   "why_unconfirmed": "May be by design (undo through History)."
+  },
+  {
+   "title": "After Delete task the open drawer refetches the deleted task: GET /api/v1/tasks/<key>, /attachments, /notes answer 404 and log console errors",
+   "why_unconfirmed": "Console noise only; see FL9."
+  }
+ ]
+}
