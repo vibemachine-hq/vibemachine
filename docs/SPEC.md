@@ -3153,7 +3153,8 @@ event's `data.placement`.
 - Account pool per provider with order. Selection: first `ok` account allowed for the project and logged in on the
   chosen node (vault-backed accounts count as logged in everywhere; a `limited` account whose `limited_until` has
   passed is usable again). Usage per account tracked from run usage; limits from provider responses: a `limit` event
-  → `limited` until the reported reset (default +1 h when unknown) — it goes back to `ok` (event `account.state`
+  → `limited` until the reported reset (default +1 h when unknown; a wall-clock reset in a limit text that passed at
+  most 10 min ago means "about now" and becomes now + 2 min, never the same time tomorrow, VM-2033) — it goes back to `ok` (event `account.state`
   `limited → ok`) once `limited_until` has passed (checked on every account read and selection) or when a run of the
   account ends with a successful `result` (task VM-452) — only the run that hit the limit or one started after it
   (VM-1796: a sibling run's turn may have ended just before the limit; after a master restart only the reset or the
