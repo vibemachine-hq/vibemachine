@@ -376,13 +376,21 @@ export const ALREADY_ACTIVE = /is already active on this node/;
 const NO_CONVERSATION = /No conversation found/i;
 
 /**
- * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules and
- * automations. A paused project refuses only these; the owner, controllers and runs start by hand.
+ * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules,
+ * automations and device-triggered runbooks. A paused project refuses only these; the owner, controllers and runs
+ * start by hand.
  */
 export function automaticStart(actor: string): boolean {
-  return (
-    actor === 'scheduler' || actor === 'system' || actor.startsWith('schedule:') || actor.startsWith('automation:')
-  );
+  return actor === 'scheduler' || actor === 'system' || automaticSession(actor);
+}
+
+/**
+ * Whether an interactive session start is automatic (VM-2019): a scheduled or device-triggered runbook's chat
+ * (`schedule:`, `runbook:`) or an automation's. Not `system`: the master's own controller sessions (follow-ups, guard
+ * holds, wake-ups) keep working while the project is paused (VM-939).
+ */
+export function automaticSession(actor: string): boolean {
+  return actor.startsWith('schedule:') || actor.startsWith('automation:') || actor.startsWith('runbook:');
 }
 
 /**
@@ -704,7 +712,7 @@ export class RunService {
     if (interactive) body = { ...(body.node ? { node: body.node } : {}), mode: 'dev' };
     // Pause stops only the automatic starts (VM-939, owner decision 2026-12-06; VM-160 kept controller and chats): the
     // owner's and controllers' starts work while paused. Archived or done projects start nothing.
-    if (project.status === 'paused' && !interactive && automaticStart(actor)) {
+    if (project.status === 'paused' && (interactive ? automaticSession(actor) : automaticStart(actor))) {
       throw new HttpError(
         409,
         'project_paused',

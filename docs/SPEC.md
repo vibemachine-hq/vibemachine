@@ -557,7 +557,9 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   (active|paused|done → archived), `done` (active|paused → done); repeating the current status is a no-op, other
   moves → 409 `invalid_transition`. Create, update and status changes are activity entries (`project.*`).
   Paused stops only the automatic run starts (owner decision 2026-12-06, task VM-939): the scheduler (main stream,
-  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`. Everything else works: active
+  lanes, side runs), OOM retries, schedules and automations get 409 `project_paused`, and so do the chats of scheduled
+  and device-triggered runbooks (VM-2019; the owner's or a controller's Run now on a runbook question starts it by
+  hand). Everything else works: active
   runs keep working (`tasks/next`, start, handoff, review, inbox, memory, push and merge at the end), the owner and
   controllers start any mode by hand (UI Run now / Start run, `vibem run start`, merge runs), controller and chat
   sessions start and resume (task VM-160), and no task, inbox, memory or config call is refused for the pause. The

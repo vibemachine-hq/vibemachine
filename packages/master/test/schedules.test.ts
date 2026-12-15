@@ -383,7 +383,8 @@ describe('scheduled runbooks (task 457)', () => {
     expect(db.repos.inbox.list({ project_id: project.id, status: 'open' })).toHaveLength(1);
     expect(notes).toHaveLength(1);
     await service.onInboxAnswered(answer(open[0]!, 'run'));
-    expect(runs).toEqual([`${rb.id} {"ip":"10.0.0.5"} by schedule:${s.id}`]);
+    // The owner's Run now starts it by hand (VM-2019: it works in a paused project too).
+    expect(runs).toEqual([`${rb.id} {"ip":"10.0.0.5"} by owner`]);
     expect(db.repos.schedules.get(s.id)!.last_status).toBe('succeeded');
   });
 
