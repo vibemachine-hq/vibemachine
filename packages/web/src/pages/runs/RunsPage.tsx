@@ -588,7 +588,8 @@ function RunCard({
           <span className="min-w-0 shrink truncate">{`${run.model} · ${names.node(run.node_id)} ·`}</span>
           <RunAccount run={run} names={names} />
         </span>
-        <span className="flex gap-3 font-mono text-[11px] text-tx3">
+        {/* Whole items wrap to the next line, never the words inside one (VM-2081: '1 / task', 'of 3 / GB'). */}
+        <span className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[11px] text-tx3 *:whitespace-nowrap">
           {dur ? <span>{dur}</span> : null}
           {run.task_ids.length ? <span>{taskCountLabel(run)}</span> : null}
           {peakMemoryText(run) ? <span>{peakMemoryText(run)}</span> : null}
