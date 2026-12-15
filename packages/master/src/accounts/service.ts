@@ -1318,6 +1318,27 @@ export class AccountService {
       if (state === 'invalid' && account.state !== 'invalid' && run.id) {
         this.reloginItem(updated, { id: run.id, project_id: run.project_id! }, reason);
       }
+      if (state === 'exhausted' && account.state !== 'exhausted') this.creditsItem(updated, run, reason);
+    });
+  }
+
+  /**
+   * The account ran out of credits or spend (SPEC §6.4, VM-2032): one urgent item naming the account and the provider's
+   * message. An exhausted account never resets on its own; the item goes when the owner sets it back to ok (or stores
+   * a fresh credential), like a re-login item.
+   */
+  private creditsItem(account: Account, run: { id?: string; project_id?: string }, reason: string): void {
+    this.health.raise({
+      key: `${reloginKey(account.id)}:credits`,
+      title: `Account ${account.name} is out of credits`,
+      context:
+        `${account.provider} answered${run.id ? ` run ${run.id}` : ''}: ${reason.slice(0, 500)}\n\n` +
+        `Top up the ${account.provider} account (or raise its spend limit), then set ${account.name} back to ok on ` +
+        `the Accounts page or with \`vibem account set ${account.name} --state ok\`.\n\n` +
+        'No run uses this account until it is back to ok.',
+      urgency: 'urgent',
+      ...(run.id ? { run_id: run.id } : {}),
+      account_id: account.id,
     });
   }
 

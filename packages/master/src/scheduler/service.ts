@@ -84,7 +84,7 @@ export interface SchedulerOptions {
    * stream, undefined = a project without lanes) takes next when it requires devices or GPUs, else null. Such a task gets a run of its own (`{task}`), placed
    * on a node with its devices; a run started without it never picks it up (it would not get the devices).
    */
-  deviceTask?: (project: Project, lane: string | null | undefined, mode?: 'dev' | 'test') => string | null;
+  deviceTask?: (project: Project, lane: string | null, mode?: 'dev' | 'test') => string | null;
   /**
    * Run profiles (VM-1912): the next ready dev task of a stream (a lane's ULID, null = the main stream) whose effective
    * run profile has a key outside `except`, with that key, else null (`tasks/next` with `profile: {except}`). Such a
@@ -404,8 +404,13 @@ export class Scheduler {
       // branch, which settles its merge task — another merge run would find nothing to do.
       // A test session waits too (VM-1141): started before the ended dev run's branch is in merge_to, it would check
       // out the old merge_to and reject the work it was meant to verify.
-      if ((mode === 'merge' || mode === 'test') && this.opts.merging?.(project.id)) {
-        starts = starts.filter((st) => st.body.mode === 'dev');
+      // Every merge/test start counts, also the "verify instead" fallback of a dev choice (VM-2038).
+      const mergeOrTest = (st: Candidate['starts'][number]) => {
+        const m = st.body.mode ?? mode;
+        return m === 'merge' || m === 'test';
+      };
+      if (starts.some(mergeOrTest) && this.opts.merging?.(project.id)) {
+        starts = starts.filter((st) => !mergeOrTest(st));
       }
       // A test session starting now may bring parallel ones (task VM-333) when enough review tasks wait for them.
       if (!concurrent && mode === 'test' && starts.length > 0) {
@@ -420,11 +425,13 @@ export class Scheduler {
         }
       }
       // Run profiles (VM-1912): a ready task whose profile no active dev run has gets a dev run of its own, within the
-      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode.
+      // project's dev runs — dev chosen (or workflow.mode parallel), never beside a merge/test phase in direct mode nor
+      // beside a planned test session outside parallel mode (VM-2038: the "verify instead" fallback runs alone).
       const profiles =
         !!this.opts.profileTask &&
         (mode === 'dev' || concurrent) &&
         !(choice.phase && running.some((r) => r.mode !== 'dev')) &&
+        !(!concurrent && starts.some(mergeOrTest)) &&
         !this.cycleGate(project);
       if (profiles) {
         if (!concurrent && !choice.phase && lanes.length === 0 && !auto && mode === 'dev') {
@@ -618,7 +625,9 @@ export class Scheduler {
   private withDeviceTask(project: Project, mode: string, st: Candidate['starts'][number]): Candidate['starts'][number] {
     const m = st.body.mode ?? mode;
     if ((m !== 'dev' && m !== 'test') || st.body.task) return st;
-    const key = this.opts.deviceTask!(project, st.lane === undefined ? undefined : (st.lane?.id ?? null), m);
+    // A start without a lane (a project without lanes) is the main stream too (VM-2024): `null` keeps the main-stream
+    // filters of `tasks/next` (VM-1644's parallel overlap guard, run profiles) on the device question.
+    const key = this.opts.deviceTask!(project, st.lane?.id ?? null, m);
     return key ? { ...st, body: { ...st.body, task: key } } : st;
   }
 

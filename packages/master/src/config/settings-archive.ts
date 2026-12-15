@@ -18,6 +18,7 @@ import {
   SETTINGS_ARCHIVE_FORMAT,
   SETTINGS_ARCHIVE_VERSION,
   VERSION,
+  migrateConfigLayer,
   parseExternalSecretRef,
   type Integration,
   type IntegrationCreate,
@@ -34,6 +35,7 @@ import type { EventBus } from '../events/bus.js';
 import type { IntegrationService } from '../integrations/service.js';
 import { pipelineSecrets } from '../projects/export.js';
 import { configChanges, deepMerge } from '../projects/import.js';
+import { splitRuleExtras } from '../prompts/rules-migration.js';
 import type { PromptService } from '../prompts/service.js';
 import type { ConfigService } from './service.js';
 
@@ -125,9 +127,21 @@ export class SettingsArchiver {
     // Config: merged into this master's; danger switches never (an archive edited by hand included).
     const before = (repos.config.get()?.data ?? {}) as Row;
     const stripped = withoutDangerKeys(archive.config as JsonObject);
-    const incoming = stripped.doc as Row;
     const droppedNote = dangerDroppedNote(stripped.dropped, 'imported');
     if (droppedNote) notes.push(droppedNote);
+    // An older archive is read as its current form first (VM-2028): pre-VM-1735 run instructions become the global
+    // rules prompts (with the archive's prompts below), retired keys their successors; the result lists what is stored.
+    const split = splitRuleExtras(stripped.doc);
+    const migrated = migrateConfigLayer(split.layer ?? stripped.doc);
+    const incoming = migrated.doc as Row;
+    for (const c of migrated.changes) notes.push(`config: ${c.note}`);
+    const archivedPrompts = new Set(archive.entities.prompts.map((p) => String(p.name)));
+    const ruleRows = split.rules
+      .filter((r) => !archivedPrompts.has(r.name))
+      .map((r) => {
+        notes.push(`\`${r.key}\` of the archive → the global rules prompt \`${r.name}\` (VM-1735)`);
+        return { name: r.name, body: r.body } as Row;
+      });
     const merged = deepMerge(before, incoming);
     const config = configChanges(before, merged);
     // Applied last: it may name the integrations created below (notification channels).
@@ -192,7 +206,7 @@ export class SettingsArchiver {
         String(p.body),
       ]),
     );
-    for (const row of archive.entities.prompts) {
+    for (const row of [...archive.entities.prompts, ...ruleRows]) {
       const name = String(row.name);
       const body = String(row.body ?? '');
       const current = prompts.get(name);
